@@ -11,6 +11,8 @@ const ACTION_VERBS: &[&str] =
 const SNAP_GAP_S: i64 = 15;
 const ERROR_CHARS: usize = 90;
 const LOOP_MIN: i64 = 20;
+const POLL_MIN: usize = 100;
+const POLL_PERIOD_MAX: usize = 4;
 const APP_PREFIX: &str = "wisply-";
 
 #[derive(Default)]
@@ -41,10 +43,14 @@ pub struct Loop {
     pub error: String,
     pub count: i64,
     pub last: String,
+    pub every: i64,
 }
 
 impl Loop {
     fn holds(&self, r: &Value) -> bool {
+        if self.every > 0 {
+            return sid_of(r) == self.sid && r["cmd"].as_str() == Some(self.cmd.as_str());
+        }
         failed(r)
             && sid_of(r) == self.sid
             && r["cmd"].as_str() == Some(self.cmd.as_str())
@@ -71,8 +77,11 @@ pub fn view(home: &Path, last: usize) -> LogView {
     let (mut apps, mut ai): (Vec<Value>, Vec<Value>) = rows.into_iter().partition(|r| own_app(sid_of(r)));
     ai.drain(..tail(ai.len(), last));
     apps.drain(..tail(apps.len(), last));
-    let loops = loops(&ai);
+    let mut loops = loops(&ai);
     ai.retain(|r| !loops.iter().any(|l| l.holds(r)));
+    let polled = polls(&ai);
+    ai.retain(|r| !polled.iter().any(|l| l.holds(r)));
+    loops.extend(polled);
     LogView { ai, apps, loops }
 }
 
@@ -86,7 +95,12 @@ impl LogView {
     }
 
     pub fn looped_runs(&self) -> i64 {
-        self.loops.iter().map(|l| l.count).sum()
+        self.loops.iter().filter(|l| l.every == 0).map(|l| l.count).sum()
+    }
+
+    pub fn polled_runs(&self) -> (i64, usize) {
+        let polls = self.loops.iter().filter(|l| l.every > 0);
+        (polls.clone().map(|l| l.count).sum(), polls.count())
     }
 
     pub fn apps(&self) -> Vec<Caller> {
@@ -123,12 +137,62 @@ fn loops(rows: &[Value]) -> Vec<Loop> {
                 l.count += 1;
                 l.last = last;
             }
-            None => seen.push(Loop { sid: sid.to_string(), cmd: cmd.to_string(), error, count: 1, last }),
+            None => seen.push(Loop { sid: sid.to_string(), cmd: cmd.to_string(), error, count: 1, last, every: 0 }),
         }
     }
     seen.retain(|l| l.count >= LOOP_MIN);
     seen.sort_by_key(|l| -l.count);
     seen
+}
+
+fn polls(rows: &[Value]) -> Vec<Loop> {
+    let mut sids: Vec<&str> = Vec::new();
+    for r in rows {
+        let sid = sid_of(r);
+        if !sid.is_empty() && !sids.contains(&sid) {
+            sids.push(sid);
+        }
+    }
+    let mut out: Vec<Loop> = Vec::new();
+    for sid in sids {
+        let mine: Vec<&Value> = rows.iter().filter(|r| sid_of(r) == sid).collect();
+        let seq: Vec<&str> = mine.iter().map(|r| r["cmd"].as_str().unwrap_or_default()).collect();
+        let Some((period, start)) = (1..=POLL_PERIOD_MAX)
+            .find_map(|p| repeat(&seq, p).filter(|(len, _)| *len >= POLL_MIN * p).map(|(_, at)| (p, at)))
+        else {
+            continue;
+        };
+        let mut cycle: Vec<&str> = seq[start..start + period].to_vec();
+        cycle.dedup();
+        for cmd in cycle {
+            let runs: Vec<&&Value> = mine.iter().filter(|r| r["cmd"].as_str() == Some(cmd)).collect();
+            let at: Vec<i64> = runs.iter().filter_map(|r| stamp_secs(r["t"].as_str().unwrap_or_default())).collect();
+            let mut gaps: Vec<i64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+            gaps.sort_unstable();
+            let every = gaps.get(gaps.len() / 2).copied().unwrap_or(1).max(1);
+            let last = runs.last().and_then(|r| r["t"].as_str()).unwrap_or_default().to_string();
+            let count = i64::try_from(runs.len()).unwrap_or(i64::MAX);
+            out.push(Loop { sid: sid.to_string(), cmd: cmd.to_string(), error: String::new(), count, last, every });
+        }
+    }
+    out.sort_by_key(|l| -l.count);
+    out
+}
+
+fn repeat(seq: &[&str], period: usize) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    let mut from = 0;
+    for i in 0..seq.len().saturating_sub(period) {
+        if seq[i] != seq[i + period] {
+            from = i + 1;
+            continue;
+        }
+        let len = i + 1 - from + period;
+        if best.is_none_or(|(l, _)| len > l) {
+            best = Some((len, from));
+        }
+    }
+    best
 }
 
 fn tallies(rows: &[Value]) -> Vec<(String, Tally)> {
@@ -347,5 +411,46 @@ mod tests {
         assert_eq!(v.failures().len(), 1);
         assert!(own_app("wisply-ui") && !own_app("7f3a-uuid"));
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_script_poll_is_kept_apart_and_an_ai_session_is_not() {
+        let home = std::env::temp_dir().join(format!("wisply-core-poll-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let at = |s: i64| format!("2026-11-26 {:02}:{:02}:{:02}", 12 + s / 3600, (s / 60) % 60, s % 60);
+        let mut lines = Vec::new();
+        for n in 0..110 {
+            for (k, cmd) in ["tabs", "tab", "js"].iter().enumerate() {
+                let t = at(n * 20 + i64::try_from(k).unwrap() + n % 7);
+                lines.push(format!(
+                    r#"{{"t": "{t}", "cmd": "{cmd}", "ok": true, "ms": 40, "n": 6000, "sid": "watcher"}}"#
+                ));
+            }
+        }
+        let work = ["open", "snap", "js", "click", "type", "press", "js"];
+        for n in 0..140_usize {
+            let t = at(i64::try_from(n).unwrap() * 9);
+            let cmd = work[(n * n + n / 3) % work.len()];
+            lines.push(format!(r#"{{"t": "{t}", "cmd": "{cmd}", "ok": true, "ms": 40, "n": 60, "sid": "s-c"}}"#));
+        }
+        lines.sort();
+        fs::write(
+            home.join("log.jsonl"),
+            lines.join(
+                "
+",
+            ) + "
+",
+        )
+        .unwrap();
+        let v = view(&home, 2000);
+        let stats = v.stats();
+        assert!(stats.iter().all(|s| s.cmd != "tabs" && s.cmd != "tab"));
+        assert!(stats.iter().any(|s| s.cmd == "open"));
+        assert_eq!(v.polled_runs(), (330, 3));
+        assert_eq!(v.looped_runs(), 0);
+        assert!(v.loops.iter().all(|l| l.sid == "watcher" && l.every > 0));
+        let _ = fs::remove_dir_all(&home);
     }
 }
