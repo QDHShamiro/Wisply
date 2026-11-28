@@ -36,7 +36,25 @@ function emit(kind, tabId, data) {
 }
 
 export function send(tabId, method, params) {
-  return chrome.debugger.sendCommand({ tabId }, method, params || {});
+  const call = chrome.debugger.sendCommand({ tabId }, method, params || {});
+  return method === "Runtime.evaluate" ? untilDialog(tabId, call) : call;
+}
+
+function untilDialog(tabId, call) {
+  call.catch(() => {});
+  return new Promise((resolve, reject) => {
+    let timer;
+    const tick = () => {
+      const d = dialogs.get(tabId);
+      if (d) return reject(new Error("dialog open: " + d.type + ' "' + String(d.message || "").slice(0, 80) + '" -> try: wisply dialog accept|dismiss'));
+      timer = setTimeout(tick, 100);
+    };
+    call.then(
+      (v) => (clearTimeout(timer), resolve(v)),
+      (e) => (clearTimeout(timer), reject(e)),
+    );
+    tick();
+  });
 }
 
 export async function attach(tabId) {
@@ -90,8 +108,11 @@ export async function answerDialog(tabId, accept, text) {
   await attach(tabId);
   const params = { accept };
   if (text !== undefined && text !== null) params.promptText = String(text);
-  await send(tabId, "Page.handleJavaScriptDialog", params);
-  dialogs.delete(tabId);
+  try {
+    await send(tabId, "Page.handleJavaScriptDialog", params);
+  } finally {
+    dialogs.delete(tabId);
+  }
 }
 
 export async function enableConsole(tabId) {
