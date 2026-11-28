@@ -94,6 +94,7 @@ pub fn findings(stats: &[CmdStat], fails: &[Failure]) -> Vec<Finding> {
 pub fn callers(loops: &[Loop], apps: &[Caller]) -> Vec<Finding> {
     let mut out: Vec<Finding> = loops
         .iter()
+        .filter(|l| l.every == 0)
         .map(|l| Finding {
             kind: "loop",
             cmd: l.cmd.clone(),
@@ -110,6 +111,7 @@ pub fn callers(loops: &[Loop], apps: &[Caller]) -> Vec<Finding> {
             ),
         })
         .collect();
+    out.extend(polls(loops));
     for a in apps.iter().filter(|a| a.runs >= MIN_RUNS && pct(a.err, a.runs) >= ERR_PCT) {
         let top = a.top.as_ref().map_or_else(String::new, |f| {
             format!("most common: {}x {}: {}; ", f.count, f.cmd, oneline(&f.error, PROOF_CHARS))
@@ -127,6 +129,32 @@ pub fn callers(loops: &[Loop], apps: &[Caller]) -> Vec<Finding> {
         });
     }
     out
+}
+
+fn polls(loops: &[Loop]) -> Vec<Finding> {
+    let mut sids: Vec<&str> = Vec::new();
+    for l in loops.iter().filter(|l| l.every > 0) {
+        if !sids.contains(&l.sid.as_str()) {
+            sids.push(&l.sid);
+        }
+    }
+    sids.into_iter()
+        .map(|sid| {
+            let mine: Vec<&Loop> = loops.iter().filter(|l| l.every > 0 && l.sid == sid).collect();
+            let cmds: Vec<String> = mine.iter().map(|l| format!("{} {}x", l.cmd, l.count)).collect();
+            let every = mine.iter().map(|l| l.every).max().unwrap_or(0);
+            let last = mine.iter().map(|l| l.last.as_str()).max().unwrap_or_default();
+            Finding {
+                kind: "poll",
+                cmd: mine[0].cmd.clone(),
+                text: format!("one session ran {} in a fixed cycle, about every {every} s: a script polls", cmds.join(", ")),
+                proof: format!(
+                    "session {}, last at {last}; left out of the rates and token eaters above: fine for a watcher on purpose, else stop it or use wisply wait",
+                    sid.get(..SID_CHARS).unwrap_or(sid)
+                ),
+            }
+        })
+        .collect()
 }
 
 fn fails_of(v: &LogView) -> Vec<Failure> {
@@ -196,7 +224,10 @@ fn report(d: &Daemon, with_sessions: bool) -> Result<String, Fail> {
     let apart: Vec<String> = apps.iter().map(|a| format!("{} {} runs", a.sid, a.runs)).collect();
     if !apart.is_empty() || !v.loops.is_empty() {
         let from = if apart.is_empty() { String::new() } else { format!("{} from Wisply apps; ", apart.join(", ")) };
-        let _ = writeln!(out, "left out: {from}{} failed runs of {} loop(s)", v.looped_runs(), v.loops.len());
+        let failing = v.loops.iter().filter(|l| l.every == 0).count();
+        let (polled, polls) = v.polled_runs();
+        let polled = if polls == 0 { String::new() } else { format!("; {polled} runs of {polls} poll(s)") };
+        let _ = writeln!(out, "left out: {from}{} failed runs of {failing} loop(s){polled}", v.looped_runs());
     }
     let mut found = findings(&stats, &fails);
     found.extend(callers(&v.loops, &apps));
@@ -352,26 +383,42 @@ mod tests {
 
     #[test]
     fn loops_and_own_apps_are_named_apart_from_real_errors() {
-        let loops = [Loop {
+        let failing = Loop {
             sid: "3765a469-0963".into(),
             cmd: "click".into(),
             error: "nothing matches \"Mum\"".into(),
             count: 85,
             last: "2026-11-26 12:10:00".into(),
-        }];
+            every: 0,
+        };
+        let poll = |cmd: &str, every: i64| Loop {
+            sid: "8f56251f-77aa".into(),
+            cmd: cmd.into(),
+            error: String::new(),
+            count: 1100,
+            last: "2026-11-27 18:18:50".into(),
+            every,
+        };
+        let loops = [failing, poll("tabs", 13), poll("js", 14)];
         let top = Failure { cmd: "go".into(), error: "unknown order \"spielat\"".into(), count: 8 };
         let apps = [
             Caller { sid: "wisply-ai".into(), runs: 1029, err: 397, top: Some(top) },
             Caller { sid: "wisply-ui".into(), runs: 1457, err: 0, top: None },
         ];
         let found = callers(&loops, &apps);
-        assert_eq!(found.iter().map(|f| f.kind).collect::<Vec<_>>(), ["loop", "app"]);
+        assert_eq!(found.iter().map(|f| f.kind).collect::<Vec<_>>(), ["loop", "poll", "app"]);
+        assert!(
+            found[1].text.contains("tabs 1100x, js 1100x") && found[1].text.contains("every 14 s"),
+            "{}",
+            found[1].text
+        );
+        assert!(found[1].proof.contains("session 8f56251f,"));
         assert!(
             found[0].text.contains("click 85x") && found[0].proof.contains("session 3765a469,"),
             "{}",
             found[0].proof
         );
-        assert!(found[1].text.starts_with("wisply-ai is a Wisply app") && found[1].text.contains("38% of 1029"));
-        assert!(found[1].proof.contains("8x go: unknown order"));
+        assert!(found[2].text.starts_with("wisply-ai is a Wisply app") && found[2].text.contains("38% of 1029"));
+        assert!(found[2].proof.contains("8x go: unknown order"));
     }
 }

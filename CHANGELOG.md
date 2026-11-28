@@ -30,6 +30,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `--unknown clear` empties the list, and a successful `--teach` removes the sentence. `--dry` never records.
 
 ### Fixed
+- `wisply insight` keeps a script that polls in a fixed cycle (e.g. `tabs`, `tab`, `js` every 13 s for hours) out of the
+  rates and token eaters and names it once as a poll, so a watcher no longer looks like heavy AI work.
 - `js` and `open` answer at once when the page shows `alert`, `confirm`, `prompt` or a leave-page dialog (the
   dialog and `wisply dialog accept|dismiss`), instead of waiting 15 to 35 s for a timeout. `click` already did.
 - `listen` without a speech-to-text service names `--local` first (on this PC, no key, `wisply local get --only asr`
