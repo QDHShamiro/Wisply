@@ -187,14 +187,93 @@ fn a_cut_answer_is_marked_and_stays_marked_when_read_again() {
 }
 
 #[test]
-fn a_video_that_does_not_fit_is_refused_before_anything_is_sent() {
+fn a_long_video_is_cut_into_parts_and_joined() {
     let desk = Desk::of("watch-long", json!({"duration": 7200}));
     desk.bench.runner.writes(SUBTITLE_FILE, SPOKEN);
-    let fail = desk.watch(&[]).expect_err("too long");
+    for _ in 0..4 {
+        desk.answers(reply::COMPLETED, &steps());
+    }
+    let text = desk.watch(&[]).expect("watched in parts");
+    assert!(text.starts_with("# Bevel tutorial (2:00:00) · steps · gemini-3.8-flash · 4 requests\n"), "{text}");
+    let sent = desk.sent();
+    assert_eq!(sent.len(), 4);
+    let offsets: Vec<(String, String)> = sent
+        .iter()
+        .map(|body| {
+            let processing = &body["input"][0]["processing"];
+            (
+                processing["start_offset"].as_str().map_or(String::new(), str::to_string),
+                processing["end_offset"].to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(offsets[0].0, "0s");
+    assert_eq!(offsets[1], ("1800s".to_string(), "\"3600s\"".to_string()));
+    assert_eq!(offsets[3].1, "\"7200s\"");
+    assert!(desk.prompt(1).contains("You see only the part from 30:00 to 1:00:00."), "{}", desk.prompt(1));
+    assert_eq!(text.matches("Select the cube").count(), 4);
+    let again = desk.watch(&[]).expect("kept");
+    assert!(again.starts_with("# Bevel tutorial (2:00:00) · steps · gemini-3.8-flash · cached\n"), "{again}");
+    assert_eq!(desk.sent().len(), 4);
+}
+
+#[test]
+fn a_video_with_too_many_parts_is_refused_before_anything_is_sent() {
+    let mut desk = Desk::of("watch-many", json!({"duration": 7200}));
+    desk.bench.config.watch.max_parts = 3;
+    desk.bench.runner.writes(SUBTITLE_FILE, SPOKEN);
+    let fail = desk.watch(&[]).expect_err("too many");
     assert_eq!(fail.kind, Kind::Input);
-    assert!(fail.message.starts_with("2:00:00 of video does not fit in one request"), "{}", fail.message);
-    assert!(fail.hint.contains("--mode summary"), "{}", fail.hint);
+    assert_eq!(fail.message, "2:00:00 of video would need 4 parts, at most 3 are allowed per call");
     assert_eq!((desk.sent().len(), desk.opened.get()), (0, 0));
+}
+
+fn spend_video_time(desk: &Desk) {
+    let guard = Guard::new(&desk.bench.store, &desk.bench.config.limits, &desk.bench.clock);
+    let ask = crate::guard::Ask { youtube_seconds: 23_000.0, ..crate::guard::Ask::default() };
+    guard.reserve(&[BEST], &ask).expect("spent");
+}
+
+#[test]
+fn an_empty_video_limit_falls_back_to_the_subtitles() {
+    let desk = Desk::new("watch-fallback");
+    spend_video_time(&desk);
+    let text = desk.watch(&[]).expect("subtitles");
+    assert!(text.starts_with("# Bevel tutorial (03:07) · steps · subtitles · no request\n"), "{text}");
+    assert!(
+        text.contains("Note: Subtitles only for 00:00-03:07: the free limit is used up (YouTube video time per day), nothing was sent, so this is a"),
+        "{text}"
+    );
+    assert!(text.contains("excerpt without pictures, sound or steps. Watch it fully later: wait until "), "{text}");
+    assert!(text.contains("- [00:00] select the cube then bevel it"), "{text}");
+    assert!(desk.sent().is_empty());
+}
+
+#[test]
+fn a_limit_in_the_middle_keeps_the_parts_that_were_watched() {
+    let desk = Desk::of("watch-halfway", json!({"duration": 7200}));
+    desk.bench.runner.writes(SUBTITLE_FILE, SPOKEN);
+    desk.answers(reply::COMPLETED, &steps());
+    let guard = Guard::new(&desk.bench.store, &desk.bench.config.limits, &desk.bench.clock);
+    let ask = crate::guard::Ask { youtube_seconds: 21_000.0, ..crate::guard::Ask::default() };
+    guard.reserve(&[BEST], &ask).expect("spent");
+    let text = desk.watch(&[]).expect("partly watched");
+    assert!(
+        text.starts_with("# Bevel tutorial (2:00:00) · steps · gemini-3.8-flash+subtitles · 1 request\n"),
+        "{text}"
+    );
+    assert!(text.contains("Select the cube"), "{text}");
+    assert_eq!(text.matches("Subtitles only for ").count(), 3, "{text}");
+    assert_eq!(desk.sent().len(), 1);
+}
+
+#[test]
+fn a_limit_without_any_subtitles_stays_an_error() {
+    let desk = Desk::of("watch-nofallback", json!({"subtitles": {}, "automatic_captions": {}}));
+    spend_video_time(&desk);
+    let fail = desk.watch(&[]).expect_err("nothing to fall back on");
+    assert_eq!(fail.kind, Kind::Limit);
+    assert!(desk.sent().is_empty());
 }
 
 #[test]
