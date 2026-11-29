@@ -382,6 +382,11 @@ enabled = true
 dir = "pupil/cache/pictures"
 max_entries = 160
 
+[ear_cache]
+enabled = true
+dir = "pupil/cache/ear"
+max_entries = 400
+
 [messages]
 bad_job = "The job for Pupil is not valid: {detail}"
 bad_job_hint = "The caller builds the job; report this with its log."

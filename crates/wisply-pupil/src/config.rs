@@ -37,6 +37,8 @@ pub struct Config {
     #[serde(default)]
     pub cache: Cache,
     #[serde(default)]
+    pub ear_cache: Cache,
+    #[serde(default)]
     pub think_eval: ThinkEval,
     #[serde(default)]
     pub think_auto: ThinkAuto,
