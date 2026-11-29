@@ -14,6 +14,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   one week's usage. The hook reads only the new part of the transcript (about 150 ms, also for a 6.5 MB one).
 
 ### Fixed
+- `note "fact"` runs `remember`, and `search-code`, `code_search` and `symbols` run `code`, instead of failing with a
+  hint; their meaning is clear. `notes`, `hear`, `exec` and `find` can mean more than one command and still answer
+  with a hint.
 - Tabs and apps of an AI session without a Stop hook (MCP-only clients, `claude -p` without the plugin) were never
   closed; they now close once that session sent no command for 30 minutes. A session that sends `wisply done` keeps
   the 20 second close after each reply, and tabs the user looks at stay open as before.
