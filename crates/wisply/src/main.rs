@@ -2,6 +2,7 @@ mod call;
 mod client;
 mod codemode;
 mod daemon;
+mod goalbrake;
 mod headless;
 mod hook;
 mod host;
