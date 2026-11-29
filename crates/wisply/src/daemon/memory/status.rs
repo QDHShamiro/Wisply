@@ -6,7 +6,7 @@ use super::super::route::later;
 use super::super::{Daemon, config, game};
 use super::{chain, embed, index, learner, projects, with_store};
 
-const MEMORY_HELP: &str = "wisply memory [learn | on | off | lessons | unlearn <n> | bench | slim [--dry|--undo]]";
+const MEMORY_HELP: &str = "wisply memory [learn | on | off | lessons | unlearn <n> | bench | slim [--dry|--undo]] | search: wisply recall \"words\"";
 const FIX_CHARS: usize = 80;
 
 pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
@@ -21,6 +21,9 @@ pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "unlearn" => unlearn(d, c),
         "learn" => learn(d),
         "slim" => projects::slim(d, ctx, c),
+        "search" | "find" | "recall" => {
+            super::recall(d, ctx, &Call { name: "recall".into(), pos: c.pos[1..].to_vec(), flags: c.flags.clone() })
+        }
         "import" | "model" => Err(later(&format!("memory {sub}"))),
         _ => Err(Fail::hint(format!("unknown memory command '{sub}'"), MEMORY_HELP)),
     }
