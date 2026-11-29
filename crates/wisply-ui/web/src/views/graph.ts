@@ -5,10 +5,11 @@ import { KINDS, NEON, forget, packs, seed, swell, tint, type Attrs, type Kind } 
 import { curtain, fit, spotlight } from "./graph-light";
 import { motion } from "./graph-motion";
 import { box, brief, nameless, spread, type Spot } from "./graph-names";
+import { guard } from "./graph-glow";
 import { frame, idle } from "./graph-pace";
 import { scatter } from "./graph-place";
 import { sky } from "./graph-sky";
-import { crown, grow, LABEL_MIN, LABEL_SIZE, lift, rgba, stage, veil, type Crown } from "./graph-style";
+import { crown, grow, LABEL_MIN, LABEL_SIZE, lift, rgba, stage, veil, type Crown, type Stage } from "./graph-style";
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const REPORT_TOP = 10;
@@ -32,7 +33,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   const big = document.documentElement.dataset.theme !== "light";
   const { g, colors, names } = seed(data, css("--g-other"), big ? NEON : undefined);
   tint(g, scatter(g), colors, rgba(tones.edge), CROSS);
-  const k = big ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK)) : 1;
+  const k = big && !guard.plain ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK)) : 1;
   forget();
   const dome = big ? h("canvas", { class: "sky" }) : null;
   const canvas = h("div", { class: "canvas" });
@@ -330,7 +331,21 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   const teams = packs(g, colors, names);
   overview();
 
-  const live = stage(g, canvas, tones, k);
+  let live: Stage;
+  try {
+    live = stage(g, canvas, tones, k);
+  } catch {
+    if (k > 1) guard.pin();
+    mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.unsupported));
+    return () => {};
+  }
+  const lost = () => {
+    if (guard.plain) return;
+    guard.trip();
+    location.reload();
+  };
+  canvas.addEventListener("webglcontextlost", lost, true);
+  upper.addEventListener("webglcontextlost", lost, true);
   const filter = curtain(g, live);
   const { top, spot, ranked } = spotlight(g, filter.gone);
   live.addCustomLayerProgram("veil", "veil", veil(rgba(tones.dim), lift(rgba(tones.edge)), () => glow));

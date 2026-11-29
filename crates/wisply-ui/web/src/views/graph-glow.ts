@@ -19,7 +19,35 @@ const REACH_MAX = 400;
 const CROWD_FROM = 3000;
 const CROWD_MIN = 0.3;
 
+const PLAIN_KEY = "wisply.graph.plain";
+const read = (area: "sessionStorage" | "localStorage") => {
+  try {
+    return globalThis[area]?.getItem(PLAIN_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const write = (area: "sessionStorage" | "localStorage") => {
+  try {
+    globalThis[area]?.setItem(PLAIN_KEY, "1");
+  } catch {
+    return;
+  }
+};
+
 export const clock = { phase: 0 };
+
+export const guard = {
+  plain: read("sessionStorage") || read("localStorage"),
+  trip() {
+    this.plain = true;
+    write("sessionStorage");
+  },
+  pin() {
+    this.trip();
+    write("localStorage");
+  },
+};
 
 export function crowd(count: number): number {
   return count > CROWD_FROM ? Math.max(CROWD_MIN, Math.sqrt(CROWD_FROM / count)) : 1;
