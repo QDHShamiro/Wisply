@@ -129,7 +129,11 @@ fn close_due(d: &Daemon, ctxs: &mut Contexts, waits: &[Wait]) {
         let busy = waits.iter().any(|w| w.req.sid == sid);
         let Some(ctx) = ctxs.find(&sid) else { continue };
         if busy {
-            ctx.closing = now() + CLOSE_RETRY_S;
+            if ctx.closing > 0.0 {
+                ctx.closing = now() + CLOSE_RETRY_S;
+            } else {
+                ctx.used = now();
+            }
             continue;
         }
         ctx.closing = 0.0;

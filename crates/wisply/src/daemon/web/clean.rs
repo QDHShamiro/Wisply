@@ -29,6 +29,7 @@ fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, args: Map<String, Value>) -> Resul
 
 pub fn done(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let quiet = c.on("quiet");
+    ctx.hooked = true;
     let mut keep_open = scope(ctx);
     keep_open.insert("close".into(), json!(false));
     ctx.closing = 0.0;
