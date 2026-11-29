@@ -38,7 +38,10 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("page text and data", &["text", "read", "table", "fetch", "js", "net", "console", "listen", "watch", "clip"]),
     (
         "memory and code",
-        &["recall", "remember", "forget", "todo", "bug", "list", "wiki", "memory", "code", "hook", "grep", "squeeze"],
+        &[
+            "recall", "remember", "forget", "group", "todo", "bug", "list", "wiki", "memory", "code", "hook", "grep",
+            "squeeze",
+        ],
     ),
 ];
 const CLAIMED: &[&str] = &["look at pages and apps", "clicks and typing", "sequences and routines"];

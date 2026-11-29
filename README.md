@@ -176,6 +176,11 @@ vault/
 - **`recall "words"`** searches the vault, session notes, Claude's own memory files and the to-dos by words and by
   meaning, in any language. One line per note with the sentence that matches, near-identical notes folded into one,
   open to-dos that match listed first. `recall 42` opens one in full.
+- **Groups.** `remember "fact" --group unstable` (or `group:unstable,lore` in the words) files a note into one or more
+  groups, `recall group:unstable "who died"` searches only them, and `recall group:unstable` lists their titles, newest
+  first. A misspelled name takes the closest group, and when nothing inside matches it searches every note and says so.
+  The project folder a note was saved in counts as a group too. `wisply group` lists the groups, `group unstable 12 13`
+  or `--match "words"` sorts older notes in, and `groups: [a, b]` in the frontmatter of a vault file sets that file's groups.
 - **Notes write themselves.** After a session a local model drafts the notes. Drafts land in `Inbox/`:
   `wisply wiki` lists them, `wiki accept 3` files one into the right folder, `wiki drop 3` throws it away. No new drafts
   while 30 wait, so the inbox never floods.
@@ -674,8 +679,9 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 
 | | |
 |---|---|
-| Keep | `remember "fact" [--kind decision] [--global]` · "merk dir …" / "remember …" in a prompt · learned from finished sessions |
-| Find | `recall "words" [--all]` · `recall 42` · `forget 42` |
+| Keep | `remember "fact" [--kind decision] [--global] [--group a,b]` · "merk dir …" / "remember …" in a prompt · learned from finished sessions |
+| Find | `recall "words" [--all]` · `recall group:<name> ["words"]` · `recall 42` · `forget 42` |
+| Groups | `group` (list) · `group <name>` (its notes) · `group <name> 12 13` · `group <name> --match "words"` · `group <name> --drop 12` |
 | To-dos | `todo [--all]` · `todo add "task" [--kind bug\|feature\|task\|idea] [--prio high\|mid\|low] [--list x]` · `todo doing\|done\|drop\|open 12` · `todo wait 12 restart\|you` · `todo note 12 "text"` · `todo undo 12` · `todo tidy [--done 3,7] [--drop 4]` (lists to-dos with a passed date or no change for 14 days, closes only on ask) · `config list_tidy on\|off` (local model tidies open entries) |
 | Bugs | `bug add <server> "what is broken"` · `bug [server]` · `list [--warn] [--done]` · `list servers` · `list check [server]` · `list on\|off <server>` · `list log <server> <path>` · `list ignore 12` · `list accept\|reject 12` · `config servers_file <path>` |
 | Notes | `wiki` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |

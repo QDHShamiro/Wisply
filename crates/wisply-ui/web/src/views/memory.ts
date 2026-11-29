@@ -3,7 +3,7 @@ import { ago, debounce, h, mount, pick } from "../dom";
 import { T } from "../text";
 
 const SHELF_ORDER = ["", "user", "session", "vault", "claude", "sessions"];
-const state = { source: "", project: "", words: "", offset: 0 };
+const state = { source: "", project: "", group: "", words: "", offset: 0 };
 
 function shelfChips(data: MemoryData, redraw: () => void): HTMLElement {
   const counts = new Map(data.shelves.map((s) => [s.source, s.count]));
@@ -60,6 +60,7 @@ function noteRow(n: MemoryRow, redraw: () => void, say: (e: unknown) => void): H
     h("span", { class: "kind" }, T.memory.shelves[n.source] ?? (n.source || n.kind)),
     h("div", { class: "grow" }, h("div", { class: "ellipsis" }, n.title), n.snippet ? h("div", { class: "faint small ellipsis" }, n.snippet) : null),
     n.project ? h("span", { class: "tag" }, n.project) : null,
+    (n.groups ?? []).map((g) => h("span", { class: "tag group" }, g)),
     n.hits ? h("span", { class: "faint small" }, T.memory.hits(n.hits)) : null,
     h("span", { class: "when" }, T.ago(ago(n.updated))),
     h("span", { class: "acts" }, forget),
@@ -115,7 +116,7 @@ export async function memory(view: HTMLElement): Promise<() => void> {
       return null;
     });
     if (!data || !live || mine !== ask) return;
-    mount(top, shelfChips(data, () => void load()), projectPick(data, () => void load()));
+    mount(top, shelfChips(data, () => void load()), h("div", { class: "row" }, projectPick(data, () => void load()), groupPick(data, () => void load())));
     mount(body, rowsOf(data, () => void load(), fail), pager(data, () => void load()));
   };
   const words = h("input", { type: "search", placeholder: T.memory.find, value: state.words });
@@ -134,13 +135,19 @@ export async function memory(view: HTMLElement): Promise<() => void> {
 function projectPick(data: MemoryData, redraw: () => void): HTMLElement | null {
   if (!data.projects.length) return null;
   const choices = [{ value: "", label: T.memory.allProjects }, ...data.projects.map((p) => ({ value: p.name, label: p.name, hint: String(p.count) }))];
-  return h(
-    "div",
-    { class: "row" },
-    pick(choices, state.project, (v) => {
-      state.project = v;
-      state.offset = 0;
-      redraw();
-    }),
-  );
+  return pick(choices, state.project, (v) => {
+    state.project = v;
+    state.offset = 0;
+    redraw();
+  });
+}
+
+function groupPick(data: MemoryData, redraw: () => void): HTMLElement | null {
+  if (!data.groups?.length && !state.group) return null;
+  const choices = [{ value: "", label: T.memory.allGroups }, ...(data.groups ?? []).map((g) => ({ value: g.name, label: g.name, hint: String(g.count) }))];
+  return pick(choices, state.group, (v) => {
+    state.group = v;
+    state.offset = 0;
+    redraw();
+  });
 }

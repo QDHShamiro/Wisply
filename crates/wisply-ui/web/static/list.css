@@ -152,3 +152,8 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
   .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .entry-row > :nth-child(6) { display: none; }
 }
+.item .tag.group { background: var(--accent-soft); color: var(--accent); }
+.chips.groups { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chips.groups .chip a { color: var(--accent); text-decoration: none; }
+.chips.groups .x { padding: 0 2px; line-height: 1; }
+.chips.groups .group-add { flex: 1 1 140px; min-width: 120px; font-size: 12.5px; padding: 3px 8px; }

@@ -46,7 +46,8 @@ const SYSTEM: &[&str] = &[
     "local-url",
     "insight",
 ];
-const MEMORY: &[&str] = &["remember", "recall", "forget", "todo", "bug", "list", "memory", "hook", "wiki", "code"];
+const MEMORY: &[&str] =
+    &["remember", "recall", "forget", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code"];
 const MEMORY_LANE: &[&str] = &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify"];
 const HOOK_LANE: &[&str] = &["suggest", "hook"];
 pub const SHARED: &[&str] = &["snap", "click", "type", "press", "shot", "scroll", "hover", "drag"];
@@ -244,7 +245,7 @@ mod tests {
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain bug call channels check claude click clip close code codemode config console contact \
                     contacts demo desktop dialog dismiss do doctor done downloads drag expect ext-reload fetch fill focus forget forward \
-                    frames go grep headless help hover improve inbox insight install js keep keys kit launch learn lint list listen local \
+                    frames go grep group headless help hover improve inbox insight install js keep keys kit launch learn lint list listen local \
                     log mcp memory mobile more net notify open pc peek phone press progress pupil read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop tab table tabs text think todo tokens tools type ui uninstall unread update upload version \

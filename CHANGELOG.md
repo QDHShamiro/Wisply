@@ -7,6 +7,31 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-11-29
+
+### Added
+- Memory groups. `remember "fact" --group unstable` (or `group:unstable,lore` in the words) files a note into one or
+  more groups, and `recall group:unstable "who died"` (or `--group unstable`) searches only them. The filter runs inside
+  the search, so a small group is not pushed out by thousands of other notes. `recall group:unstable` with no words
+  lists the titles, newest first. A misspelled or unknown name takes the closest group (`group unstabel -> unstable`).
+  When nothing inside the group matches, it searches every note and says so, and each line names its groups
+  (`fact {unstable}: ...`). The project folder a note was saved in counts as a group of the same name.
+- `wisply group` lists the groups (sorted-in ones first, then the biggest project folders, 20 lines at most).
+  `group <name>` lists one, `group <name> 12 13` or `group <name> --match "words"` sorts older notes in, and `--drop`
+  takes them out. Vault files set their own groups with `groups: [a, b]` (or `group:`, or a `- name` list) in the
+  frontmatter. Groups set by hand survive a vault resync. `recall 42` shows a note's groups.
+- The window shows groups as tags on every note, has a group picker in the memory list, and lets you add or remove a
+  note's groups on its page. A `group:<name>` search works there too.
+- Measured on a copy of a real memory (20,618 notes, 10 of them in `unstable`), six questions about one topic without
+  naming it: answers shrink from about 1,090 to 740 characters (about 270 to 185 tokens, -32 %). Notes on the topic go
+  from 11 of 36 lines to 22 of 22, so each useful line costs about 50 instead of 150 tokens (-66 %). Speed stays the
+  same (about 140 ms per call, most of it process start).
+
+### Fixed
+- The graph in the window no longer turns white on the galaxy halo (ANGLE/D3D11 lost the WebGL2 context), and dense
+  graphs keep readable clusters.
+- The pupil loads its model early and caches speech, so the first answer comes sooner.
+
 ## [3.10.0] - 2026-11-29
 
 ### Added

@@ -11,7 +11,7 @@ use wisply_memory::{
 };
 
 use super::super::game;
-use super::{hook, shown, todo_hits};
+use super::{Found, hook, shown, todo_hits};
 
 mod label;
 
@@ -247,7 +247,9 @@ fn answers(s: &mut Store, asked: &[&Question], cache: &HashMap<String, Vec<f32>>
         let mut row = judge(q, &hits.iter().map(|h| h.note.id).collect::<Vec<_>>());
         row.ms = ms;
         let todos = todo_hits(s, &q.query)?;
-        row.chars = shown(&hits, &todos, &q.project, &q.query, "").chars().count();
+        let groups = s.groups_of(&hits.iter().map(|h| h.note.id).collect::<Vec<_>>())?;
+        let found = Found { hits, todos, groups, here: q.project.clone(), why: String::new(), inside: None };
+        row.chars = shown(&found, &q.query, "").chars().count();
         let hinted = hook::hints(s, &q.query, &q.project, vec)?;
         row.hint(q, &hinted.iter().take(hook::HINTS).map(|h| h.note.id).collect::<Vec<_>>());
         rows.push(row);

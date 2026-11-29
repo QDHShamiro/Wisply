@@ -4,6 +4,7 @@ mod board;
 mod expand;
 mod extra;
 mod family;
+mod groups;
 mod growth;
 mod learner;
 mod lessons;
@@ -30,6 +31,7 @@ pub use bench::{
 pub use board::{Card, Graph, Node, Run, links};
 pub use expand::{near, stem_word};
 pub use family::root as family_root;
+pub use groups::{BY_USER, BY_VAULT, GroupCount, closest as closest_group, group_name, group_names};
 pub use growth::DayCount;
 pub use learner::{Due, Record, Unsummarized, points, titled};
 pub use lessons::Lesson;
