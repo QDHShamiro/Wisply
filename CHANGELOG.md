@@ -13,6 +13,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   to report what is left on an open-ended goal. Seven `/goal` sessions with 2,000 to 3,800 requests each made 45 % of
   one week's usage. The hook reads only the new part of the transcript (about 150 ms, also for a 6.5 MB one).
 
+### Fixed
+- `wisply memory search <words>` (also `memory find`, `memory recall`) runs `recall` instead of failing as an unknown
+  memory command; AIs reached for it in the command log.
+
 ## [3.9.0] - 2026-11-28
 
 ### Added
