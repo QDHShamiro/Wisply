@@ -14,29 +14,43 @@ const LIST_MAX: usize = 20;
 const GROUPS_SHOWN: usize = 20;
 const MATCH_SHOWN: usize = 5;
 
+/// Where `group:<name>` words count: anywhere (a search), or only before the first other word
+/// (a fact to remember, which may well mention `group:` in its text).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Where {
+    Anywhere,
+    Lead,
+}
+
 /// Takes `group:<name>` (a word of its own or the start of one) and `--group <name>` out of the
 /// words. Returns the group as typed (names joined by commas) and the rest as one line.
-pub(super) fn split(c: &Call) -> (Option<String>, String) {
+pub(super) fn split(c: &Call, at: Where) -> (Option<String>, String) {
     let flag = c.val("group").filter(|g| !g.trim().is_empty()).map(String::from);
-    let (typed, rest) = split_words(c.pos.iter().flat_map(|p| p.split_whitespace()));
+    let (typed, rest) = split_words(c.pos.iter().flat_map(|p| p.split_whitespace()), at);
     let group = [flag, typed].into_iter().flatten().collect::<Vec<_>>().join(",");
     (Some(group).filter(|g| !g.is_empty()), rest)
 }
 
+/// A typed group list: letters, digits, '-', '_' and commas only, so `group:<name>` or
+/// `group:` before a sentence stays text.
+fn names_only(raw: &str) -> bool {
+    !raw.is_empty() && raw.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | ','))
+}
+
 /// The `group:<name>` words out of a line of words (see `split`).
-pub(super) fn split_words<'a>(all: impl Iterator<Item = &'a str>) -> (Option<String>, String) {
+pub(super) fn split_words<'a>(all: impl Iterator<Item = &'a str>, at: Where) -> (Option<String>, String) {
     let mut names: Vec<String> = Vec::new();
     let mut rest: Vec<&str> = Vec::new();
     let mut words = all.peekable();
     while let Some(w) = words.next() {
-        let Some(name) = w.get(..PREFIX.len()).filter(|p| p.eq_ignore_ascii_case(PREFIX)).map(|_| &w[PREFIX.len()..])
-        else {
-            rest.push(w);
-            continue;
-        };
-        match name {
-            "" => names.extend(words.next().map(String::from)),
-            _ => names.push(name.to_string()),
+        let open = at == Where::Anywhere || rest.is_empty();
+        let tail = w.get(..PREFIX.len()).filter(|p| open && p.eq_ignore_ascii_case(PREFIX)).map(|_| &w[PREFIX.len()..]);
+        match tail {
+            Some("") if words.peek().is_some_and(|next| names_only(next)) => {
+                names.extend(words.next().map(String::from))
+            }
+            Some(name) if names_only(name) => names.push(name.to_string()),
+            _ => rest.push(w),
         }
     }
     let group = Some(names.join(",")).filter(|g| !g.is_empty());
@@ -214,15 +228,42 @@ mod tests {
         c
     }
 
+    fn any(pos: &[&str], group: Option<&str>) -> (Option<String>, String) {
+        split(&call(pos, group), Where::Anywhere)
+    }
+
+    fn lead(pos: &[&str]) -> (Option<String>, String) {
+        split(&call(pos, None), Where::Lead)
+    }
+
     #[test]
     fn the_group_comes_out_of_the_words_in_every_spelling() {
-        assert_eq!(split(&call(&["group:unstable", "who died"], None)), (Some("unstable".into()), "who died".into()));
-        assert_eq!(split(&call(&["Group:Unstable who  died"], None)), (Some("Unstable".into()), "who died".into()));
-        assert_eq!(split(&call(&["who died", "group:", "lore"], None)), (Some("lore".into()), "who died".into()));
-        assert_eq!(split(&call(&["who died"], Some("unstable"))), (Some("unstable".into()), "who died".into()));
-        assert_eq!(split(&call(&["group:a", "x"], Some("b"))), (Some("b,a".into()), "x".into()));
-        assert_eq!(split(&call(&["groups are fine"], None)), (None, "groups are fine".into()));
-        assert_eq!(split(&call(&["group:unstable"], None)), (Some("unstable".into()), String::new()));
+        assert_eq!(any(&["group:unstable", "who died"], None), (Some("unstable".into()), "who died".into()));
+        assert_eq!(any(&["Group:Unstable who  died"], None), (Some("Unstable".into()), "who died".into()));
+        assert_eq!(any(&["who died", "group:", "lore"], None), (Some("lore".into()), "who died".into()));
+        assert_eq!(any(&["who died"], Some("unstable")), (Some("unstable".into()), "who died".into()));
+        assert_eq!(any(&["group:a", "x"], Some("b")), (Some("b,a".into()), "x".into()));
+        assert_eq!(any(&["groups are fine"], None), (None, "groups are fine".into()));
+        assert_eq!(any(&["group:unstable"], None), (Some("unstable".into()), String::new()));
+        assert_eq!(any(&["group:unstable,lore x"], None), (Some("unstable,lore".into()), "x".into()));
+    }
+
+    #[test]
+    fn a_fact_that_mentions_group_keeps_its_words() {
+        let fact = "Groups: recall group:<name> \"words\" searches one";
+        assert_eq!(lead(&[fact]), (None, fact.into()), "no group name after group:");
+        assert_eq!(lead(&["use group:unstable to search"]), (None, "use group:unstable to search".into()));
+        assert_eq!(
+            lead(&["group:lore", "Leo died, group:x is text"]),
+            (Some("lore".into()), "Leo died, group:x is text".into())
+        );
+        assert_eq!(
+            lead(&["group: Leo died"]),
+            (Some("Leo".into()), "died".into()),
+            "a bare group: takes the next name"
+        );
+        assert_eq!(any(&["group: (who)"], None), (None, "group: (who)".into()));
+        assert_eq!(any(&["who is group:<name>"], None), (None, "who is group:<name>".into()));
     }
 
     #[test]

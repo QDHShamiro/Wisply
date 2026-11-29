@@ -7,6 +7,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-11-29
+
+### Fixed
+- `remember` takes `group:<name>` only at the start of the fact, so a fact that mentions `recall group:unstable` keeps
+  those words and lands in no group. Anywhere else, `group:` counts only when a group name follows it, not
+  `group:<name>`, `group: (who)` or the like.
+
 ## [4.0.0] - 2026-11-29
 
 ### Added

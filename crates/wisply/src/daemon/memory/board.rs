@@ -187,7 +187,7 @@ fn todo_add(d: &Daemon, c: &Call) -> Result<Value, Fail> {
 
 fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
     let line = c.val("words").map_or_else(|| c.pos[1..].join(" "), String::from);
-    let (raw, text) = group::split_words(line.split_whitespace());
+    let (raw, text) = group::split_words(line.split_whitespace(), group::Where::Anywhere);
     let inside = match &raw {
         Some(r) => group::resolve(d, r)?,
         None => None,
