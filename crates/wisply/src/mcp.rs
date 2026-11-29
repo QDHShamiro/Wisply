@@ -20,7 +20,7 @@ const DESCRIPTION: &str = concat!(
     "press Enter | text | read <url> | do \"a; b\" | windows | snap w2 | click d5 | read w2 (OCR) | ",
     "watch <video url|file|e40> | reply \"@Name\" \"hi\" --wait | inbox \"@Name\" | listen (sound) | keys. ",
     "Refs: e web, d app, o screen text, w window, t tab. -f after an action shows its result. ",
-    "Ask the user by phone ring and get the answer: call ask \"<question>\" --choices yes,no --wait 90 (blocks, prints the answer). Repeated task: run <name or words>. Memory: recall \"words\" | remember \"fact\" | todo add \"task\". More: help. ",
+    "Ask the user by phone ring and get the answer: call ask \"<question>\" --choices yes,no --wait 90 (blocks, prints the answer). Repeated task: run <name or words>. Memory: recall \"words\" | recall group:<name> \"words\" (one group only, fewer tokens) | remember \"fact\" --group <name> | todo add \"task\". More: help. ",
     "Many steps at once (code mode): code = JavaScript with await wisply`snap -f x`, $`git status`, read/write/edit/glob ",
     "and Promise.all; only the result comes back (help codemode)"
 );

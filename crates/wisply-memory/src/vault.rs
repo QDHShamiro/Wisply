@@ -5,8 +5,9 @@ use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 use regex::Regex;
-use rusqlite::params;
+use rusqlite::{Transaction, params};
 
+use super::groups::{group_names, set_vault_groups};
 use super::store::Store;
 use super::text::{oneline, scrub};
 
@@ -14,6 +15,7 @@ const BODY_CHARS: usize = 12_000;
 const TITLE_CHARS: usize = 200;
 const SKIP: &[&str] = &[".obsidian", ".obsidian-mcp", ".trash", "templates", ".git"];
 const NESTED: &str = "metadata";
+const GROUP_KEYS: &[&str] = &["group", "groups"];
 const INDEXES: &[&str] = &["MEMORY.md", super::projects::PROJECTS];
 const KIND_DIRS: &[(&str, &str)] = &[
     ("knowledge/mistakes", "mistake"),
@@ -35,6 +37,7 @@ pub struct Page {
     pub kind: String,
     pub title: String,
     pub body: String,
+    pub groups: Vec<String>,
 }
 
 pub(crate) fn posix(p: &Path) -> String {
@@ -47,6 +50,12 @@ pub(crate) fn front(text: &str) -> (HashMap<String, String>, &str) {
     let mut parent = String::new();
     for line in m[1].lines() {
         let nested = line.starts_with([' ', '\t']);
+        if let Some(item) = line.trim().strip_prefix("- ").filter(|_| nested && GROUP_KEYS.contains(&parent.as_str())) {
+            let all: &mut String = meta.entry("groups".to_string()).or_default();
+            all.push(',');
+            all.push_str(item.trim().trim_matches(['"', '\'']));
+            continue;
+        }
         let Some((k, v)) = line.split_once(':') else { continue };
         let (k, v) = (k.trim().to_lowercase(), v.trim().trim_matches(['"', '\'']).to_string());
         if !nested {
@@ -98,9 +107,16 @@ pub fn parse(text: &str, rel: &str, claude: bool, inbox: &str) -> Page {
             Some(d) => format!("{d}\n{body}"),
             None => body.to_string(),
         };
-        return Page { project: String::new(), kind, title, body };
+        return Page { project: String::new(), kind, title, body, groups: groups_of(&meta) };
     }
-    Page { project: project_of_rel(rel, &meta), kind: kind_of(rel, inbox), title, body: body.to_string() }
+    let groups = groups_of(&meta);
+    Page { project: project_of_rel(rel, &meta), kind: kind_of(rel, inbox), title, body: body.to_string(), groups }
+}
+
+/// `group: unstable`, `groups: unstable, edits`, `groups: [a, b]` or a `- name` list below it.
+fn groups_of(meta: &HashMap<String, String>) -> Vec<String> {
+    let raw: Vec<&str> = GROUP_KEYS.iter().filter_map(|k| meta.get(*k)).map(String::as_str).collect();
+    group_names(&raw.join(","))
 }
 
 pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
@@ -140,6 +156,35 @@ pub(crate) fn mtime(p: &Path) -> Option<f64> {
     fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
 }
 
+/// Writes one file page as a note (new or in place, so its number and groups set by hand stay),
+/// then the groups named at the top of the file.
+fn put_page(
+    tx: &Transaction,
+    old: Option<i64>,
+    page: &Page,
+    (source, origin): (&str, &str),
+    t: f64,
+) -> rusqlite::Result<i64> {
+    let title = oneline(&scrub(&page.title), TITLE_CHARS);
+    let body: String = scrub(page.body.trim()).chars().take(BODY_CHARS).collect();
+    let id = if let Some(id) = old {
+        tx.execute(
+            "update notes set project = ?1, kind = ?2, title = ?3, body = ?4, updated = ?5 where id = ?6",
+            params![page.project, page.kind, title, body, t, id],
+        )?;
+        id
+    } else {
+        tx.execute(
+            "insert into notes(project, kind, title, body, files, source, created, updated, origin) \
+             values (?1, ?2, ?3, ?4, '[]', ?5, ?6, ?6, ?7)",
+            params![page.project, page.kind, title, body, source, t, origin],
+        )?;
+        tx.last_insert_rowid()
+    };
+    set_vault_groups(tx, id, &page.groups)?;
+    Ok(id)
+}
+
 impl Store {
     fn index_source(&mut self, source: &str, bases: &[PathBuf], claude: bool, inbox: &str) -> rusqlite::Result<usize> {
         let mut have: HashMap<String, (i64, f64)> = HashMap::new();
@@ -172,19 +217,7 @@ impl Store {
                 }
                 let Ok(raw) = fs::read(&p) else { continue };
                 let page = parse(&String::from_utf8_lossy(&raw), &rel, claude, inbox);
-                let title = oneline(&scrub(&page.title), TITLE_CHARS);
-                let body: String = scrub(page.body.trim()).chars().take(BODY_CHARS).collect();
-                match old {
-                    Some((id, _)) => tx.execute(
-                        "update notes set project = ?1, kind = ?2, title = ?3, body = ?4, updated = ?5 where id = ?6",
-                        params![page.project, page.kind, title, body, t, id],
-                    )?,
-                    None => tx.execute(
-                        "insert into notes(project, kind, title, body, files, source, created, updated, origin) \
-                         values (?1, ?2, ?3, ?4, '[]', ?5, ?6, ?6, ?7)",
-                        params![page.project, page.kind, title, body, source, t, origin],
-                    )?,
-                };
+                put_page(&tx, old.map(|(id, _)| id), &page, (source, &origin), t)?;
                 changed += 1;
             }
         }

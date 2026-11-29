@@ -154,6 +154,8 @@ export async function note(view: HTMLElement, spec: { id?: number; title?: strin
     n.links.map((l) => h("a", { href: `#/t/${enc(l)}` }, l)),
     n.tags.length ? h("h2", {}, T.note.tags) : null,
     n.tags.length ? h("div", { class: "chips" }, n.tags.map((t) => h("span", { class: "chip" }, `#${t}`))) : null,
+    h("h2", {}, T.note.groups),
+    groupBox(n),
     ...seenPanel(n.seen),
   );
   mount(
@@ -187,4 +189,30 @@ export async function note(view: HTMLElement, spec: { id?: number; title?: strin
     timer();
     editor?.destroy();
   };
+}
+
+/** The groups of a note as chips (× takes it out) and a field that puts it in another one. */
+function groupBox(n: Note): HTMLElement {
+  const box = h("div", { class: "chips groups" });
+  const set = async (name: string, drop: boolean) => {
+    const r = await board<{ groups: string[] }>("group", String(n.id), name, ...(drop ? ["--drop"] : []));
+    n.groups = r.groups;
+    draw();
+  };
+  const field = h("input", { type: "text", class: "group-add", placeholder: T.note.addGroup });
+  field.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || !field.value.trim()) return;
+    void set(field.value.trim(), false);
+    field.value = "";
+  });
+  const draw = () =>
+    mount(
+      box,
+      ...(n.groups ?? []).map((g) =>
+        h("span", { class: "chip" }, h("a", { href: `#/search/${enc(`group:${g}`)}` }, g), " ", h("button", { class: "ghost x", title: T.note.dropGroup(g), onclick: () => void set(g, true) }, "×")),
+      ),
+      field,
+    );
+  draw();
+  return box;
 }

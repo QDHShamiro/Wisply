@@ -12,12 +12,12 @@ use wisply_memory::{Note, links};
 
 use super::super::ctx::Ctx;
 use super::super::{Daemon, config};
-use super::{QUERY_BUDGET, embed, index, with_store};
+use super::{QUERY_BUDGET, embed, group, index, with_store};
 
 const USAGE: &str = "wisply board home | pulse | project <name> | note <id> | save <path> --mtime <ms> | todo <id> <status> | \
-                     todo-add <project> <task> | search <words> | graph [project] | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] | blind | blind-pick <run> <n> 1|2|same | \
+                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] | blind | blind-pick <run> <n> 1|2|same | \
                      headroom [today|<days>|all] | learning | skills | \
-                     memory [--source s --project p --words w --offset n] | forget <id> | intelligence [days|all] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
+                     memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
 const MEMORY_PAGE: usize = 200;
 const SNIPPET: usize = 160;
 const NOTES_SHOWN: usize = 400;
@@ -45,6 +45,18 @@ fn mtime(path: &Path) -> u64 {
 fn note_json(n: &Note) -> Value {
     json!({"id": n.id, "title": n.title, "project": n.project, "kind": n.kind, "source": n.source,
            "updated": n.updated, "path": n.path().unwrap_or("")})
+}
+
+/// Adds to each row the groups its note was put in.
+fn grouped(d: &Daemon, rows: &mut [Value]) -> Result<(), Fail> {
+    let ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+    let all = with_store(d, |s| s.groups_of(&ids))?;
+    for row in rows {
+        if let Some(g) = row["id"].as_i64().and_then(|id| all.get(&id)) {
+            row["groups"] = json!(g);
+        }
+    }
+    Ok(())
 }
 
 fn tags(body: &str) -> Vec<String> {
@@ -127,6 +139,7 @@ fn note_view(d: &Daemon, c: &Call) -> Result<Value, Fail> {
     out["links"] = json!(links(&body));
     out["tags"] = json!(tags(&body));
     out["backlinks"] = json!(back);
+    out["groups"] = json!(with_store(d, |s| s.groups_of(&[n.id]))?.remove(&n.id).unwrap_or_default());
     out["seen"] = super::seen::note(d, &n)?;
     Ok(out)
 }
@@ -173,14 +186,43 @@ fn todo_add(d: &Daemon, c: &Call) -> Result<Value, Fail> {
 }
 
 fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
-    let text = c.val("words").map_or_else(|| c.pos[1..].join(" "), String::from);
+    let line = c.val("words").map_or_else(|| c.pos[1..].join(" "), String::from);
+    let (raw, text) = group::split_words(line.split_whitespace());
+    let inside = match &raw {
+        Some(r) => group::resolve(d, r)?,
+        None => None,
+    };
+    let said = match (&raw, &inside) {
+        (Some(r), None) => format!("no group {r}, searched everywhere"),
+        (_, Some((_, fixed))) => fixed.clone(),
+        _ => String::new(),
+    };
     if text.trim().is_empty() {
-        return Ok(json!({"hits": []}));
+        let Some((name, _)) = &inside else { return Ok(json!({"hits": [], "said": said})) };
+        let (_, notes) = with_store(d, |s| s.group_notes(name, HITS))?;
+        let mut hits: Vec<Value> = notes.iter().map(note_json).collect();
+        grouped(d, &mut hits)?;
+        return Ok(json!({"hits": hits, "group": name, "said": said}));
     }
     let vec = embed::embed(&d.home, std::slice::from_ref(&text), true, QUERY_BUDGET).ok().and_then(|mut v| v.pop());
     let scope = c.val("project").unwrap_or("");
-    let hits = with_store(d, |s| s.search(&text, scope, HITS, vec.as_deref(), 0.0))?;
-    let hits: Vec<Value> = hits
+    let ids = match &inside {
+        Some((name, _)) => Some(with_store(d, |s| s.group_members(name))?),
+        None => None,
+    };
+    let mut found = with_store(d, |s| s.search_in(&text, scope, HITS, vec.as_deref(), 0.0, ids.as_ref()))?;
+    let mut said = said;
+    if found.is_empty()
+        && let Some((name, _)) = &inside
+    {
+        found = with_store(d, |s| s.search(&text, scope, HITS, vec.as_deref(), 0.0))?;
+        said = [said.as_str(), &format!("nothing in group {name}, searched everywhere")]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
+    let mut hits: Vec<Value> = found
         .iter()
         .map(|h| {
             let mut n = note_json(&h.note);
@@ -189,20 +231,22 @@ fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
             n
         })
         .collect();
-    Ok(json!({"hits": hits}))
+    grouped(d, &mut hits)?;
+    Ok(json!({"hits": hits, "group": inside.map(|(n, _)| n), "said": said}))
 }
 
 fn memory(d: &Daemon, c: &Call) -> Result<Value, Fail> {
     let arg = |k: &str| c.val(k).unwrap_or("").trim().to_string();
-    let (source, project, words) = (arg("source"), arg("project"), arg("words"));
+    let (source, project, words, set) = (arg("source"), arg("project"), arg("words"), arg("group"));
     let offset: usize = c.val("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
     let sessions = source == "sessions";
-    let (shelves, projects, runs_all) =
-        with_store(d, |s| Ok((s.shelves()?, s.note_projects()?, s.runs_total("", "")?)))?;
+    let (shelves, projects, runs_all, sets) =
+        with_store(d, |s| Ok((s.shelves()?, s.note_projects()?, s.runs_total("", "")?, s.groups()?)))?;
     let mut out = json!({
         "shelves": shelves.iter().map(|(k, n)| json!({"source": k, "count": n})).collect::<Vec<_>>(),
         "sessions_total": runs_all,
         "projects": projects.iter().map(|(p, n)| json!({"name": p, "count": n})).collect::<Vec<_>>(),
+        "groups": sets.iter().filter(|g| !g.folder).map(|g| json!({"name": g.name, "count": g.notes})).collect::<Vec<_>>(),
         "page": MEMORY_PAGE, "offset": offset,
     });
     if sessions {
@@ -216,9 +260,9 @@ fn memory(d: &Daemon, c: &Call) -> Result<Value, Fail> {
             .collect();
         return Ok(out);
     }
-    let (notes, total) = with_store(d, |s| s.notes_page(&source, &project, &words, MEMORY_PAGE, offset))?;
+    let (notes, total) = with_store(d, |s| s.notes_page(&source, &project, &words, &set, MEMORY_PAGE, offset))?;
     out["total"] = json!(total);
-    out["rows"] = notes
+    let mut rows: Vec<Value> = notes
         .iter()
         .map(|n| {
             let mut row = note_json(n);
@@ -227,6 +271,8 @@ fn memory(d: &Daemon, c: &Call) -> Result<Value, Fail> {
             row
         })
         .collect();
+    grouped(d, &mut rows)?;
+    out["rows"] = json!(rows);
     Ok(out)
 }
 
@@ -361,6 +407,7 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "todo" => todo(d, c)?,
         "todo-add" => todo_add(d, c)?,
         "search" => search(d, c)?,
+        "group" => group::board(d, c)?,
         "graph" => graph(d, c)?,
         "live" => live(d)?,
         "side" => side_view(d)?,

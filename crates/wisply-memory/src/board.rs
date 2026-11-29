@@ -136,18 +136,26 @@ impl Store {
         source: &str,
         project: &str,
         words: &str,
+        group: &str,
         limit: usize,
         offset: usize,
     ) -> rusqlite::Result<(Vec<Note>, i64)> {
         let like = if words.trim().is_empty() { String::new() } else { format!("%{}%", like_escape(words.trim())) };
+        let members = if group.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&self.group_members(group)?.into_iter().collect::<Vec<_>>()).unwrap_or_default()
+        };
         let filter = "from notes where (?1 = '' or source = ?1) and (?2 = '' or project = ?2) \
-                      and (?3 = '' or title like ?3 escape '\\' or body like ?3 escape '\\')";
-        let total = self
-            .db
-            .query_row(&format!("select count(*) {filter}"), params![source, project, like], |r| r.get::<_, i64>(0))?;
-        let mut stmt = self.db.prepare(&format!("select * {filter} order by updated desc limit ?4 offset ?5"))?;
+                      and (?3 = '' or title like ?3 escape '\\' or body like ?3 escape '\\') \
+                      and (?4 = '' or id in (select value from json_each(?4)))";
+        let total =
+            self.db.query_row(&format!("select count(*) {filter}"), params![source, project, like, members], |r| {
+                r.get::<_, i64>(0)
+            })?;
+        let mut stmt = self.db.prepare(&format!("select * {filter} order by updated desc limit ?5 offset ?6"))?;
         let rows = stmt
-            .query_map(params![source, project, like, limit as i64, offset as i64], note_of)?
+            .query_map(params![source, project, like, members, limit as i64, offset as i64], note_of)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok((rows, total))
     }
@@ -351,12 +359,18 @@ mod tests {
         .unwrap();
         assert_eq!(s.shelves().unwrap(), [("vault".to_string(), 2), ("user".to_string(), 1)]);
         assert_eq!(s.note_projects().unwrap().len(), 2);
-        let (rows, total) = s.notes_page("", "Alpha", "", 10, 0).unwrap();
+        let (rows, total) = s.notes_page("", "Alpha", "", "", 10, 0).unwrap();
         assert_eq!((rows.len(), total), (2, 2));
-        let (rows, total) = s.notes_page("vault", "", "50%", 10, 0).unwrap();
+        let (rows, total) = s.notes_page("vault", "", "50%", "", 10, 0).unwrap();
         assert_eq!((rows.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), total), (vec!["Plan"], 1));
-        let (rows, total) = s.notes_page("", "", "", 1, 1).unwrap();
+        let (rows, total) = s.notes_page("", "", "", "", 1, 1).unwrap();
         assert_eq!((rows.len(), total), (1, 3));
+        let port = s.notes_page("", "", "8080", "", 1, 0).unwrap().0[0].id;
+        s.group_add(&[port], &["net".into()], crate::BY_USER).unwrap();
+        let (rows, total) = s.notes_page("", "", "", "net", 10, 0).unwrap();
+        assert_eq!((rows[0].id, total), (port, 1));
+        assert_eq!(s.notes_page("", "", "", "alpha", 10, 0).unwrap().1, 2, "the folder Alpha is a group");
+        assert_eq!(s.notes_page("", "", "", "nothing", 10, 0).unwrap().1, 0, "an empty group shows nothing");
         s.session_seen("sid1", "Alpha", "/x", "", false).unwrap();
         assert!(s.runs_page("", "", 0.0, 10, 0).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&home);

@@ -103,6 +103,7 @@ export type MemoryData = {
   shelves: { source: string; count: number }[];
   sessions_total: number;
   projects: { name: string; count: number }[];
+  groups: { name: string; count: number }[];
   page: number;
   offset: number;
   total: number;
@@ -133,7 +134,7 @@ export type InsightFinding = { kind: string; cmd: string; text: string; proof: s
 export type Light = { tone: "good" | "warn" | "bad"; err_pct: number; avg_ms: number; runs: number };
 export type Insight = { commands: InsightCmd[]; failures: InsightFailure[]; findings: InsightFinding[]; light: Light };
 export type Side = { light: Light; badges: { todos: number; insight: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean };
-export type NoteRow = { id: number; title: string; project: string; kind: string; source: string; updated: number; path: string };
+export type NoteRow = { id: number; title: string; project: string; kind: string; source: string; updated: number; path: string; groups?: string[] };
 export type Todo = { id: number; task: string; status: string; list: string; note: string; updated: number };
 export type Run = { id: string; title: string; summary: string; next: string; last: number; status: string };
 export type Project = { name: string; about: string; notes: NoteRow[]; todos: Todo[]; sessions: Run[] };

@@ -8,6 +8,7 @@ mod coach_read;
 mod code;
 mod early;
 mod embed;
+mod group;
 mod growth;
 pub(in crate::daemon) mod handoff;
 mod hook;
@@ -28,6 +29,7 @@ mod watch;
 mod wiki;
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::thread;
 use std::time::Duration;
 
@@ -64,6 +66,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "recall" => recall(d, ctx, c),
         "remember" => remember(d, ctx, c),
         "forget" => forget(d, c),
+        "group" => group::group(d, c),
         "todo" => list::todo(d, ctx, c),
         "bug" => list::bug(d, ctx, c),
         "list" => list::list(d, ctx, c),
@@ -112,7 +115,7 @@ fn ident(text: &str) -> Result<i64, Fail> {
     text.trim().trim_start_matches('#').parse().map_err(|_| fail())
 }
 
-fn line(n: &Note, other: bool, want: &[String]) -> String {
+fn line(n: &Note, other: bool, want: &[String], groups: &[String]) -> String {
     let body = if !n.body.is_empty() && n.kind != "session" {
         snippet(&n.body, &n.title, want, BODY_LINE)
     } else {
@@ -124,7 +127,8 @@ fn line(n: &Note, other: bool, want: &[String]) -> String {
         _ => "",
     };
     let place = if other && !n.project.is_empty() { format!(" [{}]", n.project) } else { String::new() };
-    let mut out = format!("#{} {} {}{place}{tag}: {}", n.id, day(n.updated), n.kind, oneline(&n.title, LINE));
+    let sets = if groups.is_empty() { String::new() } else { format!(" {{{}}}", groups.join(",")) };
+    let mut out = format!("#{} {} {}{place}{sets}{tag}: {}", n.id, day(n.updated), n.kind, oneline(&n.title, LINE));
     if !body.is_empty() && !out.to_lowercase().contains(&body.to_lowercase()) {
         out.push_str(&format!(" | {body}"));
     }
@@ -135,14 +139,14 @@ fn line(n: &Note, other: bool, want: &[String]) -> String {
     out
 }
 
-fn full_note(n: &Note) -> String {
+fn full_note(n: &Note, groups: &[String]) -> String {
     let files = n.path().map(String::from).unwrap_or_else(|| {
         let list: Vec<String> = serde_json::from_str(&n.files).unwrap_or_default();
         list.into_iter().take(FILES_SHOWN).collect::<Vec<_>>().join(", ")
     });
     let session: String = n.session.chars().take(SESSION_CHARS).collect();
     format!(
-        "#{} {} {} [{}, {}, {}]\n{}{}{}",
+        "#{} {} {} [{}, {}, {}]\n{}{}{}{}",
         n.id,
         date(n.updated),
         n.kind,
@@ -152,60 +156,96 @@ fn full_note(n: &Note) -> String {
         n.title,
         if n.body.is_empty() { String::new() } else { format!("\n{}", n.body) },
         if files.is_empty() { String::new() } else { format!("\nfiles: {files}") },
+        if groups.is_empty() { String::new() } else { format!("\ngroups: {}", groups.join(", ")) },
     )
 }
 
 fn recall(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
-    if c.pos.is_empty() {
+    let (group, text) = group::split(c);
+    if text.is_empty() && group.is_none() {
         return Err(Fail::hint(
             "recall needs words or a number",
-            "wisply recall \"how did we deploy\" | wisply recall 42",
+            "wisply recall \"how did we deploy\" | wisply recall group:<name> \"words\" | wisply recall 42",
         ));
     }
-    if let [one] = c.pos.as_slice()
-        && is_ident(one)
-    {
-        let id = ident(one)?;
-        let found = with_store(d, |s| {
-            let n = s.note(id)?;
-            if n.is_some() {
-                s.touch(&[id])?;
-                s.used(&[id], &ctx.sid, "open")?;
-            }
-            Ok(n)
-        })?;
-        return found
-            .map(|n| full_note(&n))
-            .ok_or_else(|| Fail::hint(format!("no note #{id}"), "wisply recall \"<words>\""));
+    if group.is_none() && is_ident(&text) {
+        return open_note(d, ctx, ident(&text)?);
     }
-    let text = c.pos.join(" ");
-    let here = project(ctx, c);
-    let (vec, why) = match embed::embed(&d.home, std::slice::from_ref(&text), true, QUERY_BUDGET) {
+    match group {
+        Some(raw) => group::recall(d, ctx, c, &raw, &text),
+        None => Ok(search(d, ctx, c, &text, None)?.text(&text, "")),
+    }
+}
+
+fn open_note(d: &Daemon, ctx: &Ctx, id: i64) -> Result<String, Fail> {
+    let found = with_store(d, |s| {
+        let Some(n) = s.note(id)? else { return Ok(None) };
+        s.touch(&[id])?;
+        s.used(&[id], &ctx.sid, "open")?;
+        let groups = s.groups_of(&[id])?.remove(&id).unwrap_or_default();
+        Ok(Some(full_note(&n, &groups)))
+    })?;
+    found.ok_or_else(|| Fail::hint(format!("no note #{id}"), "wisply recall \"<words>\""))
+}
+
+/// One search: the notes found, the to-dos that name the words, and the groups each note is in.
+struct Found {
+    hits: Vec<Hit>,
+    todos: Vec<Todo>,
+    groups: HashMap<i64, Vec<String>>,
+    /// The project of the folder, so notes of other projects say theirs; empty inside a group.
+    here: String,
+    /// Why only words were used (no meaning search), empty when both ran.
+    why: String,
+    /// The group searched, so its name is not repeated on every line.
+    inside: Option<String>,
+}
+
+impl Found {
+    fn text(&self, words: &str, said: &str) -> String {
+        let why = if self.why.is_empty() { String::new() } else { format!("words only, {}", self.why) };
+        let note: Vec<&str> = [said, why.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
+        shown(self, words, &note.join("; "))
+    }
+}
+
+/// Searches every note, or only the members of one group (`only` = its name and note numbers).
+fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &HashSet<i64>)>) -> Result<Found, Fail> {
+    let here = if only.is_some() { String::new() } else { project(ctx, c) };
+    let (vec, why) = match embed::embed(&d.home, &[text.to_string()], true, QUERY_BUDGET) {
         Ok(mut v) => (v.pop(), String::new()),
         Err(why) => (None, why),
     };
     let limit = number(c, "max")?.filter(|n| *n > 0).map_or(RECALL_MAX, |n| usize::try_from(n).unwrap_or(RECALL_MAX));
     let scope = if c.on("all") { "" } else { here.as_str() };
-    let found = with_store(d, |s| {
-        let hits = s.search(&text, scope, limit, vec.as_deref(), 0.0)?;
+    let (hits, groups, mut todos) = with_store(d, |s| {
+        let hits = s.search_in(text, scope, limit, vec.as_deref(), 0.0, only.map(|(_, ids)| ids))?;
         let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
         s.touch(&ids)?;
         s.used(&ids, &ctx.sid, "search")?;
-        Ok(hits)
+        Ok((hits, s.groups_of(&ids)?, todo_hits(s, text)?))
     })?;
-    let note = if why.is_empty() { String::new() } else { format!("words only, {why}") };
-    let todos = with_store(d, |s| todo_hits(s, &text))?;
-    Ok(shown(&found, &todos, &here, &text, &note))
+    let inside = only.map(|(name, _)| name.to_string());
+    if let Some(name) = &inside {
+        todos.retain(|t| wisply_memory::group_name(&t.project) == *name);
+    }
+    Ok(Found { hits, todos, groups, here, why, inside })
 }
 
-fn shown(found: &[Hit], todos: &[Todo], here: &str, text: &str, note: &str) -> String {
-    if found.is_empty() && todos.is_empty() {
+fn shown(f: &Found, text: &str, note: &str) -> String {
+    if f.hits.is_empty() && f.todos.is_empty() {
+        let place = f.inside.as_ref().map_or(String::new(), |g| format!(" in group {g}"));
         let tail = if note.is_empty() { String::new() } else { format!(" ({note})") };
-        return format!("nothing remembered about \"{text}\"{tail}");
+        return format!("nothing remembered about \"{text}\"{place}{tail}");
     }
     let want = terms(text);
-    let mut lines: Vec<String> = todos.iter().map(|t| format!("to-do {}", todo_line(t, true))).collect();
-    lines.extend(found.iter().map(|h| line(&h.note, !here.is_empty() && h.note.project != here, &want)));
+    let mut lines: Vec<String> = f.todos.iter().map(|t| format!("to-do {}", todo_line(t, true))).collect();
+    for h in &f.hits {
+        let other = !f.here.is_empty() && h.note.project != f.here;
+        let sets: Vec<String> =
+            f.groups.get(&h.note.id).into_iter().flatten().filter(|g| f.inside.as_ref() != Some(*g)).cloned().collect();
+        lines.push(line(&h.note, other, &want, &sets));
+    }
     let tail = if note.is_empty() { String::new() } else { format!("; {note}") };
     format!("{}\n(recall <id> = full note, ~Nt = size{tail})", lines.join("\n"))
 }
@@ -231,13 +271,19 @@ fn first_sentence(text: &str) -> &str {
 }
 
 fn remember(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
-    let text = scrub(&c.pos.join(" ").split_whitespace().collect::<Vec<_>>().join(" "));
+    let (group, said) = group::split(c);
+    let text = scrub(&said);
     if text.chars().count() < 4 {
         return Err(Fail::hint("what should Wisply remember?", "wisply remember \"Brave is the only browser\""));
     }
     let kind = c.val("kind").filter(|k| !k.is_empty()).unwrap_or("fact");
     let id = keep(d, ctx, text, kind, &project(ctx, c))?;
-    Ok(format!("remembered #{id} (wisply forget {id} undoes it)"))
+    let groups = wisply_memory::group_names(group.as_deref().unwrap_or(""));
+    if groups.is_empty() {
+        return Ok(format!("remembered #{id} (wisply forget {id} undoes it)"));
+    }
+    with_store(d, |s| s.group_add(&[id], &groups, wisply_memory::BY_USER))?;
+    Ok(format!("remembered #{id} in {} (wisply forget {id} undoes it)", groups.join(", ")))
 }
 
 fn keep(d: &Daemon, ctx: &Ctx, text: String, kind: &str, here: &str) -> Result<i64, Fail> {
@@ -331,7 +377,7 @@ mod tests {
             updated: 0.0,
             ..Note::default()
         };
-        let shown = line(&n, true, &[]);
+        let shown = line(&n, true, &[], &[]);
         assert!(shown.starts_with("#3 ") && shown.contains(" fact [web] (vault): Deploy with ship.sh"), "{shown}");
         assert!(shown.ends_with(" | ship.sh does it all"), "{shown}");
         let t = Todo {

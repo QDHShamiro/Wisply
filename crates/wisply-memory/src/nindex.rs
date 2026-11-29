@@ -273,11 +273,25 @@ impl NoteIndex {
             .clone()
     }
 
-    pub(crate) fn search(&self, groups: &[Vec<(String, f32)>], limit: usize) -> Vec<Lexical> {
+    fn mask(&self, set: &HashSet<i64>) -> Vec<bool> {
+        let mut keep = vec![false; self.meta.len()];
+        for d in set.iter().filter_map(|id| self.slot.get(id)) {
+            keep[*d as usize] = true;
+        }
+        keep
+    }
+
+    pub(crate) fn search(
+        &self,
+        groups: &[Vec<(String, f32)>],
+        limit: usize,
+        only: Option<&HashSet<i64>>,
+    ) -> Vec<Lexical> {
         let n = self.meta.len();
         if n == 0 || groups.is_empty() {
             return Vec::new();
         }
+        let mask = only.map(|set| self.mask(set));
         let avg = (self.total_len / self.alive.max(1) as f64) as f32;
         let alive = self.alive as f32;
         let (mut total, mut cover) = (vec![0.0f32; n], vec![0.0f32; n]);
@@ -291,7 +305,7 @@ impl NoteIndex {
                 for p in list {
                     let d = p.doc as usize;
                     let m = &self.meta[d];
-                    if !m.alive {
+                    if !m.alive || mask.as_ref().is_some_and(|keep| !keep[d]) {
                         continue;
                     }
                     let w = f32::from(p.title.min(1)) * TITLE_W + f32::from(p.body.min(BODY_CAP)) * BODY_W;

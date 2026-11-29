@@ -5,6 +5,8 @@ const VALUED: &[&str] = &[
     "s",
     "d",
     "max",
+    "group",
+    "match",
     "browser",
     "lang",
     "timeout",
@@ -75,7 +77,7 @@ const VALUED: &[&str] = &[
     "before",
     "tokens",
 ];
-const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir"];
+const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group"];
 const ALIAS: &[(&str, &str)] = &[
     ("-f", "f"),
     ("-s", "s"),

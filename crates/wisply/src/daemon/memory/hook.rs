@@ -196,7 +196,7 @@ pub(super) fn start_text(s: &mut Store, here: &str, commits: Vec<String>, sid: &
     let mut ids = Vec::new();
     let mut lines = vec![format!(
         "Wisply memory ({}): wisply recall \"<words>\" searches {} notes (vault, session notes and Claude memory \
-         included), wisply remember \"<fact>\" keeps one, wisply todo tracks work.",
+         included; group:<name> searches one group), wisply remember \"<fact>\" keeps one, wisply todo tracks work.",
         if here.is_empty() { "no project" } else { here },
         s.note_count()?
     )];

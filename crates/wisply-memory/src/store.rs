@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -62,6 +62,9 @@ create table if not exists uses(note integer, session text, how text, n integer 
   primary key(note, session, how));
 create index if not exists uses_t on uses(t);
 create trigger if not exists notes_uses_ad after delete on notes begin delete from uses where note = old.id; end;
+create table if not exists note_groups(note integer, grp text, by text default 'user', primary key(note, grp));
+create index if not exists note_groups_grp on note_groups(grp);
+create trigger if not exists notes_groups_ad after delete on notes begin delete from note_groups where note = old.id; end;
 ";
 const MIGRATE: &[&str] = &[
     "alter table sessions add column why text default ''",
@@ -291,7 +294,7 @@ impl Store {
         Ok(self.vecs.as_ref().map_or((&[][..], &[][..]), |(_, ids, mat)| (ids.as_slice(), mat.as_slice())))
     }
 
-    fn lexical(&mut self, want: &[String]) -> Option<Vec<Lexical>> {
+    fn lexical(&mut self, want: &[String], only: Option<&HashSet<i64>>) -> Option<Vec<Lexical>> {
         let version: i64 = self.db.query_row("pragma data_version", [], |r| r.get(0)).ok()?;
         let stamp = (version, self.db.total_changes());
         if self.seen != Some(stamp) || !self.lex.read().ok()?.ready() {
@@ -304,23 +307,27 @@ impl Store {
         if !r.ready() {
             return None;
         }
-        Some(r.search(&r.members(want), POOL))
+        Some(r.search(&r.members(want), POOL, only))
     }
 
     pub fn warm(&mut self) {
-        let _ = self.lexical(&[]);
+        let _ = self.lexical(&[], None);
     }
 
-    fn words_only(&self, query: &str) -> rusqlite::Result<Vec<i64>> {
+    fn words_only(&self, query: &str, only: Option<&HashSet<i64>>) -> rusqlite::Result<Vec<i64>> {
         let fq = super::text::fts_query(query);
         if fq.is_empty() {
             return Ok(Vec::new());
         }
         let mut stmt = self.db.prepare_cached(
-            "select rowid from notes_fts where notes_fts match ?1 order by bm25(notes_fts, 3.0, 1.0) limit 60",
+            "select rowid from notes_fts where notes_fts match ?1 order by bm25(notes_fts, 3.0, 1.0) limit ?2",
         )?;
-        let ids = stmt.query_map([&fq], |r| r.get::<_, i64>(0)).and_then(Iterator::collect::<Result<Vec<_>, _>>);
-        Ok(ids.unwrap_or_default())
+        let cap = if only.is_some() { -1 } else { POOL as i64 };
+        let ids = stmt
+            .query_map(params![fq, cap], |r| r.get::<_, i64>(0))
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .unwrap_or_default();
+        Ok(ids.into_iter().filter(|id| only.is_none_or(|set| set.contains(id))).take(POOL).collect())
     }
 
     fn notes_by_id(&self, ids: &[i64]) -> rusqlite::Result<HashMap<i64, Note>> {
@@ -338,13 +345,19 @@ impl Store {
         Ok(out)
     }
 
-    fn vector_hits(&mut self, q: &[f32], min_sim: f32) -> rusqlite::Result<Vec<(f32, i64)>> {
+    fn vector_hits(
+        &mut self,
+        q: &[f32],
+        min_sim: f32,
+        only: Option<&HashSet<i64>>,
+    ) -> rusqlite::Result<Vec<(f32, i64)>> {
         let (ids, mat) = self.matrix()?;
         let mut all: Vec<(f32, i64)> = mat
             .as_chunks::<VEC_DIM>()
             .0
             .iter()
             .zip(ids)
+            .filter(|(_, id)| only.is_none_or(|set| set.contains(id)))
             .map(|(row, id)| (row.iter().zip(q).map(|(a, b)| a * b).sum(), *id))
             .collect();
         all.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
@@ -361,11 +374,28 @@ impl Store {
         vec: Option<&[f32]>,
         min_sim: f32,
     ) -> rusqlite::Result<Vec<Hit>> {
+        self.search_in(query, project, limit, vec, min_sim, None)
+    }
+
+    /// Like `search`, but only notes in `only` are scored (a group): the filter runs inside the
+    /// word index and the vector scan, so a small group is not crowded out of the candidate pool.
+    pub fn search_in(
+        &mut self,
+        query: &str,
+        project: &str,
+        limit: usize,
+        vec: Option<&[f32]>,
+        min_sim: f32,
+        only: Option<&HashSet<i64>>,
+    ) -> rusqlite::Result<Vec<Hit>> {
+        if only.is_some_and(HashSet::is_empty) {
+            return Ok(Vec::new());
+        }
         let want = super::rank::terms(query);
         let surface = super::rank::groups(&want);
         let mut cands: HashMap<i64, Cand> = HashMap::new();
         let words = want.iter().any(|t| !stop_word(t));
-        let lexical = if words { self.lexical(&want) } else { None };
+        let lexical = if words { self.lexical(&want, only) } else { None };
         match lexical {
             Some(hits) => {
                 for h in hits {
@@ -374,13 +404,13 @@ impl Store {
                 }
             }
             None => {
-                for (rank, id) in self.words_only(query)?.into_iter().enumerate() {
+                for (rank, id) in self.words_only(query, only)?.into_iter().enumerate() {
                     cands.insert(id, Cand { score: 1.0 / (RRF_K + rank as f64 + 1.0), sim: None, lex: None });
                 }
             }
         }
         if let Some(q) = vec.filter(|q| q.len() == VEC_DIM) {
-            for (rank, (sim, id)) in self.vector_hits(q, min_sim)?.into_iter().enumerate() {
+            for (rank, (sim, id)) in self.vector_hits(q, min_sim, only)?.into_iter().enumerate() {
                 let c = cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None });
                 c.score += 1.0 / (RRF_K + rank as f64 + 1.0);
                 c.sim = Some(sim);
