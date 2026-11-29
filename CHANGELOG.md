@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-11-29
+
 ### Added
 - Goal brake: in a Claude Code `/goal` session Wisply tells the AI once at 300 requests and then every 100 how many
   requests it made and how big the context is (each request re-reads it), and asks it to finish in few large steps and
