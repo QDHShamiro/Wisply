@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-11-29
+
+### Fixed
+- `remember` takes `group:<name>` only at the start of the fact, so a fact that mentions `recall group:unstable` keeps
+  those words and lands in no group. Anywhere else, `group:` counts only when a group name follows it, not
+  `group:<name>`, `group: (who)` or the like.
+- `curve25519-dalek` 5.1.0 for the SSH client (RUSTSEC-2026-0620, wrong results of the AVX-512 backend).
+
 ## [4.0.0] - 2026-11-29
 
 ### Added

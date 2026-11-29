@@ -161,7 +161,7 @@ fn full_note(n: &Note, groups: &[String]) -> String {
 }
 
 fn recall(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
-    let (group, text) = group::split(c);
+    let (group, text) = group::split(c, group::Where::Anywhere);
     if text.is_empty() && group.is_none() {
         return Err(Fail::hint(
             "recall needs words or a number",
@@ -271,7 +271,7 @@ fn first_sentence(text: &str) -> &str {
 }
 
 fn remember(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
-    let (group, said) = group::split(c);
+    let (group, said) = group::split(c, group::Where::Lead);
     let text = scrub(&said);
     if text.chars().count() < 4 {
         return Err(Fail::hint("what should Wisply remember?", "wisply remember \"Brave is the only browser\""));

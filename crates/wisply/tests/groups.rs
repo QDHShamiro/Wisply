@@ -96,4 +96,8 @@ fn the_group_command_lists_sorts_in_and_takes_out() {
     assert_eq!(home.run(&["group", "###"]).0, 1);
     let none = home.say(&["group", "unstable", "--match", "zebra"]);
     assert_eq!(none, "no note has every word of \"zebra\", nothing sorted into unstable");
+    let tip = home.say(&["remember", "Tip: recall group:<name> \"words\" or group:unstable searches one", "--global"]);
+    assert_eq!(tip, "remembered #4 (wisply forget 4 undoes it)", "group: inside a fact is text");
+    let kept = home.say(&["recall", "4"]);
+    assert!(kept.contains("recall group:<name> \"words\" or group:unstable searches one"), "{kept}");
 }
