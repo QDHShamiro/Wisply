@@ -71,6 +71,7 @@ export const T = {
   },
   graph: {
     loading: "Loading graph…",
+    unsupported: "This window cannot draw the graph. Update your graphics driver or restart Wisply.",
     find: "Find a project or note…",
     nodes: (shown: number, all: number, links: number) => `${shown < all ? `${shown.toLocaleString("en-US")} of ` : ""}${all.toLocaleString("en-US")} nodes · ${links.toLocaleString("en-US")} links`,
     more: (n: number) => `Show ${n.toLocaleString("en-US")} more`,
