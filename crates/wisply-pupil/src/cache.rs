@@ -32,16 +32,24 @@ fn file(settings: &Cache, key: &str) -> PathBuf {
 }
 
 pub fn load(settings: &Cache, key: &str) -> Option<Vec<Picture>> {
-    decode(&fs::read(file(settings, key)).ok()?)
+    decode(&load_raw(settings, key)?)
 }
 
 pub fn save(settings: &Cache, key: &str, list: &[Picture]) {
+    save_raw(settings, key, &encode(list));
+}
+
+pub fn load_raw(settings: &Cache, key: &str) -> Option<Vec<u8>> {
+    fs::read(file(settings, key)).ok()
+}
+
+pub fn save_raw(settings: &Cache, key: &str, raw: &[u8]) {
     if fs::create_dir_all(&settings.dir).is_err() {
         return;
     }
     let target = file(settings, key);
     let temp = settings.dir.join(format!("{key}.{}.{:?}.tmp", std::process::id(), std::thread::current().id()));
-    if fs::write(&temp, encode(list)).is_err() || fs::rename(&temp, &target).is_err() {
+    if fs::write(&temp, raw).is_err() || fs::rename(&temp, &target).is_err() {
         let _ = fs::remove_file(&temp);
     }
     prune(settings);

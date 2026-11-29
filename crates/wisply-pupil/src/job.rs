@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Segment {
     pub start: f64,
     pub end: f64,

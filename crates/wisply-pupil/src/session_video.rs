@@ -5,17 +5,19 @@ use serde_json::json;
 
 use super::{Clip, Draft, Seen, Session};
 use crate::chat;
+use crate::config::Config;
 use crate::door;
 use crate::ear;
-use crate::inputs;
+use crate::inputs::{self, Pictures};
 use crate::job::{Failure, Job, Reply};
 use crate::long;
 use crate::media::Kind;
+use crate::server;
 use crate::talk::{Out, Spent, Told, Turn, answer_of, crowded, heard_room, picture_part, push_text, told};
 use crate::timecode;
 use crate::trace;
 use crate::video;
-use crate::watch;
+use crate::watch::{self, Plan};
 
 impl Session<'_> {
     fn job(&self, path: &Path, asked: &str) -> Job {
@@ -38,6 +40,36 @@ impl Session<'_> {
             max_frames: None,
             probs: None,
         }
+    }
+
+    fn prepare(
+        &self,
+        local: &Config,
+        job: &Job,
+        plan: &Plan,
+        end: f64,
+        out: &mut dyn Out,
+    ) -> Result<(Option<Job>, Pictures, Spent), Failure> {
+        let config = self.config;
+        let (config_path, model, afk, now) = (self.config_path, &self.model, self.mode.afk, self.mode.now);
+        if !server::healthy(config) {
+            out.note(&config.talk.text.loading);
+        }
+        let (heard, pictures, cut, attached) = std::thread::scope(|scope| {
+            let starter = scope.spawn(|| door::attach(config, config_path, model, afk, now));
+            let listener = scope.spawn(|| ear::fill(local, job, end));
+            let begun = Instant::now();
+            let pictures = inputs::pictures(local, job, plan);
+            let cut = begun.elapsed().as_secs_f64();
+            (listener.join().ok(), pictures, cut, starter.join().ok().and_then(Result::err))
+        });
+        let spent =
+            Spent { load_seconds: 0.0, ear_seconds: heard.as_ref().map_or(0.0, |found| found.1), frames_seconds: cut };
+        let pictures = pictures?;
+        if let Some(failure) = attached {
+            return Err(failure);
+        }
+        Ok((heard.and_then(|found| found.0), pictures, spent))
     }
 
     fn video(&self, name: &str, path: &Path, asked: &str, used: u32, out: &mut dyn Out) -> Result<Seen, Failure> {
@@ -77,17 +109,7 @@ impl Session<'_> {
         local.server.context = room.saturating_sub(reserved);
         local.sampling.max_tokens = self.limit();
         let plan = watch::plan(&local, &job, &info, end, false)?;
-        let (heard, pictures, cut) = std::thread::scope(|scope| {
-            let listener = scope.spawn(|| ear::fill(&local, &job, end));
-            let begun = Instant::now();
-            let pictures = inputs::pictures(&local, &job, &plan);
-            let cut = begun.elapsed().as_secs_f64();
-            (listener.join().ok(), pictures, cut)
-        });
-        let spent =
-            Spent { load_seconds: 0.0, ear_seconds: heard.as_ref().map_or(0.0, |found| found.1), frames_seconds: cut };
-        let pictures = pictures?;
-        let heard = heard.and_then(|found| found.0);
+        let (heard, pictures, spent) = self.prepare(&local, &job, &plan, end, out)?;
         let job = heard.as_ref().unwrap_or(&job);
         let frames = &config.frames;
         let size = video::frame_size(info.width, info.height, frames.long_side, frames.patch);
