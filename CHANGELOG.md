@@ -7,6 +7,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [3.10.1] - 2026-11-29
+
+### Fixed
+- Graph: the whole area stayed white on some PCs (`Sigma: WebGL 2 is not supported`). The glow shader used `discard` in the
+  picking pass, which killed the WebGL context on ANGLE/D3D11. The picking pass now pushes the distance out of range
+  instead, and the glow shrinks with the number of linked nodes above 3000 so large graphs keep separate clusters.
+- Graph: if the context is lost anyway, the view reloads once without the glow, remembers a failed start for the next
+  launch, and shows a message instead of a white area when the window cannot draw at all.
+
 ## [3.10.0] - 2026-11-29
 
 ### Added
