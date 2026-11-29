@@ -10,17 +10,24 @@ const HOT = 0.65;
 const SOFT = 0.55;
 const SWAY = 0.3;
 const PICK = 1.4;
+const FAR = 1000;
 const PHASE = "u_phase";
 const GLOW_PX = 5.5;
 const REF_SIZE = 1.6;
 const FIT = 0.9;
 const REACH_MAX = 400;
+const CROWD_FROM = 3000;
+const CROWD_MIN = 0.3;
 
 export const clock = { phase: 0 };
 
-export function reach(extent: number, view: number): number {
+export function crowd(count: number): number {
+  return count > CROWD_FROM ? Math.max(CROWD_MIN, Math.sqrt(CROWD_FROM / count)) : 1;
+}
+
+export function reach(extent: number, view: number, count = 0): number {
   const px = (FIT * Math.max(view, 1)) / Math.max(extent, 1);
-  return Math.min(REACH_MAX, Math.max(HALO, GLOW_PX / (px * REF_SIZE)));
+  return Math.min(REACH_MAX, Math.max(HALO, (GLOW_PX * crowd(count)) / (px * REF_SIZE)));
 }
 
 const num = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
@@ -40,7 +47,7 @@ vec4 layer_halo(vec4 v_fillColor) {
   vec3 lit = min(hot * body + base * aura * (1.0 - body), vec3(1.0));
   float a = max(body, aura * ${num(OCCLUDE)});
   #ifdef PICKING_MODE
-  if (d > ${core} * ${num(PICK)}) discard;
+  if (d > ${core} * ${num(PICK)}) context.sdf = ${num(FAR)};
   #endif
   return vec4(lit / max(a, 0.0001), a * v_fillColor.a);
 }`;

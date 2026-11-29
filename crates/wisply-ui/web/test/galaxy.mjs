@@ -23,6 +23,8 @@ assert.ok(layer.glsl.includes("vec4 layer_halo(vec4 v_fillColor)"));
 assert.ok(layer.glsl.includes("uniform float u_phase;"));
 assert.ok(!layer.glsl.includes("//") && !layer.glsl.includes("/*"));
 assert.ok(layer.glsl.includes(`#ifdef PICKING_MODE`));
+assert.ok(!layer.glsl.includes("discard"));
+assert.ok(layer.glsl.includes("context.sdf = 1000.0;"));
 assert.ok(!/NaN|undefined|Infinity/.test(layer.glsl));
 assert.ok(layer.glsl.includes(`, ${1 / m.HALO}, d)`));
 const sent = [];
