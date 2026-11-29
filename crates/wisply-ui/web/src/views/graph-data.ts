@@ -74,13 +74,15 @@ function communities(g: Net): Map<string, string> {
 export function swell(g: Net, view: number): number {
   const x: [number, number] = [Infinity, -Infinity];
   const y: [number, number] = [Infinity, -Infinity];
+  let linked = 0;
   g.forEachNode((_, a) => {
+    if (a.deg > 0) linked++;
     x[0] = Math.min(x[0], a.x);
     x[1] = Math.max(x[1], a.x);
     y[0] = Math.min(y[0], a.y);
     y[1] = Math.max(y[1], a.y);
   });
-  const k = g.order ? reach(Math.max(x[1] - x[0], y[1] - y[0]), view) : 1;
+  const k = g.order ? reach(Math.max(x[1] - x[0], y[1] - y[0]), view, linked) : 1;
   g.forEachNode((_, a) => {
     a.bulk = a.size * k;
   });
