@@ -61,6 +61,10 @@ const SAME: &[(&str, &str)] = &[
     ("memorize", "remember"),
     ("search_memory", "recall"),
     ("todos", "todo"),
+    ("note", "remember"),
+    ("search_code", "code"),
+    ("code_search", "code"),
+    ("symbols", "code"),
 ];
 
 const GUESS: &[(&str, &str)] = &[
@@ -77,11 +81,7 @@ const GUESS: &[(&str, &str)] = &[
     ("shell", "codemode --file x.js (shell, files and wisply steps in one call)"),
     ("bash", "codemode --file x.js (shell, files and wisply steps in one call)"),
     ("run_command", "codemode --file x.js (shell, files and wisply steps in one call)"),
-    ("note", "remember \"fact\" (keep it) or recall \"words\" (find it)"),
     ("notes", "remember \"fact\" (keep it) or recall \"words\" (find it)"),
-    ("search_code", "code <Name> or code \"what it does\" (run it in the project folder)"),
-    ("code_search", "code <Name> or code \"what it does\" (run it in the project folder)"),
-    ("symbols", "code <Name> or code \"what it does\" (run it in the project folder)"),
     ("hear", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
     ("transcribe", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
     ("speech_to_text", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
@@ -145,6 +145,9 @@ mod tests {
             ("wisply_snap", "snap"),
             ("javascript_tool", "js"),
             ("todos", "todo"),
+            ("note", "remember"),
+            ("search-code", "code"),
+            ("symbols", "code"),
         ];
         for (word, real) in cases {
             assert_eq!(same(word, never), Some(real), "{word}");
@@ -154,7 +157,7 @@ mod tests {
     #[test]
     fn real_commands_and_unclear_words_are_never_renamed() {
         assert_eq!(same("snap", |n| n == "snap"), None);
-        for word in ["sleep", "exec", "find", "zzz", "hear", ""] {
+        for word in ["sleep", "exec", "find", "zzz", "hear", "notes", ""] {
             assert_eq!(same(word, never), None, "{word}");
         }
     }
