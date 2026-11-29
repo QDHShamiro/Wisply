@@ -5,6 +5,14 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [Unreleased]
+
+### Added
+- Goal brake: in a Claude Code `/goal` session Wisply tells the AI once at 300 requests and then every 100 how many
+  requests it made and how big the context is (each request re-reads it), and asks it to finish in few large steps and
+  to report what is left on an open-ended goal. Seven `/goal` sessions with 2,000 to 3,800 requests each made 45 % of
+  one week's usage. The hook reads only the new part of the transcript (about 150 ms, also for a 6.5 MB one).
+
 ## [3.9.0] - 2026-11-28
 
 ### Added

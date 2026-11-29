@@ -73,7 +73,9 @@ pub fn post() {
     if let Ok(event) = &parsed
         && event["hook_event_name"].as_str().is_some_and(|n| n != "PostToolUse")
     {
-        let text = crate::prewarn::hint(&root, event).or_else(|| crate::reads::other_event(&paths.state, event));
+        let text = crate::prewarn::hint(&root, event)
+            .or_else(|| crate::reads::other_event(&paths.state, event))
+            .or_else(|| crate::goalbrake::hint(&root, event));
         if let Some(text) = text {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.as_bytes());
