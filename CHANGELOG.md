@@ -14,6 +14,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   one week's usage. The hook reads only the new part of the transcript (about 150 ms, also for a 6.5 MB one).
 
 ### Fixed
+- Tabs and apps of an AI session without a Stop hook (MCP-only clients, `claude -p` without the plugin) were never
+  closed; they now close once that session sent no command for 30 minutes. A session that sends `wisply done` keeps
+  the 20 second close after each reply, and tabs the user looks at stay open as before.
 - `wisply memory search <words>` (also `memory find`, `memory recall`) runs `recall` instead of failing as an unknown
   memory command; AIs reached for it in the command log.
 

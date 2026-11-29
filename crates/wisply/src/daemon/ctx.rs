@@ -10,6 +10,7 @@ use super::memory::learn::{Failed, Offered};
 use super::routines::Episode;
 
 pub const SESSION_IDLE_S: f64 = 12.0 * 3600.0;
+pub const IDLE_CLOSE_S: f64 = 30.0 * 60.0;
 const REPEAT_NOTE_AT: u32 = 3;
 const REPEAT_BRAKE_AT: u32 = 5;
 const REPEAT_BRAKE_MAX_S: u64 = 30;
@@ -78,6 +79,7 @@ pub struct Ctx {
     pub last_target: Option<Value>,
     pub closed_url: Option<String>,
     pub closing: f64,
+    pub hooked: bool,
     pub desk: Map<String, Value>,
     pub fails: Fails,
     pub secret: Option<String>,
@@ -117,6 +119,7 @@ impl Ctx {
             last_target: None,
             closed_url: None,
             closing: 0.0,
+            hooked: false,
             desk: Map::new(),
             fails: Fails::default(),
             secret: None,
@@ -180,6 +183,11 @@ impl Ctx {
         true
     }
 
+    pub fn idle_close_at(&self) -> Option<f64> {
+        let open = !self.owned.is_empty() || self.launched_apps();
+        (open && !self.hooked && !self.sid.is_empty() && self.closing <= 0.0).then_some(self.used + IDLE_CLOSE_S)
+    }
+
     pub fn launched_apps(&self) -> bool {
         self.desk.get("launched").and_then(Value::as_object).is_some_and(|m| !m.is_empty())
     }
@@ -200,6 +208,7 @@ impl Ctx {
             row[key] = self.desk.get(key).cloned().unwrap_or(empty);
         }
         row["closing"] = json!(self.closing as i64);
+        row["hooked"] = json!(self.hooked);
         row
     }
 }
@@ -251,11 +260,19 @@ impl Contexts {
     }
 
     pub fn next_closing(&self) -> Option<f64> {
-        self.map.values().map(|c| c.closing).filter(|t| *t > 0.0).min_by(f64::total_cmp)
+        self.map
+            .values()
+            .flat_map(|c| [Some(c.closing).filter(|t| *t > 0.0), c.idle_close_at()])
+            .flatten()
+            .min_by(f64::total_cmp)
     }
 
     pub fn closing_due(&self, t: f64) -> Vec<String> {
-        self.map.iter().filter(|(_, c)| c.closing > 0.0 && c.closing <= t).map(|(sid, _)| sid.clone()).collect()
+        self.map
+            .iter()
+            .filter(|(_, c)| (c.closing > 0.0 && c.closing <= t) || c.idle_close_at().is_some_and(|at| at <= t))
+            .map(|(sid, _)| sid.clone())
+            .collect()
     }
 
     pub fn save(&mut self, home: &Path, epochs: &Map<String, Value>) {
@@ -308,6 +325,7 @@ impl Contexts {
             }
             let closing = s.get("closing").and_then(Value::as_f64).unwrap_or(0.0);
             c.closing = if closing > 0.0 { closing.max(t + 1.0) } else { 0.0 };
+            c.hooked = s.get("hooked").and_then(Value::as_bool).unwrap_or(false);
             self.map.insert(sid.clone(), c);
         }
         data.get("epochs").and_then(Value::as_object).cloned().unwrap_or_default()
@@ -320,6 +338,26 @@ mod tests {
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    #[test]
+    fn a_session_without_a_stop_hook_closes_its_tabs_after_it_went_quiet() {
+        let mut ctxs = Contexts::default();
+        let t = now();
+        for sid in ["plain", "hooked", "nothing-open"] {
+            let c = ctxs.get(sid);
+            c.used = t - IDLE_CLOSE_S - 1.0;
+            if sid != "nothing-open" {
+                c.owned.insert("t5".into());
+            }
+        }
+        ctxs.find("hooked").unwrap().hooked = true;
+        assert_eq!(ctxs.closing_due(t), vec!["plain".to_string()]);
+        ctxs.find("plain").unwrap().used = t;
+        assert!(ctxs.closing_due(t).is_empty());
+        assert_eq!(ctxs.next_closing(), Some(t + IDLE_CLOSE_S));
+        ctxs.find("hooked").unwrap().closing = t + 20.0;
+        assert_eq!(ctxs.next_closing(), Some(t + 20.0));
     }
 
     #[test]
