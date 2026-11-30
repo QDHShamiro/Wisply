@@ -217,8 +217,11 @@ pub fn todo(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "" => {
             let scope = if c.on("all") { None } else { Some(here.as_str()) };
             let mut rows = with_store(d, |s| s.todos(scope, true))?;
-            if !list.is_empty() {
+            if !list.is_empty() && rows.iter().any(|t| t.list == list) {
                 rows.retain(|t| t.list == list);
+            } else if !list.is_empty() {
+                rows = with_store(d, |s| s.todos(None, true))?;
+                rows.retain(|t| t.project.eq_ignore_ascii_case(list));
             }
             Ok(if rows.is_empty() {
                 "no open to-dos (wisply todo add \"task\")".into()
