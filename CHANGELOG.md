@@ -16,6 +16,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup <browser>` says so when that browser is not on the computer, and that Firefox does not work.
 
 ### Changed
+- The time slider on the Graph page moves in hours, not in thousandths of the whole range, and shows the day and
+  the time it stops at (`Up to Nov 30, 2026, 19:00`).
 - Every browser lives in one table (`browsers.rs`): name, programs, extensions page and native messaging places. A new
   browser is one entry there.
 - The native host tells the daemon which program started it. That is how Vivaldi and Arc get their own name: they
