@@ -171,7 +171,7 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
     if code == 0 && route::foreign(name) {
         out = route::ai_note(out);
     }
-    if !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
+    if code == 0 && !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
         ctx.note(TIP);
     }
     add_notes(d, ctx, &mut out);

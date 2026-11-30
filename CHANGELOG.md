@@ -29,6 +29,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   an open Opera no longer counts as a running Opera GX.
 
 ### Fixed
+- The code-mode tip no longer follows a command that failed (a typo such as `wisply versioon`, a missing word). It
+  comes only after quick single calls that worked.
 - `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
   to-dos" before.
 
