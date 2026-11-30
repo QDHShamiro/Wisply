@@ -7,6 +7,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
+  the `more` look-up.
 ### Added
 - More browsers: Vivaldi, Opera, Opera GX, Yandex, Chromium on Windows and Arc on macOS are found, started and set up
   like Brave, Chrome and Edge. `wisply setup opera-gx` loads the extension into that browser, and
@@ -16,6 +19,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup <browser>` says so when that browser is not on the computer, and that Firefox does not work.
 
 ### Changed
+- The time slider on the Graph page moves in hours, not in thousandths of the whole range, and shows the day and
+  the time it stops at (`Up to Nov 30, 2026, 19:00`).
 - Every browser lives in one table (`browsers.rs`): name, programs, extensions page and native messaging places. A new
   browser is one entry there.
 - The native host tells the daemon which program started it. That is how Vivaldi and Arc get their own name: they
@@ -25,6 +30,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup <browser>` names that browser and its own extensions page in the manual step (for example
   `opera://extensions` in opera-gx), and says where to find the extension id when it is not fixed. `wisply status`
   lists browsers that are installed but not connected.
+
+### Fixed
+- `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
+  to-dos" before.
 
 ## [4.0.1] - 2026-11-29
 

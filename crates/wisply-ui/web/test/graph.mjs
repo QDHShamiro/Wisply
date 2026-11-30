@@ -12,6 +12,7 @@ export { elders, homes, kin, rings, scatter } from "./src/views/graph-place";
 export { curtain, fit, spotlight } from "./src/views/graph-light";
 export { LABEL_MIN, crownOptions, lift, rgba, stageOptions } from "./src/views/graph-style";
 export { HALO, crowd, reach } from "./src/views/graph-glow";
+export { HOUR, stamp, steps, upTo } from "./src/views/graph-time";
 export { analyzeStyleDeclaration } from "sigma/types";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" }, bundle: true, format: "esm", write: false, logLevel: "silent" });
@@ -423,3 +424,15 @@ delete globalThis.cancelIdleCallback;
 assert.deepEqual(idled, [["ask", 50], ["drop", 7]]);
 
 console.log(`graph ok (${wide.order} nodes: filter ${siftMs.toFixed(1)} ms, focus ${spotMs.toFixed(1)} ms, layout ${scatterMs.toFixed(1)} ms)`);
+
+const start = Date.UTC(2026, 10, 28, 9, 20) / 1000;
+const end = Date.UTC(2026, 10, 30, 14, 5) / 1000;
+assert.equal(m.steps(start, end), 53);
+assert.equal(m.steps(start, start), 1);
+assert.equal(m.upTo(start, end, 53), end);
+assert.equal(m.upTo(start, end, 99), end);
+assert.equal(m.upTo(start, end, 1), Date.UTC(2026, 10, 28, 10, 0) / 1000);
+assert.equal(m.upTo(start, end, 0), Date.UTC(2026, 10, 28, 10, 0) / 1000);
+assert.equal(m.upTo(start, end, 2) - m.upTo(start, end, 1), m.HOUR);
+assert.equal(m.upTo(start, end, 52), Date.UTC(2026, 10, 30, 13, 0) / 1000);
+assert.equal(m.stamp(m.upTo(start, end, 5), "UTC"), "Nov 28, 2026, 14:00");
