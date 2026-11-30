@@ -13,10 +13,9 @@ use super::super::hosts::Host;
 use super::super::web::{browser_exe, installed_browsers};
 use super::uia::{self, El};
 use super::{input, win};
+use crate::browsers::page;
 
 const QUIET_START: &[&str] = &["--no-first-run", "--no-default-browser-check"];
-const PAGES: &[(&str, &str)] =
-    &[("brave", "brave://extensions/"), ("chrome", "chrome://extensions/"), ("edge", "edge://extensions/")];
 const TITLES: &[&str] = &["erweiterungen", "extensions", "extensiones", "extensões"];
 const DEV: (&str, &[&str]) = ("devMode", &["entwicklermodus", "developer mode"]);
 const LOAD: (&str, &[&str]) = ("loadUnpacked", &["entpackte erweiterung laden", "load unpacked"]);
@@ -53,16 +52,13 @@ fn wait<T>(limit: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     }
 }
 
-fn page(name: &str) -> &'static str {
-    PAGES.iter().find(|(n, _)| *n == name).map_or("chrome://extensions/", |(_, p)| *p)
-}
-
 fn host_for(d: &Daemon, name: &str) -> Option<Arc<Host>> {
-    d.hosts.alive().into_iter().find(|h| h.brand.contains(name))
+    let hosts = d.hosts.alive();
+    hosts.iter().find(|h| h.brand == name).or_else(|| hosts.iter().find(|h| h.brand.contains(name))).cloned()
 }
 
 fn exe_file(exe: &Path) -> String {
-    exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
+    crate::browsers::process_file(&exe.to_string_lossy())
 }
 
 fn browser_window(exe: &str, titles: bool) -> Option<isize> {

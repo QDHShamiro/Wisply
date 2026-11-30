@@ -18,7 +18,7 @@ pub fn serve(origin: &str) {
     let Some(first) = read_native(&mut input) else { return };
     let home = wisply_proto::home();
     let Some(token) = wisply_proto::key_token(&home) else { return };
-    let Some(hello) = hello(&first, &token, origin, process::id()) else { return };
+    let Some(hello) = hello(&first, &token, origin, process::id(), &crate::proctree::starter()) else { return };
     let Some(link) = connect(&home) else { return };
     if link.send(&hello).is_err() {
         return;
@@ -42,7 +42,7 @@ pub fn serve(origin: &str) {
     process::exit(0);
 }
 
-fn hello(first: &[u8], token: &str, origin: &str, pid: u32) -> Option<Vec<u8>> {
+fn hello(first: &[u8], token: &str, origin: &str, pid: u32, exe: &str) -> Option<Vec<u8>> {
     let Ok(Value::Object(mut msg)) = serde_json::from_slice::<Value>(first) else { return None };
     if msg.is_empty() {
         return None;
@@ -51,6 +51,9 @@ fn hello(first: &[u8], token: &str, origin: &str, pid: u32) -> Option<Vec<u8>> {
     msg.insert("token".into(), json!(token));
     msg.insert("origin".into(), json!(origin));
     msg.insert("hostpid".into(), json!(pid));
+    if !exe.is_empty() {
+        msg.insert("exe".into(), json!(exe));
+    }
     Some(Value::Object(msg).to_string().into_bytes())
 }
 
@@ -130,7 +133,7 @@ mod tests {
 
     #[test]
     fn hello_adds_what_the_daemon_checks() {
-        let raw = hello(br#"{"brand":"Brave","epoch":7}"#, "ab12", "chrome-extension://x/", 42).unwrap();
+        let raw = hello(br#"{"brand":"Brave","epoch":7}"#, "ab12", "chrome-extension://x/", 42, "").unwrap();
         let msg: Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(msg["type"], "hello");
         assert_eq!(msg["token"], "ab12");
@@ -138,8 +141,11 @@ mod tests {
         assert_eq!(msg["hostpid"], 42);
         assert_eq!(msg["brand"], "Brave");
         assert_eq!(msg["epoch"], 7);
-        assert_eq!(hello(b"{}", "t", "o", 1), None);
-        assert_eq!(hello(b"[1]", "t", "o", 1), None);
-        assert_eq!(hello(b"not json", "t", "o", 1), None);
+        let seen = hello(br#"{"brand":"chromium"}"#, "t", "o", 1, r"C:\v\vivaldi.exe").unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&seen).unwrap()["exe"], r"C:\v\vivaldi.exe");
+        assert!(serde_json::from_slice::<Value>(&raw).unwrap().get("exe").is_none());
+        assert_eq!(hello(b"{}", "t", "o", 1, "x"), None);
+        assert_eq!(hello(b"[1]", "t", "o", 1, "x"), None);
+        assert_eq!(hello(b"not json", "t", "o", 1, "x"), None);
     }
 }
