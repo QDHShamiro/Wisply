@@ -612,7 +612,8 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 
 ## Commands
 
-`wisply help` lists everything. The most used:
+`wisply help` lists the commands by topic, `wisply help web` or `wisply help click` shows the details and
+`wisply help all` everything. The most used:
 
 | | |
 |---|---|

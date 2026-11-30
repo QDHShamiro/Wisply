@@ -53,7 +53,7 @@ fn status(d: &Daemon) -> Result<String, Fail> {
         lines.push(format!("last: {} ({} notes learned since the start)", st.last, st.learned));
     }
     if !st.error.is_empty() {
-        lines.push(format!("learner problem: {}", st.error));
+        lines.push(format!("learner problem: {}", super::chain::brief(&st.error)));
     }
     let learning = c.queued > 0 && only_local(&d.home);
     let game = if learning || c.vecs < c.notes { game::running() } else { String::new() };

@@ -22,6 +22,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   call themselves Chrome.
 - Two browsers with the same program name (Opera and Opera GX, Chrome and Chromium) are told apart by their folder, so
   an open Opera no longer counts as a running Opera GX.
+- `wisply help` is a short list: one line per topic with the command names (about a quarter of the old text).
+  `wisply help web` shows a topic in full, `wisply help click` one command, `wisply help all` everything as before.
+- `wisply memory` cuts a long reason of a paused model to one line, and `wisply contacts` shows the people you wrote
+  to first and counts the rest (`wisply contacts <word>` searches, `--all` lists everyone).
 
 ## [4.0.1] - 2026-11-29
 

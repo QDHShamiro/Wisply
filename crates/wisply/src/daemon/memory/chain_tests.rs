@@ -88,3 +88,19 @@ fn the_book_counts_per_day_and_keeps_pauses() {
     assert_eq!(f(mark(&mut book, "groq"), "used"), 0.0);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_long_reason_is_cut_to_one_short_line() {
+    assert_eq!(brief("not reachable"), "not reachable");
+    let long = format!("Gemini answered 429: {}", "x".repeat(600));
+    let cut = brief(&long);
+    assert!(cut.starts_with("Gemini answered 429: xxx") && cut.ends_with(" ..."), "{cut}");
+    assert!(cut.chars().count() <= BRIEF_CHARS + 4);
+    assert_eq!(
+        brief(
+            "first line
+second line"
+        ),
+        "first line ..."
+    );
+}
