@@ -34,6 +34,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   lists browsers that are installed but not connected.
 
 ### Fixed
+- `wisply doctor` finds git that is installed but not on the PATH (Git for Windows, GitHub Desktop), and Wisply uses
+  it. It reads the size of the real memory file (it showed 0.0 MB), and a yt-dlp or ffmpeg that does not start is a
+  warning that `wisply doctor --fix` repairs with a copy of its own, which then wins over the broken one.
 - The code-mode tip no longer follows a command that failed (a typo such as `wisply versioon`, a missing word). It
   comes only after quick single calls that worked.
 - `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
