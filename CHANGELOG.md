@@ -7,6 +7,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
+  the `more` look-up.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed

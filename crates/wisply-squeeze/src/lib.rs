@@ -17,6 +17,7 @@ pub const SHORT_CHARS: usize = 1200;
 const WEB_CHARS: usize = 1500;
 const MID_CHARS: usize = 2000;
 const MID_GAIN: usize = 25;
+const MIN_GAIN: usize = 20;
 
 pub struct Squeezed {
     pub plain: String,
@@ -85,7 +86,7 @@ fn finish(lines: &[&str], out: Vec<String>, json: bool) -> Option<Squeezed> {
 ",
     );
     let (chars_in, chars_out) = (text::len(&plain), text::len(&body));
-    (chars_out < chars_in).then_some(Squeezed {
+    (chars_out * 100 <= chars_in * (100 - MIN_GAIN)).then_some(Squeezed {
         lines_in: lines.len(),
         lines_out: out.len(),
         chars_in,
@@ -201,6 +202,14 @@ nothing to commit"
         assert!(squeeze_command(&text).is_none());
         assert!(squeeze(&text).is_some());
         assert!(squeeze_command(&"ok fine\n".repeat(500)).is_some());
+    }
+
+    #[test]
+    fn a_cut_that_saves_under_a_fifth_is_not_worth_its_header() {
+        let lines: Vec<String> = (0..10).map(|i| format!("line {i} of the output")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert!(finish(&refs, lines[..9].to_vec(), false).is_none());
+        assert!(finish(&refs, lines[..8].to_vec(), false).is_some());
     }
 
     #[test]
