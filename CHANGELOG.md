@@ -7,6 +7,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
+  the `more` look-up.
 ### Added
 - More browsers: Vivaldi, Opera, Opera GX, Yandex, Chromium on Windows and Arc on macOS are found, started and set up
   like Brave, Chrome and Edge. `wisply setup opera-gx` loads the extension into that browser, and
