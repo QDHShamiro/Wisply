@@ -56,7 +56,7 @@ ok e3 -> github.com/QDHShamiro/Wisply/issues
 | | |
 |---|---|
 | 💻 **A computer** | Windows 10/11, macOS or Linux |
-| 🌐 **A browser** | Brave, Chrome or Edge (Firefox does not work) |
+| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex or another Chromium browser (Firefox does not work) |
 | 🤖 **An AI app** | Claude Code, Codex, Cursor, VS Code, Claude Desktop or any other MCP client |
 
 Nothing else. No Python, no Node, no account. Wisply is one program.

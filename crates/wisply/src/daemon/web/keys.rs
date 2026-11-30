@@ -43,6 +43,8 @@ const SEED: &[(&str, &[(&str, &str)])] = &[
     ("brave.exe", BROWSER),
     ("chrome.exe", BROWSER),
     ("msedge.exe", BROWSER),
+    ("opera.exe", BROWSER),
+    ("vivaldi.exe", BROWSER),
     (
         "*",
         &[

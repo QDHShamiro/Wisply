@@ -1,3 +1,4 @@
+mod browsers;
 mod call;
 mod client;
 mod codemode;
@@ -17,6 +18,7 @@ mod more;
 mod peek;
 mod pipe;
 mod prewarn;
+mod proctree;
 mod progress;
 mod pupil;
 mod reads;
