@@ -16,7 +16,7 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    - Linux: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply-linux-x64" setup` (ARM: `wisply-linux-arm64`)
 
    It copies its programs to `~/.wisply/bin`, registers the native messaging host for Brave, Chrome,
-   Edge (and Chromium on macOS/Linux), copies the extension to `~/.wisply/extension`, puts `wisply` on the PATH
+   Edge, Vivaldi, Opera, Opera GX, Yandex, Chromium (and Arc on macOS), copies the extension to `~/.wisply/extension`, puts `wisply` on the PATH
    (`~/.local/bin` on macOS/Linux) and loads the extension into the browser by itself through the accessibility API.
    Report the lines it prints. It also sets `WISPLY_BIN` (and `WISPLY_CLIENT` on macOS/Linux) in
    `~/.claude/settings.json`, so the MCP server and hooks start from `~/.wisply/bin`: tell the user to restart

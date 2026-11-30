@@ -21,6 +21,30 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `stack backtrace:` under an error together with your own frames, never gives runtime frames (`/rustc/...`, `core::`,
   `std::`) head or tail room, and folds them into `... N frames`. In `wisply bench stack` the long test log went from
   672 to 593 tokens and a real `cargo test` run from 425 to 387, with every fact kept.
+### Changed
+- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
+  the `more` look-up.
+### Added
+- More browsers: Vivaldi, Opera, Opera GX, Yandex, Chromium on Windows and Arc on macOS are found, started and set up
+  like Brave, Chrome and Edge. `wisply setup opera-gx` loads the extension into that browser, and
+  `wisply config browser vivaldi` picks it. An Opera in its own folder is found through the path its installer saved.
+- Any other Chromium browser works once the extension is loaded by hand: it shows up in `wisply status` under the name
+  of its program (`thorium`).
+- `wisply setup <browser>` says so when that browser is not on the computer, and that Firefox does not work.
+
+### Changed
+- The time slider on the Graph page moves in hours, not in thousandths of the whole range, and shows the day and
+  the time it stops at (`Up to Nov 30, 2026, 19:00`).
+- Every browser lives in one table (`browsers.rs`): name, programs, extensions page and native messaging places. A new
+  browser is one entry there.
+- The native host tells the daemon which program started it. That is how Vivaldi and Arc get their own name: they
+  call themselves Chrome.
+- Two browsers with the same program name (Opera and Opera GX, Chrome and Chromium) are told apart by their folder, so
+  an open Opera no longer counts as a running Opera GX.
+
+### Fixed
+- `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
+  to-dos" before.
 
 ## [4.0.1] - 2026-11-29
 

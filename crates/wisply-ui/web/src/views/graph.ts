@@ -8,6 +8,7 @@ import { box, brief, nameless, spread, type Spot } from "./graph-names";
 import { frame, idle } from "./graph-pace";
 import { scatter } from "./graph-place";
 import { sky } from "./graph-sky";
+import { stamp, steps, upTo } from "./graph-time";
 import { crown, grow, LABEL_MIN, LABEL_SIZE, lift, rgba, stage, veil, type Crown } from "./graph-style";
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -305,16 +306,18 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     },
   });
   const label = h("span", {}, T.graph.all);
+  const hours = steps(t0, t1);
   const slider = h("input", {
     type: "range",
     min: 0,
-    max: 1000,
-    value: 1000,
+    max: hours,
+    step: 1,
+    value: hours,
     "aria-label": T.graph.until,
     oninput: (e: Event) => {
-      const v = Number((e.target as HTMLInputElement).value) / 1000;
-      until = t0 + (t1 - t0) * v;
-      label.textContent = v >= 1 ? T.graph.all : `${T.graph.until} ${new Date(until * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}`;
+      const v = Number((e.target as HTMLInputElement).value);
+      until = upTo(t0, t1, v);
+      label.textContent = v >= hours ? T.graph.all : `${T.graph.until} ${stamp(until)}`;
       redraw();
     },
   });

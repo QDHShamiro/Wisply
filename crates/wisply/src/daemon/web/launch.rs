@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "macos"))]
 use std::env;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
@@ -16,30 +17,7 @@ const BROWSER_START_WAIT: f64 = 20.0;
 const RUNNING_WAIT: f64 = 6.0;
 const RECONNECT_GRACE: f64 = 2.5;
 
-#[cfg(windows)]
-const ORDER: &[&str] = &["brave", "chrome", "edge"];
-#[cfg(not(windows))]
-const ORDER: &[&str] = &["brave", "chrome", "edge", "chromium"];
-#[cfg(windows)]
-const EXES: &[(&str, &[&str])] = &[
-    ("brave", &[r"BraveSoftware\Brave-Browser\Application\brave.exe"]),
-    ("chrome", &[r"Google\Chrome\Application\chrome.exe"]),
-    ("edge", &[r"Microsoft\Edge\Application\msedge.exe"]),
-];
-#[cfg(target_os = "macos")]
-const EXES: &[(&str, &[&str])] = &[
-    ("brave", &["/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]),
-    ("chrome", &["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]),
-    ("edge", &["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]),
-    ("chromium", &["/Applications/Chromium.app/Contents/MacOS/Chromium"]),
-];
-#[cfg(all(unix, not(target_os = "macos")))]
-const EXES: &[(&str, &[&str])] = &[
-    ("brave", &["brave-browser", "brave"]),
-    ("chrome", &["google-chrome", "google-chrome-stable"]),
-    ("edge", &["microsoft-edge", "microsoft-edge-stable"]),
-    ("chromium", &["chromium", "chromium-browser"]),
-];
+use crate::browsers::{self, ORDER};
 
 fn browser_pref(d: &Daemon) -> String {
     let pref = config::text(&config::load(&d.home), "browser").to_lowercase();
@@ -99,7 +77,7 @@ fn wait_host(d: &Daemon, pref: &str, wait: f64) -> Option<Arc<Host>> {
 }
 
 fn exes(name: &str) -> &'static [&'static str] {
-    EXES.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, rels)| *rels)
+    browsers::get(name).map_or(&[][..], |b| b.exes)
 }
 
 #[cfg(windows)]
@@ -114,6 +92,7 @@ pub fn browser_exe(name: &str) -> Option<PathBuf> {
         .iter()
         .flat_map(|rel| bases.iter().filter(|b| !b.is_empty()).map(move |b| Path::new(b).join(rel)))
         .find(|p| p.exists())
+        .or_else(|| crate::setup::browser_path(name).filter(|p| p.exists()))
 }
 
 #[cfg(target_os = "macos")]
@@ -131,17 +110,15 @@ pub fn installed_browsers() -> Vec<&'static str> {
     ORDER.iter().copied().filter(|n| browser_exe(n).is_some()).collect()
 }
 
+#[cfg(not(windows))]
 fn base_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
 #[cfg(windows)]
 fn running(exe: &Path) -> bool {
-    let name = base_name(exe);
-    let mut cmd = Command::new("tasklist");
-    cmd.args(["/FI", &format!("IMAGENAME eq {name}"), "/NH"]).stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
-    cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&name))
+    let file = browsers::process_file(&exe.to_string_lossy());
+    exe.parent().is_some_and(|dir| crate::proctree::runs_under(dir, &file))
 }
 
 #[cfg(not(windows))]
