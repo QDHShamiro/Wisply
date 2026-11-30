@@ -13,13 +13,17 @@ pub use run::{ensure, flight, release, start, status, stop_all, wipe};
 pub enum Kind {
     Llm,
     Asr,
+    Embed,
 }
+
+pub const KINDS: [Kind; 3] = [Kind::Llm, Kind::Asr, Kind::Embed];
 
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Llm => "llm",
             Kind::Asr => "asr",
+            Kind::Embed => "embed",
         }
     }
 
@@ -27,6 +31,7 @@ impl Kind {
         match word.to_lowercase().as_str() {
             "llm" => Some(Kind::Llm),
             "asr" => Some(Kind::Asr),
+            "embed" => Some(Kind::Embed),
             _ => None,
         }
     }
@@ -67,7 +72,7 @@ impl Why {
 
 pub fn url_line(home: &Path, args: &[String]) -> (i32, String) {
     let Some(kind) = args.first().and_then(|a| Kind::parse(a)) else {
-        return (1, "local: say asr or llm".to_string());
+        return (1, "local: say asr, llm or embed".to_string());
     };
     match args.get(1).map(String::as_str) {
         Some("stop") => release(home, kind),
@@ -100,6 +105,7 @@ mod tests {
     fn kinds_parse_by_name() {
         assert_eq!(Kind::parse("ASR"), Some(Kind::Asr));
         assert_eq!(Kind::parse("llm"), Some(Kind::Llm));
+        assert_eq!(Kind::parse("embed"), Some(Kind::Embed));
         assert_eq!(Kind::parse("x"), None);
     }
 }

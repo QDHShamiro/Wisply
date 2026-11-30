@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- Meaning search works without a model of your own: `wisply local get --only embed` loads Qwen3-Embedding-0.6B
+  (640 MB), and Wisply starts it when recall or the background index needs it. `wisply local` shows it as `embed`.
+  It sends it two notes at a time, so a model that is still starting no longer gets 32 and gives up.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed

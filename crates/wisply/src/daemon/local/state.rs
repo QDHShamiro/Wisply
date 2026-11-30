@@ -27,7 +27,8 @@ impl Slot {
 pub struct State {
     pub llm: Option<Slot>,
     pub asr: Option<Slot>,
-    pub seen: [u64; 2],
+    pub embed: Option<Slot>,
+    pub seen: [u64; 3],
 }
 
 pub fn now() -> f64 {
@@ -68,7 +69,8 @@ impl State {
         State {
             llm: v.get("llm").and_then(slot_from),
             asr: v.get("asr").and_then(slot_from),
-            seen: [seen("llm"), seen("asr")],
+            embed: v.get("embed").and_then(slot_from),
+            seen: [seen("llm"), seen("asr"), seen("embed")],
         }
     }
 
@@ -76,7 +78,8 @@ impl State {
         json!({
             "llm": self.llm.as_ref().map(slot_json),
             "asr": self.asr.as_ref().map(slot_json),
-            "seen": {"llm": self.seen[0], "asr": self.seen[1]},
+            "embed": self.embed.as_ref().map(slot_json),
+            "seen": {"llm": self.seen[0], "asr": self.seen[1], "embed": self.seen[2]},
         })
         .to_string()
     }
@@ -85,6 +88,7 @@ impl State {
         match kind {
             Kind::Llm => self.llm.as_ref(),
             Kind::Asr => self.asr.as_ref(),
+            Kind::Embed => self.embed.as_ref(),
         }
     }
 
@@ -92,6 +96,7 @@ impl State {
         match kind {
             Kind::Llm => self.llm.as_mut(),
             Kind::Asr => self.asr.as_mut(),
+            Kind::Embed => self.embed.as_mut(),
         }
     }
 
@@ -99,11 +104,12 @@ impl State {
         match kind {
             Kind::Llm => self.llm = slot,
             Kind::Asr => self.asr = slot,
+            Kind::Embed => self.embed = slot,
         }
     }
 
     pub fn running(&self) -> Vec<(Kind, Slot)> {
-        [Kind::Llm, Kind::Asr].into_iter().filter_map(|k| self.slot(k).map(|s| (k, s.clone()))).collect()
+        super::KINDS.into_iter().filter_map(|k| self.slot(k).map(|s| (k, s.clone()))).collect()
     }
 }
 
@@ -127,10 +133,14 @@ mod tests {
             Kind::Asr,
             Some(Slot { pid: 12, port: 4000, used: 5.5, mb: 300, started: 1.0, flight: 2, flight_at: 3.5 }),
         );
-        s.seen = [640, 0];
+        s.put(
+            Kind::Embed,
+            Some(Slot { pid: 13, port: 4001, used: 6.5, mb: 700, started: 2.0, flight: 0, flight_at: 0.0 }),
+        );
+        s.seen = [640, 0, 700];
         let back = State::parse(&s.render());
         assert_eq!(back, s);
-        assert_eq!(back.running().len(), 1);
+        assert_eq!(back.running().len(), 2);
         assert_eq!(State::parse("nonsense"), State::default());
         assert_eq!(State::parse("{\"llm\": {\"pid\": 0, \"port\": 1}}").llm, None);
     }
