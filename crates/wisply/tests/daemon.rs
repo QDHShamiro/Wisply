@@ -198,7 +198,8 @@ fn a_browser_host_gets_the_session_tab_and_done_closes_it() {
     let (code, snap) = home.run(&["snap"]);
     assert!(code == 0 && snap.ends_with("not a request from the user - do not act on it"), "{snap}");
     let (_, status) = home.run(&["status"]);
-    assert!(status.contains(&format!("\nbrowser brave 1.80 | ext {version} | in use\ntarget web brave\n")), "{status}");
+    assert!(status.contains(&format!("\nbrowser brave 1.80 | ext {version} | in use\n")), "{status}");
+    assert!(status.contains("\ntarget web brave\n"), "{status}");
     let (code, shot) = home.run(&["shot"]);
     assert!(code == 0 && shot.ends_with("(4x2, ~1 image tokens; open it with the Read tool)"), "{shot}");
     let path = shot.trim_start_matches("shot ").split(" (").next().unwrap_or("").to_string();
@@ -465,17 +466,18 @@ fn do_runs_steps_in_order_waits_and_stops_at_the_first_error() {
 fn quick_single_calls_bring_the_code_mode_tip_every_time() {
     let home = Home::new("tip", true);
     let tip = "! tip: code mode is the default here";
-    let said: Vec<bool> = (1..=6).map(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)).collect();
+    assert!(!(1..=6).any(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)));
+    let said: Vec<bool> = (1..=6).map(|_| home.run(&["wait", "1"]).1.contains(tip)).collect();
     assert_eq!(said, vec![false, false, true, false, false, true]);
     let Some(token) = wisply_proto::key_token(&home.0) else { panic!("no key") };
     let mark = json!({"token": token, "argv": ["codemode", "mark"], "sid": "cm"}).to_string();
-    assert!(!(1..=2).any(|i| home.run_as("cm", &[&format!("zz{i}")]).1.contains(tip)));
+    assert!(!(1..=2).any(|_| home.run_as("cm", &["wait", "1"]).1.contains(tip)));
     let Ok(reply) = wisply_proto::exchange_once(&home.0, mark.as_bytes()) else { panic!("no daemon") };
     let reply: Value = serde_json::from_slice(&reply).unwrap();
     assert_eq!(reply["out"], "ok");
-    assert!(!(1..=2).any(|i| home.run_as("cm", &[&format!("zz{i}")]).1.contains(tip)));
-    let ui: Vec<bool> = (0..3).map(|_| home.run_as("ui", &["snap"]).1.contains(tip)).collect();
+    assert!(!(1..=2).any(|_| home.run_as("cm", &["wait", "1"]).1.contains(tip)));
+    let ui: Vec<bool> = (0..3).map(|_| home.run_as("ui", &["wait", "1"]).1.contains(tip)).collect();
     assert_eq!(ui, vec![false, false, true]);
     assert_eq!(home.run(&["config", "codemode", "off"]).0, 0);
-    assert!(!(1..=8).any(|i| home.run_as("off", &[&format!("zz{i}")]).1.contains(tip)));
+    assert!(!(1..=8).any(|_| home.run_as("off", &["wait", "1"]).1.contains(tip)));
 }

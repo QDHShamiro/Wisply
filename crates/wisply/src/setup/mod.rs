@@ -166,16 +166,42 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("ready: try `wisply open https://example.com`");
         return Ok(());
     }
-    println!("one manual step left, once per browser:");
-    let pages: Vec<&str> = browsers.iter().map(|name| crate::browsers::page(name).trim_end_matches('/')).collect();
-    println!(
-        "  1. open {} (every Chromium browser has this page, e.g. opera://extensions)",
-        if pages.is_empty() { "chrome://extensions".into() } else { pages.join(" or ") }
-    );
-    println!("  2. switch on Developer mode");
-    println!("  3. Load unpacked -> {}", home.join("extension").display());
-    println!("extension id {} | then run: wisply status", ext_id.as_deref().unwrap_or("?"));
+    let wanted = browser.map(str::to_lowercase).filter(|name| browsers.contains(&name.as_str()));
+    for line in manual_steps(wanted.as_deref(), &browsers, &home.join("extension").display().to_string()) {
+        println!("{line}");
+    }
+    println!("{}", id_line(ext_id.as_deref()));
     Ok(())
+}
+
+fn manual_steps(wanted: Option<&str>, found: &[&str], folder: &str) -> Vec<String> {
+    let page = |name: &str| crate::browsers::page(name).trim_end_matches('/').to_string();
+    let (head, open) = match wanted {
+        Some(name) => (format!("one manual step left in {name}:"), format!("open {} in {name}", page(name))),
+        None if found.is_empty() => (
+            "one manual step left, once per browser:".into(),
+            "open chrome://extensions (every Chromium browser has this page, e.g. opera://extensions)".into(),
+        ),
+        None => {
+            let pages: Vec<String> = found.iter().map(|name| format!("{} in {name}", page(name))).collect();
+            ("one manual step left, once per browser:".into(), format!("open {}", pages.join(" or ")))
+        }
+    };
+    vec![
+        head,
+        format!("  1. {open}"),
+        "  2. switch on Developer mode".into(),
+        format!("  3. Load unpacked -> {folder}"),
+    ]
+}
+
+fn id_line(ext_id: Option<&str>) -> String {
+    match ext_id {
+        Some(id) => format!("extension id {id} | then run: wisply status"),
+        None => "extension id not fixed (the manifest has no key): the browser shows it on the extensions page after \
+                 loading | then run: wisply status"
+            .into(),
+    }
 }
 
 fn missing(name: &str, found: &[&str]) -> Option<String> {
@@ -251,7 +277,25 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::missing;
+    use super::{id_line, manual_steps, missing};
+
+    #[test]
+    fn the_manual_step_names_the_browser_that_was_asked_for() {
+        let found = ["brave", "opera-gx"];
+        let one = manual_steps(Some("opera-gx"), &found, "C:/x/extension");
+        assert_eq!(one[0], "one manual step left in opera-gx:");
+        assert_eq!(one[1], "  1. open opera://extensions in opera-gx");
+        assert_eq!(one[3], "  3. Load unpacked -> C:/x/extension");
+        let all = manual_steps(None, &found, "C:/x/extension");
+        assert_eq!(all[1], "  1. open brave://extensions in brave or opera://extensions in opera-gx");
+        assert!(manual_steps(None, &[], "x")[1].contains("chrome://extensions (every Chromium browser"));
+    }
+
+    #[test]
+    fn a_missing_extension_id_is_explained() {
+        assert_eq!(id_line(Some("abc")), "extension id abc | then run: wisply status");
+        assert!(id_line(None).starts_with("extension id not fixed (the manifest has no key)"));
+    }
 
     #[test]
     fn a_named_browser_that_is_not_there_gets_a_line() {

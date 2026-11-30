@@ -61,6 +61,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
         setup [--manual] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, the daemon, the browser extension and the MCP entry; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal)
         doctor [--fix] | doctor ai [<app>] [--fix|--undo] (checks the install, tools and AI apps; --fix repairs what it can)
+        bench | bench --real | bench stack [--alone] [--md] [--net] (tokens and ms of the page commands; stack measures every job by hand, with wisply and with rtk or graphify when installed, and checks which facts each answer keeps)   selftest
         pupil hear <file> [--only speech|sound] | pupil watch|info|captions <YouTube link> | pupil chat|ask|status|stop (local models for video, sound and chat, nothing leaves the PC; wisply pupil lists every part)
         lint|safe \"<prompt>\" [--log] | lint --list (words in a prompt that trip AI filters)   review|analyze \"<goal>\" [--file f] (ideas from a free cloud model, else a local one)
         statusline [on [--force] | off | status | set <segment> on|off | preview] (the Claude Code status line: branch, PR, tokens, limits, task)
@@ -222,6 +223,12 @@ fn posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn others(found: &[&str], connected: &[&str]) -> Option<String> {
+    let rest: Vec<&str> = found.iter().copied().filter(|name| !connected.contains(name)).collect();
+    (!rest.is_empty())
+        .then(|| format!("browsers also here: {} (not connected -> wisply setup {})", rest.join(", "), rest[0]))
+}
+
 fn status(d: &Daemon, ctx: &Ctx) -> String {
     let up = ago(d.started.elapsed().as_secs());
     let mut lines = vec![format!(
@@ -249,6 +256,10 @@ fn status(d: &Daemon, ctx: &Ctx) -> String {
     }
     if hosts.is_empty() {
         lines.push("browser none connected (extension not loaded or browser closed) -> wisply setup".into());
+    }
+    let brands: Vec<&str> = hosts.iter().map(|h| h.brand.as_str()).collect();
+    if let Some(line) = others(&web::installed_browsers(), &brands) {
+        lines.push(line);
     }
     if let Some((kind, name)) = &ctx.target {
         lines.push(format!("target {kind} {name}"));
@@ -301,6 +312,14 @@ fn lines_of(word: &str) -> Result<usize, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_names_the_browsers_that_are_there_but_not_connected() {
+        let line = others(&["brave", "chrome", "edge"], &["brave"]);
+        assert_eq!(line.unwrap(), "browsers also here: chrome, edge (not connected -> wisply setup chrome)");
+        assert_eq!(others(&["brave"], &["brave"]), None);
+        assert_eq!(others(&[], &[]), None);
+    }
 
     #[test]
     fn help_names_one_command_like_2x() {

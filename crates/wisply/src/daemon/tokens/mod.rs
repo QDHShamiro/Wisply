@@ -14,9 +14,9 @@ use num::{commas, date_of, day_no, pyround, short, weekday};
 
 const DAYS: i64 = 30;
 const PAGE: i64 = 15_850;
-const SCREENSHOT: i64 = 2_350;
+pub(in crate::daemon) const SCREENSHOT: i64 = 2_350;
 const VIDEO: i64 = 14_100;
-const IMAGE: &[(&str, i64)] = &[("shot", 700), ("frames", 518)];
+pub(in crate::daemon) const IMAGE: &[(&str, i64)] = &[("shot", 700), ("frames", 518)];
 const BAR: f64 = 24.0;
 const WEEKS: usize = 12;
 const DAILY_MAX: usize = 14;

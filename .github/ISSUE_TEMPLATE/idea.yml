@@ -1,0 +1,17 @@
+name: Idea
+description: A job Wisply should do, or do better
+labels: [idea]
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: The job
+      description: What you want your AI to do, and what you use for it today (another plugin, a script, by hand).
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Numbers, if you have them
+      description: For example the output of wisply bench stack --md, or how many tokens the other way costs.
+      render: text

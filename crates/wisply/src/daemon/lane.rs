@@ -16,6 +16,10 @@ const UNTIPPED: &[&str] = &[
 ];
 const TIP: &str = "tip: code mode is the default here: a task with more than one step runs as ONE wisply codemode --file x.js (MCP: the code argument) that looks, decides and acts inside the script and returns only the result; single calls only for a one-command task (wisply codemode help)";
 
+fn logged(name: &str, sid: &str, code: i32) -> bool {
+    !(name == "board" && sid == wisply_proto::WINDOW_SID && code == 0)
+}
+
 struct Wait {
     pending: Pending,
     req: Req,
@@ -171,7 +175,7 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
     if code == 0 && route::foreign(name) {
         out = route::ai_note(out);
     }
-    if !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
+    if code == 0 && !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
         ctx.note(TIP);
     }
     add_notes(d, ctx, &mut out);
@@ -188,7 +192,9 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
         queued_ms: req.started.duration_since(req.recv).as_millis() as u64,
         stages: &req.stages,
     };
-    d.log.write(&row);
+    if logged(name, &req.sid, code) {
+        d.log.write(&row);
+    }
     let image = if code == 0 { mem::take(&mut ctx.image) } else { String::new() };
     ctx.image.clear();
     let _ = req.reply.send(Res { code, out, image, stop });
@@ -196,4 +202,17 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
 
 fn codemode_on(d: &Daemon) -> bool {
     config::on(&config::load(&d.home), "codemode")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logged;
+
+    #[test]
+    fn the_window_asking_for_its_board_stays_out_of_the_log() {
+        assert!(!logged("board", wisply_proto::WINDOW_SID, 0));
+        assert!(logged("board", wisply_proto::WINDOW_SID, 1));
+        assert!(logged("board", "a-session", 0));
+        assert!(logged("todo", wisply_proto::WINDOW_SID, 0));
+    }
 }
