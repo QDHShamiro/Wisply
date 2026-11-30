@@ -222,6 +222,12 @@ fn posix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn others(found: &[&str], connected: &[&str]) -> Option<String> {
+    let rest: Vec<&str> = found.iter().copied().filter(|name| !connected.contains(name)).collect();
+    (!rest.is_empty())
+        .then(|| format!("browsers also here: {} (not connected -> wisply setup {})", rest.join(", "), rest[0]))
+}
+
 fn status(d: &Daemon, ctx: &Ctx) -> String {
     let up = ago(d.started.elapsed().as_secs());
     let mut lines = vec![format!(
@@ -249,6 +255,10 @@ fn status(d: &Daemon, ctx: &Ctx) -> String {
     }
     if hosts.is_empty() {
         lines.push("browser none connected (extension not loaded or browser closed) -> wisply setup".into());
+    }
+    let brands: Vec<&str> = hosts.iter().map(|h| h.brand.as_str()).collect();
+    if let Some(line) = others(&web::installed_browsers(), &brands) {
+        lines.push(line);
     }
     if let Some((kind, name)) = &ctx.target {
         lines.push(format!("target {kind} {name}"));
@@ -301,6 +311,14 @@ fn lines_of(word: &str) -> Result<usize, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_names_the_browsers_that_are_there_but_not_connected() {
+        let line = others(&["brave", "chrome", "edge"], &["brave"]);
+        assert_eq!(line.unwrap(), "browsers also here: chrome, edge (not connected -> wisply setup chrome)");
+        assert_eq!(others(&["brave"], &["brave"]), None);
+        assert_eq!(others(&[], &[]), None);
+    }
 
     #[test]
     fn help_names_one_command_like_2x() {
