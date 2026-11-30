@@ -52,6 +52,10 @@ fn first_line(exe: &Path, arg: &str) -> Option<String> {
     text.lines().next().map(|l| l.trim().chars().take(60).collect())
 }
 
+fn version_flag(tool: &str) -> &'static str {
+    if tool == "ffmpeg" { "-version" } else { "--version" }
+}
+
 fn daemon_rows(home: &Path, ask: Ask) -> Vec<Row> {
     match ask(home, &["status"]) {
         Ok((0, out)) => {
@@ -104,11 +108,15 @@ fn tool_rows(home: &Path) -> Vec<Row> {
                     "wisply doctor --fix",
                 )),
             },
-            (Some(path), false) => {
-                let version = first_line(&path, if tool.name == "ffmpeg" { "-version" } else { "--version" })
-                    .unwrap_or_else(|| "version unknown".into());
-                rows.push(row(Level::Ok, tool.name, format!("{version} ({})", path.display()), ""));
-            }
+            (Some(path), false) => match first_line(&path, version_flag(tool.name)) {
+                Some(version) => rows.push(row(Level::Ok, tool.name, format!("{version} ({})", path.display()), "")),
+                None => rows.push(row(
+                    Level::Warn,
+                    tool.name,
+                    format!("does not start ({})", path.display()),
+                    "wisply doctor --fix (installs a working copy)",
+                )),
+            },
         }
     }
     match tools::which("gh") {
@@ -176,11 +184,11 @@ fn data_rows(home: &Path) -> Vec<Row> {
         .iter()
         .filter_map(|f| readable(&home.join(f)).err())
         .collect();
-    let db = home.join("memory.db");
+    let db = home.join("memory").join("memory.db");
     let db_state = if db.is_file() {
         rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .and_then(|c| c.query_row("pragma schema_version", [], |r| r.get::<_, i64>(0)))
-            .map(|_| format!("memory.db {}", mb(size(&db))))
+            .map(|_| format!("memory.db {}", mb(size(&db) + size(&db.with_extension("db-wal")))))
             .map_err(|e| format!("memory.db: {e}"))
     } else {
         Ok("no memory.db yet".to_string())
@@ -327,8 +335,11 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
         for name in ["yt-dlp", "ffmpeg"] {
             let found = if name == "ffmpeg" { tools::ffmpeg(home) } else { tools::ytdlp(home).ok() };
             if let Some(path) = system(found) {
-                println!("ok   {name:<7} uses {}, not touched", path.display());
-                continue;
+                if first_line(&path, version_flag(name)).is_some() {
+                    println!("ok   {name:<7} uses {}, not touched", path.display());
+                    continue;
+                }
+                println!("warn {name:<7} {} does not start, installing a copy of its own", path.display());
             }
             let got = if name == "ffmpeg" { install::ffmpeg(home) } else { install::ytdlp(home) };
             match got {

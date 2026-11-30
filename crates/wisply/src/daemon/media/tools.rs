@@ -70,7 +70,7 @@ pub fn need_ffmpeg(home: &Path) -> Result<PathBuf, Fail> {
 
 pub fn ytdlp(home: &Path) -> Result<PathBuf, Fail> {
     let own = home.join("bin").join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
-    which("yt-dlp").or_else(|| own.is_file().then_some(own)).ok_or_else(|| {
+    own.is_file().then_some(own).or_else(|| which("yt-dlp")).ok_or_else(|| {
         Fail::hint(
             "yt-dlp is not installed",
             if cfg!(windows) { "winget install yt-dlp.yt-dlp" } else { "install yt-dlp" },
@@ -204,6 +204,17 @@ pub fn lines_of(segs: &[Seg], offset: f64, lo: Option<f64>, hi: Option<f64>) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_yt_dlp_that_doctor_installed_wins() {
+        let home = std::env::temp_dir().join(format!("wisply-ownytdlp-{}", std::process::id()));
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let own = bin.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        std::fs::write(&own, b"x").unwrap();
+        assert_eq!(super::ytdlp(&home).ok(), Some(own));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     use super::*;
 
     #[test]

@@ -124,6 +124,13 @@ pub fn short(text: &str) -> String {
     line.chars().take(WHY_CHARS).collect()
 }
 
+fn desktop_gits(desktop: &Path) -> Vec<PathBuf> {
+    let mut apps: Vec<PathBuf> = fs::read_dir(desktop).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    apps.retain(|a| a.file_name().is_some_and(|n| n.to_string_lossy().starts_with("app-")));
+    apps.sort();
+    apps.into_iter().rev().map(|a| a.join("resources").join("app").join("git").join("cmd")).collect()
+}
+
 fn git_spots() -> Vec<PathBuf> {
     let base = |var: &str| env::var_os(var).map(PathBuf::from);
     let mut spots: Vec<PathBuf> = [("ProgramFiles", "Git"), ("LOCALAPPDATA", "Programs/Git")]
@@ -131,12 +138,18 @@ fn git_spots() -> Vec<PathBuf> {
         .filter_map(|(var, dir)| Some(base(var)?.join(dir).join("cmd")))
         .collect();
     if let Some(desktop) = base("LOCALAPPDATA").map(|l| l.join("GitHubDesktop")) {
-        let mut apps: Vec<PathBuf> = fs::read_dir(desktop).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        apps.retain(|a| a.file_name().is_some_and(|n| n.to_string_lossy().starts_with("app-")));
-        apps.sort();
-        spots.extend(apps.into_iter().rev().map(|a| a.join("resources").join("app").join("git").join("cmd")));
+        spots.extend(desktop_gits(&desktop));
     }
     spots
+}
+
+pub fn path_git() {
+    if let Some(dir) = git_dir() {
+        let path = env::var_os("PATH").unwrap_or_default();
+        if let Ok(joined) = env::join_paths(env::split_paths(&path).chain(std::iter::once(dir))) {
+            unsafe { env::set_var("PATH", joined) }
+        }
+    }
 }
 
 fn git_dir() -> Option<PathBuf> {

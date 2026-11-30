@@ -23,6 +23,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Two browsers with the same program name (Opera and Opera GX, Chrome and Chromium) are told apart by their folder, so
   an open Opera no longer counts as a running Opera GX.
 
+### Fixed
+- `wisply doctor` finds git that is installed but not on the PATH (Git for Windows, GitHub Desktop), and Wisply uses
+  it. It reads the size of the real memory file (it showed 0.0 MB), and a yt-dlp or ffmpeg that does not start is a
+  warning that `wisply doctor --fix` repairs with a copy of its own, which then wins over the broken one.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed
