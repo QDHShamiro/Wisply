@@ -3,6 +3,7 @@ mod app;
 mod bench;
 mod demo;
 mod serve;
+mod stack;
 mod web;
 mod web2;
 

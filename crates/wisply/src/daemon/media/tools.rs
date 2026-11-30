@@ -125,6 +125,24 @@ pub fn run_cmd(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     }
 }
 
+pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+    let name = Path::new(cmd.get_program()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let failed = |e: std::io::Error| Fail::new(format!("could not start {name}: {e}"));
+    let (reader, writer) = std::io::pipe().map_err(failed)?;
+    cmd.stdin(Stdio::null()).stdout(writer.try_clone().map_err(failed)?).stderr(writer);
+    crate::v2::hide(&mut cmd);
+    let mut child = cmd.spawn().map_err(failed)?;
+    drop(cmd);
+    let text = drain(reader);
+    let done = wait(&mut child, limit);
+    let bytes = text.join().unwrap_or_default();
+    let out = String::from_utf8_lossy(&bytes).into_owned();
+    match done {
+        Some(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
+        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+    }
+}
+
 pub fn fetch(url: &str) -> Result<Vec<u8>, Fail> {
     let mut resp = AGENT
         .get(url)
@@ -218,5 +236,19 @@ mod tests {
         assert_eq!(clock(3723.0), "1:02:03");
         assert!(noise("♪♪") && noise("[Applause]") && !noise("music is great"));
         assert_eq!(last_line("a\nlast one\n\n"), "last one");
+    }
+
+    #[test]
+    fn a_merged_run_has_both_streams_in_the_order_they_came() {
+        let mut cmd = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        cmd.args(if cfg!(windows) {
+            ["/C", "echo one& echo two 1>&2& echo three"]
+        } else {
+            ["-c", "echo one; echo two 1>&2; echo three"]
+        });
+        let ran = run_merged(cmd, Duration::from_secs(20)).expect("ran");
+        let words: Vec<&str> = ran.out.split_whitespace().collect();
+        assert!(ran.ok && ran.err.is_empty());
+        assert_eq!(words, ["one", "two", "three"]);
     }
 }
