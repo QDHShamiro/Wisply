@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use wisply_core::Fail;
 
-use crate::daemon::memory::chat::{self, ChatError};
+use crate::daemon::memory::chain::{self, Halt, Links};
 
 const FILE_MAX: usize = 12_000;
 const SYSTEM: &str = "You are a senior code reviewer. Given a goal and optional code, \
@@ -54,13 +54,14 @@ fn build_user(goal: &str, file: Option<(&str, &str)>) -> String {
     out
 }
 
-fn render(raw: &str, who: &str) -> String {
+fn render(raw: &str, who: &str, local: bool) -> String {
+    let place = if local { "local, nothing left your machine" } else { "a free cloud model" };
     let parsed: Option<Value> = serde_json::from_str(raw).ok();
     let items = parsed.as_ref().and_then(|v| v.get("improvements")).and_then(Value::as_array);
     let Some(items) = items.filter(|a| !a.is_empty()) else {
-        return format!("{who} (local) answered, but with no clear list:\n{}", raw.trim());
+        return format!("{who} ({place}) answered, but with no clear list:\n{}", raw.trim());
     };
-    let mut out = format!("{} idea(s) from {who} (local, nothing left your machine):", items.len());
+    let mut out = format!("{} idea(s) from {who} ({place}):", items.len());
     for (i, it) in items.iter().enumerate() {
         let area = it.get("area").and_then(Value::as_str).unwrap_or("");
         let idea = it.get("idea").and_then(Value::as_str).unwrap_or("");
@@ -92,23 +93,27 @@ fn work(home: &Path, args: &[String]) -> Result<String, Fail> {
             "wisply review \"what can i improve in wisply\"",
         ));
     }
-    let Some(p) = chat::provider_local(home) else {
-        return Err(Fail::hint(
-            "no local model set: point memory_api at your own server so nothing leaves your machine",
-            "wisply config memory_api http://127.0.0.1:11434",
-        ));
-    };
     let body = match &file {
         Some(path) => Some(fs::read_to_string(path).map_err(|e| Fail::new(format!("cannot read {path}: {e}")))?),
         None => None,
     };
     let goal = if goal.is_empty() { "review this file for concrete improvements" } else { goal };
     let user = build_user(goal, file.as_deref().zip(body.as_deref()));
-    let who = p.name();
-    match chat::chat(&p, SYSTEM, &user, &schema()) {
-        Ok(raw) => Ok(render(&raw, &who)),
-        Err(ChatError::NotReady(why)) => Err(Fail::new(format!("local model not ready: {why}"))),
-        Err(ChatError::Failed(why)) => Err(Fail::new(format!("local review failed: {why}"))),
+    let hidden = chain::private(&chain::private_words(home), &[goal, body.as_deref().unwrap_or("")]);
+    let all = chain::links(home).into_iter().filter(|p| p.local || !hidden).collect();
+    let mut links = Links::new(home, all);
+    loop {
+        match links.pick() {
+            Ok(i) => {
+                let (who, local) = (links.all[i].name(), links.all[i].local);
+                if let Some(raw) = links.ask(i, SYSTEM, &user, &schema()) {
+                    return Ok(render(&raw, &who, local));
+                }
+            }
+            Err(Halt::Wait(why, _) | Halt::Fail(why)) => {
+                return Err(Fail::hint(format!("no model answered the review: {why}"), "wisply memory"));
+            }
+        }
     }
 }
 
@@ -142,12 +147,13 @@ mod tests {
     #[test]
     fn render_lists_items_and_survives_garbage() {
         let raw = r#"{"improvements":[{"area":"io","idea":"batch writes","why":"fewer syscalls"}]}"#;
-        let out = render(raw, "brain");
+        let out = render(raw, "brain", true);
         assert!(out.starts_with("1 idea(s) from brain (local"), "{out}");
         assert!(out.contains("1. [io] batch writes"));
         assert!(out.contains("why: fewer syscalls"));
-        assert!(render("not json", "brain").contains("no clear list"));
-        assert!(render(r#"{"improvements":[]}"#, "brain").contains("no clear list"));
+        assert!(render("not json", "brain", true).contains("no clear list"));
+        assert!(render(raw, "gemini", false).starts_with("1 idea(s) from gemini (a free cloud model):"));
+        assert!(render(r#"{"improvements":[]}"#, "brain", false).contains("no clear list"));
     }
 
     #[test]

@@ -7,6 +7,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- `wisply review` works again. It stopped with "brain 127.0.0.1:9930 not reachable" because it only asked the local
+  model. It now asks the free cloud models of the memory chain first and the local one last, and says who answered.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed
