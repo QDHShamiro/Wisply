@@ -232,6 +232,20 @@ fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &Hash
     Ok(Found { hits, todos, groups, here, why, inside })
 }
 
+pub(in crate::daemon) fn recall_in(s: &mut Store, text: &str) -> DbResult<(String, Option<String>)> {
+    let hits = s.search(text, "", RECALL_MAX, None, 0.0)?;
+    let first = hits.first().map(|h| full_note(&h.note, &[]));
+    let found = Found {
+        hits,
+        todos: Vec::new(),
+        groups: HashMap::new(),
+        here: String::new(),
+        why: String::new(),
+        inside: None,
+    };
+    Ok((found.text(text, ""), first))
+}
+
 fn shown(f: &Found, text: &str, note: &str) -> String {
     if f.hits.is_empty() && f.todos.is_empty() {
         let place = f.inside.as_ref().map_or(String::new(), |g| format!(" in group {g}"));

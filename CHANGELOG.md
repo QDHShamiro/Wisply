@@ -7,6 +7,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply bench stack [--alone] [--md] [--net]` measures each job on its own: a long test log, a real `cargo test`
+  run, finding code by name and by meaning, memory, looking at a page, a video, and with `--net` research on the live
+  web. Every job runs by hand, with Wisply and, when it is installed, with the single-purpose tool (rtk for logs,
+  graphify for code). Each answer is judged by its tokens and by the facts it still holds. "better" only stands where
+  Wisply keeps at least as many facts and is more than 5 % shorter, within 5 % it says "equally good", and a tool that
+  is shorter because it dropped facts is named as that. All inputs are generated, so the run is the same on every
+  computer. `--alone` leaves the other tools out, `--md` prints the table in the README.
+
+### Changed
+- The log squeezer drops passed tests (`test x ... ok`) and Rust's `RUST_BACKTRACE` hint lines, keeps a
+  `stack backtrace:` under an error together with your own frames, never gives runtime frames (`/rustc/...`, `core::`,
+  `std::`) head or tail room, and folds them into `... N frames`. In `wisply bench stack` the long test log went from
+  672 to 593 tokens and a real `cargo test` run from 425 to 387, with every fact kept.
 ### Changed
 - The window's own look-ups (the board it asks for every few seconds) no longer fill `log.jsonl`. They were 81 % of
   its rows. A board call that fails is still logged.

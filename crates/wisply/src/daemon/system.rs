@@ -61,6 +61,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
         setup [--manual] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, the daemon, the browser extension and the MCP entry; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal)
         doctor [--fix] | doctor ai [<app>] [--fix|--undo] (checks the install, tools and AI apps; --fix repairs what it can)
+        bench | bench --real | bench stack [--alone] [--md] [--net] (tokens and ms of the page commands; stack measures every job by hand, with wisply and with rtk or graphify when installed, and checks which facts each answer keeps)   selftest
         pupil hear <file> [--only speech|sound] | pupil watch|info|captions <YouTube link> | pupil chat|ask|status|stop (local models for video, sound and chat, nothing leaves the PC; wisply pupil lists every part)
         lint|safe \"<prompt>\" [--log] | lint --list (words in a prompt that trip AI filters)   review|analyze \"<goal>\" [--file f] (ideas from a local model only)
         statusline [on [--force] | off | status | set <segment> on|off | preview] (the Claude Code status line: branch, PR, tokens, limits, task)

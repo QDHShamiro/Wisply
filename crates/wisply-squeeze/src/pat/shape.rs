@@ -170,6 +170,16 @@ pub(crate) fn runtime(raw: &str) -> bool {
     false
 }
 
+pub(crate) fn passed(body: &str) -> bool {
+    let r = body.trim_start_matches(char::is_whitespace);
+    r.starts_with("test ") && r.ends_with(" ... ok")
+}
+
+pub(crate) fn hint(body: &str) -> bool {
+    let r = body.trim_start_matches(char::is_whitespace);
+    r.starts_with("note: ") && r.contains("`RUST_BACKTRACE=")
+}
+
 fn count_then(r: &str, tail: &str) -> bool {
     let n = digits(r);
     n > 0 && sw(&r[n..], tail)

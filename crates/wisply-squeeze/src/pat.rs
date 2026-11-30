@@ -2,7 +2,7 @@ mod norm;
 mod shape;
 
 pub(crate) use norm::{numbers, numbers_ascii, numbers_into, quiet, strip_ansi};
-pub(crate) use shape::{body, runtime, summary, trace};
+pub(crate) use shape::{body, hint, passed, runtime, summary, trace};
 
 pub(crate) struct Kind {
     pub hot: bool,
