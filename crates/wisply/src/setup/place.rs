@@ -213,36 +213,31 @@ pub fn write_host(home: &Path, exe: &Path, ext_id: Option<&str>) -> io::Result<(
 #[cfg(not(windows))]
 pub fn browser_dirs() -> Vec<(&'static str, PathBuf)> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    if cfg!(target_os = "macos") {
-        let s = home.join("Library").join("Application Support");
-        vec![
-            ("brave", s.join("BraveSoftware").join("Brave-Browser")),
-            ("chrome", s.join("Google").join("Chrome")),
-            ("edge", s.join("Microsoft Edge")),
-            ("chromium", s.join("Chromium")),
-        ]
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support")
     } else {
-        let c = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-        vec![
-            ("brave", c.join("BraveSoftware").join("Brave-Browser")),
-            ("chrome", c.join("google-chrome")),
-            ("edge", c.join("microsoft-edge")),
-            ("chromium", c.join("chromium")),
-        ]
-    }
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"))
+    };
+    crate::browsers::ALL
+        .iter()
+        .flat_map(|b| b.hosts.iter().map(|rel| (b.name, rel.split('/').fold(base.clone(), |dir, part| dir.join(part)))))
+        .collect()
 }
 
 #[cfg(not(windows))]
 pub fn register(home: &Path, installed: &[&str]) -> Vec<&'static str> {
     let data = fs::read(host_json(home)).unwrap_or_default();
-    browser_dirs()
-        .into_iter()
-        .filter(|(name, dir)| dir.exists() || installed.contains(name))
-        .filter(|(_, dir)| {
-            write_if_changed(&dir.join("NativeMessagingHosts").join(format!("{HOST_NAME}.json")), &data).is_ok()
-        })
-        .map(|(name, _)| name)
-        .collect()
+    let mut names: Vec<&'static str> = Vec::new();
+    for (name, dir) in browser_dirs() {
+        let wanted = dir.exists() || installed.contains(&name);
+        if wanted
+            && write_if_changed(&dir.join("NativeMessagingHosts").join(format!("{HOST_NAME}.json")), &data).is_ok()
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
 }
 
 #[cfg(not(windows))]

@@ -52,10 +52,11 @@ pub struct Host {
 
 impl Host {
     fn new(link: Link, hello: Map<String, Value>) -> Host {
-        let brand = hello.get("brand").and_then(Value::as_str).filter(|b| !b.is_empty()).unwrap_or("browser");
+        let text = |key: &str| hello.get(key).and_then(Value::as_str).unwrap_or_default();
+        let brand = crate::browsers::brand(text("brand"), text("exe"));
         let t = now();
         Host {
-            brand: brand.to_lowercase(),
+            brand,
             connected: t,
             focused: Mutex::new(if truthy(hello.get("focused")) { t } else { 0.0 }),
             info: Mutex::new(hello),
@@ -179,7 +180,9 @@ impl Hosts {
             return Ok(None);
         }
         if pref != "auto" {
-            if let Some(h) = hosts.iter().find(|h| h.brand.contains(pref)) {
+            if let Some(h) =
+                hosts.iter().find(|h| h.brand == pref).or_else(|| hosts.iter().find(|h| h.brand.contains(pref)))
+            {
                 return Ok(Some(Arc::clone(h)));
             }
             if !quiet {

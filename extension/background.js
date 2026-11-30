@@ -16,9 +16,12 @@ let timer = null;
 function brandInfo() {
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
   const pick = (re) => brands.find((b) => re.test(b.brand));
-  const b = pick(/brave/i) || pick(/edge/i) || pick(/opera/i) || pick(/vivaldi/i) || pick(/google chrome/i) || pick(/chromium/i);
+  const b = pick(/brave/i) || pick(/edge/i) || pick(/opera/i) || pick(/vivaldi/i) || pick(/yandex|yabrowser/i) || pick(/google chrome/i) || pick(/chromium/i);
   const name = b ? b.brand.toLowerCase().replace("microsoft ", "").replace("google ", "") : "chromium";
-  return { brand: name, browserVersion: b ? b.version : "" };
+  const ua = navigator.userAgent || "";
+  const hints = [["opera", / OPR\//], ["yandex", / YaBrowser\//], ["vivaldi", / Vivaldi\//]];
+  const told = /chrom/.test(name) && hints.find((x) => x[1].test(ua));
+  return { brand: told ? told[0] : name, browserVersion: b ? b.version : "" };
 }
 
 function post(msg) {
