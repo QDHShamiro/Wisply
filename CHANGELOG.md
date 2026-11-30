@@ -23,6 +23,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Two browsers with the same program name (Opera and Opera GX, Chrome and Chromium) are told apart by their folder, so
   an open Opera no longer counts as a running Opera GX.
 
+### Fixed
+- The code-mode tip no longer follows a command that failed (a typo such as `wisply versioon`, a missing word). It
+  comes only after quick single calls that worked.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed
