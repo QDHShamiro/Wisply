@@ -16,6 +16,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup <browser>` says so when that browser is not on the computer, and that Firefox does not work.
 
 ### Changed
+- The time slider on the Graph page moves in hours, not in thousandths of the whole range, and shows the day and
+  the time it stops at (`Up to Nov 30, 2026, 19:00`).
 - Every browser lives in one table (`browsers.rs`): name, programs, extensions page and native messaging places. A new
   browser is one entry there.
 - The native host tells the daemon which program started it. That is how Vivaldi and Arc get their own name: they
@@ -26,6 +28,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Fixed
 - The code-mode tip no longer follows a command that failed (a typo such as `wisply versioon`, a missing word). It
   comes only after quick single calls that worked.
+- `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
+  to-dos" before.
 
 ## [4.0.1] - 2026-11-29
 
