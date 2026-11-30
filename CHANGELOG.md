@@ -7,6 +7,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- The window's own look-ups (the board it asks for every few seconds) no longer fill `log.jsonl`. They were 81 % of
+  its rows. A board call that fails is still logged.
+
 ## [4.0.1] - 2026-11-29
 
 ### Fixed
