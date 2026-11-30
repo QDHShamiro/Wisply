@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
+const NEVER_OLD: &str = "2999-01-01 00:00";
 
 struct Home(PathBuf);
 
@@ -90,7 +91,7 @@ fn tasks_become_episodes_that_can_be_saved_offered_and_forgotten() {
     assert!(shown.contains("\n1 wait 50\n2 wait {ms}\n"), "{shown}");
     let (code, out) = home.run(&["run", "two-waits", "ms=70"]);
     assert!(code == 0 && out.starts_with("ok two-waits: 2 steps in "), "{out}");
-    let routine = json!({"name": "github-issues", "version": 1, "source": "learned", "created": "2026-10-30 18:00",
+    let routine = json!({"name": "github-issues", "version": 1, "source": "learned", "created": NEVER_OLD,
         "params": {"page": "x"}, "steps": [{"cmd": "open", "args": ["https://github.com/QDHShamiro/{page}"], "flags": {}}],
         "check": null, "cost": 900, "tags": ["issues"],
         "stats": {"runs": 0, "ok": 0, "fail": 0, "ms": 0, "saved": 0, "seen": 2, "recent": []}, "flaky": false});
@@ -110,7 +111,7 @@ fn a_routine_offered_twice_without_a_run_is_not_offered_again() {
     assert_eq!(home.run(&["wait", "10"]).0, 0);
     fs::create_dir_all(home.0.join("routines")).unwrap();
     for (name, offered) in [("github-issues", 2), ("github-pulls", 1)] {
-        let routine = json!({"name": name, "version": 1, "source": "learned", "created": "2026-10-30 18:00",
+        let routine = json!({"name": name, "version": 1, "source": "learned", "created": NEVER_OLD,
             "params": {}, "steps": [{"cmd": "open", "args": [format!("https://github.com/QDHShamiro/{name}")], "flags": {}}],
             "check": null, "cost": 900, "tags": ["issues", "pulls"],
             "stats": {"runs": 0, "ok": 0, "fail": 0, "ms": 0, "saved": 0, "seen": 2, "recent": [], "offered": offered},

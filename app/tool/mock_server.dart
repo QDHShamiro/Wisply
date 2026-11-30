@@ -16,6 +16,20 @@ class MockWisplyServer {
   bool revoked = false;
   final replies = <String, List<String>>{};
   final stops = <String>[];
+  final started = <String>[];
+  final answers = <String>[];
+  final asks = <Map<String, dynamic>>[
+    {
+      'id': 'q1',
+      'question': 'Claude will Bash ausführen: cargo test',
+      'choices': ['ja', 'nein'],
+      'deadline': 9999999999.0,
+    },
+  ];
+  final projects = <Map<String, dynamic>>[
+    {'dir': 'E:/Wisply', 'name': 'Wisply', 'recent': true},
+    {'dir': 'E:/Lighting', 'name': 'Lighting', 'recent': false},
+  ];
   final _streams = <StreamController<List<int>>>[];
   final events = <Map<String, dynamic>>[];
   int _seq = 0;
@@ -134,6 +148,28 @@ class MockWisplyServer {
     if (!_authorized(auth)) return (status: 401, body: {});
     if (method == 'GET' && path == '/v1/agents') {
       return (status: 200, body: agents);
+    }
+    if (method == 'GET' && path == '/v1/projects') {
+      return (status: 200, body: projects);
+    }
+    if (method == 'POST' && path == '/v1/agents') {
+      final j = jsonDecode(body) as Map;
+      if (!projects.any((p) => p['dir'] == j['dir'])) {
+        return (status: 403, body: {});
+      }
+      started.add('${j['dir']} ${j['text']}');
+      return (status: 202, body: {});
+    }
+    if (method == 'GET' && path == '/v1/asks') {
+      return (status: 200, body: asks);
+    }
+    final q = RegExp(r'^/v1/asks/([^/]+)/answer$').firstMatch(path);
+    if (method == 'POST' && q != null) {
+      final id = q.group(1)!;
+      if (!asks.any((a) => a['id'] == id)) return (status: 404, body: {});
+      asks.removeWhere((a) => a['id'] == id);
+      answers.add('$id ${(jsonDecode(body) as Map)['answer']}');
+      return (status: 200, body: {});
     }
     if (method == 'GET' && path == '/v1/status') {
       return (

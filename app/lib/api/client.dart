@@ -93,6 +93,36 @@ class WisplyClient {
     await _send('POST', '/v1/agents/${Uri.encodeComponent(id)}/stop');
   }
 
+  Future<List<Project>> projects() async {
+    final res = await _send('GET', '/v1/projects');
+    return (_json(res) as List)
+        .map((e) => Project.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> startTask(String dir, String text, {String? name}) async {
+    await _send(
+      'POST',
+      '/v1/agents',
+      body: {'dir': dir, 'text': text, 'name': ?name},
+    );
+  }
+
+  Future<List<Ask>> asks() async {
+    final res = await _send('GET', '/v1/asks');
+    return (_json(res) as List)
+        .map((e) => Ask.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> answer(String id, String text) async {
+    await _send(
+      'POST',
+      '/v1/asks/${Uri.encodeComponent(id)}/answer',
+      body: {'answer': text},
+    );
+  }
+
   Future<PcStatus> status() async {
     final res = await _send('GET', '/v1/status');
     return PcStatus.fromJson(_json(res) as Map<String, dynamic>);

@@ -199,6 +199,33 @@ void main() {
     await unmount(tester, controller);
   });
 
+  testWidgets('a new task starts in the chosen project', (tester) async {
+    await pairViaLink(tester);
+    await tester.tap(find.byKey(const Key('new-task')));
+    await tester.pump();
+    await settle(tester, find.byKey(const Key('task')));
+    await tester.enterText(find.byKey(const Key('task')), 'Tests fixen');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('start')));
+    await tester.pump();
+    await settle(tester, find.text('Plugin bauen'));
+    expect(server.started, ['E:/Wisply Tests fixen']);
+    await unmount(tester, controller);
+  });
+
+  testWidgets('an open approval is shown and answered', (tester) async {
+    await pairViaLink(tester);
+    await settle(tester, find.text('1'));
+    await tester.tap(find.byKey(const Key('asks')));
+    await tester.pump();
+    await settle(tester, find.textContaining('cargo test'));
+    await tester.tap(find.byKey(const Key('ask-q1-0')));
+    await tester.pump();
+    await settle(tester, find.text('Nichts zu entscheiden'));
+    expect(server.answers, ['q1 ja']);
+    await unmount(tester, controller);
+  });
+
   testWidgets('tablet width shows list and detail side by side', (
     tester,
   ) async {

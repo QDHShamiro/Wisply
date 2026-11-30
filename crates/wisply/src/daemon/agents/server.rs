@@ -12,6 +12,7 @@ use super::limit::Guard;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
 use super::relay;
+use super::tasks::{self, Start};
 use crate::daemon::config;
 use crate::daemon::pc;
 
@@ -40,6 +41,28 @@ impl Backend for Live {
 
     fn stop(&self, row: &Row) -> Result<(), Fail> {
         board::stop(&row.id)
+    }
+
+    fn projects(&self) -> Vec<Value> {
+        let rows = board::snapshot(false).unwrap_or_default();
+        let cfg = config::load(&self.home);
+        let mut roots: Vec<String> = config::text(&cfg, "phone_roots").split(',').map(str::to_string).collect();
+        if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            roots.push(home.to_string_lossy().to_string());
+        }
+        tasks::projects(&rows, &roots)
+    }
+
+    fn start(&self, s: &Start) -> Result<(), Fail> {
+        board::start_fresh(&s.name, &s.dir, &s.text, &s.model, &s.effort)
+    }
+
+    fn asks(&self) -> Vec<Value> {
+        crate::call::open_asks(&self.home)
+    }
+
+    fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
+        crate::call::answer_ask(&self.home, id, text)
     }
 
     fn status(&self) -> Value {

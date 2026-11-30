@@ -4,6 +4,8 @@ import '../api/models.dart';
 import '../controller.dart';
 import '../theme.dart';
 import 'agent_detail.dart';
+import 'asks_screen.dart';
+import 'new_task_screen.dart';
 import 'settings_screen.dart';
 import 'status_chip.dart';
 
@@ -18,6 +20,7 @@ class BoardScreen extends StatefulWidget {
 
 class _BoardScreenState extends State<BoardScreen> {
   List<Agent> _agents = const [];
+  int _asks = 0;
   String? _error;
   bool _loading = true;
   String? _selected;
@@ -40,9 +43,11 @@ class _BoardScreenState extends State<BoardScreen> {
     if (client == null) return;
     try {
       final list = await client.agents();
+      final asks = await client.asks().then((l) => l.length, onError: (_) => 0);
       if (mounted) {
         setState(() {
           _agents = list;
+          _asks = asks;
           _error = null;
           _loading = false;
         });
@@ -78,6 +83,37 @@ class _BoardScreenState extends State<BoardScreen> {
                 id: a.id,
                 onUnauthorized: widget.controller.handleUnauthorized,
               ),
+            ),
+          ),
+        )
+        .then((_) => _refresh());
+  }
+
+  void _newTask() {
+    final client = widget.controller.client;
+    if (client == null) return;
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<bool>(
+            builder: (_) => NewTaskScreen(
+              client: client,
+              onUnauthorized: widget.controller.handleUnauthorized,
+            ),
+          ),
+        )
+        .then((_) => _refresh());
+  }
+
+  void _openAsks() {
+    final client = widget.controller.client;
+    if (client == null) return;
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AsksScreen(
+              client: client,
+              onUnauthorized: widget.controller.handleUnauthorized,
+              ticks: widget.controller.eventTicks,
             ),
           ),
         )
@@ -149,6 +185,23 @@ class _BoardScreenState extends State<BoardScreen> {
           appBar: AppBar(
             title: const Text('Wisply'),
             actions: [
+              if (wide)
+                IconButton(
+                  key: const Key('new-task'),
+                  onPressed: _newTask,
+                  icon: const Icon(Icons.add),
+                  tooltip: 'Neue Aufgabe',
+                ),
+              IconButton(
+                key: const Key('asks'),
+                onPressed: _openAsks,
+                icon: Badge(
+                  isLabelVisible: _asks > 0,
+                  label: Text('$_asks'),
+                  child: const Icon(Icons.verified_user_outlined),
+                ),
+                tooltip: 'Freigaben',
+              ),
               IconButton(
                 onPressed: _refresh,
                 icon: const Icon(Icons.refresh),
@@ -161,6 +214,14 @@ class _BoardScreenState extends State<BoardScreen> {
               ),
             ],
           ),
+          floatingActionButton: wide
+              ? null
+              : FloatingActionButton(
+                  key: const Key('new-task'),
+                  onPressed: _newTask,
+                  tooltip: 'Neue Aufgabe',
+                  child: const Icon(Icons.add),
+                ),
           body: wide
               ? Row(
                   children: [

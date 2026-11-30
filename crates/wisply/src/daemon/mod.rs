@@ -1,4 +1,8 @@
 mod agents;
+
+pub fn phone_ask(home: &std::path::Path, question: &str) {
+    agents::note_ask(home, question);
+}
 mod brain;
 mod channels;
 mod check;

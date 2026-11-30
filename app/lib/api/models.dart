@@ -121,3 +121,38 @@ class ApiException implements Exception {
   @override
   String toString() => message;
 }
+
+class Project {
+  Project({required this.dir, required this.name, this.recent = false});
+
+  final String dir;
+  final String name;
+  final bool recent;
+
+  factory Project.fromJson(Map<String, dynamic> j) => Project(
+    dir: '${j['dir'] ?? ''}',
+    name: '${j['name'] ?? ''}',
+    recent: j['recent'] == true,
+  );
+}
+
+class Ask {
+  Ask({
+    required this.id,
+    required this.question,
+    required this.choices,
+    required this.deadline,
+  });
+
+  final String id;
+  final String question;
+  final List<String> choices;
+  final double deadline;
+
+  factory Ask.fromJson(Map<String, dynamic> j) => Ask(
+    id: '${j['id']}',
+    question: '${j['question'] ?? ''}',
+    choices: ((j['choices'] as List?) ?? const []).map((e) => '$e').toList(),
+    deadline: (j['deadline'] as num?)?.toDouble() ?? 0,
+  );
+}

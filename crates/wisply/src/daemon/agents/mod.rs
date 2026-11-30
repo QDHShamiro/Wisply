@@ -14,6 +14,7 @@ mod relay;
 mod rotate;
 mod secret;
 mod server;
+mod tasks;
 mod transcript;
 mod watch;
 mod web;
@@ -26,6 +27,10 @@ use super::ctx::Ctx;
 use super::{Daemon, Out};
 
 pub use secret::scrub;
+
+pub fn note_ask(home: &Path, question: &str) {
+    events::emit(home, "ask", None, "Approval needed", question, false);
+}
 
 pub fn start(home: PathBuf) {
     server::start(&home);

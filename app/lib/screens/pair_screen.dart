@@ -129,9 +129,7 @@ class _PairScreenState extends State<PairScreen> {
                     TextButton(
                       onPressed: () =>
                           setState(() => _manualMode = !_manualMode),
-                      child: Text(
-                        _manualMode ? 'QR scannen' : 'Link einfügen',
-                      ),
+                      child: Text(_manualMode ? 'QR scannen' : 'Link einfügen'),
                     ),
                 ],
               ),
