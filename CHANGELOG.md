@@ -22,6 +22,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   call themselves Chrome.
 - Two browsers with the same program name (Opera and Opera GX, Chrome and Chromium) are told apart by their folder, so
   an open Opera no longer counts as a running Opera GX.
+- `wisply setup <browser>` names that browser and its own extensions page in the manual step (for example
+  `opera://extensions` in opera-gx), and says where to find the extension id when it is not fixed. `wisply status`
+  lists browsers that are installed but not connected.
 
 ## [4.0.1] - 2026-11-29
 
