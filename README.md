@@ -4,19 +4,23 @@
 
 <h1 align="center">Wisply</h1>
 
+<p align="center"><b>Stop stacking plugins.</b></p>
+
 <p align="center">
-  <b>Your AI uses your real browser and every app on your computer,<br>with a few lines of text instead of screenshots.</b>
+  One program gives your AI your real browser, your apps, a memory, a code map, short logs, videos and research,<br>
+  as a few lines of text instead of screenshots.
 </p>
 
 <p align="center">
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
-  <img src="https://img.shields.io/badge/claude%20code%20%7C%20codex%20%7C%20any%20MCP-111111?style=flat-square" alt="Claude Code, Codex, any MCP client">
+  <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
   <img src="https://img.shields.io/badge/selftest-162%2F162-111111?style=flat-square" alt="162/162 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 
 <p align="center">
+  <a href="#what-it-replaces">What it replaces</a> ·
   <a href="#what-you-need">What you need</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
@@ -28,9 +32,14 @@
   <a href="#safety">Safety</a>
 </p>
 
+<p align="center">
+  <b>English</b> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+</p>
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
-  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.svg">
+  <img src="docs/stack-light.svg" width="880" alt="Stop stacking plugins. A usual stack is six tools: a browser tool, a memory plugin, a code map, a log squeezer, a video tool and a research tool. With Wisply it is one install and one command for the same six jobs. Tokens to look at a page: 15,850 with screenshots, 440 with Wisply (−97%).">
 </picture>
 
 ## In one minute
@@ -50,6 +59,22 @@ e4 link "Pull requests" ->./pulls
 $ wisply click "Issues"
 ok e3 -> github.com/QDHShamiro/Wisply/issues
 ```
+
+## What it replaces
+
+AI setups tend to grow one plugin per job. Wisply does these jobs in one program, and `wisply bench stack` measures
+each one by hand, with Wisply and with the single-purpose tool, and checks that the answer keeps the facts that matter.
+
+| Job | Usually | With Wisply | Measured (`wisply bench stack`) |
+|---|---|---|---|
+| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 258–279 tokens instead of ~2,561 (screenshot + text) |
+| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 123 tokens instead of 7,289 (the whole notes file) |
+| Find code | a code map (like graphify) | `code` | 44 tokens, 5/5 facts; graphify 57 tokens, 1/5 |
+| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](#headroom-long-logs-in-short) | 593 tokens; `rtk err` 738, both 9/9 facts |
+| Watch videos | a video tool | `frames` | 648 tokens instead of ~14,100 (6 screenshots) |
+| Research | a research tool | `research` | ~1,418 tokens instead of 20,473 (the pages it read) |
+
+Where another tool is still shorter, and what was not measured: [Honest numbers](docs/honest-numbers.md).
 
 ## What you need
 
@@ -71,11 +96,17 @@ In Claude Code:
 /wisply:setup
 ```
 
+Or from a terminal, in one line, then `/wisply:setup` in Claude Code:
+
+```
+claude plugin marketplace add QDHShamiro/Wisply && claude plugin install wisply@wisply
+```
+
 Setup loads the browser extension by itself, runs a self-test and tells Claude Code to use Wisply. Then just ask:
 *"open my GitHub notifications and summarize them"*.
 
-Other apps (Codex, Cursor, Gemini CLI, VS Code, Claude Desktop, LM Studio, Cline, Roo Code, Zed, Windsurf,
-Antigravity): [Install](#install).
+The 12 other apps (Codex, Cursor, Gemini CLI, VS Code, Claude Desktop, LM Studio, Bionic, Cline, Roo Code, Zed,
+Windsurf, Antigravity): [Install](#install).
 
 ## What it does
 
@@ -488,6 +519,11 @@ Claude transcripts; the cost is an estimate from public per-model prices.
 
 Every number comes from a run you can repeat: `wisply bench`, `wisply bench --real`, `wisply bench stack`,
 `wisply selftest`. Brave, Windows 11. Tokens are characters / 4.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
+  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+</picture>
 
 | Action | Without Wisply | With Wisply | Saved |
 |---|---:|---:|---:|
