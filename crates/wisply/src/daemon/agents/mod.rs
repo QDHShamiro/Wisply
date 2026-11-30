@@ -10,6 +10,7 @@ mod net;
 mod price;
 mod push;
 mod qr;
+mod relay;
 mod rotate;
 mod secret;
 mod server;

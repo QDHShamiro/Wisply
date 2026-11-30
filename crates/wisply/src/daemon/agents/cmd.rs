@@ -12,7 +12,8 @@ use super::qr;
 use super::server;
 use crate::daemon::config;
 
-pub const MOBILE_USAGE: &str = "mobile pair [--name handy] | list | revoke <name> | status | on | off";
+pub const MOBILE_USAGE: &str =
+    "mobile pair [--name handy] | list | revoke <name> | status | on | off | relay <https://host> | relay off";
 pub const NOTIFY_USAGE: &str = "notify event <done|waiting|ci_red|ci_green|limit|resumed|disk|bug> <title> [text]";
 const SHOWN: usize = 20;
 const NAME_SHOWN: usize = 28;
@@ -169,8 +170,36 @@ pub fn mobile(home: &Path, c: &Call) -> Result<String, Fail> {
             Ok("phone API off".into())
         }
         "status" => Ok(server::describe(home)),
+        "relay" => relay_cmd(home, c),
         _ => Err(Fail::hint(format!("unknown mobile command '{sub}'"), format!("wisply {MOBILE_USAGE}"))),
     }
+}
+
+fn relay_cmd(home: &Path, c: &Call) -> Result<String, Fail> {
+    let arg = c.pos.get(1).map_or("", String::as_str).trim().trim_end_matches('/');
+    if arg.is_empty() {
+        return Ok(server::describe(home));
+    }
+    if arg == "off" {
+        set(home, "phone_relay", "")?;
+        server::stop();
+        server::start(home);
+        return Ok("relay off, the phone reaches this PC only directly again".into());
+    }
+    if !arg.starts_with("https://") {
+        return Err(Fail::hint("the relay needs an https:// address", "wisply mobile relay https://relay.example.com"));
+    }
+    let key = super::relay::ensure_key(home).map_err(Fail::new)?;
+    set(home, "phone_relay", arg)?;
+    set(home, "phone_api", "on")?;
+    server::stop();
+    server::ensure(home).map_err(Fail::new)?;
+    Ok(format!(
+        "relay {arg} on. Put this PC key as one line into /etc/wisply-relay/keys on the relay server, then pair again:
+{key}
+key file: {}",
+        home.join("agents").join("relay.key").display()
+    ))
 }
 
 fn stamp(at: i64) -> String {
@@ -186,7 +215,7 @@ fn pair(home: &Path, c: &Call) -> Result<String, Fail> {
         .auth
         .new_code(name, Instant::now())
         .ok_or_else(|| Fail::hint("too many open pairing codes", "wait 10 minutes or use one of them"))?;
-    let url = server::pair_url(&addrs);
+    let url = server::phone_url(home, &addrs);
     let link = qr::pair_link(&url, &code);
     let mut out = vec![format!(
         "pair \"{}\": scan this in the Wisply app (code works once, 10 min)",

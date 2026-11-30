@@ -32,6 +32,7 @@ wisply-servers = { path = "crates/wisply-servers" }
 wisply-pupil = { path = "crates/wisply-pupil" }
 wisply-hear = { path = "crates/wisply-hear" }
 wisply-video = { path = "crates/wisply-video" }
+wisply-relay = { path = "crates/wisply-relay" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 rustfft = "6.4"
 serde = { version = "1", features = ["derive"] }
