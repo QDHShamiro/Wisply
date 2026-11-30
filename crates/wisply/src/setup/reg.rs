@@ -1,10 +1,12 @@
+use std::ffi::c_void;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_VALUE_TYPE, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegQueryValueExW,
+    RegSetValueExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
@@ -12,14 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::place::{HOST_NAME, host_json};
+use crate::browsers;
 
-const BROWSER_KEYS: &[(&str, &str)] = &[
-    ("brave", r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"),
-    ("chrome", r"Software\Google\Chrome\NativeMessagingHosts"),
-    ("edge", r"Software\Microsoft\Edge\NativeMessagingHosts"),
-    ("chromium", r"Software\Chromium\NativeMessagingHosts"),
-    ("chrome-for-testing", r"Software\Google\Chrome for Testing\NativeMessagingHosts"),
-];
 const BROADCAST_MS: u32 = 2000;
 
 struct Key(HKEY);
@@ -76,22 +72,62 @@ fn get(key: &Key, name: PCWSTR) -> io::Result<Option<(String, REG_VALUE_TYPE)>> 
     Ok(Some((text, kind)))
 }
 
+fn host_key(base: &str) -> String {
+    format!(r"{base}\NativeMessagingHosts\{HOST_NAME}")
+}
+
+fn bases() -> Vec<&'static str> {
+    let mut all: Vec<&str> = browsers::ALL.iter().flat_map(|b| b.hosts.iter().copied()).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 pub fn register(home: &Path, _installed: &[&str]) -> Vec<&'static str> {
     let target = host_json(home).display().to_string();
-    BROWSER_KEYS
-        .iter()
-        .filter(|(_, path)| {
-            create(&format!(r"{path}\{HOST_NAME}")).and_then(|k| set(&k, PCWSTR::null(), REG_SZ, &target)).is_ok()
-        })
-        .map(|(name, _)| *name)
-        .collect()
+    let done: Vec<&str> = bases()
+        .into_iter()
+        .filter(|base| create(&host_key(base)).and_then(|k| set(&k, PCWSTR::null(), REG_SZ, &target)).is_ok())
+        .collect();
+    browsers::ALL.iter().filter(|b| b.hosts.iter().any(|h| done.contains(h))).map(|b| b.name).collect()
 }
 
 pub fn unregister() {
-    for (_, path) in BROWSER_KEYS {
-        let full = HSTRING::from(format!(r"{path}\{HOST_NAME}"));
+    for base in bases() {
+        let full = HSTRING::from(host_key(base));
         let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &full) };
     }
+}
+
+fn read(root: HKEY, path: &str, name: &str) -> Option<String> {
+    let mut size = 0u32;
+    let (path, name) = (HSTRING::from(path), HSTRING::from(name));
+    let ask = |buf: Option<*mut c_void>, size: &mut u32| unsafe {
+        RegGetValueW(root, &path, &name, RRF_RT_REG_SZ, None, buf, Some(size))
+    };
+    ask(None, &mut size).ok().ok()?;
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+    ask(Some(buf.as_mut_ptr().cast()), &mut size).ok().ok()?;
+    let text = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().trim_matches('"').to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+const OPERA_KEY: &str = r"Software\Opera Software";
+const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
+
+pub fn browser_path(name: &str) -> Option<PathBuf> {
+    let last = |value: &str| read(HKEY_CURRENT_USER, OPERA_KEY, value).map(|dir| PathBuf::from(dir).join("opera.exe"));
+    match name {
+        "opera" => return last("Last Stable Install Path"),
+        "opera-gx" => return last("Last Opera GX Stable Install Path"),
+        _ => {}
+    }
+    let file = browsers::get(name)?.exes.first()?.rsplit('\\').next()?;
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|root| read(root, &format!(r"{APP_PATHS}\{file}"), ""))
+        .map(PathBuf::from)
+        .find(|path| browsers::from_exe(&path.to_string_lossy()) == Some(name))
 }
 
 pub fn path_has(path: &str, dir: &Path) -> bool {
@@ -135,5 +171,16 @@ mod tests {
         assert!(path_has(r"C:\Windows;c:\users\X\.wisply\bin\;D:\y", dir));
         assert!(!path_has(r"C:\Windows;C:\Users\x\.wisply\bin2", dir));
         assert_eq!(wide("A"), vec![65, 0, 0, 0]);
+    }
+
+    #[test]
+    fn every_browser_gets_a_host_key_and_shared_keys_are_written_once() {
+        let all = bases();
+        for base in [r"Software\Google\Chrome", r"Software\Vivaldi", r"Software\Microsoft\Edge", r"Software\Chromium"] {
+            assert_eq!(all.iter().filter(|b| **b == base).count(), 1, "{base}");
+        }
+        assert_eq!(host_key(r"Software\Vivaldi"), format!(r"Software\Vivaldi\NativeMessagingHosts\{HOST_NAME}"));
+        assert_eq!(browser_path("no-such-browser"), None);
+        assert!(read(HKEY_CURRENT_USER, "Environment", "Path").is_none_or(|p| !p.is_empty()));
     }
 }

@@ -83,6 +83,9 @@ fn installed(home: &Path, exe: &Path, argv: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
+#[cfg(windows)]
+pub use reg::browser_path;
+
 pub fn refresh_extension(home: &Path) -> std::io::Result<Option<String>> {
     place::copy_extension(home, place::source_root().as_deref())
 }
@@ -139,6 +142,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
     }
     println!("browsers found: {}", if browsers.is_empty() { "none".into() } else { browsers.join(", ") });
+    if let Some(line) = browser.and_then(|name| missing(name, &browsers)) {
+        println!("{line}");
+    }
     if !cfg!(windows)
         && let Ok(access) = installed(home, &exe, &["access-prompt"])
     {
@@ -161,11 +167,32 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         return Ok(());
     }
     println!("one manual step left, once per browser:");
-    println!("  1. open brave://extensions (or chrome://extensions, edge://extensions)");
+    let pages: Vec<&str> = browsers.iter().map(|name| crate::browsers::page(name).trim_end_matches('/')).collect();
+    println!(
+        "  1. open {} (every Chromium browser has this page, e.g. opera://extensions)",
+        if pages.is_empty() { "chrome://extensions".into() } else { pages.join(" or ") }
+    );
     println!("  2. switch on Developer mode");
     println!("  3. Load unpacked -> {}", home.join("extension").display());
     println!("extension id {} | then run: wisply status", ext_id.as_deref().unwrap_or("?"));
     Ok(())
+}
+
+fn missing(name: &str, found: &[&str]) -> Option<String> {
+    let name = name.to_lowercase();
+    if found.contains(&name.as_str()) {
+        return None;
+    }
+    let page = crate::browsers::page(&name);
+    Some(if name == "firefox" || name == "safari" {
+        format!(
+            "{name} does not work with Wisply: it needs a Chromium browser (Brave, Chrome, Edge, Opera, Vivaldi ...)"
+        )
+    } else if crate::browsers::get(&name).is_some() {
+        format!("{name} was not found on this computer: install it, or if it is there, load the extension at {page}")
+    } else {
+        format!("{name} is not a browser Wisply starts by itself: load the extension at {page} and it works too")
+    })
 }
 
 fn install(home: &Path, name: &str, global: bool) -> Result<(), String> {
@@ -220,4 +247,19 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     }
     println!("removed the browser link and the Wisply files in {} (memory and notes stay)", home.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing;
+
+    #[test]
+    fn a_named_browser_that_is_not_there_gets_a_line() {
+        let found = ["brave", "edge"];
+        assert_eq!(missing("brave", &found), None);
+        assert_eq!(missing("Edge", &found), None);
+        assert!(missing("opera-gx", &found).unwrap().contains("opera://extensions/"));
+        assert!(missing("firefox", &found).unwrap().contains("does not work"));
+        assert!(missing("thorium", &found).unwrap().contains("chrome://extensions/"));
+    }
 }
