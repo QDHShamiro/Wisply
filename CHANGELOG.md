@@ -7,11 +7,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
-### Changed
-- The window's own look-ups (the board it asks for every few seconds) no longer fill `log.jsonl`. They were 81 % of
-  its rows. A board call that fails is still logged.
-- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
-  the `more` look-up.
 ### Added
 - More browsers: Vivaldi, Opera, Opera GX, Yandex, Chromium on Windows and Arc on macOS are found, started and set up
   like Brave, Chrome and Edge. `wisply setup opera-gx` loads the extension into that browser, and
@@ -35,6 +30,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   comes only after quick single calls that worked.
 - `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
   to-dos" before.
+- A clean build no longer downloads tree-sitter's parser-source bundle from GitHub. Wisply loads its grammars at
+  runtime, so the build compiled nothing from it, and a broken checksum download made CI fail at random.
 
 ## [4.0.1] - 2026-11-29
 

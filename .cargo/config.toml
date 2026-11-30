@@ -3,3 +3,9 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# tree-sitter-language-pack loads grammars at runtime (feature "download"), so its build compiles none.
+# Without this it still fetches the whole parser-source bundle from GitHub on every clean build,
+# and a broken checksum download from the release CDN fails CI.
+[env]
+TSLP_OFFLINE = "1"
