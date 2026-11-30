@@ -313,6 +313,9 @@ fn memory_keeps_notes_and_todos_in_memory_db() {
     assert_eq!(home.run(&["todo", "list"]).1, "release:\n  #1 ship it");
     assert_eq!(home.run(&["todo", "list", "release"]).1, "release:\n  #1 ship it");
     assert_eq!(home.run(&["todo", "ls", "other"]).1, "no open to-dos (wisply todo add \"task\")");
+    assert_eq!(home.run(&["todo", "add", "far away", "--project", "Elsewhere"]).1, "to-do #2 added");
+    assert_eq!(home.run(&["todo", "list", "elsewhere"]).1, "to-dos:\n  #2 far away");
+    assert_eq!(home.run(&["todo", "drop", "2"]).1, "#2 is dropped: far away");
     let (code, bare) = home.run(&["todo", "1"]);
     let head = bare.lines().next().unwrap_or("");
     assert!(
