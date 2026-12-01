@@ -20,6 +20,7 @@ mod transcript;
 mod watch;
 mod web;
 
+#[cfg(windows)]
 pub use remote::{Input, Shot};
 
 use std::path::{Path, PathBuf};
