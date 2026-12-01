@@ -80,7 +80,7 @@ pub fn hint(b: &Browser, tab: &Tab) -> Option<String> {
 }
 
 fn by_hand(b: &Browser, tab: &Tab, site: &str) -> Out {
-    b.send(Ev::Show(Some(tab.id)));
+    b.send(Ev::Show(Some(tab.id), true));
     Ok(json!(format!(
         "no saved login for {site}: the Wisply browser window is open now, sign in there once and Wisply keeps the login (wisply browser hide when done)"
     )))

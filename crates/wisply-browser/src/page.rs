@@ -43,18 +43,41 @@ pub enum Ev {
     Eval { tab: u32, js: String },
     Load { tab: u32, url: String },
     Hist { tab: u32, kind: Hist },
-    Cdp { tab: u32, id: String, method: String, params: String },
+    Cdp { tab: u32, id: String, session: Option<String>, method: String, params: String },
+    Dialog { tab: u32, id: String, accept: bool, text: Option<String> },
+    Mute { tab: u32, on: bool },
     NewTab { id: u32, reply: SyncSender<Result<(), String>> },
     Close { tab: u32 },
     Park { tab: u32, on: bool },
     Cookies(Vec<Value>),
-    Show(Option<u32>),
+    Show(Option<u32>, bool),
     Hide,
     Quit,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A frame that lives in a process of its own, reached through its own
+/// debugger session.
+#[derive(Clone)]
+pub struct Session {
+    pub id: String,
+    pub target: String,
+    pub parent: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Rec {
+    pub on: bool,
+    pub tabs: Vec<u32>,
+    pub steps: Vec<Value>,
+    pub hid: bool,
 }
 
 #[derive(Default)]
@@ -67,6 +90,10 @@ pub struct Tab {
     pub full: AtomicBool,
     pub site: Mutex<String>,
     pub asleep: AtomicBool,
+    pub dialog: Mutex<Option<(String, String)>>,
+    pub attached: AtomicBool,
+    pub sessions: Mutex<Vec<Session>>,
+    pub frames: Mutex<Vec<String>>,
     rests: AtomicU32,
     used: Mutex<Option<Instant>>,
     starts: AtomicU64,
@@ -87,6 +114,12 @@ impl Tab {
 
     pub fn title(&self) -> String {
         lock(&self.title).clone()
+    }
+
+    pub fn dialog_line(&self) -> Option<String> {
+        let open = lock(&self.dialog);
+        let (kind, said) = open.as_ref()?;
+        Some(format!("dialog open: {kind} \"{}\"", said.chars().take(80).collect::<String>()))
     }
 
     pub fn loaded_once(&self) -> bool {
@@ -126,6 +159,10 @@ impl Watch {
         self.tab.commits.load(SeqCst) > self.commits
     }
 
+    fn held(&self) -> bool {
+        lock(&self.tab.dialog).is_some()
+    }
+
     fn now(&self, since_start: Option<Duration>) -> Nav {
         let started = self.tab.starts.load(SeqCst) > self.starts || self.committed();
         let late_done = since_start.is_some_and(|d| d > Duration::from_millis(300))
@@ -141,7 +178,7 @@ impl Watch {
     pub fn wait(&self, start_ms: u64, load_ms: u64, committed_ms: Option<u64>) -> Nav {
         let t0 = Instant::now();
         let mut st = self.now(None);
-        while !st.started && !st.dcl && !st.spa && t0.elapsed() < Duration::from_millis(start_ms) {
+        while !st.started && !st.dcl && !st.spa && !self.held() && t0.elapsed() < Duration::from_millis(start_ms) {
             thread::sleep(Duration::from_millis(10));
             st = self.now(None);
         }
@@ -152,7 +189,7 @@ impl Watch {
                 let same_page = st.spa && !self.committed() && t1.elapsed() > Duration::from_millis(150);
                 let enough =
                     committed_ms.is_some_and(|ms| self.committed() && t0.elapsed() >= Duration::from_millis(ms));
-                if st.dcl || same_page || enough || t1.elapsed() >= Duration::from_millis(load_ms) {
+                if st.dcl || same_page || enough || self.held() || t1.elapsed() >= Duration::from_millis(load_ms) {
                     break;
                 }
                 thread::sleep(Duration::from_millis(15));
@@ -173,6 +210,7 @@ type Answer = Result<Value, String>;
 pub struct Waiter {
     rx: Receiver<Answer>,
     id: String,
+    tab: Option<Arc<Tab>>,
 }
 
 pub struct Browser {
@@ -194,6 +232,8 @@ pub struct Browser {
     pub busy: AtomicU32,
     pub last: Mutex<Instant>,
     pub downloads: Mutex<Vec<String>>,
+    pub rec: Mutex<Rec>,
+    pub opening: AtomicU32,
     pub use_cdp: bool,
 }
 
@@ -218,6 +258,8 @@ impl Browser {
             busy: AtomicU32::new(0),
             last: Mutex::new(Instant::now()),
             downloads: Mutex::default(),
+            rec: Mutex::default(),
+            opening: AtomicU32::new(0),
             use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
         }
     }
@@ -360,16 +402,27 @@ impl Browser {
         if !self.send(Ev::Eval { tab: tab.id, js }) {
             self.fulfil(&id, Err("the browser is closing".into()));
         }
-        Waiter { rx, id }
+        Waiter { rx, id, tab: self.tab(tab.id) }
     }
 
+    /// Waits for the answer, but not behind an open dialog: the page stands
+    /// still until `wisply dialog` answers it, so the caller hears that at once.
     pub fn finish(&self, w: Waiter, ms: u64) -> Answer {
-        match w.rx.recv_timeout(Duration::from_millis(ms)) {
-            Ok(r) => r,
-            Err(_) => {
-                lock(&self.pending).remove(&w.id);
-                Err(format!("page did not answer within {}s", ms.div_ceil(1000)))
+        let end = Instant::now() + Duration::from_millis(ms);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if let Ok(r) = w.rx.recv_timeout(left.min(Duration::from_millis(100))) {
+                return r;
             }
+            let held = w.tab.as_ref().and_then(|t| t.dialog_line());
+            if held.is_none() && !left.is_zero() {
+                continue;
+            }
+            lock(&self.pending).remove(&w.id);
+            return Err(match held {
+                Some(d) => format!("{d} -> try: wisply dialog accept|dismiss"),
+                None => format!("page did not answer within {}s", ms.div_ceil(1000)),
+            });
         }
     }
 
@@ -389,6 +442,7 @@ impl Browser {
                 Err(e) if e == NAVIGATED => return Err(GONE.into()),
                 Err(e) if f.starts_with("fmt.") || f.starts_with("dom.") => return Err(e),
                 Err(e) if e.starts_with("page did not answer") || e.starts_with("tab is gone") => return Err(e),
+                Err(e) if e.starts_with("dialog open") => return Err(e),
                 Err(e) => return Err(format!("page script error: {e} -> try: wisply text or wisply shot")),
                 Ok(v) => return Ok(v),
             }
@@ -400,15 +454,72 @@ impl Browser {
     }
 
     pub fn cdp(&self, tab: &Tab, method: &str, params: Value) -> Answer {
+        self.cdp_in(tab, None, method, params)
+    }
+
+    pub fn cdp_in(&self, tab: &Tab, session: Option<&str>, method: &str, params: Value) -> Answer {
         if !self.use_cdp {
             return Err(format!("{method} needs the Windows engine"));
         }
         let (id, rx) = self.wait_id(tab.id);
-        let ev = Ev::Cdp { tab: tab.id, id: id.clone(), method: method.into(), params: params.to_string() };
+        let ev = Ev::Cdp {
+            tab: tab.id,
+            id: id.clone(),
+            session: session.map(str::to_string),
+            method: method.into(),
+            params: params.to_string(),
+        };
         if !self.send(ev) {
             self.fulfil(&id, Err("the browser is closing".into()));
         }
-        self.finish(Waiter { rx, id }, 30_000)
+        self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, 30_000)
+    }
+
+    pub fn answer_dialog(&self, tab: &Tab, accept: bool, text: Option<String>) -> Answer {
+        let (id, rx) = self.wait_id(tab.id);
+        if !self.send(Ev::Dialog { tab: tab.id, id: id.clone(), accept, text }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: None }, 5000)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn on_dialog(&self, tab: u32, kind: &str, said: String) {
+        let Some(t) = self.tab(tab) else { return };
+        *lock(&t.dialog) = Some((kind.to_string(), said));
+        if let Some(line) = t.dialog_line() {
+            let rest = line.trim_start_matches("dialog open: ");
+            self.note(format!("dialog on {}: {rest} -> wisply dialog accept|dismiss", t.name()));
+        }
+    }
+
+    pub fn clear_dialog(&self, tab: u32) {
+        if let Some(t) = self.tab(tab) {
+            *lock(&t.dialog) = None;
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn on_target(self: &Arc<Self>, tab: u32, params: &str, parent: String, attached: bool) {
+        let Some(t) = self.tab(tab) else { return };
+        let Ok(p) = serde_json::from_str::<Value>(params) else { return };
+        let text = |at: &str| p.pointer(at).and_then(Value::as_str).unwrap_or("").to_string();
+        let id = text("/sessionId");
+        lock(&t.sessions).retain(|s| s.id != id);
+        if !attached || id.is_empty() || text("/targetInfo/type") != "iframe" {
+            return;
+        }
+        let session = Session {
+            id: id.clone(),
+            target: text("/targetInfo/targetId"),
+            parent: Some(parent).filter(|s| !s.is_empty()),
+        };
+        lock(&t.sessions).push(session);
+        let b = Arc::clone(self);
+        thread::spawn(move || {
+            let auto = json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true});
+            let _ = b.cdp_in(&t, Some(&id), "Target.setAutoAttach", auto);
+        });
     }
 
     pub fn on_ipc(&self, tab: u32, body: &str) {
@@ -437,7 +548,11 @@ impl Browser {
                     *lock(&t.title) = title;
                 }
                 t.dcls.fetch_add(1, SeqCst);
+                if lock(&self.rec).tabs.contains(&tab) {
+                    self.eval(&t, crate::rec_script());
+                }
             }
+            Some("rec") => crate::cmds::rec_step(self, tab, msg.get("step")),
             Some("login") => {
                 let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 crate::login::learned(self, &t, &field("user"), &field("pass"));

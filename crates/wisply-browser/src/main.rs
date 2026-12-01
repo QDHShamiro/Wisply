@@ -49,8 +49,19 @@ pub const DEFUDDLE: &str = include_str!("../../../extension/defuddle.js");
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
      --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=document-user-activation-required";
 
+const PAGE_REC: &str = include_str!("../../../extension/page-rec.js");
+const MAX_TABS: usize = 24;
+
 pub fn bundle(tab: u32) -> String {
-    format!("window.__wtab=\"t{tab}\";\n{PAGE_BUNDLE}")
+    let dialogs = if cfg!(windows) { "window.__wdialogs=1;" } else { "" };
+    format!("window.__wtab=\"t{tab}\";{dialogs}\n{PAGE_BUNDLE}")
+}
+
+/// The recorder was written for the extension; here its messages go to the host.
+pub fn rec_script() -> String {
+    let send =
+        "(m)=>{try{window.ipc.postMessage(JSON.stringify({ev:\"rec\",step:m.step,url:location.href}))}catch(e){}}";
+    format!("(()=>{{const chrome={{runtime:{{sendMessage:{send}}}}};\n{PAGE_REC}\n}})()")
 }
 
 struct View {
@@ -107,7 +118,16 @@ impl Ui {
             })
             .with_document_title_changed_handler(move |text| title.on_title(id, text))
             .with_new_window_req_handler(move |url, _| {
-                fresh.send(Ev::Load { tab: id, url });
+                if fresh.tabs().len() >= MAX_TABS {
+                    fresh.send(Ev::Load { tab: id, url });
+                } else {
+                    fresh.opening.fetch_add(1, SeqCst);
+                    let b = Arc::clone(&fresh);
+                    std::thread::spawn(move || {
+                        cmds::popup(&b, id, url);
+                        b.opening.fetch_sub(1, SeqCst);
+                    });
+                }
                 NewWindowResponse::Deny
             })
             .with_download_started_handler(move |from, path| {
@@ -150,7 +170,7 @@ impl Ui {
         Ok(())
     }
 
-    fn show(&mut self, tab: Option<u32>) {
+    fn show(&mut self, tab: Option<u32>, focus: bool) {
         self.browser.shown.store(true, SeqCst);
         let front = tab.or_else(|| self.browser.target().map(|t| t.id));
         for (id, view) in &self.views {
@@ -159,7 +179,7 @@ impl Ui {
                 engine::park(&view.webview, false);
             }
             place(view, true);
-            if Some(*id) == front {
+            if focus && Some(*id) == front {
                 view.window.set_focus();
             }
         }
@@ -197,17 +217,38 @@ impl Ui {
                     };
                 }
             }
-            Ev::Cdp { tab, id, method, params } => match self.views.get(&tab) {
+            Ev::Cdp { tab, id, session, method, params } => match self.views.get(&tab) {
                 #[cfg(windows)]
-                Some(v) => engine::cdp(&v.webview, &self.browser, id, &method, &params),
+                Some(v) => engine::cdp(&v.webview, &self.browser, id, session.as_deref(), &method, &params),
                 #[cfg(not(windows))]
-                Some(_) => self.browser.fulfil(&id, Err(format!("{method} {params}: no debugger on this system"))),
+                Some(_) => {
+                    let _ = session;
+                    self.browser.fulfil(&id, Err(format!("{method} {params}: no debugger on this system")));
+                }
                 None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
             },
+            Ev::Dialog { tab, id, accept, text } => {
+                #[cfg(windows)]
+                engine::answer(tab, accept, text);
+                #[cfg(not(windows))]
+                let _ = (accept, text);
+                self.browser.clear_dialog(tab);
+                self.browser.fulfil(&id, Ok(serde_json::Value::Null));
+            }
+            Ev::Mute { tab, on } => {
+                #[cfg(windows)]
+                if let Some(v) = self.views.get(&tab) {
+                    engine::mute(&v.webview, on);
+                }
+                #[cfg(not(windows))]
+                let _ = (tab, on);
+            }
             Ev::NewTab { id, reply } => {
                 let _ = reply.try_send(self.open(id, target).map_err(|e| e.to_string()));
             }
             Ev::Close { tab } => {
+                #[cfg(windows)]
+                engine::answer(tab, false, None);
                 self.views.remove(&tab);
             }
             Ev::Park { tab, on } => {
@@ -225,7 +266,7 @@ impl Ui {
                     }
                 }
             }
-            Ev::Show(tab) => self.show(tab),
+            Ev::Show(tab, focus) => self.show(tab, focus),
             Ev::Hide => self.hide(),
             Ev::Quit => {
                 self.views.clear();
@@ -250,18 +291,23 @@ fn place(view: &View, shown: bool) {
 
 #[cfg(windows)]
 mod engine {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_19,
-        ICoreWebView2WebResourceRequestedEventArgs,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_11, ICoreWebView2_19,
+        ICoreWebView2Deferral, ICoreWebView2DevToolsProtocolEventReceivedEventArgs2,
+        ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2WebResourceRequestedEventArgs,
     };
     use webview2_com::{
-        CallDevToolsProtocolMethodCompletedHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
-        take_pwstr,
+        CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+        ScriptDialogOpeningEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
     };
     use windows::Win32::System::Com::IStream;
     use windows::core::{HSTRING, Interface, PWSTR, w};
@@ -270,7 +316,98 @@ mod engine {
     use crate::block::Kind;
     use crate::page::Browser;
 
-    pub fn cdp(webview: &WebView, browser: &Arc<Browser>, id: String, method: &str, params: &str) {
+    type Held = (ICoreWebView2ScriptDialogOpeningEventArgs, ICoreWebView2Deferral);
+
+    thread_local! {
+        static DIALOGS: RefCell<HashMap<u32, Held>> = RefCell::default();
+    }
+
+    fn release(held: Option<Held>, accept: bool, text: Option<String>) {
+        let Some((args, deferral)) = held else { return };
+        unsafe {
+            if accept {
+                let mut usual = PWSTR::null();
+                let said = match text {
+                    Some(t) => Some(t),
+                    None => args.DefaultText(&mut usual).ok().map(|()| take_pwstr(usual)),
+                };
+                if let Some(t) = said {
+                    let _ = args.SetResultText(&HSTRING::from(t));
+                }
+                let _ = args.Accept();
+            }
+            let _ = deferral.Complete();
+        }
+    }
+
+    pub fn answer(tab: u32, accept: bool, text: Option<String>) {
+        release(DIALOGS.with(|d| d.borrow_mut().remove(&tab)), accept, text);
+    }
+
+    /// A dialog stays open until `wisply dialog` answers it, the way it does
+    /// in a browser a person sits in front of.
+    fn dialogs(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
+        let (core, b) = (webview.webview(), Arc::clone(browser));
+        let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT;
+            unsafe { args.Kind(&mut kind)? };
+            if kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD {
+                return unsafe { args.Accept() };
+            }
+            let name = match kind {
+                COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM => "confirm",
+                COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT => "prompt",
+                _ => "alert",
+            };
+            let mut said = PWSTR::null();
+            unsafe { args.Message(&mut said)? };
+            let deferral = unsafe { args.GetDeferral()? };
+            release(DIALOGS.with(|d| d.borrow_mut().insert(tab, (args, deferral))), false, None);
+            b.on_dialog(tab, name, take_pwstr(said));
+            Ok(())
+        }));
+        let mut token = 0;
+        unsafe {
+            core.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
+            core.add_ScriptDialogOpening(&handler, &mut token)
+        }
+    }
+
+    fn targets(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
+        let core = webview.webview();
+        for (name, attached) in [(w!("Target.attachedToTarget"), true), (w!("Target.detachedFromTarget"), false)] {
+            let b = Arc::clone(browser);
+            let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut body = PWSTR::null();
+                unsafe { args.ParameterObjectAsJson(&mut body)? };
+                let mut parent = String::new();
+                if let Ok(more) = args.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>() {
+                    let mut sid = PWSTR::null();
+                    if unsafe { more.SessionId(&mut sid) }.is_ok() {
+                        parent = take_pwstr(sid);
+                    }
+                }
+                b.on_target(tab, &take_pwstr(body), parent, attached);
+                Ok(())
+            }));
+            let mut token = 0;
+            unsafe {
+                core.GetDevToolsProtocolEventReceiver(name)?.add_DevToolsProtocolEventReceived(&handler, &mut token)?
+            };
+        }
+        Ok(())
+    }
+
+    pub fn cdp(
+        webview: &WebView,
+        browser: &Arc<Browser>,
+        id: String,
+        session: Option<&str>,
+        method: &str,
+        params: &str,
+    ) {
         let (b, done) = (Arc::clone(browser), id.clone());
         let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, text: String| {
             let answer = match res {
@@ -281,7 +418,15 @@ mod engine {
             Ok(())
         }));
         let core = webview.webview();
-        let sent = unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params), &handler) };
+        let (method, params) = (HSTRING::from(method), HSTRING::from(params));
+        let sent = unsafe {
+            match session {
+                Some(s) => core.cast::<ICoreWebView2_11>().and_then(|inner| {
+                    inner.CallDevToolsProtocolMethodForSession(&HSTRING::from(s), &method, &params, &handler)
+                }),
+                None => core.CallDevToolsProtocolMethod(&method, &params, &handler),
+            }
+        };
         if let Err(e) = sent {
             browser.fulfil(&id, Err(e.message()));
         }
@@ -352,6 +497,8 @@ mod engine {
 
     pub fn prepare(webview: &WebView, browser: &Arc<Browser>, tab: u32, muted: bool) {
         mute(webview, muted);
+        let _ = dialogs(webview, browser, tab);
+        let _ = targets(webview, browser, tab);
         if std::env::var_os("WISPLY_BROWSER_NOBLOCK").is_none() {
             let _ = filter(webview, browser, tab);
         }
