@@ -13,6 +13,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart
   and shut down ask first, then need your fingerprint or PIN, which counts for 10 minutes. The app also shows CPU,
   RAM, GPU load and temperature, and free space per disk.
+- `wisply contacts check` lists contacts that look like one person (the same handle, or one name inside the other like
+  Luis and ItsLuis) and handles Discord or WhatsApp could not find, each with its `contact merge` or `contact apart` line;
+  nothing changes until one of them runs. `send-message` notes a handle the app did not find, a later send clears it.
 
 ## [4.1.0] - 2026-12-01
 

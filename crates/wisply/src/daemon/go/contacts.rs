@@ -8,12 +8,13 @@ use wisply_core::{Call, Fail};
 use super::cache::{self, Mark, Slot};
 use super::words::{fold, near};
 
+mod check;
+
 pub const APPS: &[&str] = &["discord", "whatsapp"];
 const FILE: &str = "contacts.json";
 const PREFIX_MIN: usize = 3;
 const FUZZY_MIN: usize = 4;
-const USAGE: &str =
-    "wisply contact add Anna discord=anna_99 alias=annie | contact rm Anna | contacts | contacts scan [--add]";
+const USAGE: &str = "wisply contact add Anna discord=anna_99 alias=annie | contact rm Anna | contacts | contacts check | contact merge Keep Other | contacts scan [--add]";
 
 static LOCK: Mutex<()> = Mutex::new(());
 static PEOPLE: Slot<Mark, Vec<Person>> = Slot::new();
@@ -27,6 +28,10 @@ pub struct Person {
     pub app: String,
     pub dm: String,
     pub sent: u64,
+    /// Apps whose handle the app could not find on the last try.
+    pub missed: Vec<String>,
+    /// Contacts this one is not, so `contacts check` stops pairing them.
+    pub apart: Vec<String>,
 }
 
 pub enum Found {
@@ -41,6 +46,10 @@ fn file(home: &Path) -> PathBuf {
 
 fn s(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_string()
+}
+
+fn list(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect()
 }
 
 impl Person {
@@ -59,12 +68,14 @@ impl Person {
             app: s(v, "app"),
             dm: s(v, "dm"),
             sent: v["sent"].as_u64().unwrap_or(0),
+            missed: list(&v["missed"]),
+            apart: list(&v["apart"]),
         }
     }
 
     fn json(&self) -> Value {
         json!({"name": self.name, "alias": self.alias, "discord": self.discord, "whatsapp": self.whatsapp,
-            "app": self.app, "dm": self.dm, "sent": self.sent})
+            "app": self.app, "dm": self.dm, "sent": self.sent, "missed": self.missed, "apart": self.apart})
     }
 
     fn words(&self) -> Vec<String> {
@@ -180,6 +191,7 @@ pub fn learn(home: &Path, name: &str, app: &str, handle: &str, dm: Option<&str>)
         _ => {}
     }
     p.app = app.to_string();
+    p.missed.retain(|m| m != app);
     if let Some(dm) = dm.filter(|d| !d.is_empty()) {
         p.dm = dm.to_string();
     }
@@ -293,7 +305,7 @@ fn listed(people: &[Person], word: Option<&str>, all: bool) -> String {
     out.join("\n")
 }
 
-fn list(home: &Path, c: &Call) -> String {
+fn listed_for(home: &Path, c: &Call) -> String {
     let people = load(home);
     if people.is_empty() {
         return format!("no contacts, add: {USAGE}");
@@ -316,11 +328,18 @@ fn sent(home: &Path, c: &Call) -> Result<String, Fail> {
 }
 
 pub fn command(home: &Path, c: &Call) -> Result<String, Fail> {
-    if c.name == "contacts" {
-        return Ok(list(home, c));
+    let first = c.pos.first().map(|p| p.to_lowercase());
+    if first.as_deref() == Some("check") {
+        return Ok(check::check(&load(home)));
     }
-    match c.pos.first().map(|p| p.to_lowercase()).as_deref() {
-        None | Some("list" | "ls") => Ok(list(home, c)),
+    if c.name == "contacts" {
+        return Ok(listed_for(home, c));
+    }
+    match first.as_deref() {
+        None | Some("list" | "ls") => Ok(listed_for(home, c)),
+        Some("merge") => check::merge(home, c),
+        Some("apart") => check::apart(home, c),
+        Some("miss") => check::miss(home, c),
         Some("add" | "set") => add(home, c),
         Some("rm" | "remove" | "forget" | "del") => rm(home, c),
         Some("sent") => sent(home, c),
@@ -332,14 +351,14 @@ pub fn command(home: &Path, c: &Call) -> Result<String, Fail> {
 mod tests {
     use super::*;
 
-    fn home(tag: &str) -> PathBuf {
+    pub(super) fn home(tag: &str) -> PathBuf {
         let h = std::env::temp_dir().join(format!("wisply-contacts-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&h);
         fs::create_dir_all(&h).expect("home");
         h
     }
 
-    fn call(name: &str, pos: &[&str]) -> Call {
+    pub(super) fn call(name: &str, pos: &[&str]) -> Call {
         Call { name: name.into(), pos: pos.iter().map(|p| (*p).to_string()).collect(), flags: Default::default() }
     }
 
