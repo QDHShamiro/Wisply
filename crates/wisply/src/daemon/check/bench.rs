@@ -30,7 +30,7 @@ const MIN_RAW: usize = 50;
 
 type Probe = Result<(u128, f64, f64), String>;
 
-fn tokens(text: &str) -> usize {
+pub(super) fn tokens(text: &str) -> usize {
     text.chars().count() / 4 + 1
 }
 
@@ -45,7 +45,7 @@ fn median<T: Copy + Ord>(mut v: Vec<T>) -> T {
     v[v.len() / 2]
 }
 
-fn raw_tokens(d: &Daemon, ctx: &mut Ctx) -> usize {
+pub(super) fn raw_tokens(d: &Daemon, ctx: &mut Ctx) -> usize {
     let (out, err) = once(d, ctx, &argv(&["js", RAW_JS]));
     if err { 0 } else { out.trim().parse::<usize>().map_or(0, |n| n / 4 + 1) }
 }
@@ -194,6 +194,9 @@ fn real(d: &Daemon, ctx: &mut Ctx, c: &Call) -> String {
 pub fn bench(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if c.on("real") || c.pos.first().is_some_and(|p| p == "real") {
         return Ok(Out::Text(real(d, ctx, c)));
+    }
+    if c.pos.first().is_some_and(|p| p == "stack") {
+        return Ok(Out::Text(super::stack::run(d, ctx, c)));
     }
     if !super::super::web::any_browser(d) {
         return Err(Fail::hint("bench needs the browser", "wisply setup"));

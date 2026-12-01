@@ -12,6 +12,8 @@ use super::state;
 const LLAMA: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b12676";
 const WHISPER: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907";
 const QWEN: &str = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0";
+const EMBED: &str =
+    "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728";
 const SMALL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 const RECV_TIMEOUT_S: u64 = 90;
 const STEP_PERCENT: u64 = 20;
@@ -98,20 +100,30 @@ pub fn table() -> Vec<Item> {
         190_085_487,
         "models",
     );
-    [llama_archive(), Some(qwen), whisper_archive(), Some(small)].into_iter().flatten().collect()
+    let embed = item(
+        Kind::Embed,
+        Form::File,
+        "Qwen3-Embedding-0.6B Q8_0",
+        format!("{EMBED}/{}", model_file(Kind::Embed)),
+        "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+        639_150_592,
+        "models",
+    );
+    [llama_archive(), Some(qwen), whisper_archive(), Some(small), Some(embed)].into_iter().flatten().collect()
 }
 
 pub fn model_file(kind: Kind) -> &'static str {
     match kind {
         Kind::Llm => "Qwen3.5-0.8B-Q4_K_M.gguf",
         Kind::Asr => "ggml-small-q5_1.bin",
+        Kind::Embed => "Qwen3-Embedding-0.6B-Q8_0.gguf",
     }
 }
 
 pub fn server_name(kind: Kind) -> &'static str {
     match (kind, cfg!(windows)) {
-        (Kind::Llm, true) => "llama-server.exe",
-        (Kind::Llm, false) => "llama-server",
+        (Kind::Llm | Kind::Embed, true) => "llama-server.exe",
+        (Kind::Llm | Kind::Embed, false) => "llama-server",
         (Kind::Asr, true) => "whisper-server.exe",
         (Kind::Asr, false) => "whisper-server",
     }
@@ -119,7 +131,7 @@ pub fn server_name(kind: Kind) -> &'static str {
 
 pub fn bin_dir(home: &Path, kind: Kind) -> PathBuf {
     state::dir(home).join(match kind {
-        Kind::Llm => "bin/llama",
+        Kind::Llm | Kind::Embed => "bin/llama",
         Kind::Asr => "bin/whisper",
     })
 }
@@ -285,8 +297,12 @@ fn verified(home: &Path, it: &Item) -> bool {
     }
 }
 
+fn wanted_by(kind: Kind, it: &Item) -> bool {
+    it.part == kind || (kind == Kind::Embed && it.part == Kind::Llm && it.form == Form::Archive)
+}
+
 pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Result<(), String> {
-    let items: Vec<Item> = table().into_iter().filter(|i| only.is_none_or(|k| k == i.part)).collect();
+    let items: Vec<Item> = table().into_iter().filter(|i| only.is_none_or(|k| wanted_by(k, i))).collect();
     if items.is_empty() {
         return Err("no local programs for this system, install llama-server and whisper-server yourself".into());
     }
@@ -299,7 +315,7 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
         install(home, it, say)?;
         say(format!("local: {} ok", it.name));
     }
-    let missing: Vec<&str> = [Kind::Llm, Kind::Asr]
+    let missing: Vec<&str> = super::KINDS
         .into_iter()
         .filter(|k| only.is_none_or(|o| o == *k) && server_exe(home, *k).is_none())
         .map(Kind::label)

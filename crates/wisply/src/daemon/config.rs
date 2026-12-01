@@ -101,6 +101,7 @@ fn defaults() -> Map<String, Value> {
         ("local_game", json!("pause")),
         ("local_llm_start_mb", json!(0)),
         ("local_asr_start_mb", json!(0)),
+        ("local_embed_start_mb", json!(0)),
         ("voice_asr", json!("local")),
     ];
     pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()

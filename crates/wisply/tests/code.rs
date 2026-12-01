@@ -69,3 +69,36 @@ fn the_code_map_finds_definitions_callers_outlines_and_bodies() {
     let (code, out) = home.run_in(&outside, &["code", "helper", "--project", &outside.display().to_string()]);
     assert_ne!(code, 0, "{out}");
 }
+
+#[test]
+fn bench_stack_measures_each_job_without_other_tools() {
+    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
+    let path = base.join(format!("ltd-stack-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("v3"), "").unwrap();
+    let home = Home(path);
+    let (code, out) = home.run(&["bench", "stack", "--alone"]);
+    assert_eq!(code, 0, "{out}");
+    for part in [
+        "long log: a cargo test run, 530 lines, 2 of 320 tests fail, 9 facts the answer must keep",
+        "test run: skipped (it starts cargo, and --alone starts no other tool)",
+        "find code by name: where is strip_ansi defined and called",
+        "find code by meaning: \"remove colour escape codes from terminal output\"",
+        "memory: \"how do we deploy to production\", in 201 saved notes",
+        "look at a page: skipped (needs the browser, wisply setup)",
+        "research: skipped (live web, add --net)",
+    ] {
+        assert!(out.contains(part), "{part} is missing in:\n{out}");
+    }
+    let own: Vec<&str> = out.lines().filter(|l| l.starts_with("  wisply ")).collect();
+    let whole = |l: &&str| {
+        let share = l.rsplit_once("  ").map_or("", |(_, s)| s);
+        share.split_once('/').is_some_and(|(have, of)| of == format!("{have} facts"))
+    };
+    assert!(own.len() == 4 && own.iter().all(whole), "{out}");
+    assert!(!out.contains("  rtk ") && !out.contains("  graphify "), "{out}");
+    let (code, table) = home.run(&["bench", "stack", "--alone", "--md"]);
+    assert!(code == 0 && table.starts_with("| Job | By hand | Wisply | Single-purpose tool | Result |"), "{table}");
+    assert_eq!(table.lines().count(), 6, "{table}");
+}

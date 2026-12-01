@@ -40,8 +40,8 @@ pub struct Provider {
 }
 
 pub enum ChatError {
-    NotReady(String),
-    Failed(String),
+    NotReady,
+    Failed,
 }
 
 #[derive(Debug, Clone)]
@@ -226,8 +226,7 @@ pub fn ask(p: &Provider, system: &str, user: &str, schema: &Value) -> Result<Str
 }
 
 pub fn chat(p: &Provider, system: &str, user: &str, schema: &Value) -> Result<String, ChatError> {
-    ask(p, system, user, schema)
-        .map_err(|m| if m.busy() { ChatError::NotReady(m.why) } else { ChatError::Failed(m.why) })
+    ask(p, system, user, schema).map_err(|m| if m.busy() { ChatError::NotReady } else { ChatError::Failed })
 }
 
 #[cfg(test)]

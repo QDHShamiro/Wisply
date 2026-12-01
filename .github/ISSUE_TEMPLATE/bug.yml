@@ -1,0 +1,39 @@
+name: Bug
+description: Something does not work as the README says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Leave out anything private: tokens, cookies, mails, chats, names of your files or tabs.
+        Security problems go through the private report in SECURITY.md, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran and what came back.
+      placeholder: |
+        $ wisply open example.com
+        ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of wisply doctor
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, browser and AI app
+      placeholder: Windows 11, Brave 1.85, Claude Code
+    validations:
+      required: true
