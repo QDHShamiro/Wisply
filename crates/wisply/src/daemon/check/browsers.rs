@@ -101,6 +101,12 @@ fn round(d: &Daemon, ctx: &mut Ctx, name: &str) -> Result<Round, Fail> {
         r.acts.push(result_line(&timed(d, ctx, words).1));
     }
     once(d, ctx, &argv(&["close"]));
+    // Each browser sees every page once before the clock runs, so a fresh
+    // profile is not measured against one that has the pages cached.
+    for page in PAGES {
+        once(d, ctx, &argv(&["open", page, "--new"]));
+        once(d, ctx, &argv(&["close"]));
+    }
     thread::sleep(SETTLE);
     r.base_mb = tree_mb(process(name));
     for page in PAGES {
