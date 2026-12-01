@@ -81,6 +81,7 @@ type Db<T> = Result<T, wisply_code::DbError>;
 struct Asked {
     built: u128,
     read: usize,
+    left: usize,
     name: (String, u128),
     meant: (String, u128),
 }
@@ -105,6 +106,7 @@ fn ask(d: &Daemon, base: &Path, root: &Path) -> Db<Asked> {
     let _ = fs::create_dir_all(&warm).and_then(|()| fs::write(warm.join("lib.rs"), WARM));
     thrown_away(mapped(d, &base.join("warm"))?.0);
     let (mut index, read, built) = mapped(d, root)?;
+    let left = index.left;
     let t = Instant::now();
     let name = index.lookup(NAME)?;
     let name = (name, t.elapsed().as_millis());
@@ -112,7 +114,7 @@ fn ask(d: &Daemon, base: &Path, root: &Path) -> Db<Asked> {
     let meant = index.by_name(ASK, WHY)?;
     let meant = (meant, t.elapsed().as_millis());
     thrown_away(index);
-    Ok(Asked { built, read, name, meant })
+    Ok(Asked { built, read, left, name, meant })
 }
 
 fn graphify(tool: &Tool, root: &Path, name: &mut Job, meaning: &mut Job, facts: &[Fact], meant: &[Fact]) {
@@ -152,7 +154,14 @@ pub fn jobs(d: &Daemon, base: &Path, alone: bool) -> Vec<Job> {
         Ok(a) => {
             name.rows.push(Row::wisply(&format!("wisply code {NAME}"), &a.name.0, a.name.1, &facts));
             meaning.rows.push(Row::wisply("wisply code \"<question>\"", &a.meant.0, a.meant.1, &meant));
-            let note = format!("wisply built its code map in {} ms ({} files)", a.built, a.read);
+            let note = if a.read == 0 && a.left > 0 {
+                format!(
+                    "wisply could not load its Rust parser, {} files stayed unread (it downloads once, is the net down?)",
+                    a.left
+                )
+            } else {
+                format!("wisply built its code map in {} ms ({} files)", a.built, a.read)
+            };
             name.notes.push(note.clone());
             meaning.notes.push(note);
         }

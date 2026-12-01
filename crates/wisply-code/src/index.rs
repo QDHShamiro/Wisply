@@ -60,6 +60,7 @@ const SKIP_DIRS: &[&str] = &[
 const OUTPUT_DIRS: &[&str] = &["target", "build", "out", "dist", "bin", "obj"];
 const MAX_BYTES: u64 = 600_000;
 const RETRY: Duration = Duration::from_secs(600);
+const DOWNLOAD_PAUSE: Duration = Duration::from_secs(1);
 const LIST_TTL: Duration = Duration::from_secs(3);
 const SCHEMA: &str = "
 create table if not exists files(path text primary key, mtime real, lang text, lines integer);
@@ -161,7 +162,7 @@ impl Index {
             .into_iter()
             .collect();
         if !wanted.is_empty() {
-            let _ = download(&wanted);
+            fetch(&wanted);
         }
         let mut parsers: HashMap<&str, Option<Parser>> = HashMap::new();
         let (start, mut changed) = (Instant::now(), 0);
@@ -217,6 +218,14 @@ impl Index {
             self.lex = None;
         }
         Ok(changed + gone.len())
+    }
+}
+
+/// A failed download blocks a language for `RETRY`, so one network blip must not count: try once more first.
+fn fetch(wanted: &[&str]) {
+    if download(wanted).is_err() {
+        std::thread::sleep(DOWNLOAD_PAUSE);
+        let _ = download(wanted);
     }
 }
 
