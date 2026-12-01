@@ -40,6 +40,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Any other Chromium browser works once the extension is loaded by hand: it shows up in `wisply status` under the name
   of its program (`thorium`).
 - `wisply setup <browser>` says so when that browser is not on the computer, and that Firefox does not work.
+- Phone app in `app/` (Flutter, Android, iPhone, tablet layout): pair by QR, a board of your agents with status colours,
+  agent detail with the last lines, reply and stop, settings with unpair. It talks to the daemon's Phone API v1 over
+  Tailscale; Android keeps an event connection open in a foreground service and shows local notifications, iPhone shows
+  them while the app is open. The token sits in the Keystore or Keychain. CI builds the APK and an unsigned IPA
+  (`.github/workflows/app.yml`); `app/README.md` covers install, Sideloadly re-signing every 7 days and Tailscale.
 
 ### Changed
 - The time slider on the Graph page moves in hours, not in thousandths of the whole range, and shows the day and

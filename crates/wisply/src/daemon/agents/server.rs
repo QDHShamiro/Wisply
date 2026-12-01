@@ -11,6 +11,8 @@ use super::board;
 use super::limit::Guard;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
+use super::relay;
+use super::tasks::{self, Start};
 use crate::daemon::config;
 use crate::daemon::pc;
 
@@ -39,6 +41,28 @@ impl Backend for Live {
 
     fn stop(&self, row: &Row) -> Result<(), Fail> {
         board::stop(&row.id)
+    }
+
+    fn projects(&self) -> Vec<Value> {
+        let rows = board::snapshot(false).unwrap_or_default();
+        let cfg = config::load(&self.home);
+        let mut roots: Vec<String> = config::text(&cfg, "phone_roots").split(',').map(str::to_string).collect();
+        if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            roots.push(home.to_string_lossy().to_string());
+        }
+        tasks::projects(&rows, &roots)
+    }
+
+    fn start(&self, s: &Start) -> Result<(), Fail> {
+        board::start_fresh(&s.name, &s.dir, &s.text, &s.model, &s.effort)
+    }
+
+    fn asks(&self) -> Vec<Value> {
+        crate::call::open_asks(&self.home)
+    }
+
+    fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
+        crate::call::answer_ask(&self.home, id, text)
     }
 
     fn status(&self) -> Value {
@@ -95,6 +119,7 @@ pub fn ensure(home: &Path) -> Result<Vec<String>, String> {
     let server = serve(api(home), &ips, port(home)).map_err(|e| format!("phone API could not listen ({e})"))?;
     let list = server.addrs.iter().map(ToString::to_string).collect();
     *slot = Some(server);
+    relay::start(home, port(home));
     Ok(list)
 }
 
@@ -102,12 +127,17 @@ pub fn stop() {
     if let Some(s) = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).take() {
         s.stop();
     }
+    relay::stop();
 }
 
 pub fn start(home: &Path) {
     if config::on(&config::load(home), "phone_api") {
         let _ = ensure(home);
     }
+}
+
+pub fn phone_url(home: &Path, addrs: &[String]) -> String {
+    relay::phone_url(home).unwrap_or_else(|| pair_url(addrs))
 }
 
 pub fn pair_url(addrs: &[String]) -> String {
@@ -135,6 +165,10 @@ pub fn describe(home: &Path) -> String {
         (true, None) => "phone API on in config but not listening (see the daemon log)".to_string(),
         (false, None) => "phone API off: wisply mobile pair".to_string(),
     }];
+    if let Some(url) = relay::phone_url(home) {
+        let state = relay::state();
+        out.push(format!("relay: {url} ({})", if state.is_empty() { "not started" } else { state.as_str() }));
+    }
     let paired = api(home).auth.list();
     out.push(format!("{} phone(s) paired", paired.len()));
     if !refused.is_empty() {
