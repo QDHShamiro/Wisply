@@ -344,6 +344,9 @@ for (const r of list) {
     out = String(await one(r));
   } catch (e) {
     const why = String((e && e.message) || e);
+    if (r.name && /found nobody called|no chat named exactly/.test(why)) {
+      await wisply(["contact", "miss", r.name, `app=${r.app}`, `handle=${r.to}`]).nothrow();
+    }
     throw new Error(done.length ? `${why} (already sent to ${done.join(", ")})` : why);
   }
   const link = (out.match(/https:\/\/discord\.com\/channels\/@me\/\d+/) || [])[0];
