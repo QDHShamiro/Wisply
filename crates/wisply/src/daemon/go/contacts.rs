@@ -270,12 +270,36 @@ fn quoted(v: &str) -> String {
     if v.contains(char::is_whitespace) { format!("\"{v}\"") } else { v.to_string() }
 }
 
-fn list(home: &Path) -> String {
+const LIST_MAX: usize = 30;
+
+fn used(p: &Person) -> bool {
+    p.sent > 0 || !p.alias.is_empty() || !p.app.is_empty() || !p.whatsapp.is_empty()
+}
+
+fn listed(people: &[Person], word: Option<&str>, all: bool) -> String {
+    if let Some(word) = word.map(str::to_lowercase) {
+        let hits: Vec<String> = people.iter().map(row).filter(|r| r.to_lowercase().contains(&word)).collect();
+        return if hits.is_empty() { format!("no contact matches {word}") } else { hits.join("\n") };
+    }
+    if all || people.len() <= LIST_MAX {
+        return people.iter().map(row).collect::<Vec<_>>().join("\n");
+    }
+    let mut shown: Vec<&Person> = people.iter().filter(|p| used(p)).collect();
+    shown.sort_by_key(|p| std::cmp::Reverse(p.sent));
+    shown.truncate(LIST_MAX);
+    let rest = people.len() - shown.len();
+    let mut out: Vec<String> = shown.into_iter().map(row).collect();
+    out.push(format!("+{rest} more that were never written to: wisply contacts <word> | wisply contacts --all"));
+    out.join("\n")
+}
+
+fn list(home: &Path, c: &Call) -> String {
     let people = load(home);
     if people.is_empty() {
         return format!("no contacts, add: {USAGE}");
     }
-    people.iter().map(row).collect::<Vec<_>>().join("\n")
+    let word = if c.name == "contacts" { c.pos.first().map(String::as_str) } else { None };
+    listed(&people, word, c.on("all"))
 }
 
 fn sent(home: &Path, c: &Call) -> Result<String, Fail> {
@@ -293,10 +317,10 @@ fn sent(home: &Path, c: &Call) -> Result<String, Fail> {
 
 pub fn command(home: &Path, c: &Call) -> Result<String, Fail> {
     if c.name == "contacts" {
-        return Ok(list(home));
+        return Ok(list(home, c));
     }
     match c.pos.first().map(|p| p.to_lowercase()).as_deref() {
-        None | Some("list" | "ls") => Ok(list(home)),
+        None | Some("list" | "ls") => Ok(list(home, c)),
         Some("add" | "set") => add(home, c),
         Some("rm" | "remove" | "forget" | "del") => rm(home, c),
         Some("sent") => sent(home, c),
@@ -373,5 +397,23 @@ mod tests {
         assert!(matches!(find(&people, "bem"), Found::Nobody));
         assert!(matches!(find(&people, "xyzzy"), Found::Nobody));
         assert!(knows(&people, "jnoas") && knows(&people, "Juergen") && !knows(&people, "marik"));
+    }
+
+    #[test]
+    fn a_long_contact_list_shows_the_people_written_to() {
+        let mut people: Vec<Person> = (0..40)
+            .map(|i| Person { name: format!("Quiet{i}"), discord: format!("q{i}"), ..Person::default() })
+            .collect();
+        people.push(Person { name: "Anna".into(), whatsapp: "Anna".into(), sent: 3, ..Person::default() });
+        people.push(Person { name: "Ben".into(), discord: "ben".into(), sent: 9, ..Person::default() });
+        let short = listed(&people, None, false);
+        let rows: Vec<&str> = short.lines().collect();
+        assert_eq!(rows.len(), 3, "{short}");
+        assert!(rows[0].starts_with("Ben ") && rows[1].starts_with("Anna "), "{short}");
+        assert!(rows[2].starts_with("+40 more that were never written to: wisply contacts <word>"), "{short}");
+        assert_eq!(listed(&people, None, true).lines().count(), 42);
+        assert_eq!(listed(&people, Some("QUIET7"), false), "Quiet7 discord=q7");
+        assert_eq!(listed(&people, Some("zzz"), false), "no contact matches zzz");
+        assert_eq!(listed(&people[..5], None, false).lines().count(), 5);
     }
 }

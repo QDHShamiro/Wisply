@@ -376,6 +376,17 @@ impl<'a> Links<'a> {
     }
 }
 
+const BRIEF_CHARS: usize = 140;
+
+pub fn brief(why: &str) -> String {
+    let line = why.lines().next().unwrap_or("").trim();
+    if line.chars().count() <= BRIEF_CHARS && line.len() == why.trim().len() {
+        return line.to_string();
+    }
+    let head: String = line.chars().take(BRIEF_CHARS).collect();
+    format!("{} ...", head.trim_end())
+}
+
 pub fn report(home: &Path) -> Vec<String> {
     let t = now();
     plan(home)
@@ -385,7 +396,9 @@ pub fn report(home: &Path) -> Vec<String> {
             Ok(p) => {
                 let state = blocked(home, p).map_or_else(
                     || "ready".to_string(),
-                    |(until, why)| format!("paused {} more: {why}", wisply_core::ago((until - t).max(0.0) as u64)),
+                    |(until, why)| {
+                        format!("paused {} more: {}", wisply_core::ago((until - t).max(0.0) as u64), brief(&why))
+                    },
                 );
                 let today = match (p.day, used_today(home, p)) {
                     (_, 0) => String::new(),

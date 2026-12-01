@@ -46,7 +46,7 @@ const ADVICE: &[(&str, &str)] = &[
         r"no frame matching",
         "the frame was not loaded yet or its name was cut: Wisply waits 3 s and lists the frames now",
     ),
-    (r"needs |need a ", "the command was called without what it needs: see its line in wisply help"),
+    (r"needs |need a ", "the command was called without what it needs: see wisply help <command>"),
 ];
 
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*""#).expect("quoted"));

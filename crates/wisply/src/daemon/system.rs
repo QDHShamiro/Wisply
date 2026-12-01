@@ -21,7 +21,8 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         type <ref> <text> [--env VAR] [--append]   press <keys>   select <ref> <option>
         check <ref> [off]   hover <ref>   drag <ref> <ref>   scroll [ref|up|down] [--until \"text\"]
         wait <\"text\"|url:x|ms|ref> [--gone] [--reload 15s --timeout 10m]   expect <\"text\"|url:x> [--gone]
-        fetch <url> [--pick a.b]   js <code|--file f>   dismiss   viewport <WxH|reset>
+        shot [ref] [--marks] [--out page.png] (picture of the tab)   fetch <url> [--pick a.b]   js <code|--file f>
+        dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
         tools   call <tool> '{json}' [--yes] (WebMCP)
@@ -73,7 +74,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
 code    codemode \"<javascript>\" [--yes] [--timeout 5m] [--file f | -] (many shell, file and wisply steps in one call, only the result comes back; wisply codemode help)
         mcp (MCP server on stdin/stdout for any AI: one tool \"wisply\" that takes a command or code mode code)
         run <name|words> [k=v ...] [--yes]   routines [-f word]   routine save|show|rm|rename|forget <name> (tasks done before, replayed in one call)
-        go \"<order>\" [--dry] [--yes] [--now] | go --list | go --cancel N | go --teach \"<order>\" | go --unknown [clear] | contacts | contact add <name> discord=<user> whatsapp=<chat> alias=a,b (no AI, German or English: go \"schreib Anna bin gleich da\", go \"spiel Daft Punk\", go \"such auf youtube lofi\", go \"erinner mich in 10 min an Pizza\"; --dry previews; Ctrl+Alt+Space types one)
+        go \"<order>\" [--dry] [--yes] [--now] | go --list | go --cancel N | go --teach \"<order>\" | go --unknown [clear] | contacts [word] [--all] | contact add <name> discord=<user> whatsapp=<chat> alias=a,b (no AI, German or English: go \"schreib Anna bin gleich da\", go \"spiel Daft Punk\", go \"such auf youtube lofi\", go \"erinner mich in 10 min an Pizza\"; --dry previews; Ctrl+Alt+Space types one)
         learn [\"<task>\"] | learn save <name> \"<what it does>\" --file run.js --check check.js [k=v] | learn ok|practice|show|drop <name> (skills: taught once, practiced with a check, then one call; send-message, read-form, find-file, pr-ci come with Wisply)
 
 Any action takes -f \"a|b\" to show the matching lines of the result in the same call.
@@ -182,8 +183,59 @@ fn old_client() -> Fail {
     )
 }
 
+const MORE: &str = "more: wisply help <topic> (web, apps ...) | wisply help <command> | wisply help all";
+
+fn topics() -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
+    for row in HELP.split("\n\n").nth(1).unwrap_or("").lines() {
+        let label = row.get(..8).unwrap_or("").trim();
+        if !label.is_empty() {
+            out.push((label, Vec::new()));
+        }
+        if let Some(last) = out.last_mut() {
+            last.1.push(row.get(8..).unwrap_or("").trim());
+        }
+    }
+    out
+}
+
+fn names(rows: &[&'static str]) -> Vec<&'static str> {
+    let mut out: Vec<&str> = Vec::new();
+    for part in rows.iter().flat_map(|row| row.split("   ")).flat_map(|part| part.split(" | ")) {
+        for word in part.trim().split(' ').next().unwrap_or("").split('|') {
+            if built_later(word) && !INTERNAL.contains(&word) && !out.contains(&word) {
+                out.push(word);
+            }
+        }
+    }
+    out
+}
+
+fn short() -> String {
+    let mut blocks = HELP.split("\n\n");
+    let mut out = vec![blocks.next().unwrap_or("").to_string(), String::new()];
+    out.extend(topics().iter().map(|(label, rows)| format!("{label:<8}{}", names(rows).join(" "))));
+    out.extend([String::new(), MORE.to_string(), String::new()]);
+    out.extend(blocks.skip(1).map(String::from));
+    out.join("\n")
+}
+
+fn topic(name: &str) -> Option<String> {
+    let all = topics();
+    let (label, rows) = all.iter().find(|(label, _)| *label == name)?;
+    let mut out: Vec<String> = rows.iter().map(|row| format!("{:<8}{row}", "")).collect();
+    out[0].replace_range(..label.len(), label);
+    Some(out.join("\n"))
+}
+
 pub fn help(name: Option<&str>) -> Result<String, Fail> {
-    let Some(asked) = name.map(str::to_lowercase).filter(|n| !n.is_empty()) else { return Ok(HELP.into()) };
+    let Some(asked) = name.map(str::to_lowercase).filter(|n| !n.is_empty()) else { return Ok(short()) };
+    if asked == "all" {
+        return Ok(HELP.into());
+    }
+    if let Some(rows) = topic(&asked) {
+        return Ok(rows);
+    }
     let real = same(&asked);
     let name = real.unwrap_or(&asked);
     if !built_later(name) {
@@ -314,6 +366,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bare_help_is_a_short_list_of_topics() {
+        let text = help(None).unwrap();
+        assert!(text.starts_with("wisply "), "{text}");
+        assert!(text.contains("\nweb     open snap text click fill search type press "), "{text}");
+        assert!(text.contains("\nchats   unread inbox reply"), "{text}");
+        assert!(text.contains(MORE) && text.contains("\nSafety: risky clicks"), "{text}");
+        assert!(text.len() * 3 < HELP.len(), "{} of {}", text.len(), HELP.len());
+        assert!(!text.contains('<') || text.lines().filter(|l| l.contains('<')).count() <= 2, "{text}");
+        assert_eq!(help(Some("all")).unwrap(), HELP);
+    }
+
+    #[test]
+    fn every_command_of_the_long_help_is_in_the_short_one() {
+        let short = help(None).unwrap();
+        for (label, rows) in topics() {
+            assert!(!names(&rows).is_empty(), "{label}");
+            for name in names(&rows) {
+                assert!(short.split([' ', '\n']).any(|w| w == name), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_topic_shows_its_rows_in_full() {
+        let web = help(Some("web")).unwrap();
+        assert!(
+            web.starts_with("web     open <url>") && web.contains("research ") && !web.contains("windows"),
+            "{web}"
+        );
+        let chats = help(Some("Chats")).unwrap();
+        assert!(chats.starts_with("chats   unread") && chats.lines().count() == 1, "{chats}");
+        assert!(help(Some("memory")).unwrap().starts_with("memory  recall "));
+    }
+
+    #[test]
     fn status_names_the_browsers_that_are_there_but_not_connected() {
         let line = others(&["brave", "chrome", "edge"], &["brave"]);
         assert_eq!(line.unwrap(), "browsers also here: chrome, edge (not connected -> wisply setup chrome)");
@@ -324,7 +411,8 @@ mod tests {
     #[test]
     fn help_names_one_command_like_2x() {
         assert!(about("tabs").is_some_and(|row| row.starts_with("upload [ref] <file>   tabs [-f x] [--all]")));
-        assert!(about("dismiss").is_some_and(|row| row.starts_with("fetch <url>")));
+        assert!(about("dismiss").is_some_and(|row| row.starts_with("dismiss   viewport <WxH|reset>")));
+        assert!(about("shot").is_some_and(|rows| rows.contains("shot [ref] [--marks] [--out page.png]")));
         assert!(about("abort").is_some_and(|row| row.starts_with("status ")));
         assert!(about("listen").is_some_and(|row| row.starts_with("listen <link|file|e40>")));
         assert_eq!(about("voice"), None);
@@ -339,7 +427,7 @@ mod tests {
         assert!(about("codemode").is_some_and(|row| row.starts_with("codemode \"<javascript>\" [--yes]")));
         assert!(about("mcp").is_some_and(|row| row.starts_with("mcp (MCP server")));
         assert_eq!(help(Some("voice")).ok().as_deref(), Some(HELP));
-        assert_eq!(help(None).ok().as_deref(), Some(HELP));
+        assert_eq!(help(Some("all")).ok().as_deref(), Some(HELP));
         assert!(help(Some("zzz")).is_err());
         assert!(help(Some("codemode")).is_ok_and(|text| text.starts_with("wisply codemode \"<javascript>\"")));
     }
