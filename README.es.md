@@ -1,0 +1,58 @@
+<p align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="Icono de Wisply">
+</p>
+
+<h1 align="center">Wisply</h1>
+
+<p align="center"><b>Stop stacking plugins.</b></p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <b>Español</b> ·
+  <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+</p>
+
+Wisply es un solo programa para tu app de IA (Claude Code, Codex, Cursor y 10 más). Le da a la IA tu navegador real,
+con tus sesiones iniciadas, y las apps de tu ordenador como unas pocas líneas de texto en lugar de capturas de
+pantalla. Además trae lo que normalmente instalarías como plugins separados: memoria, un mapa del código, logs
+cortos, vídeos e investigación en la web.
+
+## Lo que reemplaza
+
+| Tarea | Normalmente | Con Wisply |
+|---|---|---|
+| Ver páginas web y hacer clic | una herramienta de navegador con capturas | `wisply open`, `snap`, `click` |
+| Recordar entre sesiones | un plugin de memoria | `wisply recall`, `remember` |
+| Encontrar código | una herramienta de mapa de código | `wisply code` |
+| Logs largos | un compresor de logs | automático (Headroom) |
+| Vídeos | una herramienta de vídeo | `wisply frames` |
+| Investigación | una herramienta de investigación | `wisply research` |
+
+## Medido
+
+Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518
+(−96 %). Cada número se puede repetir: `wisply bench`, `wisply bench --real`, `wisply bench stack`. Todas las tablas
+están en el [README en inglés](README.md#the-numbers).
+
+## Inicio rápido
+
+En Claude Code:
+
+```
+/plugin marketplace add QDHShamiro/Wisply
+/plugin install wisply@wisply
+/wisply:setup
+```
+
+Otras apps: [Install](README.md#install).
+
+## Qué necesitas
+
+Windows 10/11, macOS o Linux · Brave, Chrome o Edge (Firefox no funciona) · una app de IA con MCP. Sin Python, sin
+Node, sin cuenta.
+
+## Seguridad
+
+Las webs de bancos y pagos son solo de lectura, los botones de comprar, pagar y borrar necesitan `--yes`, y el texto
+oculto de las páginas nunca llega al modelo. Más en [SECURITY.md](SECURITY.md).
+
+Esta traducción es corta. La versión completa y actual es el [README en inglés](README.md). Licencia: Apache 2.0.

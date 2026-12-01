@@ -1,0 +1,57 @@
+<p align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="Wisply のアイコン">
+</p>
+
+<h1 align="center">Wisply</h1>
+
+<p align="center"><b>Stop stacking plugins.</b></p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b>
+</p>
+
+Wisply は AI アプリ（Claude Code、Codex、Cursor など 13 のアプリ）のためのひとつのプログラムです。AI はあなたの本物の
+ブラウザ（ログインしたまま）とパソコンのアプリを、スクリーンショットではなく数行のテキストとして使えます。さらに、
+ふだんは別々のプラグインで入れるもの、つまり記憶、コードマップ、短いログ、動画、ウェブ調査も入っています。
+
+## 置き換えるもの
+
+| 作業 | ふつうは | Wisply なら |
+|---|---|---|
+| ウェブページを見てクリックする | スクリーンショットを使うブラウザツール | `wisply open`、`snap`、`click` |
+| セッションをまたいで覚える | 記憶プラグイン | `wisply recall`、`remember` |
+| コードを探す | コードマップツール | `wisply code` |
+| 長いログ | ログ圧縮ツール | 自動（Headroom） |
+| 動画 | 動画ツール | `wisply frames` |
+| 調査 | 調査ツール | `wisply research` |
+
+## 計測結果
+
+ページを見る：スクリーンショットで約 15,850 トークン、Wisply で約 440（−97%）。14 分の動画：約 14,100 対 約 518（−96%）。
+どの数字も自分で計り直せます：`wisply bench`、`wisply bench --real`、`wisply bench stack`。表はすべて
+[英語の README](README.md#the-numbers) にあります。
+
+## クイックスタート
+
+Claude Code で：
+
+```
+/plugin marketplace add QDHShamiro/Wisply
+/plugin install wisply@wisply
+/wisply:setup
+```
+
+ほかのアプリ：[Install](README.md#install)。
+
+## 必要なもの
+
+Windows 10/11、macOS または Linux · Brave、Chrome または Edge（Firefox は使えません）· MCP に対応した AI アプリ。
+Python も Node もアカウントもいりません。
+
+## 安全
+
+銀行と支払いのサイトは読むだけ、購入・支払い・削除のボタンには `--yes` が必要で、ページの隠れたテキストはモデルに
+届きません。詳しくは [SECURITY.md](SECURITY.md)。
+
+この翻訳は短い版です。完全で最新の版は[英語の README](README.md) です。ライセンス：Apache 2.0。

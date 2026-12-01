@@ -145,8 +145,8 @@ pub fn tick(home: &Path, store: &Store) {
     projects.dedup();
     let answer = match chat::chat(&p, SYSTEM, &prompt(&batch, &projects), &schema()) {
         Ok(a) => a,
-        Err(chat::ChatError::NotReady(_)) => return,
-        Err(chat::ChatError::Failed(_)) => {
+        Err(chat::ChatError::NotReady) => return,
+        Err(chat::ChatError::Failed) => {
             let _ = store.set_meta(AT_KEY, &at.to_string());
             return;
         }

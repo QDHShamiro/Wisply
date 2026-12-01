@@ -70,7 +70,7 @@ pub fn need_ffmpeg(home: &Path) -> Result<PathBuf, Fail> {
 
 pub fn ytdlp(home: &Path) -> Result<PathBuf, Fail> {
     let own = home.join("bin").join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
-    which("yt-dlp").or_else(|| own.is_file().then_some(own)).ok_or_else(|| {
+    own.is_file().then_some(own).or_else(|| which("yt-dlp")).ok_or_else(|| {
         Fail::hint(
             "yt-dlp is not installed",
             if cfg!(windows) { "winget install yt-dlp.yt-dlp" } else { "install yt-dlp" },
@@ -121,6 +121,24 @@ pub fn run_cmd(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
         Some(ok) => Ok(Ran { ok, bytes, out, err }),
+        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+    }
+}
+
+pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+    let name = Path::new(cmd.get_program()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let failed = |e: std::io::Error| Fail::new(format!("could not start {name}: {e}"));
+    let (reader, writer) = std::io::pipe().map_err(failed)?;
+    cmd.stdin(Stdio::null()).stdout(writer.try_clone().map_err(failed)?).stderr(writer);
+    crate::v2::hide(&mut cmd);
+    let mut child = cmd.spawn().map_err(failed)?;
+    drop(cmd);
+    let text = drain(reader);
+    let done = wait(&mut child, limit);
+    let bytes = text.join().unwrap_or_default();
+    let out = String::from_utf8_lossy(&bytes).into_owned();
+    match done {
+        Some(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
         None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
     }
 }
@@ -204,6 +222,17 @@ pub fn lines_of(segs: &[Seg], offset: f64, lo: Option<f64>, hi: Option<f64>) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_yt_dlp_that_doctor_installed_wins() {
+        let home = std::env::temp_dir().join(format!("wisply-ownytdlp-{}", std::process::id()));
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let own = bin.join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
+        std::fs::write(&own, b"x").unwrap();
+        assert_eq!(super::ytdlp(&home).ok(), Some(own));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     use super::*;
 
     #[test]
@@ -218,5 +247,19 @@ mod tests {
         assert_eq!(clock(3723.0), "1:02:03");
         assert!(noise("♪♪") && noise("[Applause]") && !noise("music is great"));
         assert_eq!(last_line("a\nlast one\n\n"), "last one");
+    }
+
+    #[test]
+    fn a_merged_run_has_both_streams_in_the_order_they_came() {
+        let mut cmd = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        cmd.args(if cfg!(windows) {
+            ["/C", "echo one& echo two 1>&2& echo three"]
+        } else {
+            ["-c", "echo one; echo two 1>&2; echo three"]
+        });
+        let ran = run_merged(cmd, Duration::from_secs(20)).expect("ran");
+        let words: Vec<&str> = ran.out.split_whitespace().collect();
+        assert!(ran.ok && ran.err.is_empty());
+        assert_eq!(words, ["one", "two", "three"]);
     }
 }

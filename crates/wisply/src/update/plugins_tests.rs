@@ -138,3 +138,16 @@ fn short_keeps_the_line_that_names_the_cause() {
     assert_eq!(short("one\ntwo\n\n"), "two");
     assert_eq!(short(""), "no output");
 }
+
+#[test]
+fn the_newest_github_desktop_git_comes_first() {
+    let desktop = dir("desktop");
+    for app in ["app-3.6.9", "app-3.7.0", "packages"] {
+        fs::create_dir_all(desktop.join(app)).unwrap();
+    }
+    let spots = desktop_gits(&desktop);
+    assert_eq!(spots.len(), 2, "{spots:?}");
+    assert!(spots[0].starts_with(desktop.join("app-3.7.0")) && spots[0].ends_with("git/cmd"), "{spots:?}");
+    assert!(desktop_gits(&desktop.join("none")).is_empty());
+    let _ = fs::remove_dir_all(&desktop);
+}

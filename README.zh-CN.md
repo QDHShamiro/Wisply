@@ -1,0 +1,55 @@
+<p align="center">
+  <img src="docs/icon.png" width="104" height="104" alt="Wisply 图标">
+</p>
+
+<h1 align="center">Wisply</h1>
+
+<p align="center"><b>Stop stacking plugins.</b></p>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <b>简体中文</b> · <a href="README.ja.md">日本語</a>
+</p>
+
+Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）用的一个程序。它让 AI 使用你真正的浏览器（带着你的登录状态）
+和你电脑上的应用，看到的是几行文字，而不是截图。它还自带了你平时要单独安装插件才能得到的功能：记忆、代码地图、简短的日志、
+视频和网页调研。
+
+## 它能替代什么
+
+| 任务 | 通常 | 用 Wisply |
+|---|---|---|
+| 查看网页并点击 | 一个靠截图的浏览器工具 | `wisply open`、`snap`、`click` |
+| 跨会话记住内容 | 一个记忆插件 | `wisply recall`、`remember` |
+| 查找代码 | 一个代码地图工具 | `wisply code` |
+| 很长的日志 | 一个日志压缩工具 | 自动完成（Headroom） |
+| 视频 | 一个视频工具 | `wisply frames` |
+| 调研 | 一个调研工具 | `wisply research` |
+
+## 实测数据
+
+查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
+每个数字都可以自己重测：`wisply bench`、`wisply bench --real`、`wisply bench stack`。完整表格见[英文 README](README.md#the-numbers)。
+
+## 快速开始
+
+在 Claude Code 里：
+
+```
+/plugin marketplace add QDHShamiro/Wisply
+/plugin install wisply@wisply
+/wisply:setup
+```
+
+其他应用：[Install](README.md#install)。
+
+## 需要什么
+
+Windows 10/11、macOS 或 Linux · Brave、Chrome 或 Edge（不支持 Firefox）· 一个支持 MCP 的 AI 应用。不需要 Python、
+不需要 Node、不需要账号。
+
+## 安全
+
+银行和支付网站只读，购买、付款、删除按钮需要 `--yes`，网页上隐藏的文字永远不会传给模型。详见 [SECURITY.md](SECURITY.md)。
+
+这份翻译是简短版。完整且最新的版本是[英文 README](README.md)。许可证：Apache 2.0。
