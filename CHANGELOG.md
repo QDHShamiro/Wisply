@@ -17,32 +17,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   starts tasks in folders it knows (recent sessions, git folders under `phone_roots` and your home folder).
 
 ### Added
-- Meaning search works without a model of your own: `wisply local get --only embed` loads Qwen3-Embedding-0.6B
-  (640 MB), and Wisply starts it when recall or the background index needs it. `wisply local` shows it as `embed`.
-  It sends it two notes at a time, so a model that is still starting no longer gets 32 and gives up.
-### Fixed
-- `wisply review` works again. It stopped with "brain 127.0.0.1:9930 not reachable" because it only asked the local
-  model. It now asks the free cloud models of the memory chain first and the local one last, and says who answered.
-### Added
-- `wisply bench stack [--alone] [--md] [--net]` measures each job on its own: a long test log, a real `cargo test`
-  run, finding code by name and by meaning, memory, looking at a page, a video, and with `--net` research on the live
-  web. Every job runs by hand, with Wisply and, when it is installed, with the single-purpose tool (rtk for logs,
-  graphify for code). Each answer is judged by its tokens and by the facts it still holds. "better" only stands where
-  Wisply keeps at least as many facts and is more than 5 % shorter, within 5 % it says "equally good", and a tool that
-  is shorter because it dropped facts is named as that. All inputs are generated, so the run is the same on every
-  computer. `--alone` leaves the other tools out, `--md` prints the table in the README.
-
-### Changed
-- The log squeezer drops passed tests (`test x ... ok`) and Rust's `RUST_BACKTRACE` hint lines, keeps a
-  `stack backtrace:` under an error together with your own frames, never gives runtime frames (`/rustc/...`, `core::`,
-  `std::`) head or tail room, and folds them into `... N frames`. In `wisply bench stack` the long test log went from
-  672 to 593 tokens and a real `cargo test` run from 425 to 387, with every fact kept.
-### Changed
-- The window's own look-ups (the board it asks for every few seconds) no longer fill `log.jsonl`. They were 81 % of
-  its rows. A board call that fails is still logged.
-- Headroom cuts an output only when that saves at least a fifth. A smaller saving was not worth the header line and
-  the `more` look-up.
-### Added
 - More browsers: Vivaldi, Opera, Opera GX, Yandex, Chromium on Windows and Arc on macOS are found, started and set up
   like Brave, Chrome and Edge. `wisply setup opera-gx` loads the extension into that browser, and
   `wisply config browser vivaldi` picks it. An Opera in its own folder is found through the path its installer saved.
@@ -84,6 +58,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `mod tests`, or in `examples/` and `benches/`.
 - A clean build no longer downloads tree-sitter's parser-source bundle from GitHub. Wisply loads its grammars at
   runtime, so the build compiled nothing from it, and a broken checksum download made CI fail at random.
+- `recall` puts a note found by meaning above notes that only share a stray word with the question, and no longer
+  falls back to words only while the background index is embedding notes (the own embed model now has a free slot for questions).
 
 ## [4.0.1] - 2026-11-29
 
