@@ -95,12 +95,37 @@ fn semantic_recall_ranks_by_vector_closeness() {
         let hits = s.search("qqqq zzzz", "", 8, Some(q), 0.0).unwrap();
         assert_eq!(hits[0].note.id, *want, "query toward {want} ranked {:?} first", hits[0].note.id);
         let top = hits[0].sim.expect("top carries a similarity");
-        assert!(top >= SEMANTIC_SURE, "top sim {top} below the sure threshold");
+        assert!(top >= crate::rank::SEMANTIC_SURE, "top sim {top} below the sure threshold");
         for w in hits.windows(2) {
             let (x, y) = (w[0].sim.unwrap_or(0.0), w[1].sim.unwrap_or(0.0));
             assert!(x >= y - 1e-6, "similarity not sorted: {x} then {y}");
         }
     }
+    drop(s);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_hit_by_meaning_beats_a_stray_word() {
+    let dir = home("meaning");
+    let mut s = Store::open(&dir).unwrap();
+    let new =
+        |title: &'static str| NewNote { project: "", kind: "fact", title, body: "", source: "user", session: "s1" };
+    let gate = s.add_note(&new("The garden gate squeaks and needs oil before winter")).unwrap().unwrap();
+    let door = s.add_note(&new("Door codes for the office are in the vault")).unwrap().unwrap();
+    let bill = s.add_note(&new("Pay the phone bill each month")).unwrap().unwrap();
+    let toward = |sim: f32, own: usize| mix(&[(20, sim), (own, (1.0 - sim * sim).sqrt())]);
+    s.save_vecs(&[(gate, toward(0.48, 21)), (door, toward(0.3, 22)), (bill, toward(0.25, 23))]).unwrap();
+    let hits = s.search("noisy door hinge", "", 8, Some(&mix(&[(20, 1.0)])), 0.0).unwrap();
+    let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
+    assert_eq!(ids, [gate, door, bill], "the gate is meant, the door only shares a word, the bill is noise");
+    assert!(hits[1].sim.is_some_and(|v| (v - 0.3).abs() < 0.01), "a word hit keeps its similarity");
+    assert!(
+        hits[0].score > hits[1].score * 1.2,
+        "the meaning hit leads clearly: {} vs {}",
+        hits[0].score,
+        hits[1].score
+    );
     drop(s);
     let _ = fs::remove_dir_all(&dir);
 }
