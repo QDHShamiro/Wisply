@@ -62,6 +62,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   comes only after quick single calls that worked.
 - `wisply todo list <project>` shows the to-dos of that project when no list has that name. It said "no open
   to-dos" before.
+- `wisply think scan` no longer reports `unwrap()` and `println!` in test functions marked `#[test]` outside a
+  `mod tests`, or in `examples/` and `benches/`.
 - A clean build no longer downloads tree-sitter's parser-source bundle from GitHub. Wisply loads its grammars at
   runtime, so the build compiled nothing from it, and a broken checksum download made CI fail at random.
 

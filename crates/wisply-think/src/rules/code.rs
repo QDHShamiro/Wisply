@@ -169,6 +169,9 @@ fn python_functions(lines: &[&str]) -> Vec<Function> {
 }
 
 fn test_gate(line: &str) -> bool {
+    if line == "#[test]" {
+        return true;
+    }
     let Some(cond) = line.strip_prefix("#[cfg(").and_then(|rest| rest.strip_suffix(")]")) else { return false };
     let all = cond.trim().strip_prefix("all(").and_then(|rest| rest.strip_suffix(')'));
     let mut depth = 0usize;
@@ -457,6 +460,7 @@ mod tests {
             let text = format!("fn a() {{}}\n{gate}\nfn b() {{ z.unwrap(); }}\n");
             assert_eq!(rules(&text), ["unwrap"], "{gate}");
         }
+        assert!(rules("fn a() {}\n#[test]\n#[ignore]\nfn measure() { z.unwrap(); }\n").is_empty());
     }
 
     #[test]

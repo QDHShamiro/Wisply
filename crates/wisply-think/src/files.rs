@@ -279,6 +279,8 @@ pub fn is_test(p: &Path) -> bool {
     let s = slashed(p).to_lowercase();
     s.contains("/tests/")
         || s.contains("/test/")
+        || s.contains("/examples/")
+        || s.contains("/benches/")
         || s.contains(".test.")
         || s.contains("_test.")
         || s.contains(".spec.")
@@ -398,6 +400,7 @@ mod tests {
         assert_eq!(got, ["code", "rust", "java-plugin", "docs", "images", "mc-gui"]);
         assert_eq!(Pack::from_name(" Web "), Some(Pack::Web));
         assert!(is_test(Path::new("crates/x/tests/a.rs")) && !is_test(Path::new("src/a.rs")));
+        assert!(is_test(Path::new("crates/x/examples/measure.rs")) && is_test(Path::new("crates/x/benches/b.rs")));
         assert_eq!(rel(Path::new("/p"), Path::new("/p/src/a.rs")), "src/a.rs");
     }
 
