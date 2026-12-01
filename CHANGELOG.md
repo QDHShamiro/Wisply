@@ -14,6 +14,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and shut down ask first, then need your fingerprint or PIN, which counts for 10 minutes. The app also shows CPU,
   RAM, GPU load and temperature, and free space per disk.
 
+### Fixed
+- The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`
+  says so when it could not load the Rust parser instead of counting 0 of 5 facts.
+
 ## [4.1.0] - 2026-12-01
 
 ### Added
