@@ -88,6 +88,8 @@ fn defaults() -> Map<String, Value> {
         ("phone_relay", json!("")),
         ("phone_roots", json!("")),
         ("phone_apps", json!("")),
+        ("calendar_feeds", json!("")),
+        ("plan_hours", json!("08:00-22:00")),
         ("push", json!("off")),
         ("push_server", json!("")),
         ("push_topic", json!("")),

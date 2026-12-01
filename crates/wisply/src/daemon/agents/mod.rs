@@ -7,6 +7,7 @@ mod extra;
 mod limit;
 mod model;
 mod net;
+mod plan;
 mod price;
 mod push;
 mod qr;
