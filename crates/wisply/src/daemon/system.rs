@@ -25,6 +25,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
+        proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
 apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w3>   clip [set \"text\"]   shot w3|screen --seconds 10 (mp4)
@@ -168,11 +169,17 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
                     }
                     None => {
                         let fail = super::brain::hint_for(d, ctx, &call, fail);
+                        super::proof::note(d, ctx, &call, Err(&fail.text()));
                         super::repeat::ran(key, Some(&fail));
                         return Err(fail);
                     }
                 },
             };
+            let said = match &out {
+                Out::Text(text) => text.as_str(),
+                _ => "",
+            };
+            super::proof::note(d, ctx, &call, Ok(said));
             return Ok((route::with_view(d, ctx, &call, out), call.name));
         }
     };
