@@ -103,6 +103,33 @@ fn big_whole_file_is_cut_once_then_given_in_full() {
 }
 
 #[test]
+fn a_big_json_file_keeps_its_errors_and_outliers() {
+    let dir = scratch("json");
+    let state = dir.join("headroom");
+    let row = |i: usize| {
+        let (status, ms) = match i {
+            137 => ("error: upstream timeout", 31),
+            290 => ("ok", 98_000),
+            _ => ("ok", 40 + i % 7),
+        };
+        format!("{{\"id\": {i}, \"status\": \"{status}\", \"ms\": {ms}, \"region\": \"eu-west\"}}")
+    };
+    let pretty = format!("[\n  {}\n]\n", (0..400).map(row).collect::<Vec<_>>().join(",\n  "));
+    let lines = (0..400).map(row).collect::<Vec<_>>().join("\n");
+    for (name, body) in [("runs.json", pretty), ("runs.jsonl", lines)] {
+        let file = dir.join(name);
+        fs::write(&file, &body).unwrap();
+        let (reply, entry) = run(&state, read_event("s9", &file, &body, false));
+        let text = text_of(&reply.unwrap_or_else(|| panic!("{name} not cut")));
+        assert!(text.contains("lines of JSON") && text.contains("400 items"), "{text}");
+        assert!(text.contains("upstream timeout") && text.contains("98000"), "{name}: {text}");
+        assert!(text.len() * 5 < body.len(), "{name}: {} vs {}", text.len(), body.len());
+        assert_eq!(entry["act"], "cut");
+        assert!(run(&state, read_event("s9", &file, &body, false)).0.is_none(), "{name}: the second read is whole");
+    }
+}
+
+#[test]
 fn ranges_small_files_and_edited_files_are_not_cut() {
     let dir = scratch("nocut");
     let file = dir.join("e.rs");

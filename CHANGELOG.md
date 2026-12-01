@@ -17,6 +17,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   Luis and ItsLuis) and handles Discord or WhatsApp could not find, each with its `contact merge` or `contact apart` line;
   nothing changes until one of them runs. `send-message` notes a handle the app did not find, a later send clears it.
 - `wisply todo tidy` groups stale to-dos by project with one keep line and one drop line per group, so one answer per project settles it, and `--keep` marks to-dos as still wanted for 14 more days. `wisply agents tidy` does the same for sessions that have waited longer than a day, and `wisply agents stop` takes several ids.
+- Read on a big `.json` or JSON-lines file now gets the same JSON cut as shell output: the first and last items, every item with an error word or an unusual value, and the keys that are the same everywhere named once. Before, only code files were cut and a big JSON file reached the model whole.
 
 ### Fixed
 - The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`
