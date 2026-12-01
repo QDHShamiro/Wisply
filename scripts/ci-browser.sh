@@ -7,6 +7,8 @@ case "$(uname -s)" in
 esac
 target/release/wisply$EXE setup --manual
 L="$HOME/.wisply/bin/wisply$EXE"
+OWN="$HOME/.wisply/bin/wisply-browser$EXE"
+mv "$OWN" "$OWN.off"
 HOST="$HOME/.wisply/dev.qdhshamiro.wisply.json"
 PROFILE="$RUNNER_TEMP/cft-profile"
 mkdir -p "$PROFILE/NativeMessagingHosts"
@@ -60,4 +62,17 @@ else
   tail -40 "$HOME/.wisply/daemon.log"
   STATUS=1
 fi
+mv "$OWN.off" "$OWN"
+"$L" stop
+"$L" browser use wisply
+if "$L" open https://example.com --text | tee "$RUNNER_TEMP/own.txt" | grep -q "Example Domain"; then
+  "$L" browser status
+else
+  echo "::warning title=own browser::the Wisply browser did not read example.com"
+  cat "$RUNNER_TEMP/own.txt"
+  tail -40 "$HOME/.wisply/daemon.log"
+  [ -z "$EXE" ] && timeout 8 "$OWN" 2>&1 | tail -20
+  STATUS=1
+fi
+"$L" browser use auto
 exit $STATUS

@@ -1,21 +1,23 @@
-#[cfg(not(target_os = "macos"))]
 use std::env;
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_core::Fail;
+use wisply_core::{Call, Fail};
 
-use super::super::hosts::Host;
+use super::super::hosts::{Host, OWN};
 use super::super::{Daemon, config};
 use super::secs;
 
 const BROWSER_START_WAIT: f64 = 20.0;
 const RUNNING_WAIT: f64 = 6.0;
 const RECONNECT_GRACE: f64 = 2.5;
+const OWN_RETRY: f64 = 300.0;
+
+static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 
 use crate::browsers::{self, ORDER};
 
@@ -31,7 +33,7 @@ pub fn pick(d: &Daemon) -> Option<Arc<Host>> {
 pub fn any_browser(d: &Daemon) -> bool {
     let end = d.started + secs(RECONNECT_GRACE);
     loop {
-        if !d.hosts.alive().is_empty() {
+        if !d.hosts.alive().is_empty() || own_ready(d) {
             return true;
         }
         if Instant::now() >= end {
@@ -41,8 +43,87 @@ pub fn any_browser(d: &Daemon) -> bool {
     }
 }
 
+fn own_exe() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "wisply-browser.exe" } else { "wisply-browser" };
+    let exe = env::current_exe().ok()?.parent()?.join(name);
+    exe.exists().then_some(exe)
+}
+
+fn own_ready(d: &Daemon) -> bool {
+    let pref = browser_pref(d);
+    (pref == "auto" || pref == OWN) && !own_failed() && own_exe().is_some()
+}
+
+fn own_failed() -> bool {
+    OWN_FAILED.lock().is_ok_and(|at| at.is_some_and(|t| t.elapsed() < secs(OWN_RETRY)))
+}
+
+fn own_host(d: &Daemon, args: &[&str]) -> Option<Arc<Host>> {
+    if let Some(host) = d.hosts.pick(OWN, true).ok().flatten().filter(|h| h.brand == OWN) {
+        return Some(host);
+    }
+    let exe = own_exe().filter(|_| !own_failed())?;
+    crate::spawn::detached(&exe, args, exe.parent().unwrap_or(d.home.as_path()), &d.home.join("daemon.log"));
+    let host = wait_host(d, OWN, BROWSER_START_WAIT).filter(|h| h.brand == OWN);
+    if let Ok(mut failed) = OWN_FAILED.lock() {
+        *failed = host.is_none().then(Instant::now);
+    }
+    host
+}
+
+pub fn own(d: &Daemon) -> Option<Arc<Host>> {
+    own_host(d, &[])
+}
+
+pub fn command(d: &Daemon, c: &Call) -> Result<String, Fail> {
+    let word = c.pos.first().map(|w| w.to_lowercase()).unwrap_or_default();
+    match word.as_str() {
+        "" | "status" => {
+            let on: Vec<String> = d.hosts.alive().iter().map(|h| h.brand.clone()).collect();
+            let running = if on.is_empty() { "none".to_string() } else { on.join(", ") };
+            Ok(format!(
+                "browser = {} (running: {running})
+wisply browser show | hide | use wisply|brave|auto",
+                browser_pref(d)
+            ))
+        }
+        "show" => {
+            let host = own_host(d, &["--show"])
+                .ok_or_else(|| Fail::hint("the Wisply browser did not start", "wisply doctor"))?;
+            host.post("show", serde_json::json!({}));
+            Ok("ok (Wisply browser is visible; wisply browser hide puts it away)".into())
+        }
+        "hide" => {
+            if let Some(host) = d.hosts.pick(OWN, true).ok().flatten().filter(|h| h.brand == OWN) {
+                host.post("hide", serde_json::json!({}));
+            }
+            Ok("ok (hidden)".into())
+        }
+        "use" => {
+            let name = c.pos.get(1).map(|n| n.to_lowercase()).unwrap_or_default();
+            if name != "auto" && name != OWN && !ORDER.contains(&name.as_str()) {
+                return Err(Fail::hint(
+                    "browser use needs a name",
+                    format!("one of: auto, {OWN}, {}", ORDER.join(", ")),
+                ));
+            }
+            config::command(&d.home, &["browser".to_string(), name.clone()])?;
+            Ok(format!("ok (browser = {name})"))
+        }
+        other => Err(Fail::hint(format!("unknown browser word '{other}'"), "wisply browser show | hide | use <name>")),
+    }
+}
+
 pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
     let pref = browser_pref(d);
+    if (pref == "auto" || pref == OWN)
+        && let Some(host) = own_host(d, &[])
+    {
+        return Ok(host);
+    }
+    if pref == OWN {
+        return Err(Fail::hint("the Wisply browser did not start", "wisply browser use auto (falls back to Brave)"));
+    }
     if let Some(host) = d.hosts.pick(&pref, false)? {
         return Ok(host);
     }

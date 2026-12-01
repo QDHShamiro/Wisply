@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod app;
 mod bench;
+mod browsers;
 mod demo;
 mod serve;
 mod stack;
