@@ -13,7 +13,7 @@ pub struct Settings {
     pub idle_s: u64,
     pub threads: usize,
     pub game_mode: String,
-    pub start_mb: [u64; 2],
+    pub start_mb: [u64; 3],
 }
 
 fn num(cfg: &Map<String, Value>, key: &str, fallback: i64) -> i64 {
@@ -35,6 +35,7 @@ pub fn index(kind: Kind) -> usize {
     match kind {
         Kind::Llm => 0,
         Kind::Asr => 1,
+        Kind::Embed => 2,
     }
 }
 
@@ -56,14 +57,18 @@ pub fn settings(home: &Path) -> Settings {
         idle_s: u64::try_from(num(&cfg, "local_idle_s", 120)).unwrap_or(0),
         threads: plan::threads(num(&cfg, "local_threads", 0), sys::cores()),
         game_mode: config::text(&cfg, "local_game"),
-        start_mb: [start_of(&own, "local_llm_start_mb", Kind::Llm), start_of(&own, "local_asr_start_mb", Kind::Asr)],
+        start_mb: [
+            start_of(&own, "local_llm_start_mb", Kind::Llm),
+            start_of(&own, "local_asr_start_mb", Kind::Asr),
+            start_of(&own, "local_embed_start_mb", Kind::Embed),
+        ],
     }
 }
 
 pub fn limit_line(set: &Settings) -> String {
     let how = if set.ram_set { "set by local_ram_mb" } else { "automatic from the installed RAM" };
     format!(
-        "limit: {} MB for both programs ({how}; change: wisply config local_ram_mb <MB>, 0 = automatic)",
+        "limit: {} MB for the local programs together ({how}; change: wisply config local_ram_mb <MB>, 0 = automatic)",
         set.ram_mb
     )
 }

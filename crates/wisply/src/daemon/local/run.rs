@@ -15,6 +15,7 @@ const POLL: Duration = Duration::from_millis(250);
 const CHECK: Duration = Duration::from_secs(15);
 const HEALTH_WAIT: Duration = Duration::from_secs(2);
 const CONTEXT: &str = "1024";
+const EMBED_CONTEXT: &str = "2048";
 const THINK_OFF: &str = "{\"enable_thinking\":false}";
 const ASR_PATH: &str = "/v1/audio/transcriptions";
 const LOCALHOST: &str = "127.0.0.1";
@@ -78,6 +79,7 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
             "256",
         ],
         Kind::Asr => &["--inference-path", ASR_PATH, "-nt", "-bo", "1", "-l", "auto"],
+        Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "1", "--no-webui"],
     };
     list.extend(extra.iter().map(|a| (*a).to_string()));
     list
@@ -116,8 +118,7 @@ pub fn stop_all(home: &Path) -> usize {
     let root = bin_root(home);
     edit(home, |st| {
         let n = st.running().len();
-        stop_in(st, Kind::Llm, &root);
-        stop_in(st, Kind::Asr, &root);
+        super::KINDS.into_iter().for_each(|k| stop_in(st, k, &root));
         n
     })
 }
@@ -281,7 +282,7 @@ pub fn status(home: &Path) -> String {
     });
     let now = state::now();
     let limit = conf::limit_line(&settings(home));
-    let lines = [Kind::Llm, Kind::Asr]
+    let lines = super::KINDS
         .into_iter()
         .map(|kind| {
             if !get::installed(home, kind) {
