@@ -152,7 +152,8 @@ fn prune(home: &Path) {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|a| a > limit);
-        if old {
+        let unfinished = !dir.join("steps.md").is_file();
+        if old || unfinished {
             let _ = fs::remove_dir_all(&dir);
         }
     }
