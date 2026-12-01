@@ -11,7 +11,9 @@ const MIN_TERM: usize = 2;
 const BODY_WEIGHT: f64 = 0.6;
 const COVER_FLOOR: f64 = 0.3;
 const FOLD_SIM: f64 = 0.6;
-const SEMANTIC_SURE: f32 = 0.55;
+pub(crate) const SEMANTIC_SURE: f32 = 0.55;
+/// Below this a similarity says nothing: unrelated notes measured 0.21 to 0.32 with Qwen3-Embedding.
+const SEMANTIC_NOISE: f32 = 0.35;
 const EXTRA_STOP: &[&str] = &[
     "fuer",
     "sein",
@@ -73,11 +75,14 @@ pub fn groups(terms: &[String]) -> Vec<Group> {
         .collect()
 }
 
+/// How much a similarity alone covers the question: 0 at the noise level, 1 from `SEMANTIC_SURE` up.
+pub fn semantic(sim: Option<f32>) -> f64 {
+    sim.map_or(0.0, |s| f64::from((s - SEMANTIC_NOISE) / (SEMANTIC_SURE - SEMANTIC_NOISE)).clamp(0.0, 1.0))
+}
+
 pub fn coverage(note: &Note, groups: &[Group], sim: Option<f32>) -> f64 {
-    if sim.is_some_and(|s| s >= SEMANTIC_SURE) {
-        return 1.0;
-    }
-    if groups.is_empty() {
+    let meaning = semantic(sim);
+    if meaning >= 1.0 || groups.is_empty() {
         return 1.0;
     }
     let title = note.title.to_lowercase();
@@ -100,7 +105,7 @@ pub fn coverage(note: &Note, groups: &[Group], sim: Option<f32>) -> f64 {
                 .fold(0.0, f64::max)
         })
         .sum();
-    got / groups.len() as f64
+    (got / groups.len() as f64).max(meaning)
 }
 
 pub fn weight(cover: f64) -> f64 {

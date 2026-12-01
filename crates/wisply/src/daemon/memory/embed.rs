@@ -16,7 +16,8 @@ const RECHECK: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(30);
 const OWN_MODEL: &str = "embed";
 const OWN_WAIT: Duration = Duration::from_secs(4);
-const OWN_BATCH: usize = 2;
+/// One note at a time: the own server has two slots, so the index fills one and a question always finds the other.
+const OWN_BATCH: usize = 1;
 const OWN_HINT: &str = "wisply local get --only embed";
 const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost", "[::1]"];
 
@@ -177,7 +178,9 @@ pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Re
         Ok(text) => text,
         Err(e) => {
             let why = reason(&e);
-            if let Ok(mut s) = STATE.lock() {
+            // The own model that runs late is busy, not gone: the next question may try again.
+            let busy = ours && matches!(e, ureq::Error::Timeout(_));
+            if !busy && let Ok(mut s) = STATE.lock() {
                 s.down = Some((Instant::now() + BACKOFF, why.clone()));
             }
             return Err(why);

@@ -14,7 +14,6 @@ use super::text::{oneline, scrub, stop_word};
 pub const VEC_DIM: usize = 256;
 const RRF_K: f64 = 60.0;
 const POOL: usize = 60;
-const SEMANTIC_SURE: f32 = 0.55;
 const PROJECT_BOOST: f64 = 1.3;
 const USER_BOOST: f64 = 1.2;
 const FRESH_BOOST: f64 = 0.5;
@@ -410,9 +409,13 @@ impl Store {
             }
         }
         if let Some(q) = vec.filter(|q| q.len() == VEC_DIM) {
+            // A word hit whose meaning is at noise level gets no vector points: its place in the pool says nothing.
             for (rank, (sim, id)) in self.vector_hits(q, min_sim, only)?.into_iter().enumerate() {
+                let word_hit = cands.contains_key(&id);
                 let c = cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None });
-                c.score += 1.0 / (RRF_K + rank as f64 + 1.0);
+                if !word_hit || super::rank::semantic(Some(sim)) > 0.0 {
+                    c.score += 1.0 / (RRF_K + rank as f64 + 1.0);
+                }
                 c.sim = Some(sim);
             }
         }
@@ -436,7 +439,7 @@ impl Store {
         for (id, c) in &cands {
             let s = match (&c.lex, loaded.get(id)) {
                 (Some(h), _) => {
-                    let cover = if c.sim.is_some_and(|v| v >= SEMANTIC_SURE) { 1.0 } else { h.cover };
+                    let cover = h.cover.max(super::rank::semantic(c.sim));
                     boost(c.score, cover, &h.project, h.user, h.updated)
                 }
                 (None, Some(n)) => {

@@ -40,6 +40,8 @@ pub mod probe;
 #[cfg(windows)]
 mod rec;
 #[cfg(windows)]
+pub mod remote;
+#[cfg(windows)]
 mod snap;
 #[cfg(windows)]
 mod state;

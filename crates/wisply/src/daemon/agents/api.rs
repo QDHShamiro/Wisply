@@ -8,6 +8,7 @@ use super::auth::{Auth, PairError, Verdict};
 use super::board::safe_id;
 use super::extra;
 use super::model::{Row, Status};
+use super::remote::{self, Input, Shot};
 use super::tasks::{self, Start};
 
 pub const BODY_MAX: usize = 16 * 1024;
@@ -31,6 +32,21 @@ pub trait Backend: Send + Sync {
     fn answer(&self, _: &str, _: &str) -> Result<Value, Fail> {
         Err(Fail::new("no such question"))
     }
+    fn screen(&self, _: u32) -> Option<Shot> {
+        None
+    }
+    fn input(&self, _: &Input) -> Result<(), Fail> {
+        Err(Fail::new("no remote control here"))
+    }
+    fn apps(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn action(&self, _: &str) -> Result<(), Fail> {
+        Err(Fail::new("no remote control here"))
+    }
+    fn pc(&self) -> Value {
+        json!({})
+    }
 }
 
 pub struct Api {
@@ -44,7 +60,7 @@ pub enum Reply {
     Stream(u64),
 }
 
-fn fail(code: u16, word: &str) -> Reply {
+pub fn fail(code: u16, word: &str) -> Reply {
     Reply::Json(code, json!({"error": word}))
 }
 
@@ -104,7 +120,7 @@ impl Api {
             ("GET", ["v1", "projects"]) => Reply::Json(200, Value::Array(self.backend.projects())),
             ("GET", ["v1", "asks"]) => Reply::Json(200, Value::Array(self.backend.asks())),
             ("POST", ["v1", "asks", id, "answer"]) => self.answer(id, body),
-            _ => fail(404, "not found"),
+            (m, p) => remote::route(self, m, p, query, body).unwrap_or_else(|| fail(404, "not found")),
         }
     }
 
@@ -241,6 +257,24 @@ pub mod fake {
             Ok(json!({"id": id, "answer": text}))
         }
 
+        fn screen(&self, width: u32) -> Option<Shot> {
+            Some(Shot { jpeg: width.to_be_bytes().to_vec(), w: width, h: width / 2 })
+        }
+
+        fn input(&self, i: &Input) -> Result<(), Fail> {
+            self.calls.lock().unwrap().push(format!("input {i:?}"));
+            Ok(())
+        }
+
+        fn apps(&self) -> Vec<(String, String)> {
+            vec![("Brave".into(), "C:/b.exe".into())]
+        }
+
+        fn action(&self, name: &str) -> Result<(), Fail> {
+            self.calls.lock().unwrap().push(format!("action {name}"));
+            Ok(())
+        }
+
         fn status(&self) -> Value {
             json!({"version": "t", "pc": {"free_gb_c": 12, "game_mode": false}, "limit": {"hit": false, "reset_at": null}})
         }
@@ -359,6 +393,30 @@ mod tests {
         assert_eq!(code_of(api.handle("GET", "/v1/projects", h, None, "p", b"")), 200);
         assert_eq!(code_of(api.handle("GET", "/v1/asks", None, None, "p", b"")), 401);
         assert_eq!(*fake.calls.lock().unwrap(), ["start E:/known Handy KNOWN bau es", "answer q1 ja"]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn remote_control_needs_a_token_known_actions_and_a_yes_for_risky_ones() {
+        let (api, fake, header, home) = api("remote");
+        let h = Some(header.as_str());
+        let go = |p: &str, b: &str| code_of(api.handle("POST", p, h, None, "p", b.as_bytes()));
+        assert_eq!(go("/v1/input", r#"{"kind":"key","combo":"ctrl+c"}"#), 202);
+        assert_eq!(go("/v1/input", r#"{"kind":"move","x":3,"y":0}"#), 400);
+        assert_eq!(go("/v1/actions/lock", ""), 202);
+        assert_eq!(go("/v1/actions/shutdown", ""), 428);
+        assert_eq!(go("/v1/actions/shutdown", r#"{"sure":true}"#), 202);
+        assert_eq!(go("/v1/actions/open-Brave", ""), 202);
+        assert_eq!(go("/v1/actions/open-cmd", ""), 404);
+        let Reply::Json(200, shot) = api.handle("GET", "/v1/screen?w=640", h, None, "p", b"") else { panic!() };
+        assert_eq!(shot["jpeg"], "AAACgA==");
+        assert_eq!(shot["h"], 320);
+        let Reply::Json(200, list) = api.handle("GET", "/v1/actions", h, None, "p", b"") else { panic!() };
+        assert_eq!(list["apps"], json!(["Brave"]));
+        assert_eq!(code_of(api.handle("GET", "/v1/screen", None, None, "p", b"")), 401);
+        assert_eq!(code_of(api.handle("POST", "/v1/input", None, None, "p", b"{}")), 401);
+        let calls = fake.calls.lock().unwrap().clone();
+        assert_eq!(calls, ["input Key(\"ctrl+c\")", "action lock", "action shutdown", "action open-Brave"]);
         let _ = std::fs::remove_dir_all(&home);
     }
 

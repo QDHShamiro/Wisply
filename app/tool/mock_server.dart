@@ -18,6 +18,8 @@ class MockWisplyServer {
   final stops = <String>[];
   final started = <String>[];
   final answers = <String>[];
+  final inputs = <String>[];
+  final actions = <String>[];
   final asks = <Map<String, dynamic>>[
     {
       'id': 'q1',
@@ -170,6 +172,53 @@ class MockWisplyServer {
       asks.removeWhere((a) => a['id'] == id);
       answers.add('$id ${(jsonDecode(body) as Map)['answer']}');
       return (status: 200, body: {});
+    }
+    if (method == 'GET' && path == '/v1/screen') {
+      return (
+        status: 200,
+        body: {
+          'jpeg': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'w': 16,
+          'h': 9,
+        },
+      );
+    }
+    if (method == 'POST' && path == '/v1/input') {
+      final j = jsonDecode(body) as Map;
+      inputs.add(
+        [j['kind'], j['text'] ?? j['combo'] ?? j['button'] ?? ''].join(' '),
+      );
+      return (status: 202, body: {});
+    }
+    if (method == 'GET' && path == '/v1/actions') {
+      return (
+        status: 200,
+        body: {
+          'actions': ['lock', 'mute', 'shutdown'],
+          'risky': ['shutdown'],
+          'apps': ['Brave'],
+        },
+      );
+    }
+    final act = RegExp(r'^/v1/actions/([^/]+)$').firstMatch(path);
+    if (method == 'POST' && act != null) {
+      final sure = (jsonDecode(body) as Map)['sure'] == true;
+      if (act.group(1) == 'shutdown' && !sure) return (status: 428, body: {});
+      actions.add(act.group(1)!);
+      return (status: 202, body: {});
+    }
+    if (method == 'GET' && path == '/v1/pc') {
+      return (
+        status: 200,
+        body: {
+          'cpu': 12,
+          'ram': {'used_gb': 4.0, 'total_gb': 16.0},
+          'gpu': {'name': 'GTX', 'load': 7, 'temp': 42},
+          'disks': [
+            {'mount': 'C:', 'free_gb': 120, 'total_gb': 500},
+          ],
+        },
+      );
     }
     if (method == 'GET' && path == '/v1/status') {
       return (

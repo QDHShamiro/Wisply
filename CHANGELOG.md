@@ -7,6 +7,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
+  a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
+  change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart
+  and shut down ask first, then need your fingerprint or PIN, which counts for 10 minutes. The app also shows CPU,
+  RAM, GPU load and temperature, and free space per disk.
+
+### Fixed
+- The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`
+  says so when it could not load the Rust parser instead of counting 0 of 5 facts.
+
 ## [4.1.0] - 2026-12-01
 
 ### Added
@@ -61,6 +72,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `mod tests`, or in `examples/` and `benches/`.
 - A clean build no longer downloads tree-sitter's parser-source bundle from GitHub. Wisply loads its grammars at
   runtime, so the build compiled nothing from it, and a broken checksum download made CI fail at random.
+- `recall` puts a note found by meaning above notes that only share a stray word with the question, and no longer
+  falls back to words only while the background index is embedding notes (the own embed model now has a free slot for questions).
 
 ## [4.0.1] - 2026-11-29
 
