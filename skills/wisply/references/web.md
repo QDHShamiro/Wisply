@@ -35,13 +35,9 @@
 
 ## Proof of a test
 
-`wisply proof start [name]` before a browser test, `wisply proof stop` after it. In between every web step
-(open, click, fill, type, press, select, check, scroll, back, reload, expect, wait, upload, dialog) is noted with its
-result and a screenshot, the tab is filmed, and console errors, exceptions and failed or 4xx/5xx requests are
-collected. Stop writes `steps.md`, `errors.md`, `report.html` and `video.mp4` into `~/.wisply/proof/<time>-<name>/`
-and answers in a few lines. `wisply proof review` lets a second AI (Opus by default, `--model sonnet`) read the
-folder and answer PASS or FAIL with reasons. Passwords and fields named like a key, PIN or card are written as `***`.
-Use it whenever you claim a page works: hand the user the folder instead of "tested".
+`proof start [name]`, test, `proof stop`: every web step with its result and a screenshot, a tab video, console
+errors and failed requests in `~/.wisply/proof/<time>-<name>/` (`report.html`, `steps.md`, `errors.md`). Then
+`proof review` (Opus judges it, PASS/FAIL). Secrets show as `***`. Hand the user the folder, not "tested".
 
 ## Pages Wisply cannot script
 - `cannot script this page` (brave://, chrome://, Web Store, PDF viewer): use desktop control on the browser window, `wisply snap w1 --web`.
