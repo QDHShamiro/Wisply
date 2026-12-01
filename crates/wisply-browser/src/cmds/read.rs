@@ -1,0 +1,304 @@
+use super::*;
+
+pub(super) fn spec(a: &Value) -> (Value, String) {
+    let pick = |k: &str| a.get(k).filter(|_| on(a, k)).cloned().unwrap_or(Value::Null);
+    let what = ["text", "ref", "css"].iter().map(|k| s(a, k)).find(|v| !v.is_empty()).unwrap_or("").to_string();
+    (json!({"text": pick("text"), "ref": pick("ref"), "css": pick("css"), "gone": on(a, "gone")}), what)
+}
+
+pub(super) fn wait(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    let ms = if num(a, "timeout") > 0.0 { num(a, "timeout") as u64 } else { 10_000 };
+    let t0 = Instant::now();
+    let took = || t0.elapsed().as_millis() as u64;
+    if num(a, "ms") > 0.0 {
+        thread::sleep(Duration::from_millis((num(a, "ms") as u64).min(60_000)));
+        return Ok(json!(format!("ok ({} ms)", show(a.get("ms")))));
+    }
+    let (want, gone) = (s(a, "url").to_lowercase(), on(a, "gone"));
+    if !want.is_empty() {
+        while took() < ms {
+            stopped(b)?;
+            let url = tab.url();
+            if url.to_lowercase().contains(&want) != gone {
+                return Ok(json!(format!("ok ({} ms) -> {}", took(), short(&url, 80))));
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        return Err(format!(
+            "timeout after {ms} ms waiting for url {}{}",
+            if gone { "to leave " } else { "" },
+            s(a, "url")
+        ));
+    }
+    let (spec, what) = spec(a);
+    while took() < ms {
+        let left = (ms - took()).min(4000);
+        match b.call(tab, "act.waitFor", json!([spec, left]), left + 3000) {
+            Ok(r) if on(&r, "ok") => return Ok(json!(format!("ok ({} ms)", took()))),
+            Ok(_) => {}
+            Err(_) => thread::sleep(Duration::from_millis(150)),
+        }
+        stopped(b)?;
+    }
+    Err(format!("timeout after {ms} ms waiting for {}{what}", if gone { "gone " } else { "" }))
+}
+
+pub(super) fn expect(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    let (want, gone) = (s(a, "url").to_lowercase(), on(a, "gone"));
+    if !want.is_empty() {
+        let url = tab.url();
+        return if url.to_lowercase().contains(&want) != gone {
+            Ok(json!("ok"))
+        } else {
+            Err(format!("fail: url is {}", short(&url, 80)))
+        };
+    }
+    let (spec, what) = spec(a);
+    if on(&page(b, tab, "act.waitFor", json!([spec, 0]))?, "ok") {
+        return Ok(json!("ok"));
+    }
+    Err(format!("fail: {}{what}", if gone { "still present: " } else { "not found: " }))
+}
+
+pub(super) fn text(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if !on(a, "raw") {
+        b.eval(tab, format!("if(!globalThis.Defuddle){{{}}}", crate::DEFUDDLE));
+    }
+    b.call(tab, "fmt.text", json!([a]), 25_000)
+}
+
+pub(super) fn table(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    let res = page(b, tab, "act.table", json!([a.get("target")]))?;
+    if on(&res, "none") {
+        return Err("no table found -> try: wisply snap".into());
+    }
+    let rows = list(&res, "rows");
+    Ok(json!(format!("{} table {} rows\n{}", s(&res, "ref"), rows.len(), rows.join("\n"))))
+}
+
+pub(super) fn wrap(code: &str) -> String {
+    let word = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$').any(|t| t == w);
+    let declares = code.split(['\n', ';', '{', '}']).any(|part| {
+        ["const", "let", "class"]
+            .iter()
+            .any(|k| part.trim_start().strip_prefix(k).is_some_and(|r| r.starts_with(char::is_whitespace)))
+    });
+    if word("return") {
+        format!("(async()=>{{{code}\n}})()")
+    } else if declares {
+        format!("{{{code}\n}}")
+    } else {
+        code.to_string()
+    }
+}
+
+pub(super) fn thrown(r: &Value) -> Option<String> {
+    let d = r.get("exceptionDetails")?;
+    let said = d.pointer("/exception/description").and_then(Value::as_str).unwrap_or_else(|| s(d, "text"));
+    Some(said.lines().next().unwrap_or("").to_string())
+}
+
+pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    guard(b, tab, "js")?;
+    let code = s(a, "code");
+    if !b.use_cdp {
+        return b.call(tab, "dom.js", json!([code]), 20_000);
+    }
+    let has = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|t| t == w);
+    let repl = has("await") && !has("return");
+    let params = json!({"expression": wrap(code), "awaitPromise": true, "returnByValue": true, "userGesture": true, "replMode": repl, "timeout": 15000});
+    let r = b.cdp(tab, "Runtime.evaluate", params)?;
+    if let Some(e) = thrown(&r) {
+        return Err(format!("js: {e}"));
+    }
+    let v = r.get("result").cloned().unwrap_or(Value::Null);
+    Ok(json!(match v.get("value") {
+        _ if s(&v, "type") == "undefined" => "undefined".to_string(),
+        None =>
+            if s(&v, "description").is_empty() {
+                s(&v, "type").to_string()
+            } else {
+                s(&v, "description").to_string()
+            },
+        Some(Value::String(t)) => t.clone(),
+        Some(other) => other.to_string(),
+    }))
+}
+
+pub(super) fn fetch(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    guard(b, tab, "fetch")?;
+    let method = if s(a, "method").is_empty() { "GET" } else { s(a, "method") };
+    let mut init = json!({"method": method, "credentials": if on(a, "cookies") { "include" } else { "same-origin" }});
+    let body = s(a, "body");
+    if !body.is_empty() {
+        let kind = if body.trim_start().starts_with(['{', '[']) {
+            "application/json"
+        } else {
+            "application/x-www-form-urlencoded"
+        };
+        init["body"] = json!(body);
+        init["headers"] = json!({"content-type": kind});
+    }
+    let expr = format!(
+        "fetch({},{init}).then(async r=>({{status:r.status,type:r.headers.get('content-type')||'',text:await r.text(),url:r.url}}))",
+        json!(s(a, "url"))
+    );
+    if !b.use_cdp {
+        let raw = b.call(tab, "dom.js", json!([expr]), 25_000).map_err(|e| e.replacen("js: ", "fetch failed: ", 1))?;
+        let got: Value = raw.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
+        return Ok(json!({"fetch": got}));
+    }
+    let r = b.cdp(
+        tab,
+        "Runtime.evaluate",
+        json!({"expression": expr, "awaitPromise": true, "returnByValue": true, "timeout": 20000}),
+    )?;
+    if let Some(e) = thrown(&r) {
+        return Err(format!("fetch failed: {e}"));
+    }
+    Ok(json!({"fetch": r.pointer("/result/value")}))
+}
+
+pub(super) fn files_word(n: usize, at: &str) -> String {
+    format!("ok ({n} file{} set on {at})", if n == 1 { "" } else { "s" })
+}
+
+pub(super) const MARKED: &str = "(function markedIn(doc, id) { const el = doc.querySelector('[data-lt-mark=\"' + id + '\"]'); if (el) { el.removeAttribute('data-lt-mark'); return el; } for (const f of doc.querySelectorAll('iframe, frame')) { try { const hit = f.contentDocument && markedIn(f.contentDocument, id); if (hit) return hit; } catch (e) {} } return null; })";
+
+pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    guard(b, tab, "upload")?;
+    let r = s(a, "ref");
+    if framed(r) {
+        return Err(format!("{r} is inside a frame, which the Wisply browser cannot reach yet {USE_BRAVE}"));
+    }
+    let id = format!("u{}", Instant::now().elapsed().as_nanos() + u128::from(std::process::id()));
+    let pick = "wisply snap -f \"upload|file\", then wisply upload <ref> <file>";
+    let m = page(b, tab, "act.mark", json!([r, id, true]))?;
+    if on(&m, "many") {
+        return Err(format!(
+            "{} file fields on this page, so Wisply needs the one to use -> try: {pick}",
+            show(m.get("many"))
+        ));
+    }
+    if on(&m, "gone") {
+        return Err(format!("{r} is gone -> try: wisply snap"));
+    }
+    if on(&m, "nofile") {
+        return Err(if r.is_empty() {
+            format!("no file field on this page -> try: {pick}")
+        } else {
+            format!("no file input at or near {r} -> try: the upload button or its label")
+        });
+    }
+    let at = if r.is_empty() { "the file field" } else { r };
+    if !b.use_cdp {
+        let Some(data) = a.get("data").and_then(Value::as_array) else {
+            return Err(format!("file too big for an upload here (max 8 MB) {USE_BRAVE}"));
+        };
+        let said = b.call(tab, "dom.setFiles", json!([id, data]), 30_000)?;
+        return if s(&said, "").is_empty() && said.as_str().unwrap_or("").is_empty() {
+            Ok(json!(files_word(data.len(), at)))
+        } else {
+            Err(show(Some(&said)))
+        };
+    }
+    let done = (|| {
+        b.cdp(tab, "DOM.getDocument", json!({"depth": 0}))?;
+        let found =
+            b.cdp(tab, "Runtime.evaluate", json!({"expression": format!("{MARKED}(document, {})", json!(id))}))?;
+        let object = found.pointer("/result/objectId").cloned().ok_or("file input not reachable (inside a frame?)")?;
+        b.cdp(tab, "DOM.setFileInputFiles", json!({"objectId": object, "files": a.get("files")}))
+    })();
+    let _ = page(b, tab, "act.unmark", json!([]));
+    done?;
+    Ok(json!(files_word(a.get("files").and_then(Value::as_array).map_or(0, Vec::len), at)))
+}
+
+pub(super) fn viewport(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if !b.use_cdp {
+        return Err(format!("viewport needs the Windows engine {USE_BRAVE}"));
+    }
+    let (w, h) = (num(a, "width"), num(a, "height"));
+    if w == 0.0 {
+        b.cdp(tab, "Emulation.clearDeviceMetricsOverride", json!({}))?;
+        let _ = b.cdp(tab, "Emulation.setTouchEmulationEnabled", json!({"enabled": false}));
+        return Ok(json!("ok (viewport reset)"));
+    }
+    let mobile = w <= 600.0;
+    b.cdp(
+        tab,
+        "Emulation.setDeviceMetricsOverride",
+        json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": mobile}),
+    )?;
+    let _ = b.cdp(
+        tab,
+        "Emulation.setTouchEmulationEnabled",
+        json!({"enabled": mobile, "maxTouchPoints": if mobile { 5 } else { 1 }}),
+    );
+    thread::sleep(Duration::from_millis(120));
+    Ok(json!(format!(
+        "ok (viewport {w:.0}x{h:.0}{}, until wisply viewport reset or 5 min idle)",
+        if mobile { ", mobile" } else { "" }
+    )))
+}
+
+pub(super) fn dismiss(b: &Browser, tab: &Arc<Tab>) -> Out {
+    guard(b, tab, "dismiss")?;
+    let r = page(b, tab, "act.dismiss", json!([]))?;
+    if on(&r, "none") {
+        return Ok(json!("no cookie banner found"));
+    }
+    let _ = page(b, tab, "act.settle", json!([200, 1500]));
+    Ok(json!(format!("ok ({} \"{}\")", s(&r, "kind"), s(&r, "clicked"))))
+}
+
+pub(super) const RELOAD_PICTURES: &str =
+    "for (const i of document.images) if (!i.naturalWidth) { const s = i.src; i.src = ''; i.src = s; }";
+
+pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> Out {
+    let v = rect(b, tab, r, "is gone -> try: wisply snap")?;
+    let m = b.cdp(tab, "Page.getLayoutMetrics", json!({}))?;
+    let vp = m.get("cssVisualViewport").or_else(|| m.get("visualViewport")).cloned().unwrap_or(Value::Null);
+    let (w, h) = (num(&v, "w"), num(&v, "h"));
+    let clip = json!({"x": num(&v, "x") - w / 2.0 + num(&vp, "pageX"), "y": num(&v, "y") - h / 2.0 + num(&vp, "pageY"), "width": w.max(1.0), "height": h.max(1.0), "scale": 1});
+    let img = b.cdp(tab, "Page.captureScreenshot", json!({"format": "jpeg", "quality": quality, "clip": clip}))?;
+    Ok(img.get("data").cloned().unwrap_or(Value::Null))
+}
+
+pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if !b.use_cdp {
+        return Err(format!("shot needs the Windows engine -> try: wisply shot screen, or {}", &USE_BRAVE[8..]));
+    }
+    if !tab.full.swap(true, SeqCst) && b.lean.load(SeqCst) && !b.shown.load(SeqCst) {
+        b.eval(tab, RELOAD_PICTURES.to_string());
+        let _ = page(b, tab, "act.settle", json!([300, 2500]));
+    }
+    let quality = if num(a, "quality") > 0.0 { num(a, "quality") } else { 70.0 };
+    let (r, marks) = (s(a, "ref"), on(a, "marks"));
+    if !r.is_empty() && !marks {
+        return Ok(json!({"image": clip_shot(b, tab, r, quality)?}));
+    }
+    let mut crop = Value::Null;
+    if !r.is_empty() {
+        let v = rect(b, tab, r, "is gone -> try: wisply snap")?;
+        let (w, h) = (num(&v, "w"), num(&v, "h"));
+        crop = json!({"x": num(&v, "x") - w / 2.0, "y": num(&v, "y") - h / 2.0, "w": w, "h": h});
+    }
+    let mut n = Value::from(0);
+    if marks {
+        page(b, tab, "snap", json!([{"force": true}]))?;
+        n = page(b, tab, "act.marks", json!([true]))?.get("n").cloned().unwrap_or(Value::from(0));
+    }
+    let taken = (|| {
+        let m = b.cdp(tab, "Page.getLayoutMetrics", json!({}))?;
+        let vp = m.get("cssVisualViewport").or_else(|| m.get("visualViewport")).cloned().unwrap_or(Value::Null);
+        let img = b.cdp(tab, "Page.captureScreenshot", json!({"format": "jpeg", "quality": quality}))?;
+        Ok::<Value, String>(
+            json!({"image": img.get("data"), "crop": crop, "vw": vp.get("clientWidth"), "vh": vp.get("clientHeight"), "marks": n}),
+        )
+    })();
+    if marks {
+        let _ = page(b, tab, "act.marks", json!([false]));
+    }
+    taken
+}

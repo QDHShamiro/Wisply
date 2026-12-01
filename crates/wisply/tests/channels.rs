@@ -73,6 +73,8 @@ fn channels_list_the_ways_and_remember_what_failed_where() {
         assert!(out.contains(row), "{row:?} missing:\n{out}");
     }
     assert!(!out.contains("last:"), "{out}");
+    let (code, out) = home.run(&["browser", "use", "brave"]);
+    assert!(code == 0 && out == "ok (browser = brave)", "{out}");
     let port = site();
     let (code, out) = home.run(&["read", &format!("http://127.0.0.1:{port}/blocked")]);
     assert!(code == 1 && out.contains("403"), "{out}");

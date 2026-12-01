@@ -23,6 +23,7 @@ impl Home {
         if v3 {
             fs::write(path.join("v3"), "").unwrap();
         }
+        fs::write(path.join("config.json"), r#"{"browser":"brave"}"#).unwrap();
         Home(path)
     }
 

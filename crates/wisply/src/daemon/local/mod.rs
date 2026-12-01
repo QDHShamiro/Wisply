@@ -3,7 +3,7 @@ pub mod get;
 pub mod plan;
 mod run;
 pub mod state;
-mod sys;
+pub mod sys;
 
 use std::path::Path;
 

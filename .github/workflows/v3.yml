@@ -91,7 +91,7 @@ jobs:
       - name: Release build
         id: build
         continue-on-error: true
-        run: cargo build --release --locked -p wisply -p wisply-ui -p wisply-task
+        run: cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
       - name: Size
         if: steps.build.outcome == 'success'
         shell: bash
@@ -106,6 +106,7 @@ jobs:
             target/release/wisply-full.exe
             target/release/wisply-ui.exe
             target/release/wisply-task.exe
+            target/release/wisply-browser.exe
           retention-days: 7
       - name: Skip the Edge welcome screen
         if: runner.os == 'Windows' && steps.build.outcome == 'success'

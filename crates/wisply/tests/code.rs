@@ -77,6 +77,7 @@ fn bench_stack_measures_each_job_without_other_tools() {
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("v3"), "").unwrap();
+    fs::write(path.join("config.json"), r#"{"browser":"brave"}"#).unwrap();
     let home = Home(path);
     let (code, out) = home.run(&["bench", "stack", "--alone"]);
     assert_eq!(code, 0, "{out}");

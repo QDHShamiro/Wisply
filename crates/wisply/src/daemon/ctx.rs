@@ -250,12 +250,25 @@ impl Contexts {
     }
 
     pub fn note_resets(&mut self, resets: u64) {
-        if resets != self.resets {
-            self.resets = resets;
-            for c in self.map.values_mut() {
-                c.tabs.clear();
-                c.owned.clear();
+        self.reset_but(resets, None);
+    }
+
+    pub fn reset_but(&mut self, resets: u64, running: Option<&str>) {
+        if resets == self.resets {
+            return;
+        }
+        self.resets = resets;
+        for (sid, c) in &mut self.map {
+            if running == Some(sid.as_str()) {
+                continue;
             }
+            if c.closed_url.is_none()
+                && let Some(first) = c.tabs.first()
+            {
+                c.closed_url = c.tab_urls.iter().find(|(t, _)| t == first).map(|(_, url)| url.clone());
+            }
+            c.tabs.clear();
+            c.owned.clear();
         }
     }
 
@@ -422,8 +435,12 @@ mod tests {
         assert_eq!((a.group.as_str(), a.tabs.len(), a.owned.contains("t4")), ("Wisply #1", 2, true));
         assert_eq!(a.target, Some(("web".into(), "brave".into())));
         assert_eq!(back.get("c").group, "Wisply #3");
-        back.note_resets(1);
+        back.get("c").tabs.push("t9".into());
+        back.reset_but(1, Some("c"));
         assert!(back.get("a").tabs.is_empty());
+        assert_eq!(back.get("c").tabs, ["t9"]);
+        back.note_resets(2);
+        assert!(back.get("c").tabs.is_empty());
         let saved: Value = serde_json::from_str(&fs::read_to_string(home.join("sessions.json")).unwrap()).unwrap();
         assert_eq!(saved["sessions"]["a"]["windows"], json!({}));
         assert!(saved["sessions"].get("").is_none());

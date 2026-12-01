@@ -181,7 +181,7 @@ async function close(a, tab) {
 }
 
 const seen = new Map();
-const NO_TAB = new Set(["config", "abort", "reload-extension", "ping", "close-url", "tabs", "downloads", "cleanup", "keep"]);
+const NO_TAB = new Set(["config", "abort", "reload-extension", "ping", "close-url", "tabs", "downloads", "cleanup", "keep", "cookies-export"]);
 const BY_TEXT = new Set(["click", "type", "select", "check", "hover", "fill"]);
 
 function pageKey(url) {
@@ -403,6 +403,8 @@ async function route(cmd, a, tab) {
       return dialog(a, tab);
     case "downloads":
       return downloads();
+    case "cookies-export":
+      return { out: "ok", cookies: await chrome.cookies.getAll({ url: String(a.url || "") }) };
     case "console":
       return consoleCmd(a, tab);
     case "viewport":
