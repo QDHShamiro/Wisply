@@ -24,6 +24,17 @@ use ring::{Kind, Spec};
 #[cfg(windows)]
 pub use talk::{Act, Desk};
 
+pub fn open_asks(home: &Path) -> Vec<serde_json::Value> {
+    store::open_list(home).iter().map(store::Ask::to_json).collect()
+}
+
+pub fn answer_ask(home: &Path, id: &str, text: &str) -> Result<serde_json::Value, Fail> {
+    if !store::open_list(home).iter().any(|a| a.id == id) {
+        return Err(Fail::new("no open question"));
+    }
+    store::submit(home, id, text, "phone").map(|a| a.to_json())
+}
+
 const HELP: &str = "wisply call ask \"<question>\" [--choices ja,nein] [--wait 300] [--channels ntfy,callmebot] [--force] (rings him, waits, prints the answer)
 wisply call notice \"<text>\" [--title t] [--channels x] [--force] (rings, does not wait)
 wisply call answer <id|last> \"<text>\" | result <id> | list (answers and open questions)

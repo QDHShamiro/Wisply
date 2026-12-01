@@ -45,6 +45,7 @@ fn permission(home: &Path, settings: &Map<String, Value>, input: &Value) -> Opti
         channels: None,
         force: false,
     };
+    crate::daemon::phone_ask(home, &opts.question);
     let (done, _) = answer::ask(home, &opts).ok()?;
     let yes = done.answer.as_deref() == Some(choices[0].as_str());
     Some(decision(yes, &cfg::text(settings, "text_hook_denied")))

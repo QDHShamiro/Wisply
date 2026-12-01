@@ -34,6 +34,7 @@ wisply-servers.workspace = true
 wisply-pupil.workspace = true
 wisply-hear.workspace = true
 wisply-video.workspace = true
+wisply-relay.workspace = true
 pdf-extract.workspace = true
 regex.workspace = true
 roxmltree.workspace = true

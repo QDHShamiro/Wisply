@@ -26,7 +26,7 @@ pub struct Ask {
 }
 
 impl Ask {
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "id": self.id, "question": self.question, "choices": self.choices, "created": self.created,
             "deadline": self.deadline, "state": self.state, "answer": self.answer, "via": self.via,

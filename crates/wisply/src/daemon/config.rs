@@ -85,6 +85,8 @@ fn defaults() -> Map<String, Value> {
         ("phone_port", json!(47841)),
         ("phone_bind", json!("")),
         ("phone_tailscale", json!(true)),
+        ("phone_relay", json!("")),
+        ("phone_roots", json!("")),
         ("push", json!("off")),
         ("push_server", json!("")),
         ("push_topic", json!("")),

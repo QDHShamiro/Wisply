@@ -8,6 +8,7 @@ use super::auth::{Auth, PairError, Verdict};
 use super::board::safe_id;
 use super::extra;
 use super::model::{Row, Status};
+use super::tasks::{self, Start};
 
 pub const BODY_MAX: usize = 16 * 1024;
 const REPLY_MAX: usize = 4000;
@@ -18,6 +19,18 @@ pub trait Backend: Send + Sync {
     fn reply(&self, row: &Row, text: &str) -> Result<(), Fail>;
     fn stop(&self, row: &Row) -> Result<(), Fail>;
     fn status(&self) -> Value;
+    fn projects(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    fn start(&self, _: &Start) -> Result<(), Fail> {
+        Err(Fail::new("starting is not supported here"))
+    }
+    fn asks(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    fn answer(&self, _: &str, _: &str) -> Result<Value, Fail> {
+        Err(Fail::new("no such question"))
+    }
 }
 
 pub struct Api {
@@ -87,7 +100,34 @@ impl Api {
                 Ok(()) => Reply::Json(202, json!({})),
                 Err(_) => fail(502, "claude did not stop it"),
             }),
+            ("POST", ["v1", "agents"]) => self.start(body),
+            ("GET", ["v1", "projects"]) => Reply::Json(200, Value::Array(self.backend.projects())),
+            ("GET", ["v1", "asks"]) => Reply::Json(200, Value::Array(self.backend.asks())),
+            ("POST", ["v1", "asks", id, "answer"]) => self.answer(id, body),
             _ => fail(404, "not found"),
+        }
+    }
+
+    fn start(&self, body: &[u8]) -> Reply {
+        let Some(mut start) = tasks::parse_start(body) else { return fail(400, "text needed") };
+        let Some(dir) = tasks::allowed(&self.backend.projects(), &start.dir) else {
+            return fail(403, "not a known project");
+        };
+        start.dir = dir;
+        match self.backend.start(&start) {
+            Ok(()) => Reply::Json(202, json!({"dir": start.dir, "name": start.name})),
+            Err(_) => fail(502, "claude did not start it"),
+        }
+    }
+
+    fn answer(&self, id: &str, body: &[u8]) -> Reply {
+        if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return fail(404, "not found");
+        }
+        let Some(text) = tasks::parse_answer(body) else { return fail(400, "answer needed") };
+        match self.backend.answer(id, &text) {
+            Ok(v) => Reply::Json(200, v),
+            Err(_) => fail(404, "no open question"),
         }
     }
 
@@ -182,6 +222,23 @@ pub mod fake {
         fn stop(&self, row: &Row) -> Result<(), Fail> {
             self.calls.lock().unwrap().push(format!("stop {}", row.id));
             Ok(())
+        }
+
+        fn projects(&self) -> Vec<Value> {
+            vec![json!({"dir": "E:/known", "name": "known"})]
+        }
+
+        fn start(&self, s: &Start) -> Result<(), Fail> {
+            self.calls.lock().unwrap().push(format!("start {} {} {}", s.dir, s.name, s.text));
+            Ok(())
+        }
+
+        fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
+            if id != "q1" {
+                return Err(Fail::new("no"));
+            }
+            self.calls.lock().unwrap().push(format!("answer {id} {text}"));
+            Ok(json!({"id": id, "answer": text}))
         }
 
         fn status(&self) -> Value {
@@ -285,6 +342,23 @@ mod tests {
         assert_eq!(go("/v1/agents/zz99/reply", r#"{"text":"x"}"#), 404);
         assert_eq!(go("/v1/agents/bb22/stop", ""), 202);
         assert_eq!(*fake.calls.lock().unwrap(), ["reply aa11 weiter", "stop bb22"]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn new_tasks_only_start_in_known_projects_and_questions_get_answers() {
+        let (api, fake, header, home) = api("task");
+        let h = Some(header.as_str());
+        let go = |p: &str, b: &str| code_of(api.handle("POST", p, h, None, "p", b.as_bytes()));
+        assert_eq!(go("/v1/agents", r#"{"dir":"e:/KNOWN/","text":"bau es"}"#), 202);
+        assert_eq!(go("/v1/agents", r#"{"dir":"C:/Windows","text":"bau es"}"#), 403);
+        assert_eq!(go("/v1/agents", r#"{"dir":"E:/known","text":""}"#), 400);
+        assert_eq!(go("/v1/asks/q1/answer", r#"{"answer":"ja"}"#), 200);
+        assert_eq!(go("/v1/asks/q2/answer", r#"{"answer":"ja"}"#), 404);
+        assert_eq!(go("/v1/asks/q..1/answer", r#"{"answer":"ja"}"#), 404);
+        assert_eq!(code_of(api.handle("GET", "/v1/projects", h, None, "p", b"")), 200);
+        assert_eq!(code_of(api.handle("GET", "/v1/asks", None, None, "p", b"")), 401);
+        assert_eq!(*fake.calls.lock().unwrap(), ["start E:/known Handy KNOWN bau es", "answer q1 ja"]);
         let _ = std::fs::remove_dir_all(&home);
     }
 

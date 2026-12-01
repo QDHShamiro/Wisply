@@ -5774,6 +5774,7 @@ dependencies = [
  "wisply-pc",
  "wisply-proto",
  "wisply-pupil",
+ "wisply-relay",
  "wisply-servers",
  "wisply-squeeze",
  "wisply-think",
@@ -5863,6 +5864,13 @@ dependencies = [
  "toml",
  "ureq",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "wisply-relay"
+version = "4.0.1"
+dependencies = [
+ "sha2 0.11.1",
 ]
 
 [[package]]
