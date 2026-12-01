@@ -13,6 +13,9 @@ use super::super::{Daemon, config};
 use super::secs;
 
 const BROWSER_START_WAIT: f64 = 20.0;
+// A virus scanner can hold a program file it has never seen for well over
+// ten seconds on its first start, which is every start after an update.
+const OWN_START_WAIT: f64 = 45.0;
 const RUNNING_WAIT: f64 = 6.0;
 const RECONNECT_GRACE: f64 = 2.5;
 const OWN_RETRY: f64 = 300.0;
@@ -64,7 +67,7 @@ fn own_host(d: &Daemon, args: &[&str]) -> Option<Arc<Host>> {
     }
     let exe = own_exe().filter(|_| !own_failed())?;
     crate::spawn::detached(&exe, args, exe.parent().unwrap_or(d.home.as_path()), &d.home.join("daemon.log"));
-    let host = wait_host(d, OWN, BROWSER_START_WAIT).filter(|h| h.brand == OWN);
+    let host = wait_host(d, OWN, OWN_START_WAIT).filter(|h| h.brand == OWN);
     if let Ok(mut failed) = OWN_FAILED.lock() {
         *failed = host.is_none().then(Instant::now);
     }
