@@ -244,6 +244,11 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
         o.trim() == "run@example.com"
     });
     r.step("remove web routine", &["routine", "rm", "selftest-rec"], ok);
+    r.step("proof start", &["proof", "start", "selftest-proof"], |o, e| !e && o.contains("proving"));
+    r.step("proved click", &["click", "Dark mode"], ok);
+    r.step("proof stop", &["proof", "stop"], |o, e| !e && o.contains("proof saved") && o.contains("1 step,"));
+    r.step("proof start again", &["proof", "start"], |o, e| !e && o.contains("proving"));
+    r.step("proof cancel", &["proof", "cancel"], |o, e| !e && o.contains("nothing kept"));
     r.step("close fixture tab", &["close"], ok);
     r.step("target back to decoy", &["snap"], |o, e| !e && o.contains("Second"));
     r.step("keep hands tab over", &["keep", decoy], |o, e| !e && o.contains("kept 1 tab"));
