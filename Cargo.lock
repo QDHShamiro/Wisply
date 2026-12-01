@@ -5787,13 +5787,11 @@ dependencies = [
 name = "wisply-browser"
 version = "4.0.1"
 dependencies = [
- "image",
  "serde_json",
  "tao",
  "webview2-com",
  "windows",
  "winresource",
- "wisply-core",
  "wisply-proto",
  "wry",
 ]

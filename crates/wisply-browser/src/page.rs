@@ -192,7 +192,6 @@ pub struct Browser {
     pub shown: AtomicBool,
     pub lean: AtomicBool,
     pub busy: AtomicU32,
-    pub saved: AtomicU64,
     pub last: Mutex<Instant>,
     pub downloads: Mutex<Vec<String>>,
     pub use_cdp: bool,
@@ -217,7 +216,6 @@ impl Browser {
             shown: AtomicBool::new(false),
             lean: AtomicBool::new(true),
             busy: AtomicU32::new(0),
-            saved: AtomicU64::new(0),
             last: Mutex::new(Instant::now()),
             downloads: Mutex::default(),
             use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
@@ -477,14 +475,11 @@ impl Browser {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn blocks(&self, tab: u32, request: &str, kind: crate::block::Kind) -> bool {
         let Some(t) = self.tab(tab) else { return false };
         let lean = self.lean.load(SeqCst) && !self.shown.load(SeqCst) && !t.full.load(SeqCst);
-        let stop = crate::block::blocked(request, &t.url(), kind, lean);
-        if stop {
-            self.saved.fetch_add(1, SeqCst);
-        }
-        stop
+        crate::block::blocked(request, &t.url(), kind, lean)
     }
 
     pub fn touch(&self) {

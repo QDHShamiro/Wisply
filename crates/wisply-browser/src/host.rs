@@ -100,12 +100,16 @@ fn rest(b: &Arc<Browser>) {
     loop {
         thread::sleep(REST_TICK);
         let rested = b.rest();
-        #[cfg(windows)]
         if settling && !rested {
-            crate::trim::tree();
+            trim();
         }
         settling = rested;
     }
+}
+
+fn trim() {
+    #[cfg(windows)]
+    crate::trim::tree();
 }
 
 pub fn start(b: Arc<Browser>) {
