@@ -33,7 +33,7 @@
     return s.length > n ? s.slice(0, n - 3) + "..." : s;
   };
 
-  const SECRET_PARAM = /^((access|id|refresh|auth)_?token|token|code|sig|signature|key|api_?key|secret|password|pass|otp|x-amz-(signature|credential|security-token)|x-goog-(signature|credential))$/i;
+  const SECRET_PARAM = /^((access|id|refresh|auth)_?token|token|code|sig|signature|key|api_?key|secret|password|passwd|pass|pwd|pw|otp|x-amz-(signature|credential|security-token)|x-goog-(signature|credential))$/i;
 
   function short(url, max) {
     try {

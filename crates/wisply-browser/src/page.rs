@@ -13,6 +13,7 @@ use wisply_proto::Link;
 pub const LOAD_MS: u64 = 20_000;
 pub const LOADING_WAIT_MS: u64 = 8_000;
 pub const CALL_MS: u64 = 15_000;
+const WARM_AFTER: Duration = Duration::from_millis(250);
 const REST_AT: &[u64] = &[10, 25, 40, 70];
 const EARLY: &[&str] = &[
     "snap",
@@ -47,6 +48,7 @@ pub enum Ev {
     Dialog { tab: u32, id: String, accept: bool, text: Option<String> },
     Mute { tab: u32, on: bool },
     NewTab { id: u32, reply: SyncSender<Result<(), String>> },
+    Warm,
     Close { tab: u32 },
     Park { tab: u32, on: bool },
     Cookies(Vec<Value>),
@@ -90,6 +92,8 @@ pub struct Tab {
     pub full: AtomicBool,
     pub site: Mutex<String>,
     pub asleep: AtomicBool,
+    /// Made ahead of time and not handed out yet: no command sees it.
+    pub spare: AtomicBool,
     pub dialog: Mutex<Option<(String, String)>>,
     pub attached: AtomicBool,
     pub sessions: Mutex<Vec<Session>>,
@@ -327,7 +331,38 @@ impl Browser {
     }
 
     pub fn tabs(&self) -> Vec<Arc<Tab>> {
-        lock(&self.tabs).values().cloned().collect()
+        lock(&self.tabs).values().filter(|t| !t.spare.load(SeqCst)).cloned().collect()
+    }
+
+    fn take_spare(&self) -> Option<Arc<Tab>> {
+        let ready = lock(&self.tabs).values().find(|t| t.spare.load(SeqCst)).cloned();
+        ready.filter(|t| t.spare.swap(false, SeqCst))
+    }
+
+    /// The record of the next tab, made before anyone asks for it. `None` when
+    /// one is already waiting.
+    pub fn spare_tab(&self) -> Option<u32> {
+        let mut tabs = lock(&self.tabs);
+        if tabs.values().any(|t| t.spare.load(SeqCst)) {
+            return None;
+        }
+        let id = self.next_tab.fetch_add(1, SeqCst);
+        tabs.insert(id, Arc::new(Tab { id, spare: AtomicBool::new(true), ..Tab::default() }));
+        Some(id)
+    }
+
+    pub fn drop_tab(&self, id: u32) {
+        lock(&self.tabs).remove(&id);
+    }
+
+    /// Asks for the next spare a moment later, so it does not compete with the
+    /// page that is loading right now.
+    fn warm(&self) {
+        let proxy = lock(&self.proxy).clone();
+        thread::spawn(move || {
+            thread::sleep(WARM_AFTER);
+            let _ = proxy.send_event(Ev::Warm);
+        });
     }
 
     pub fn target(&self) -> Option<Arc<Tab>> {
@@ -344,6 +379,14 @@ impl Browser {
     }
 
     pub fn new_tab(&self, group: Option<String>) -> Result<Arc<Tab>, String> {
+        if let Some(tab) = self.take_spare() {
+            *lock(&tab.group) = group;
+            if self.shown.load(SeqCst) {
+                self.send(Ev::Show(Some(tab.id), false));
+            }
+            self.warm();
+            return Ok(tab);
+        }
         let id = self.next_tab.fetch_add(1, SeqCst);
         let tab = Arc::new(Tab { id, group: Mutex::new(group), ..Tab::default() });
         lock(&self.tabs).insert(id, Arc::clone(&tab));
@@ -357,6 +400,7 @@ impl Browser {
             lock(&self.tabs).remove(&id);
             return Err(format!("could not open a tab: {e}"));
         }
+        self.warm();
         Ok(tab)
     }
 
@@ -366,7 +410,7 @@ impl Browser {
         self.send(Ev::Close { tab: id });
         let mut target = lock(&self.target);
         if *target == Some(id) {
-            *target = lock(&self.tabs).keys().next_back().copied();
+            *target = lock(&self.tabs).values().rfind(|t| !t.spare.load(SeqCst)).map(|t| t.id);
         }
     }
 
