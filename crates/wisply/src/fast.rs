@@ -77,9 +77,18 @@ fn runs_in_full(first: &str, raw: &[String]) -> bool {
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
 }
 
+/// Both binaries carry the same version, so a bare `wisply version` needs no start of wisply-full.
+fn answer_here(raw: &[String]) -> Option<&'static str> {
+    matches!(raw, [one] if one == "version" || one == "--version").then_some(VERSION)
+}
+
 fn main() -> ExitCode {
-    wisply_proto::pin_home();
     let raw: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if let Some(text) = answer_here(&raw) {
+        println!("{text}");
+        return ExitCode::SUCCESS;
+    }
+    wisply_proto::pin_home();
     let first = raw.first().map(String::as_str).unwrap_or("");
     let local = runs_in_full(first, &raw);
     if first == "hook" && raw.get(1).is_some_and(|a| a == "post") {
@@ -368,6 +377,16 @@ mod tests {
             }
         }
         assert!(seen >= 8, "{seen}");
+    }
+
+    #[test]
+    fn a_bare_version_is_answered_without_wisply_full() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(answer_here(&args(&["version"])), Some(VERSION));
+        assert_eq!(answer_here(&args(&["--version"])), Some(VERSION));
+        assert_eq!(answer_here(&args(&["version", "--help"])), None);
+        assert_eq!(answer_here(&args(&["todo"])), None);
+        assert_eq!(answer_here(&[]), None);
     }
 
     #[test]

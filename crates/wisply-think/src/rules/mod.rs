@@ -138,7 +138,7 @@ fn checks(scope: &Scope, path: &Path, rel: &str, text: Option<&str>, deep: bool)
         if files::has_ext(path, files::CODE_EXT) && on(Pack::Code) {
             out.extend(code::check(&e, text, test, scope.packs));
         }
-        if on(Pack::Web) {
+        if on(Pack::Web) && !test {
             out.extend(web::check(&e, text));
         }
         if e == "md" && on(Pack::Docs) {
@@ -150,19 +150,21 @@ fn checks(scope: &Scope, path: &Path, rel: &str, text: Option<&str>, deep: bool)
         let (mine, waived) = crate::yours::check(scope.rules, path, &e, text, test, scope.packs);
         out.retain(|f| !waived.contains(f.rule.as_str()));
         out.extend(mine);
-        if !matches!(e.as_str(), "md" | "rs" | "svg") && text.lines().any(|l| l.ends_with(' ') || l.ends_with('\t')) {
-            let n = text.lines().filter(|l| l.ends_with(' ') || l.ends_with('\t')).count();
-            out.push(
-                Finding::new("trailing-spaces", Pack::Code, 0, format!("{n} lines end with spaces"), "strip them")
-                    .rate(1, 3, 1)
-                    .fixed_by("spaces"),
-            );
-        }
+        out.extend(trailing_spaces(&e, text));
     }
     for f in &mut out {
         f.file = rel.to_string();
     }
     out
+}
+
+fn trailing_spaces(ext: &str, text: &str) -> Option<Finding> {
+    let n = text.lines().filter(|l| l.ends_with(' ') || l.ends_with('\t')).count();
+    (n > 0 && !matches!(ext, "md" | "rs" | "svg")).then(|| {
+        Finding::new("trailing-spaces", Pack::Code, 0, format!("{n} lines end with spaces"), "strip them")
+            .rate(1, 3, 1)
+            .fixed_by("spaces")
+    })
 }
 
 pub fn scan(scope: &Scope, list: &[PathBuf]) -> Report {

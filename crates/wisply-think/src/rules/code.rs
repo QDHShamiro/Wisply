@@ -375,13 +375,34 @@ fn significant(line: &str) -> Option<String> {
     Some(t.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// Lines outside `extern` blocks: each module declares the system calls it uses, the same signatures are no copy.
+fn outside_extern(text: &str) -> Vec<(usize, &str)> {
+    let mut close: Option<String> = None;
+    let mut out = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        if let Some(end) = &close {
+            if l.trim_end() == end {
+                close = None;
+            }
+            continue;
+        }
+        let t = l.trim();
+        if (t.starts_with("extern \"") || t.starts_with("unsafe extern \"")) && t.ends_with('{') {
+            close = Some(format!("{}}}", &l[..l.len() - l.trim_start().len()]));
+            continue;
+        }
+        out.push((i, l));
+    }
+    out
+}
+
 pub fn duplicates(files: &[(String, String)]) -> Vec<Finding> {
     let mut seen: HashMap<u64, (usize, usize)> = HashMap::new();
     let mut out = Vec::new();
     let mut said: BTreeSet<(usize, usize)> = BTreeSet::new();
     for (fi, (_, text)) in files.iter().enumerate() {
         let lines: Vec<(usize, String)> =
-            text.lines().enumerate().filter_map(|(i, l)| significant(l).map(|s| (i + 1, s))).collect();
+            outside_extern(text).into_iter().filter_map(|(i, l)| significant(l).map(|s| (i + 1, s))).collect();
         let mut k = 0;
         while k + DUP_WINDOW <= lines.len() {
             let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -503,5 +524,20 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].file.as_str(), d[0].line), ("b.rs", 2));
         assert!(d[0].why.contains("a.rs:1"));
+    }
+
+    #[test]
+    fn the_same_system_call_declarations_are_no_copy() {
+        let calls: String =
+            (0..10).map(|i| format!("        fn Call{i}(handle: *mut c_void, size: u32) -> i32;\n")).collect();
+        let ffi = format!("    #[link(name = \"kernel32\")]\n    unsafe extern \"system\" {{\n{calls}    }}\n");
+        let files = vec![
+            ("a.rs".to_string(), format!("mod sys {{\n{ffi}}}\n")),
+            ("b.rs".to_string(), format!("fn x() {{}}\n{ffi}")),
+        ];
+        assert!(duplicates(&files).is_empty());
+        let code: String = (0..10).map(|i| format!("let value_{i} = compute({i});\n")).collect();
+        let files = vec![("a.rs".to_string(), format!("{ffi}{code}")), ("b.rs".to_string(), code)];
+        assert_eq!(duplicates(&files).len(), 1);
     }
 }

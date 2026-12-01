@@ -281,6 +281,9 @@ pub fn is_test(p: &Path) -> bool {
         || s.contains("/test/")
         || s.contains("/examples/")
         || s.contains("/benches/")
+        || s.contains("/bench/")
+        || s.contains("/fixtures/")
+        || s.rsplit('/').next().is_some_and(|name| name.starts_with("fixture."))
         || s.contains(".test.")
         || s.contains("_test.")
         || s.contains(".spec.")
@@ -401,6 +404,11 @@ mod tests {
         assert_eq!(Pack::from_name(" Web "), Some(Pack::Web));
         assert!(is_test(Path::new("crates/x/tests/a.rs")) && !is_test(Path::new("src/a.rs")));
         assert!(is_test(Path::new("crates/x/examples/measure.rs")) && is_test(Path::new("crates/x/benches/b.rs")));
+        assert!(
+            is_test(Path::new("crates/ui/web/bench/graph.mjs")) && is_test(Path::new("crates/x/assets/fixture.html"))
+        );
+        assert!(!is_test(Path::new("crates/x/src/workbench.rs")) && !is_test(Path::new("crates/x/src/fixtures_of.rs")));
+        assert!(is_test(Path::new("crates/x/fixtures/page.html")));
         assert_eq!(rel(Path::new("/p"), Path::new("/p/src/a.rs")), "src/a.rs");
     }
 
