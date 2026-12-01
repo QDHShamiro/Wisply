@@ -7,6 +7,8 @@ const RAM_SHARE: u64 = 16;
 const MAX_THREADS: usize = 4;
 const LLM_BUFFER_MB: u64 = 350;
 const ASR_BUFFER_MB: u64 = 300;
+const EMBED_BUFFER_MB: u64 = 150;
+const EMBED_IDLE_TIMES: u64 = 15;
 const MB: u64 = 1 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +34,7 @@ pub fn start_mb(kind: Kind, file_bytes: u64) -> u64 {
     let buffer = match kind {
         Kind::Llm => LLM_BUFFER_MB,
         Kind::Asr => ASR_BUFFER_MB,
+        Kind::Embed => EMBED_BUFFER_MB,
     };
     file_bytes.div_ceil(MB) + buffer
 }
@@ -63,8 +66,16 @@ pub fn gaming(mode: &str, playing: &str) -> bool {
     mode != "allow" && !playing.is_empty()
 }
 
+pub fn idle_of(kind: Kind, idle_s: u64) -> u64 {
+    if kind == Kind::Embed { idle_s * EMBED_IDLE_TIMES } else { idle_s }
+}
+
 pub fn due(running: &[Live], now: f64, idle_s: u64, paused: bool) -> Vec<Kind> {
-    running.iter().filter(|l| paused || (!l.busy && now - l.used > idle_s as f64)).map(|l| l.kind).collect()
+    running
+        .iter()
+        .filter(|l| paused || (!l.busy && now - l.used > idle_of(l.kind, idle_s) as f64))
+        .map(|l| l.kind)
+        .collect()
 }
 
 pub fn threads(setting: i64, cores: usize) -> usize {
@@ -95,6 +106,15 @@ mod tests {
 
     fn busy(kind: Kind, mb: u64) -> Live {
         Live { kind, mb, used: 0.0, busy: true }
+    }
+
+    #[test]
+    fn the_embed_model_stays_longer_than_the_others() {
+        let run = [live(Kind::Llm, 600, 0.0), live(Kind::Embed, 700, 0.0)];
+        assert_eq!(due(&run, 200.0, 120, false), vec![Kind::Llm]);
+        assert_eq!(due(&run, 1801.0, 120, false), vec![Kind::Llm, Kind::Embed]);
+        assert_eq!(due(&run, 1.0, 120, true), vec![Kind::Llm, Kind::Embed]);
+        assert_eq!(start_mb(Kind::Embed, 639_150_592), 760);
     }
 
     #[test]

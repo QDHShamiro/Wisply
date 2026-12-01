@@ -16,7 +16,8 @@ const RETRY: Duration = Duration::from_secs(2);
 const VAULT_WATCHED: Duration = Duration::from_secs(3600);
 const SETTLE: Duration = Duration::from_secs(3);
 const EMBED_PASS: Duration = Duration::from_secs(50);
-const EMBED_WAIT: Duration = Duration::from_secs(30);
+/// Background only: Wisply's own model needs ~30 s for its first long text on a busy CPU (buffers), later ~1.5 s.
+const EMBED_WAIT: Duration = Duration::from_secs(120);
 const EMBED_BATCH: usize = 32;
 const VAULT_DIR: &str = "vault";
 
@@ -143,7 +144,7 @@ fn pass(
 fn embed_some(home: &Path, store: &mut Store) {
     let end = Instant::now() + EMBED_PASS;
     while Instant::now() < end && embed::ready(home) {
-        let Ok(todo) = store.unembedded(EMBED_BATCH) else { break };
+        let Ok(todo) = store.unembedded(embed::batch(home, EMBED_BATCH)) else { break };
         if todo.is_empty() || !game::running().is_empty() {
             break;
         }

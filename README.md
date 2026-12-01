@@ -4,19 +4,23 @@
 
 <h1 align="center">Wisply</h1>
 
+<p align="center"><b>Stop stacking plugins.</b></p>
+
 <p align="center">
-  <b>Your AI uses your real browser and every app on your computer,<br>with a few lines of text instead of screenshots.</b>
+  One program gives your AI your real browser, your apps, a memory, a code map, short logs, videos and research,<br>
+  as a few lines of text instead of screenshots.
 </p>
 
 <p align="center">
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
-  <img src="https://img.shields.io/badge/claude%20code%20%7C%20codex%20%7C%20any%20MCP-111111?style=flat-square" alt="Claude Code, Codex, any MCP client">
+  <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
   <img src="https://img.shields.io/badge/selftest-162%2F162-111111?style=flat-square" alt="162/162 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 
 <p align="center">
+  <a href="#what-it-replaces">What it replaces</a> ·
   <a href="#what-you-need">What you need</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
@@ -28,9 +32,14 @@
   <a href="#safety">Safety</a>
 </p>
 
+<p align="center">
+  <b>English</b> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+</p>
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
-  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.svg">
+  <img src="docs/stack-light.svg" width="880" alt="Stop stacking plugins. A usual stack is six tools: a browser tool, a memory plugin, a code map, a log squeezer, a video tool and a research tool. With Wisply it is one install and one command for the same six jobs. Tokens to look at a page: 15,850 with screenshots, 440 with Wisply (−97%).">
 </picture>
 
 ## In one minute
@@ -50,6 +59,22 @@ e4 link "Pull requests" ->./pulls
 $ wisply click "Issues"
 ok e3 -> github.com/QDHShamiro/Wisply/issues
 ```
+
+## What it replaces
+
+AI setups tend to grow one plugin per job. Wisply does these jobs in one program, and `wisply bench stack` measures
+each one by hand, with Wisply and with the single-purpose tool, and checks that the answer keeps the facts that matter.
+
+| Job | Usually | With Wisply | Measured (`wisply bench stack`) |
+|---|---|---|---|
+| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 258–279 tokens instead of ~2,561 (screenshot + text) |
+| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 123 tokens instead of 7,289 (the whole notes file) |
+| Find code | a code map (like graphify) | `code` | 44 tokens, 5/5 facts; graphify 57 tokens, 1/5 |
+| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](#headroom-long-logs-in-short) | 593 tokens; `rtk err` 738, both 9/9 facts |
+| Watch videos | a video tool | `frames` | 648 tokens instead of ~14,100 (6 screenshots) |
+| Research | a research tool | `research` | ~1,418 tokens instead of 20,473 (the pages it read) |
+
+Where another tool is still shorter, and what was not measured: [Honest numbers](docs/honest-numbers.md).
 
 ## What you need
 
@@ -71,11 +96,17 @@ In Claude Code:
 /wisply:setup
 ```
 
+Or from a terminal, in one line, then `/wisply:setup` in Claude Code:
+
+```
+claude plugin marketplace add QDHShamiro/Wisply && claude plugin install wisply@wisply
+```
+
 Setup loads the browser extension by itself, runs a self-test and tells Claude Code to use Wisply. Then just ask:
 *"open my GitHub notifications and summarize them"*.
 
-Other apps (Codex, Cursor, Gemini CLI, VS Code, Claude Desktop, LM Studio, Cline, Roo Code, Zed, Windsurf,
-Antigravity): [Install](#install).
+The 12 other apps (Codex, Cursor, Gemini CLI, VS Code, Claude Desktop, LM Studio, Bionic, Cline, Roo Code, Zed,
+Windsurf, Antigravity): [Install](#install).
 
 ## What it does
 
@@ -257,7 +288,8 @@ is a hook that runs after each Bash, Grep, WebSearch and WebFetch call. When the
 - every line with an error, exception, failure, panic, warning, timeout or similar word, plus the two lines after it ("0 errors" and `--no-fail-fast` do not count),
 - test and build summaries (`test result:`, `BUILD FAILURE`, `Tests: 1 failed`),
 - stack traces shortened, framework frames folded into `... 19 frames`, your own frames kept,
-- progress bars, download lines, spinners and colors dropped,
+- progress bars, download lines, spinners and colors dropped, and so are passed tests (`test x ... ok`) and Rust's
+  `RUST_BACKTRACE` hint lines,
 - repeated lines folded into one with a count, lines that differ in one word (`Compiling a`, `Compiling b` ...) into `(+4 similar)`,
 - long JSON shortened the same way.
 
@@ -485,8 +517,13 @@ Claude transcripts; the cost is an estimate from public per-model prices.
 
 ## The numbers
 
-Every number comes from a run you can repeat: `wisply bench`, `wisply bench --real`, `wisply selftest`.
-Brave, Windows 11. Tokens are characters / 4.
+Every number comes from a run you can repeat: `wisply bench`, `wisply bench --real`, `wisply bench stack`,
+`wisply selftest`. Brave, Windows 11. Tokens are characters / 4.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
+  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+</picture>
 
 | Action | Without Wisply | With Wisply | Saved |
 |---|---:|---:|---:|
@@ -502,6 +539,29 @@ A 10-step task: **~37,000 tokens with screenshots, ~890 with Wisply.**
 
 `wisply tokens` shows the same for your own use. From the author's PC over 30 days: 22,438 commands, 5.2M tokens
 used, ~34M without Wisply, **84% saved**.
+
+### One program instead of a stack of plugins
+
+`wisply bench stack` does each job three ways: by hand, with Wisply, and with the single-purpose tool when it is
+installed. Every answer is checked for the facts it must keep (`9/9` = all nine kept), so a shorter answer that lost
+something is not counted as better. All inputs are generated by Wisply, so you get the same jobs on your computer.
+Windows 11, rtk 0.28.2, graphify 0.17.1, cargo 1.99.1.
+
+| Job | By hand | Single-purpose tool | Wisply | Result |
+|---|---:|---|---:|---|
+| Long test log, 530 lines | 4,785 (9/9) | `rtk err`: 738 (9/9)<br>`rtk log`: 275 (3/9)<br>`rtk test`: 43 (1/9) | **593 (9/9)** | **better**: −20% against `rtk err` with the same facts |
+| Real `cargo test` run | 2,941 (9/9) | `rtk cargo test`: 216 (8/9)<br>`rtk err`: 275 (8/9)<br>`rtk test`: 155 (3/9) | **387 (9/9)** | `rtk cargo test` is shorter, but drops the compiler warning |
+| Find code by name | 149 (5/5, grep) | `graphify explain`: 57 (1/5) | **44 (5/5)** | **better**: −23% and 5/5 facts against 1/5 |
+| Find code by meaning | 23,803 (1/1, every file) | `graphify query`: 1,510 (0/1) | **98 (1/1)** | **better**: −94%, and graphify missed the function |
+| Memory, 201 notes | 7,289 (4/4) | | **123 (4/4)** | −98% against by hand |
+| Look at a page | ~2,561 (screenshot + text) | | **258–279 (7/7)** | −89% to −90% against by hand |
+| A video, 6 moments | ~14,100 (6 screenshots) | | **648 (1/1)** | −95% against by hand |
+| Research, live web | 20,473 (the pages it read) | | **1,418** | −93% against by hand |
+
+`--md` prints this table from your own run, `--alone` leaves the other tools out, `--net` adds research. What the
+numbers leave out: graphify runs without its LLM pass (that needs an API key), claude-mem has no command line to
+measure from outside, a screenshot counts as ~2,350 tokens and a frame sheet as ~518, the real test run and the web
+move a little from run to run, and `rtk log` gives another answer when asked twice.
 
 <details>
 <summary><b>Whole page text on 6 real sites, and speed</b></summary>
@@ -629,7 +689,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
-| **Your numbers** | `tokens` · `bench` · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` |
+| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
@@ -705,7 +765,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Own tools | `kit` · `kit add <name> "what it does" [--file script \| --rust file.rs\|cargo-folder] [--replace] -- <program> [args]` · `kit run <name> [args]` · `kit show\|rm <name>` |
 | Skills | `skill` · `skill find <words> [--web]` · `skill new <name> "..." --file text.md` · `skill add <folder>` · `skill get <owner/repo/path>` · `skill check <folder or name>` · `skill rm <name>` |
 | Safety check | `secure [folder|site|file.jar|file.apk|file.exe] [--history] [--no-deps] [--json]` (keys, vulnerable dependencies in Cargo/npm/pnpm/yarn/Maven/Gradle/pip/poetry, risky code, .gitignore, severity per line) · `secure allow <domain> [--remove]` (only these sites get the passive web check, 1 request/s) · `secure fix [folder] [--with claude|codex]` (FIX.md, branch `secure/fix-<date>`, AI fixes, re-check; never commits or pushes) · `config secure on|off` |
-| Numbers | `tokens` (used and saved, last 30 days) · `bench` · `selftest` · `log stats` · `channels` (the ways Wisply reads GitHub, the web, video and audio right now) |
+| Numbers | `tokens` (used and saved, last 30 days) · `bench` · `bench --real` · `bench stack [--alone] [--md] [--net]` (log, test run, code search, memory, page, video and research: by hand, with Wisply and with rtk or graphify when installed; `--alone` leaves the other tools out, `--md` prints the README table, `--net` adds research on the live web) · `selftest` · `log stats` · `channels` (the ways Wisply reads GitHub, the web, video and audio right now) |
 
 **Think** (critical thinking without AI, runs in `~/.wisply/think`)
 
