@@ -73,6 +73,24 @@ fn outline(lines: &[&str], head: usize, tail: usize) -> Vec<String> {
     out
 }
 
+/// Big JSON (an array, an object or one object per line): the first and last items plus every row with
+/// error words or an unusual value, from the same JSON squeezer the shell output uses.
+pub fn json_view(content: &str, name: &str) -> Option<String> {
+    let s = wisply_squeeze::squeeze(content).filter(|s| s.json)?;
+    let out = format!(
+        "[wisply] {} lines of JSON (~{} tokens) cut to {} lines: the first and last items and every row with error words or an unusual value stay. For one part: Read with offset/limit or Grep. Whole text: Read it again, or wisply more {name}.\n{}",
+        s.lines_in,
+        content.len() / 4,
+        s.lines_out,
+        s.body
+    );
+    (out.len() * 100 < content.len() * CUT_MAX_SHARE).then_some(out)
+}
+
+pub fn json_like(content: &str) -> bool {
+    content.trim_start_matches('\u{feff}').trim_start().starts_with(['{', '['])
+}
+
 pub fn cut_view(content: &str, name: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let total = lines.len();

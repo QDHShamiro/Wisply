@@ -300,7 +300,9 @@ is a hook that runs after each Bash, Grep, WebSearch and WebFetch call. When the
 - progress bars, download lines, spinners and colors dropped, and so are passed tests (`test x ... ok`) and Rust's
   `RUST_BACKTRACE` hint lines,
 - repeated lines folded into one with a count, lines that differ in one word (`Compiling a`, `Compiling b` ...) into `(+4 similar)`,
-- long JSON shortened the same way.
+- long JSON cut to its first and last items plus every item with an error word or an unusual value (a number far
+  off the rest, a status seen once), with keys that are the same in every item named once at the top. A big
+  `.json` or JSON-lines file you open with Read is cut the same way the first time.
 
 Short outputs are measured in characters, not lines. From 1,200 characters on, lines longer than 340 characters are
 cut to 300 (lines with an error word stay whole), and from 2,000 characters a build or test log under 60 lines is

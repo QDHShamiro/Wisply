@@ -1,6 +1,6 @@
 use crate::junk::{self, Junk};
 use crate::readstate::{Seen, append, load, normal, now_s, record, stat, state_file, valid};
-use crate::readview::{BIG_LINES, cut_view};
+use crate::readview::{BIG_LINES, cut_view, json_like, json_view};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -200,16 +200,23 @@ fn decide(v: &View) -> Verdict {
         append(&file, &[record(&path, v.start, v.count, &fresh(true, now))]);
         return Verdict::Junk(rarely_read(v, kind, &name), Some(name));
     }
-    let big = v.whole && untouched && v.content.len() > BIG_CHARS && v.count as usize >= BIG_LINES;
-    if big
-        && let Some(name) = keep(v.state, &path, v.content)
-        && let Some(view) = cut_view(v.content, &name)
-    {
+    if untouched && let Some((view, name)) = big_view(v, &path) {
         append(&file, &[record(&path, v.start, v.count, &fresh(true, now))]);
         return Verdict::Cut(view, name);
     }
     append(&file, &[record(&path, v.start, v.count, &fresh(false, now))]);
     Verdict::Pass
+}
+
+/// A big whole file: JSON keeps its errors and outliers, code keeps its top, outline and end.
+fn big_view(v: &View, path: &str) -> Option<(String, String)> {
+    let json = json_like(v.content);
+    if !v.whole || v.content.len() <= BIG_CHARS || !(json || v.count as usize >= BIG_LINES) {
+        return None;
+    }
+    let name = keep(v.state, path, v.content)?;
+    let view = json.then(|| json_view(v.content, &name)).flatten().or_else(|| cut_view(v.content, &name))?;
+    Some((view, name))
 }
 
 pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>) -> Option<String> {
