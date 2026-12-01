@@ -37,11 +37,13 @@ fn a_missing_full_client_is_reported_once_and_never_loops() {
     let thin = exe(&dir, "wisply");
     fs::copy(THIN, &thin).unwrap();
     let home = dir.join("home");
-    for args in [&["version"][..], &["setup"], &["mcp"], &["status"]] {
+    for args in [&["version", "-v"][..], &["setup"], &["mcp"], &["status"]] {
         let (code, _, err) = run(&thin, &home, args);
         assert_eq!(code, 127, "{args:?}: {err}");
         assert!(err.contains("wisply-full") && err.contains("wisply setup"), "{err}");
     }
+    let (code, out, err) = run(&thin, &home, &["version"]);
+    assert_eq!((code, out.as_str()), (0, env!("CARGO_PKG_VERSION")), "a bare version needs no wisply-full: {err}");
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -52,7 +54,8 @@ fn the_small_client_hands_the_rest_to_the_full_one() {
     fs::copy(THIN, &thin).unwrap();
     fs::copy(FULL, exe(&dir, "wisply-full")).unwrap();
     let home = dir.join("home");
-    let (code, out, _) = run(&thin, &home, &["version"]);
+    // A bare `version` is answered by the small client itself; with one more word it goes to wisply-full.
+    let (code, out, _) = run(&thin, &home, &["version", "-v"]);
     assert_eq!((code, out.as_str()), (0, env!("CARGO_PKG_VERSION")));
     fs::remove_dir_all(&dir).unwrap();
 }
