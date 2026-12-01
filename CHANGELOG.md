@@ -7,6 +7,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-01
+
+### Added
+- The phone app reaches the PC from anywhere through a small relay (`wisply-relay`) on your own server. The PC dials
+  out and long-polls it, so no port is opened at home. `wisply mobile relay https://host` turns it on and prints the
+  key for the relay's keys file, `wisply mobile relay off` turns it off. Every request still needs the phone's token.
+- From the phone you can start a new Claude task in one of your projects and answer open approvals. The PC only
+  starts tasks in folders it knows (recent sessions, git folders under `phone_roots` and your home folder).
+
 ### Added
 - Meaning search works without a model of your own: `wisply local get --only embed` loads Qwen3-Embedding-0.6B
   (640 MB), and Wisply starts it when recall or the background index needs it. `wisply local` shows it as `embed`.
