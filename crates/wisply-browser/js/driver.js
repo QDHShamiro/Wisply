@@ -1,0 +1,543 @@
+// Wisply browser: in-page driver.
+// Runs at document start in the top frame, after the extension's page bundle
+// (page*.js builds globalThis.__lt). It adds:
+//   __w(id, fn, args, wait)  run a page function, post the result to the host
+//   fmt.*                    output formatting, same text as the extension
+//   dom.*                    input without a debugger (used where there is no CDP)
+// The host learns about navigation from the "commit", "dcl" and "spa" events.
+(() => {
+  if (window.__w) return;
+  const ipc = window.ipc;
+  if (!ipc || typeof ipc.postMessage !== "function") return;
+  const send = ipc.postMessage.bind(ipc);
+  const pack = JSON.stringify;
+
+  const NAV_LINES = 40;
+  const NAV_CHARS = 1600;
+  const SETTLE_MAX_MS = 1500;
+  const TAB = String(window.__wtab || "t1");
+  const HEAD_KEY = "__wisply_head";
+
+  const post = (msg) => {
+    try {
+      send(pack(msg));
+    } catch (e) {}
+  };
+  const ev = (name, more) => post(Object.assign({ ev: name, url: location.href }, more || {}));
+
+  const trunc = (s, n) => {
+    s = String(s || "");
+    return s.length > n ? s.slice(0, n - 3) + "..." : s;
+  };
+
+  const SECRET_PARAM = /^((access|id|refresh|auth)_?token|token|code|sig|signature|key|api_?key|secret|password|pass|otp|x-amz-(signature|credential|security-token)|x-goog-(signature|credential))$/i;
+
+  function short(url, max) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === "about:" || u.protocol === "data:") return url.slice(0, max || 60);
+      for (const k of [...u.searchParams.keys()]) {
+        if (/^(utm_|fbclid|gclid|mc_|ref_|igshid|si$)/i.test(k)) u.searchParams.delete(k);
+        else if (SECRET_PARAM.test(k)) u.searchParams.set(k, "***");
+      }
+      const s = u.host.replace(/^www\./, "") + u.pathname.replace(/\/$/, "") + u.search + u.hash;
+      const lim = max || 70;
+      return s.length > lim ? s.slice(0, lim - 3) + "..." : s;
+    } catch (e) {
+      return String(url).slice(0, max || 70);
+    }
+  }
+
+  function header(res) {
+    let h = "[" + TAB + "] " + trunc(res.title || "(no title)", 70) + " - " + short(res.url || "", 80);
+    if (res.scroll !== undefined && res.scroll !== null) h += " (scroll " + res.scroll + "%)";
+    if (res.loading) h += " (still loading)";
+    return h;
+  }
+
+  function lastHead() {
+    try {
+      return JSON.parse(sessionStorage.getItem(HEAD_KEY) || "null");
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function keepHead(head) {
+    try {
+      sessionStorage.setItem(HEAD_KEY, pack(head));
+    } catch (e) {}
+  }
+
+  function sameHead(res, lines) {
+    const bare = lines.map((l) => (/^e\d+ /.test(l) ? l.replace(/^e\d+ /, "").replace(/ ->\S*$/, "").replace(/ \*$/, "") : null));
+    let origin = "";
+    try {
+      origin = new URL(res.url).origin;
+    } catch (e) {}
+    const prev = lastHead();
+    keepHead({ origin, bare: bare.slice(0, 60), url: res.url });
+    if (!prev || prev.origin !== origin || prev.url === res.url) return lines;
+    let n = 0;
+    while (n < lines.length && bare[n] !== null && bare[n] === prev.bare[n]) n++;
+    if (n < 6) return lines;
+    const first = lines[0].split(" ")[0], last = lines[n - 1].split(" ")[0];
+    return [first + "-" + last + " same header as the last page (" + n + " items, wisply snap --all)"].concat(lines.slice(n));
+  }
+
+  function formatSnap(res, limit, whole) {
+    if (res.error) throw new Error(res.error);
+    if (res.unchanged) return header(res) + "\nunchanged since last snap (refs still valid)";
+    const out = [header(res)];
+    for (const n of res.notes || []) out.push(n);
+    if (res.delta) {
+      const d = res.delta;
+      const all = " (all " + d.total + " lines" + (d.chars ? ", ~" + Math.round(d.chars / 4).toLocaleString("en-US") + " tokens" : "") + ": wisply snap --full)";
+      out.push(res.lines.length || d.gone ? "changed since your last snap: +" + res.lines.length + (d.gone ? ", -" + d.gone + " gone" : "") + all : "no change since your last snap" + all);
+      out.push(...res.lines);
+      return out.join("\n");
+    }
+    let lines = res.lines || [];
+    if (!whole && res.removed === undefined) lines = sameHead(res, lines);
+    let cut = 0;
+    if (limit) {
+      let n = 0;
+      for (let chars = 0; n < lines.length && n < limit && chars + lines[n].length <= NAV_CHARS; n++) chars += lines[n].length + 1;
+      n = Math.max(n, Math.min(lines.length, 1));
+      cut = lines.length - n;
+      lines = lines.slice(0, n);
+    }
+    out.push(...lines);
+    if (!lines.length && !res.searched) {
+      if (res.removed !== undefined) out.push("(nothing new)");
+      else if (res.peek) out.push("(no controls in view) text: " + res.peek);
+      else if (res.peek === "") out.push("(nothing drawn yet: some pages only draw in a visible window -> try: wisply shot)");
+      else out.push("(no interactive elements in view)");
+    }
+    if (res.removed) out.push("-" + res.removed + " gone");
+    if (cut) out.push("... +" + cut + " more (wisply snap)");
+    const more = [];
+    if (res.below) more.push(res.below + " below");
+    if (res.above) more.push(res.above + " above");
+    if (more.length) out.push("more: " + more.join(", ") + " (scroll or snap --all)");
+    return out.join("\n");
+  }
+
+  const lt = () => window.__lt;
+  const quiet = async (f) => {
+    try {
+      return await f();
+    } catch (e) {
+      return null;
+    }
+  };
+  const snapOr = async (opts) => {
+    try {
+      return await lt().snap(opts);
+    } catch (e) {
+      return { error: String((e && e.message) || e) };
+    }
+  };
+  const withKeys = (out, res) => (res && res.keys && res.keys.length ? { out, keys: res.keys } : { out });
+  const here = () => ({ title: document.title, url: location.href });
+
+  function stillBusy(calm, res) {
+    if (calm && calm.changed && calm.ms >= SETTLE_MAX_MS - 30 && res && !res.error) {
+      res.notes = (res.notes || []).concat("page still changing after " + SETTLE_MAX_MS / 1000 + " s: it may still be loading (a second snap shows only what is new)");
+    }
+    return res;
+  }
+
+  // What `open` prints once the page is loaded.
+  async function opened(a) {
+    const L = lt();
+    const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
+    if (a.quiet) return { out: header(here()) };
+    const narrow = !!(a.filter || a.scope);
+    const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media };
+    let res = await snapOr(opts);
+    if (!narrow && !res.error && !(res.lines || []).length) {
+      const peek = (await quiet(() => L.act.peek(300))) || "";
+      if (peek) res.peek = peek;
+      else {
+        await quiet(() => L.act.settle(400, 2500, 2500));
+        res = await snapOr(opts);
+        if (!res.error && !(res.lines || []).length) res.peek = (await quiet(() => L.act.peek(300))) || "";
+      }
+    }
+    if (res.error) return { out: header(here()) + "\n" + res.error };
+    return withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res);
+  }
+
+  async function moved() {
+    const L = lt();
+    const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
+    const res = await L.snap({ force: true });
+    return { out: formatSnap(stillBusy(calm, res), NAV_LINES) };
+  }
+
+  async function snapCmd(a) {
+    const opts = { all: !!a.all, scope: a.scope || null, filter: a.filter || null, diff: !!a.diff, force: !!a.force || !!a.full || !!a.links, media: !!a.media, links: !!a.links };
+    opts.plain = !a.full && !opts.all && !opts.scope && !opts.filter && !opts.diff && !opts.force && !opts.media;
+    const res = await lt().snap(opts);
+    return withKeys(formatSnap(res, 0, opts.all || !!opts.scope || !!opts.filter || opts.force || opts.diff || opts.media), res);
+  }
+
+  async function textCmd(a) {
+    const res = await lt().act.text({ filter: a.filter || null, raw: !!a.raw, links: !!a.links, why: a.why || "" });
+    return header({ title: res.title, url: res.url, loading: res.loading }) + "\n" + res.text;
+  }
+
+  // Tail printed after an action that moved to another page.
+  async function navTail() {
+    const L = lt();
+    await quiet(() => L.act.settle(250, 3000));
+    const res = await quiet(() => L.snap({ force: true }));
+    return { url: location.href, tail: res && !res.error ? "\n" + formatSnap(res, NAV_LINES) : "" };
+  }
+
+  // Tail printed after an action that stayed on the page.
+  async function sameTail(target, calm) {
+    const L = lt();
+    if (calm) await quiet(() => L.act.settle(250, 3000));
+    let d = await quiet(() => L.diff());
+    if (d && !d.added.length && !d.removed && target) {
+      const now = await quiet(() => L.act.lineOf(target.ref));
+      if (now && now !== target.line) return " -> " + now;
+      await quiet(() => L.act.settle(150, 2000, 500));
+      d = await quiet(() => L.diff());
+    }
+    if (!d || (!d.added.length && !d.removed)) return "";
+    const shown = d.added.slice(0, 5);
+    let s = "";
+    if (d.added.length) s += " (+" + d.added.length + " new" + (d.removed ? ", -" + d.removed + " gone" : "") + ")\n" + shown.join("\n");
+    else s += " (-" + d.removed + " gone)";
+    if (d.added.length > shown.length) s += "\n... +" + (d.added.length - shown.length) + " more (wisply snap --diff)";
+    return s;
+  }
+
+  const fmt = { opened, moved, snap: snapCmd, text: textCmd, navTail, sameTail, header: () => header(here()), short, here };
+
+  // ---- input without a debugger ------------------------------------------
+
+  function deepAt(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  }
+
+  function deepActive() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el && el !== document.body && el !== document.documentElement ? el : null;
+  }
+
+  const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable=""], [contenteditable="true"]';
+
+  function mouse(el, type, x, y, more) {
+    const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons: 0 }, more || {});
+    const Kind = /^pointer/.test(type) && window.PointerEvent ? PointerEvent : MouseEvent;
+    return el.dispatchEvent(new Kind(type, Object.assign(init, Kind === MouseEvent ? {} : { pointerId: 1, pointerType: "mouse", isPrimary: true })));
+  }
+
+  function clickAt(x, y, button, count) {
+    const el = deepAt(x, y);
+    if (!el) return { none: true };
+    const btn = { left: 0, middle: 1, right: 2 }[button || "left"] || 0;
+    const held = { 0: 1, 1: 4, 2: 2 }[btn];
+    mouse(el, "pointermove", x, y);
+    mouse(el, "mousemove", x, y);
+    for (let i = 1; i <= (count || 1); i++) {
+      mouse(el, "pointerdown", x, y, { button: btn, buttons: held, detail: i });
+      const go = mouse(el, "mousedown", x, y, { button: btn, buttons: held, detail: i });
+      if (go) {
+        const f = el.closest ? el.closest(FOCUSABLE) : null;
+        if (f && f !== deepActive()) f.focus({ preventScroll: true });
+        else if (!f && deepActive()) deepActive().blur();
+      }
+      mouse(el, "pointerup", x, y, { button: btn, detail: i });
+      mouse(el, "mouseup", x, y, { button: btn, detail: i });
+      if (btn === 0) mouse(el, "click", x, y, { detail: i });
+      else if (btn === 2) mouse(el, "contextmenu", x, y, { button: 2 });
+      else mouse(el, "auxclick", x, y, { button: 1 });
+    }
+    if (btn === 0 && count === 2) mouse(el, "dblclick", x, y, { detail: 2 });
+    return { ok: true };
+  }
+
+  function hover(x, y) {
+    const el = deepAt(x, y);
+    if (!el) return { none: true };
+    for (const t of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, t, x, y, /enter$/.test(t) ? { bubbles: false } : {});
+    return { ok: true };
+  }
+
+  function scrollerAt(x, y) {
+    for (let el = deepAt(x, y); el && el !== document.documentElement; el = el.parentElement || (el.getRootNode() || {}).host) {
+      const s = getComputedStyle(el);
+      if (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function wheel(x, y, dy) {
+    const el = deepAt(x, y) || document.body;
+    const go = el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, deltaY: dy, deltaMode: 0 }));
+    if (go) scrollerAt(x, y).scrollBy({ top: dy, behavior: "instant" });
+    return { ok: true };
+  }
+
+  const textual = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|image|range|color)$/i.test(el.type)));
+
+  function setNative(el, value) {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const d = Object.getOwnPropertyDescriptor(proto, "value");
+    if (d && d.set) d.set.call(el, value);
+    else el.value = value;
+  }
+
+  function insert(text) {
+    const el = deepActive();
+    if (!el) return { none: true };
+    text = String(text);
+    if (textual(el)) {
+      let a = el.value.length, b = el.value.length;
+      try {
+        if (typeof el.selectionStart === "number") {
+          a = el.selectionStart;
+          b = el.selectionEnd;
+        }
+      } catch (e) {}
+      if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }))) return { ok: true };
+      setNative(el, el.value.slice(0, a) + text + el.value.slice(b));
+      try {
+        el.setSelectionRange(a + text.length, a + text.length);
+      } catch (e) {}
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text }));
+      return { ok: true };
+    }
+    if (el.isContentEditable) {
+      if (document.execCommand("insertText", false, text)) return { ok: true };
+      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
+      return { ok: true };
+    }
+    return { none: true };
+  }
+
+  function erase(el, forward) {
+    if (!textual(el)) return;
+    let a = el.selectionStart, b = el.selectionEnd;
+    if (a === b) {
+      if (forward) b = Math.min(el.value.length, b + 1);
+      else a = Math.max(0, a - 1);
+    }
+    setNative(el, el.value.slice(0, a) + el.value.slice(b));
+    try {
+      el.setSelectionRange(a, a);
+    } catch (e) {}
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: forward ? "deleteContentForward" : "deleteContentBackward" }));
+  }
+
+  function tabNext(back) {
+    const all = [...document.querySelectorAll(FOCUSABLE)].filter((e) => e.tabIndex >= 0 && !e.disabled && e.getClientRects().length);
+    if (!all.length) return;
+    const at = all.indexOf(deepActive());
+    all[(at + (back ? -1 : 1) + all.length) % all.length].focus();
+  }
+
+  // k: { key, code, vk, text, mods } with mods bits alt 1, ctrl 2, meta 4, shift 8.
+  function key(k) {
+    const el = deepActive() || document.body;
+    const init = { key: k.key, code: k.code, keyCode: k.vk, which: k.vk, bubbles: true, cancelable: true, composed: true, altKey: !!(k.mods & 1), ctrlKey: !!(k.mods & 2), metaKey: !!(k.mods & 4), shiftKey: !!(k.mods & 8) };
+    const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
+    const plain = !(k.mods & 7);
+    if (go && plain) {
+      if (k.key === "Enter") {
+        if (el.tagName === "TEXTAREA" || (el.isContentEditable && el !== document.body)) insert("\n");
+        else if (el.tagName === "INPUT" && el.form) {
+          if (typeof el.form.requestSubmit === "function") el.form.requestSubmit();
+          else el.form.submit();
+        } else if (el !== document.body && /^(A|BUTTON|SUMMARY)$/.test(el.tagName)) el.click();
+      } else if (k.key === " " && /^(BUTTON|SUMMARY)$/.test(el.tagName)) el.click();
+      else if (k.key === " " && el.tagName === "INPUT" && /^(checkbox|radio)$/i.test(el.type)) el.click();
+      else if (k.key === "Tab") tabNext(!!(k.mods & 8));
+      else if (k.key === "Backspace") erase(el, false);
+      else if (k.key === "Delete") erase(el, true);
+      else if (k.key === "Escape" && el !== document.body && !el.isContentEditable) {
+        /* pages close their own layers on keydown */
+      } else if (/^Page(Up|Down)$/.test(k.key) || k.key === "Home" || k.key === "End") {
+        if (!textual(el)) {
+          const s = document.scrollingElement || document.documentElement;
+          if (k.key === "Home") s.scrollTo({ top: 0, behavior: "instant" });
+          else if (k.key === "End") s.scrollTo({ top: s.scrollHeight, behavior: "instant" });
+          else s.scrollBy({ top: (k.key === "PageUp" ? -1 : 1) * innerHeight * 0.9, behavior: "instant" });
+        }
+      } else if (k.text && k.text !== "\r") insert(k.text);
+    } else if (go && k.mods === 2 && /^a$/i.test(k.key) && textual(el)) el.select();
+    el.dispatchEvent(new KeyboardEvent("keyup", init));
+    return { ok: true, prevented: !go };
+  }
+
+  function wrap(code) {
+    if (/\breturn\b/.test(code)) return "(async()=>{" + code + "\n})()";
+    if (/\bawait\b/.test(code)) return "(async()=>(" + code.replace(/;\s*$/, "") + "\n))()";
+    if (/(^|[;{}\n])\s*(const|let|class)\s/.test(code)) return "{" + code + "\n}";
+    return code;
+  }
+
+  async function js(code) {
+    let v;
+    try {
+      v = await (0, eval)(wrap(String(code)));
+    } catch (e) {
+      throw new Error("js: " + String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0]);
+    }
+    if (v === undefined) return "undefined";
+    if (typeof v === "string") return v;
+    if (typeof v === "function" || typeof v === "symbol") return String(v);
+    try {
+      const s = pack(v);
+      return s === undefined ? String(v) : s;
+    } catch (e) {
+      return String(v);
+    }
+  }
+
+  function setFiles(mark, data) {
+    const el = document.querySelector('[data-lt-mark="' + mark + '"]');
+    if (el) el.removeAttribute("data-lt-mark");
+    if (!el || !el.matches("input[type=file]")) return "no file input near the ref";
+    const dt = new DataTransfer();
+    for (const f of data) dt.items.add(new File([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], f.name, { type: f.mime }));
+    el.files = dt.files;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return "";
+  }
+
+  function loginFields() {
+    const seen = (e) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && !e.disabled && getComputedStyle(e).visibility !== "hidden";
+    };
+    const pass = [...document.querySelectorAll('input[type="password"]')].find(seen) || null;
+    const scope = (pass && pass.form) || document;
+    const users = [...scope.querySelectorAll('input[type="email"],input[type="text"],input[type="tel"],input:not([type])')].filter(seen);
+    const named = (u) => /user|e-?mail|login|ident|account|konto/i.test([u.autocomplete, u.name, u.id, u.placeholder].join(" "));
+    let user = users.find(named) || null;
+    if (!user && pass) user = users.filter((u) => u.compareDocumentPosition(pass) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || null;
+    return { user, pass };
+  }
+
+  function setValue(el, value) {
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function login(user, pass) {
+    const f = loginFields();
+    if (!f.user && !f.pass) return "none";
+    if (f.user && user) setValue(f.user, user);
+    if (f.pass) setValue(f.pass, pass);
+    const el = f.pass || f.user;
+    const form = el.form;
+    const button = form && (form.querySelector('button[type="submit"],input[type="submit"]') || form.querySelector("button:not([type=button])"));
+    setTimeout(() => {
+      if (button) button.click();
+      else if (form && form.requestSubmit) form.requestSubmit();
+      else el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+    }, 50);
+    return f.pass ? "filled" : "user";
+  }
+
+  const hasLogin = () => !!loginFields().pass;
+
+  function loginSeen() {
+    try {
+      const f = loginFields();
+      if (f.pass && f.pass.value) ev("login", { user: f.user ? f.user.value : sessionStorage.getItem("__wuser") || "", pass: f.pass.value });
+      else if (f.user && f.user.value) sessionStorage.setItem("__wuser", f.user.value);
+    } catch (_) {}
+  }
+  addEventListener("submit", loginSeen, true);
+  addEventListener("keydown", (e) => e.key === "Enter" && loginSeen(), true);
+  addEventListener("click", (e) => e.target && e.target.closest && e.target.closest('button,input[type="submit"],[role="button"]') && loginSeen(), true);
+
+  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin };
+
+  // ---- calls from the host -----------------------------------------------
+
+  function reply(id, ok, payload) {
+    post(ok ? { w: id, ok: true, result: payload === undefined ? null : payload } : { w: id, ok: false, error: String(payload).slice(0, 400) });
+  }
+
+  function resolve(fn) {
+    if (fn.startsWith("fmt.")) return fmt[fn.slice(4)];
+    if (fn.startsWith("dom.")) return dom[fn.slice(4)];
+    const L = lt();
+    if (!L || !L.act) return null;
+    const dot = fn.indexOf(".");
+    return dot > 0 ? (L[fn.slice(0, dot)] || {})[fn.slice(dot + 1)] : L[fn];
+  }
+
+  function run(id, fn, args, late) {
+    try {
+      const f = resolve(fn);
+      if (typeof f !== "function") return reply(id, false, lt() && lt().act ? "no page function " + fn : "__missing");
+      const done = (v) => reply(id, true, late && v && typeof v === "object" ? Object.assign(v, { loading: true }) : v);
+      const r = f.apply(null, args || []);
+      if (r && typeof r.then === "function") r.then(done, (e) => reply(id, false, (e && e.message) || e));
+      else done(r);
+    } catch (e) {
+      reply(id, false, (e && e.message) || e);
+    }
+  }
+
+  function call(id, fn, args, wait) {
+    const nav = wait ? performance.getEntriesByType("navigation")[0] : null;
+    if (!nav || nav.domContentLoadedEventStart > 0 || document.readyState !== "loading") return run(id, fn, args, false);
+    let done = false;
+    const go = (late) => {
+      if (done) return;
+      done = true;
+      run(id, fn, args, late);
+    };
+    document.addEventListener("DOMContentLoaded", () => go(false), { once: true });
+    setTimeout(() => go(true), Math.max(0, wait - performance.now()));
+  }
+
+  try {
+    Object.defineProperty(window, "__w", { value: call, writable: false, configurable: false, enumerable: false });
+  } catch (e) {
+    window.__w = call;
+  }
+
+  // ---- what the host needs to know without asking -------------------------
+
+  const said = (kind, message) => ev("dialog", { kind, message: String(message === undefined ? "" : message).slice(0, 200) });
+  window.alert = (m) => said("alert", m);
+  window.confirm = (m) => (said("confirm", m), false);
+  window.prompt = (m) => (said("prompt", m), null);
+
+  for (const name of ["pushState", "replaceState"]) {
+    const real = history[name];
+    history[name] = function () {
+      const before = location.href;
+      const r = real.apply(this, arguments);
+      if (location.href !== before) ev("spa");
+      return r;
+    };
+  }
+  addEventListener("popstate", () => ev("spa"));
+  addEventListener("hashchange", () => ev("spa"));
+
+  ev("commit");
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => ev("dcl", { title: document.title }), { once: true });
+  else ev("dcl", { title: document.title });
+})();

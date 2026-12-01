@@ -1,0 +1,493 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tao::event_loop::EventLoopProxy;
+use wisply_proto::Link;
+
+pub const LOAD_MS: u64 = 20_000;
+pub const LOADING_WAIT_MS: u64 = 8_000;
+pub const CALL_MS: u64 = 15_000;
+const REST_AT: &[u64] = &[10, 25, 40, 70];
+const EARLY: &[&str] = &[
+    "snap",
+    "diff",
+    "act.text",
+    "act.visibleText",
+    "act.table",
+    "act.peek",
+    "act.settle",
+    "fmt.opened",
+    "fmt.moved",
+    "fmt.snap",
+    "fmt.text",
+    "fmt.navTail",
+    "fmt.here",
+];
+const NAVIGATED: &str = "__nav";
+const MISSING: &str = "__missing";
+pub const GONE: &str = "page navigated during the command -> try: wisply snap";
+
+pub enum Hist {
+    Back,
+    Forward,
+    Reload,
+}
+
+pub enum Ev {
+    Eval { tab: u32, js: String },
+    Load { tab: u32, url: String },
+    Hist { tab: u32, kind: Hist },
+    Cdp { tab: u32, id: String, method: String, params: String },
+    NewTab { id: u32, reply: SyncSender<Result<(), String>> },
+    Close { tab: u32 },
+    Park { tab: u32, on: bool },
+    Cookies(Vec<Value>),
+    Show(Option<u32>),
+    Hide,
+    Quit,
+}
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Default)]
+pub struct Tab {
+    pub id: u32,
+    pub url: Mutex<String>,
+    pub title: Mutex<String>,
+    pub group: Mutex<Option<String>>,
+    pub seen: Mutex<Option<String>>,
+    pub full: AtomicBool,
+    pub site: Mutex<String>,
+    pub asleep: AtomicBool,
+    rests: AtomicU32,
+    used: Mutex<Option<Instant>>,
+    starts: AtomicU64,
+    commits: AtomicU64,
+    dcls: AtomicU64,
+    dones: AtomicU64,
+    spas: AtomicU64,
+}
+
+impl Tab {
+    pub fn name(&self) -> String {
+        format!("t{}", self.id)
+    }
+
+    pub fn url(&self) -> String {
+        lock(&self.url).clone()
+    }
+
+    pub fn title(&self) -> String {
+        lock(&self.title).clone()
+    }
+
+    pub fn loaded_once(&self) -> bool {
+        self.dcls.load(SeqCst) > 0 || self.dones.load(SeqCst) > 0
+    }
+
+    pub fn watch(self: &Arc<Tab>) -> Watch {
+        Watch {
+            tab: Arc::clone(self),
+            starts: self.starts.load(SeqCst),
+            commits: self.commits.load(SeqCst),
+            dcls: self.dcls.load(SeqCst),
+            dones: self.dones.load(SeqCst),
+            spas: self.spas.load(SeqCst),
+        }
+    }
+}
+
+pub struct Watch {
+    tab: Arc<Tab>,
+    starts: u64,
+    commits: u64,
+    dcls: u64,
+    dones: u64,
+    spas: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Nav {
+    pub started: bool,
+    pub dcl: bool,
+    pub spa: bool,
+}
+
+impl Watch {
+    fn committed(&self) -> bool {
+        self.tab.commits.load(SeqCst) > self.commits
+    }
+
+    fn now(&self, since_start: Option<Duration>) -> Nav {
+        let started = self.tab.starts.load(SeqCst) > self.starts || self.committed();
+        let late_done = since_start.is_some_and(|d| d > Duration::from_millis(300))
+            && !self.committed()
+            && self.tab.dones.load(SeqCst) > self.dones;
+        Nav {
+            started,
+            dcl: self.tab.dcls.load(SeqCst) > self.dcls || late_done,
+            spa: self.tab.spas.load(SeqCst) > self.spas,
+        }
+    }
+
+    pub fn wait(&self, start_ms: u64, load_ms: u64, committed_ms: Option<u64>) -> Nav {
+        let t0 = Instant::now();
+        let mut st = self.now(None);
+        while !st.started && !st.dcl && !st.spa && t0.elapsed() < Duration::from_millis(start_ms) {
+            thread::sleep(Duration::from_millis(10));
+            st = self.now(None);
+        }
+        if st.started && !st.dcl {
+            let t1 = Instant::now();
+            loop {
+                st = self.now(Some(t1.elapsed()));
+                let same_page = st.spa && !self.committed() && t1.elapsed() > Duration::from_millis(150);
+                let enough =
+                    committed_ms.is_some_and(|ms| self.committed() && t0.elapsed() >= Duration::from_millis(ms));
+                if st.dcl || same_page || enough || t1.elapsed() >= Duration::from_millis(load_ms) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+        }
+        st
+    }
+}
+
+#[derive(Default)]
+pub struct Cfg {
+    pub blocklist: Vec<String>,
+    pub risk: Vec<String>,
+}
+
+type Answer = Result<Value, String>;
+
+pub struct Waiter {
+    rx: Receiver<Answer>,
+    id: String,
+}
+
+pub struct Browser {
+    pub home: PathBuf,
+    proxy: Mutex<EventLoopProxy<Ev>>,
+    pending: Mutex<HashMap<String, (u32, SyncSender<Answer>)>>,
+    tabs: Mutex<BTreeMap<u32, Arc<Tab>>>,
+    target: Mutex<Option<u32>>,
+    next_tab: AtomicU32,
+    seq: AtomicU64,
+    salt: String,
+    link: Mutex<Option<Arc<Link>>>,
+    out: Mutex<()>,
+    park: Mutex<()>,
+    pub cfg: Mutex<Cfg>,
+    pub abort: Mutex<Option<Instant>>,
+    pub shown: AtomicBool,
+    pub lean: AtomicBool,
+    pub busy: AtomicU32,
+    pub saved: AtomicU64,
+    pub last: Mutex<Instant>,
+    pub downloads: Mutex<Vec<String>>,
+    pub use_cdp: bool,
+}
+
+impl Browser {
+    pub fn new(home: PathBuf, proxy: EventLoopProxy<Ev>, salt: String) -> Browser {
+        Browser {
+            home,
+            proxy: Mutex::new(proxy),
+            pending: Mutex::default(),
+            tabs: Mutex::default(),
+            target: Mutex::default(),
+            next_tab: AtomicU32::new(1),
+            seq: AtomicU64::new(1),
+            salt,
+            link: Mutex::default(),
+            out: Mutex::default(),
+            park: Mutex::default(),
+            cfg: Mutex::default(),
+            abort: Mutex::default(),
+            shown: AtomicBool::new(false),
+            lean: AtomicBool::new(true),
+            busy: AtomicU32::new(0),
+            saved: AtomicU64::new(0),
+            last: Mutex::new(Instant::now()),
+            downloads: Mutex::default(),
+            use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
+        }
+    }
+
+    pub fn send(&self, ev: Ev) -> bool {
+        if let Ev::Eval { tab, .. } | Ev::Load { tab, .. } | Ev::Hist { tab, .. } | Ev::Cdp { tab, .. } = &ev {
+            self.wake(*tab);
+        }
+        lock(&self.proxy).send_event(ev).is_ok()
+    }
+
+    fn wake(&self, id: u32) {
+        let Some(tab) = self.tab(id) else { return };
+        let _one = lock(&self.park);
+        *lock(&tab.used) = Some(Instant::now());
+        tab.rests.store(0, SeqCst);
+        if tab.asleep.swap(false, SeqCst) {
+            let _ = lock(&self.proxy).send_event(Ev::Park { tab: id, on: false });
+        }
+    }
+
+    pub fn rest(&self) -> bool {
+        if self.shown.load(SeqCst) {
+            return false;
+        }
+        let mut rested = false;
+        let tabs = self.tabs();
+        let used = |t: &Tab| *lock(&t.used);
+        for tab in &tabs {
+            let group = lock(&tab.group).clone();
+            let newest = tabs.iter().filter(|t| *lock(&t.group) == group).filter_map(|t| used(t)).max();
+            let _one = lock(&self.park);
+            let Some(at) = used(tab).filter(|at| Some(*at) != newest) else { continue };
+            let due = REST_AT.get(tab.rests.load(SeqCst) as usize).copied();
+            if due.is_some_and(|after| at.elapsed() >= Duration::from_secs(after)) {
+                tab.rests.fetch_add(1, SeqCst);
+                tab.asleep.store(true, SeqCst);
+                let _ = lock(&self.proxy).send_event(Ev::Park { tab: tab.id, on: true });
+                rested = true;
+            }
+        }
+        rested
+    }
+
+    pub fn set_link(&self, link: Arc<Link>) {
+        *lock(&self.link) = Some(link);
+    }
+
+    pub fn post(&self, msg: &Value) -> bool {
+        let Some(link) = lock(&self.link).clone() else { return false };
+        let _one = lock(&self.out);
+        link.send(msg.to_string().as_bytes()).is_ok()
+    }
+
+    pub fn note(&self, text: String) {
+        self.post(&json!({"event": "note", "text": text}));
+    }
+
+    pub fn aborted(&self) -> bool {
+        lock(&self.abort).is_some_and(|t| t.elapsed() < Duration::from_millis(800))
+    }
+
+    pub fn tab(&self, id: u32) -> Option<Arc<Tab>> {
+        lock(&self.tabs).get(&id).cloned()
+    }
+
+    pub fn tabs(&self) -> Vec<Arc<Tab>> {
+        lock(&self.tabs).values().cloned().collect()
+    }
+
+    pub fn target(&self) -> Option<Arc<Tab>> {
+        let id = (*lock(&self.target))?;
+        self.tab(id)
+    }
+
+    pub fn set_target(&self, id: Option<u32>) {
+        *lock(&self.target) = id;
+    }
+
+    pub fn is_target(&self, id: u32) -> bool {
+        *lock(&self.target) == Some(id)
+    }
+
+    pub fn new_tab(&self, group: Option<String>) -> Result<Arc<Tab>, String> {
+        let id = self.next_tab.fetch_add(1, SeqCst);
+        let tab = Arc::new(Tab { id, group: Mutex::new(group), ..Tab::default() });
+        lock(&self.tabs).insert(id, Arc::clone(&tab));
+        let (tx, rx) = mpsc::sync_channel(1);
+        let made = if self.send(Ev::NewTab { id, reply: tx }) {
+            rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| Err("the browser window did not open".into()))
+        } else {
+            Err("the browser is closing".into())
+        };
+        if let Err(e) = made {
+            lock(&self.tabs).remove(&id);
+            return Err(format!("could not open a tab: {e}"));
+        }
+        Ok(tab)
+    }
+
+    pub fn close_tab(&self, id: u32) {
+        lock(&self.tabs).remove(&id);
+        self.fail_tab(id, "tab is gone -> try: wisply tabs");
+        self.send(Ev::Close { tab: id });
+        let mut target = lock(&self.target);
+        if *target == Some(id) {
+            *target = lock(&self.tabs).keys().next_back().copied();
+        }
+    }
+
+    fn wait_id(&self, tab: u32) -> (String, Receiver<Answer>) {
+        let id = format!("{}-{}", self.salt, self.seq.fetch_add(1, SeqCst));
+        let (tx, rx) = mpsc::sync_channel(1);
+        lock(&self.pending).insert(id.clone(), (tab, tx));
+        (id, rx)
+    }
+
+    pub fn fulfil(&self, id: &str, answer: Answer) {
+        if let Some((_, tx)) = lock(&self.pending).remove(id) {
+            let _ = tx.try_send(answer);
+        }
+    }
+
+    fn fail_tab(&self, tab: u32, why: &str) {
+        let mut pending = lock(&self.pending);
+        let ids: Vec<String> = pending.iter().filter(|(_, (t, _))| *t == tab).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            if let Some((_, tx)) = pending.remove(&id) {
+                let _ = tx.try_send(Err(why.to_string()));
+            }
+        }
+    }
+
+    pub fn start(&self, tab: &Tab, f: &str, args: &Value) -> Waiter {
+        let (id, rx) = self.wait_id(tab.id);
+        let wait = if EARLY.contains(&f) { LOADING_WAIT_MS } else { 0 };
+        let miss =
+            "function(i){try{window.ipc.postMessage(JSON.stringify({w:i,ok:false,error:'__missing'}))}catch(e){}}";
+        let js = format!("(window.__w||{miss})({},{},{args},{wait})", json!(id), json!(f));
+        if !self.send(Ev::Eval { tab: tab.id, js }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        Waiter { rx, id }
+    }
+
+    pub fn finish(&self, w: Waiter, ms: u64) -> Answer {
+        match w.rx.recv_timeout(Duration::from_millis(ms)) {
+            Ok(r) => r,
+            Err(_) => {
+                lock(&self.pending).remove(&w.id);
+                Err(format!("page did not answer within {}s", ms.div_ceil(1000)))
+            }
+        }
+    }
+
+    pub fn call(&self, tab: &Tab, f: &str, args: Value, ms: u64) -> Answer {
+        let early = EARLY.contains(&f);
+        let end = Instant::now() + Duration::from_millis(ms);
+        let mut injected = false;
+        loop {
+            let left = end.saturating_duration_since(Instant::now()).as_millis() as u64;
+            match self.finish(self.start(tab, f, &args), left.max(200)) {
+                Err(e) if e == MISSING && !injected => {
+                    injected = true;
+                    self.send(Ev::Eval { tab: tab.id, js: crate::bundle(tab.id) });
+                }
+                Err(e) if e == MISSING => return Err("cannot script this page -> try: wisply open <url>".into()),
+                Err(e) if e == NAVIGATED && early && Instant::now() < end => thread::sleep(Duration::from_millis(20)),
+                Err(e) if e == NAVIGATED => return Err(GONE.into()),
+                Err(e) if f.starts_with("fmt.") || f.starts_with("dom.") => return Err(e),
+                Err(e) if e.starts_with("page did not answer") || e.starts_with("tab is gone") => return Err(e),
+                Err(e) => return Err(format!("page script error: {e} -> try: wisply text or wisply shot")),
+                Ok(v) => return Ok(v),
+            }
+        }
+    }
+
+    pub fn eval(&self, tab: &Tab, js: String) {
+        self.send(Ev::Eval { tab: tab.id, js });
+    }
+
+    pub fn cdp(&self, tab: &Tab, method: &str, params: Value) -> Answer {
+        if !self.use_cdp {
+            return Err(format!("{method} needs the Windows engine"));
+        }
+        let (id, rx) = self.wait_id(tab.id);
+        let ev = Ev::Cdp { tab: tab.id, id: id.clone(), method: method.into(), params: params.to_string() };
+        if !self.send(ev) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id }, 30_000)
+    }
+
+    pub fn on_ipc(&self, tab: u32, body: &str) {
+        let Ok(Value::Object(mut msg)) = serde_json::from_str::<Value>(body) else { return };
+        if let Some(Value::String(id)) = msg.get("w").cloned() {
+            let answer = if msg.get("ok") == Some(&Value::Bool(true)) {
+                Ok(msg.remove("result").unwrap_or(Value::Null))
+            } else {
+                Err(msg.get("error").and_then(Value::as_str).unwrap_or("page error").to_string())
+            };
+            self.fulfil(&id, answer);
+            return;
+        }
+        let Some(t) = self.tab(tab) else { return };
+        let text = |k: &str| msg.get(k).and_then(Value::as_str).map(str::to_string);
+        if let Some(url) = text("url") {
+            *lock(&t.url) = url;
+        }
+        match msg.get("ev").and_then(Value::as_str) {
+            Some("commit") => {
+                self.fail_tab(tab, NAVIGATED);
+                t.commits.fetch_add(1, SeqCst);
+            }
+            Some("dcl") => {
+                if let Some(title) = text("title") {
+                    *lock(&t.title) = title;
+                }
+                t.dcls.fetch_add(1, SeqCst);
+            }
+            Some("login") => {
+                let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                crate::login::learned(self, &t, &field("user"), &field("pass"));
+            }
+            Some("spa") => {
+                t.spas.fetch_add(1, SeqCst);
+            }
+            Some("dialog") => {
+                let kind = text("kind").unwrap_or_default();
+                let said: String = text("message").unwrap_or_default().chars().take(80).collect();
+                let how = if kind == "alert" { "closed" } else { "answered with cancel" };
+                self.note(format!("dialog on {}: {kind} \"{said}\" ({how} by the Wisply browser)", t.name()));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_load(&self, tab: u32, started: bool, url: String) {
+        let Some(t) = self.tab(tab) else { return };
+        if started {
+            t.starts.fetch_add(1, SeqCst);
+            if crate::vault::site_of(&crate::url::host(&url)) != *lock(&t.site) {
+                lock(&t.site).clear();
+            }
+        } else {
+            *lock(&t.site) = crate::vault::site_of(&crate::url::host(&url));
+            *lock(&t.url) = url;
+            t.dones.fetch_add(1, SeqCst);
+        }
+    }
+
+    pub fn on_title(&self, tab: u32, title: String) {
+        if let Some(t) = self.tab(tab) {
+            *lock(&t.title) = title;
+        }
+    }
+
+    pub fn blocks(&self, tab: u32, request: &str, kind: crate::block::Kind) -> bool {
+        let Some(t) = self.tab(tab) else { return false };
+        let lean = self.lean.load(SeqCst) && !self.shown.load(SeqCst) && !t.full.load(SeqCst);
+        let stop = crate::block::blocked(request, &t.url(), kind, lean);
+        if stop {
+            self.saved.fetch_add(1, SeqCst);
+        }
+        stop
+    }
+
+    pub fn touch(&self) {
+        *lock(&self.last) = Instant::now();
+    }
+}

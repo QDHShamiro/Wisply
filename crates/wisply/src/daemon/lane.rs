@@ -50,7 +50,9 @@ pub fn work(d: &Daemon, jobs: &Receiver<Work>, mut ctxs: Contexts, main: bool) {
                     d.abort.store(false, Ordering::SeqCst);
                 }
                 ctxs.note_resets(d.hosts.resets());
+                let sid = req.sid.clone();
                 waits.extend(run(d, &mut ctxs, *req));
+                ctxs.reset_but(d.hosts.resets(), Some(&sid));
             }
         }
         let (t, generation) = (Instant::now(), d.generation());

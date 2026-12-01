@@ -198,6 +198,9 @@ pub fn bench(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if c.pos.first().is_some_and(|p| p == "stack") {
         return Ok(Out::Text(super::stack::run(d, ctx, c)));
     }
+    if c.pos.first().is_some_and(|p| p == "browsers") {
+        return super::browsers::browsers(d, ctx).map(Out::Text);
+    }
     if !super::super::web::any_browser(d) {
         return Err(Fail::hint("bench needs the browser", "wisply setup"));
     }

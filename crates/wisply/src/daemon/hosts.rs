@@ -124,6 +124,8 @@ impl Host {
     }
 }
 
+pub const OWN: &str = "wisply";
+
 #[derive(Default)]
 pub struct Hosts {
     list: Mutex<Vec<Arc<Host>>>,
@@ -192,6 +194,9 @@ impl Hosts {
                     "wisply config browser auto",
                 ));
             }
+        }
+        if let Some(own) = hosts.iter().find(|h| h.brand == OWN) {
+            return Ok(Some(Arc::clone(own)));
         }
         let mut best: Option<Arc<Host>> = None;
         for h in hosts {

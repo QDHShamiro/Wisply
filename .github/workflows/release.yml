@@ -52,17 +52,17 @@ jobs:
           mkdir out
           if [ "$RUNNER_OS" = macOS ]; then
             for t in aarch64-apple-darwin x86_64-apple-darwin; do
-              cargo build --release --locked --target "$t" -p wisply -p wisply-ui
+              cargo build --release --locked --target "$t" -p wisply -p wisply-ui -p wisply-browser
             done
-            for b in wisply wisply-full wisply-ui; do
+            for b in wisply wisply-full wisply-ui wisply-browser; do
               lipo -create -output "out/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
             done
           else
-            cargo build --release --locked -p wisply -p wisply-ui -p wisply-task
+            cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
             if [ "$RUNNER_OS" = Windows ]; then
-              cp target/release/wisply.exe target/release/wisply-full.exe target/release/wisply-ui.exe target/release/wisply-task.exe out/
+              cp target/release/wisply.exe target/release/wisply-full.exe target/release/wisply-ui.exe target/release/wisply-task.exe target/release/wisply-browser.exe out/
             else
-              cp target/release/wisply target/release/wisply-full target/release/wisply-ui out/
+              cp target/release/wisply target/release/wisply-full target/release/wisply-ui target/release/wisply-browser out/
             fi
           fi
       - name: Unsigned Windows programs

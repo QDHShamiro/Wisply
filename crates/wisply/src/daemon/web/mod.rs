@@ -6,6 +6,7 @@ mod hints;
 mod html;
 pub mod keys;
 mod launch;
+mod login;
 mod read;
 mod shot;
 mod sites;
@@ -29,7 +30,8 @@ pub use clean::{cleanup_now, done, keep};
 pub use data::pystr;
 #[cfg(windows)]
 pub use launch::browser_exe;
-pub use launch::{any_browser, ensure_host, installed_browsers, pick};
+pub use launch::{any_browser, command as browser, ensure_host, installed_browsers, pick};
+pub use login::command as login;
 pub use read::{browser_js, fetch_page, read, wants as wants_read};
 #[cfg(test)]
 pub use shot::fitted;
@@ -216,6 +218,12 @@ pub fn call_on(
     tab: Option<String>,
 ) -> Result<Map<String, Value>, Fail> {
     let host = launch::ensure_host(d)?;
+    if cmd == "open"
+        && host.brand == super::hosts::OWN
+        && let Some(url) = args.get("url").and_then(Value::as_str)
+    {
+        login::bring(d, &host, url, false);
+    }
     let explicit = tab.is_some();
     let own = match tab {
         Some(tab) => Some(tab),
