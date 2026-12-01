@@ -17,13 +17,33 @@ pub(super) fn click(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let (x, y) = xy(&r);
     let watch = tab.watch();
     let button = a.get("button").and_then(Value::as_str);
-    input::click(b, tab, x, y, button, num(a, "count") as u64)?;
+    let inner = frame::split(&f).map(|(fid, r)| (fid, r.to_string()));
+    if let Some((fid, _)) = &inner {
+        let _ = frame::page(b, tab, *fid, "act.armClick", json!([]), CALL_MS);
+    }
+    if let Err(e) = input::click(b, tab, x, y, button, num(a, "count") as u64)
+        && tab.dialog_line().is_none()
+    {
+        return Err(e);
+    }
+    let mut note = "";
+    if let Some((fid, r)) = &inner
+        && tab.dialog_line().is_none()
+    {
+        let seen = (0..3).any(|_| {
+            thread::sleep(Duration::from_millis(60));
+            frame::page(b, tab, *fid, "act.clickSeen", json!([]), CALL_MS).is_ok_and(|v| on(&v, "seen"))
+        });
+        if !seen && frame::page(b, tab, *fid, "act.domClick", json!([r]), CALL_MS).is_ok_and(|v| on(&v, "ok")) {
+            note = " (the click did not reach the frame, so it was made inside it)";
+        }
+    }
     let href = s(&r, "href");
     let leaves = !href.is_empty()
         && !on(&r, "blank")
         && !href.to_lowercase().starts_with("javascript:")
         && page_key(href) != page_key(&before);
-    let extra = if s(a, "text").is_empty() { String::new() } else { format!(" {f}") };
+    let extra = format!("{}{note}", if s(a, "text").is_empty() { String::new() } else { format!(" {f}") });
     let target = json!({"ref": f, "line": r.get("line")});
     after(
         b,

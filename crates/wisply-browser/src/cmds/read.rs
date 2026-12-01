@@ -168,9 +168,7 @@ pub(super) const MARKED: &str = "(function markedIn(doc, id) { const el = doc.qu
 pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "upload")?;
     let r = s(a, "ref");
-    if framed(r) {
-        return Err(format!("{r} is inside a frame, which the Wisply browser cannot reach yet {USE_BRAVE}"));
-    }
+    let inner = frame::split(r).map(|(fid, _)| fid);
     let id = format!("u{}", Instant::now().elapsed().as_nanos() + u128::from(std::process::id()));
     let pick = "wisply snap -f \"upload|file\", then wisply upload <ref> <file>";
     let m = page(b, tab, "act.mark", json!([r, id, true]))?;
@@ -191,11 +189,14 @@ pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         });
     }
     let at = if r.is_empty() { "the file field" } else { r };
-    if !b.use_cdp {
+    if !b.use_cdp || inner.is_some() {
         let Some(data) = a.get("data").and_then(Value::as_array) else {
             return Err(format!("file too big for an upload here (max 8 MB) {USE_BRAVE}"));
         };
-        let said = b.call(tab, "dom.setFiles", json!([id, data]), 30_000)?;
+        let said = match inner {
+            Some(fid) => frame::page(b, tab, fid, "dom.setFiles", json!([id, data]), 30_000)?,
+            None => b.call(tab, "dom.setFiles", json!([id, data]), 30_000)?,
+        };
         return if s(&said, "").is_empty() && said.as_str().unwrap_or("").is_empty() {
             Ok(json!(files_word(data.len(), at)))
         } else {

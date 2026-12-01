@@ -16,6 +16,9 @@
   const NAV_CHARS = 1600;
   const SETTLE_MAX_MS = 1500;
   const TAB = String(window.__wtab || "t1");
+  // An inner frame gets this bundle from the host, in a world of its own: it
+  // only answers calls, the page hooks below belong to the top document.
+  const TOP = !window.__wframe;
   const HEAD_KEY = "__wisply_head";
 
   const post = (msg) => {
@@ -48,10 +51,18 @@
     }
   }
 
+  // Deferred scripts run before DOMContentLoaded: until then the page is not done.
+  function unready() {
+    if (document.readyState === "loading") return true;
+    if (document.readyState === "complete") return false;
+    const nav = performance.getEntriesByType("navigation")[0];
+    return !!nav && !(nav.domContentLoadedEventStart > 0);
+  }
+
   function header(res) {
     let h = "[" + TAB + "] " + trunc(res.title || "(no title)", 70) + " - " + short(res.url || "", 80);
     if (res.scroll !== undefined && res.scroll !== null) h += " (scroll " + res.scroll + "%)";
-    if (res.loading) h += " (still loading)";
+    if (res.loading || unready()) h += " (still loading)";
     return h;
   }
 
@@ -153,6 +164,7 @@
     const L = lt();
     const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
     if (a.quiet) return { out: header(here()) };
+    const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);
     const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media };
     let res = await snapOr(opts);
@@ -165,8 +177,8 @@
         if (!res.error && !(res.lines || []).length) res.peek = (await quiet(() => L.act.peek(300))) || "";
       }
     }
-    if (res.error) return { out: header(here()) + "\n" + res.error };
-    return withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res);
+    if (res.error) return extras({ out: header(here()) + "\n" + res.error });
+    return extras(withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res));
   }
 
   async function moved() {
@@ -216,7 +228,187 @@
     return s;
   }
 
-  const fmt = { opened, moved, snap: snapCmd, text: textCmd, navTail, sameTail, header: () => header(here()), short, here };
+  // ---- what the page said and fetched ------------------------------------
+  // Kept in the page, so it costs nothing until someone asks: the last console
+  // errors, the last JSON answers to GET calls, and the page's WebMCP tools.
+
+  const LOG_MAX = 60;
+  const NET_MAX = 30;
+  const BODY_MAX = 200000;
+  const logs = [];
+  const calls = [];
+  const tools = new Map();
+  let callSeq = 0;
+
+  function logLine(line) {
+    logs.push(line);
+    if (logs.length > LOG_MAX) logs.shift();
+  }
+
+  function log(kind, parts) {
+    const said = parts.map((p) => {
+      if (typeof p === "string") return p;
+      if (p instanceof Error) return p.name + ": " + p.message;
+      try {
+        const s = pack(p);
+        return s === undefined ? String(p) : s;
+      } catch (e) {
+        return String(p);
+      }
+    });
+    logLine(kind + ": " + said.join(" ").replace(/\s+/g, " ").slice(0, 200));
+  }
+
+  function watchConsole() {
+    for (const [name, kind] of [["error", "error"], ["warn", "warning"]]) {
+      const real = console[name];
+      console[name] = function () {
+        try {
+          log(kind, [...arguments]);
+        } catch (e) {}
+        return real.apply(this, arguments);
+      };
+    }
+    const check = console.assert;
+    console.assert = function (ok) {
+      try {
+        if (!ok) log("assert", [...arguments].slice(1));
+      } catch (e) {}
+      return check.apply(this, arguments);
+    };
+    const first = (s) => String(s).split("\n")[0].slice(0, 200);
+    addEventListener("error", (e) => {
+      if (e.error instanceof Error) logLine("exception: " + first(e.error.name + ": " + e.error.message));
+      else if (e.message) logLine("exception: " + first(e.message));
+    });
+    addEventListener("unhandledrejection", (e) => {
+      const r = e.reason;
+      logLine("exception: Uncaught (in promise) " + first(r instanceof Error ? r.name + ": " + r.message : r));
+    });
+  }
+
+  const jsonType = (t) => /json/i.test(String(t || ""));
+
+  function sawCall(url, status) {
+    const c = { id: "n" + ++callSeq, url: String(url), status, size: 0, body: "" };
+    calls.push(c);
+    if (calls.length > NET_MAX) calls.shift();
+    return c;
+  }
+
+  function gotBody(c, text) {
+    c.size = text.length;
+    c.body = text.slice(0, BODY_MAX);
+  }
+
+  function watchNet() {
+    const realFetch = window.fetch;
+    if (typeof realFetch === "function") {
+      window.fetch = function (input, init) {
+        const p = realFetch.apply(this, arguments);
+        try {
+          const method = String((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
+          if (method === "GET") {
+            p.then((r) => {
+              try {
+                if (r.status >= 200 && r.status < 400 && jsonType(r.headers.get("content-type"))) {
+                  const c = sawCall(r.url, r.status);
+                  r.clone().text().then((t) => gotBody(c, t), () => {});
+                }
+              } catch (e) {}
+            }, () => {});
+          }
+        } catch (e) {}
+        return p;
+      };
+    }
+    const X = window.XMLHttpRequest;
+    if (!X) return;
+    const how = new WeakMap();
+    const open = X.prototype.open, sendIt = X.prototype.send;
+    X.prototype.open = function (method, url) {
+      try {
+        how.set(this, { method: String(method || "GET").toUpperCase(), url: String(url) });
+      } catch (e) {}
+      return open.apply(this, arguments);
+    };
+    X.prototype.send = function () {
+      const h = how.get(this);
+      if (h && h.method === "GET") {
+        this.addEventListener("load", () => {
+          try {
+            if (this.status < 200 || this.status >= 400 || !jsonType(this.getResponseHeader("content-type"))) return;
+            const kind = this.responseType;
+            const text = kind === "" || kind === "text" ? this.responseText : kind === "json" ? pack(this.response) : null;
+            if (typeof text === "string") gotBody(sawCall(this.responseURL || new URL(h.url, location.href).href, this.status), text);
+          } catch (e) {}
+        });
+      }
+      return sendIt.apply(this, arguments);
+    };
+  }
+
+  function watchTools() {
+    const wrap = (mc) => {
+      if (!mc || mc.__ltWrapped) return;
+      const reg = mc.registerTool && mc.registerTool.bind(mc);
+      if (reg) mc.registerTool = (tool, ...rest) => {
+        try {
+          if (tool && tool.name) tools.set(tool.name, tool);
+        } catch (e) {}
+        return reg(tool, ...rest);
+      };
+      const unreg = mc.unregisterTool && mc.unregisterTool.bind(mc);
+      if (unreg) mc.unregisterTool = (name, ...rest) => {
+        tools.delete(name);
+        return unreg(name, ...rest);
+      };
+      const provide = mc.provideContext && mc.provideContext.bind(mc);
+      if (provide) mc.provideContext = (c, ...rest) => {
+        try {
+          tools.clear();
+          for (const t of (c && c.tools) || []) tools.set(t.name, t);
+        } catch (e) {}
+        return provide(c, ...rest);
+      };
+      try {
+        mc.__ltWrapped = true;
+      } catch (e) {}
+    };
+    try {
+      wrap(document.modelContext);
+    } catch (e) {}
+    try {
+      wrap(navigator.modelContext);
+    } catch (e) {}
+  }
+
+  function consoleCmd() {
+    return logs.length ? logs.slice(-30).join("\n") : "no console errors";
+  }
+
+  function netCmd(a) {
+    if (a.op !== "body") return { calls: calls.map((c) => ({ id: c.id, url: c.url, status: c.status, size: c.size })) };
+    const hit = calls.find((c) => c.id === a.id);
+    if (!hit) throw new Error("that call is gone -> try: wisply net");
+    return { url: hit.url, size: hit.size, body: hit.body };
+  }
+
+  async function webmcp(a) {
+    if (a.op === "list") {
+      return {
+        api: !!(document.modelContext || navigator.modelContext),
+        tools: [...tools.values()].map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 200), readOnly: !!(t.annotations && t.annotations.readOnlyHint), schema: t.inputSchema || null })),
+      };
+    }
+    const name = String(a.name || "");
+    const t = tools.get(name);
+    if (!t) throw new Error("no tool " + name);
+    const r = await t.execute(a.args || {}, { requestUserInteraction: async (cb) => cb() });
+    return { result: pack(r === undefined ? null : r) };
+  }
+
+  const fmt = { opened, moved, snap: snapCmd, text: textCmd, navTail, sameTail, header: () => header(here()), short, here, console: consoleCmd, net: netCmd, webmcp };
 
   // ---- input without a debugger ------------------------------------------
 
@@ -499,6 +691,13 @@
     }
   }
 
+  // Inner frames are called by value: the host awaits this in the frame's world.
+  async function direct(fn, args) {
+    const f = resolve(fn);
+    if (typeof f !== "function") throw new Error("no page function " + fn);
+    return f.apply(null, args || []);
+  }
+
   function call(id, fn, args, wait) {
     const nav = wait ? performance.getEntriesByType("navigation")[0] : null;
     if (!nav || nav.domContentLoadedEventStart > 0 || document.readyState !== "loading") return run(id, fn, args, false);
@@ -517,13 +716,25 @@
   } catch (e) {
     window.__w = call;
   }
+  if (!TOP) {
+    window.__wcall = direct;
+    return;
+  }
 
   // ---- what the host needs to know without asking -------------------------
 
-  const said = (kind, message) => ev("dialog", { kind, message: String(message === undefined ? "" : message).slice(0, 200) });
-  window.alert = (m) => said("alert", m);
-  window.confirm = (m) => (said("confirm", m), false);
-  window.prompt = (m) => (said("prompt", m), null);
+  // Where the engine cannot hold a dialog open for `wisply dialog`, it is
+  // answered here at once, so the page never hangs behind a hidden window.
+  if (!window.__wdialogs) {
+    const said = (kind, message) => ev("dialog", { kind, message: String(message === undefined ? "" : message).slice(0, 200) });
+    window.alert = (m) => said("alert", m);
+    window.confirm = (m) => (said("confirm", m), false);
+    window.prompt = (m) => (said("prompt", m), null);
+  }
+
+  watchConsole();
+  watchNet();
+  watchTools();
 
   for (const name of ["pushState", "replaceState"]) {
     const real = history[name];

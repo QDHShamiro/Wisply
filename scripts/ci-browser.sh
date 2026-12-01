@@ -74,5 +74,14 @@ else
   [ -z "$EXE" ] && timeout 8 "$OWN" 2>&1 | tail -20
   STATUS=1
 fi
+if [ -n "$EXE" ]; then
+  OWN_OUT="$RUNNER_TEMP/selftest-own.txt"
+  "$L" selftest | tee "$OWN_OUT"
+  grep -E "^(FAIL|SKIP)" "$OWN_OUT" | sed 's/^/::warning title=selftest own browser::/' || true
+  if ! tail -1 "$OWN_OUT" | grep -qE "^([0-9]+)/ passed$"; then
+    tail -40 "$HOME/.wisply/daemon.log"
+    STATUS=1
+  fi
+fi
 "$L" browser use auto
 exit $STATUS

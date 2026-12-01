@@ -1,4 +1,6 @@
 mod act;
+mod frame;
+mod media;
 mod read;
 mod tabs;
 
@@ -14,6 +16,7 @@ use crate::page::{Browser, CALL_MS, Ev, Hist, LOAD_MS, LOADING_WAIT_MS, Tab, Wat
 use crate::url::{page_key, short, trunc, with_scheme};
 
 use act::*;
+pub use media::rec_step;
 use read::*;
 use tabs::*;
 
@@ -33,10 +36,12 @@ const NO_TAB: &[&str] = &[
     "hide",
     "cookies-import",
     "logins",
+    "record-stop",
+    "record-status",
 ];
 const BY_TEXT: &[&str] = &["click", "type", "select", "check", "hover", "fill"];
 const BY_REF: &[&str] = &["click", "type", "select", "check", "hover"];
-const BRAVE_ONLY: &[&str] = &["console", "net", "webmcp", "media-audio", "frames", "record-start", "record-stop"];
+const ANSWER: &str = "wisply dialog accept|dismiss";
 const NO_TAB_YET: &str = "no tab yet -> try: wisply open <url>  (or wisply tabs + wisply tab <id>)";
 const USE_BRAVE: &str = "-> try: wisply browser use brave";
 const GROUP: &str = "Wisply";
@@ -102,8 +107,21 @@ fn need_tab(b: &Browser, requested: Option<&str>) -> Result<Arc<Tab>, String> {
     tab_of(b, requested).ok_or_else(|| NO_TAB_YET.to_string())
 }
 
+/// A call into the page. A ref like `f2.e7` names an element inside a frame,
+/// so the call goes into that frame and its answer is put in page terms.
+fn page_ms(b: &Browser, tab: &Tab, f: &str, mut args: Value, ms: u64) -> Out {
+    let inner = args.get(0).and_then(Value::as_str).and_then(frame::split).map(|(fid, r)| (fid, r.to_string()));
+    match inner {
+        Some((fid, r)) => {
+            args[0] = json!(r);
+            frame::page(b, tab, fid, f, args, ms)
+        }
+        None => b.call(tab, f, args, ms),
+    }
+}
+
 fn page(b: &Browser, tab: &Tab, f: &str, args: Value) -> Out {
-    b.call(tab, f, args, CALL_MS)
+    page_ms(b, tab, f, args, CALL_MS)
 }
 
 fn blocked_host(b: &Browser, url: &str) -> Option<String> {
@@ -146,18 +164,15 @@ fn framed(r: &str) -> bool {
 
 fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
     let r = s(a, "ref");
-    if framed(r) {
-        return Err(format!("{r} is inside a frame, which the Wisply browser cannot reach yet {USE_BRAVE}"));
-    }
     if !r.is_empty() {
         return Ok(r.to_string());
     }
     if on(a, "focused") {
         let f = page(b, tab, "act.focusedRef", json!([]))?;
         if on(&f, "frame") {
-            return Err(format!(
-                "the focused field is inside a frame, which the Wisply browser cannot reach yet {USE_BRAVE}"
-            ));
+            return Err(
+                "the focused field is inside a frame -> try: wisply snap --frame <host>, then type by its ref".into()
+            );
         }
         if s(&f, "ref").is_empty() {
             return Err(
@@ -205,6 +220,13 @@ struct After<'a> {
 fn after(b: &Browser, tab: &Arc<Tab>, x: After) -> Out {
     let quiet = b.start(tab, "act.settle", &json!([100, 1500]));
     let st = x.watch.wait(x.start_ms, LOAD_MS, None);
+    let t0 = Instant::now();
+    while b.opening.load(SeqCst) > 0 && t0.elapsed() < Duration::from_secs(8) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    if let Some(d) = tab.dialog_line() {
+        return Ok(json!(format!("ok{}, then {d} -> {ANSWER}", x.extra)));
+    }
     let navigated = st.started || st.dcl;
     if !navigated {
         let _ = b.finish(quiet, 8000);
@@ -270,10 +292,17 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     let st = watch.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
     lap("load", &mut at);
     let now = tab.url();
+    let held = |d: String| json!({"out": format!("[{}] {}\n{d} -> {ANSWER}", tab.name(), short(&url, 80)), "created": created});
+    if let Some(d) = tab.dialog_line() {
+        return Ok(held(d));
+    }
     if now.starts_with("chrome-error:") || (!st.started && !st.dcl && !st.spa) {
         return Err(format!("load failed: the page did not load ({})", short(&url, 60)));
     }
-    let mut res = b.call(&tab, "fmt.opened", json!([a]), LOAD_MS + LOADING_WAIT_MS)?;
+    let mut res = match b.call(&tab, "fmt.opened", json!([a]), LOAD_MS + LOADING_WAIT_MS) {
+        Err(e) if e.starts_with("dialog open") => return Ok(held(tab.dialog_line().unwrap_or(e))),
+        other => other?,
+    };
     lap("snap", &mut at);
     if let Some(hint) = crate::login::hint(b, &tab)
         && let Some(out) = res.get("out").and_then(Value::as_str)
@@ -320,8 +349,10 @@ fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
             "import" => crate::login::import(b, a),
             _ => crate::login::list(b),
         },
+        "record-stop" => media::rec_stop(b),
+        "record-status" => media::rec_status(b),
         "show" => {
-            b.send(Ev::Show(tab_id(s(a, "id"))));
+            b.send(Ev::Show(tab_id(s(a, "id")), true));
             Ok(json!("the Wisply browser window is on screen (wisply browser hide puts it away)"))
         }
         _ => {
@@ -341,16 +372,24 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
     if cmd == "close" {
         return close(b, a, requested);
     }
-    if BRAVE_ONLY.contains(&cmd) {
-        return Err(format!("{cmd} is not in the Wisply browser yet {USE_BRAVE}"));
-    }
     let tab = &need_tab(b, requested)?;
     if !s(a, "frame").is_empty() {
-        return Err(format!("--frame is not in the Wisply browser yet {USE_BRAVE}"));
+        return match cmd {
+            "snap" => frame::snap(b, tab, a),
+            _ => Err(format!(
+                "--frame goes with snap here -> try: wisply snap --frame {}, then {cmd} by the f1.e2 ref it shows",
+                s(a, "frame")
+            )),
+        };
     }
     match cmd {
         "where" => Ok(json!("")),
-        "record-status" => Ok(json!("not recording")),
+        "console" => b.call(tab, "fmt.console", json!([]), CALL_MS),
+        "net" => b.call(tab, "fmt.net", json!([a]), CALL_MS),
+        "webmcp" => b.call(tab, "fmt.webmcp", json!([a]), 30_000),
+        "media-audio" => media::media_audio(b, tab, a),
+        "frames" => media::frames(b, tab, a),
+        "record-start" => media::rec_start(b, tab),
         "back" => history(b, tab, Hist::Back),
         "forward" => history(b, tab, Hist::Forward),
         "reload" => history(b, tab, Hist::Reload),
@@ -373,12 +412,45 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
         "fetch" => fetch(b, tab, a),
         "shot" => shot(b, tab, a),
         "upload" => upload(b, tab, a),
-        "dialog" => Ok(json!("no dialog open")),
+        "dialog" => dialog(b, tab, a),
         "login" => crate::login::fill(b, tab),
         "viewport" => viewport(b, tab, a),
         "dismiss" => dismiss(b, tab),
         _ => Err(format!("unknown browser command {cmd}")),
     }
+}
+
+fn dialog(b: &Browser, tab: &Tab, a: &Value) -> Out {
+    let Some((kind, said)) = lock(&tab.dialog).clone() else { return Ok(json!("no dialog open")) };
+    let accept = on(a, "accept");
+    b.answer_dialog(tab, accept, a.get("text").and_then(Value::as_str).map(str::to_string))?;
+    let _ = b.call(tab, "act.settle", json!([60, 600]), 3000);
+    let how = if accept { "accepted" } else { "dismissed" };
+    Ok(json!(format!("ok ({how} {kind} \"{}\")", trunc(&said, 60))))
+}
+
+/// A page asked for a new window: it becomes a tab next to the one that asked.
+pub fn popup(b: &Browser, from: u32, url: String) {
+    let Some(src) = b.tab(from) else { return };
+    let group = lock(&src.group).clone();
+    let Ok(tab) = b.new_tab(group) else {
+        b.send(Ev::Load { tab: from, url });
+        return;
+    };
+    first_load(&tab);
+    if b.use_cdp {
+        let _ = b.cdp(&tab, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
+    }
+    b.send(Ev::Load { tab: tab.id, url });
+    b.set_target(Some(tab.id));
+    {
+        let mut rec = lock(&b.rec);
+        if rec.on && rec.tabs.contains(&from) {
+            rec.tabs.push(tab.id);
+        }
+    }
+    let (new, old) = (tab.name(), src.name());
+    b.note(format!("new tab {new} opened from {old} (now the target; wisply tab {old} to go back)"));
 }
 
 fn stale(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Result<(), String> {
