@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use wisply_memory::VEC_DIM;
 
 use super::super::config;
+use super::super::local::{self, Kind};
 
 const QUERY_PREFIX: &str = "Instruct: Given a question, find the notes that answer it\nQuery: ";
 const EMBED_CHARS: usize = 1200;
@@ -13,6 +14,10 @@ const PROBE_LOCAL: Duration = Duration::from_millis(1500);
 const PROBE_REMOTE: Duration = Duration::from_secs(3);
 const RECHECK: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(30);
+const OWN_MODEL: &str = "embed";
+const OWN_WAIT: Duration = Duration::from_secs(4);
+const OWN_BATCH: usize = 2;
+const OWN_HINT: &str = "wisply local get --only embed";
 const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost", "[::1]"];
 
 struct State {
@@ -56,6 +61,34 @@ fn reachable(base: &str) -> bool {
     ok
 }
 
+fn own(home: &Path) -> Option<String> {
+    if !local::get::installed(home, Kind::Embed) {
+        return None;
+    }
+    let (send, recv) = std::sync::mpsc::channel();
+    let owner = home.to_path_buf();
+    let start = move || {
+        let _ = send.send(local::ensure(&owner, Kind::Embed).ok());
+    };
+    std::thread::Builder::new().name("embed-start".into()).spawn(start).ok()?;
+    recv.recv_timeout(OWN_WAIT).ok().flatten()
+}
+
+/// Decided without starting anything: a model that is still starting must not turn a small batch into a big one.
+pub fn batch(home: &Path, most: usize) -> usize {
+    let remote = api(home).is_some_and(|(base, _)| reachable(&base));
+    if remote { most } else { OWN_BATCH.min(most) }
+}
+
+fn target(home: &Path) -> Option<(String, String, bool)> {
+    if let Some((base, model)) = api(home)
+        && reachable(&base)
+    {
+        return Some((base, model, false));
+    }
+    own(home).map(|url| (url, OWN_MODEL.to_string(), true))
+}
+
 fn reason(err: &ureq::Error) -> String {
     match err {
         ureq::Error::StatusCode(503) => "the model is paused".into(),
@@ -82,8 +115,15 @@ fn shown(base: &str) -> &str {
 }
 
 pub fn status(home: &Path) -> String {
+    let ours = local::get::installed(home, Kind::Embed);
     let Some((base, model)) = api(home) else {
-        return "none set, recall finds words only (wisply config memory_api <url>, memory_api_embed <model>)".into();
+        return if ours {
+            "Wisply's own model, started when recall needs it (wisply local)".into()
+        } else {
+            format!(
+                "none set, recall finds words only ({OWN_HINT}, or wisply config memory_api <url>, memory_api_embed <model>)"
+            )
+        };
     };
     let at = format!("{model} at {}", shown(&base));
     if let Some((until, why)) = STATE.lock().ok().and_then(|s| s.down.clone())
@@ -91,12 +131,18 @@ pub fn status(home: &Path) -> String {
     {
         return format!("{at}: {why}");
     }
-    if reachable(&base) { format!("{at}: ready") } else { format!("{at}: not reachable") }
+    if reachable(&base) {
+        format!("{at}: ready")
+    } else if ours {
+        format!("{at}: not reachable, Wisply's own model steps in (wisply local)")
+    } else {
+        format!("{at}: not reachable ({OWN_HINT} loads Wisply's own)")
+    }
 }
 
 pub fn ready(home: &Path) -> bool {
     let down = STATE.lock().ok().and_then(|s| s.down.clone()).is_some_and(|(until, _)| Instant::now() < until);
-    !down && api(home).is_some_and(|(base, _)| reachable(&base))
+    !down && target(home).is_some()
 }
 
 pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Result<Vec<Vec<f32>>, String> {
@@ -105,14 +151,17 @@ pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Re
     {
         return Err(why);
     }
-    let Some((base, model)) = api(home) else { return Err("the model is not running".into()) };
-    if !reachable(&base) {
-        return Err("the model is not reachable".into());
-    }
+    let Some((base, model, ours)) = target(home) else {
+        let why = if api(home).is_some() { "the model is not reachable" } else { "the model is not running" };
+        return Err(why.into());
+    };
     let prefix = if query { QUERY_PREFIX } else { "" };
     let items: Vec<String> =
         texts.iter().map(|t| format!("{prefix}{}", t.chars().take(EMBED_CHARS).collect::<String>())).collect();
     let body = json!({"model": model, "input": items}).to_string();
+    if ours {
+        local::flight(home, Kind::Embed, true);
+    }
     let sent = AGENT
         .post(format!("{base}/v1/embeddings"))
         .config()
@@ -120,7 +169,11 @@ pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Re
         .build()
         .header("Content-Type", "application/json")
         .send(&body);
-    let text = match sent.and_then(|mut r| r.body_mut().read_to_string()) {
+    let read = sent.and_then(|mut r| r.body_mut().read_to_string());
+    if ours {
+        local::flight(home, Kind::Embed, false);
+    }
+    let text = match read {
         Ok(text) => text,
         Err(e) => {
             let why = reason(&e);
@@ -154,5 +207,14 @@ mod tests {
         assert!(normalized(&json!([1.0, 2.0])).is_none());
         assert_eq!(shown("https://user:key@api.example.com/v1"), "api.example.com");
         assert!(local("http://127.0.0.1:9930") && local("http://localhost/v1") && !local("https://api.example.com"));
+    }
+
+    #[test]
+    fn without_a_reachable_api_the_batch_stays_small() {
+        let home = std::env::temp_dir().join(format!("wisply-embed-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(batch(&home, 32), OWN_BATCH);
+        assert_eq!(batch(&home, 1), 1);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

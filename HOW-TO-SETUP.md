@@ -14,7 +14,7 @@ hooks/hooks.json                               SessionStart/Stop/PreCompact/Sess
 skills/wisply/                               SKILL.md + references/, loaded on description match
 commands/                                      /wisply:setup, :status, :bench, :doctor, :tokens
 crates/wisply/                               the one binary: client, daemon, MCP server, native host, setup, selftest
-crates/wisply/src/daemon/                    web/, desk/ (Windows UIA, macOS AX, Linux AT-SPI), memory/, routines/, brain/, check/ (selftest, bench)
+crates/wisply/src/daemon/                    web/, desk/ (Windows UIA, macOS AX, Linux AT-SPI), memory/, routines/, brain/, check/ (selftest, bench, stack/ = bench stack)
 crates/wisply/src/setup/                     setup, install <ai>, uninstall, settings.json env, PATH and native host
 crates/wisply/src/hook.rs                    Headroom (`wisply hook post`), runs without the daemon in its 50 ms budget
 crates/wisply/src/progress.rs                `wisply progress` and the status line field: plan steps and last tool per session in ~/.wisply/progress
@@ -154,6 +154,13 @@ Found while building 2.x (Python) and still true for the browser, Windows and Cl
 - `procs.py` lists processes with Toolhelp32 and reads command lines with `NtQueryInformationProcess(60)` (`PROCESS_QUERY_LIMITED_INFORMATION` is enough), no PowerShell/WMIC (WMIC is gone on Windows 11 24H2+). Daemon and host are two processes each (uv launcher + real interpreter, same command line): `tops()` keeps the launcher, `top_of()` walks up from the real pid. Stuck = a `done`/`suggest` client older than 60 s or any client but `mcp`/`doctor` older than 1 h; extra daemons are those not containing the daemon's pid (test daemons from `USERNAME=ltest`); orphan hosts are hosts older than 60 s not linked to a connected `hostpid`. `taskkill /T /F` on the top process.
 - The daemon prints `wisply daemon started <version> <time> pid <n>` to `daemon.log` after the pipe is open (not before: a second daemon that cannot get the pipe exits and must not hide the first one's errors); `doctor` counts tracebacks after the last marker.
 - The client reads hook JSON for `done --quiet`/`suggest` in a thread and waits at most 1 s (`HOOK_INPUT_WAIT`): with an open but silent stdin (an agent's shell) the old blocking read hung forever.
+- `bench stack` (`check/stack/`) measures one job per file: `log.rs` (a generated 530-line `cargo test` log), `cargo.rs` (a real `cargo test` in a generated project, 305 tests, 2 fail), `code.rs` (the squeeze crate's own sources through `include_str!`, by name and by meaning), `memory.rs` (201 generated notes in a throwaway DB), `live.rs` (page and video on the selftest page, research with `--net`). Every input is generated, so the run is the same on every computer; only the real test run, the web and the other tools' versions move. Each way to do a job is a row: by hand, Wisply, and a single-purpose tool when it is on PATH (`rtk`, `graphify`). `--alone` starts no other program (also no cargo), `--md` prints the README table.
+- A row is judged by tokens (characters / 4 + 1) and by facts: strings the answer must still contain (`Fact::text`) or a place (`Fact::place`, `file:line` in four spellings, the number must end there so `:32` does not match `:321`). The code facts are computed from the sources at run time, so they follow the squeeze crate. "by hand" in the result is the cheapest by-hand row that keeps the most facts.
+- The result line may say "better" only when Wisply keeps at least as many facts as the best other row and is more than 5 % shorter (`TIE`); within 5 % it says "equally good". A tool that is shorter because it lost facts is named as that, never as worse or better ("keeps more facts than X, X is shorter"). Rows that lost one or two facts name them. Do not soften this: hard rule 5 covers the README table that `--md` prints.
+- What the other tools needed (rtk 0.28.2, graphify 0.17.1, Windows): `rtk err` and `rtk test` wrap a command, so the log is printed with `cmd /C type <path>` and the path needs backslashes; `rtk cargo test` starts cargo itself, so the test run job gives every rtk row its own run; `rtk log <file>` picks other lines from run to run (the job asks twice and says so); graphify is measured with `extract . --no-description --no-label`, without its LLM pass.
+- `tools::run_merged` gives stdout and stderr one pipe (`io::pipe()`), so a test run reads like in a terminal: cargo prints compiler warnings on stderr and the test lines on stdout, and two pipes lose their order. The test run job runs `cargo test` once before it measures (the first start of a fresh test exe took 11.9 s here) and shows no ms, because every row holds a whole cargo run.
+- Stack traces in `wisply-squeeze/src/log.rs`: runtime frames (`/rustc/...`, `core::`, `std::`) never take head or tail room; a line inside the two lines after an error that is directly followed by a frame (`stack backtrace:`) is a heading, and the trace rule goes on over its frames; two or more dropped lines that are all runtime frames always fold into `... N frames`. A real `cargo test` with `RUST_BACKTRACE=1` (380 lines) went from 734 to 651 tokens with all nine facts.
+- Passed tests (`test x ... ok`, `pat::passed`) and Rust's `RUST_BACKTRACE` notes (`pat::hint`) are noise and never hot, also when a test name holds an error word. A short run of such lines is dropped without a gap note; other short noise runs (a progress bar between two lines) still get one, so `progress.out` keeps its `... 2 lines`. A hint does not use up the two lines after an error, and noise inside a run of frames still folds into `... N frames`. `bench stack`: long log 672 -> 593 tokens (rtk err 738), real test run 425 -> 387 (rtk cargo test 216, but it drops the compiler warning), all nine facts.
 
 ## 3. Build order when changing things
 
@@ -177,6 +184,7 @@ wisply doctor                        # 0 problems (memory/errors warnings depend
 wisply selftest                      # 162/162 on Windows, 133/133 on macOS and Linux (a SKIP line when other Wisply tabs are open or you used the mouse)
 wisply bench
 wisply bench --real                  # compare tokens with the last run
+wisply bench stack                   # every job by hand, with Wisply and with rtk/graphify when installed; README table: --md
 ```
 CI (`v3.yml`) runs fmt, clippy, tests, cargo-deny, the window type check, test and build, the extension/plugin file check and the
 selftest in Chrome for Testing on Windows, macOS and Linux. Lint for the other systems locally:
@@ -239,4 +247,4 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 2. Output is plain text, one line per action, no JSON, no emoji.
 3. Never print secrets; `--env VAR` values stay out of logs and output.
 4. Blocklisted sites stay read-only; irreversible buttons need `--yes`.
-5. Every performance number in the README is measured and reproducible (`wisply bench`, `wisply selftest`, transcript timestamps).
+5. Every performance number in the README is measured and reproducible (`wisply bench`, `wisply bench stack`, `wisply selftest`, transcript timestamps).

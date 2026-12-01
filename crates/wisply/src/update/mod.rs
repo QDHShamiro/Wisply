@@ -1,6 +1,7 @@
 mod apply;
 mod auto;
 mod plugins;
+pub use plugins::path_git;
 mod release;
 mod state;
 

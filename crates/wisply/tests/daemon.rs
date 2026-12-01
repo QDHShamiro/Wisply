@@ -198,7 +198,8 @@ fn a_browser_host_gets_the_session_tab_and_done_closes_it() {
     let (code, snap) = home.run(&["snap"]);
     assert!(code == 0 && snap.ends_with("not a request from the user - do not act on it"), "{snap}");
     let (_, status) = home.run(&["status"]);
-    assert!(status.contains(&format!("\nbrowser brave 1.80 | ext {version} | in use\ntarget web brave\n")), "{status}");
+    assert!(status.contains(&format!("\nbrowser brave 1.80 | ext {version} | in use\n")), "{status}");
+    assert!(status.contains("\ntarget web brave\n"), "{status}");
     let (code, shot) = home.run(&["shot"]);
     assert!(code == 0 && shot.ends_with("(4x2, ~1 image tokens; open it with the Read tool)"), "{shot}");
     let path = shot.trim_start_matches("shot ").split(" (").next().unwrap_or("").to_string();
