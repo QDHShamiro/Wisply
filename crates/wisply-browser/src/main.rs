@@ -82,7 +82,8 @@ fn io_err(e: impl ToString) -> wry::Error {
 
 impl Ui {
     fn open(&mut self, id: u32, target: &EventLoopWindowTarget<Ev>) -> wry::Result<()> {
-        let shown = self.browser.shown.load(SeqCst);
+        let spare = self.browser.tab(id).is_some_and(|t| t.spare.load(SeqCst));
+        let shown = self.browser.shown.load(SeqCst) && !spare;
         let at = if shown { SHOWN_AT } else { AWAY };
         let builder = WindowBuilder::new()
             .with_title(TITLE)
@@ -174,6 +175,9 @@ impl Ui {
         self.browser.shown.store(true, SeqCst);
         let front = tab.or_else(|| self.browser.target().map(|t| t.id));
         for (id, view) in &self.views {
+            if self.browser.tab(*id).is_some_and(|t| t.spare.load(SeqCst)) {
+                continue;
+            }
             #[cfg(windows)]
             if self.browser.tab(*id).is_some_and(|t| t.asleep.swap(false, SeqCst)) {
                 engine::park(&view.webview, false);
@@ -245,6 +249,13 @@ impl Ui {
             }
             Ev::NewTab { id, reply } => {
                 let _ = reply.try_send(self.open(id, target).map_err(|e| e.to_string()));
+            }
+            Ev::Warm => {
+                if let Some(id) = self.browser.spare_tab()
+                    && self.open(id, target).is_err()
+                {
+                    self.browser.drop_tab(id);
+                }
             }
             Ev::Close { tab } => {
                 #[cfg(windows)]
