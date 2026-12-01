@@ -87,6 +87,7 @@ fn defaults() -> Map<String, Value> {
         ("phone_tailscale", json!(true)),
         ("phone_relay", json!("")),
         ("phone_roots", json!("")),
+        ("phone_apps", json!("")),
         ("push", json!("off")),
         ("push_server", json!("")),
         ("push_topic", json!("")),

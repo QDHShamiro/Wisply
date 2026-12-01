@@ -8,6 +8,7 @@ import 'api/models.dart';
 import 'api/store.dart';
 import 'services/background.dart';
 import 'services/event_loop.dart';
+import 'services/guard.dart';
 import 'services/notifier.dart';
 
 class AppController extends ChangeNotifier {
@@ -18,7 +19,8 @@ class AppController extends ChangeNotifier {
     this.deviceName = 'handy',
     this.clientTimeout = const Duration(seconds: 12),
     this.httpFactory,
-  });
+    Guard? guard,
+  }) : guard = guard ?? Guard();
 
   final PairingStore store;
   final EventSink sink;
@@ -26,6 +28,7 @@ class AppController extends ChangeNotifier {
   final String deviceName;
   final Duration? clientTimeout;
   final http.Client Function()? httpFactory;
+  final Guard guard;
 
   Pairing? pairing;
   bool loaded = false;

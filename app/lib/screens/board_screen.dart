@@ -5,6 +5,7 @@ import '../controller.dart';
 import '../theme.dart';
 import 'agent_detail.dart';
 import 'asks_screen.dart';
+import 'pc_screen.dart';
 import 'new_task_screen.dart';
 import 'settings_screen.dart';
 import 'status_chip.dart';
@@ -120,6 +121,20 @@ class _BoardScreenState extends State<BoardScreen> {
         .then((_) => _refresh());
   }
 
+  void _openPc() {
+    final client = widget.controller.client;
+    if (client == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PcScreen(
+          client: client,
+          guard: widget.controller.guard,
+          onUnauthorized: widget.controller.handleUnauthorized,
+        ),
+      ),
+    );
+  }
+
   void _settings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -192,6 +207,12 @@ class _BoardScreenState extends State<BoardScreen> {
                   icon: const Icon(Icons.add),
                   tooltip: 'Neue Aufgabe',
                 ),
+              IconButton(
+                key: const Key('pc'),
+                onPressed: _openPc,
+                icon: const Icon(Icons.desktop_windows_outlined),
+                tooltip: 'PC steuern',
+              ),
               IconButton(
                 key: const Key('asks'),
                 onPressed: _openAsks,

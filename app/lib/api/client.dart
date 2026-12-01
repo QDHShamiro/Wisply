@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
+import 'pc_models.dart';
 
 class WisplyClient {
   WisplyClient({
@@ -121,6 +122,33 @@ class WisplyClient {
       '/v1/asks/${Uri.encodeComponent(id)}/answer',
       body: {'answer': text},
     );
+  }
+
+  Future<Shot> screen({int width = 1280}) async {
+    final res = await _send('GET', '/v1/screen?w=$width');
+    return Shot.fromJson(_json(res) as Map<String, dynamic>);
+  }
+
+  Future<void> input(Map<String, Object> event) async {
+    await _send('POST', '/v1/input', body: event);
+  }
+
+  Future<PcActions> actions() async {
+    final res = await _send('GET', '/v1/actions');
+    return PcActions.fromJson(_json(res) as Map<String, dynamic>);
+  }
+
+  Future<void> act(String name, {bool sure = false}) async {
+    await _send(
+      'POST',
+      '/v1/actions/${Uri.encodeComponent(name)}',
+      body: {'sure': sure},
+    );
+  }
+
+  Future<PcValues> pcValues() async {
+    final res = await _send('GET', '/v1/pc');
+    return PcValues.fromJson(_json(res) as Map<String, dynamic>);
   }
 
   Future<PcStatus> status() async {

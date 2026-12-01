@@ -4,6 +4,7 @@ import 'package:wisply_app/api/models.dart';
 import 'package:wisply_app/api/store.dart';
 import 'package:wisply_app/app.dart';
 import 'package:wisply_app/controller.dart';
+import 'package:wisply_app/services/guard.dart';
 import 'package:wisply_app/services/notifier.dart';
 
 import '../tool/mock_server.dart';
@@ -49,6 +50,7 @@ void main() {
   late MemoryPairingStore store;
   late _Sink sink;
   late AppController controller;
+  var asked = 0;
 
   setUp(() async {
     server = MockWisplyServer();
@@ -61,7 +63,14 @@ void main() {
       deviceName: 'testhandy',
       clientTimeout: null,
       httpFactory: server.client,
+      guard: Guard(
+        ask: (_) async {
+          asked++;
+          return true;
+        },
+      ),
     );
+    asked = 0;
   });
 
   tearDown(() => server.stop());
@@ -223,6 +232,47 @@ void main() {
     await tester.pump();
     await settle(tester, find.text('Nichts zu entscheiden'));
     expect(server.answers, ['q1 ja']);
+    await unmount(tester, controller);
+  });
+
+  testWidgets('pc screen shows values, sends input and asks before shutdown', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pairViaLink(tester);
+    await tester.tap(find.byKey(const Key('pc')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester, find.text('CPU 12 %'));
+    await settle(tester, find.byKey(const Key('act-shutdown')));
+    expect(find.text('GPU 7 % · 42 °C'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('type-text')), 'hallo');
+    await tester.tap(find.byKey(const Key('send-text')));
+    await tester.tap(find.byKey(const Key('key-ctrl+c')));
+    await tester.tap(find.byKey(const Key('act-lock')));
+    await tester.pump();
+    await settle(tester, find.text('Sperren: gesendet'));
+    await tester.tap(find.byKey(const Key('act-shutdown')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('sure-yes')));
+    await tester.pump();
+    await settle(tester, find.text('Herunterfahren: gesendet'));
+    await tester.tap(find.byKey(const Key('screen')));
+    await tester.pump();
+    for (var i = 0; i < 40 && !server.inputs.contains('click left'); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+    expect(asked, 1);
+    expect(server.actions, ['lock', 'shutdown']);
+    expect(
+      server.inputs,
+      containsAll(['type hallo', 'key ctrl+c', 'move ', 'click left']),
+    );
     await unmount(tester, controller);
   });
 

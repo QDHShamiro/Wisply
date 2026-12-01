@@ -88,3 +88,7 @@ pub fn facts(home: &Path) -> Facts {
         .then(|| (sample.mem_total.saturating_sub(sample.mem_used) as f64 / GB * 10.0).round() / 10.0);
     Facts { free_ram_gb: ram, free_gb: main.map(|d| (d.free as f64 / GB * 10.0).round() / 10.0), playing }
 }
+
+pub fn sample(home: &Path) -> Option<wisply_pc::model::Sample> {
+    lock(home).last.as_ref().map(|v| v.sample.clone())
+}
