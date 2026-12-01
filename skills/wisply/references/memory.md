@@ -10,7 +10,7 @@
 - Session coach: once a session has been quiet for 10 minutes Wisply reads its transcript (Claude, Codex) and keeps up to 3 hints for the project (same file read 3x, same error 2x, code edited but never built or tested, big tool outputs). The next start of any AI in that project shows them as `Coach (last session): ...`. `config coach off` stops it.
 
 ## Code, before reading many files
-- `code` (overview of the project), `code Name` (find a function or class by name), `code "what it does"` (closest by name and body), `code callers Name`, `code body Name`, `code outline file`, `code impact [--base main]` (what the changes against HEAD or a base touch). `--project <path>` for another folder; outside any project it uses the last used one and says which.
+- `code` (overview of the project), `code Name` (find a function or class by name), `code "what it does"` (closest by name and body), `code callers Name`, `code path From To` (the chain of calls from one function to another, each with file:line), `code body Name`, `code outline file` (Markdown headings and SQL tables too), `code impact [--base main]` (what the changes against HEAD or a base touch). `--project <path>` for another folder; outside any project it uses the last used one and says which.
 - `peek a.rs b.rs src/ [--outline] [--head 10]` gives size, lines and advice (`whole`, `parts`, `grep`, `skip`) for all of them in one call. Read `parts` files with offset and limit, leave `skip` files (lock files, build output, binaries).
 - A tool output that Wisply shortened names a ref: `more <ref>` shows it in full, `--lines a-b` or `--grep "word|other"` a part.
 

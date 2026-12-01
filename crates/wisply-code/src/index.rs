@@ -9,6 +9,7 @@ use rusqlite::{Connection, params};
 use tree_sitter::Parser;
 use tree_sitter_language_pack::{PackConfig, configure, download, get_language};
 
+use super::docs::{extract_text, is_text};
 use super::extract::extract;
 use super::find::Lex;
 use super::words::bag;
@@ -38,7 +39,12 @@ const LANGS: &[(&str, &str)] = &[
     ("swift", "swift"),
     ("scala", "scala"),
     ("dart", "dart"),
+    ("md", "markdown"),
+    ("markdown", "markdown"),
+    ("sql", "sql"),
 ];
+/// Release notes repeat the same few headings (Added, Fixed) hundreds of times and are not docs to look things up in.
+const HISTORY: &[&str] = &["changelog", "changes", "history", "news", "releases"];
 const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
@@ -92,8 +98,11 @@ pub struct Index {
 }
 
 pub fn lang_of(path: &str) -> Option<&'static str> {
-    let ext = path.rsplit_once('.')?.1.to_lowercase();
-    LANGS.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)
+    let (stem, ext) = path.rsplit_once('.')?;
+    let ext = ext.to_lowercase();
+    let lang = LANGS.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)?;
+    let file = stem.rsplit(['/', '\\']).next().unwrap_or(stem).to_lowercase();
+    (lang != "markdown" || !HISTORY.contains(&file.as_str())).then_some(lang)
 }
 
 fn slug(root: &Path) -> String {
@@ -157,7 +166,7 @@ impl Index {
         let wanted: Vec<&str> = todo
             .iter()
             .map(|(_, l, _)| *l)
-            .filter(|l| lock(&FAILED).get(*l).is_none_or(|at| at.elapsed() >= RETRY))
+            .filter(|l| !is_text(l) && lock(&FAILED).get(*l).is_none_or(|at| at.elapsed() >= RETRY))
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
@@ -173,12 +182,17 @@ impl Index {
                 self.left += 1;
                 continue;
             }
-            let Some(parser) = parsers.entry(*lang).or_insert_with(|| parser_for(lang)).as_mut() else {
+            let parser =
+                if is_text(lang) { None } else { parsers.entry(*lang).or_insert_with(|| parser_for(lang)).as_mut() };
+            if parser.is_none() && !is_text(lang) {
                 self.left += 1;
                 continue;
-            };
+            }
             let Ok(data) = fs::read(self.root.join(rel)) else { continue };
-            let (defs, refs) = extract(parser, &data);
+            let (defs, refs) = match parser {
+                Some(parser) => extract(parser, &data),
+                None => extract_text(lang, &data),
+            };
             tx.execute("delete from vecs where id in (select id from symbols where path = ?1)", [rel])?;
             tx.execute("delete from symbols where path = ?1", [rel])?;
             tx.execute("delete from refs where path = ?1", [rel])?;
@@ -304,9 +318,59 @@ mod tests {
     fn languages_and_slugs_read_like_2x() {
         assert_eq!(lang_of("src/Main.java"), Some("java"));
         assert_eq!(lang_of("a/b.TSX"), Some("tsx"));
-        assert_eq!(lang_of("README.md"), None);
+        assert_eq!(lang_of("README.md"), Some("markdown"));
+        assert_eq!((lang_of("docs/CHANGELOG.md"), lang_of("db/schema.SQL")), (None, Some("sql")));
         let s = slug(Path::new("E:/plugins/My Plugin"));
         assert!(s.starts_with("My_Plugin-") && s.len() == "My_Plugin-".len() + 8, "{s}");
+    }
+
+    #[test]
+    fn docs_and_sql_are_mapped_without_any_parser_download() {
+        let base = std::env::temp_dir().join(format!("wisply-code-docs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("proj");
+        fs::create_dir_all(root.join("db")).unwrap();
+        fs::write(
+            root.join("README.md"),
+            "# Shop
+## Saving the balance
+The balance is kept in accounts.
+",
+        )
+        .unwrap();
+        fs::write(
+            root.join("CHANGELOG.md"),
+            "## Added
+- things
+",
+        )
+        .unwrap();
+        fs::write(
+            root.join("db/schema.sql"),
+            "create table accounts(id integer, balance real);
+",
+        )
+        .unwrap();
+        let mut index = Index::open(&base.join("home"), &root).unwrap();
+        index.refresh(None).unwrap();
+        let rows: Vec<(String, String, String)> = index
+            .db
+            .prepare(
+                "select s.name, s.kind, f.lang from symbols s join files f on f.path = s.path order by s.line, s.name",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let left = index.left;
+        let found = index.by_name("saving balance", "none").unwrap();
+        drop(index);
+        let _ = fs::remove_dir_all(&base);
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["Shop", "accounts", "Saving the balance"], "{rows:?}");
+        assert_eq!((rows[1].1.as_str(), rows[1].2.as_str(), left), ("table", "sql", 0));
+        assert!(found.contains("Saving the balance"), "{found}");
     }
 
     #[test]

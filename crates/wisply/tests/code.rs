@@ -60,6 +60,11 @@ fn the_code_map_finds_definitions_callers_outlines_and_bodies() {
     assert_eq!(out, "src/main.rs (6 lines, rust):\n  1-3 fn main()\n  5-5 fn helper() {}");
     let (_, out) = home.run(&["code", "body", "main", "--project", &at]);
     assert_eq!(out, "src/main.rs:1-3\nfn main() {\n    helper();\n}");
+    let (_, out) = home.run(&["code", "path", "main", "helper", "--project", &at]);
+    assert!(
+        out.starts_with("main reaches helper in 1 call (matched by name):\n  src/main.rs:2 main calls helper"),
+        "{out}"
+    );
     let (_, out) = home.run(&["code", "nothing_here", "--project", &at]);
     assert!(out.starts_with("nothing named \"nothing_here\" in demo"), "{out}");
     let outside = home.0.clone();

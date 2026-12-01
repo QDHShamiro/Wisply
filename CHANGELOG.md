@@ -16,6 +16,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply contacts check` lists contacts that look like one person (the same handle, or one name inside the other like
   Luis and ItsLuis) and handles Discord or WhatsApp could not find, each with its `contact merge` or `contact apart` line;
   nothing changes until one of them runs. `send-message` notes a handle the app did not find, a later send clears it.
+- `wisply code path <From> <To>` shows the chain of calls from one function to another, each call with file and line, and says so when only the other direction exists. A call goes to the function in the same file first; names defined in five or more files (`new`, `run`) are not followed, because that would be a guess. The code map also reads Markdown headings (as sections, for `outline` and search by meaning) and the tables, views, indexes, functions and triggers of `.sql` files, with the tables each statement reads or points to. Release notes (`CHANGELOG.md` and the like) stay out.
 
 ### Fixed
 - The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`
