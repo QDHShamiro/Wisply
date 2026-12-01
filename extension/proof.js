@@ -32,8 +32,9 @@ async function uncast() {
 }
 
 chrome.debugger.onEvent.addListener((src, method, params) => {
-  if (!pr.on || src.tabId !== pr.tabId) return;
+  if (!pr.on) return;
   if (method === "Page.screencastFrame") {
+    if (src.tabId !== pr.tabId) return;
     C.send(src.tabId, "Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
     const now = Date.now();
     if (now - pr.last < MIN_GAP_MS) return;
