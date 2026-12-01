@@ -56,6 +56,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup <browser>` names that browser and its own extensions page in the manual step (for example
   `opera://extensions` in opera-gx), and says where to find the extension id when it is not fixed. `wisply status`
   lists browsers that are installed but not connected.
+- `wisply version` answers by itself instead of starting `wisply-full` (about 20 ms faster).
+- `wisply think scan` no longer reports web checks on test pages (`fixture.*`, `fixtures/`, `bench/`) and no
+  longer counts the same `extern` system-call declarations in two modules as duplicate code.
 
 ### Fixed
 - `wisply doctor` finds git that is installed but not on the PATH (Git for Windows, GitHub Desktop), and Wisply uses
