@@ -27,6 +27,7 @@ const SYSTEM: &[&str] = &[
     "routines",
     "learn",
     "record",
+    "proof",
     "done",
     "keep",
     "keys",

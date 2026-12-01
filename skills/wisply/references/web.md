@@ -33,6 +33,16 @@
 - `wait "Order placed" --timeout 20s`, `wait url:/dashboard`, `wait "Loading" --gone`, `wait 1500` (times: `90s`, `10m` or milliseconds).
 - `wait "All checks have passed" --reload 15s --timeout 10m` reloads the tab every 15 s until the text is there (CI checks, deploys, queues). It waits inside the Wisply daemon and other Wisply commands keep working. Longer than 2 minutes through a shell tool: give that call a longer timeout, or use the MCP tool.
 
+## Proof of a test
+
+`wisply proof start [name]` before a browser test, `wisply proof stop` after it. In between every web step
+(open, click, fill, type, press, select, check, scroll, back, reload, expect, wait, upload, dialog) is noted with its
+result and a screenshot, the tab is filmed, and console errors, exceptions and failed or 4xx/5xx requests are
+collected. Stop writes `steps.md`, `errors.md`, `report.html` and `video.mp4` into `~/.wisply/proof/<time>-<name>/`
+and answers in a few lines. `wisply proof review` lets a second AI (Opus by default, `--model sonnet`) read the
+folder and answer PASS or FAIL with reasons. Passwords and fields named like a key, PIN or card are written as `***`.
+Use it whenever you claim a page works: hand the user the folder instead of "tested".
+
 ## Pages Wisply cannot script
 - `cannot script this page` (brave://, chrome://, Web Store, PDF viewer): use desktop control on the browser window, `wisply snap w1 --web`.
 - `dialog open: confirm "..."`: `wisply dialog accept` or `dismiss`.

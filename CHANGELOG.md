@@ -17,6 +17,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   Luis and ItsLuis) and handles Discord or WhatsApp could not find, each with its `contact merge` or `contact apart` line;
   nothing changes until one of them runs. `send-message` notes a handle the app did not find, a later send clears it.
 - Read on a big `.json` or JSON-lines file now gets the same JSON cut as shell output: the first and last items, every item with an error word or an unusual value, and the keys that are the same everywhere named once. Before, only code files were cut and a big JSON file reached the model whole.
+- `wisply proof start [name]` ... `wisply proof stop`: the proof of a browser test in one folder
+  (`~/.wisply/proof/<time>-<name>/`). Every web step between start and stop is noted with its result and a
+  screenshot taken right after it, the tab is filmed through CDP `Page.startScreencast` (at most 5 frames a second,
+  only when the page changes), and console errors, exceptions, failed requests and 4xx/5xx answers are collected.
+  Stop writes `steps.md`, `errors.md`, `report.html` and `video.mp4` (frames and step screenshots on one timeline,
+  ffmpeg, gaps over 4 s shortened) and answers in a few lines with the first errors. Wisply's own browser has no
+  screencast yet, there the video is built from the step screenshots. Passwords, `--secret`/`--env` values and fields
+  named like a key, token, PIN or card are written as `***`. Folders older than 14 days are removed at the next start.
+- `wisply proof review [folder] [--model opus]`: a second AI judges the newest proof. Wisply starts `claude -p`
+  hidden, with read-only tools in the proof folder, and keeps its answer (first line PASS or FAIL, then the reasons
+  with step numbers) in `review.md`.
+- Selftest: proof start, a proved click, stop and cancel.
 
 ### Fixed
 - The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`
