@@ -11,6 +11,7 @@ mod price;
 mod push;
 mod qr;
 mod relay;
+mod remote;
 mod rotate;
 mod secret;
 mod server;
@@ -18,6 +19,8 @@ mod tasks;
 mod transcript;
 mod watch;
 mod web;
+
+pub use remote::{Input, Shot};
 
 use std::path::{Path, PathBuf};
 

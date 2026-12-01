@@ -12,6 +12,7 @@ use super::limit::Guard;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
 use super::relay;
+use super::remote;
 use super::tasks::{self, Start};
 use crate::daemon::config;
 use crate::daemon::pc;
@@ -63,6 +64,31 @@ impl Backend for Live {
 
     fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
         crate::call::answer_ask(&self.home, id, text)
+    }
+
+    #[cfg(windows)]
+    fn screen(&self, width: u32) -> Option<remote::Shot> {
+        crate::daemon::desk::remote::screen(width)
+    }
+
+    #[cfg(windows)]
+    fn input(&self, i: &remote::Input) -> Result<(), Fail> {
+        crate::daemon::desk::remote::input(i)
+    }
+
+    #[cfg(windows)]
+    fn action(&self, name: &str) -> Result<(), Fail> {
+        crate::daemon::desk::remote::action(name, &self.apps())
+    }
+
+    fn apps(&self) -> Vec<(String, String)> {
+        remote::parse_apps(&config::text(&config::load(&self.home), "phone_apps"))
+    }
+
+    fn pc(&self) -> Value {
+        let sample = pc::sample(&self.home);
+        let cpu = remote::cpu_pct(sample.as_ref().and_then(|s| s.cpu));
+        remote::values(sample.as_ref(), cpu, remote::gpu())
     }
 
     fn status(&self) -> Value {

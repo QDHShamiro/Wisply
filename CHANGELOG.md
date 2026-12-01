@@ -7,6 +7,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
+  a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
+  change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart
+  and shut down ask first, then need your fingerprint or PIN, which counts for 10 minutes. The app also shows CPU,
+  RAM, GPU load and temperature, and free space per disk.
+
 ## [4.1.0] - 2026-12-01
 
 ### Added
