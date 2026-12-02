@@ -155,7 +155,7 @@ export const T = {
   tokens: {
     title: "Tokens",
     sub: "What your agent read from Wisply, and what the same steps cost with screenshots",
-    ranges: { today: "Today", "7": "7 days", "30": "30 days", all: "All", claude: "Claude sessions" } as Record<string, string>,
+    ranges: { today: "Today", "7": "7 days", "30": "30 days", all: "Since the start", claude: "Claude sessions" } as Record<string, string>,
     loading: "Counting…",
     slow: "Reading Claude transcripts, this takes a few seconds…",
     none: "No Wisply commands in this range yet.",
@@ -173,6 +173,8 @@ export const T = {
     kind: "Kind",
     runs: "Runs",
     top: "Most saved by command",
+    every: "Every command",
+    cmd: "Command",
     routines: (runs: number, saved: string) => `Routines ran ${runs} times and saved ~${saved} tokens against doing their steps by hand (all time).`,
     brain: (snaps: number, saved: string) => `The brain filter hid ~${saved} tokens of controls you never use, on ${snaps} snaps (all time).`,
     trimmed: (tokens: string, since: string) => `Wisply cut ~${tokens} tokens from its own answers since ${since}.`,

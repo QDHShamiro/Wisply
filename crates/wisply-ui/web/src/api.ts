@@ -226,6 +226,9 @@ export type TokenData = {
   groups: TokenGroup[];
   series: { date: string; used: number; saved: number }[];
   top: { cmd: string; saved: number }[];
+  cmds: { cmd: string; runs: number; used: number; without: number | null; saved: number | null }[];
+  first: string | null;
+  gap: string | null;
   routines: { runs: number; saved: number } | null;
   brain: { snaps: number; saved: number } | null;
   trimmed: { tokens: number; since: string | null } | null;
