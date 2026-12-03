@@ -26,6 +26,8 @@ const FIELDS: Field[] = [
 const RANGES = ["today", "7", "30", "all"] as const;
 type Range = (typeof RANGES)[number] | "claude";
 const RANGE_KEY = "wisply.tokens";
+const GROUPS = ["day", "week", "month"] as const;
+const GROUP_KEY = "wisply.tokens.by";
 
 export function short(n: number): string {
   for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "k"]] as const) {
@@ -44,7 +46,7 @@ export function stat(label: string, value: string, note: string, tone = ""): HTM
 
 function days(d: TokenData, range: Range): TokenData["series"] {
   const n = range === "today" ? 1 : Number(range);
-  if (!d.daily || !n) return d.series;
+  if (d.by !== "day" || !n) return d.series;
   const have = new Map(d.series.map((p) => [p.date, p]));
   const out: TokenData["series"] = [];
   for (let i = n - 1; i >= 0; i--) {
@@ -59,19 +61,20 @@ function days(d: TokenData, range: Range): TokenData["series"] {
 function chart(d: TokenData, range: Range): HTMLElement {
   const series = days(d, range);
   const top = Math.max(1, ...series.map((p) => p.used + p.saved));
-  const cols = series.map((p) => {
-    const day = p.date.slice(5).replace("-", "/");
+  const step = Math.ceil(series.length / 14);
+  const cols = series.map((p, i) => {
+    const day = d.by === "month" ? p.date.slice(0, 7) : p.date.slice(5).replace("-", "/");
     return h(
       "div",
       { class: "col", title: T.tokens.tip(day, short(p.used), short(p.saved)) },
       h("div", { class: "stack" }, h("div", { class: "saved", style: `height:${(100 * p.saved) / top}%` }), h("div", { class: "used", style: `height:${(100 * p.used) / top}%` })),
-      h("div", { class: "day" }, day),
+      h("div", { class: "day", style: step > 1 ? "overflow:visible" : "" }, i % step === 0 ? day : "\u00a0"),
     );
   });
   return h(
     "section",
     { class: "panel" },
-    h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, d.daily ? T.tokens.perDay : T.tokens.perWeek), h("span", { class: "key saved" }, T.tokens.saved), h("span", { class: "key used" }, T.tokens.used)),
+    h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, T.tokens.by[d.by]), h("span", { class: "key saved" }, T.tokens.saved), h("span", { class: "key used" }, T.tokens.used)),
     cols.length ? h("div", { class: "bars" }, cols) : h("div", { class: "faint" }, T.tokens.none),
   );
 }
@@ -147,10 +150,32 @@ function extras(d: TokenData): HTMLElement | null {
 
 export async function tokens(view: HTMLElement): Promise<void> {
   let range = (localStorage.getItem(RANGE_KEY) as Range | null) ?? "7";
+  let group = GROUPS.find((g) => g === localStorage.getItem(GROUP_KEY));
   const body = h("div", { class: "tokens" });
   const seg = h("div", { class: "seg" });
+  const by = h("div", { class: "seg" });
+  const groups = (on?: TokenData["by"]) =>
+    mount(
+      by,
+      ...GROUPS.map((g) =>
+        h(
+          "button",
+          {
+            class: g === on ? "on" : "",
+            onclick: () => {
+              group = g;
+              localStorage.setItem(GROUP_KEY, g);
+              void draw();
+            },
+          },
+          T.tokens.by[g],
+        ),
+      ),
+    );
   const draw = async () => {
     localStorage.setItem(RANGE_KEY, range);
+    by.style.display = range === "claude" ? "none" : "";
+    groups(group);
     mount(
       seg,
       ...[...RANGES, "claude" as const].map((r) =>
@@ -175,11 +200,12 @@ export async function tokens(view: HTMLElement): Promise<void> {
     }
     let d: TokenData;
     try {
-      d = await board<TokenData>("tokens", range);
+      d = await board<TokenData>("tokens", range, ...(group ? [group] : []));
     } catch (e) {
       mount(body, h("div", { class: "error" }, (e as Error).message));
       return;
     }
+    groups(d.by);
     const who = savers(range);
     if (!d.runs) {
       mount(body, h("div", { class: "empty" }, T.tokens.none), who);
@@ -204,7 +230,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
       h("p", { class: "footnote" }, T.tokens.how(d.page.toLocaleString("en-US"), d.screenshot.toLocaleString("en-US"), d.video.toLocaleString("en-US"))),
     );
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.tokens.title), h("div", { class: "sub" }, T.tokens.sub)), seg), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.tokens.title), h("div", { class: "sub" }, T.tokens.sub)), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
   await draw();
 }
 

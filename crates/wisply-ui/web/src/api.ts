@@ -227,7 +227,7 @@ export type Savers = {
 };
 export type TokenData = {
   title: string;
-  daily: boolean;
+  by: "day" | "week" | "month";
   runs: number;
   used: number;
   without: number;

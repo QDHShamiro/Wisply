@@ -130,7 +130,7 @@ fn looks_spared(days: &BTreeMap<String, ledger::Day>) -> i64 {
 
 pub fn board(home: &Path, word: &str) -> Result<Value, Fail> {
     let word = word.to_lowercase();
-    let (since, title, _) = span(&word)?;
+    let (since, title, _) = span(&word, "")?;
     let (days, est) = read_days(home, &since);
     let headroom = room::board(home, &word)?;
     let claude = claude_home();

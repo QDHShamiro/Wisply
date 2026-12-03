@@ -15,7 +15,7 @@ use super::super::{Daemon, config};
 use super::{QUERY_BUDGET, embed, group, index, with_store};
 
 const USAGE: &str = "wisply board home | pulse | project <name> | note <id> | save <path> --mtime <ms> | todo <id> <status> | \
-                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] | blind | blind-pick <run> <n> 1|2|same | \
+                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
                      headroom [today|<days>|all] | learning | skills | \
                      memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
 const MEMORY_PAGE: usize = 200;
@@ -415,7 +415,11 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "lessons" => lessons(d)?,
         "unlearn" => unlearn(d, c)?,
         "settings" => Value::Object(config::load(&d.home)),
-        "tokens" => super::super::tokens::board(d, c.pos.get(1).map_or("7", String::as_str))?,
+        "tokens" => super::super::tokens::board(
+            d,
+            c.pos.get(1).map_or("7", String::as_str),
+            c.pos.get(2).map_or("", String::as_str),
+        )?,
         "savers" => super::super::tokens::savers_board(d, c.pos.get(1).map_or("7", String::as_str))?,
         "blind" => super::blind::open(d),
         "blind-pick" => super::blind::pick(d, c)?,

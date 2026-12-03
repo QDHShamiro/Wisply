@@ -8,6 +8,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- The Tokens page and `wisply tokens [today|<days>|all] [day|week|month]` group the used and saved tokens per day, week
+  or month. Without a choice, spans up to 14 days stay per day and longer ones per week.
 - The Tokens page shows who saved what: the Wisply browser against Claude in Chrome, Headroom, rtk, memory and the
   code graph, the time saved, whether the advisor is on and how often it was asked, and requests, tokens and API price
   per model. Estimates are marked "ca." with the way they were worked out under each row.
