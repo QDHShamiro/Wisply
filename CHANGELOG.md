@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-03
+
 ### Added
 - The Tokens page and `wisply tokens [today|<days>|all] [day|week|month]` group the used and saved tokens per day, week
   or month. Without a choice, spans up to 14 days stay per day and longer ones per week.
