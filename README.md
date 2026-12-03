@@ -278,6 +278,22 @@ into a short handoff (goal, latest request, decisions, open to-dos, last errors,
 it back right after the summary (`SessionStart` with `source: compact`). `wisply memory off` turns it off. How to
 compare 250k with 400k over two weeks: [docs/compact-ab.md](docs/compact-ab.md).
 
+## Sonnet codes, Opus advises
+
+Running everything on the biggest model is expensive. One command sets up a cheaper split for Claude Code:
+
+```
+wisply config models on      # same as: wisply setup --models on
+wisply config models off     # your settings from before come back
+wisply config models         # what is set now
+```
+
+It writes `"model": "sonnet"` and `"advisorModel": "opus"` into `~/.claude/settings.json` and two agents into
+`~/.claude/agents`: `Explore` searches on Haiku, `opus-hard` gets the tasks that are too hard for Sonnet. It does not
+set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, which would keep hard tasks off Opus. Agent files you wrote yourself stay as
+they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental in Claude Code and its calls count
+toward your limits. Off until you turn it on.
+
 ## Headroom: long logs in short
 
 A build, a test run or a server log can print thousands of lines, and the model pays for every one of them. Headroom

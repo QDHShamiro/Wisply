@@ -29,6 +29,9 @@
   cannot reach the repo it stops after 3 tries with the gh error. Exit 0 green, 1 red, 2 timeout or error.
 - `wisply wait until "<command>" --every 5s --timeout 10m` repeats a command until it succeeds; never a sleep loop.
 
+## Model split (only when the user asks)
+- `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state.
+
 ## Trouble
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
 - Something hangs: `wisply stop`; the background process starts again on the next call.
