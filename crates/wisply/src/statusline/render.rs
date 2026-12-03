@@ -215,6 +215,16 @@ pub fn with_extra(line: String, extra: Option<String>) -> String {
     }
 }
 
+pub fn with_task(line: String, task: Option<String>, clock: Option<String>, ascii: bool) -> String {
+    let under: Vec<String> = task.into_iter().chain(clock).collect();
+    let under = under.join(&format!(" {} ", paint(DIM, if ascii { "-" } else { "\u{b7}" })));
+    match (line.is_empty(), under.is_empty()) {
+        (_, true) => line,
+        (true, false) => under,
+        (false, false) => format!("{line}\n{under}"),
+    }
+}
+
 pub fn line(input: &Value, git: Option<&Git>, now: u64, cfg: &Config) -> String {
     let ctx = Ctx { input, git, now, cfg };
     let parts: Vec<String> =

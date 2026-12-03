@@ -8,6 +8,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- The status line shows how long the running task has taken and about how long it still takes, with a longest time:
+  `3m · ~4m left (max 12m)`. It warns when a task runs longer than that, says `done after 6m40s` when the answer is
+  there and counts running helpers. Wisply works this out itself from your own earlier tasks and the pace of the
+  task list, checks every guess against the real time and corrects the next one. Nothing leaves the PC and only
+  times, a size class and the first word of each task are kept. `wisply progress show` prints the same for other
+  AIs, `wisply progress stats` how often the guesses were right, `wisply statusline set time off` hides it and
+  `wisply statusline set german on` writes it in German. Run `wisply statusline on` once so the clock ticks every
+  5 seconds.
 - The Tokens page shows who saved what: the Wisply browser against Claude in Chrome, Headroom, rtk, memory and the
   code graph, the time saved, whether the advisor is on and how often it was asked, and requests, tokens and API price
   per model. Estimates are marked "ca." with the way they were worked out under each row.
