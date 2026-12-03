@@ -1,22 +1,4 @@
-import { frame } from "./graph-pace";
-import type { Stage } from "./graph-style";
-
-const SCALE = 0.5;
-const MAX_WIDE = 880;
-const GAP_S = 0.066;
-const SPIN = 0.037;
-const DIST = 50;
-const LIFT = 0.215;
-const FOV = 45;
-const PAN_AZIMUTH = 0.6;
-const PAN_LIFT = 0.35;
-const LIFT_MIN = 0.06;
-const LIFT_MAX = 0.6;
-const ZOOM = 0.18;
-const NEAR = 0.8;
-const AWAY = 1.25;
-
-export type Hole = { draw: (seconds?: number) => void; stop: () => void };
+import type { Pose } from "./graph-space-layout";
 
 const VERTEX = `
 attribute vec2 at;
@@ -139,10 +121,10 @@ void main(){
 }
 `;
 
-function build(gl: WebGLRenderingContext): WebGLProgram | null {
+export function build(gl: WebGLRenderingContext, vertex: string, fragment: string): WebGLProgram | null {
   const program = gl.createProgram();
   if (!program) return null;
-  for (const [kind, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+  for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
     const shader = gl.createShader(kind);
     if (!shader) return null;
     gl.shaderSource(shader, source);
@@ -153,73 +135,26 @@ function build(gl: WebGLRenderingContext): WebGLProgram | null {
   return gl.getProgramParameter(program, gl.LINK_STATUS) ? program : null;
 }
 
-const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
-
-/** The black hole behind the graph. Without a real GPU it removes its canvas and the plain nebula stays. */
-export function hole(canvas: HTMLCanvasElement, live: Stage): Hole | null {
-  const gl = canvas.getContext("webgl", { antialias: false, depth: false, failIfMajorPerformanceCaveat: true, preserveDrawingBuffer: false });
-  const program = gl && build(gl);
-  if (!gl || !program) {
-    canvas.remove();
-    return null;
-  }
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+/** The black hole behind the stars, drawn as the first thing of each frame. */
+export function hole(gl: WebGLRenderingContext): ((seconds: number, camera: Pose) => void) | null {
+  const program = build(gl, VERTEX, FRAGMENT);
+  if (!program) return null;
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const at = gl.getAttribLocation(program, "at");
-  gl.enableVertexAttribArray(at);
-  gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
   const [time, pos, right, up, fwd, lens] = ["uTime", "uPos", "uRight", "uUp", "uFwd", "uLens"].map((n) => gl.getUniformLocation(program, n));
-
-  let now = performance.now() / 1000;
-  let drawn = -1;
-  let dead = false;
-  const paint = () => {
-    const wide = canvas.clientWidth;
-    const tall = canvas.clientHeight;
-    if (dead || !wide || !tall) return;
-    const k = Math.min(SCALE, MAX_WIDE / wide);
-    const w = Math.max(1, Math.round(wide * k));
-    const h = Math.max(1, Math.round(tall * k));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-      gl.viewport(0, 0, w, h);
-    }
-    const cam = live.getCamera();
-    const azimuth = now * SPIN + (cam.x - 0.5) * PAN_AZIMUTH;
-    const lifted = clamp(LIFT + (cam.y - 0.5) * PAN_LIFT, LIFT_MIN, LIFT_MAX);
-    const dist = DIST * clamp(cam.ratio ** ZOOM, NEAR, AWAY);
-    const [sa, ca, sl, cl] = [Math.sin(azimuth), Math.cos(azimuth), Math.sin(lifted), Math.cos(lifted)];
-    const half = Math.tan((FOV * Math.PI) / 360);
-    gl.uniform1f(time, now);
-    gl.uniform3f(pos, dist * cl * sa, dist * sl, dist * cl * ca);
-    gl.uniform3f(right, ca, 0, -sa);
-    gl.uniform3f(up, -sl * sa, cl, -sl * ca);
-    gl.uniform3f(fwd, -cl * sa, -sl, -cl * ca);
-    gl.uniform2f(lens, half * (wide / tall), half);
+  return (seconds, camera) => {
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform1f(time, seconds);
+    gl.uniform3fv(pos, camera.pos);
+    gl.uniform3fv(right, camera.right);
+    gl.uniform3fv(up, camera.up);
+    gl.uniform3fv(fwd, camera.fwd);
+    gl.uniform2fv(lens, camera.lens);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-  const queue = frame(paint);
-  const resized = new ResizeObserver(queue);
-  resized.observe(canvas);
-  const lost = () => {
-    dead = true;
-    canvas.remove();
-  };
-  canvas.addEventListener("webglcontextlost", lost);
-  return {
-    draw: (seconds) => {
-      if (seconds === undefined) return queue();
-      if (seconds - drawn < GAP_S) return;
-      now = drawn = seconds;
-      queue();
-    },
-    stop: () => {
-      dead = true;
-      resized.disconnect();
-      canvas.removeEventListener("webglcontextlost", lost);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    },
   };
 }

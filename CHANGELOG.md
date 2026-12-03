@@ -11,8 +11,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The Tokens page shows who saved what: the Wisply browser against Claude in Chrome, Headroom, rtk, memory and the
   code graph, the time saved, whether the advisor is on and how often it was asked, and requests, tokens and API price
   per model. Estimates are marked "ca." with the way they were worked out under each row.
-- The graph in the dark theme has a black hole behind it that turns slowly and tilts a little when you drag or zoom.
-  Without a GPU it is left out and the old background stays.
+- The graph in the dark theme is 3D and looks like a star map: a black hole with its glowing disk, white stars joined
+  by a fine net, comets, and a name with its star count on the six biggest groups. Every star is one of your notes;
+  click one to see its real links in its group's colour. The net joins near neighbours, real links lie faintly under
+  it. Drag to turn, scroll to zoom. The light theme and a PC without a graphics card keep the flat graph.
 - `wisply config models on` sets Claude Code to code on Sonnet with Opus as advisor, search on Haiku and hand hard
   tasks to an Opus agent; `off` brings the earlier settings back. Off until you turn it on.
 - The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,

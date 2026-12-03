@@ -354,8 +354,18 @@ section + section { margin-top: 4px; }
 .legend label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
 .legend label:hover { color: var(--text); }
 .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.graph .sky, .graph .hole { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.graph .hole { opacity: 0.6; }
+.graph .sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.graph .space { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.graph .space:active { cursor: grabbing; }
+.graph .labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.graph .labels > span { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12.5px; color: #f2f0ec; text-shadow: 0 0 4px #000, 0 0 10px #000; }
+.graph .labels button, .graph .labels button:hover { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; background: none; border: 0; padding: 0; color: #f2f0ec; font: inherit; text-align: center; white-space: nowrap; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9); }
+.graph .labels button[hidden] { display: none; }
+.graph .labels b { display: block; font-weight: 600; font-size: 13px; }
+.graph .labels small { display: block; font-size: 12px; color: rgba(242, 240, 236, 0.55); }
+.graph .labels button:hover b { color: #f0a04b; }
+.graph .labels button.home, .graph .labels button.home:hover { background: rgba(20, 20, 22, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; padding: 4px 12px; backdrop-filter: blur(14px); }
+.graph .labels button.home b { font-weight: 500; font-size: 12px; }
 :root:not([data-theme="light"]) .graph .stage { background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--bg); }
 :root:not([data-theme="light"]) .graph aside .swatch { box-shadow: 0 0 8px 1px var(--c, transparent); }
 :root:not([data-theme="light"]) .graph aside a.team { color: var(--c); text-shadow: 0 0 12px var(--c); }
