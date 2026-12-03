@@ -120,6 +120,9 @@ impl Log {
         if state.0.is_none() || state.1 >= REOPEN_EVERY {
             state.0 = None;
             if fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES) {
+                if let Some(home) = self.path.parent() {
+                    crate::ledger::rotate(home);
+                }
                 let _ = fs::rename(&self.path, self.path.with_extension("old.jsonl"));
             }
             *state = (OpenOptions::new().create(true).append(true).open(&self.path).ok(), 0);

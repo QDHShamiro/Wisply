@@ -51,7 +51,7 @@ function governor(live: Stage): { gap: () => number; stop: () => void } {
 
 export type Watch = (change: (on: boolean) => void) => () => void;
 
-const gaming: Watch = (change) => {
+export const gaming: Watch = (change) => {
   const poll = () =>
     overview().then(
       (o) => change(o?.pc.game_mode ?? false),

@@ -1,6 +1,7 @@
 import { board, call, plain, type TokenData } from "../api";
 import { h, mount, pick } from "../dom";
 import { T } from "../text";
+import { savers } from "./savers";
 import { skillsSection } from "./seen";
 
 type Lesson = { sig: string; cmd: string; target: string; kind: string; fix: string; ups: number; downs: number };
@@ -101,6 +102,33 @@ function kinds(d: TokenData): HTMLElement {
   );
 }
 
+function commands(d: TokenData): HTMLElement | null {
+  if (!d.cmds?.length) return null;
+  const most = Math.max(1, ...d.cmds.map((c) => c.without ?? c.used));
+  return h(
+    "section",
+    { class: "panel" },
+    h("h2", { style: "margin-top:0" }, T.tokens.every),
+    h(
+      "div",
+      { class: "krows" },
+      h("div", { class: "krow head" }, h("span", {}, T.tokens.cmd), h("span", {}, T.tokens.runs), h("span", {}, T.tokens.used), h("span", {}, T.tokens.without), h("span", {}, T.tokens.saved), h("span", {})),
+      d.cmds.map((c) =>
+        h(
+          "div",
+          { class: "krow" },
+          h("code", { class: "name" }, c.cmd),
+          h("span", {}, c.runs.toLocaleString("en-US")),
+          h("span", {}, short(c.used)),
+          h("span", { class: "faint" }, c.without === null ? "–" : short(c.without)),
+          h("span", { class: c.saved ? "good" : "faint" }, c.saved === null ? "–" : `${short(c.saved)} · ${pct(c.saved, c.without ?? 0)}%`),
+          h("span", { class: "meter" }, h("span", { class: "used", style: `width:${(100 * c.used) / most}%` }), c.saved ? h("span", { class: "saved", style: `width:${(100 * c.saved) / most}%` }) : null),
+        ),
+      ),
+    ),
+  );
+}
+
 function extras(d: TokenData): HTMLElement | null {
   const lines = [
     d.routines ? T.tokens.routines(d.routines.runs, short(d.routines.saved)) : "",
@@ -152,8 +180,9 @@ export async function tokens(view: HTMLElement): Promise<void> {
       mount(body, h("div", { class: "error" }, (e as Error).message));
       return;
     }
+    const who = savers(range);
     if (!d.runs) {
-      mount(body, h("div", { class: "empty" }, T.tokens.none));
+      mount(body, h("div", { class: "empty" }, T.tokens.none), who);
       return;
     }
     mount(
@@ -166,9 +195,12 @@ export async function tokens(view: HTMLElement): Promise<void> {
         stat(T.tokens.without, short(d.without), T.tokens.withoutNote),
         stat(T.tokens.commands, d.runs.toLocaleString("en-US"), d.title.replace(/^Wisply tokens, /, "")),
       ),
+      d.gap ? h("p", { class: "faint" }, `Note: ${d.gap}`) : null,
+      who,
       chart(d, range),
       kinds(d),
       extras(d),
+      commands(d),
       h("p", { class: "footnote" }, T.tokens.how(d.page.toLocaleString("en-US"), d.screenshot.toLocaleString("en-US"), d.video.toLocaleString("en-US"))),
     );
   };

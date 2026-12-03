@@ -416,6 +416,7 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "unlearn" => unlearn(d, c)?,
         "settings" => Value::Object(config::load(&d.home)),
         "tokens" => super::super::tokens::board(d, c.pos.get(1).map_or("7", String::as_str))?,
+        "savers" => super::super::tokens::savers_board(d, c.pos.get(1).map_or("7", String::as_str))?,
         "blind" => super::blind::open(d),
         "blind-pick" => super::blind::pick(d, c)?,
         _ => return Err(Fail::hint("what should the board show?", USAGE)),
