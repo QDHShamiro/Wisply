@@ -337,8 +337,9 @@ fn memory_keeps_notes_and_todos_in_memory_db() {
     let late = "Abgabe bis 1.1.2020";
     assert_eq!(home.run(&["todo", "add", late, "--list", "release"]).1, "to-do #2 added to release");
     let (_, stale) = home.run(&["todo", "tidy"]);
-    let want = format!("1 of 2 open to-dos look stale (nothing closed):\n#2 date 2020-01-01 passed: {late}\n");
-    assert!(stale.starts_with(&want), "{stale}");
+    assert!(stale.starts_with("1 of 2 open to-dos look stale, in 1 project. Nothing closed."), "{stale}");
+    assert!(stale.contains(&format!("\n  #2 date 2020-01-01 passed: {late}\n")), "{stale}");
+    assert!(stale.contains("keep: wisply todo tidy --keep 2   drop: wisply todo tidy --drop 2"), "{stale}");
     assert_eq!(home.run(&["todo", "tidy", "--drop", "2"]).1, format!("#2 is dropped: {late}"));
     assert_eq!(home.run(&["todo", "close", "1"]).1, "#1 is done: ship it");
     assert_eq!(home.run(&["todo", "reopen", "1"]).1, "#1 is todo: ship it");

@@ -9,7 +9,7 @@ use super::{LINE, LONG_TODOS, TASK_SHORT, ident, is_ident, project, todo_digest,
 
 pub const TODO_HELP: &str = "wisply todo | todo add \"task\" [--kind bug|feature|task|idea] [--prio high|mid|low] [--list name] \
      | todo done|doing|drop|open <id> [note] | todo wait <id> restart|you | todo prio|kind <id> <value> \
-     | todo note <id> \"text\" | todo undo <id> | todo tidy [--done 3,7] [--drop 4] | todo --full (every line of a long list)";
+     | todo note <id> \"text\" | todo undo <id> | todo tidy [--done 3,7] [--drop 4] [--keep 5] | todo --full (every line of a long list)";
 const BUG_HELP: &str = "wisply bug add <server> \"what is broken\" [--prio high|mid|low] | wisply bug [server]";
 const LIST_HELP: &str = "wisply list [--server s] [--kind bug] [--warn] [--done] | list servers | list check [server] \
      | list ignore <id> | list on|off <server> | list log <server> <path> | list accept|reject <id>";

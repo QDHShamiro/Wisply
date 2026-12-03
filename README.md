@@ -221,8 +221,9 @@ vault/
   and keeps up to 3 hints for that project: the same file read three times, the same error twice, code edited and never
   built or tested, huge tool outputs. The next session of any AI in that project starts with them. `config coach off`
   turns it off.
-- **`todo tidy`** lists to-dos whose date has passed or that sat untouched for 14 days. It never closes anything on its
-  own: `todo tidy --done 3,7` or `--drop 4` does that, `todo undo 4` takes it back.
+- **`todo tidy`** lists to-dos whose date has passed or that sat untouched for 14 days, grouped by project, so one
+  answer per project settles the whole group. It never closes anything on its own: `todo tidy --done 3,7` or
+  `--drop 4` does that, `todo undo 4` takes it back, and `--keep 5` marks a to-do as still wanted for 14 more days.
 - Keys and passwords are cut out before anything is saved. Everything stays on your computer.
 
 ### Code map: know the project before reading it
@@ -515,7 +516,9 @@ pc 72/100 · RAM 87 % (brave 6.1 GB) · C: 18 GB free · 6 autostarts · ping 1.
 `done`, `limit`, `error`), time since the last change, tokens, estimated cost and the last line (keys, tokens, mail
 addresses and paths are masked). The window has an Agents page and the status line a field like
 `agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
-Claude transcripts; the cost is an estimate from public per-model prices.
+Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
+that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
+session keeps its talk (`claude attach <id>`).
 
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
