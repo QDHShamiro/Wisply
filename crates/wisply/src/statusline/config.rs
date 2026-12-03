@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-pub const SEGMENTS: [&str; 13] = [
+pub const SEGMENTS: [&str; 14] = [
     "branch",
     "sync",
     "github",
@@ -15,16 +15,19 @@ pub const SEGMENTS: [&str; 13] = [
     "limit5h",
     "limitweek",
     "progress",
+    "time",
     "pc",
     "agents",
 ];
 const OFF_BY_DEFAULT: [&str; 1] = ["repo"];
 const ASCII: &str = "ascii";
+const GERMAN: &str = "german";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub enabled: bool,
     pub ascii: bool,
+    pub german: bool,
     segments: Map<String, Value>,
 }
 
@@ -39,7 +42,7 @@ fn file(home: &Path) -> PathBuf {
 impl Config {
     pub fn defaults() -> Self {
         let segments = SEGMENTS.iter().map(|s| ((*s).to_string(), json!(!OFF_BY_DEFAULT.contains(s)))).collect();
-        Config { enabled: true, ascii: false, segments }
+        Config { enabled: true, ascii: false, german: false, segments }
     }
 
     pub fn load(home: &Path) -> Self {
@@ -52,6 +55,9 @@ impl Config {
         if let Some(on) = saved.get(ASCII).and_then(Value::as_bool) {
             cfg.ascii = on;
         }
+        if let Some(on) = saved.get(GERMAN).and_then(Value::as_bool) {
+            cfg.german = on;
+        }
         if let Some(Value::Object(segs)) = saved.get("segments") {
             for (name, value) in segs {
                 if let (true, Some(on)) = (SEGMENTS.contains(&name.as_str()), value.as_bool()) {
@@ -63,7 +69,7 @@ impl Config {
     }
 
     pub fn save(&self, home: &Path) -> Result<(), String> {
-        let value = json!({"enabled": self.enabled, ASCII: self.ascii, "segments": self.segments});
+        let value = json!({"enabled": self.enabled, ASCII: self.ascii, GERMAN: self.german, "segments": self.segments});
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n";
         let path = file(home);
         fs::create_dir_all(dir(home))
@@ -78,10 +84,12 @@ impl Config {
     pub fn set(&mut self, name: &str, on: bool) -> Result<(), String> {
         if name == ASCII {
             self.ascii = on;
+        } else if name == GERMAN {
+            self.german = on;
         } else if SEGMENTS.contains(&name) {
             self.segments.insert(name.to_string(), json!(on));
         } else {
-            return Err(format!("unknown segment '{name}' -> try: one of: {}, {ASCII}", SEGMENTS.join(", ")));
+            return Err(format!("unknown segment '{name}' -> try: one of: {}, {ASCII}, {GERMAN}", SEGMENTS.join(", ")));
         }
         Ok(())
     }
@@ -90,6 +98,7 @@ impl Config {
         let word = |on: bool| if on { "on" } else { "off" };
         let mut parts: Vec<String> = SEGMENTS.iter().map(|s| format!("{s} {}", word(self.shown(s)))).collect();
         parts.push(format!("{ASCII} {}", word(self.ascii)));
+        parts.push(format!("{GERMAN} {}", word(self.german)));
         parts.join(", ")
     }
 }

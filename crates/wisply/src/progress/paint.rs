@@ -1,3 +1,5 @@
+pub use super::turn::Clock;
+
 const STEP_SHOWN: usize = 36;
 const LAST_SHOWN: usize = 28;
 const BAR_CELLS: usize = 10;
@@ -54,6 +56,52 @@ fn bar(percent: i64) -> String {
     let cells =
         format!("{}{}", paint(shade(percent), &"=".repeat(filled)), paint(DIM, &"-".repeat(BAR_CELLS - filled)));
     format!("{}[{cells}]", paint(GREY, LABEL))
+}
+
+fn span(secs: u64, exact: bool) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 if exact && !secs.is_multiple_of(60) => format!("{}m{:02}s", secs / 60, secs % 60),
+        60..3600 => format!("{}m", (secs + 30) / 60),
+        _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+pub fn clock(clock: &Clock, ascii: bool, german: bool) -> String {
+    let pick = |en: &'static str, de: &'static str| if german { de } else { en };
+    let dot = if ascii { "-" } else { "\u{b7}" };
+    match clock {
+        Clock::Done { took } => {
+            let tick = if ascii { "ok" } else { "\u{2713}" };
+            let done = pick("done after", "fertig nach");
+            let waiting = pick("waiting for you", "wartet auf dich");
+            paint(LATE, &format!("{tick} {done} {} {dot} {waiting}", span(*took, true)))
+        }
+        Clock::Running { elapsed, left, late, helpers, helpers_left } => {
+            let mut parts = vec![paint(GREY, &span(*elapsed, false))];
+            parts.push(match left {
+                Some((left, max)) => {
+                    let (about, most) = (span(*left, false), span(*max, false));
+                    let text = if german {
+                        format!("noch ~{about} (max {most})")
+                    } else {
+                        format!("~{about} left (max {most})")
+                    };
+                    paint(BRIGHT, &text)
+                }
+                None => paint(GREY, pick("learning your pace", "lernt noch")),
+            });
+            if *late {
+                parts.push(paint(EARLY, pick("taking longer", "dauert l\u{e4}nger")));
+            }
+            if *helpers > 0 {
+                let word = if german || *helpers == 1 { pick("helper", "Helfer") } else { "helpers" };
+                let rest = helpers_left.map(|left| format!(" ~{}", span(left, false))).unwrap_or_default();
+                parts.push(paint(GREY, &format!("{helpers} {word}{rest}")));
+            }
+            parts.join(&format!(" {dot} "))
+        }
+    }
 }
 
 pub fn draw(percent: Option<i64>, count: &str, text: &str, last: Option<&str>, ascii: bool) -> Option<String> {
