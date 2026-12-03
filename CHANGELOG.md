@@ -13,6 +13,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   per model. Estimates are marked "ca." with the way they were worked out under each row.
 - The graph in the dark theme has a black hole behind it that turns slowly and tilts a little when you drag or zoom.
   Without a GPU it is left out and the old background stays.
+- `wisply config models on` sets Claude Code to code on Sonnet with Opus as advisor, search on Haiku and hand hard
+  tasks to an Opus agent; `off` brings the earlier settings back. Off until you turn it on.
 - The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
   a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
   change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart

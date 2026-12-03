@@ -2,6 +2,7 @@ mod agents;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
 mod migrate;
+pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
 mod reg;
@@ -23,6 +24,9 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let flag = |f: &str| args.iter().any(|a| a == f);
     if let Some(at) = args.iter().position(|a| a == "--compact") {
         return compact_only(&args[at + 1..]);
+    }
+    if let Some(at) = args.iter().position(|a| a == "--models") {
+        return models_only(&args[at + 1..]);
     }
     let global = flag("--register") || wisply_proto::home_var().is_none();
     let done = match first {
@@ -53,6 +57,19 @@ fn compact_only(rest: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!("wisply setup --compact: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn models_only(rest: &[String]) -> ExitCode {
+    match models::command(&claude_env::settings_file(), rest) {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("wisply setup --models: {e}");
             ExitCode::from(1)
         }
     }
