@@ -292,7 +292,8 @@ It writes `"model": "sonnet"` and `"advisorModel": "opus"` into `~/.claude/setti
 `~/.claude/agents`: `Explore` searches on Haiku, `opus-hard` gets the tasks that are too hard for Sonnet. It does not
 set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, which would keep hard tasks off Opus. Agent files you wrote yourself stay as
 they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental in Claude Code and its calls count
-toward your limits. Off until you turn it on.
+toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
+agents cannot start; the command says so and leaves that rule to you.
 
 ## Headroom: long logs in short
 
