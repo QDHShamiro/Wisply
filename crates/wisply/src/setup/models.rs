@@ -57,12 +57,22 @@ fn remove(path: &Path) -> Result<(), String> {
 }
 
 fn warnings(map: &Map<String, Value>) -> Vec<String> {
-    let Some(env) = map.get("env") else { return Vec::new() };
-    OVERRIDES
-        .iter()
-        .filter(|(key, _)| env.get(key).is_some())
-        .map(|(key, what)| format!("note: env {key} in the same file {what}"))
-        .collect()
+    let mut lines = Vec::new();
+    let denied = map.get("permissions").and_then(|p| p.get("deny")).and_then(Value::as_array);
+    if denied.is_some_and(|rules| rules.iter().filter_map(Value::as_str).any(|r| r == "Agent" || r == "Task")) {
+        lines.push(
+            "note: permissions.deny in the same file blocks the Agent tool: Haiku cannot search and opus-hard              cannot start, only the advisor works. remove \"Agent\" there to use them"
+                .to_string(),
+        );
+    }
+    let Some(env) = map.get("env") else { return lines };
+    lines.extend(
+        OVERRIDES
+            .iter()
+            .filter(|(key, _)| env.get(key).is_some())
+            .map(|(key, what)| format!("note: env {key} in the same file {what}")),
+    );
+    lines
 }
 
 fn on(file: &Path) -> Result<String, String> {
@@ -254,6 +264,17 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("agents/Explore.md")).unwrap(), "mine");
         assert_eq!(fs::read_to_string(dir.join("agents/opus-hard.md")).unwrap(), "edited");
         assert!(!claude_env::load(&file).unwrap().contains_key("advisorModel"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_blocked_agent_tool_is_said_and_left_alone() {
+        let dir = scratch("deny");
+        let file = dir.join("settings.json");
+        fs::write(&file, r#"{"permissions":{"deny":["Artifact","Agent"]}}"#).unwrap();
+        assert!(run(&file, "on").contains("blocks the Agent tool"));
+        assert!(command(&file, &[]).unwrap().contains("blocks the Agent tool"));
+        assert_eq!(claude_env::load(&file).unwrap()["permissions"]["deny"], json!(["Artifact", "Agent"]));
         let _ = fs::remove_dir_all(&dir);
     }
 
