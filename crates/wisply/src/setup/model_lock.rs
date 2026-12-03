@@ -9,6 +9,7 @@ use super::claude_env;
 pub const COMMAND: &str = "one-time-model.md";
 const EVENTS: [&str; 4] = ["PreModelSwitch", "PostModelSwitch", "UserPromptSubmit", "SessionEnd"];
 const OURS: &str = "setup --models hook";
+const LOCKED: &str = "Locked on Sonnet. Type /one-time-model, then /model.";
 const FREE: &str = "once";
 const FREE_MAX: usize = 20;
 const INPUT_MAX: u64 = 8 << 20;
@@ -113,11 +114,7 @@ pub fn on_event(file: &Path, state_file: &Path, event: &Value) -> Result<Option<
         if freed.is_some_and(|ids| ids.contains(&event["session_id"])) {
             return Ok(None);
         }
-        return Ok(Some(
-            "Wisply keeps this session on Sonnet. Type /one-time-model first, or switch the lock off: \
-             wisply config models off"
-                .into(),
-        ));
+        return Ok(Some(LOCKED.into()));
     }
     let mut map = claude_env::load(file)?;
     if map.get("model").and_then(Value::as_str) != Some("sonnet") {
@@ -133,13 +130,14 @@ pub fn hook(file: &Path, state_file: &Path) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let Ok(event) = serde_json::from_slice::<Value>(&input) else { return ExitCode::SUCCESS };
-    match on_event(file, state_file, &event) {
-        Ok(Some(why)) => {
-            eprintln!("{why}");
-            ExitCode::from(2)
-        }
-        _ => ExitCode::SUCCESS,
+    if let Ok(Some(why)) = on_event(file, state_file, &event) {
+        println!("{}", blocked(&why));
     }
+    ExitCode::SUCCESS
+}
+
+fn blocked(why: &str) -> Value {
+    json!({"decision": "block", "reason": why})
 }
 
 #[cfg(test)]
@@ -177,6 +175,12 @@ mod tests {
         }
         assert!(blocked(&switch("claude-opus-5-5", "a")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_block_is_one_clean_line() {
+        assert_eq!(blocked(LOCKED).to_string(), format!(r#"{{"decision":"block","reason":"{LOCKED}"}}"#));
+        assert!(LOCKED.len() < 60 && LOCKED.lines().count() == 1);
     }
 
     #[test]
