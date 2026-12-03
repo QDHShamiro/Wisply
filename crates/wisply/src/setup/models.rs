@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 
-use super::claude_env;
+use super::{claude_env, model_lock};
 
 const SETTINGS: [(&str, &str); 2] = [("model", "sonnet"), ("advisorModel", "opus")];
 const BEFORE: &str = "wisply-models.json";
@@ -38,7 +39,17 @@ Find the cause before you change code, make the change yourself, prove it with a
 Report what you changed, how you checked it and what is still open.
 ";
 
-const AGENTS: [(&str, &str); 2] = [("Explore.md", EXPLORE), ("opus-hard.md", HARD)];
+fn client() -> String {
+    model_lock::client(&std::env::current_exe().unwrap_or_default())
+}
+
+fn files() -> [(&'static str, &'static str, String); 3] {
+    [
+        ("agents", "Explore.md", EXPLORE.to_string()),
+        ("agents", "opus-hard.md", HARD.to_string()),
+        ("commands", model_lock::COMMAND, model_lock::command_file(&client())),
+    ]
+}
 
 fn folder(file: &Path) -> PathBuf {
     file.parent().map(Path::to_path_buf).unwrap_or_default()
@@ -91,8 +102,8 @@ fn on(file: &Path) -> Result<String, String> {
     let mut written = state.get("agents").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut lines = Vec::new();
     let mut plan = Vec::new();
-    for (name, body) in AGENTS {
-        let path = dir.join("agents").join(name);
+    for (folder, name, body) in files() {
+        let path = dir.join(folder).join(name);
         let ours = match fs::read_to_string(&path) {
             Ok(now) => now == body || written.get(name).and_then(Value::as_str) == Some(now.as_str()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
@@ -106,9 +117,10 @@ fn on(file: &Path) -> Result<String, String> {
         }
     }
     state.insert("agents".into(), Value::Object(written));
+    model_lock::add_hooks(&mut map, &client())?;
     claude_env::save(&state_file, state)?;
     for (path, body) in plan {
-        write(&path, body)?;
+        write(&path, &body)?;
     }
     for (key, value) in SETTINGS {
         map.insert(key.into(), json!(value));
@@ -119,7 +131,7 @@ fn on(file: &Path) -> Result<String, String> {
         0,
         format!(
             "models = on in {}: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the opus-hard agent\n\
-             new sessions use it. undo: wisply config models off",
+             /model is locked to Sonnet, /one-time-model unlocks one session. undo: wisply config models off",
             file.display()
         ),
     );
@@ -150,10 +162,11 @@ fn off(file: &Path) -> Result<String, String> {
             }
         }
     }
+    model_lock::remove_hooks(&mut map);
     claude_env::save(file, map)?;
-    for (name, _) in AGENTS {
+    for (folder, name, _) in files() {
         let Some(body) = state.get("agents").and_then(|a| a.get(name)).and_then(Value::as_str) else { continue };
-        let path = dir.join("agents").join(name);
+        let path = dir.join(folder).join(name);
         match fs::read_to_string(&path) {
             Ok(now) if now == body => remove(&path)?,
             Ok(_) => lines.push(format!("kept {}, you edited it", path.display())),
@@ -179,13 +192,18 @@ fn status(file: &Path) -> Result<String, String> {
         .filter(|(k, v)| map.get(*k).and_then(Value::as_str) != Some(*v))
         .map(|(k, _)| format!("{k} is {} now", text(map.get(*k))))
         .collect();
-    for (name, _) in AGENTS {
-        if !dir.join("agents").join(name).is_file() {
-            changed.push(format!("agents/{name} is missing"));
+    for (folder, name, _) in files() {
+        if !dir.join(folder).join(name).is_file() {
+            changed.push(format!("{folder}/{name} is missing"));
         }
     }
+    if !model_lock::present(&map) {
+        changed.push("the model lock hooks are missing".to_string());
+    }
     let mut lines = vec![if changed.is_empty() {
-        "models = on (Sonnet codes, Opus advises, Haiku searches, Opus takes hard tasks)".to_string()
+        "models = on (Sonnet codes and is locked, Opus advises, Haiku searches, Opus takes hard tasks)
+         /one-time-model unlocks /model for one session"
+            .to_string()
     } else {
         format!("models = partly on: {}. set it again: wisply config models on", changed.join(", "))
     }];
@@ -193,11 +211,16 @@ fn status(file: &Path) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+pub fn hook(file: &Path) -> ExitCode {
+    model_lock::hook(file, &folder(file).join(BEFORE))
+}
+
 pub fn command(file: &Path, args: &[String]) -> Result<String, String> {
     match args.first().map(|a| a.to_lowercase()).as_deref() {
         None => status(file),
         Some("on") => on(file),
         Some("off") => off(file),
+        Some("once") => model_lock::free(&folder(file).join(BEFORE), args.get(1).map_or("", String::as_str)),
         Some(other) => Err(format!("'{other}' is not on or off, use wisply config models on")),
     }
 }
@@ -231,6 +254,7 @@ mod tests {
             (&json!("sonnet"), &json!("opus"), &json!("1"))
         );
         assert!(!map["env"].as_object().unwrap().contains_key(FORCE));
+        assert!(model_lock::present(&map) && dir.join("commands/one-time-model.md").is_file());
         assert!(fs::read_to_string(dir.join("agents/Explore.md")).unwrap().contains("model: haiku"));
         assert!(fs::read_to_string(dir.join("agents/opus-hard.md")).unwrap().contains("model: opus"));
         assert!(command(&file, &[]).unwrap().starts_with("models = on"));
@@ -240,6 +264,7 @@ mod tests {
         assert!(!map.contains_key("advisorModel"));
         assert_eq!(map["z"], 1);
         assert!(!dir.join("agents/Explore.md").exists() && !dir.join("agents/opus-hard.md").exists());
+        assert!(!dir.join("commands/one-time-model.md").exists() && !map.contains_key("hooks"));
         assert!(!dir.join(BEFORE).exists());
         assert!(run(&file, "off").contains("nothing changed"));
         let _ = fs::remove_dir_all(&dir);

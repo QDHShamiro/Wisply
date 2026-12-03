@@ -30,7 +30,7 @@
 - `wisply wait until "<command>" --every 5s --timeout 10m` repeats a command until it succeeds; never a sleep loop.
 
 ## Model split (only when the user asks)
-- `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
+- `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. While on, `/model` is locked to Sonnet: the user types `/one-time-model` to unlock one session, never unlock or turn it off yourself. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
 
 ## Trouble
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
