@@ -2,6 +2,7 @@ mod agents;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
 mod migrate;
+pub(crate) mod model_lock;
 pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
@@ -63,6 +64,9 @@ fn compact_only(rest: &[String]) -> ExitCode {
 }
 
 fn models_only(rest: &[String]) -> ExitCode {
+    if rest.first().is_some_and(|a| a == "hook") {
+        return models::hook(&claude_env::settings_file());
+    }
     match models::command(&claude_env::settings_file(), rest) {
         Ok(text) => {
             println!("{text}");

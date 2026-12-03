@@ -288,6 +288,10 @@ wisply config models off     # your settings from before come back
 wisply config models         # what is set now
 ```
 
+While it is on, `/model` is locked to Sonnet. Type `/one-time-model` in Claude Code, then `/model`: you can pick any
+model for that one session, and new sessions start on Sonnet again. The lock is a Claude Code `PreModelSwitch` hook
+(version 2.1.251 or newer). Starting with `claude --model opus` is not blocked. `off` removes the lock and the command.
+
 It writes `"model": "sonnet"` and `"advisorModel": "opus"` into `~/.claude/settings.json` and two agents into
 `~/.claude/agents`: `Explore` searches on Haiku, `opus-hard` gets the tasks that are too hard for Sonnet. It does not
 set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, which would keep hard tasks off Opus. Agent files you wrote yourself stay as

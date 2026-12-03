@@ -10,6 +10,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Added
 - `wisply config models on` sets Claude Code to code on Sonnet with Opus as advisor, search on Haiku and hand hard
   tasks to an Opus agent; `off` brings the earlier settings back. Off until you turn it on.
+- While that split is on, `/model` is locked to Sonnet. `/one-time-model` unlocks it for the running session only; new
+  sessions start on Sonnet again. Needs Claude Code 2.1.251 or newer.
 - The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
   a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
   change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart
