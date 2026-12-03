@@ -8,6 +8,7 @@ import { box, brief, nameless, spread, type Spot } from "./graph-names";
 import { frame, idle } from "./graph-pace";
 import { scatter } from "./graph-place";
 import { sky } from "./graph-sky";
+import { space } from "./graph-space";
 import { stamp, steps, upTo } from "./graph-time";
 import { crown, grow, LABEL_MIN, LABEL_SIZE, lift, rgba, stage, veil, type Crown } from "./graph-style";
 
@@ -25,6 +26,7 @@ const CROSS = 0.4;
 const PLATES = 24;
 const CENTER_MS = 350;
 const VIEW_FALLBACK = 640;
+let flat = false;
 
 export async function graph(view: HTMLElement, project?: string): Promise<() => void> {
   const tones = { label: css("--g-label"), dim: css("--g-dim"), edge: css("--g-edge"), edgeOn: css("--g-edge-on"), back: css("--g-back"), backLine: css("--g-back-line"), shadow: css("--g-shadow") };
@@ -32,10 +34,13 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   const data = await board<GraphData>("graph", ...(project ? [project] : []));
   const big = document.documentElement.dataset.theme !== "light";
   const { g, colors, names } = seed(data, css("--g-other"), big ? NEON : undefined);
-  tint(g, scatter(g), colors, rgba(tones.edge), CROSS);
+  const home = scatter(g);
+  tint(g, home, colors, rgba(tones.edge), CROSS);
   const k = big ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK)) : 1;
   forget();
   const dome = big ? h("canvas", { class: "sky" }) : null;
+  const stars = h("canvas", { class: "space" });
+  const tags = h("div", { class: "labels" });
   const canvas = h("div", { class: "canvas" });
   const upper = h("div", { class: "canvas", style: "pointer-events:none" });
   const info = h("span", { class: "info" });
@@ -64,7 +69,8 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   let naming = 0;
   let wide = false;
   const count = () => {
-    info.textContent = T.graph.nodes(g.order - filter.gone.size, g.order, g.size - filter.cut.size);
+    const [nodes, edges] = deepSpace ? deepSpace.counts() : [g.order - filter.gone.size, g.size - filter.cut.size];
+    info.textContent = T.graph.nodes(nodes, g.order, edges);
   };
   let plates = "";
   const seen = (spots: Spot[]) => {
@@ -125,6 +131,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     });
   };
   const light = () => {
+    if (deepSpace) return deepSpace.light(focus, hover);
     const lit = spot(focus ?? hover, focus === null ? null : hover) > 0;
     if (lit !== glow) live.setNodesState(loudKeys, { mute: lit });
     glow = lit;
@@ -138,6 +145,10 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     live.scheduleRender();
   };
   const redraw = frame(() => {
+    if (deepSpace) {
+      if (deepSpace.sift(shown)) count();
+      return;
+    }
     const moved = filter.sift(shown);
     if (!moved.length) return;
     count();
@@ -169,6 +180,15 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     else if (a.kind === "project") go(`#/p/${enc(a.group)}`);
   };
 
+  const loose = h("input", {
+    type: "checkbox",
+    checked: orphans,
+    onchange: (e: Event) => {
+      orphans = (e.target as HTMLInputElement).checked;
+      redraw();
+    },
+  }) as HTMLInputElement;
+
   const toggles = h(
     "div",
     { class: "legend" },
@@ -188,19 +208,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
         T.graph.kinds[k],
       ),
     ),
-    h(
-      "label",
-      {},
-      h("input", {
-        type: "checkbox",
-        checked: orphans,
-        onchange: (e: Event) => {
-          orphans = (e.target as HTMLInputElement).checked;
-          redraw();
-        },
-      }),
-      T.graph.orphans,
-    ),
+    h("label", {}, loose, T.graph.orphans),
   );
 
   const overview = () => {
@@ -274,6 +282,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   };
 
   const center = (n: string) => {
+    if (deepSpace) return deepSpace.center(n);
     const d = live.getNodeDisplayData(n);
     if (!d) return;
     const reach = g.filterNeighbors(n, (m) => !filter.gone.has(m)).map((m) => {
@@ -289,7 +298,10 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     if (n) {
       detail(n);
       center(n);
-    } else overview();
+    } else {
+      overview();
+      deepSpace?.center(null);
+    }
   };
 
   const find = h("input", {
@@ -321,17 +333,39 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
       redraw();
     },
   });
+  const deepSpace =
+    big && !flat
+      ? space(stars, tags, g, home, packs(g, colors, names), {
+          hover: (n) => {
+            hover = n;
+            light();
+          },
+          click: (n) => pick(n),
+          open: (n) => open(n),
+          lost: () => {
+            flat = true;
+            mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.lost));
+          },
+        })
+      : null;
+  orphans = loose.checked = deepSpace !== null;
   mount(
     view,
     h(
       "div",
       { class: "graph" },
-      h("div", { class: "stage" }, dome, canvas, upper, h("div", { class: "tools" }, find, info), h("div", { class: "hint-box" }, T.graph.focus), t1 > t0 ? h("div", { class: "time" }, slider, label) : null),
+      h("div", { class: "stage" }, deepSpace ? [stars, tags] : [dome, canvas, upper], h("div", { class: "tools" }, find, info), h("div", { class: "hint-box" }, deepSpace ? T.graph.focusSpace : T.graph.focus), t1 > t0 ? h("div", { class: "time" }, slider, label) : null),
       side,
     ),
   );
   const teams = packs(g, colors, names);
   overview();
+
+  if (deepSpace) {
+    deepSpace.sift(shown);
+    count();
+    return () => deepSpace.stop();
+  }
 
   const live = stage(g, canvas, tones, k);
   const filter = curtain(g, live);
