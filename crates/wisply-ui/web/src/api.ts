@@ -216,6 +216,15 @@ export type GraphData = { nodes: [string, string, string, string, number][]; edg
 export type LiveRow = { sid: string; cmd: string; ref: string; ok: boolean; error?: string; t: string; age: number; count: number; project?: string; title?: string };
 export type Live = { sessions: LiveRow[]; working_s: number; poll_ms: number };
 export type TokenGroup = { name: string; runs: number; used: number; without: number | null; saved: number | null };
+export type Savers = {
+  title: string;
+  rows: { id: string; runs: number; used: number | null; saved: number | null; exact: boolean }[];
+  time: { turns: number; turn_s: number; seconds: number } | null;
+  advisor: { on: string | null; calls: number; tokens: number };
+  models: { model: string; requests: number; tokens: number; cached: number; usd: number | null }[];
+  cheaper_usd: number;
+  bases: { recall: number; grep: number; code: number };
+};
 export type TokenData = {
   title: string;
   daily: boolean;

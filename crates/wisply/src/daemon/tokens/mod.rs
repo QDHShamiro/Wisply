@@ -1,7 +1,9 @@
 mod claude;
 mod import;
 mod num;
+mod savers;
 pub(in crate::daemon) mod transcript;
+mod usage;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -362,6 +364,10 @@ pub fn board(d: &Daemon, word: &str) -> Result<Value, Fail> {
     let (since, title, daily) = span(&word.to_lowercase())?;
     let (days, est) = read_days(&d.home, &since);
     Ok(data(&d.home, &summarize(&days, &est), &title, daily, &since))
+}
+
+pub fn savers_board(d: &Daemon, word: &str) -> Result<Value, Fail> {
+    savers::board(&d.home, word)
 }
 
 pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {

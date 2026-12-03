@@ -19,7 +19,7 @@ mod learner;
 mod list;
 mod listview;
 mod projects;
-mod room;
+pub(super) mod room;
 mod seen;
 mod stale;
 mod status;

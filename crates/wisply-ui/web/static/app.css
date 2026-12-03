@@ -354,7 +354,8 @@ section + section { margin-top: 4px; }
 .legend label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
 .legend label:hover { color: var(--text); }
 .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.graph .sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.graph .sky, .graph .hole { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.graph .hole { opacity: 0.6; }
 :root:not([data-theme="light"]) .graph .stage { background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--bg); }
 :root:not([data-theme="light"]) .graph aside .swatch { box-shadow: 0 0 8px 1px var(--c, transparent); }
 :root:not([data-theme="light"]) .graph aside a.team { color: var(--c); text-shadow: 0 0 12px var(--c); }
@@ -445,6 +446,14 @@ section + section { margin-top: 4px; }
 .meter .used { background: var(--faint); }
 .meter .saved { background: var(--good); }
 .facts { margin: 14px 0 0; padding-left: 18px; color: var(--muted); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) 80px 130px; gap: 4px 14px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+.srow > span:nth-child(n+2):nth-child(-n+3) { text-align: right; }
+.srow .name { font-weight: 500; }
+.srow .why { grid-column: 1 / -1; font-size: 12.5px; color: var(--faint); }
+.srow.head { border-top: 0; color: var(--faint); font-size: 12.5px; padding-top: 0; }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 90px); gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+.mrow > span:nth-child(n+2) { text-align: right; }
+.mrow.head { border-top: 0; color: var(--faint); font-size: 12.5px; padding-top: 0; }
 .facts li + li { margin-top: 4px; }
 .chip code { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
 .footnote { color: var(--faint); font-size: 12.5px; line-height: 1.6; max-width: 760px; }
@@ -452,6 +461,8 @@ section + section { margin-top: 4px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .krow { grid-template-columns: 1fr 60px 90px; }
   .krow > span:nth-child(n+4) { display: none; }
+  .mrow { grid-template-columns: minmax(0, 1fr) repeat(2, 80px); }
+  .mrow > span:nth-child(n+4) { display: none; }
 }
 
 :root[data-theme="light"] #nav a.on { background: var(--accent-soft); color: var(--accent); }

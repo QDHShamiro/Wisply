@@ -3,6 +3,7 @@ import { ago, enc, go, h, mount } from "../dom";
 import { T } from "../text";
 import { KINDS, NEON, forget, packs, seed, swell, tint, type Attrs, type Kind } from "./graph-data";
 import { curtain, fit, spotlight } from "./graph-light";
+import { hole } from "./graph-hole";
 import { motion } from "./graph-motion";
 import { box, brief, nameless, spread, type Spot } from "./graph-names";
 import { frame, idle } from "./graph-pace";
@@ -36,6 +37,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   const k = big ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK)) : 1;
   forget();
   const dome = big ? h("canvas", { class: "sky" }) : null;
+  const deep = big ? h("canvas", { class: "hole" }) : null;
   const canvas = h("div", { class: "canvas" });
   const upper = h("div", { class: "canvas", style: "pointer-events:none" });
   const info = h("span", { class: "info" });
@@ -326,7 +328,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     h(
       "div",
       { class: "graph" },
-      h("div", { class: "stage" }, dome, canvas, upper, h("div", { class: "tools" }, find, info), h("div", { class: "hint-box" }, T.graph.focus), t1 > t0 ? h("div", { class: "time" }, slider, label) : null),
+      h("div", { class: "stage" }, deep, dome, canvas, upper, h("div", { class: "tools" }, find, info), h("div", { class: "hint-box" }, T.graph.focus), t1 > t0 ? h("div", { class: "time" }, slider, label) : null),
       side,
     ),
   );
@@ -341,6 +343,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   place();
   count();
   const heaven = dome ? sky(dome, live, { ring: css("--g-ring"), dust: css("--g-dust") }) : null;
+  const abyss = deep ? hole(deep, live) : null;
   const drive = big
     ? motion({
         live,
@@ -348,17 +351,20 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
         busy: () => glow,
         paint: (seconds) => {
           heaven?.draw(seconds);
+          abyss?.draw(seconds);
           if (glow) over?.scheduleRender();
         },
         settle: name,
       })
     : null;
   heaven?.draw();
+  abyss?.draw();
   naming = window.setTimeout(name, NAME_MS);
   live.getCamera().on("updated", (state) => {
     if (drive?.own()) return;
     drive?.poke();
     heaven?.draw();
+    abyss?.draw();
     clearTimeout(naming);
     naming = window.setTimeout(name, NAME_MS);
     if (!glow) return;
@@ -385,6 +391,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     drive?.stop();
     cool();
     over?.kill();
+    abyss?.stop();
     live.kill();
   };
 }

@@ -8,6 +8,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- The Tokens page shows who saved what: the Wisply browser against Claude in Chrome, Headroom, rtk, memory and the
+  code graph, the time saved, whether the advisor is on and how often it was asked, and requests, tokens and API price
+  per model. Estimates are marked "ca." with the way they were worked out under each row.
+- The graph in the dark theme has a black hole behind it that turns slowly and tilts a little when you drag or zoom.
+  Without a GPU it is left out and the old background stays.
 - The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
   a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
   change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart

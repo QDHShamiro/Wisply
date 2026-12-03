@@ -1,6 +1,7 @@
 import { board, call, plain, type TokenData } from "../api";
 import { h, mount, pick } from "../dom";
 import { T } from "../text";
+import { savers } from "./savers";
 import { skillsSection } from "./seen";
 
 type Lesson = { sig: string; cmd: string; target: string; kind: string; fix: string; ups: number; downs: number };
@@ -179,8 +180,9 @@ export async function tokens(view: HTMLElement): Promise<void> {
       mount(body, h("div", { class: "error" }, (e as Error).message));
       return;
     }
+    const who = savers(range);
     if (!d.runs) {
-      mount(body, h("div", { class: "empty" }, T.tokens.none));
+      mount(body, h("div", { class: "empty" }, T.tokens.none), who);
       return;
     }
     mount(
@@ -194,6 +196,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
         stat(T.tokens.commands, d.runs.toLocaleString("en-US"), d.title.replace(/^Wisply tokens, /, "")),
       ),
       d.gap ? h("p", { class: "faint" }, `Note: ${d.gap}`) : null,
+      who,
       chart(d, range),
       kinds(d),
       extras(d),
