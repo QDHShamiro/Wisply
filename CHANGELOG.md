@@ -12,7 +12,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   code graph, the time saved, whether the advisor is on and how often it was asked, and requests, tokens and API price
   per model. Estimates are marked "ca." with the way they were worked out under each row.
 - The graph in the dark theme is 3D and looks like a star map: a black hole with its glowing disk, white stars joined
-  by a fine net, comets, and a name with its star count on the six biggest groups. Every star is one of your notes;
+  by a fine net, comets, and a name with its star count on the six biggest groups. Every note is a star, unlinked ones too;
   click one to see its real links in its group's colour. The net joins near neighbours, real links lie faintly under
   it. Drag to turn, scroll to zoom. The light theme and a PC without a graphics card keep the flat graph.
 - `wisply config models on` sets Claude Code to code on Sonnet with Opus as advisor, search on Haiku and hand hard

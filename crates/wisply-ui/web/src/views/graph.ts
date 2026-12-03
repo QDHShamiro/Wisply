@@ -180,6 +180,15 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     else if (a.kind === "project") go(`#/p/${enc(a.group)}`);
   };
 
+  const loose = h("input", {
+    type: "checkbox",
+    checked: orphans,
+    onchange: (e: Event) => {
+      orphans = (e.target as HTMLInputElement).checked;
+      redraw();
+    },
+  }) as HTMLInputElement;
+
   const toggles = h(
     "div",
     { class: "legend" },
@@ -199,19 +208,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
         T.graph.kinds[k],
       ),
     ),
-    h(
-      "label",
-      {},
-      h("input", {
-        type: "checkbox",
-        checked: orphans,
-        onchange: (e: Event) => {
-          orphans = (e.target as HTMLInputElement).checked;
-          redraw();
-        },
-      }),
-      T.graph.orphans,
-    ),
+    h("label", {}, loose, T.graph.orphans),
   );
 
   const overview = () => {
@@ -351,6 +348,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
           },
         })
       : null;
+  orphans = loose.checked = deepSpace !== null;
   mount(
     view,
     h(

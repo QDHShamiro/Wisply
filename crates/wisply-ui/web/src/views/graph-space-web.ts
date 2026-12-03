@@ -51,8 +51,8 @@ export function web(g: Net, home: Map<string, string>) {
   const stars = new Float32Array(keys.length * POINT_STRIDE);
   const glow = new Float32Array(keys.length);
   keys.forEach((_, i) => {
-    const size = hub.has(i) ? 2.2 + rand() * 1.2 : main.has(i) ? 0.32 + Math.pow(rand(), 3) * 0.9 : 0.18 + rand() * 0.18;
-    glow[i] = hub.has(i) ? 1 : main.has(i) ? 0.3 + rand() * 0.55 : 0.05 + rand() * 0.11;
+    const size = hub.has(i) ? 2.2 + rand() * 1.2 : main.has(i) ? 0.32 + Math.pow(rand(), 3) * 0.9 : 0.24 + rand() * 0.2;
+    glow[i] = hub.has(i) ? 1 : main.has(i) ? 0.3 + rand() * 0.55 : 0.3 + rand() * 0.25;
     stars.set([at[i * 3], at[i * 3 + 1], at[i * 3 + 2], ...STAR, size, rand(), glow[i], hub.has(i) ? 1 : 0, 0], i * POINT_STRIDE);
   });
 
