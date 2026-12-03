@@ -24,6 +24,8 @@ pub(in crate::daemon) const IMAGE: &[(&str, i64)] = &[("shot", 700), ("frames", 
 const BAR: f64 = 24.0;
 const WEEKS: usize = 12;
 const DAILY_MAX: usize = 14;
+const DAY_BARS: usize = 31;
+const MONTHS: usize = 24;
 const TOP: usize = 5;
 
 const GROUPS: &[(&str, &[&str])] = &[
@@ -171,15 +173,40 @@ fn gap(s: &Sum, since: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-fn buckets(days: &BTreeMap<String, [i64; 2]>, daily: bool) -> Vec<(i64, i64, i64)> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Day,
+    Week,
+    Month,
+}
+
+impl By {
+    fn word(self) -> &'static str {
+        match self {
+            By::Day => "day",
+            By::Week => "week",
+            By::Month => "month",
+        }
+    }
+}
+
+fn buckets(days: &BTreeMap<String, [i64; 2]>, by: By) -> Vec<(i64, i64, i64)> {
     let mut out: BTreeMap<i64, [i64; 2]> = BTreeMap::new();
     for (day, [used, saved]) in days {
         let Some(d) = day_no(day) else { continue };
-        let key = if daily { d } else { d - weekday(d) };
+        let key = match by {
+            By::Day => d,
+            By::Week => d - weekday(d),
+            By::Month => day.get(..7).and_then(|m| day_no(&format!("{m}-01"))).unwrap_or(d),
+        };
         let b = out.entry(key).or_default();
         *b = [b[0] + used, b[1] + saved];
     }
-    let keep = if daily { DAILY_MAX } else { WEEKS };
+    let keep = match by {
+        By::Day => DAY_BARS,
+        By::Week => WEEKS,
+        By::Month => MONTHS,
+    };
     let skip = out.len().saturating_sub(keep);
     out.into_iter().skip(skip).map(|(k, [u, v])| (k, u, v)).collect()
 }
@@ -210,7 +237,7 @@ fn row(name: &str, runs: &str, used: &str, alt: &str, saved: &str) -> String {
     format!("{name:<24} {runs:>6} {used:>8} {alt:>17} {saved:>8}")
 }
 
-fn report(home: &Path, s: &Sum, title: &str, daily: bool, since: &str, cmds: bool) -> String {
+fn report(home: &Path, s: &Sum, title: &str, by: By, since: &str, cmds: bool) -> String {
     if s.runs == 0 {
         return format!("{title}: no Wisply commands logged");
     }
@@ -241,14 +268,16 @@ fn report(home: &Path, s: &Sum, title: &str, daily: bool, since: &str, cmds: boo
         row("total", &commas(total[0]), &short(total[1] as f64), &short(total[2] as f64), &short(saved as f64))
             + &format!("  {}%", (100 * saved).div_euclid(total[2].max(1))),
     );
-    let rows = buckets(&s.days, daily);
+    let rows = buckets(&s.days, by);
     let top = rows.iter().map(|r| r.2).chain([1]).max().unwrap_or(1);
     out.push(String::new());
-    out.push(format!("{:<10} {:>8} {:>8}", if daily { "day" } else { "week" }, "used", "saved"));
+    out.push(format!("{:<10} {:>8} {:>8}", by.word(), "used", "saved"));
     for (k, u, v) in rows {
         let bars = pyround(BAR * v as f64 / top as f64).max(i64::from(v != 0));
         let bar = "█".repeat(usize::try_from(bars).unwrap_or(0));
-        out.push(format!("{:<10} {:>8} {:>8}  {bar}", &date_of(k)[5..], short(u as f64), short(v as f64)));
+        let date = date_of(k);
+        let label = if by == By::Month { &date[..7] } else { &date[5..] };
+        out.push(format!("{label:<10} {:>8} {:>8}  {bar}", short(u as f64), short(v as f64)));
     }
     let best = ranked(s);
     if cmds {
@@ -289,26 +318,38 @@ fn report(home: &Path, s: &Sum, title: &str, daily: bool, since: &str, cmds: boo
     out.join("\n")
 }
 
-fn span(word: &str) -> Result<(String, String, bool), Fail> {
+const HINT: &str = "wisply tokens | wisply tokens 7 | wisply tokens today | wisply tokens all [day|week|month] [--cmds] | wisply tokens import | wisply tokens claude";
+
+/// The days asked for, grouped as asked: without a grouping, short spans go by day and long ones by week.
+fn span(word: &str, group: &str) -> Result<(String, String, By), Fail> {
+    let (since, title, auto) = range(word)?;
+    let by = match group {
+        "" => auto,
+        "day" => By::Day,
+        "week" => By::Week,
+        "month" => By::Month,
+        _ => return Err(Fail::hint("grouped how?", HINT)),
+    };
+    Ok((since, title, by))
+}
+
+fn range(word: &str) -> Result<(String, String, By), Fail> {
     let today_s = local_now()[..10].to_string();
     let today = day_no(&today_s).unwrap_or(0);
     match word {
-        "all" => Ok((String::new(), "Wisply tokens, since the start".to_string(), false)),
-        "today" => Ok((today_s, "Wisply tokens, today".to_string(), true)),
+        "all" => Ok((String::new(), "Wisply tokens, since the start".to_string(), By::Week)),
+        "today" => Ok((today_s, "Wisply tokens, today".to_string(), By::Day)),
         w if w.bytes().all(|b| b.is_ascii_digit()) && w.parse::<i64>().is_ok_and(|n| n > 0) => {
             let n: i64 = w.parse().unwrap_or(1);
             let first = date_of(today - n + 1);
             let title = format!("Wisply tokens, last {w} days ({} to {})", &first[5..], &date_of(today)[5..]);
-            Ok((first, title, n <= DAILY_MAX as i64))
+            Ok((first, title, if n <= DAILY_MAX as i64 { By::Day } else { By::Week }))
         }
-        _ => Err(Fail::hint(
-            "which days?",
-            "wisply tokens | wisply tokens 7 | wisply tokens today | wisply tokens all [--cmds] | wisply tokens import | wisply tokens claude",
-        )),
+        _ => Err(Fail::hint("which days?", HINT)),
     }
 }
 
-fn data(home: &Path, s: &Sum, title: &str, daily: bool, since: &str) -> Value {
+fn data(home: &Path, s: &Sum, title: &str, by: By, since: &str) -> Value {
     let groups: Vec<Value> = s
         .groups
         .iter()
@@ -319,10 +360,8 @@ fn data(home: &Path, s: &Sum, title: &str, daily: bool, since: &str) -> Value {
         })
         .collect();
     let (used, without) = s.groups.iter().fold((0, 0), |(u, a), (_, g)| (u + g[1], a + g[2]));
-    let series: Vec<Value> = buckets(&s.days, daily)
-        .into_iter()
-        .map(|(k, u, v)| json!({"date": date_of(k), "used": u, "saved": v}))
-        .collect();
+    let series: Vec<Value> =
+        buckets(&s.days, by).into_iter().map(|(k, u, v)| json!({"date": date_of(k), "used": u, "saved": v})).collect();
     let top: Vec<Value> = ranked(s).iter().take(TOP).map(|(v, c)| json!({"cmd": c, "saved": v})).collect();
     let mut cmds: Vec<(&String, &[i64; 3])> = s.cmds.iter().collect();
     cmds.sort_by_key(|(c, v)| (-(v[2] - v[1]), -v[1], (*c).clone()));
@@ -340,7 +379,7 @@ fn data(home: &Path, s: &Sum, title: &str, daily: bool, since: &str) -> Value {
     let pruned = int(st.get("pruned"));
     json!({
         "title": title,
-        "daily": daily,
+        "by": by.word(),
         "runs": s.runs,
         "used": used,
         "without": without,
@@ -360,10 +399,10 @@ fn data(home: &Path, s: &Sum, title: &str, daily: bool, since: &str) -> Value {
     })
 }
 
-pub fn board(d: &Daemon, word: &str) -> Result<Value, Fail> {
-    let (since, title, daily) = span(&word.to_lowercase())?;
+pub fn board(d: &Daemon, word: &str, group: &str) -> Result<Value, Fail> {
+    let (since, title, by) = span(&word.to_lowercase(), &group.to_lowercase())?;
     let (days, est) = read_days(&d.home, &since);
-    Ok(data(&d.home, &summarize(&days, &est), &title, daily, &since))
+    Ok(data(&d.home, &summarize(&days, &est), &title, by, &since))
 }
 
 pub fn savers_board(d: &Daemon, word: &str) -> Result<Value, Fail> {
@@ -379,9 +418,10 @@ pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {
     if word == "import" {
         return Ok(import::run(&d.home));
     }
-    let (since, title, daily) = span(&word)?;
+    let group = c.pos.get(1).map(|w| w.to_lowercase()).unwrap_or_default();
+    let (since, title, by) = span(&word, &group)?;
     let (days, est) = read_days(&d.home, &since);
-    Ok(report(&d.home, &summarize(&days, &est), &title, daily, &since, cmds))
+    Ok(report(&d.home, &summarize(&days, &est), &title, by, &since, cmds))
 }
 
 #[cfg(test)]
@@ -407,7 +447,7 @@ mod tests {
         assert_eq!(s.groups[4], ("memory and code", [1, 100, 100]));
         assert_eq!((s.trim, s.trim_from.as_deref()), (100, Some("2026-10-28")));
         assert_eq!(s.days["2026-10-28"], [1010, PAGE - 1000 + SCREENSHOT - 10]);
-        let weeks = buckets(&s.days, false);
+        let weeks = buckets(&s.days, By::Week);
         assert_eq!(weeks.len(), 1);
         assert_eq!(date_of(weeks[0].0), "2026-10-26");
     }
@@ -419,7 +459,7 @@ mod tests {
             json!({"t": "2026-10-29 10:00:00", "cmd": "recall", "ok": true, "n": 400}),
         ];
         let home = std::env::temp_dir().join(format!("wisply-tokens-{}", std::process::id()));
-        let v = data(&home, &summarize(&days_of(&rows), &[]), "t", true, "");
+        let v = data(&home, &summarize(&days_of(&rows), &[]), "t", By::Day, "");
         assert_eq!(
             (v["runs"].as_i64(), v["used"].as_i64(), v["saved"].as_i64()),
             (Some(2), Some(1100), Some(PAGE - 1000))
@@ -427,6 +467,20 @@ mod tests {
         assert_eq!(v["groups"][0]["saved"].as_i64(), Some(PAGE - 1000));
         assert!(v["groups"][1]["saved"].is_null() && v["groups"][1]["used"].as_i64() == Some(100));
         assert_eq!(v["series"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn days_group_by_the_chosen_step() {
+        let first = day_no("2026-10-20").unwrap();
+        let days: BTreeMap<String, [i64; 2]> = (0..30).map(|i| (date_of(first + i), [1, 2])).collect();
+        assert_eq!(buckets(&days, By::Day).len(), 30);
+        assert_eq!(buckets(&days, By::Week).len(), 5);
+        let months: Vec<(String, i64, i64)> =
+            buckets(&days, By::Month).into_iter().map(|(k, u, v)| (date_of(k), u, v)).collect();
+        assert_eq!(months, [("2026-10-01".to_string(), 12, 24), ("2026-11-01".to_string(), 18, 36)]);
+        assert_eq!(span("30", "").unwrap().2, By::Week);
+        assert_eq!(span("30", "day").unwrap().2, By::Day);
+        assert!(span("30", "year").is_err());
     }
 
     #[test]
