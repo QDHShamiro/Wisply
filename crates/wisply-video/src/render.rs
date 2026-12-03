@@ -17,6 +17,7 @@ const CUT_NOTE: &str =
     "Gemini's answer was cut off, later parts may be missing. Watch the rest with --start and --end.";
 const UNTITLED: &str = "Video";
 const CACHED: &str = "cached";
+const NO_REQUEST: &str = "no request";
 
 #[derive(Debug, Clone)]
 pub struct Heading<'a> {
@@ -26,6 +27,7 @@ pub struct Heading<'a> {
     pub requests: usize,
     pub duration: Option<f64>,
     pub window: Option<Range>,
+    pub text_only: bool,
 }
 
 struct Block {
@@ -70,6 +72,7 @@ fn heading_line(heading: &Heading) -> String {
     parts.push(heading.mode.name().to_string());
     parts.push(heading.model.to_string());
     parts.push(match heading.requests {
+        0 if heading.text_only => NO_REQUEST.to_string(),
         0 => CACHED.to_string(),
         1 => "1 request".to_string(),
         many => format!("{many} requests"),

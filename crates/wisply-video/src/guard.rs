@@ -22,7 +22,7 @@ const DAY: f64 = 86_400.0;
 const WAIT_MARGIN: f64 = 0.05;
 const ROUNDING_SLACK: f64 = 1e-9;
 const BLOCKED: &str = "blocked after a rejected request";
-const YOUTUBE_TIME: &str = "YouTube video time per day";
+pub(crate) const YOUTUBE_TIME: &str = "YouTube video time per day";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {

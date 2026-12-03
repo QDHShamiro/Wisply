@@ -52,12 +52,28 @@ fn settings(page_chars: usize, unsure_times: usize) -> config::Render {
 
 fn windowed() -> Heading<'static> {
     let window = Some(Range { start: 60.0, end: Some(300.0) });
-    Heading { title: "", mode: Mode::Steps, model: "gemini-3.6-flash", requests: 2, duration: None, window }
+    Heading {
+        title: "",
+        mode: Mode::Steps,
+        model: "gemini-3.6-flash",
+        requests: 2,
+        duration: None,
+        window,
+        text_only: false,
+    }
 }
 
 fn cached() -> Heading<'static> {
     let window = Some(Range { start: 90.0, end: None });
-    Heading { title: "Talk", mode: Mode::Summary, model: "gemini-3.8-flash", requests: 0, duration: None, window }
+    Heading {
+        title: "Talk",
+        mode: Mode::Summary,
+        model: "gemini-3.8-flash",
+        requests: 0,
+        duration: None,
+        window,
+        text_only: false,
+    }
 }
 
 fn steps() -> Analysis {
@@ -78,6 +94,7 @@ fn a_full_answer_is_one_page_with_notes_points_steps_and_sounds() {
         requests: 1,
         duration: Some(754.0),
         window: None,
+        text_only: false,
     };
     let text = page(&answer, &heading, 1, &settings(8000, 6), &["A note.".to_string()]).expect("page");
     let wanted = [
