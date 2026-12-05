@@ -44,6 +44,9 @@ pub fn run(raw: &[String]) -> ExitCode {
     if first == "doctor" {
         return crate::daemon::doctor(&home, &args[1..], ask);
     }
+    if first == "lean" {
+        return crate::daemon::lean(&home, &args[1..]);
+    }
     if first == "ui" {
         return open_ui(&home);
     }

@@ -19,6 +19,7 @@ mod grep;
 mod hosts;
 mod hotkey;
 mod lane;
+mod lean;
 pub mod local;
 mod media;
 pub(crate) mod memory;
@@ -195,6 +196,7 @@ pub(crate) use claude::{claude_exe, clean as clean_claude_env};
 pub use config::{load as load_config, on as config_on};
 pub(crate) use doctor::install as net;
 pub use doctor::run as doctor;
+pub use lean::run as lean;
 pub(crate) use media::tools::run_cmd;
 #[cfg(windows)]
 pub use media::tools::{ffmpeg, run as run_tool, which};

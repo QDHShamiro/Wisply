@@ -121,8 +121,11 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     let cleared =
         if data_text(&data, "source") == "clear" { super::handoff::take_cleared(&d.home, &cwd) } else { None };
     let coach = super::coach::line(&d.home, &here);
-    let parts: Vec<String> =
-        [cleared, Some(text), coach, codemode_line(d), crate::update::notice(&d.home)].into_iter().flatten().collect();
+    let lean = crate::daemon::lean::start_line(&d.home);
+    let parts: Vec<String> = [cleared, Some(text), coach, lean, codemode_line(d), crate::update::notice(&d.home)]
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(parts.join("\n"))
 }
 

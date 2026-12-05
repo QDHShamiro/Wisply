@@ -27,4 +27,16 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
 4. Switch Claude Code over. Running this command is the user's request for it, so apply these and list what you changed:
    - Merge these allow rules into `~/.claude/settings.json` under `permissions.allow` (keep every existing rule, add only missing ones): `Bash(wisply *)`, `Bash(rtk wisply *)`, `mcp__plugin_wisply_wisply__wisply`.
    - Add this line to `~/.claude/CLAUDE.md` if no line mentions Wisply yet: `- **Browser/PC:** use the wisply skill (\`wisply\` command) for all browser and desktop UI work; Claude in Chrome only as a fallback.`
-5. If no browser connected, show the manual fallback that `wisply setup` printed (Developer mode, Load unpacked, path) and stop.
+5. Make Claude Code cheaper. Run `wisply lean` and show its output as it is. It reads the last 14 days of this
+   user's sessions and changes nothing by itself.
+   - Its line `groups with a setting to change: ...` names the groups that have something to apply. For each of
+     them ask the user yes or no, one question per group, and say in one sentence what changes. On yes run
+     `wisply lean apply <group>` and show its `set ...` lines. A group that is not named there gets no question.
+   - Run `wisply lean check`. For every `FAIL` line ask whether you should shorten that text, the lines with a share
+     of the cost first. On yes run `wisply lean apply texts` first (it saves the originals), then rewrite only those
+     files: the same rules and facts in fewer words, lines under 120 characters, a skill description under 250
+     characters, long reference parts of a skill moved into files it reads on demand. Run `wisply lean check` again
+     until it passes.
+   - Touch no other settings key. Tell the user: `wisply lean undo` puts everything back (`wisply lean undo <group>`
+     one group), and `wisply lean report` shows after a week what it brought.
+6. If no browser connected, show the manual fallback that `wisply setup` printed (Developer mode, Load unpacked, path) and stop.

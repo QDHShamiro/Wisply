@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use self::files::skill_dirs;
+pub use self::tokens_files::{skills as skill_sizes, tokens as text_tokens};
 use super::super::{Level, Row, row};
 
 const WINDOW: usize = 50;

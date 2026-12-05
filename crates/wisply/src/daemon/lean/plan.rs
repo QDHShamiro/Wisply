@@ -1,0 +1,346 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value, json};
+
+use super::model::{Units, load_units, percent, weighted_median};
+use super::scan::{DAY, Listed, Session};
+use super::state::Change;
+use super::{names, pct, short};
+
+pub const SKILLS: &str = "skills";
+pub const CONNECTORS: &str = "connectors";
+pub const THIN: &str = "not enough history yet for idle checks (10 sessions over 5 days)";
+const NAME_ONLY: &str = "name-only";
+const ON: &str = "on";
+const OVERRIDES: &str = "skillOverrides";
+const WEB_OFF: &str = "disableClaudeAiConnectors";
+const WEB_PREFIX: &str = "claude_ai_";
+const MIN_SESSIONS: usize = 10;
+const MIN_SPAN_DAYS: u64 = 5;
+const RECENT_REQUESTS: usize = 1_000;
+const BARE: u64 = 3;
+
+pub struct Facts<'a> {
+    pub sessions: &'a [Session],
+    pub settings: &'a Map<String, Value>,
+    pub now: u64,
+    pub total: Units,
+    pub enough: bool,
+}
+
+pub struct Group {
+    pub name: &'static str,
+    pub lines: Vec<String>,
+    pub changes: Vec<Change>,
+}
+
+impl Group {
+    pub fn new(name: &'static str) -> Self {
+        Group { name, lines: Vec::new(), changes: Vec::new() }
+    }
+
+    pub fn say(mut self, line: impl Into<String>) -> Self {
+        self.lines.push(line.into());
+        self
+    }
+}
+
+pub fn tokens(chars: u64) -> u64 {
+    chars.div_ceil(4)
+}
+
+pub fn enough(sessions: &[Session], now: u64) -> bool {
+    let first = sessions.iter().filter_map(|s| s.reqs.first()).map(|r| r.t).filter(|t| *t > 0).min();
+    sessions.len() >= MIN_SESSIONS && first.is_some_and(|t| now.saturating_sub(t) >= MIN_SPAN_DAYS * DAY)
+}
+
+pub fn share(f: &Facts, load_tokens: u64) -> String {
+    pct(percent(&load_units(f.sessions, load_tokens as f64), &f.total))
+}
+
+fn tail(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+fn uses(name: &str, sessions: &[Session]) -> u64 {
+    let hit = |key: &str| key == name || tail(key) == name || key == tail(name);
+    sessions.iter().flat_map(|s| &s.skills_used).filter(|(key, _)| hit(key)).map(|(_, n)| *n).sum()
+}
+
+fn recent(sessions: &[Session]) -> &[Session] {
+    let mut held = 0;
+    let from = sessions.iter().rposition(|s| {
+        held += s.reqs.len();
+        held >= RECENT_REQUESTS
+    });
+    &sessions[from.unwrap_or(0)..]
+}
+
+pub fn usual_listing(sessions: &[Session]) -> &[Listed] {
+    let recent = recent(sessions);
+    let weight = |len: usize| recent.iter().filter(|s| s.listing.len() == len).map(|s| s.reqs.len()).sum::<usize>();
+    let usual = recent.iter().filter(|s| !s.listing.is_empty()).max_by_key(|s| weight(s.listing.len()));
+    usual.map_or(&[], |s| s.listing.as_slice())
+}
+
+struct Idle<'a> {
+    own: Vec<(&'a str, u64)>,
+    plugins: BTreeMap<&'a str, (usize, usize, u64)>,
+}
+
+fn idle<'a>(f: &Facts, listing: &'a [Listed]) -> Idle<'a> {
+    let overrides = f.settings.get(OVERRIDES).and_then(Value::as_object);
+    let set = |name: &str| overrides.and_then(|o| o.get(name)).and_then(Value::as_str).is_some_and(|m| m != ON);
+    let mut found = Idle { own: Vec::new(), plugins: BTreeMap::new() };
+    for l in listing {
+        let saved = l.chars.saturating_sub(l.name.chars().count() as u64 + BARE);
+        let unused = l.described && uses(&l.name, f.sessions) == 0;
+        match l.name.split_once(':') {
+            Some((plugin, _)) => {
+                let slot = found.plugins.entry(plugin).or_default();
+                slot.0 += 1;
+                if unused {
+                    slot.1 += 1;
+                    slot.2 += saved;
+                }
+            }
+            None if unused && !set(&l.name) => found.own.push((&l.name, saved)),
+            None => {}
+        }
+    }
+    found.own.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    found
+}
+
+pub fn skills(f: &Facts) -> Group {
+    let group = Group::new(SKILLS);
+    let listing = usual_listing(f.sessions);
+    if listing.is_empty() {
+        return group.say("no skill list seen in the last 14 days");
+    }
+    let chars: u64 = listing.iter().map(|l| l.chars).sum();
+    let mut group =
+        group.say(format!("{} listed, about {} tokens in every session", listing.len(), short(tokens(chars))));
+    if !f.enough {
+        return group.say(THIN);
+    }
+    let Idle { own, plugins } = idle(f, listing);
+    if own.is_empty() {
+        group.lines.push("no idle skill of your own still carries a description".to_string());
+    } else {
+        let saved = tokens(own.iter().map(|(_, c)| c).sum());
+        let list: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
+        group.lines.push(format!("{} idle for 14 days with a description: {}", own.len(), names(&list)));
+        group.lines.push(format!(
+            "name only for them saves about {} tokens per session ({} of the cost)",
+            short(saved),
+            share(f, saved)
+        ));
+    }
+    for (plugin, (count, unused, chars)) in plugins.iter().filter(|(_, slot)| slot.1 > 0) {
+        group.lines.push(format!(
+            "plugin {plugin}: {unused} of {count} skills idle, about {} tokens (locked: change with /plugin)",
+            short(tokens(*chars))
+        ));
+    }
+    group.changes = own
+        .iter()
+        .map(|(name, _)| Change {
+            group: SKILLS,
+            path: vec![OVERRIDES.to_string(), (*name).to_string()],
+            after: json!(NAME_ONLY),
+            why: "idle for 14 days, stays callable".to_string(),
+        })
+        .collect();
+    group
+}
+
+pub fn connectors(f: &Facts) -> Group {
+    let group = Group::new(CONNECTORS);
+    let recent = recent(f.sessions);
+    let known: BTreeSet<&String> = recent.iter().flat_map(|s| s.server_chars.keys()).collect();
+    let present: Vec<(&str, u64)> = known
+        .into_iter()
+        .filter_map(|name| {
+            let size = |s: &Session| (s.server_chars.get(name).copied().unwrap_or(0), s.reqs.len());
+            weighted_median(recent.iter().map(size).collect()).filter(|m| *m > 0).map(|m| (name.as_str(), m))
+        })
+        .collect();
+    if present.is_empty() {
+        return group.say("no MCP server in your recent sessions");
+    }
+    let chars: u64 = present.iter().map(|(_, c)| c).sum();
+    let mut group =
+        group.say(format!("{} servers loaded, about {} tokens in every session", present.len(), short(tokens(chars))));
+    if !f.enough {
+        return group.say(THIN);
+    }
+    let used = |name: &str| f.sessions.iter().any(|s| s.servers_used.contains_key(name));
+    let web: Vec<&(&str, u64)> = present.iter().filter(|(n, _)| n.starts_with(WEB_PREFIX)).collect();
+    let web_idle = !web.is_empty() && web.iter().all(|(n, _)| !used(n));
+    let off = f.settings.get(WEB_OFF).and_then(Value::as_bool) == Some(true);
+    if web_idle && !off {
+        let saved = tokens(web.iter().map(|(_, c)| c).sum());
+        let list: Vec<&str> = web.iter().map(|(n, _)| *n).collect();
+        group.lines.push(format!(
+            "claude.ai connectors idle for 14 days ({}): off saves about {} tokens per session ({} of the cost)",
+            names(&list),
+            short(saved),
+            share(f, saved)
+        ));
+        group.changes.push(Change {
+            group: CONNECTORS,
+            path: vec![WEB_OFF.to_string()],
+            after: json!(true),
+            why: "no claude.ai connector used for 14 days".to_string(),
+        });
+    }
+    let other: Vec<&(&str, u64)> =
+        present.iter().filter(|(n, _)| !used(n) && !(web_idle && n.starts_with(WEB_PREFIX))).collect();
+    if !other.is_empty() {
+        let list: Vec<&str> = other.iter().map(|(n, _)| *n).collect();
+        let saved = tokens(other.iter().map(|(_, c)| c).sum());
+        group.lines.push(format!(
+            "idle for 14 days: {} (about {} tokens): turn off with /mcp",
+            names(&list),
+            short(saved)
+        ));
+    }
+    if group.lines.len() == 1 {
+        group.lines.push("all of them were used".to_string());
+    }
+    group
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::super::model::measured;
+    use super::super::model::tests::req;
+    use super::*;
+
+    pub const NOW: u64 = 1_796_479_025;
+
+    pub fn busy(skill_used: &str, server_used: &str) -> Vec<Session> {
+        let listing = vec![
+            Listed { name: "loop".into(), chars: 107, described: true },
+            Listed { name: "git-flow".into(), chars: 411, described: true },
+            Listed { name: "init".into(), chars: 7, described: false },
+            Listed { name: "old".into(), chars: 206, described: true },
+            Listed { name: "remotion:remotion-maps".into(), chars: 65, described: true },
+            Listed { name: "remotion:remotion-docs".into(), chars: 25, described: false },
+        ];
+        (0..12)
+            .map(|i| Session {
+                secs: NOW - (12 - i) * DAY / 2,
+                reqs: vec![
+                    req(NOW - (12 - i) * DAY / 2, 0, 50_000, 0),
+                    req(NOW - (12 - i) * DAY / 2 + 60, 50_000, 1_000, 0),
+                ],
+                listing: listing.clone(),
+                skills_used: BTreeMap::from([(skill_used.to_string(), 1)]),
+                servers_used: BTreeMap::from([(server_used.to_string(), 2)]),
+                server_chars: BTreeMap::from([
+                    ("claude_ai_Gmail".to_string(), 400),
+                    ("claude_ai_Drive".to_string(), 800),
+                    ("iris".to_string(), 120),
+                    ("plugin_wisply_wisply".to_string(), 40),
+                ]),
+                ..Session::default()
+            })
+            .collect()
+    }
+
+    pub fn facts<'a>(sessions: &'a [Session], settings: &'a Map<String, Value>) -> Facts<'a> {
+        Facts { sessions, settings, now: NOW, total: measured(sessions), enough: enough(sessions, NOW) }
+    }
+
+    fn settings(text: &str) -> Map<String, Value> {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn idle_own_skills_go_name_only_and_plugin_skills_are_only_reported() {
+        let sessions = busy("git-flow", "iris");
+        let map = settings(r#"{"skillOverrides":{"old":"name-only","x":"off"}}"#);
+        let group = skills(&facts(&sessions, &map));
+        assert_eq!(group.changes.len(), 1);
+        assert_eq!(group.changes[0].path, ["skillOverrides", "loop"]);
+        assert_eq!(group.changes[0].after, json!("name-only"));
+        assert_eq!(group.lines[0], "6 listed, about 206 tokens in every session");
+        assert_eq!(group.lines[1], "1 idle for 14 days with a description: loop");
+        assert!(
+            group.lines[2].starts_with("name only for them saves about 25 tokens per session ("),
+            "{}",
+            group.lines[2]
+        );
+        assert_eq!(
+            group.lines[3],
+            "plugin remotion: 1 of 2 skills idle, about 10 tokens (locked: change with /plugin)"
+        );
+        let free = settings("{}");
+        let both = skills(&facts(&sessions, &free));
+        let named: Vec<&str> = both.changes.iter().map(|c| c.path[1].as_str()).collect();
+        assert_eq!(named, ["old", "loop"]);
+        let typed = busy("remotion-maps", "iris");
+        assert!(skills(&facts(&typed, &free)).lines.iter().all(|l| !l.starts_with("plugin")));
+    }
+
+    #[test]
+    fn young_histories_and_odd_listings_change_nothing() {
+        let few = &busy("git-flow", "iris")[..4];
+        let map = settings("{}");
+        let group = skills(&facts(few, &map));
+        assert!(group.changes.is_empty());
+        assert_eq!(group.lines[1], THIN);
+        assert!(connectors(&facts(few, &map)).changes.is_empty());
+        let mut sessions = busy("git-flow", "iris");
+        sessions[11].listing.truncate(1);
+        assert_eq!(usual_listing(&sessions).len(), 6);
+        assert!(skills(&facts(&[], &map)).lines[0].starts_with("no skill list"));
+    }
+
+    #[test]
+    fn a_few_one_shot_sessions_with_another_setup_do_not_change_the_picture() {
+        let mut sessions = busy("git-flow", "iris");
+        let probe = Session {
+            secs: NOW,
+            reqs: vec![req(NOW, 0, 9_000, 0)],
+            listing: vec![Listed { name: "loop".into(), chars: 107, described: true }],
+            server_chars: BTreeMap::from([("claude_ai_Figma".to_string(), 900)]),
+            ..Session::default()
+        };
+        sessions.extend(vec![probe; 11]);
+        assert_eq!(usual_listing(&sessions).len(), 6);
+        let map = settings("{}");
+        let group = connectors(&facts(&sessions, &map));
+        assert_eq!(group.lines[0], "4 servers loaded, about 340 tokens in every session");
+        assert!(group.lines.iter().all(|line| !line.contains("Figma")), "{:?}", group.lines);
+    }
+
+    #[test]
+    fn idle_web_connectors_are_switched_off_and_other_servers_get_a_hint() {
+        let sessions = busy("git-flow", "plugin_wisply_wisply");
+        let map = settings("{}");
+        let group = connectors(&facts(&sessions, &map));
+        assert_eq!(group.lines[0], "4 servers loaded, about 340 tokens in every session");
+        assert!(group.lines[1].starts_with(
+            "claude.ai connectors idle for 14 days (claude_ai_Drive, claude_ai_Gmail): off saves about 300 tokens"
+        ));
+        assert_eq!(group.lines[2], "idle for 14 days: iris (about 30 tokens): turn off with /mcp");
+        assert_eq!(group.changes.len(), 1);
+        assert_eq!(group.changes[0].path, ["disableClaudeAiConnectors"]);
+        assert_eq!(group.changes[0].after, json!(true));
+        let off = settings(r#"{"disableClaudeAiConnectors":true}"#);
+        assert!(connectors(&facts(&sessions, &off)).changes.is_empty());
+        let used = busy("git-flow", "claude_ai_Gmail");
+        let partly = connectors(&facts(&used, &map));
+        assert!(partly.changes.is_empty());
+        assert_eq!(
+            partly.lines[1],
+            "idle for 14 days: claude_ai_Drive, iris, plugin_wisply_wisply (about 240 tokens): turn off with /mcp"
+        );
+        let none: Vec<Session> =
+            busy("a", "b").into_iter().map(|s| Session { server_chars: BTreeMap::new(), ..s }).collect();
+        assert_eq!(connectors(&facts(&none, &map)).lines, ["no MCP server in your recent sessions"]);
+    }
+}
