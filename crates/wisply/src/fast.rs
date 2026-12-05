@@ -44,6 +44,7 @@ const LOCAL: &[&str] = &[
     "uninstall",
     "headless",
     "doctor",
+    "lean",
     "ui",
     "squeeze",
     "mcp",

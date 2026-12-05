@@ -32,6 +32,9 @@
 ## Model split (only when the user asks)
 - `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. While on, `/model` is locked to Sonnet: the user types `/one-time-model` to unlock one session, never unlock or turn it off yourself. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
 
+## Cheaper Claude Code (only when the user asks)
+- `wisply lean` reads the last 14 days of Claude Code sessions (read-only) and lists per group what could go: `skills`, `connectors`, `effort`, `compact`, `texts`. Its line `groups with a setting to change: ...` names the groups with something to apply; ask the user per group before you run `wisply lean apply <group>`. `wisply lean undo` puts all old values back (`wisply lean undo <group>` one group), `wisply lean check` lists texts that are too long, `wisply lean report` compares before and after once 20 sessions have run. Never edit those settings keys by hand.
+
 ## Trouble
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
 - Something hangs: `wisply stop`; the background process starts again on the next call.

@@ -8,6 +8,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+pub(in crate::daemon) use self::claude::{Env, skill_dirs, skill_sizes, text_tokens};
 use super::{Level, Row, print, row};
 
 const CLAUDE: &str = "claude";

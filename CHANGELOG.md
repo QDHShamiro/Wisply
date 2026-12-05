@@ -7,6 +7,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply lean` reads your last 14 days of Claude Code sessions and shows what makes every request bigger than it has
+  to be: own skills and claude.ai connectors you did not use, the effort per model, the compact window replayed
+  against your sessions, and CLAUDE.md, MEMORY.md and skill texts that are too long. It changes nothing until
+  `wisply lean apply <group>`. Each key it sets is remembered with its old value, `wisply lean undo [group]` puts it
+  back, and `wisply lean report` shows after a week what it brought, per request and per model. Once a week it measures
+  again in the background and says so in one line at the next session start. `/wisply:setup` and `/wisply:lean` ask
+  about each group.
+
+### Fixed
+- A session started in the home folder counted every own skill and agent twice, because `~/.claude` is the user
+  folder and the project folder at once there. `wisply doctor ai` showed the skill listing at twice its size and
+  repeated each warning.
+
 ## [4.2.0] - 2026-12-03
 
 ### Added

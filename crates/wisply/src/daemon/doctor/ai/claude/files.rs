@@ -34,9 +34,16 @@ fn markdown_files(dir: &Path, deep: bool) -> Vec<PathBuf> {
     out
 }
 
+fn layers(env: &Env, name: &str) -> (PathBuf, Option<PathBuf>) {
+    let (user, project) = (env.claude.join(name), env.cwd.join(".claude").join(name));
+    let same = fs::canonicalize(&user).ok().zip(fs::canonicalize(&project).ok()).is_some_and(|(a, b)| a == b);
+    (user, (!same).then_some(project))
+}
+
 pub fn skill_dirs(env: &Env) -> Vec<PathBuf> {
+    let (user, project) = layers(env, "skills");
     let mut out = Vec::new();
-    for base in [env.claude.join("skills"), env.cwd.join(".claude").join("skills")] {
+    for base in std::iter::once(user).chain(project) {
         for entry in fs::read_dir(base).into_iter().flatten().flatten() {
             if entry.path().join("SKILL.md").is_file() {
                 out.push(entry.path());
@@ -48,8 +55,9 @@ pub fn skill_dirs(env: &Env) -> Vec<PathBuf> {
 }
 
 pub fn front_files(env: &Env) -> Vec<PathBuf> {
-    let mut out = markdown_files(&env.claude.join("agents"), false);
-    out.extend(markdown_files(&env.cwd.join(".claude").join("agents"), true));
+    let (user, project) = layers(env, "agents");
+    let mut out = markdown_files(&user, false);
+    out.extend(project.iter().flat_map(|dir| markdown_files(dir, true)));
     out.extend(skill_dirs(env).into_iter().map(|d| d.join("SKILL.md")));
     out
 }
@@ -61,8 +69,8 @@ pub fn front_of(path: &Path) -> Result<Option<Front>, String> {
 
 fn agent_rows(env: &Env) -> Vec<Row> {
     let mut rows = Vec::new();
-    let dirs = [(env.claude.join("agents"), false), (env.cwd.join(".claude").join("agents"), true)];
-    for (dir, deep) in dirs {
+    let (user, project) = layers(env, "agents");
+    for (dir, deep) in std::iter::once((user, false)).chain(project.map(|dir| (dir, true))) {
         let mut seen: BTreeMap<(PathBuf, String), Vec<PathBuf>> = BTreeMap::new();
         for file in markdown_files(&dir, deep) {
             let Ok(Some(front)) = front_of(&file) else { continue };
@@ -169,6 +177,25 @@ mod tests {
         assert!(!all.contains("good"), "{all}");
         assert!(!all.contains("doc.md"), "{all}");
         fs::remove_dir_all(env.user).unwrap();
+    }
+
+    #[test]
+    fn a_session_in_the_home_folder_lists_each_skill_and_agent_once() {
+        let root = std::env::temp_dir().join(format!("lt-cd-files-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let claude = root.join(".claude");
+        fs::create_dir_all(claude.join("skills/one")).unwrap();
+        fs::create_dir_all(claude.join("agents")).unwrap();
+        fs::write(claude.join("skills/one/SKILL.md"), "---\nname: one\ndescription: fine\n---\n").unwrap();
+        fs::write(claude.join("agents/quiet.md"), "---\nname: quiet\n---\n").unwrap();
+        let home = Env { user: root.clone(), claude, config: root.join(".claude.json"), cwd: root.clone() };
+        assert_eq!(skill_dirs(&home).len(), 1);
+        assert_eq!(front_files(&home).len(), 2);
+        assert_eq!(rows(&home).iter().filter(|r| r.text.contains("no description")).count(), 1);
+        let elsewhere = Env { cwd: root.join("proj"), ..home };
+        assert_eq!(skill_dirs(&elsewhere).len(), 1);
+        assert_eq!(front_files(&elsewhere).len(), 2);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

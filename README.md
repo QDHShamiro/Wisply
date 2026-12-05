@@ -299,6 +299,30 @@ they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental
 toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
 agents cannot start; the command says so and leaves that rule to you.
 
+## Less in every request
+
+Every request sends the skill list, the connector tools and your memory files again. `wisply lean` reads your last 14
+days of Claude Code sessions and shows what of that you did not use, with its share of the cost:
+
+```
+wisply lean                  # read-only: what could go, and what it costs you now
+wisply lean apply skills     # one group: skills, connectors, effort, compact, texts, or all
+wisply lean undo             # every key back to its old value (or: undo skills)
+wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
+wisply lean report           # after a week: start load and cost per request, before and after
+```
+
+- **skills**: own skills you did not call in 14 days keep their name but lose the description in the list
+  (`skillOverrides: name-only`); you can still call them. Skills from plugins are only reported.
+- **connectors**: if no claude.ai connector was used, `disableClaudeAiConnectors` goes on.
+- **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
+- **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
+- **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
+
+It writes only those keys in `~/.claude/settings.json` and remembers the old value of each one. Nothing is sent
+anywhere and no model is asked. Once a week it measures again in the background and tells you in one line at the next
+session start. The numbers are an estimate at API list prices: honest savings here are a few percent, not half.
+
 ## Headroom: long logs in short
 
 A build, a test run or a server log can print thousands of lines, and the model pays for every one of them. Headroom
@@ -712,7 +736,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
-| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` |
+| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
