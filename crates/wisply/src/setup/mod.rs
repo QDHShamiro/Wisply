@@ -1,8 +1,9 @@
 mod agents;
+pub(crate) mod auto;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+pub(crate) mod legacy_lock;
 mod migrate;
-pub(crate) mod model_lock;
 pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
@@ -65,7 +66,7 @@ fn compact_only(rest: &[String]) -> ExitCode {
 
 fn models_only(rest: &[String]) -> ExitCode {
     if rest.first().is_some_and(|a| a == "hook") {
-        return models::hook(&claude_env::settings_file());
+        return legacy_lock::hook();
     }
     match models::command(&claude_env::settings_file(), rest) {
         Ok(text) => {
@@ -122,6 +123,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
     let browsers = crate::daemon::installed_browsers();
     println!("wisply {VERSION} set up in {}", home.display());
+    if global && legacy_lock::clean(&claude_env::settings_file()).unwrap_or(false) {
+        println!("the Sonnet lock is gone: /model and /effort are free again");
+    }
     if let Some(line) = &moved {
         println!("{line}");
     }
@@ -155,6 +159,10 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             ),
             Ok(false) => {}
             Err(e) => println!("{e}"),
+        }
+        let _ = installed(home, &exe, &["status"]);
+        if let Some(line) = crate::daemon::sync_auto(home) {
+            println!("{line}");
         }
         if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
             println!("{line}");
@@ -269,6 +277,9 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
             Ok(true) => println!("removed WISPLY_BIN from {}", file.display()),
             Ok(false) => {}
             Err(e) => println!("{e}"),
+        }
+        if let Some(line) = crate::daemon::unsync_auto(home) {
+            println!("{line}");
         }
         match crate::statusline::install::turn_off(&file, home) {
             Ok(crate::statusline::install::Off::Removed | crate::statusline::install::Off::Restored) => {

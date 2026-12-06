@@ -98,6 +98,12 @@ fn defaults() -> Map<String, Value> {
         ("codemode", json!(true)),
         ("codemode_save", json!(true)),
         ("coach", json!(true)),
+        ("coldcache", json!(true)),
+        ("auto", json!(true)),
+        ("auto_port", json!(47851)),
+        ("auto_pick", json!(false)),
+        ("auto_upstream", json!("")),
+        ("auto_record", json!("full")),
         ("local_ram_mb", json!(0)),
         ("local_idle_s", json!(120)),
         ("local_threads", json!(0)),
@@ -236,7 +242,25 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
     fs::create_dir_all(home)
         .and_then(|()| wisply_core::save(&path, pretty))
         .map_err(|e| Fail::new(format!("cannot save {}: {e}", path.display())))?;
+    let line = match auto_changed(home, key) {
+        Some(more) => format!(
+            "{line}
+{more}"
+        ),
+        None => line,
+    };
     Ok((line, true))
+}
+
+/// A change of the Wisply Auto keys takes effect at once: the Weiche starts or the Claude settings follow.
+fn auto_changed(home: &Path, key: &str) -> Option<String> {
+    if !matches!(key, "auto" | "auto_port" | "auto_pick") {
+        return None;
+    }
+    if key != "auto_pick" {
+        super::auto::start(home.to_path_buf());
+    }
+    super::auto::sync(home)
 }
 
 #[cfg(test)]
@@ -269,6 +293,11 @@ agents_rotate = false
 agents_rotate_tokens = 100000
 agents_work = \"\"
 audio = \"auto\"
+auto = true
+auto_pick = false
+auto_port = 47851
+auto_record = \"full\"
+auto_upstream = \"\"
 brain = true
 browser = \"auto\""
                 ),
@@ -281,7 +310,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, auto, auto_pick, auto_port, auto_record, auto_upstream, brain"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

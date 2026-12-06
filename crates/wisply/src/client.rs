@@ -47,6 +47,11 @@ pub fn run(raw: &[String]) -> ExitCode {
     if first == "lean" {
         return crate::daemon::lean(&home, &args[1..]);
     }
+    if first == "auto" {
+        let (text, ok) = crate::daemon::auto_command(&home, &args[1..]);
+        println!("{text}");
+        return if ok { ExitCode::SUCCESS } else { ExitCode::from(2) };
+    }
     if first == "ui" {
         return open_ui(&home);
     }

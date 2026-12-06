@@ -46,7 +46,8 @@ pub use start::{Counts, DRAFTS_MAX, Session};
 pub use store::{Hit, NewNote, Note, Store, VEC_DIM, date, day, now};
 pub use text::{fact, fts_query, oneline, scrub, short, similar, stop_word};
 pub use transcript::{
-    CHUNK_CHARS, Condensed, Style, chunks, chunks_of, condense, condense_as, project_of_files, project_of_work,
+    CHUNK_CHARS, Condensed, Style, chunks, chunks_of, condense, condense_as, decisive, project_of_files,
+    project_of_work,
 };
 pub use uses::{Origin, Use, agent_of};
 pub use vault::{Page, claude_dirs, parse as parse_page};

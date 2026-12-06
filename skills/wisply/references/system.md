@@ -30,10 +30,11 @@
 - `wisply wait until "<command>" --every 5s --timeout 10m` repeats a command until it succeeds; never a sleep loop.
 
 ## Model split (only when the user asks)
-- `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. While on, `/model` is locked to Sonnet: the user types `/one-time-model` to unlock one session, never unlock or turn it off yourself. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
+- `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. `/model` and `/effort` stay free. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
 
 ## Cheaper Claude Code (only when the user asks)
 - `wisply lean` reads the last 14 days of Claude Code sessions (read-only) and lists per group what could go: `skills`, `connectors`, `effort`, `compact`, `texts`. Its line `groups with a setting to change: ...` names the groups with something to apply; ask the user per group before you run `wisply lean apply <group>`. `wisply lean undo` puts all old values back (`wisply lean undo <group>` one group), `wisply lean check` lists texts that are too long, `wisply lean report` compares before and after once 20 sessions have run. Never edit those settings keys by hand.
+- Wisply notes each Claude Code session after every answer (no model) and hands that over after a compact or `/clear`. A first typed message into a session whose prompt cache expired is held back once when re-sending the context costs $0.50 or more; the same message sent again goes through, `wisply config coldcache off` turns it off. The status line segment `price` shows the context cost of the next step.
 
 ## Trouble
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
