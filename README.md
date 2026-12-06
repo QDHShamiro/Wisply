@@ -273,10 +273,21 @@ wisply config compact off       # back to Claude Code's own window
 This writes `autoCompactWindow` into `~/.claude/settings.json` (100k to 1M, nothing else is touched) and says if an
 environment variable or a per-model setting would override it. It is off until you set it.
 
-Whatever the window, a hook runs before each compact (`PreCompact`): without any model it condenses the transcript
-into a short handoff (goal, latest request, decisions, open to-dos, last errors, changed files, under 300 ms) and puts
-it back right after the summary (`SessionStart` with `source: compact`). `wisply memory off` turns it off. How to
-compare 250k with 400k over two weeks: [docs/compact-ab.md](docs/compact-ab.md).
+Whatever the window, Wisply keeps notes on each session without any model: after every answer a hook reads what is
+new in the transcript. Before each compact (`PreCompact`) they become a short handoff (goal, your later requests, your
+answers to questions, decisions and findings, where it stands, last errors, changed files, commands, pull requests,
+open to-dos) that comes back right after the summary (`SessionStart` with `source: compact`). The same handoff comes
+back after `/clear`. `wisply memory off` turns it off. How to compare 250k with 400k over two weeks:
+[docs/compact-ab.md](docs/compact-ab.md).
+
+### Cold cache warning
+
+Claude Code keeps a session's context in a prompt cache for up to an hour. After a longer break the next message writes
+all of it again, which costs many times a normal step. When you type into such a session and the extra is $0.50 or more
+at API list prices (for a model without a known price: from 100k tokens on), Wisply holds that one message back once,
+says what it would cost and that `/clear` is cheaper. Send it again and it goes through. Scheduled tasks, `/loop`,
+background sessions, headless runs and bare commands are never held back. `wisply config coldcache off` turns it off.
+The status line shows the same number: `$0.08/step` while the cache is warm, `cold $1.58` once it expired.
 
 ## Sonnet codes, Opus advises
 
@@ -288,9 +299,7 @@ wisply config models off     # your settings from before come back
 wisply config models         # what is set now
 ```
 
-While it is on, `/model` is locked to Sonnet. Type `/one-time-model` in Claude Code, then `/model`: you can pick any
-model for that one session, and new sessions start on Sonnet again. The lock is a Claude Code `PreModelSwitch` hook
-(version 2.1.251 or newer). Starting with `claude --model opus` is not blocked. `off` removes the lock and the command.
+`/model` and `/effort` stay free: pick any model any time.
 
 It writes `"model": "sonnet"` and `"advisorModel": "opus"` into `~/.claude/settings.json` and two agents into
 `~/.claude/agents`: `Explore` searches on Haiku, `opus-hard` gets the tasks that are too hard for Sonnet. It does not
@@ -298,6 +307,27 @@ set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, which would keep hard tasks off Opus. Ag
 they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental in Claude Code and its calls count
 toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
 agents cannot start; the command says so and leaves that rule to you.
+
+## Wisply Auto: the Weiche, your tasks and updates in a running session
+
+`wisply setup` sends Claude Code through a small local Weiche on `127.0.0.1:47851` (`ANTHROPIC_BASE_URL`). It passes
+every request on to Anthropic as it is, with your own login, and writes down each request **on this PC only** in
+`~/.wisply/auto/requests.jsonl`: model, effort, tokens, cost and the text of each new task, so real tasks can be played
+again later as a benchmark. Nothing is uploaded.
+
+```
+wisply auto                      # totals: requests, tasks, cost, and the same tokens on Opus and Sonnet
+wisply config auto off           # no Weiche: Claude goes straight to Anthropic again
+wisply config auto_record numbers   # keep no task text (or: off = write nothing)
+wisply config auto_pick on       # try the "Wisply Auto" entry in /model: Wisply picks model and effort per task
+```
+
+The "Wisply Auto" entry stays off until it is cheaper than Opus and passes at least as often on real tasks. If the
+Weiche cannot start, the base URL is taken out of the Claude settings again.
+
+When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in
+the same terminal with `claude --resume`, and the session goes on with the interrupted task (Windows; elsewhere
+`wisply update --restart <session>` prints the line to run).
 
 ## Less in every request
 

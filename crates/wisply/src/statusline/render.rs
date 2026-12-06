@@ -3,6 +3,7 @@ use serde_json::Value;
 use super::config::Config;
 use super::git::Sync;
 use super::github::{Checks, Pr, State};
+use crate::daemon::price;
 
 const ESC: char = '\u{1b}';
 const GREY: u8 = 245;
@@ -15,6 +16,7 @@ const WARM_AT: i64 = 60;
 const HOT_AT: i64 = 85;
 const BAR_CELLS: i64 = 10;
 const KILO: f64 = 1000.0;
+const CENT: f64 = 0.01;
 const DAY: i64 = 86_400;
 const HOUR: i64 = 3600;
 const MINUTE: i64 = 60;
@@ -101,12 +103,38 @@ fn context_part(input: &Value) -> Option<String> {
     Some(format!("[{bar}] {}", paint(color, &format!("{pct}%"))))
 }
 
-fn tokens_part(input: &Value) -> Option<String> {
+/// Tokens of the last request and its answer: what the next request reads again.
+fn context_tokens(input: &Value) -> Option<u64> {
     let usage = input.get("context_window")?.get("current_usage")?;
-    let total: u64 = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-        .iter()
-        .map(|k| usage.get(*k).and_then(Value::as_u64).unwrap_or(0))
-        .sum();
+    let keys = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    Some(keys.iter().map(|k| usage.get(*k).and_then(Value::as_u64).unwrap_or(0)).sum())
+}
+
+fn money(dollars: f64) -> String {
+    if dollars < CENT { "<$0.01".to_string() } else { format!("${dollars:.2}") }
+}
+
+fn gone_cold(cache: &Value, now: u64) -> bool {
+    let expired = cache.get("expires_at").and_then(number).is_some_and(|at| at <= now as f64);
+    let said = |key: &str, want: bool| cache.get(key).and_then(Value::as_bool) == Some(want);
+    expired || (said("warm", false) && said("caching_observed", true))
+}
+
+/// The context part of the next request at API list prices; a model without a price shows nothing.
+fn price_part(input: &Value, now: u64) -> Option<String> {
+    let rate = price::input_rate(text(input, &["model", "id"])?)?;
+    let tokens = context_tokens(input).filter(|t| *t > 0)?;
+    let cache = input.get("prompt_cache").unwrap_or(&Value::Null);
+    if !gone_cold(cache, now) {
+        return Some(paint(GREY, &format!("{}/step", money(price::warm(tokens, rate)))));
+    }
+    let again = cache.get("recache_tokens_if_cold").and_then(Value::as_u64).filter(|t| *t > 0).unwrap_or(tokens);
+    let hour = text(cache, &["ttl"]) == Some("1h");
+    Some(paint(RED, &format!("cold {}", money(price::recache(again, rate, hour)))))
+}
+
+fn tokens_part(input: &Value) -> Option<String> {
+    let total = context_tokens(input)?;
     let shown = if total as f64 >= KILO {
         let k = format!("{:.1}", total as f64 / KILO);
         format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
@@ -187,6 +215,10 @@ fn tokens_slot(c: &Ctx) -> Option<String> {
     tokens_part(c.input)
 }
 
+fn price_slot(c: &Ctx) -> Option<String> {
+    price_part(c.input, c.now)
+}
+
 fn five_hour_part(c: &Ctx) -> Option<String> {
     limit_part(c.input.get("rate_limits")?.get("five_hour")?, c.now, false)
 }
@@ -195,7 +227,7 @@ fn week_part(c: &Ctx) -> Option<String> {
     limit_part(c.input.get("rate_limits")?.get("seven_day")?, c.now, true)
 }
 
-const PARTS: [(&str, Part); 9] = [
+const PARTS: [(&str, Part); 10] = [
     ("repo", repo_part),
     ("branch", branch_slot),
     ("github", github_slot),
@@ -203,6 +235,7 @@ const PARTS: [(&str, Part); 9] = [
     ("effort", effort_part),
     ("context", context_slot),
     ("tokens", tokens_slot),
+    ("price", price_slot),
     ("limit5h", five_hour_part),
     ("limitweek", week_part),
 ];
@@ -305,6 +338,29 @@ mod tests {
         assert_eq!(plain(&line(&Value::Null, Some(&bare), NOW, &cfg)), "main");
         let expired = json!({"rate_limits": {"five_hour": {"used_percentage": 10, "resets_at": NOW - 5}}});
         assert_eq!(plain(&line(&expired, None, NOW, &cfg)), "10% used (90% left)");
+    }
+
+    fn priced(model: &str, cache: Value) -> String {
+        let input = json!({"model": {"id": model}, "prompt_cache": cache,
+            "context_window": {"current_usage": {"input_tokens": 1000, "cache_read_input_tokens": 157_000}}});
+        let mut cfg = Config::defaults();
+        cfg.set("tokens", false).unwrap();
+        plain(&line(&input, None, NOW, &cfg))
+    }
+
+    #[test]
+    fn the_price_of_the_next_step_follows_the_cache() {
+        let opus = "claude-opus-5-5";
+        let warm = json!({"warm": true, "caching_observed": true, "ttl": "1h", "expires_at": NOW + 60});
+        assert_eq!(priced(opus, warm), "$0.08/step");
+        assert_eq!(priced(opus, Value::Null), "$0.08/step");
+        assert_eq!(priced(opus, json!({"ttl": "1h", "expires_at": NOW - 1})), "cold $1.58");
+        let flagged = json!({"warm": false, "caching_observed": true, "ttl": "5m", "recache_tokens_if_cold": 200_000});
+        assert_eq!(priced(opus, flagged), "cold $1.25");
+        assert_eq!(priced(opus, json!({"warm": false, "caching_observed": false})), "$0.08/step");
+        assert_eq!(priced("claude-fable-5-2", Value::Null), "");
+        let small = json!({"model": {"id": opus}, "context_window": {"current_usage": {"input_tokens": 900}}});
+        assert_eq!(plain(&line(&small, None, NOW, &Config::defaults())), "900 tokens | <$0.01/step");
     }
 
     #[test]

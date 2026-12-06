@@ -7,7 +7,27 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Removed
+- The Sonnet lock is gone. `/model` and `/effort` are free; `wisply config models on` only sets the split (Sonnet
+  codes, Opus advises, Haiku searches, hard tasks to an Opus agent) and no longer locks `/model`. The `/one-time-model`
+  command and the model hooks are removed on the next `wisply setup` (an update runs it), also on installs that had
+  them. The lock never shipped in a release.
+
 ### Added
+- Wisply Auto, a small local Weiche between Claude Code and Anthropic. `wisply setup` points `ANTHROPIC_BASE_URL` at
+  `127.0.0.1:47851` and the Wisply daemon answers there: every request goes on to Anthropic as Claude sent it, your
+  login and your own base URL (kept as `auto_upstream`) included. Nothing is routed yet: the `/model` entry "Wisply
+  Auto", which picks model and effort for each task, ships switched off (`wisply config auto_pick on` tries it) until
+  it beats Opus on cost and passes at least as often on real tasks. If the Weiche cannot start, setup takes the base
+  URL out of the Claude settings again. `wisply config auto off` removes everything.
+- The Weiche writes down each request on this PC only, in `~/.wisply/auto/requests.jsonl`: model, effort, tokens, what
+  it cost, what the same tokens would cost on Opus and Sonnet and, for each new task, its text, so real tasks can be
+  played again as a benchmark later. Nothing is uploaded. `wisply config auto_record numbers` keeps no text, `off`
+  writes nothing, and a hint at session start says so for the first three days. `wisply auto` shows the totals.
+- Update inside a running Claude session: when a newer Wisply is ready, Claude asks "Update Wisply now?" once. On yes
+  `wisply update --restart <session>` installs it, ends that Claude and types `claude --resume <session>` into the
+  same terminal (a new window when that does not work). The resumed session first checks what the restart interrupted
+  and then goes on with the task. Windows first; elsewhere it prints the line to run.
 - `wisply lean` reads your last 14 days of Claude Code sessions and shows what makes every request bigger than it has
   to be: own skills and claude.ai connectors you did not use, the effort per model, the compact window replayed
   against your sessions, and CLAUDE.md, MEMORY.md and skill texts that are too long. It changes nothing until
@@ -15,6 +35,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   back, and `wisply lean report` shows after a week what it brought, per request and per model. Once a week it measures
   again in the background and says so in one line at the next session start. `/wisply:setup` and `/wisply:lean` ask
   about each group.
+- The handoff after a compact or `/clear` now also carries your later requests, your answers to questions, findings,
+  where it stands, commands and pull request links. Wisply keeps it up to date after every answer without a model, so
+  nothing is lost when the transcript has grown past what fits in one read.
+- Cold cache warning in Claude Code: after more than an hour without an answer, a typed message that would write a
+  large context to the cache again ($0.50 or more extra at API list prices) is held back once, with the price and the
+  cheaper way (`/clear`). Sending it again goes through. `wisply config coldcache off` turns it off.
+- New status line segment `price`: what the context of the next step costs, in red once the cache expired.
 
 ### Fixed
 - A session started in the home folder counted every own skill and agent twice, because `~/.claude` is the user
@@ -35,8 +62,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   it. Drag to turn, scroll to zoom. The light theme and a PC without a graphics card keep the flat graph.
 - `wisply config models on` sets Claude Code to code on Sonnet with Opus as advisor, search on Haiku and hand hard
   tasks to an Opus agent; `off` brings the earlier settings back. Off until you turn it on.
-- While that split is on, `/model` is locked to Sonnet. `/one-time-model` unlocks it for the running session only; new
-  sessions start on Sonnet again. Needs Claude Code 2.1.251 or newer.
 - The phone app controls the PC. It shows the screen as a picture or live, a tap on it clicks there, and a touchpad,
   a text field and keys like Enter, Esc, Ctrl+C and Alt+Tab type on the PC. Buttons lock the PC, turn the screen off,
   change the volume, control media, and open the programs you list in `phone_apps` (`Name=path,Name2=path`). Restart

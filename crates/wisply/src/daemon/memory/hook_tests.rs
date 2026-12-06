@@ -1,0 +1,82 @@
+use super::*;
+
+#[test]
+fn prompts_are_read_like_2x() {
+    assert_eq!(words("Fix the Login-Page in @web #42"), ["fix", "login-page", "@", "web", "#"]);
+    assert_eq!(without_paths("open C:/x/y.txt and a/b or ~/c"), "open   and a/b or  ");
+    assert_eq!(stem("deployment"), "deplo");
+    assert!(NOT_TYPED.is_match("  <system-reminder>y") && !NOT_TYPED.is_match("fix the bug"));
+    assert!(NOT_TYPED.is_match("<cross-session-message from=\"uds:x\" from-name=\"b0\">hi"));
+    assert!(NOT_TYPED.is_match("<local-command-stdout>ok") && NOT_TYPED.is_match("<command-name>/x"));
+    assert!(!NOT_TYPED.is_match("<div> fix the header") && !NOT_TYPED.is_match("use <my-tag> in the page"));
+    let m = SAY.captures("Bitte merk dir, dass Brave der einzige Browser ist.").unwrap();
+    assert_eq!(wisply_memory::fact(&m[1]), "Brave der einzige Browser ist");
+    assert!(SAY.captures("remembering things").is_none());
+}
+
+#[test]
+fn remember_sentences_become_clean_facts() {
+    let cases = [
+        ("merk dir, dass Brave der einzige Browser ist", "Brave der einzige Browser ist"),
+        ("Merk dir Brave ist der einzige Browser.", "Brave ist der einzige Browser"),
+        ("bitte merk dir dass der Server auf Port 25565 läuft", "Der Server auf Port 25565 läuft"),
+        ("Merke dir bitte: Java 21 ist Pflicht", "Java 21 ist Pflicht"),
+        ("merk dir daß Folia Pflicht ist!", "Folia Pflicht ist!"),
+        ("notier dir, dass PRs nie ohne grünes CI gemerged werden", "PRs nie ohne grünes CI gemerged werden"),
+        ("denk dran: nie Chrome benutzen", "Nie Chrome benutzen"),
+        ("vergiss nicht, dass der Vault in E:/Wisply/vault liegt", "Der Vault in E:/Wisply/vault liegt"),
+        ("remember that the API runs on port 8080", "The API runs on port 8080"),
+        ("Remember: always use Maven", "Always use Maven"),
+        ("please remember that Brave is the only browser.", "Brave is the only browser"),
+        ("remember to run clippy before every PR", "Run clippy before every PR"),
+        ("don't forget that main needs green CI", "Main needs green CI"),
+        ("keep in mind the staging server is read-only", "The staging server is read-only"),
+        ("note that   tabs   are   banned", "Tabs are banned"),
+    ];
+    for (said, want) in cases {
+        let m = SAY.captures(said).unwrap_or_else(|| panic!("no match: {said}"));
+        assert_eq!(wisply_memory::fact(&m[1]), want, "{said}");
+    }
+    assert!(SAY.captures("remembering things").is_none() && SAY.captures("wie war das?").is_none());
+    for task in [
+        "speicher die Datei in config.yml",
+        "speichere das unter docs/",
+        "behalte die alte Version",
+        "behalt den Branch",
+    ] {
+        assert!(SAY.captures(task).is_none(), "{task}");
+    }
+    assert_eq!(wisply_memory::fact(&SAY.captures("speicher dir, dass E: eine HDD ist").unwrap()[1]), "E: eine HDD ist");
+}
+
+#[test]
+fn wiki_drafts_are_named_once_a_day() {
+    let home = std::env::temp_dir().join(format!("lt-drafts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut s = Store::open(&home).unwrap();
+    let draft = wisply_memory::NewNote {
+        project: "",
+        kind: "draft",
+        title: "Draft",
+        body: "a draft",
+        source: "vault",
+        session: "",
+    };
+    s.add_note(&draft).unwrap();
+    let line = "1 wiki drafts wait for a yes or no: wisply wiki";
+    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
+    assert!(!start_text(&mut s, "", Vec::new(), "").unwrap().contains("wiki drafts"));
+    s.set_meta(DRAFTS_SHOWN, "2000-01-01").unwrap();
+    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
+    for _ in 1..DRAFTS_MAX {
+        s.add_note(&draft).unwrap();
+    }
+    s.set_meta(DRAFTS_SHOWN, "2000-01-01").unwrap();
+    assert!(s.drafts_full().unwrap());
+    let full = format!(
+        "{DRAFTS_MAX} wiki drafts wait for a yes or no: wisply wiki, no new ones until fewer than {DRAFTS_MAX} are open"
+    );
+    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(&full));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&home);
+}

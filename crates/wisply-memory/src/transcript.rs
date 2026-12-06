@@ -25,6 +25,8 @@ const LEAN_MIN_CLAUDE: usize = 40;
 const LEAN_CMD: usize = 120;
 const KEEP_CMDS: &[&str] =
     &["git commit", "git merge", "git push", "gh pr", "git revert", "git reset", "git checkout -b"];
+const ASKED_CHARS: usize = 110;
+const ANSWER_CHARS: usize = 220;
 
 pub(super) static REMINDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<system-reminder>.*?</system-reminder>|<local-command-caveat>.*?</local-command-caveat>")
@@ -44,6 +46,8 @@ static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```.*?(?:```|$
 static SERVER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"--(?:profile|server)[ =]+([A-Za-z0-9][\w.-]*)").expect("server pattern"));
 static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[A-Za-z]:[\\/]|/)").expect("path pattern"));
+static PULL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("pull pattern"));
 
 #[derive(Debug, Default)]
 pub struct Condensed {
@@ -162,22 +166,47 @@ fn used(c: &Value, paths: &mut Vec<String>, servers: &mut Vec<String>, lean: boo
     kept.map(|at| format!("RAN {}", cut(&cmd[at..], LEAN_CMD))).unwrap_or_default()
 }
 
+pub fn decisive(text: &str) -> bool {
+    DECISION.is_match(text)
+}
+
+fn answers(d: &Value) -> Vec<String> {
+    let result = d.get("toolUseResult").filter(|r| r.get("questions").is_some_and(Value::is_array));
+    let given = result.and_then(|r| r.get("answers")).and_then(Value::as_object);
+    let line = |(asked, answer): (&String, &Value)| {
+        format!("ANSWER: {} -> {}", cut(&clean(asked), ASKED_CHARS), cut(&clean(&shown(answer)), ANSWER_CHARS))
+    };
+    given.into_iter().flatten().map(line).collect()
+}
+
+fn spoken(text: &str, lean: bool, out: &mut Vec<String>) {
+    out.push(said(text, lean));
+    if lean {
+        out.extend(PULL.find_iter(text).map(|m| format!("LINK {}", m.as_str())));
+    }
+}
+
 fn pieces(d: &Value, kind: &str, paths: &mut Vec<String>, servers: &mut Vec<String>, style: Style) -> Vec<String> {
     let lean = style == Style::Lean;
     let content = d.get("message").and_then(|m| m.get("content"));
     let mut out = vec![user_line(&asked(d), style)];
+    if kind == "user" {
+        out.extend(answers(d));
+    }
     if let Some(text) = content.and_then(Value::as_str).filter(|_| kind == "assistant") {
-        out.push(said(text, lean));
+        spoken(text, lean, &mut out);
     }
     for c in content.and_then(Value::as_array).into_iter().flatten() {
-        out.push(match c.get("type").and_then(Value::as_str) {
-            Some("text") if kind == "assistant" => said(c.get("text").and_then(Value::as_str).unwrap_or(""), lean),
-            Some("tool_use") => used(c, paths, servers, lean),
-            Some("tool_result") if c.get("is_error").is_some_and(truthy) => {
-                format!("ERROR: {}", cut(&result_text(c), if lean { LEAN_ERROR } else { TOOL_CHARS }))
+        match c.get("type").and_then(Value::as_str) {
+            Some("text") if kind == "assistant" => {
+                spoken(c.get("text").and_then(Value::as_str).unwrap_or(""), lean, &mut out);
             }
-            _ => String::new(),
-        });
+            Some("tool_use") => out.push(used(c, paths, servers, lean)),
+            Some("tool_result") if c.get("is_error").is_some_and(truthy) => {
+                out.push(format!("ERROR: {}", cut(&result_text(c), if lean { LEAN_ERROR } else { TOOL_CHARS })));
+            }
+            _ => {}
+        }
     }
     out.retain(|piece| !piece.is_empty());
     out
@@ -383,6 +412,27 @@ ERROR: boom token: [secret]"
         }
         assert_eq!(project_of_work(&[], &["alpha-srv".to_string()]), "alpha-srv");
         assert_eq!(project_of_work(&[], &[]), "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn answers_to_questions_and_pull_request_links_are_kept() {
+        let dir = std::env::temp_dir().join(format!("ltm-answers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let lines = [
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"The user answered"}]},"toolUseResult":{"questions":[{"question":"Which queue?"}],"answers":{"Which  queue?":"The new <b>worker</b> queue"}}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]},"toolUseResult":{"answers":{"not a question":"x"}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Shipped as https://github.com/o/r/pull/12 and merged, see https://github.com/o/r/issues/3."}]}}"#,
+        ];
+        let path = dir.join("t.jsonl");
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let lean = condense(&path, 0, None).unwrap();
+        let want = "ANSWER: Which queue? -> The new worker queue\nCLAUDE: Shipped as https://github.com/o/r/pull/12 and merged, see https://github.com/o/r/issues/3.\nLINK https://github.com/o/r/pull/12";
+        assert_eq!((lean.text.as_str(), lean.users), (want, 0));
+        let full = condense_as(&path, 0, None, Style::Full).unwrap();
+        assert!(full.text.starts_with("ANSWER: Which queue? -> ") && !full.text.contains("LINK "), "{}", full.text);
+        assert!(decisive("Root cause: the lock") && decisive("weil es sonst hängt") && !decisive("All green now."));
         let _ = fs::remove_dir_all(&dir);
     }
 

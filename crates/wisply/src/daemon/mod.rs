@@ -1,4 +1,6 @@
 mod agents;
+mod auto;
+pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
@@ -191,7 +193,7 @@ enum Msg {
     Hello(Map<String, Value>),
 }
 
-pub(crate) use agents::scrub;
+pub(crate) use agents::{price, scrub};
 pub(crate) use claude::{claude_exe, clean as clean_claude_env};
 pub use config::{load as load_config, on as config_on};
 pub(crate) use doctor::install as net;
@@ -268,6 +270,7 @@ pub fn serve() -> ExitCode {
     local::start(d.home.clone());
     go::start(d.home.clone());
     agents::start(d.home.clone());
+    auto::start(d.home.clone());
     servers::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);

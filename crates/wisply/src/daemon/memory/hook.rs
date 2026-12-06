@@ -61,6 +61,43 @@ fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+fn handoff_before_compact(d: &Daemon, sid: &str, transcript: &Path, here: &str) {
+    let todos = |project: &str| -> Vec<String> {
+        if project.is_empty() {
+            return Vec::new();
+        }
+        with_store(d, |s| s.todos(Some(project), true))
+            .map(|rows| rows.iter().map(|t| todo_line(t, true)).collect())
+            .unwrap_or_default()
+    };
+    let note = super::handoff::for_compact(&d.home, sid, transcript, here, todos);
+    super::handoff::save(&d.home, sid, &note);
+}
+
+/// What a session leaves behind before a compact, after an answer and at its end.
+fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &str) {
+    let transcript = data_text(data, "transcript_path");
+    let path = (!transcript.is_empty()).then(|| Path::new(transcript));
+    match (event, path) {
+        ("compact", path) => {
+            if let Some(path) = path {
+                handoff_before_compact(d, sid, path, here);
+            }
+            super::index::learn_now();
+        }
+        ("stop", Some(path)) => {
+            super::ledger::advance(&d.home, sid, path, Some(super::ledger::crons_in(data)));
+        }
+        ("end", path) => {
+            super::projects::at_end(data, cwd);
+            if let Some(path) = path.filter(|_| data_text(data, "reason") == "clear") {
+                super::handoff::save_cleared(&d.home, cwd, sid, path);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     if !config::on(&config::load(&d.home), "memory") {
         return Ok(String::new());
@@ -72,26 +109,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     let sid = Some(data_text(&data, "session_id")).filter(|s| !s.is_empty()).unwrap_or(ctx.sid.as_str()).to_string();
     let transcript = data_text(&data, "transcript_path");
     with_store(d, |s| s.session_seen(&sid, &here, &cwd, transcript, event == "end"))?;
-    if event == "compact" {
-        if !transcript.is_empty() {
-            let todos = |project: &str| -> Vec<String> {
-                if project.is_empty() {
-                    return Vec::new();
-                }
-                with_store(d, |s| s.todos(Some(project), true))
-                    .map(|rows| rows.iter().map(|t| todo_line(t, true)).collect())
-                    .unwrap_or_default()
-            };
-            super::handoff::save(&d.home, &sid, &super::handoff::for_compact(Path::new(transcript), &here, todos));
-        }
-        super::index::learn_now();
-    }
-    if event == "end" {
-        super::projects::at_end(&data, &cwd);
-    }
-    if event == "end" && data_text(&data, "reason") == "clear" && !transcript.is_empty() {
-        super::handoff::save_cleared(&d.home, &cwd, Path::new(transcript));
-    }
+    at_event(d, &event, &data, &sid, &cwd, &here);
     if event != "start" {
         return Ok(String::new());
     }
@@ -122,10 +140,18 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         if data_text(&data, "source") == "clear" { super::handoff::take_cleared(&d.home, &cwd) } else { None };
     let coach = super::coach::line(&d.home, &here);
     let lean = crate::daemon::lean::start_line(&d.home);
-    let parts: Vec<String> = [cleared, Some(text), coach, lean, codemode_line(d), crate::update::notice(&d.home)]
-        .into_iter()
-        .flatten()
-        .collect();
+    let parts: Vec<String> = [
+        cleared,
+        Some(text),
+        coach,
+        lean,
+        codemode_line(d),
+        crate::update::notice(&d.home),
+        crate::daemon::auto_notice(&d.home),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     Ok(parts.join("\n"))
 }
 
@@ -320,9 +346,19 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if prompt.is_empty() || NOT_TYPED.is_match(&head) {
         return Ok(String::new());
     }
+    if let Some(stop) = super::cold::check(&d.home, &data, &prompt, now() as u64) {
+        return Ok(stop);
+    }
+    let mut lines = Vec::new();
+    if let Some(version) = crate::update::waiting(&d.home)
+        && !ctx.sid.is_empty()
+        && ctx.told.insert(format!("update:{version}"), now()).is_none()
+    {
+        lines.push(crate::update::offer_line(&version, &ctx.sid));
+    }
     let mut typed = routines::words(&without_paths(&prompt));
     typed.extend(routines::values_in(&prompt));
-    let mut lines = routines::offer(d, ctx, typed);
+    lines.extend(routines::offer(d, ctx, typed));
     if config::on(&config::load(&d.home), "memory") {
         let notes = super::projects::hint(ctx, &data, &prompt);
         if !notes.is_empty() {
@@ -405,90 +441,5 @@ pub(super) fn hints(s: &mut Store, prompt: &str, here: &str, vec: Option<&[f32]>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prompts_are_read_like_2x() {
-        assert_eq!(words("Fix the Login-Page in @web #42"), ["fix", "login-page", "@", "web", "#"]);
-        assert_eq!(without_paths("open C:/x/y.txt and a/b or ~/c"), "open   and a/b or  ");
-        assert_eq!(stem("deployment"), "deplo");
-        assert!(NOT_TYPED.is_match("  <system-reminder>y") && !NOT_TYPED.is_match("fix the bug"));
-        assert!(NOT_TYPED.is_match("<cross-session-message from=\"uds:x\" from-name=\"b0\">hi"));
-        assert!(NOT_TYPED.is_match("<local-command-stdout>ok") && NOT_TYPED.is_match("<command-name>/x"));
-        assert!(!NOT_TYPED.is_match("<div> fix the header") && !NOT_TYPED.is_match("use <my-tag> in the page"));
-        let m = SAY.captures("Bitte merk dir, dass Brave der einzige Browser ist.").unwrap();
-        assert_eq!(wisply_memory::fact(&m[1]), "Brave der einzige Browser ist");
-        assert!(SAY.captures("remembering things").is_none());
-    }
-
-    #[test]
-    fn remember_sentences_become_clean_facts() {
-        let cases = [
-            ("merk dir, dass Brave der einzige Browser ist", "Brave der einzige Browser ist"),
-            ("Merk dir Brave ist der einzige Browser.", "Brave ist der einzige Browser"),
-            ("bitte merk dir dass der Server auf Port 25565 läuft", "Der Server auf Port 25565 läuft"),
-            ("Merke dir bitte: Java 21 ist Pflicht", "Java 21 ist Pflicht"),
-            ("merk dir daß Folia Pflicht ist!", "Folia Pflicht ist!"),
-            ("notier dir, dass PRs nie ohne grünes CI gemerged werden", "PRs nie ohne grünes CI gemerged werden"),
-            ("denk dran: nie Chrome benutzen", "Nie Chrome benutzen"),
-            ("vergiss nicht, dass der Vault in E:/Wisply/vault liegt", "Der Vault in E:/Wisply/vault liegt"),
-            ("remember that the API runs on port 8080", "The API runs on port 8080"),
-            ("Remember: always use Maven", "Always use Maven"),
-            ("please remember that Brave is the only browser.", "Brave is the only browser"),
-            ("remember to run clippy before every PR", "Run clippy before every PR"),
-            ("don't forget that main needs green CI", "Main needs green CI"),
-            ("keep in mind the staging server is read-only", "The staging server is read-only"),
-            ("note that   tabs   are   banned", "Tabs are banned"),
-        ];
-        for (said, want) in cases {
-            let m = SAY.captures(said).unwrap_or_else(|| panic!("no match: {said}"));
-            assert_eq!(wisply_memory::fact(&m[1]), want, "{said}");
-        }
-        assert!(SAY.captures("remembering things").is_none() && SAY.captures("wie war das?").is_none());
-        for task in [
-            "speicher die Datei in config.yml",
-            "speichere das unter docs/",
-            "behalte die alte Version",
-            "behalt den Branch",
-        ] {
-            assert!(SAY.captures(task).is_none(), "{task}");
-        }
-        assert_eq!(
-            wisply_memory::fact(&SAY.captures("speicher dir, dass E: eine HDD ist").unwrap()[1]),
-            "E: eine HDD ist"
-        );
-    }
-
-    #[test]
-    fn wiki_drafts_are_named_once_a_day() {
-        let home = std::env::temp_dir().join(format!("lt-drafts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let mut s = Store::open(&home).unwrap();
-        let draft = wisply_memory::NewNote {
-            project: "",
-            kind: "draft",
-            title: "Draft",
-            body: "a draft",
-            source: "vault",
-            session: "",
-        };
-        s.add_note(&draft).unwrap();
-        let line = "1 wiki drafts wait for a yes or no: wisply wiki";
-        assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
-        assert!(!start_text(&mut s, "", Vec::new(), "").unwrap().contains("wiki drafts"));
-        s.set_meta(DRAFTS_SHOWN, "2000-01-01").unwrap();
-        assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
-        for _ in 1..DRAFTS_MAX {
-            s.add_note(&draft).unwrap();
-        }
-        s.set_meta(DRAFTS_SHOWN, "2000-01-01").unwrap();
-        assert!(s.drafts_full().unwrap());
-        let full = format!(
-            "{DRAFTS_MAX} wiki drafts wait for a yes or no: wisply wiki, no new ones until fewer than {DRAFTS_MAX} are open"
-        );
-        assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(&full));
-        drop(s);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-}
+#[path = "hook_tests.rs"]
+mod tests;

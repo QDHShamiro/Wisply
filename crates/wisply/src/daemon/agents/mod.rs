@@ -7,7 +7,7 @@ mod extra;
 mod limit;
 mod model;
 mod net;
-pub(super) mod price;
+pub(crate) mod price;
 mod push;
 mod qr;
 mod relay;

@@ -3,6 +3,7 @@ mod auto;
 mod plugins;
 pub use plugins::path_git;
 mod release;
+mod restart;
 mod state;
 
 use std::path::Path;
@@ -12,9 +13,11 @@ use serde_json::json;
 
 pub use auto::{Gate, start};
 pub(crate) use release::unpack;
+pub use restart::{offer_line, waiting};
 pub use state::{notice, status_line};
 
-const USAGE: &str = "wisply update [--check | --plugins | --rollback]   (config update auto|notify|off)";
+const USAGE: &str =
+    "wisply update [--check | --plugins | --rollback | --restart <session>]   (config update auto|notify|off)";
 
 fn say(text: impl AsRef<str>) -> ExitCode {
     println!("{}", text.as_ref());
@@ -30,6 +33,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let flag = args.first().map(String::as_str).unwrap_or("");
     match flag {
         "--apply" => apply::helper(home, &args[1..]),
+        "--restart" => restart::run(home, &args[1..]),
+        "--relaunch" => restart::relaunch(&args[1..]),
         "--rollback" => match apply::rollback(home) {
             Ok(done) => say(done),
             Err(why) => err(why),

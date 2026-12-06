@@ -1,0 +1,350 @@
+//! Wisply Auto: a small local Weiche between Claude Code and Anthropic.
+//!
+//! Claude Code is pointed at `http://127.0.0.1:<auto_port>` (`ANTHROPIC_BASE_URL`). Every request goes on to
+//! Anthropic unchanged, except those for the model `wisply-auto` (the entry in `/model`): their model and effort are
+//! chosen per request by `pick`, and what happened is written down by `record`. If anything in here goes wrong the
+//! request is sent on as it came, so a bug in the Weiche never stops Claude.
+
+mod forward;
+mod http;
+pub mod pick;
+pub mod record;
+mod report;
+
+use std::collections::HashMap;
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::config;
+use http::Request;
+
+pub const MODEL: &str = "wisply-auto";
+const NAP: Duration = Duration::from_millis(20);
+const SESSIONS_MAX: usize = 200;
+
+pub struct Ctx {
+    home: PathBuf,
+    upstream: String,
+    record: record::Mode,
+    sessions: Mutex<HashMap<String, pick::Session>>,
+}
+
+/// A Wisply with its own `WISPLY_HOME` (tests, a second copy) is not the one Claude is set up for: it stays out of the
+/// port and the Claude settings unless `WISPLY_AUTO` asks for it.
+fn mine() -> bool {
+    std::env::var_os("WISPLY_HOME").is_none() || std::env::var_os("WISPLY_AUTO").is_some()
+}
+
+pub fn start(home: PathBuf) {
+    let cfg = config::load(&home);
+    if !mine() || !config::on(&cfg, "auto") {
+        return;
+    }
+    let port = port_of(&cfg);
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("wisply auto: cannot listen on 127.0.0.1:{port}: {e}");
+            // Another Wisply daemon may already be the Weiche. If nothing answers, Claude must not point at it.
+            if !alive(port) {
+                let _ = unsync(&home);
+            }
+            return;
+        }
+    };
+    let upstream = config::text(&cfg, "auto_upstream");
+    let ctx = Arc::new(Ctx {
+        home: home.clone(),
+        upstream: if upstream.is_empty() { "https://api.anthropic.com".into() } else { upstream },
+        record: record::Mode::of(&config::text(&cfg, "auto_record")),
+        sessions: Mutex::new(HashMap::new()),
+    });
+    let _ = thread::Builder::new().name("auto".into()).spawn(move || serve(&listener, &ctx));
+}
+
+fn port_of(cfg: &serde_json::Map<String, Value>) -> u16 {
+    config::text(cfg, "auto_port").parse::<u16>().unwrap_or(47851)
+}
+
+fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
+    format!("http://127.0.0.1:{}", port_of(cfg))
+}
+
+/// Does a Weiche answer on this port?
+pub fn alive(port: u16) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut conn) = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)) else {
+        return false;
+    };
+    let _ = conn.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = conn.write_all(b"GET /wisply-auto/health HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n\r\n");
+    let mut text = String::new();
+    let _ = conn.read_to_string(&mut text);
+    text.starts_with("HTTP/1.1 200") && text.ends_with("ok")
+}
+
+/// Brings the Claude settings in line with the `auto` switch: on = base URL and `/model` entry, off = gone again.
+pub fn sync(home: &std::path::Path) -> Option<String> {
+    if !mine() {
+        return None;
+    }
+    let cfg = config::load(home);
+    let file = crate::setup::claude_env::settings_file();
+    let url = url_of(&cfg);
+    if config::on(&cfg, "auto") {
+        if !(0..30).any(|i| {
+            let up = alive(port_of(&cfg));
+            if !up && i < 29 {
+                thread::sleep(Duration::from_millis(200));
+            }
+            up
+        }) {
+            return Some("Wisply Auto: the Weiche does not answer yet, so the Claude settings are left alone (run `wisply setup` again)".into());
+        }
+        let (changed, own) = crate::setup::auto::on(&file, &url, config::on(&cfg, "auto_pick")).ok()?;
+        if let Some(own) = own {
+            let _ = config::command(home, &["auto_upstream".into(), own]);
+        }
+        let pick = config::on(&cfg, "auto_pick");
+        return changed.then(|| {
+            let entry = if pick { "pick \"Wisply Auto\" in /model" } else { "tasks are written down locally" };
+            format!("Wisply Auto is on: {entry} ({url} is the Weiche, `wisply config auto off` removes it)")
+        });
+    }
+    let restore = config::text(&cfg, "auto_upstream");
+    crate::setup::auto::off(&file, &url, &restore)
+        .ok()?
+        .then(|| "Wisply Auto is off: Claude goes straight to Anthropic again".to_string())
+}
+
+/// Used by uninstall: the settings never keep a base URL that nothing answers.
+pub fn unsync(home: &std::path::Path) -> Option<String> {
+    if !mine() {
+        return None;
+    }
+    let cfg = config::load(home);
+    let file = crate::setup::claude_env::settings_file();
+    let restore = config::text(&cfg, "auto_upstream");
+    crate::setup::auto::off(&file, &url_of(&cfg), &restore)
+        .ok()?
+        .then(|| "removed Wisply Auto from the Claude settings".to_string())
+}
+
+const NOTICE_DAYS: u64 = 3;
+
+/// `wisply auto [status | report]`
+pub fn command(home: &std::path::Path, args: &[String]) -> (String, bool) {
+    let cfg = config::load(home);
+    let word = args.first().map_or("report", String::as_str);
+    let port = port_of(&cfg);
+    let mut out = match word {
+        "report" | "status" => {
+            let state = if !config::on(&cfg, "auto") {
+                "off".to_string()
+            } else if alive(port) {
+                format!("on, answering on 127.0.0.1:{port}")
+            } else {
+                format!("on, but nothing answers on 127.0.0.1:{port} (the daemon starts it)")
+            };
+            let mut lines = vec![format!(
+                "Wisply Auto: {state}; /model entry {}; recording {}",
+                if config::on(&cfg, "auto_pick") { "on" } else { "off" },
+                config::text(&cfg, "auto_record")
+            )];
+            lines.extend(report::run(home));
+            lines
+        }
+        _ => {
+            return (
+                "wisply auto [status | report]   (wisply config auto on|off, auto_record full|numbers|off)".into(),
+                false,
+            );
+        }
+    };
+    out.retain(|l| !l.is_empty());
+    (out.join("\n"), true)
+}
+
+/// For the first three days after Wisply Auto came to a PC: what it is, what it writes down and how to switch it off.
+pub fn notice(home: &std::path::Path) -> Option<String> {
+    let cfg = config::load(home);
+    if !mine() || !config::on(&cfg, "auto") {
+        return None;
+    }
+    let file = home.join("auto").join("since");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let since = std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or_else(|| {
+        let _ = std::fs::create_dir_all(home.join("auto"));
+        let _ = std::fs::write(&file, now.to_string());
+        now
+    });
+    if now.saturating_sub(since) > NOTICE_DAYS * 86_400 {
+        return None;
+    }
+    let record = match record::Mode::of(&config::text(&cfg, "auto_record")) {
+        record::Mode::Off => "nothing is written down",
+        record::Mode::Numbers => "only numbers are written down (no text)",
+        record::Mode::Full => "your tasks are written down in full, on this PC only, for later benchmarks",
+    };
+    Some(format!(
+        "Wisply Auto: pick \"Wisply Auto\" in /model and Wisply chooses model and effort for each task; {record}.          Off: `wisply config auto off`, no recording: `wisply config auto_record off`. (Shown for the first {NOTICE_DAYS} days.)"
+    ))
+}
+
+pub fn serve(listener: &TcpListener, ctx: &Arc<Ctx>) {
+    loop {
+        match listener.accept() {
+            Ok((conn, _)) => {
+                let ctx = Arc::clone(ctx);
+                let _ = thread::Builder::new().name("auto-conn".into()).spawn(move || handle(&ctx, conn));
+            }
+            Err(_) => thread::sleep(NAP),
+        }
+    }
+}
+
+fn handle(ctx: &Ctx, mut conn: TcpStream) {
+    let _ = conn.set_nodelay(true);
+    let req = match http::read_request(&mut conn) {
+        Ok(r) => r,
+        Err(status) => return http::error(&mut conn, status, "wisply auto: cannot read the request"),
+    };
+    dump(&req);
+    if req.path() == "/wisply-auto/health" {
+        return http::reply(&mut conn, 200, "text/plain", "ok");
+    }
+    let (body, chosen) = route(ctx, &req);
+    let started = std::time::Instant::now();
+    let hold = chosen.as_ref().is_some_and(|c| c.routed);
+    let sent = forward::forward(&mut conn, &req, body, &ctx.upstream, hold);
+    let (done, chosen) = match sent {
+        Ok(done) if done.refused.is_some() => match retry(ctx, &req, chosen.as_ref(), &mut conn) {
+            Some(again) => again,
+            None => (done, chosen),
+        },
+        Ok(done) => (done, chosen),
+        Err(e) => return http::error(&mut conn, 502, &format!("wisply auto: {e}")),
+    };
+    if let Some(text) = &done.refused {
+        // Even the fallback was refused: tell Claude exactly what Anthropic said.
+        http::reply(&mut conn, done.status, "application/json", text);
+        return;
+    }
+    if let Some(chosen) = chosen {
+        record::finish(&ctx.home, ctx.record, &chosen, done.status, &done.usage, started.elapsed());
+    }
+}
+
+/// Anthropic refused the request we changed (an effort or a thinking mode the chosen model does not take): once more
+/// on Sonnet with the effort of the request, so a wrong guess of the Weiche never reaches the user.
+fn retry(
+    ctx: &Ctx,
+    req: &Request,
+    chosen: Option<&record::Chosen>,
+    conn: &mut TcpStream,
+) -> Option<(forward::Done, Option<record::Chosen>)> {
+    let chosen = chosen.filter(|c| c.routed)?;
+    if chosen.decision.model == pick::SONNET {
+        return None;
+    }
+    if chosen.decision.model == pick::HAIKU {
+        pick::NO_HAIKU.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let mut body: Value = serde_json::from_slice(&req.body).ok()?;
+    let mut again = chosen.decision.clone();
+    again.model = pick::SONNET;
+    again.effort = Some("medium");
+    again.why = format!("{} (retried on sonnet: {} refused it)", again.why, chosen.decision.model);
+    pick::apply(&mut body, &again);
+    let out = serde_json::to_vec(&body).ok()?;
+    let done = forward::forward(conn, req, out, &ctx.upstream, false).ok()?;
+    Some((done, Some(record::Chosen::new(&chosen.session, &again, &req.body))))
+}
+
+/// The body to send on and, for a `wisply-auto` request, what was chosen for it.
+fn route(ctx: &Ctx, req: &Request) -> (Vec<u8>, Option<record::Chosen>) {
+    let plain = || (req.body.clone(), None);
+    if req.method != "POST" || !req.path().starts_with("/v1/messages") {
+        return plain();
+    }
+    let Ok(mut body) = serde_json::from_slice::<Value>(&req.body) else { return plain() };
+    let counting = req.path().ends_with("/count_tokens");
+    let key = pick::session_key(&body, req);
+    if body.get("model").and_then(Value::as_str) != Some(MODEL) {
+        let seen = (!counting).then(|| record::Chosen::passed(&key, &body));
+        return (req.body.clone(), seen);
+    }
+    let decision = {
+        let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if sessions.len() > SESSIONS_MAX {
+            sessions.clear();
+        }
+        let session = sessions.entry(key.clone()).or_default();
+        if counting { session.peek(&body) } else { session.decide(&body) }
+    };
+    pick::apply(&mut body, &decision);
+    let Ok(out) = serde_json::to_vec(&body) else { return plain() };
+    let chosen = (!counting).then(|| record::Chosen::new(&key, &decision, &req.body));
+    (out, chosen)
+}
+
+/// Debug help: `WISPLY_AUTO_DUMP=<file>` writes every request head and the start of its body to that file.
+fn dump(req: &Request) {
+    let Ok(file) = std::env::var("WISPLY_AUTO_DUMP") else { return };
+    let mut text = format!(
+        "{} {}
+",
+        req.method, req.target
+    );
+    for (k, v) in &req.headers {
+        let secret = ["authorization", "x-api-key", "cookie"].contains(&k.to_lowercase().as_str());
+        text.push_str(&format!(
+            "{k}: {}
+",
+            if secret { "<hidden>" } else { v }
+        ));
+    }
+    if let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&req.body) {
+        for (k, v) in &top {
+            let small = v.to_string();
+            let show = if small.len() < 300 { small } else { format!("<{} chars>", small.len()) };
+            text.push_str(&format!(
+                "body.{k} = {show}
+"
+            ));
+        }
+    }
+    text.push_str(
+        "-----
+",
+    );
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = std::io::Write::write_all(&mut f, text.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `AUTO_TEST_PORT=47852 cargo test serve_here -- --ignored`: runs the Weiche in the foreground for a manual try.
+    #[test]
+    #[ignore]
+    fn serve_here() {
+        let port: u16 = std::env::var("AUTO_TEST_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47852);
+        let home = std::env::temp_dir().join("lt-auto-serve");
+        let ctx = Arc::new(Ctx {
+            home,
+            upstream: "https://api.anthropic.com".into(),
+            record: record::Mode::Full,
+            sessions: Mutex::new(HashMap::new()),
+        });
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        serve(&listener, &ctx);
+    }
+}

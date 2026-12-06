@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-pub const SEGMENTS: [&str; 13] = [
+pub const SEGMENTS: [&str; 14] = [
     "branch",
     "sync",
     "github",
@@ -12,6 +12,7 @@ pub const SEGMENTS: [&str; 13] = [
     "effort",
     "context",
     "tokens",
+    "price",
     "limit5h",
     "limitweek",
     "progress",

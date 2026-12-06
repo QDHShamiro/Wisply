@@ -296,7 +296,7 @@ fn preview(home: &Path) -> String {
     let cfg = Config::load(home);
     let time = now();
     let sample = json!({
-        "model": {"display_name": "Opus"},
+        "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
         "effort": {"level": "high"},
         "context_window": {"used_percentage": 42, "current_usage": {"input_tokens": 34200}},
         "rate_limits": {

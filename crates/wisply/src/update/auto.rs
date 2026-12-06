@@ -49,7 +49,7 @@ pub fn may_apply(waited: u64, idle: bool, free: bool) -> bool {
     idle || (free && waited >= FORCE_AFTER)
 }
 
-fn staged(home: &Path) -> Option<(String, PathBuf, u64)> {
+pub(super) fn staged(home: &Path) -> Option<(String, PathBuf, u64)> {
     let s = state::load(home);
     let version = s["staged"]["version"].as_str()?.to_string();
     let root = PathBuf::from(s["staged"]["root"].as_str()?);

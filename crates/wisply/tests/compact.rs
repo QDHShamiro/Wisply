@@ -1,8 +1,9 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -120,4 +121,68 @@ fn the_precompact_hook_writes_a_handoff_that_comes_back_after_the_compact() {
     assert!(after.contains("Wisply after the summary ("), "{after}");
     let (_, again) = home.run(&["hook", "start", &data(json!({"source": "compact"}))]);
     assert!(again.starts_with("Wisply after the summary ("), "{again}");
+}
+
+fn append(path: &Path, rows: &[Value]) {
+    let mut file = fs::File::options().append(true).open(path).unwrap();
+    for row in rows {
+        writeln!(file, "{row}").unwrap();
+    }
+}
+
+/// A fresh home has no key yet, and hooks never start the first daemon.
+fn start_daemon(home: &Home) {
+    assert_eq!(home.run(&["todo", "add", "write the migration note"]).1, "to-do #1 added");
+}
+
+fn hook_data(path: &Path, extra: Value) -> String {
+    let cwd = std::env::current_dir().unwrap().display().to_string();
+    let mut v = json!({"cwd": cwd, "session_id": "cc-1", "transcript_path": path.display().to_string()});
+    v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    v.to_string()
+}
+
+#[test]
+fn what_the_stop_hook_noted_is_in_the_handoff_after_the_compact() {
+    let home = Home::new("ledger");
+    let path = transcript(&home);
+    start_daemon(&home);
+    assert_eq!(home.run(&["hook", "stop", &hook_data(&path, json!({}))]), (0, String::new()));
+    let answer = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+        "toolUseResult": {"questions": [{"question": "Which queue?"}], "answers": {"Which queue?": "a new worker queue"}}});
+    let link = json!({"type": "assistant", "message": {"content": [{"type": "text",
+        "text": "Shipped it as https://github.com/o/r/pull/12 and merged it into main."}]}});
+    append(&path, &[answer, link]);
+    assert_eq!(home.run(&["hook", "stop", &hook_data(&path, json!({}))]), (0, String::new()));
+    assert_eq!(home.run(&["hook", "compact", &hook_data(&path, json!({"trigger": "auto"}))]), (0, String::new()));
+    let (_, after) = home.run(&["hook", "start", &hook_data(&path, json!({"source": "compact"}))]);
+    assert!(after.contains("Goal: Move the export job to the new queue"), "{after}");
+    assert!(after.contains("Which queue? -> a new worker queue"), "{after}");
+    assert!(after.contains("Pull requests:\n  - https://github.com/o/r/pull/12"), "{after}");
+}
+
+#[test]
+fn a_message_into_a_cold_session_is_held_back_once() {
+    let home = Home::new("cold");
+    let path = transcript(&home);
+    let usage = json!({"input_tokens": 10, "cache_read_input_tokens": 150_000, "cache_creation_input_tokens": 8_000,
+        "output_tokens": 500, "cache_creation": {"ephemeral_1h_input_tokens": 8_000}});
+    append(
+        &path,
+        &[json!({"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "entrypoint": "cli",
+            "message": {"model": "claude-opus-5-5", "usage": usage, "content": [{"type": "text", "text": "Done."}]}})],
+    );
+    start_daemon(&home);
+    let said = hook_data(&path, json!({"prompt": "now write the migration note for the release"}));
+    assert!(!home.run(&["suggest", &said]).1.contains("block"), "no notes yet, so nothing is held back");
+    assert_eq!(home.run(&["hook", "stop", &hook_data(&path, json!({}))]), (0, String::new()));
+    assert!(!home.run(&["suggest", &said]).1.contains("block"), "the session answered just now");
+    let notes = fs::File::options().write(true).open(home.0.join("handoff").join("cc-1.json")).unwrap();
+    notes.set_modified(SystemTime::now() - Duration::from_secs(7_200)).unwrap();
+    let (code, out) = home.run(&["suggest", &said]);
+    let held: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}"));
+    assert_eq!((code, &held["decision"]), (0, &json!("block")), "{out}");
+    let reason = held["reason"].as_str().unwrap();
+    assert!(reason.contains("159k tokens") && reason.contains("/clear"), "{reason}");
+    assert!(!home.run(&["suggest", &said]).1.contains("block"), "the same message goes through the second time");
 }
