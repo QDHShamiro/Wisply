@@ -7,6 +7,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-06
+
+### Fixed
+- The Weiche never started when `wisply setup` or an update started the daemon (it carries `WISPLY_HOME` then, and the
+  guard took the normal home for a foreign copy). The normal home counts as yours now.
+
+### Changed
+- The `/model` entry "Wisply Auto" is on by default (`auto_pick`); `wisply config auto_pick off` hides it. Its
+  benchmark on real tasks has not run yet.
+
 ## [4.3.0] - 2026-12-06
 
 ### Removed

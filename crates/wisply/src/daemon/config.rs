@@ -101,7 +101,7 @@ fn defaults() -> Map<String, Value> {
         ("coldcache", json!(true)),
         ("auto", json!(true)),
         ("auto_port", json!(47851)),
-        ("auto_pick", json!(false)),
+        ("auto_pick", json!(true)),
         ("auto_upstream", json!("")),
         ("auto_record", json!("full")),
         ("local_ram_mb", json!(0)),
@@ -294,7 +294,7 @@ agents_rotate_tokens = 100000
 agents_work = \"\"
 audio = \"auto\"
 auto = true
-auto_pick = false
+auto_pick = true
 auto_port = 47851
 auto_record = \"full\"
 auto_upstream = \"\"
