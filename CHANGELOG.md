@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-06
+
 ### Removed
 - The Sonnet lock is gone. `/model` and `/effort` are free; `wisply config models on` only sets the split (Sonnet
   codes, Opus advises, Haiku searches, hard tasks to an Opus agent) and no longer locks `/model`. The `/one-time-model`
