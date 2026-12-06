@@ -121,6 +121,11 @@ fn rejected(status: u16) -> bool {
     matches!(status, 400 | 404 | 422)
 }
 
+/// Anthropic has no room on that model right now (rate limit or overloaded).
+pub fn busy(status: u16) -> bool {
+    matches!(status, 429 | 529)
+}
+
 /// `Err` only before the client got a single byte, so the caller can still answer with an error of its own.
 pub fn forward(conn: &mut TcpStream, req: &Request, body: Vec<u8>, base: &str, hold: bool) -> Result<Done, String> {
     let url = format!("{}{}", base.trim_end_matches('/'), req.target);
@@ -142,7 +147,7 @@ pub fn forward(conn: &mut TcpStream, req: &Request, body: Vec<u8>, base: &str, h
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
     let mut reader = body.into_reader();
-    if hold && rejected(status) {
+    if hold && (rejected(status) || busy(status)) {
         let mut text = String::new();
         let _ = reader.by_ref().take(64 * 1024).read_to_string(&mut text);
         return Ok(Done { status, usage: Usage::default(), refused: Some(text) });

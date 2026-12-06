@@ -4,7 +4,8 @@
 //! is. A switch of model throws the prompt cache away, so inside one task the model stays unless the work asks for
 //! another one (it keeps failing, or it got easy) and the switch costs less than it brings.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -79,6 +80,11 @@ const EASY_WORDS: &[&str] = &[
     "mach das",
     "öffne",
     "open ",
+    "wie lange",
+    "wie weit",
+    "how long",
+    "fortschritt",
+    "progress",
 ];
 /// A message made only of these words says "go on" to the task before it, so the task keeps its level.
 const GO_WORDS: &[&str] = &[
@@ -88,8 +94,23 @@ const GO_WORDS: &[&str] = &[
 ];
 /// The highest level: Opus with xhigh. Max effort is never chosen.
 pub const TOP: u8 = 5;
-/// Set when Anthropic refused a request on Haiku: the Weiche then does not choose Haiku any more.
-pub static NO_HAIKU: AtomicBool = AtomicBool::new(false);
+/// Until when (Unix seconds) nothing goes to Haiku: Anthropic was busy on it or refused a request there.
+static HAIKU_REST_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// Haiku takes less context than Sonnet and Opus; above this estimate it is not chosen.
+const HAIKU_CTX_MAX: u64 = 120_000;
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Sends nothing to Haiku for `secs` seconds.
+pub fn rest_haiku(secs: u64) {
+    HAIKU_REST_UNTIL.fetch_max(unix_now() + secs, Ordering::SeqCst);
+}
+
+fn haiku_resting() -> bool {
+    unix_now() < HAIKU_REST_UNTIL.load(Ordering::SeqCst)
+}
 
 /// Context above this many tokens makes a switch of model expensive.
 const SWITCH_CTX_MAX: u64 = 60_000;
@@ -196,6 +217,8 @@ pub fn level_of(prompt: &str) -> (u8, String) {
         words <= 6 && low.split_whitespace().any(|x| x.trim_matches(|c: char| !c.is_alphanumeric()) == w)
             || (w.len() > 3 && low.contains(w) && words <= 14)
     });
+    let why_question = ["warum", "wieso", "weshalb", "why"].iter().any(|w| low.contains(w));
+    let easy = easy || (prompt.trim_end().ends_with('?') && words <= 10 && !why_question);
     let chars = prompt.chars().count();
     let mut score: i32 = 2;
     score += hard.len().min(3) as i32;
@@ -224,9 +247,9 @@ pub fn level_of(prompt: &str) -> (u8, String) {
 
 /// Model and effort per level. The effort is what the model gets when it stays on for a level that is not its own
 /// (Haiku takes none). Never "max": it costs many times more and rarely helps.
-fn plan(level: u8) -> (&'static str, &'static str) {
+fn plan(level: u8, haiku: bool) -> (&'static str, &'static str) {
     match level {
-        0 if !NO_HAIKU.load(Ordering::SeqCst) => (HAIKU, "low"),
+        0 if haiku => (HAIKU, "low"),
         0 | 1 => (SONNET, "low"),
         2 => (SONNET, "medium"),
         3 => (SONNET, "high"),
@@ -246,6 +269,10 @@ impl Session {
     }
 
     pub fn decide(&mut self, body: &Value) -> Decision {
+        self.decide_at(body, haiku_resting())
+    }
+
+    fn decide_at(&mut self, body: &Value, haiku_rests: bool) -> Decision {
         let seen = look(body);
         self.requests += 1;
         let mut why = String::new();
@@ -275,7 +302,8 @@ impl Session {
             level = level.saturating_add(steps).min(TOP);
             why = format!("{why}, {} failed tool calls: {steps} step up", self.fails);
         }
-        let (mut model, effort) = plan(level);
+        let haiku = !haiku_rests && seen.ctx_tokens <= HAIKU_CTX_MAX;
+        let (mut model, effort) = plan(level, haiku);
         let wanted = model;
         let mut switched = false;
         if let Some(now) = self.model.filter(|m| *m != model) {
@@ -283,7 +311,8 @@ impl Session {
             let cheap = seen.ctx_tokens <= SWITCH_CTX_MAX;
             let must = up && (level >= 4 || self.fails >= FAILS_UP);
             let boundary = seen.fresh && !seen.prompt.is_empty();
-            if must || (boundary && cheap) {
+            let gone = now == HAIKU && !haiku;
+            if must || gone || (boundary && cheap) {
                 switched = true;
             } else {
                 model = now;
@@ -310,7 +339,7 @@ impl Session {
     }
 }
 
-fn short(model: &str) -> &str {
+pub fn short(model: &str) -> &str {
     ["opus", "sonnet", "haiku"].into_iter().find(|k| model.contains(k)).unwrap_or(model)
 }
 
@@ -430,7 +459,7 @@ mod tests {
     #[test]
     fn max_effort_is_never_chosen() {
         for level in 0..=20 {
-            assert_ne!(plan(level).1, "max");
+            assert_ne!(plan(level, true).1, "max");
         }
         let mut s = Session::default();
         s.decide(&ask("find the root cause of the deadlock and the data loss, a security problem, from scratch"));
@@ -444,6 +473,26 @@ mod tests {
         let d = Session::default().decide(&body);
         apply(&mut body, &d);
         assert_ne!(body["output_config"]["effort"], "max");
+    }
+
+    #[test]
+    fn haiku_takes_small_things_but_not_a_big_context_and_not_while_it_rests() {
+        let first = |text: &str| {
+            let d = Session::default().decide_at(&ask(text), false);
+            (d.model, d.effort)
+        };
+        assert_eq!(first("wie lange noch"), (HAIKU, None));
+        assert_eq!(first("git status"), (HAIKU, None));
+        assert_eq!(first("wie mache ich das an?"), (SONNET, Some("low")));
+        assert_eq!(first("warum crasht der server beim start?").1, Some("medium"));
+        let mut big = ask("commit");
+        big["system"] = json!("x".repeat(500_000));
+        assert_eq!(Session::default().decide_at(&big, false).model, SONNET);
+        assert_eq!(Session::default().decide_at(&ask("commit"), true).model, SONNET);
+        let mut s = Session::default();
+        assert_eq!(s.decide_at(&ask("commit"), false).model, HAIKU);
+        let d = s.decide_at(&after_tool(false), true);
+        assert_eq!(d.model, SONNET, "a resting Haiku hands the task on: {}", d.why);
     }
 
     #[test]

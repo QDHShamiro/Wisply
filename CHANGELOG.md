@@ -13,7 +13,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Wisply Auto picks on six steps instead of four: Haiku, Sonnet with low, medium or high effort, Opus with high or
   xhigh. Max effort is never chosen. A plain "yes, go on" keeps the level of the task instead of dropping to Haiku,
   and more words mark hard work (performance, parallel, parser, flaky bugs and others).
-- When Anthropic refuses an effort on Sonnet, the request is sent once more on Sonnet with medium effort.
+- Haiku gets short commands and status questions ("wie lange noch", "git status"), never a context above about 120k
+  tokens. When Anthropic is busy on Haiku (429/529) the request goes straight to Sonnet low instead of making Claude
+  wait, and Haiku rests for ten minutes (an hour after a refusal, before: for good until the daemon restarted). Opus
+  that is busy hands the request to Sonnet high. When Anthropic refuses an effort on Sonnet, the request is sent once
+  more on Sonnet with medium effort.
 
 ### Added
 - The status line shows what Wisply Auto chose for the newest request of the session, for example
