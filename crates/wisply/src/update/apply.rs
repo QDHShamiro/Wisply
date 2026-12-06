@@ -73,22 +73,77 @@ pub fn rollback(home: &Path) -> Result<String, String> {
     Ok(format!("back to wisply {now} ({moved} programs restored, the daemon restarts on the next command)"))
 }
 
+/// An update takes a minute at most; a lock older than this is a leftover of a crashed helper.
+const LOCK_FRESH: u64 = 180;
+
+fn lock_file(home: &Path) -> std::path::PathBuf {
+    home.join("update").join("applying")
+}
+
+fn fresh(file: &Path) -> bool {
+    fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age.as_secs() < LOCK_FRESH)
+}
+
+/// Is an update helper running, or a release being downloaded? Two of them on one staged folder wipe each other's
+/// programs.
+pub fn busy(home: &Path) -> bool {
+    fresh(&lock_file(home)) || fresh(&home.join("update").join("staging"))
+}
+
+/// Held while a release is downloaded and unpacked; gone again when it is dropped.
+pub struct Staging(std::path::PathBuf);
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub fn staging(home: &Path) -> Result<Staging, String> {
+    let file = home.join("update").join("staging");
+    fs::create_dir_all(home.join("update")).map_err(|e| format!("cannot write the update folder ({e})"))?;
+    if fresh(&file) {
+        return Err("another download of the update is running right now".into());
+    }
+    fs::write(&file, "").map_err(|e| format!("cannot write the update lock ({e})"))?;
+    Ok(Staging(file))
+}
+
+fn unlock(home: &Path) {
+    let _ = fs::remove_file(lock_file(home));
+}
+
 pub fn launch(home: &Path, root: &Path, from: &str, to: &str) -> Result<(), String> {
     let dir = home.join("update");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot write {} ({e})", dir.display()))?;
+    if busy(home) {
+        return Err("another update is running right now".into());
+    }
+    fs::write(lock_file(home), to).map_err(|e| format!("cannot write the update lock ({e})"))?;
     if let Ok(entries) = fs::read_dir(&dir) {
         for e in entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("helper-")) {
             let _ = fs::remove_file(e.path());
         }
     }
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me = std::env::current_exe().map_err(|e| {
+        unlock(home);
+        e.to_string()
+    })?;
     let helper = dir.join(format!("helper-{}{}", std::process::id(), if cfg!(windows) { ".exe" } else { "" }));
-    fs::copy(&me, &helper).map_err(|e| format!("cannot copy the helper ({e})"))?;
+    fs::copy(&me, &helper).map_err(|e| {
+        unlock(home);
+        format!("cannot copy the helper ({e})")
+    })?;
     let root_arg = root.to_string_lossy().into_owned();
     let args = ["update", "--apply", root_arg.as_str(), from, to];
     if crate::spawn::detached(&helper, &args, home, &home.join("update.log")) {
         Ok(())
     } else {
+        unlock(home);
         Err("could not start the update helper".into())
     }
 }
@@ -114,6 +169,12 @@ fn fail(home: &Path, from: &str, to: &str, why: &str, undo: bool) -> ExitCode {
 }
 
 pub fn helper(home: &Path, args: &[String]) -> ExitCode {
+    let code = apply_staged(home, args);
+    unlock(home);
+    code
+}
+
+fn apply_staged(home: &Path, args: &[String]) -> ExitCode {
     let [root, from, to] = args else { return ExitCode::from(2) };
     let new = Path::new(root).join(exe_name("wisply"));
     let ext = home.join("extension");
@@ -138,6 +199,21 @@ pub fn helper(home: &Path, args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_update_locks_out_a_second_one() {
+        let home = std::env::temp_dir().join(format!("wisply-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("update")).unwrap();
+        assert!(!busy(&home));
+        fs::write(lock_file(&home), "9.9.9").unwrap();
+        assert!(busy(&home));
+        let err = launch(&home, &home, "1.0.0", "9.9.9").unwrap_err();
+        assert!(err.contains("another update"), "{err}");
+        unlock(&home);
+        assert!(!busy(&home));
+        let _ = fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn swap_back_puts_the_kept_programs_over_the_new_ones() {

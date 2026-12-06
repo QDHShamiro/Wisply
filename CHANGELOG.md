@@ -7,6 +7,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.3.2] - 2026-12-06
+
+### Fixed
+- `wisply update --restart` could fail with "wisply-full.exe is missing next to ...": the update the daemon runs on its
+  own and the one `--restart` starts worked on the same staged folder and one deleted the programs under the other.
+  An update (and the download of a release) now takes a lock, the daemon's own check and `--restart` wait for one that
+  is running, and `--restart` takes over an update that finished in the meantime. A release that unpacks without
+  `wisply-full` is refused before anything is installed.
+
 ## [4.3.1] - 2026-12-06
 
 ### Fixed

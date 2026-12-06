@@ -56,6 +56,17 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
 /// Installs the staged or latest release and waits until the new daemon serves it. `Ok(None)`: nothing to install.
 fn install(home: &Path) -> Result<Option<String>, String> {
     use super::{apply, release};
+    // An update that runs already (the daemon's own, or one a second session started) must finish first: two of
+    // them on one staged folder delete the programs under each other.
+    for _ in 0..150 {
+        if !apply::busy(home) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    if let Some(done) = installed_meanwhile(home) {
+        return Ok(Some(done));
+    }
     let found = match super::auto::staged(home) {
         Some((version, root, _)) => Some((version, root)),
         None => {
@@ -82,6 +93,13 @@ fn install(home: &Path) -> Result<Option<String>, String> {
         }
     }
     Err(format!("the update to {version} did not finish in 2 minutes"))
+}
+
+/// The update another process finished while this one waited: the version it installed is newer than this program.
+fn installed_meanwhile(home: &Path) -> Option<String> {
+    let last = &state::load(home)["last"];
+    let to = last["to"].as_str()?;
+    (last["ok"] == serde_json::json!(true) && super::release::newer(state::VERSION, to)).then(|| to.to_string())
 }
 
 /// The newer version Wisply knows of, if it is not installed yet and updates are not off.
