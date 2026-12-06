@@ -76,6 +76,7 @@ pub fn stage(home: &Path, release: &Release) -> Result<PathBuf, String> {
     let name = format!("wisply-{v}-{pack}.{ext}");
     let sums = net::text(&net::asset_url(&release.raw, SUMS)?)?;
     let want = net::sum_for(&sums, &name).ok_or_else(|| format!("{SUMS} lists no {name}"))?;
+    let _staging = super::apply::staging(home)?;
     let work = home.join("update").join(v);
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| format!("cannot write {} ({e})", work.display()))?;
@@ -85,6 +86,10 @@ pub fn stage(home: &Path, release: &Release) -> Result<PathBuf, String> {
     let _ = fs::remove_file(&archive);
     let root = work.join(format!("wisply-{v}-{pack}"));
     let exe = root.join(exe_name("wisply"));
+    if !root.join(exe_name("wisply-full")).is_file() {
+        let _ = fs::remove_dir_all(&work);
+        return Err(format!("the unpacked release has no {}", exe_name("wisply-full")));
+    }
     if !runs_as(&exe, v) {
         let _ = fs::remove_dir_all(&work);
         return Err(format!("the unpacked {} does not run as {v}", exe_name("wisply")));

@@ -65,7 +65,7 @@ fn go(home: &Path, version: &str, root: &Path) {
 
 fn tick(home: &Path, gate: &Gate, first: bool) {
     let mode = state::mode(home);
-    if mode == "off" || (gate.game)() {
+    if mode == "off" || (gate.game)() || apply::busy(home) {
         return;
     }
     let waiting = if mode == "auto" { staged(home) } else { None };
