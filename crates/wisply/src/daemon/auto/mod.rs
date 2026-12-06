@@ -226,51 +226,70 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
         return http::reply(&mut conn, 200, "text/plain", "ok");
     }
     let (body, chosen) = route(ctx, &req);
+    if let Some(c) = chosen.as_ref().filter(|c| c.routed) {
+        record::last(&ctx.home, ctx.record, c);
+    }
     let started = std::time::Instant::now();
     let hold = chosen.as_ref().is_some_and(|c| c.routed);
     let sent = forward::forward(&mut conn, &req, body, &ctx.upstream, hold);
     let (done, chosen) = match sent {
-        Ok(done) if done.refused.is_some() => match retry(ctx, &req, chosen.as_ref(), &mut conn) {
+        Ok(done) if done.refused.is_some() => match retry(ctx, &req, chosen.as_ref(), done.status, &mut conn) {
             Some(again) => again,
             None => (done, chosen),
         },
         Ok(done) => (done, chosen),
         Err(e) => return http::error(&mut conn, 502, &format!("wisply auto: {e}")),
     };
-    if let Some(text) = &done.refused {
-        // Even the fallback was refused: tell Claude exactly what Anthropic said.
-        http::reply(&mut conn, done.status, "application/json", text);
-        return;
+    if let Some(chosen) = &chosen {
+        record::finish(&ctx.home, ctx.record, chosen, done.status, &done.usage, started.elapsed());
     }
-    if let Some(chosen) = chosen {
-        record::finish(&ctx.home, ctx.record, &chosen, done.status, &done.usage, started.elapsed());
+    if let Some(text) = &done.refused {
+        // No fallback took it: tell Claude exactly what Anthropic said.
+        http::reply(&mut conn, done.status, "application/json", text);
     }
 }
 
-/// Anthropic refused the request we changed (an effort or a thinking mode the chosen model does not take): once more
-/// on Sonnet with the effort of the request, so a wrong guess of the Weiche never reaches the user.
+/// How long Haiku rests after Anthropic was busy on it, and after it refused a request.
+const HAIKU_REST_BUSY: u64 = 600;
+const HAIKU_REST_REFUSED: u64 = 3600;
+
+/// Anthropic refused the request we changed (an effort or a thinking mode the chosen model does not take) or had no
+/// room on the chosen model: once more on Sonnet, so a wrong guess or a full model never reaches the user. Haiku then
+/// rests for a while, so the next requests do not wait for it again.
 fn retry(
     ctx: &Ctx,
     req: &Request,
     chosen: Option<&record::Chosen>,
+    status: u16,
     conn: &mut TcpStream,
 ) -> Option<(forward::Done, Option<record::Chosen>)> {
     let chosen = chosen.filter(|c| c.routed)?;
-    if chosen.decision.model == pick::SONNET {
+    let busy = forward::busy(status);
+    let from = chosen.decision.model;
+    if from == pick::SONNET && (busy || chosen.decision.effort == Some("medium")) {
         return None;
     }
-    if chosen.decision.model == pick::HAIKU {
-        pick::NO_HAIKU.store(true, std::sync::atomic::Ordering::SeqCst);
+    if from == pick::HAIKU {
+        pick::rest_haiku(if busy { HAIKU_REST_BUSY } else { HAIKU_REST_REFUSED });
     }
     let mut body: Value = serde_json::from_slice(&req.body).ok()?;
     let mut again = chosen.decision.clone();
     again.model = pick::SONNET;
-    again.effort = Some("medium");
-    again.why = format!("{} (retried on sonnet: {} refused it)", again.why, chosen.decision.model);
+    again.effort = Some(if busy && from == pick::OPUS {
+        "high"
+    } else if busy {
+        "low"
+    } else {
+        "medium"
+    });
+    let what = if busy { "was busy" } else { "refused it" };
+    again.why = format!("{} (sent to sonnet: {} {what})", again.why, pick::short(from));
     pick::apply(&mut body, &again);
     let out = serde_json::to_vec(&body).ok()?;
+    let moved = record::Chosen::new(&chosen.session, &again, &req.body);
+    record::last(&ctx.home, ctx.record, &moved);
     let done = forward::forward(conn, req, out, &ctx.upstream, false).ok()?;
-    Some((done, Some(record::Chosen::new(&chosen.session, &again, &req.body))))
+    Some((done, Some(moved)))
 }
 
 /// The body to send on and, for a `wisply-auto` request, what was chosen for it.

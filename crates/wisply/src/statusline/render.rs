@@ -198,11 +198,34 @@ fn github_slot(c: &Ctx) -> Option<String> {
     Some(github_part(c.git?.pr?, c.cfg))
 }
 
+fn short_model(id: &str) -> &str {
+    [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
+        .into_iter()
+        .find(|(k, _)| id.contains(k))
+        .map_or(id, |(_, n)| n)
+}
+
 fn model_part(c: &Ctx) -> Option<String> {
+    if let Some(auto) = c.input.get("wisply_auto") {
+        let arrow = if c.cfg.ascii { ">" } else { "\u{2192}" };
+        let shown = match text(auto, &["model"]) {
+            Some(id) => format!("Auto{arrow}{}", short_model(id)),
+            None => "Wisply Auto".into(),
+        };
+        return Some(paint(GREY, &shown));
+    }
     Some(paint(GREY, text(c.input, &["model", "display_name"])?))
 }
 
 fn effort_part(c: &Ctx) -> Option<String> {
+    if let Some(auto) = c.input.get("wisply_auto") {
+        let level = match (text(auto, &["model"]), text(auto, &["effort"])) {
+            (None, _) => "AUTO".to_string(),
+            (Some(_), Some(e)) => e.to_uppercase(),
+            (Some(_), None) => return None,
+        };
+        return Some(paint(AMBER, &format!("effort:{level}")));
+    }
     let level = text(c.input, &["effort", "level"])?;
     Some(paint(AMBER, &format!("effort:{}", level.to_uppercase())))
 }
@@ -308,6 +331,21 @@ mod tests {
             plain(&out),
             "feat/x* \u{2191}2 \u{2193}1 | #41 open \u{2713} | Opus | effort:HIGH | [====------] 42% | 34.2k tokens | 12% used (88% left) resets in 3h10m | week 40% used (60% left) resets in 2d4h"
         );
+    }
+
+    #[test]
+    fn wisply_auto_shows_the_model_and_effort_it_chose() {
+        let mut cfg = Config::defaults();
+        for part in ["context", "tokens", "limit5h", "limitweek"] {
+            cfg.set(part, false).unwrap();
+        }
+        let mut input = sample();
+        input["wisply_auto"] = json!({"model": "claude-opus-5-5", "effort": "xhigh"});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Opus | effort:XHIGH");
+        input["wisply_auto"] = json!({"model": "claude-haiku-5-5", "effort": null});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Haiku");
+        input["wisply_auto"] = json!({});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Wisply Auto | effort:AUTO");
     }
 
     #[test]
