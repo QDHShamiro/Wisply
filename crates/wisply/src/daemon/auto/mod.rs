@@ -35,14 +35,21 @@ pub struct Ctx {
 }
 
 /// A Wisply with its own `WISPLY_HOME` (tests, a second copy) is not the one Claude is set up for: it stays out of the
-/// port and the Claude settings unless `WISPLY_AUTO` asks for it.
-fn mine() -> bool {
-    std::env::var_os("WISPLY_HOME").is_none() || std::env::var_os("WISPLY_AUTO").is_some()
+/// port and the Claude settings unless `WISPLY_AUTO` asks for it. Setup and the updater start the daemon with
+/// `WISPLY_HOME` set to the normal home, which is still the real one.
+fn mine(home: &std::path::Path) -> bool {
+    std::env::var_os("WISPLY_HOME").is_none() || std::env::var_os("WISPLY_AUTO").is_some() || is_default_home(home)
+}
+
+fn is_default_home(home: &std::path::Path) -> bool {
+    let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    let norm = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    user.is_some_and(|u| norm(&u.join(".wisply")) == norm(home))
 }
 
 pub fn start(home: PathBuf) {
     let cfg = config::load(&home);
-    if !mine() || !config::on(&cfg, "auto") {
+    if !mine(&home) || !config::on(&cfg, "auto") {
         return;
     }
     let port = port_of(&cfg);
@@ -90,7 +97,7 @@ pub fn alive(port: u16) -> bool {
 
 /// Brings the Claude settings in line with the `auto` switch: on = base URL and `/model` entry, off = gone again.
 pub fn sync(home: &std::path::Path) -> Option<String> {
-    if !mine() {
+    if !mine(home) {
         return None;
     }
     let cfg = config::load(home);
@@ -124,7 +131,7 @@ pub fn sync(home: &std::path::Path) -> Option<String> {
 
 /// Used by uninstall: the settings never keep a base URL that nothing answers.
 pub fn unsync(home: &std::path::Path) -> Option<String> {
-    if !mine() {
+    if !mine(home) {
         return None;
     }
     let cfg = config::load(home);
@@ -173,7 +180,7 @@ pub fn command(home: &std::path::Path, args: &[String]) -> (String, bool) {
 /// For the first three days after Wisply Auto came to a PC: what it is, what it writes down and how to switch it off.
 pub fn notice(home: &std::path::Path) -> Option<String> {
     let cfg = config::load(home);
-    if !mine() || !config::on(&cfg, "auto") {
+    if !mine(home) || !config::on(&cfg, "auto") {
         return None;
     }
     let file = home.join("auto").join("since");
@@ -331,6 +338,14 @@ fn dump(req: &Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_normal_home_is_mine_even_with_wisply_home_set() {
+        let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap();
+        let normal = std::path::PathBuf::from(user).join(".wisply");
+        assert!(is_default_home(&normal));
+        assert!(!is_default_home(&std::env::temp_dir().join("lt-other-home")));
+    }
 
     /// `AUTO_TEST_PORT=47852 cargo test serve_here -- --ignored`: runs the Weiche in the foreground for a manual try.
     #[test]

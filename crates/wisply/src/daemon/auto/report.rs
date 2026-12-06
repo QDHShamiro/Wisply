@@ -66,7 +66,7 @@ pub fn run(home: &Path) -> Vec<String> {
     let text = fs::read_to_string(home.join("auto").join("requests.jsonl")).unwrap_or_default();
     let mut out = lines(&sum(&text));
     out.push(
-        "the benchmark gate (Auto cheaper than Opus and at least as good on real tasks) is not passed yet, so the /model entry stays off: wisply config auto_pick on tries it anyway"
+        "the benchmark on real tasks (Auto cheaper than Opus and at least as good) has not run yet, so \"Wisply Auto\" in /model is an unproven choice: wisply config auto_pick off hides it"
             .into(),
     );
     out

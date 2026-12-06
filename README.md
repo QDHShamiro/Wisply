@@ -319,10 +319,11 @@ again later as a benchmark. Nothing is uploaded.
 wisply auto                      # totals: requests, tasks, cost, and the same tokens on Opus and Sonnet
 wisply config auto off           # no Weiche: Claude goes straight to Anthropic again
 wisply config auto_record numbers   # keep no task text (or: off = write nothing)
-wisply config auto_pick on       # try the "Wisply Auto" entry in /model: Wisply picks model and effort per task
+wisply config auto_pick off      # hide the "Wisply Auto" entry in /model (on by default)
 ```
 
-The "Wisply Auto" entry stays off until it is cheaper than Opus and passes at least as often on real tasks. If the
+The "Wisply Auto" entry in `/model` lets Wisply pick model and effort per task. Its benchmark on real tasks has not
+run yet, so it only works when you choose it. If the
 Weiche cannot start, the base URL is taken out of the Claude settings again.
 
 When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in
