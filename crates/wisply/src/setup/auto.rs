@@ -15,7 +15,7 @@ fn entry() -> Value {
     json!({
         "model": MODEL,
         "label": "Wisply Auto",
-        "description": "Wisply picks the model and the effort for each task",
+        "description": "Wisply picks Haiku, Sonnet or Opus and the effort (low to xhigh, never max) for each task",
         "behavesAs": "sonnet"
     })
 }

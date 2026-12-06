@@ -7,6 +7,19 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-06
+
+### Changed
+- Wisply Auto picks on six steps instead of four: Haiku, Sonnet with low, medium or high effort, Opus with high or
+  xhigh. Max effort is never chosen. A plain "yes, go on" keeps the level of the task instead of dropping to Haiku,
+  and more words mark hard work (performance, parallel, parser, flaky bugs and others).
+- When Anthropic refuses an effort on Sonnet, the request is sent once more on Sonnet with medium effort.
+
+### Added
+- The status line shows what Wisply Auto chose for the newest request of the session, for example
+  `Auto→Opus | effort:XHIGH`. The Weiche keeps that choice in `~/.wisply/auto/last/` (no task text; files go after
+  two days).
+
 ## [4.3.2] - 2026-12-06
 
 ### Fixed

@@ -87,12 +87,28 @@ fn cwd_of(input: &Value) -> Option<PathBuf> {
     from(input.get("workspace").and_then(|w| w.get("current_dir"))).or_else(|| from(input.get("cwd")))
 }
 
+/// With "Wisply Auto" picked, the line shows what the Weiche chose for the newest request of this session.
+fn with_auto_choice(home: &Path, mut input: Value) -> Value {
+    let named = |key: &str| input["model"][key].as_str().unwrap_or("").to_lowercase();
+    let auto =
+        [named("id"), named("display_name")].iter().any(|n| n.contains("wisply-auto") || n.contains("wisply auto"));
+    if !auto {
+        return input;
+    }
+    let chosen = input["session_id"].as_str().and_then(|s| crate::daemon::auto::record::read_last(home, s));
+    input["wisply_auto"] = match chosen {
+        Some(c) => serde_json::json!({"model": c["model"], "effort": c["effort"]}),
+        None => serde_json::json!({}),
+    };
+    input
+}
+
 fn draw(home: &Path) -> String {
     let cfg = Config::load(home);
     if !cfg.enabled {
         return String::new();
     }
-    let input = read_input();
+    let input = with_auto_choice(home, read_input());
     let time = now();
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg));

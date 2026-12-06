@@ -226,6 +226,9 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
         return http::reply(&mut conn, 200, "text/plain", "ok");
     }
     let (body, chosen) = route(ctx, &req);
+    if let Some(c) = chosen.as_ref().filter(|c| c.routed) {
+        record::last(&ctx.home, ctx.record, c);
+    }
     let started = std::time::Instant::now();
     let hold = chosen.as_ref().is_some_and(|c| c.routed);
     let sent = forward::forward(&mut conn, &req, body, &ctx.upstream, hold);
@@ -242,6 +245,9 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
         http::reply(&mut conn, done.status, "application/json", text);
         return;
     }
+    if let Some(c) = chosen.as_ref().filter(|c| c.routed && c.decision.why.contains("retried on sonnet")) {
+        record::last(&ctx.home, ctx.record, c);
+    }
     if let Some(chosen) = chosen {
         record::finish(&ctx.home, ctx.record, &chosen, done.status, &done.usage, started.elapsed());
     }
@@ -256,7 +262,7 @@ fn retry(
     conn: &mut TcpStream,
 ) -> Option<(forward::Done, Option<record::Chosen>)> {
     let chosen = chosen.filter(|c| c.routed)?;
-    if chosen.decision.model == pick::SONNET {
+    if chosen.decision.model == pick::SONNET && chosen.decision.effort == Some("medium") {
         return None;
     }
     if chosen.decision.model == pick::HAIKU {

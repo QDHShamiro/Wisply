@@ -43,6 +43,19 @@ const HARD_WORDS: &[&str] = &[
     "obfusc",
     "proxy",
     "protocol",
+    "performance",
+    "optimier",
+    "parallel",
+    "crypt",
+    "verschlüssel",
+    "exploit",
+    "algorithm",
+    "compiler",
+    "parser",
+    "flaky",
+    "intermittent",
+    "sporadisch",
+    "manchmal",
 ];
 const EASY_WORDS: &[&str] = &[
     "typo",
@@ -64,7 +77,17 @@ const EASY_WORDS: &[&str] = &[
     "weiter",
     "continue",
     "mach das",
+    "öffne",
+    "open ",
 ];
+/// A message made only of these words says "go on" to the task before it, so the task keeps its level.
+const GO_WORDS: &[&str] = &[
+    "ja", "jo", "jep", "yes", "yep", "sure", "ok", "okay", "los", "weiter", "continue", "go", "on", "mach", "mache",
+    "macht", "mal", "einfach", "bitte", "please", "und", "gut", "passt", "alles", "klar", "so", "dann", "das", "doch",
+    "schnell", "jetzt", "next", "do", "it", "that", "genau", "richtig", "super", "danke", "fertig",
+];
+/// The highest level: Opus with xhigh. Max effort is never chosen.
+pub const TOP: u8 = 5;
 /// Set when Anthropic refused a request on Haiku: the Weiche then does not choose Haiku any more.
 pub static NO_HAIKU: AtomicBool = AtomicBool::new(false);
 
@@ -152,7 +175,18 @@ pub fn look(body: &Value) -> Look {
     look
 }
 
-/// 0 trivial, 1 normal, 2 demanding, 3 hard.
+/// Is the message only a "yes, go on"?
+pub fn go_ahead(prompt: &str) -> bool {
+    let low = prompt.to_lowercase();
+    let words: Vec<&str> = low
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    !words.is_empty() && words.len() <= 8 && words.iter().all(|w| GO_WORDS.contains(w))
+}
+
+/// 0 trivial, 1 simple, 2 normal, 3 demanding, 4 hard, 5 very hard.
 pub fn level_of(prompt: &str) -> (u8, String) {
     let low = prompt.to_lowercase();
     let hard: Vec<&str> = HARD_WORDS.iter().copied().filter(|w| low.contains(w)).collect();
@@ -162,21 +196,24 @@ pub fn level_of(prompt: &str) -> (u8, String) {
         words <= 6 && low.split_whitespace().any(|x| x.trim_matches(|c: char| !c.is_alphanumeric()) == w)
             || (w.len() > 3 && low.contains(w) && words <= 14)
     });
-    let mut score: i32 = 1;
+    let chars = prompt.chars().count();
+    let mut score: i32 = 2;
     score += hard.len().min(3) as i32;
-    if prompt.chars().count() > 1500 {
+    if chars > 1500 {
         score += 1;
     }
-    if prompt.chars().count() > 5000 {
+    if chars > 5000 {
         score += 1;
     }
-    if easy && hard.is_empty() {
-        score -= 1;
+    if hard.is_empty() {
+        if easy {
+            score -= 1;
+        }
+        if words <= 3 {
+            score -= 1;
+        }
     }
-    if words <= 3 && hard.is_empty() {
-        score -= 1;
-    }
-    let level = score.clamp(0, 3) as u8;
+    let level = score.clamp(0, i32::from(TOP)) as u8;
     let why = if hard.is_empty() {
         format!("{words} words")
     } else {
@@ -185,12 +222,15 @@ pub fn level_of(prompt: &str) -> (u8, String) {
     (level, why)
 }
 
+/// Model and effort per level. The effort is what the model gets when it stays on for a level that is not its own
+/// (Haiku takes none). Never "max": it costs many times more and rarely helps.
 fn plan(level: u8) -> (&'static str, &'static str) {
     match level {
-        0 if !NO_HAIKU.load(Ordering::SeqCst) => (HAIKU, "medium"),
-        0 => (SONNET, "low"),
-        1 => (SONNET, "medium"),
-        2 => (SONNET, "high"),
+        0 if !NO_HAIKU.load(Ordering::SeqCst) => (HAIKU, "low"),
+        0 | 1 => (SONNET, "low"),
+        2 => (SONNET, "medium"),
+        3 => (SONNET, "high"),
+        4 => (OPUS, "high"),
         _ => (OPUS, "xhigh"),
     }
 }
@@ -211,12 +251,17 @@ impl Session {
         let mut why = String::new();
         let mut level = self.level.max(1);
         if seen.fresh && !seen.prompt.is_empty() {
-            let (l, w) = level_of(&seen.prompt);
-            level = l;
-            why = w;
+            if self.model.is_some() && go_ahead(&seen.prompt) {
+                level = self.level;
+                why = "go-ahead: the task goes on at its level".into();
+            } else {
+                let (l, w) = level_of(&seen.prompt);
+                level = l;
+                why = w;
+            }
             self.fails = 0;
         } else if self.model.is_none() {
-            level = 1;
+            level = 2;
             why = "no task text yet".into();
         }
         if seen.failed > 0 {
@@ -226,8 +271,8 @@ impl Session {
         }
         let base = level;
         let steps = (self.fails / FAILS_UP) as u8;
-        if steps > 0 && level < 3 {
-            level = (level + steps).min(3);
+        if steps > 0 && level < TOP {
+            level = level.saturating_add(steps).min(TOP);
             why = format!("{why}, {} failed tool calls: {steps} step up", self.fails);
         }
         let (mut model, effort) = plan(level);
@@ -236,7 +281,7 @@ impl Session {
         if let Some(now) = self.model.filter(|m| *m != model) {
             let up = rate(model) > rate(now);
             let cheap = seen.ctx_tokens <= SWITCH_CTX_MAX;
-            let must = up && level >= 3 || self.fails >= FAILS_UP && up;
+            let must = up && (level >= 4 || self.fails >= FAILS_UP);
             let boundary = seen.fresh && !seen.prompt.is_empty();
             if must || (boundary && cheap) {
                 switched = true;
@@ -350,10 +395,10 @@ mod tests {
         assert_eq!((d.model, d.fresh), (SONNET, false));
         s.decide(&after_tool(true));
         let d = s.decide(&after_tool(true));
-        assert_eq!((d.level, d.model, d.effort), (2, SONNET, Some("high")));
+        assert_eq!((d.level, d.model, d.effort), (3, SONNET, Some("high")));
         s.decide(&after_tool(true));
         let d = s.decide(&after_tool(true));
-        assert_eq!((d.level, d.model), (3, OPUS));
+        assert_eq!((d.level, d.model, d.effort), (4, OPUS, Some("high")));
         assert!(d.switched);
     }
 
@@ -364,11 +409,51 @@ mod tests {
         let mut big = ask("commit");
         big["system"] = json!("x".repeat(400_000));
         let d = s.decide(&big);
-        assert_eq!(d.model, OPUS);
+        assert_eq!((d.model, d.effort), (OPUS, Some("low")));
         assert!(d.why.contains("stays on opus"), "{}", d.why);
         let d = s.decide(&ask("commit"));
         assert_eq!(d.model, HAIKU);
         assert!(d.switched);
+    }
+
+    #[test]
+    fn simple_work_gets_low_effort_and_the_steps_in_between_fit() {
+        let first = |text: &str| {
+            let d = Session::default().decide(&ask(text));
+            (d.model, d.effort)
+        };
+        assert_eq!(first("commit and push the changes"), (SONNET, Some("low")));
+        assert_eq!(first("refactor the config loader into two files"), (SONNET, Some("high")));
+        assert_eq!(first("fix the race condition in the thread pool"), (OPUS, Some("high")));
+    }
+
+    #[test]
+    fn max_effort_is_never_chosen() {
+        for level in 0..=20 {
+            assert_ne!(plan(level).1, "max");
+        }
+        let mut s = Session::default();
+        s.decide(&ask("find the root cause of the deadlock and the data loss, a security problem, from scratch"));
+        for _ in 0..12 {
+            let d = s.decide(&after_tool(true));
+            assert_ne!(d.effort, Some("max"));
+            assert!(d.level <= TOP);
+        }
+        let mut body = ask("x".repeat(9000).as_str());
+        body["output_config"] = json!({"effort": "max"});
+        let d = Session::default().decide(&body);
+        apply(&mut body, &d);
+        assert_ne!(body["output_config"]["effort"], "max");
+    }
+
+    #[test]
+    fn a_go_ahead_keeps_the_level_of_the_task() {
+        let mut s = Session::default();
+        s.decide(&ask("find the root cause of the deadlock between the two threads in the pool"));
+        let d = s.decide(&ask("ja los, mach das einfach"));
+        assert_eq!((d.model, d.effort), (OPUS, Some("xhigh")));
+        assert!(d.why.contains("go-ahead"), "{}", d.why);
+        assert!(go_ahead("Ok, weiter!") && !go_ahead("ja, aber nimm Postgres"));
     }
 
     #[test]

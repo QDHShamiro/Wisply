@@ -5748,7 +5748,7 @@ dependencies = [
 
 [[package]]
 name = "wisply"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "base64",
  "encoding_rs",
@@ -5787,7 +5787,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-browser"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "serde_json",
  "tao",
@@ -5800,7 +5800,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-code"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "half",
  "regex",
@@ -5812,14 +5812,14 @@ dependencies = [
 
 [[package]]
 name = "wisply-core"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wisply-hear"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "ort",
  "rustfft",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-memory"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "half",
  "regex",
@@ -5842,7 +5842,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-pc"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -5851,11 +5851,11 @@ dependencies = [
 
 [[package]]
 name = "wisply-proto"
-version = "4.3.2"
+version = "4.4.0"
 
 [[package]]
 name = "wisply-pupil"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "base64",
  "regex",
@@ -5869,14 +5869,14 @@ dependencies = [
 
 [[package]]
 name = "wisply-relay"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "sha2 0.11.1",
 ]
 
 [[package]]
 name = "wisply-servers"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "regex",
  "russh",
@@ -5887,7 +5887,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-squeeze"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "proptest",
  "regex",
@@ -5896,14 +5896,14 @@ dependencies = [
 
 [[package]]
 name = "wisply-task"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "wisply-think"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "image",
  "libc",
@@ -5914,7 +5914,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-ui"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "image",
  "serde_json",
@@ -5927,7 +5927,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-video"
-version = "4.3.2"
+version = "4.4.0"
 dependencies = [
  "regex",
  "rusqlite",

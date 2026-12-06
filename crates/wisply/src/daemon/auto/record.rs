@@ -5,7 +5,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -16,6 +16,9 @@ use super::pick::{self, Decision};
 
 const PROMPT_MAX: usize = 20_000;
 const FILE: &str = "requests.jsonl";
+/// One small file per session with the newest choice, read by the status line.
+const LAST_DIR: &str = "last";
+const LAST_KEEP: Duration = Duration::from_secs(2 * 86_400);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -127,6 +130,48 @@ pub fn line(mode: Mode, c: &Chosen, status: u16, u: &Usage, took: Duration) -> O
     Some(row)
 }
 
+fn safe(session: &str) -> String {
+    let name: String =
+        session.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(80).collect();
+    if name.is_empty() { "none".into() } else { name }
+}
+
+pub fn last_file(home: &Path, session: &str) -> PathBuf {
+    home.join("auto").join(LAST_DIR).join(format!("{}.json", safe(session)))
+}
+
+fn tidy(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_some_and(|age| age > LAST_KEEP) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Writes down what the newest request of a session was sent to, so the status line can show it. No task text.
+pub fn last(home: &Path, mode: Mode, c: &Chosen) {
+    let file = last_file(home, &c.session);
+    let Some(dir) = file.parent() else { return };
+    if !file.exists() {
+        tidy(dir);
+    }
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let mut row = json!({"at": now(), "model": c.model, "effort": c.effort, "level": c.decision.level});
+    if mode != Mode::Off {
+        row["why"] = json!(c.decision.why);
+    }
+    let _ = fs::write(&file, row.to_string());
+}
+
+/// The newest choice for a session, if the Weiche routed one.
+pub fn read_last(home: &Path, session: &str) -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(last_file(home, session)).ok()?).ok()
+}
+
 pub fn finish(home: &Path, mode: Mode, c: &Chosen, status: u16, u: &Usage, took: Duration) {
     let Some(row) = line(mode, c, status, u, took) else { return };
     let dir = home.join("auto");
@@ -175,6 +220,21 @@ mod tests {
         let row = line(Mode::Numbers, &chosen(), 200, &used(), Duration::ZERO).unwrap();
         let (own, opus) = (row["cost"].as_f64().unwrap(), row["cost_if_opus"].as_f64().unwrap());
         assert!(own > 0.0 && opus > own);
+    }
+
+    #[test]
+    fn the_newest_choice_is_kept_per_session_for_the_status_line() {
+        let dir = std::env::temp_dir().join(format!("lt-auto-last-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        last(&dir, Mode::Full, &chosen());
+        let seen = read_last(&dir, "s1").unwrap();
+        assert_eq!((seen["model"].as_str(), seen["effort"].as_str()), (Some(pick::SONNET), Some("high")));
+        assert_eq!(seen["why"], "12 words");
+        last(&dir, Mode::Off, &chosen());
+        assert!(read_last(&dir, "s1").unwrap().get("why").is_none());
+        assert!(read_last(&dir, "other").is_none());
+        assert_eq!(last_file(&dir, "../x\\y").file_name().unwrap(), "xy.json");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

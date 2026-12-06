@@ -1,5 +1,5 @@
 mod agents;
-mod auto;
+pub(crate) mod auto;
 pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
