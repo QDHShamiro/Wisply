@@ -82,6 +82,39 @@ fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
     format!("http://127.0.0.1:{}", port_of(cfg))
 }
 
+/// The model a Remote Control session gets when the default model is Wisply Auto: the Weiche is not in its path.
+pub const DIRECT_MODEL: &str = "sonnet";
+const ANTHROPIC: &str = "https://api.anthropic.com";
+
+/// Claude Code allows Remote Control only while it talks to api.anthropic.com itself, so a session pointed at the
+/// Weiche cannot use it. A Remote Control session therefore starts with these settings as `--settings`: they win over
+/// the user settings, set the base URL back to Anthropic (or the URL the user had before Wisply Auto), mark the session
+/// with `WISPLY_DIRECT` for the status line and swap a `wisply-auto` default model for Sonnet. `None` while the
+/// settings do not point at the Weiche: then there is nothing to undo.
+pub fn direct_settings(settings: &serde_json::Map<String, Value>, weiche: &str, upstream: &str) -> Option<Value> {
+    let base = settings.get("env")?.get("ANTHROPIC_BASE_URL")?.as_str()?;
+    if base.trim().trim_end_matches('/') != weiche.trim_end_matches('/') {
+        return None;
+    }
+    let target = if upstream.trim().is_empty() { ANTHROPIC } else { upstream.trim() };
+    let mut out = serde_json::json!({"env": {"ANTHROPIC_BASE_URL": target, "WISPLY_DIRECT": "1"}});
+    if settings.get("model").and_then(Value::as_str).is_some_and(|m| m.trim().eq_ignore_ascii_case(MODEL)) {
+        out["model"] = DIRECT_MODEL.into();
+    }
+    Some(out)
+}
+
+/// Writes the settings of `direct_settings` to `<home>/auto/direct.json` for a Remote Control start.
+pub fn direct(home: &std::path::Path) -> Option<PathBuf> {
+    let cfg = config::load(home);
+    let settings = crate::setup::claude_env::load(&crate::setup::claude_env::settings_file()).ok()?;
+    let value = direct_settings(&settings, &url_of(&cfg), &config::text(&cfg, "auto_upstream"))?;
+    let file = home.join("auto").join("direct.json");
+    std::fs::create_dir_all(home.join("auto")).ok()?;
+    wisply_core::save(&file, value.to_string()).ok()?;
+    Some(file)
+}
+
 /// Does a Weiche answer on this port?
 pub fn alive(port: u16) -> bool {
     use std::io::{Read, Write};
@@ -199,7 +232,7 @@ pub fn notice(home: &std::path::Path) -> Option<String> {
         record::Mode::Full => "your tasks are written down in full, on this PC only, for later benchmarks",
     };
     Some(format!(
-        "Wisply Auto: pick \"Wisply Auto\" in /model and Wisply chooses model and effort for each task; {record}.          Off: `wisply config auto off`, no recording: `wisply config auto_record off`. (Shown for the first {NOTICE_DAYS} days.)"
+        "Wisply Auto: pick \"Wisply Auto\" in /model and Wisply chooses model and effort for each task; {record}. Remote Control: /rc cannot work while Claude talks to the Weiche, `wisply rc` opens a session that goes straight to Anthropic (Sonnet there). Off: `wisply config auto off`, no recording: `wisply config auto_record off`. (Shown for the first {NOTICE_DAYS} days.)"
     ))
 }
 
@@ -357,6 +390,30 @@ fn dump(req: &Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_control_settings_undo_only_the_weiche() {
+        let weiche = "http://127.0.0.1:47851";
+        let settings = |base: &str, model: &str| {
+            let mut s = serde_json::json!({"env": {"ANTHROPIC_BASE_URL": base, "OTHER": "x"}});
+            if !model.is_empty() {
+                s["model"] = model.into();
+            }
+            s.as_object().unwrap().clone()
+        };
+        assert_eq!(
+            direct_settings(&settings("http://127.0.0.1:47851/", "wisply-auto"), weiche, ""),
+            Some(
+                serde_json::json!({"env": {"ANTHROPIC_BASE_URL": ANTHROPIC, "WISPLY_DIRECT": "1"}, "model": "sonnet"})
+            )
+        );
+        assert_eq!(
+            direct_settings(&settings(weiche, "opus"), weiche, "https://gw.example"),
+            Some(serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "https://gw.example", "WISPLY_DIRECT": "1"}}))
+        );
+        assert_eq!(direct_settings(&settings("https://gw.example", "wisply-auto"), weiche, ""), None);
+        assert_eq!(direct_settings(&serde_json::Map::new(), weiche, ""), None);
+    }
 
     #[test]
     fn the_normal_home_is_mine_even_with_wisply_home_set() {

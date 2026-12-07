@@ -13,7 +13,12 @@ pub fn main(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let argv: Vec<&str> = spec["args"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
-    match Command::new(exe).args(argv).status() {
+    let mut cmd = Command::new(exe);
+    cmd.args(argv);
+    for k in spec["unset"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect()) {
+        cmd.env_remove(k);
+    }
+    match cmd.status() {
         Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
         Err(e) => {
             eprintln!("wisply: could not start {exe}: {e}");

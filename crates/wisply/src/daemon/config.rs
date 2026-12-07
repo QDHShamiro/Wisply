@@ -104,6 +104,8 @@ fn defaults() -> Map<String, Value> {
         ("auto_pick", json!(true)),
         ("auto_upstream", json!("")),
         ("auto_record", json!("full")),
+        ("rc_name", json!("")),
+        ("rc_start", json!(false)),
         ("local_ram_mb", json!(0)),
         ("local_idle_s", json!(120)),
         ("local_threads", json!(0)),
@@ -242,7 +244,7 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
     fs::create_dir_all(home)
         .and_then(|()| wisply_core::save(&path, pretty))
         .map_err(|e| Fail::new(format!("cannot save {}: {e}", path.display())))?;
-    let line = match auto_changed(home, key) {
+    let line = match auto_changed(home, key).or_else(|| rc_changed(home, key)) {
         Some(more) => format!(
             "{line}
 {more}"
@@ -250,6 +252,14 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
         None => line,
     };
     Ok((line, true))
+}
+
+/// `rc_start` takes effect at once: the sign-in entry for `wisply rc` comes or goes.
+fn rc_changed(home: &Path, key: &str) -> Option<String> {
+    if key != "rc_start" {
+        return None;
+    }
+    Some(super::claude::autostart(home, on(&load(home), "rc_start"))).filter(|t| !t.is_empty())
 }
 
 /// A change of the Wisply Auto keys takes effect at once: the Weiche starts or the Claude settings follow.

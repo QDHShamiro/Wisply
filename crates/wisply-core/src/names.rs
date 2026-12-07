@@ -84,7 +84,7 @@ pub const WEB_ONLY: &[&str] = &[
     "viewport",
     "frames",
 ];
-const MORE: &[&str] = &["read", "research", "listen", "watch", "voice", "phone", "claude", "desktop"];
+const MORE: &[&str] = &["read", "research", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
     "more",
     "peek",
@@ -249,7 +249,7 @@ mod tests {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
                     contacts demo desktop dialog dismiss do doctor done downloads drag expect ext-reload fetch fill focus forget forward \
                     frames go grep group headless help hover improve inbox insight install js keep keys kit launch lean learn lint list listen local \
-                    log login mcp memory mobile more net notify open pc peek phone press progress pupil read recall record reload remember \
+                    log login mcp memory mobile more net notify open pc peek phone press progress pupil rc read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch wiki windows";

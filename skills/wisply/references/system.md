@@ -42,6 +42,7 @@
 - Broken or offline: `wisply doctor --fix`. `wisply selftest` checks browser, desktop, chat and sessions.
 
 ## A new Claude Code session (only when the user asks)
-- `wisply claude "the task" --yes` opens a new tab in Windows Terminal, starts Claude Code with Remote Control (so the user can follow it on the phone or at claude.ai/code), waits until it is ready and pastes the task. `--bg` runs it in the background.
+- `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), waits until it is ready and pastes the task. `--bg` runs it in the background.
+- `wisply rc` opens this PC's Remote Control session once (home folder, name `rc_name`, at sign-in: `rc_start on`).
 - `--dir E:/project` picks the folder (default: the current one), `--name "Shop fix"` the tab and Remote Control name, `--model opus|sonnet|haiku|<id>` and `--effort low|medium|high|xhigh|max` set model and effort, `--no-remote` leaves Remote Control off. Without a task it only starts the session.
 - If Claude asks whether to trust the folder, Wisply stops and says so: the user answers in the terminal.
