@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegQueryValueExW,
-    RegSetValueExW,
+    REG_VALUE_TYPE, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW, RegGetValueW,
+    RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
@@ -110,6 +110,21 @@ fn read(root: HKEY, path: &str, name: &str) -> Option<String> {
     ask(Some(buf.as_mut_ptr().cast()), &mut size).ok().ok()?;
     let text = String::from_utf16_lossy(&buf).trim_end_matches('\0').trim().trim_matches('"').to_string();
     (!text.is_empty()).then_some(text)
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Starts `line` at every sign-in of this user (`Some`), or removes the entry (`None`, fine when there is none).
+pub fn run_entry(name: &str, line: Option<&str>) -> io::Result<()> {
+    let key = create(RUN_KEY)?;
+    let name = HSTRING::from(name);
+    match line {
+        Some(line) => set(&key, PCWSTR(name.as_ptr()), REG_SZ, line),
+        None => match unsafe { RegDeleteValueW(key.0, &name) } {
+            e if e == ERROR_FILE_NOT_FOUND => Ok(()),
+            e => e.ok().map_err(io::Error::other),
+        },
+    }
 }
 
 const OPERA_KEY: &str = r"Software\Opera Software";

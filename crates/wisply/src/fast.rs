@@ -77,6 +77,8 @@ fn runs_in_full(first: &str, raw: &[String]) -> bool {
         || first.starts_with("chrome-extension://")
         || raw.iter().any(|a| a == "--env")
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
+        // `rc --here` restarts the Claude above this process, which the daemon cannot see.
+        || (first == "rc" && raw.iter().any(|a| a == "--here"))
 }
 
 /// Both binaries carry the same version, so a bare `wisply version` needs no start of wisply-full.
@@ -389,6 +391,15 @@ mod tests {
         assert_eq!(answer_here(&args(&["version", "--help"])), None);
         assert_eq!(answer_here(&args(&["todo"])), None);
         assert_eq!(answer_here(&[]), None);
+    }
+
+    #[test]
+    fn a_remote_control_restart_runs_here_and_not_in_the_daemon() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let here = args(&["rc", "--here", "--session", "abc"]);
+        assert!(runs_in_full("rc", &here));
+        assert!(runs_in_full("rc", &args(&["rc", "--here", "off"])));
+        assert!(!runs_in_full("rc", &args(&["rc"])));
     }
 
     #[test]

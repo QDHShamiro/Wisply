@@ -106,7 +106,7 @@ fn installed(home: &Path, exe: &Path, argv: &[&str]) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-pub use reg::browser_path;
+pub use reg::{browser_path, run_entry};
 
 pub fn refresh_extension(home: &Path) -> std::io::Result<Option<String>> {
     place::copy_extension(home, place::source_root().as_deref())
@@ -281,6 +281,8 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
         if let Some(line) = crate::daemon::unsync_auto(home) {
             println!("{line}");
         }
+        #[cfg(windows)]
+        let _ = reg::run_entry("Wisply Remote Control", None);
         match crate::statusline::install::turn_off(&file, home) {
             Ok(crate::statusline::install::Off::Removed | crate::statusline::install::Off::Restored) => {
                 println!("removed the Wisply status line from {}", file.display())

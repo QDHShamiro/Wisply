@@ -87,11 +87,17 @@ fn cwd_of(input: &Value) -> Option<PathBuf> {
     from(input.get("workspace").and_then(|w| w.get("current_dir"))).or_else(|| from(input.get("cwd")))
 }
 
-/// With "Wisply Auto" picked, the line shows what the Weiche chose for the newest request of this session.
+/// With "Wisply Auto" picked, the line shows what the Weiche chose for the newest request of this session. A Remote
+/// Control session from `/wisply:rc` or `wisply rc` (`WISPLY_DIRECT`) goes straight to Anthropic: there the line shows
+/// the model it runs on as `RC→Opus 5.5`, and warns when the Wisply Auto entry is picked, which cannot work there.
 fn with_auto_choice(home: &Path, mut input: Value) -> Value {
     let named = |key: &str| input["model"][key].as_str().unwrap_or("").to_lowercase();
     let auto =
         [named("id"), named("display_name")].iter().any(|n| n.contains("wisply-auto") || n.contains("wisply auto"));
+    if std::env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) {
+        input["wisply_auto"] = serde_json::json!({"direct": true, "picked": auto});
+        return input;
+    }
     if !auto {
         return input;
     }

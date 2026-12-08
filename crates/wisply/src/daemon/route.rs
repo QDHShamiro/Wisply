@@ -178,6 +178,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "brain" => brain::command(d, ctx, c),
         "improve" => brain::improve(d, c),
         "claude" => claude::run(d, ctx, c),
+        "rc" => claude::rc(d, c),
         "phone" => phone::run(d, ctx, c),
         "record" => record::run(d, ctx, c),
         "tokens" => super::tokens::run(d, c).map(Out::Text),

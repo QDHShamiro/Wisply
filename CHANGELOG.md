@@ -5,7 +5,23 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
-## [Unreleased]
+## [4.5.0] - 2026-12-08
+
+### Added
+- `wisply rc` opens this PC's Remote Control session once: in the home folder, named after `rc_name` (else after the
+  PC), in Windows Terminal or with `--bg` in the background (`--bg` only while Wisply Auto is off). When it is open
+  already it says so instead of starting a second one. `wisply config rc_start on` opens it at every sign-in (Windows).
+- `/wisply:rc` turns Remote Control on for the chat you are in, with Wisply Auto on. Claude Code refuses
+  `/remote-control` in every session behind a local base URL like the Weiche, with no switch to allow it, so
+  `/wisply:rc` restarts the same chat in the same terminal (as the update restart does) straight to Anthropic with
+  Remote Control on, on the model and effort Wisply Auto chose last for it (a chat on a model of its own keeps it).
+  The status line shows that model as `RC→Opus 5.5`. `/wisply:rc off` restarts it behind the Weiche again. Other
+  sessions stay on Wisply Auto. From a shell: `wisply rc --here [off]` (Windows; elsewhere it prints the line to run).
+- Remote Control works with Wisply Auto on. Claude Code allows it only while it talks to api.anthropic.com itself, so
+  `wisply rc` and `wisply claude` now start the session with settings that go straight to Anthropic, on Sonnet when
+  Wisply Auto is the default model. Before, Wisply Auto had to be switched off for `/rc`. This works in a terminal
+  tab: Claude Code stops a background session that leaves the gateway it started behind, so `wisply claude --bg`
+  stays on Wisply Auto without Remote Control and says so.
 
 ## [4.4.0] - 2026-12-06
 
