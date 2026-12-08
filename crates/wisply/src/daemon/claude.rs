@@ -530,9 +530,11 @@ pub fn rc(d: &Daemon, c: &Call) -> Result<Out, Fail> {
     launch(d, c, start)
 }
 
+#[cfg(windows)]
 const RUN_VALUE: &str = "Wisply Remote Control";
 
 /// The sign-in line: the hidden `wisply-task` runs `wisply rc` for this home.
+#[cfg(any(windows, test))]
 pub fn run_line(task: &Path, home: &Path) -> String {
     format!("\"{}\" \"{}\" \"rc\"", task.display(), home.display())
 }
