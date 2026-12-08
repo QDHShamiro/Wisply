@@ -142,6 +142,7 @@ fn tool() -> Value {
                 "code": {"type": "string", "description": "code mode instead of cmd: JavaScript that runs many steps in one call, e.g. const [s, r] = await Promise.all([$`git status --short`, wisply`recall build`]); ({s, r}). Only the result comes back"},
                 "yes": {"type": "boolean", "description": "code mode: the user said yes to the risky step it stopped at"},
                 "timeout": {"type": "string", "description": "code mode time limit like 90s or 5m (default and max 10m)"},
+                "name": {"type": "string", "description": "code mode: keep the script for reuse under what it does, e.g. pr-status; the same name again saves a new version"},
                 "args": {"type": "object", "additionalProperties": {"type": "string"}, "description": "code mode values the script reads as args.name, e.g. {\"pr\": \"101\"}"}
             },
             "additionalProperties": false

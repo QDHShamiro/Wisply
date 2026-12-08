@@ -496,12 +496,15 @@ Gemini and Cursor, and the four risk classes: a risky step stops the script befo
 the same code with `--yes`. Deleting inside the project is fine. It is on by default; `wisply config codemode off`
 turns it off. `wisply codemode help` lists every call.
 
-A script that worked and made at least two calls is kept as a routine on this computer, once per script (the name
-comes from the request). Values go in as data, never into the code: `--arg pr=100` (MCP `args`) is `args.pr` in the
+A script that worked and made at least two calls is kept as a routine on this computer, once per script. The AI
+names it after what it does with `--name pr-status` (MCP `name`); the same name again saves a new version, and a named
+script stays until you remove it. Without a name the name comes from the request, and a script for the same task with
+mostly the same code becomes a new version instead of a copy `-2`. Before writing a new script the AI looks with
+`wisply routines -f <word>`. Values go in as data, never into the code: `--arg pr=100` (MCP `args`) is `args.pr` in the
 script, and `wisply run <name> pr=101` replays it in one call; the hook offers it when a request in the same project
 fits. A value from the request that the script still has in the code (a month like `2026-10`, a PR number) is saved as
 an arg (`args.month`), so the replay takes the next one. If a saved script breaks, or the AI corrects it for the same task in that session, the next working script replaces it as a new version. The prompt hook offers it with the values of the new request filled in. `--yes` is
-never kept, scripts with secrets are never saved, and an unused one goes after 30 days (90 days from 5 runs on).
+never kept, scripts with secrets are never saved, and an unused unnamed one goes after 30 days (90 days from 5 runs on).
 `wisply routines` shows the tokens each one saved, `wisply routine show <name>` the code, and
 `wisply config codemode_save off` stops the saving.
 

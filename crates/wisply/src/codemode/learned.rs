@@ -59,7 +59,7 @@ fn once(env: &Env, ask: &Ask) -> Done {
 fn checked(env: &Env, ask: &Ask, check: &str, result: &str) -> Result<(), String> {
     let mut args = ask.args.clone();
     args.insert("result".into(), result.to_string());
-    let probe = Ask { yes: false, limit: ask.limit, code: check.to_string(), args, routine: None };
+    let probe = Ask { yes: false, limit: ask.limit, code: check.to_string(), args, routine: None, name: None };
     let got = once(env, &probe);
     let first = got.text.lines().next().unwrap_or("").trim();
     if !got.ok {

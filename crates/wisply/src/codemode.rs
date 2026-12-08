@@ -42,6 +42,17 @@ struct Ask {
     code: String,
     args: BTreeMap<String, String>,
     routine: Option<String>,
+    name: Option<String>,
+}
+
+/// The daemon turns it into a file name (`PR Status` -> `pr-status`); here it only must not be empty.
+fn script_name(text: &str) -> Result<String, String> {
+    let name = text.trim();
+    if name.chars().any(char::is_alphanumeric) {
+        Ok(name.to_string())
+    } else {
+        Err("--name takes what the script does, like pr-status".into())
+    }
 }
 
 fn pair(text: &str) -> Result<(String, String), String> {
@@ -77,7 +88,7 @@ fn parse(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Res
     while i < args.len() {
         let a = args[i].as_str();
         let (flag, inline) = a.split_once('=').map_or((a, None), |(f, v)| (f, Some(v.to_string())));
-        let takes = matches!(flag, "--timeout" | "--file" | "--arg" | "--routine");
+        let takes = matches!(flag, "--timeout" | "--file" | "--arg" | "--routine" | "--name");
         let value = match (takes, inline) {
             (false, _) => String::new(),
             (true, Some(v)) => v,
@@ -95,6 +106,7 @@ fn parse(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Res
                 ask.args.insert(k, v);
             }
             "--routine" => ask.routine = Some(value),
+            "--name" => ask.name = Some(script_name(&value)?),
             "-" => piped = true,
             _ => words.push(a),
         }
@@ -343,6 +355,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         code: &ask.code,
         args: &ask.args,
         routine: ask.routine.as_deref(),
+        name: ask.name.as_deref(),
         calls: done.calls,
         ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         ok: done.ok,

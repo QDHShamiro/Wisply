@@ -26,7 +26,17 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
 3. If a browser is connected, run `wisply selftest` and report only the last line (`N/M passed`) plus any FAIL lines.
 4. Switch Claude Code over. Running this command is the user's request for it, so apply these and list what you changed:
    - Merge these allow rules into `~/.claude/settings.json` under `permissions.allow` (keep every existing rule, add only missing ones): `Bash(wisply *)`, `Bash(rtk wisply *)`, `mcp__plugin_wisply_wisply__wisply`.
-   - Add this line to `~/.claude/CLAUDE.md` if no line mentions Wisply yet: `- **Browser/PC:** use the wisply skill (\`wisply\` command) for all browser and desktop UI work; Claude in Chrome only as a fallback.`
+   - Put this block into `~/.claude/CLAUDE.md` (and into `~/.codex/AGENTS.md` if that file exists). It replaces an
+     older Wisply line or `## Wisply` block there; keep every other line of the user, and leave out a line of the
+     block when the file already says the same:
+     ```
+     ## Wisply
+     - Browser/PC: the wisply skill (`wisply` command); Claude in Chrome only as a fallback.
+     - Before a task: `wisply recall "<words>"`; save what you learn with `wisply remember`.
+     - Several steps: one `wisply codemode` script, not many single calls. First `wisply routines -f <word>`;
+       a fitting one runs with `wisply run <name> k=v`. A new one gets `--name <what-it-does>`, values `--arg k=v`.
+     - Read a file before editing it. No polling in short loops; wait for the notification.
+     ```
 5. Make Claude Code cheaper. Run `wisply lean` and show its output as it is. It reads the last 14 days of this
    user's sessions and changes nothing by itself.
    - Its line `groups with a setting to change: ...` names the groups that have something to apply. For each of
