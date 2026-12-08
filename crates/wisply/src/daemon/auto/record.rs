@@ -15,7 +15,7 @@ use super::forward::Usage;
 use super::pick::{self, Decision};
 
 const PROMPT_MAX: usize = 20_000;
-const FILE: &str = "requests.jsonl";
+pub const FILE: &str = "requests.jsonl";
 /// One small file per session with the newest choice, read by the status line.
 const LAST_DIR: &str = "last";
 const LAST_KEEP: Duration = Duration::from_secs(2 * 86_400);

@@ -205,14 +205,18 @@ fn short_model(id: &str) -> &str {
         .map_or(id, |(_, n)| n)
 }
 
-const AUTO_HERE: &str = "Wisply Auto does not work in a Remote Control session: /model sonnet";
+const AUTO_HERE: &str = "Wisply Auto is paused in this Remote Control session: /model sonnet or /wisply:rc off";
 
 fn model_part(c: &Ctx) -> Option<String> {
+    let arrow = if c.cfg.ascii { ">" } else { "\u{2192}" };
     if let Some(auto) = c.input.get("wisply_auto") {
         if auto["direct"] == true {
-            return Some(paint(RED, AUTO_HERE));
+            if auto["picked"] == true {
+                return Some(paint(RED, AUTO_HERE));
+            }
+            let name = text(c.input, &["model", "display_name"]).or_else(|| text(c.input, &["model", "id"]))?;
+            return Some(paint(GREY, &format!("RC{arrow}{name}")));
         }
-        let arrow = if c.cfg.ascii { ">" } else { "\u{2192}" };
         let shown = match text(auto, &["model"]) {
             Some(id) => format!("Auto{arrow}{}", short_model(id)),
             None => "Wisply Auto".into(),
@@ -224,8 +228,12 @@ fn model_part(c: &Ctx) -> Option<String> {
 
 fn effort_part(c: &Ctx) -> Option<String> {
     if let Some(auto) = c.input.get("wisply_auto") {
-        if auto["direct"] == true {
+        if auto["direct"] == true && auto["picked"] == true {
             return None;
+        }
+        if auto["direct"] == true {
+            let level = text(c.input, &["effort", "level"])?;
+            return Some(paint(AMBER, &format!("effort:{}", level.to_uppercase())));
         }
         let level = match (text(auto, &["model"]), text(auto, &["effort"])) {
             (None, _) => "AUTO".to_string(),
@@ -354,8 +362,10 @@ mod tests {
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Haiku");
         input["wisply_auto"] = json!({});
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Wisply Auto | effort:AUTO");
-        input["wisply_auto"] = json!({"direct": true});
+        input["wisply_auto"] = json!({"direct": true, "picked": true});
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), AUTO_HERE);
+        input["wisply_auto"] = json!({"direct": true, "picked": false});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "RC\u{2192}Opus | effort:HIGH");
     }
 
     #[test]

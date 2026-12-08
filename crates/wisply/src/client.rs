@@ -81,6 +81,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
         "kit" => crate::kit::run(home, rest),
         "skill" => crate::skill::run(home, rest),
         "update" => crate::update::run(home, rest),
+        "rc" if rest.iter().any(|a| a == "--here") => crate::update::rc_here(home, rest),
         "lint" | "safe" => crate::lint::run(home, rest),
         "review" | "analyze" => crate::review::run(home, rest),
         "setup" | "install" | "uninstall" => crate::setup::run(home, args),

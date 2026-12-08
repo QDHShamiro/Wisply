@@ -330,6 +330,12 @@ thrown away. The Wisply status line shows the choice for the newest request, for
 benchmark on real tasks has not run yet, so it only works when you choose it. If the
 Weiche cannot start, the base URL is taken out of the Claude settings again.
 
+Claude Code allows Remote Control only in a session that talks to api.anthropic.com itself, so `/remote-control`
+fails behind the Weiche. Type `/wisply:rc` instead: the same chat restarts in the same terminal straight to Anthropic
+with Remote Control on, on the model Wisply Auto chose last (the status line shows it, for example `RC→Opus 5.5`).
+Your other sessions stay on Wisply Auto, and `/wisply:rc off` brings this one back. `wisply rc` opens a separate
+Remote Control session in a new tab instead.
+
 When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in
 the same terminal with `claude --resume`, and the session goes on with the interrupted task (Windows; elsewhere
 `wisply update --restart <session>` prints the line to run).

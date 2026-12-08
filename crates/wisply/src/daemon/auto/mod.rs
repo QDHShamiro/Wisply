@@ -232,7 +232,7 @@ pub fn notice(home: &std::path::Path) -> Option<String> {
         record::Mode::Full => "your tasks are written down in full, on this PC only, for later benchmarks",
     };
     Some(format!(
-        "Wisply Auto: pick \"Wisply Auto\" in /model and Wisply chooses model and effort for each task; {record}. Remote Control: /rc cannot work while Claude talks to the Weiche, `wisply rc` opens a session that goes straight to Anthropic (Sonnet there). Off: `wisply config auto off`, no recording: `wisply config auto_record off`. (Shown for the first {NOTICE_DAYS} days.)"
+        "Wisply Auto: pick \"Wisply Auto\" in /model and Wisply chooses model and effort for each task; {record}. Remote Control: /remote-control cannot work while Claude talks to the Weiche, type /wisply:rc instead (this chat restarts straight to Anthropic with Remote Control on). Off: `wisply config auto off`, no recording: `wisply config auto_record off`. (Shown for the first {NOTICE_DAYS} days.)"
     ))
 }
 
