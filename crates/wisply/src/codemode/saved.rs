@@ -13,6 +13,7 @@ pub struct Report<'a> {
     pub code: &'a str,
     pub args: &'a BTreeMap<String, String>,
     pub routine: Option<&'a str>,
+    pub name: Option<&'a str>,
     pub calls: usize,
     pub ms: u64,
     pub ok: bool,
@@ -38,7 +39,7 @@ fn secret_args(args: &BTreeMap<String, String>) -> bool {
 pub fn worth_saving(r: &Report<'_>) -> bool {
     r.routine.is_none()
         && r.ok
-        && r.calls >= MIN_CALLS
+        && r.calls >= if r.name.is_some() { 1 } else { MIN_CALLS }
         && !r.secret
         && !secret_args(r.args)
         && !SECRET_CODE.iter().any(|w| r.code.contains(w))
@@ -53,6 +54,7 @@ pub fn tell(home: &Path, cwd: &Path, sid: &str, r: &Report<'_>) -> Option<String
         None if worth_saving(r) && crate::daemon::config_on(&crate::daemon::load_config(home), "codemode_save") => {
             json!({
                 "code": r.code,
+                "name": r.name,
                 "args": r.args,
                 "calls": r.calls,
                 "ms": r.ms,
@@ -78,6 +80,7 @@ mod tests {
             code: "await $`a`; await $`b`",
             args: &args,
             routine: None,
+            name: None,
             calls: 2,
             ms: 9,
             ok: true,
@@ -89,6 +92,7 @@ mod tests {
         };
         assert!(worth_saving(&base));
         assert!(!worth_saving(&Report { calls: 1, ..base }));
+        assert!(worth_saving(&Report { calls: 1, name: Some("pr-status"), ..base }));
         assert!(!worth_saving(&Report { ok: false, ..base }));
         assert!(!worth_saving(&Report { secret: true, ..base }));
         assert!(!worth_saving(&Report { routine: Some("x"), ..base }));

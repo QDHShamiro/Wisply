@@ -134,6 +134,9 @@ fn the_command_line_is_read() {
     assert_eq!((ask.args["pr"].as_str(), ask.args["note"].as_str(), ask.code.as_str()), ("101", "a=b", "args.pr"));
     assert_eq!(parse(&args(&["--arg", "1x=2", "x"]), none), Err("--arg takes name=value, got '1x=2'".into()));
     assert_eq!(parse(&args(&["--arg", "x"]), none), Err("--arg takes name=value, got 'x'".into()));
+    let named = parse(&args(&["--name", "PR Status", "1"]), none).unwrap().unwrap();
+    assert_eq!((named.name.as_deref(), named.code.as_str()), (Some("PR Status"), "1"));
+    assert!(parse(&args(&["--name", " - ", "1"]), none).is_err());
     let replay = parse(&args(&["--routine", "ship-pr", "--arg", "pr=7"]), none).unwrap().unwrap();
     assert_eq!((replay.routine.as_deref(), replay.code.as_str(), replay.args.len()), (Some("ship-pr"), "", 1));
     assert_eq!(

@@ -55,7 +55,7 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
-const CODEMODE_START: &str = "Code mode is the default: every task with more than one step (browser, apps, chats, uploads, shell, files, recall) runs as ONE wisply codemode --file x.js script (MCP: the code argument), never as a chain of single calls; a single call only when the task is exactly one command.";
+const CODEMODE_START: &str = "Code mode is the default: every task with more than one step (browser, apps, chats, uploads, shell, files, recall) runs as ONE wisply codemode script (MCP: the code argument), never as a chain of single calls; a single call only when the task is exactly one command. Scripts are kept: first wisply routines -f <word> and wisply run <name> k=v; a new one gets --name <what-it-does> (MCP: name), changing values --arg k=v.";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")

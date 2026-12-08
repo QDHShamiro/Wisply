@@ -119,3 +119,47 @@ fn a_saved_skill_takes_the_routines_of_its_code_and_its_check() {
     assert_eq!(load_all(&home).iter().map(|r| text(&r["name"])).collect::<Vec<_>>(), ["other"]);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_named_or_repeated_script_becomes_a_new_version_and_a_named_one_stays() {
+    let home = scratch("again");
+    let make = |name: &str, code: &str| json!({"name": name, "steps": [], "script": {"code": code}, "stats": {}});
+    let code = "const s = await $`gh pr view ${args.pr} --json state,url`.json();\nawait wisply`open ${s.url}`;\n({ state: s.state })";
+    save(&home, &make("pr-status", "await $`gh pr view 1`")).unwrap();
+    save(&home, &make("christian-sofort-2", code)).unwrap();
+    save(&home, &json!({"name": "mail-senden", "steps": [{"cmd": "click Send"}], "stats": {}})).unwrap();
+    assert_eq!(again(&home, "pr-status", true, code).as_deref(), Some("pr-status"));
+    assert_eq!(again(&home, "christian-sofort", false, code).as_deref(), Some("christian-sofort-2"));
+    assert_eq!(again(&home, "christian-sofort", false, "await $`cargo test`; await $`git push`"), None);
+    assert_eq!(again(&home, "christian", false, code), None);
+    let other = "const a = await read(\"a.txt\");
+const b = await read(\"b.txt\");
+await write(\"ab.md\", a + b)";
+    assert_eq!(again(&home, "christian-sofort", false, other), None);
+    assert!(
+        !close(other, code)
+            && close(
+                code,
+                &format!(
+                    "{code}
+console.log(s.state)"
+                )
+            )
+    );
+    assert_eq!(again(&home, "mail-senden", true, code), None);
+    assert_eq!(given_name(&json!({"name": " PR Status/../x "})).as_deref(), Some("pr-status-x"));
+    assert_eq!(given_name(&json!({"name": "Rechnung prüfen 2026"})).as_deref(), Some("rechnung-pruefen-2026"));
+    assert_eq!(given_name(&json!({"name": "--"})), None);
+    assert_eq!(given_name(&json!({})), None);
+    let old = json!({"name": "old-named", "named": true, "steps": [], "script": {"code": "1"},
+        "created": "2020-01-01 00:00", "stats": {"runs": 0}});
+    save(&home, &old).unwrap();
+    save(
+        &home,
+        &json!({"name": "old-auto", "steps": [], "script": {"code": "1"}, "created": "2020-01-01 00:00", "stats": {}}),
+    )
+    .unwrap();
+    prune(&home);
+    assert!(file(&home, "old-named").exists() && !file(&home, "old-auto").exists());
+    let _ = fs::remove_dir_all(&home);
+}

@@ -5,6 +5,21 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [4.6.0] - 2026-12-08
+
+### Added
+- `wisply codemode --name <what-it-does>` (MCP: `name`) keeps the script as a routine under that name, also after one
+  step. The same name again saves a new version of it, not a copy. A named script stays until you remove it.
+- `/wisply:setup` puts a short Wisply block into `~/.claude/CLAUDE.md` (and `~/.codex/AGENTS.md` when it is there):
+  recall first, one codemode script for several steps, look up saved scripts with `wisply routines -f` before writing
+  one, run them with `wisply run`. It replaces an older Wisply block, keeps your other lines and adds nothing twice.
+
+### Changed
+- A script without a name that does the same as a saved one becomes a new version of it instead of a `-2` copy. When
+  Wisply has to guess a name from the code, it says how to rename the script after what it does.
+- The session start tells the AI to look up saved scripts first (`wisply routines -f <word>`, then `wisply run`) and to
+  name a new one with `--name`.
+
 ## [4.5.0] - 2026-12-08
 
 ### Added

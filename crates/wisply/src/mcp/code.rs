@@ -23,6 +23,9 @@ pub fn from_args(args: &Value) -> Option<Code> {
     if let Some(limit) = limit {
         argv.push(format!("--timeout={limit}"));
     }
+    if let Some(name) = args.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
+        argv.push(format!("--name={name}"));
+    }
     for (k, v) in args.get("args").and_then(Value::as_object).into_iter().flatten() {
         let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
         argv.push(format!("--arg={k}={v}"));
@@ -39,8 +42,9 @@ pub fn from_line(line: &str) -> Option<Code> {
     let mut argv = vec!["codemode".to_string()];
     loop {
         let (first, after) = split(rest);
-        let takes = matches!(first, "--timeout" | "--file");
-        let flag = matches!(first, "--yes" | "-y") || first.starts_with("--timeout=") || first.starts_with("--file=");
+        let takes = matches!(first, "--timeout" | "--file" | "--name");
+        let flag = matches!(first, "--yes" | "-y")
+            || ["--timeout=", "--file=", "--name="].iter().any(|f| first.starts_with(f));
         if !takes && !flag {
             break;
         }
@@ -120,6 +124,14 @@ mod tests {
         );
         assert_eq!(from_args(&json!({"code": ""})), code(&["codemode", "help"], None));
         assert_eq!(from_args(&json!({"cmd": "snap"})), None);
+        assert_eq!(
+            from_args(&json!({"code": "1", "name": " pr-status "})),
+            code(&["codemode", "--name=pr-status", "-"], Some("1"))
+        );
+        assert_eq!(
+            from_line("wisply codemode --name pr-status 1"),
+            code(&["codemode", "--name", "pr-status", "-"], Some("1"))
+        );
     }
 
     #[test]

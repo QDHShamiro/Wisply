@@ -29,6 +29,7 @@ const SHOW_LINES: usize = 80;
 const DAY_S: f64 = 86_400.0;
 const FIT_WORDS: usize = 2;
 const GREW_SHARE: f64 = 0.7;
+const NAME_MAX: usize = 60;
 
 pub fn hash(code: &str) -> String {
     let flat: Vec<&str> = code.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -164,7 +165,7 @@ struct Fresh<'a> {
     calls: &'a Value,
 }
 
-fn renew(d: &Daemon, name: &str, new: &Fresh, word: &str) -> Option<String> {
+fn renew(d: &Daemon, name: &str, new: &Fresh, word: &str, named: bool) -> Option<String> {
     let mut r = store::load(&d.home, name).ok().filter(|r| is_script(r) && !skills::is_skill(r))?;
     let version = r["version"].as_u64().unwrap_or(1) + 1;
     r["version"] = json!(version);
@@ -174,8 +175,38 @@ fn renew(d: &Daemon, name: &str, new: &Fresh, word: &str) -> Option<String> {
     r["params"] = new.args.clone();
     r["flaky"] = json!(false);
     r["stats"]["recent"] = json!([]);
+    if named {
+        r["named"] = json!(true);
+    }
     save(&d.home, &r).ok()?;
     Some(format!("{word} routine {name} (now v{version}) {}", next_time(&r)))
+}
+
+/// The name the AI gave with `--name` as a file name: `PR Status prüfen` -> `pr-status-pruefen`.
+fn given_name(body: &Value) -> Option<String> {
+    let t =
+        text(&body["name"]).to_lowercase().replace('ä', "ae").replace('ö', "oe").replace('ü', "ue").replace('ß', "ss");
+    let name = t.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-");
+    let name: String = name.chars().take(NAME_MAX).collect();
+    let name = name.trim_end_matches('-');
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The saved script a new one is the next version of: the one with the same `--name`, or, without
+/// a name, a copy for the same task (`x`, `x-2`, ...) whose code is mostly the same both ways.
+fn again(home: &Path, base: &str, named: bool, code: &str) -> Option<String> {
+    let copy_of = |n: &str| {
+        n == base
+            || (!named
+                && n.strip_prefix(base)
+                    .and_then(|t| t.strip_prefix('-'))
+                    .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())))
+    };
+    load_all(home)
+        .into_iter()
+        .filter(|r| is_script(r) && !skills::is_skill(r) && copy_of(&text(&r["name"])))
+        .find(|r| named || close(&text(&r["script"]["code"]), code))
+        .map(|r| text(&r["name"]))
 }
 
 fn recent(at: f64) -> bool {
@@ -194,6 +225,15 @@ fn alike(a: &str, b: &str) -> bool {
     let (a, b) = (set(a), set(b));
     let small = a.len().min(b.len());
     small > 0 && a.intersection(&b).count() as f64 >= GREW_SHARE * small as f64
+}
+
+/// Most words of the longer code are in the other one too: the same script, a bit changed. Short
+/// scripts share `await`, `read` and `write` anyway, so the shorter side alone says too little.
+fn close(a: &str, b: &str) -> bool {
+    let set = |c: &str| store::words(c).into_iter().collect::<HashSet<String>>();
+    let (a, b) = (set(a), set(b));
+    let big = a.len().max(b.len());
+    big > 0 && a.intersection(&b).count() as f64 >= GREW_SHARE * big as f64
 }
 
 pub fn absorb(home: &Path, ctx: &mut Ctx, skill: &Value) -> Vec<String> {
@@ -224,6 +264,7 @@ fn drop_outgrown(d: &Daemon, ctx: &Ctx, code: &str) -> Option<String> {
         && is_script(&old)
         && !skills::is_skill(&old)
         && unused
+        && old["named"] != true
         && grew_from(&text(&old["script"]["code"]), code))
     {
         return None;
@@ -259,18 +300,20 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
     let new = Fresh { code: &code, hash: &h, args: &args, calls: &body["calls"] };
     if let Some((name, at)) = ctx.broken_script.take()
         && recent(at)
-        && let Some(note) = renew(d, &name, &new, "fixed")
+        && let Some(note) = renew(d, &name, &new, "fixed", false)
     {
         return Ok(note);
     }
     prune(&d.home);
     let tags = task_words(prompt_words(&prompts, t0, &args, PROMPT_WORDS), &code);
     let said = name_slug(&tags.join(" "), NAME_WORDS);
-    let base = if said.is_empty() { guess_name(&code) } else { said };
-    if let Some((name, at, last)) = ctx.last_script.clone()
-        && last == base
-        && recent(at)
-        && let Some(note) = renew(d, &name, &new, "updated")
+    let given = given_name(body);
+    let named = given.is_some();
+    let guessed = !named && said.is_empty();
+    let base = given.unwrap_or_else(|| if guessed { guess_name(&code) } else { said });
+    let last = ctx.last_script.clone().filter(|(_, at, last)| !named && *last == base && recent(*at)).map(|(n, ..)| n);
+    if let Some(name) = last.or_else(|| (!guessed).then(|| again(&d.home, &base, named, &code)).flatten())
+        && let Some(note) = renew(d, &name, &new, "updated", named)
     {
         ctx.last_script = Some((name, now(), base));
         return Ok(note);
@@ -283,11 +326,16 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
         "params": args, "steps": [], "check": null, "cost": code.chars().count() / 4 + 1, "tags": tags,
         "script": {"code": code, "hash": h, "calls": body["calls"], "project": body["project"]},
         "stats": {"runs": 0, "ok": 0, "fail": 0, "ms": 0, "saved": 0, "seen": 1, "recent": []},
-        "flaky": false
+        "flaky": false, "named": named
     });
     save(&d.home, &r)?;
     let was = replaced.map(|old| format!(" (replaces {old}, an earlier try at this task)")).unwrap_or_default();
-    Ok(format!("saved as routine {name}{was} {}", next_time(&r)))
+    let rename = if guessed {
+        format!(" (name it after what it does: wisply routine rename {name} <what-it-does>; next script: --name)")
+    } else {
+        String::new()
+    };
+    Ok(format!("saved as routine {name}{was} {}{rename}", next_time(&r)))
 }
 
 fn ran(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
@@ -349,7 +397,7 @@ pub fn show(r: &Value) -> Vec<String> {
 pub fn prune(home: &Path) {
     let few = stamp(now() - FEW_RUNS_DAYS * DAY_S);
     let many = stamp(now() - MANY_RUNS_DAYS * DAY_S);
-    for r in load_all(home).into_iter().filter(|r| is_script(r) && !skills::is_skill(r)) {
+    for r in load_all(home).into_iter().filter(|r| is_script(r) && !skills::is_skill(r) && r["named"] != true) {
         let last =
             r["stats"]["last"].as_str().filter(|l| !l.is_empty()).map_or_else(|| text(&r["created"]), str::to_string);
         let limit = if r["stats"]["runs"].as_u64().unwrap_or(0) >= MANY_RUNS { &many } else { &few };
