@@ -175,7 +175,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         );
     }
     let target = super::restart::target();
-    let session = ask.session.filter(|s| !s.is_empty()).or_else(|| target.as_ref().and_then(|t| session_of(t.claude)));
+    let session =
+        ask.session.filter(|s| !s.is_empty()).or_else(|| target.as_ref().and_then(|t| session_of(t.claude_pid())));
     let Some(session) = session.filter(|s| clean_id(s)) else {
         return err(format!("could not tell which session this is -> {USAGE}"));
     };
