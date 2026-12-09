@@ -304,10 +304,11 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
         other => other?,
     };
     lap("snap", &mut at);
-    if let Some(hint) = crate::login::hint(b, &tab)
-        && let Some(out) = res.get("out").and_then(Value::as_str)
-    {
-        res["out"] = json!(format!("{out}\n{hint}"));
+    if let Some(out) = res.get("out").and_then(Value::as_str).map(str::to_string) {
+        // Sign in by itself when the vault already knows this site; otherwise just point it out.
+        if let Some(extra) = crate::login::auto(b, &tab).or_else(|| crate::login::hint(b, &tab)) {
+            res["out"] = json!(format!("{out}\n{extra}"));
+        }
     }
     res["created"] = json!(created);
     res["steps"] = json!(steps.join(", "));
