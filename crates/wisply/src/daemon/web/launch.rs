@@ -21,6 +21,7 @@ const RECONNECT_GRACE: f64 = 2.5;
 const OWN_RETRY: f64 = 300.0;
 
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
+static OWN_STARTING: Mutex<()> = Mutex::new(());
 
 use crate::browsers::{self, ORDER};
 
@@ -62,12 +63,16 @@ fn own_failed() -> bool {
 }
 
 fn own_host(d: &Daemon, args: &[&str]) -> Option<Arc<Host>> {
-    if let Some(host) = d.hosts.pick(OWN, true).ok().flatten().filter(|h| h.brand == OWN) {
+    if let Some(host) = d.hosts.own() {
+        return Some(host);
+    }
+    let _one_start = OWN_STARTING.lock();
+    if let Some(host) = d.hosts.own() {
         return Some(host);
     }
     let exe = own_exe().filter(|_| !own_failed())?;
     crate::spawn::detached(&exe, args, exe.parent().unwrap_or(d.home.as_path()), &d.home.join("daemon.log"));
-    let host = wait_host(d, OWN, OWN_START_WAIT).filter(|h| h.brand == OWN);
+    let host = wait_host(OWN_START_WAIT, || d.hosts.own());
     if let Ok(mut failed) = OWN_FAILED.lock() {
         *failed = host.is_none().then(Instant::now);
     }
@@ -97,7 +102,7 @@ wisply browser show | hide | use wisply|brave|auto",
             Ok("ok (Wisply browser is visible; wisply browser hide puts it away)".into())
         }
         "hide" => {
-            if let Some(host) = d.hosts.pick(OWN, true).ok().flatten().filter(|h| h.brand == OWN) {
+            if let Some(host) = d.hosts.own() {
                 host.post("hide", serde_json::json!({}));
             }
             Ok("ok (hidden)".into())
@@ -130,11 +135,36 @@ pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
     if let Some(host) = d.hosts.pick(&pref, false)? {
         return Ok(host);
     }
-    let order: Vec<&str> = if ORDER.contains(&pref.as_str()) { vec![pref.as_str()] } else { ORDER.to_vec() };
+    start(d, &pref, &|| d.hosts.pick(&pref, true).ok().flatten().filter(|h| pref == "auto" || h.brand != OWN))
+}
+
+pub fn stay(d: &Daemon, brand: &str) -> Option<Arc<Host>> {
+    if brand.is_empty() || browser_pref(d) != "auto" {
+        return None;
+    }
+    d.hosts.branded(brand)
+}
+
+pub fn reserve(d: &Daemon) -> Result<Arc<Host>, &'static str> {
+    if browser_pref(d) != "auto" {
+        return Err("");
+    }
+    if let Some(host) = d.hosts.other() {
+        return Ok(host);
+    }
+    // A browser window that opens now would take the game out of the front.
+    if !super::super::game::running().is_empty() {
+        return Err("it is closed and a game is running, so Wisply did not start it");
+    }
+    start(d, "auto", &|| d.hosts.other()).map_err(|_| "none with the Wisply extension could be started")
+}
+
+fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {
+    let order: Vec<&str> = if ORDER.contains(&pref) { vec![pref] } else { ORDER.to_vec() };
     for name in order {
         let Some(exe) = browser_exe(name) else { continue };
         if running(&exe) {
-            return wait_host(d, &pref, RUNNING_WAIT).ok_or_else(|| {
+            return wait_host(RUNNING_WAIT, find).ok_or_else(|| {
                 Fail::hint(
                     format!("{name} is open but the Wisply extension is not connected"),
                     "wisply setup (loads the extension), then wisply status",
@@ -142,22 +172,24 @@ pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
             });
         }
         start_browser(d, &exe);
-        return wait_host(d, &pref, BROWSER_START_WAIT).ok_or_else(|| {
+        return wait_host(BROWSER_START_WAIT, find).ok_or_else(|| {
             Fail::hint(format!("started {name} but the Wisply extension did not connect"), "wisply setup")
         });
     }
     Err(Fail::hint("no browser with the Wisply extension is connected", "wisply setup"))
 }
 
-fn wait_host(d: &Daemon, pref: &str, wait: f64) -> Option<Arc<Host>> {
+fn wait_host(wait: f64, find: impl Fn() -> Option<Arc<Host>>) -> Option<Arc<Host>> {
     let end = Instant::now() + secs(wait);
-    while Instant::now() < end {
-        if let Some(host) = d.hosts.pick(pref, true).ok().flatten() {
+    loop {
+        if let Some(host) = find() {
             return Some(host);
+        }
+        if Instant::now() >= end {
+            return None;
         }
         thread::sleep(Duration::from_millis(100));
     }
-    None
 }
 
 fn exes(name: &str) -> &'static [&'static str] {

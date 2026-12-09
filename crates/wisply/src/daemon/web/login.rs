@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,16 +7,22 @@ use serde_json::{Map, Value, json};
 use wisply_core::{Call, Fail};
 
 use super::super::Daemon;
-use super::super::ctx::Ctx;
-use super::super::hosts::{Host, OWN};
+use super::super::ctx::{Ctx, now};
+use super::super::hosts::Host;
 use super::sites::host_of;
 use super::{SNAP_LINES, launch, obj, out, secs};
 
 const COPY_WAIT: f64 = 6.0;
+// A full copy of every cookie takes longer than one site's.
+const BULK_WAIT: f64 = 20.0;
 const LOGIN_WAIT: f64 = 45.0;
 const STAY: &[&str] = &["google.com", "youtube.com"];
+// A sign-in in the user's browser after the first copy reaches the Wisply browser within this time.
+const FRESH_S: f64 = 12.0 * 3600.0;
+// The key under which the once-per-session full copy of every cookie is remembered.
+const ALL: &str = "*";
 
-fn site_of(url: &str) -> String {
+pub(super) fn site_of(url: &str) -> String {
     host_of(url).trim_start_matches("www.").to_lowercase()
 }
 
@@ -28,19 +34,28 @@ fn copied_file(home: &Path) -> PathBuf {
     home.join("browser").join("copied.json")
 }
 
-fn copied(home: &Path) -> BTreeSet<String> {
-    fs::read_to_string(copied_file(home)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+fn copied(home: &Path) -> BTreeMap<String, f64> {
+    match fs::read_to_string(copied_file(home)).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        Some(Value::Object(sites)) => sites.into_iter().filter_map(|(site, at)| Some((site, at.as_f64()?))).collect(),
+        // Older versions kept a plain list without times: those copies count as old.
+        Some(Value::Array(sites)) => sites.iter().filter_map(|site| Some((site.as_str()?.to_string(), 0.0))).collect(),
+        _ => BTreeMap::new(),
+    }
 }
 
-fn mark(home: &Path, site: &str) {
+fn fresh(home: &Path, site: &str, t: f64) -> bool {
+    copied(home).get(site).is_some_and(|at| t - at < FRESH_S)
+}
+
+fn mark(home: &Path, site: &str, t: f64) {
     let mut done = copied(home);
-    done.insert(site.to_string());
+    done.insert(site.to_string(), t);
     let _ = fs::create_dir_all(home.join("browser"));
     let _ = wisply_core::save(copied_file(home), json!(done).to_string());
 }
 
 fn other(d: &Daemon) -> Option<Arc<Host>> {
-    d.hosts.alive().into_iter().find(|h| h.brand != OWN)
+    d.hosts.other()
 }
 
 fn hand_over(own: &Host, from: &Host, url: &str) -> Option<usize> {
@@ -53,14 +68,39 @@ fn hand_over(own: &Host, from: &Host, url: &str) -> Option<usize> {
     Some(count)
 }
 
+// Copy every cookie the user's browser holds, so the Wisply browser is signed in
+// everywhere at once instead of only on the page opened right now.
+fn sync(d: &Daemon, own: &Host) -> Option<usize> {
+    let from = other(d)?;
+    let got = from.call("cookies-export", json!({}), None, secs(BULK_WAIT), None).ok()?;
+    let cookies = got.get("cookies")?.as_array()?.clone();
+    let count = cookies.len();
+    if count > 0 {
+        own.call("cookies-import", json!({"cookies": cookies}), None, secs(BULK_WAIT), None).ok()?;
+    }
+    mark(&d.home, ALL, now());
+    Some(count)
+}
+
 pub fn bring(d: &Daemon, own: &Host, url: &str, again: bool) -> Option<usize> {
     let site = site_of(url);
-    if site.is_empty() || stays(&site) || (!again && copied(&d.home).contains(&site)) {
+    if site.is_empty() || stays(&site) {
+        return None;
+    }
+    // The first open after the browser started pulls every login at once, so the user is
+    // signed in everywhere rather than only on this one page.
+    if !again
+        && !fresh(&d.home, ALL, now())
+        && let Some(count) = sync(d, own)
+    {
+        return Some(count);
+    }
+    if !again && fresh(&d.home, &site, now()) {
         return None;
     }
     let from = other(d)?;
     let count = hand_over(own, &from, url)?;
-    mark(&d.home, &site);
+    mark(&d.home, &site, now());
     Some(count)
 }
 
@@ -90,11 +130,26 @@ fn copy(d: &Daemon, url: &str) -> Result<String, Fail> {
     }
 }
 
+fn sync_all(d: &Daemon) -> Result<String, Fail> {
+    let own = launch::own(d).ok_or_else(|| Fail::hint("the Wisply browser did not start", "wisply doctor"))?;
+    if other(d).is_none() {
+        return Err(Fail::hint(
+            "no other browser with the Wisply extension is open to copy from",
+            "open Brave, then run it again",
+        ));
+    }
+    match sync(d, &own) {
+        Some(count) => Ok(format!("ok (copied {count} cookies from your browser into the Wisply browser)")),
+        None => Err(Fail::hint("the other browser did not hand over its cookies", "wisply ext-reload, then run it again")),
+    }
+}
+
 pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let first = c.pos.first().map(String::as_str).unwrap_or("");
     let second = c.pos.get(1).map(String::as_str).unwrap_or("");
     match first {
         "list" => vault(d, json!({"do": "list"})),
+        "sync" => sync_all(d),
         "forget" if !second.is_empty() => vault(d, json!({"do": "forget", "site": second})),
         "import" if !second.is_empty() => vault(d, json!({"do": "import", "file": second})),
         "copy" if !second.is_empty() => copy(d, &super::normalize_url(second)),
@@ -124,9 +179,23 @@ mod tests {
     fn copied_sites_are_kept() {
         let home = std::env::temp_dir().join(format!("wisply-login-{}", std::process::id()));
         assert!(copied(&home).is_empty());
-        mark(&home, "shop.example");
-        mark(&home, "a.example");
-        assert_eq!(copied(&home).into_iter().collect::<Vec<_>>(), ["a.example", "shop.example"]);
+        mark(&home, "shop.example", 5.0);
+        mark(&home, "a.example", 6.0);
+        assert_eq!(copied(&home).into_keys().collect::<Vec<_>>(), ["a.example", "shop.example"]);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_copy_is_fetched_again_once_it_is_old() {
+        let home = std::env::temp_dir().join(format!("wisply-login-fresh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        assert!(!fresh(&home, "shop.example", 100.0));
+        mark(&home, "shop.example", 100.0);
+        assert!(fresh(&home, "shop.example", 100.0 + FRESH_S - 1.0));
+        assert!(!fresh(&home, "shop.example", 100.0 + FRESH_S + 1.0));
+        assert!(!fresh(&home, "other.example", 100.0));
+        fs::write(copied_file(&home), r#"["old.example"]"#).unwrap();
+        assert!(copied(&home).contains_key("old.example") && !fresh(&home, "old.example", now()));
         let _ = fs::remove_dir_all(&home);
     }
 }

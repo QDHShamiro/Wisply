@@ -46,7 +46,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
 browser browser [status] | browser show | browser hide | browser use auto|wisply|brave (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
-        login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
+        login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login sync (copies every login from your open browser at once) | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)
 system  status   channels   stop   abort   config [key value]   log [n] | log stats [n]   version
         wait ci [--pr N|--branch B|--sha S] [--repo o/r] [--timeout 30m] (one green/red line)   wait until \"<command>\" [--every 5s --timeout 10m]

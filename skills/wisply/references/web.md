@@ -27,6 +27,7 @@
 - Links that open a new tab switch the target (`! new tab t9 opened from t4`).
 - `close` only closes Wisply tabs and tabs this session opened, unless you add `--force`. `keep t3` takes a tab out of the cleanup.
 - Several browsers connected: the last focused one is used. `config browser brave|chrome|edge|auto`.
+- `config browser auto` (the default) works in Wisply's own hidden browser. Google account pages (Gmail, Drive, Docs, the sign-in page) and sites that show a bot check there open in the user's own browser instead (`opened in brave instead: ...`), and the session works there until its next `open`. `tabs` names the session's tabs in the other browser, `tab t3` switches to one.
 
 ## Waiting
 - Actions already wait for navigation and for the page to go quiet.

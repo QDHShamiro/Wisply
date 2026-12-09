@@ -239,7 +239,8 @@ fn listen(d: &Daemon, ctx: &mut Ctx, c: &Call, before: String) -> Result<Out, Fa
             }
         }
         let tab = Some(web::text_of(&here, "tab").to_string()).filter(|t| !t.is_empty());
-        job.src = Src::Page(Live { host: web::ensure_host(d)?, tab, group: ctx.group.clone(), reference, duration });
+        job.src =
+            Src::Page(Live { host: web::session_host(d, ctx)?, tab, group: ctx.group.clone(), reference, duration });
         head
     };
     let home = d.home.clone();
