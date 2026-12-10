@@ -9,8 +9,8 @@ const ONE_FRAME: &str = "1 frame per second";
 const SUMMARY_TIP: &str = ", or use --mode summary for an overview";
 const UNKNOWN_LENGTH: &str = "The video length is unknown, so the whole video went in one request. If the answer is \
                               cut off, watch parts with --start and --end.";
-const SKIMMED: &str = "Gemini skimmed the video on its own (agentic), so times can be far off. Ask for a part with \
-                       --start and --end for exact times.";
+const SKIMMED: &str = "Gemini skimmed the video on its own (agentic), so times can be far off. It counts the whole \
+                       video length against today's video time. Ask for a part with --start and --end for exact times.";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Span {
@@ -94,16 +94,34 @@ fn too_long(mode: Mode, seconds: f64, name: &str, longest: f64) -> Fail {
     Fail::hint(Kind::Input, message, hint)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Misfit {
+    TooLong { fail: Fail, longest: f64 },
+    Other(Fail),
+}
+
+impl Misfit {
+    pub fn into_fail(self) -> Fail {
+        match self {
+            Misfit::TooLong { fail, .. } | Misfit::Other(fail) => fail,
+        }
+    }
+}
+
 pub fn plan(mode: Mode, span: &Span, prompt_tokens: i64, config: &Config) -> Result<Plan, Fail> {
+    try_plan(mode, span, prompt_tokens, config).map_err(Misfit::into_fail)
+}
+
+pub fn try_plan(mode: Mode, span: &Span, prompt_tokens: i64, config: &Config) -> Result<Plan, Misfit> {
     let watch = &config.watch;
     let output = watch.output_tokens.get(mode.name()).copied().unwrap_or_default();
     let room = budget(config) - prompt_tokens - output;
     if room <= 0 {
-        return Err(no_room(prompt_tokens + output));
+        return Err(Misfit::Other(no_room(prompt_tokens + output)));
     }
     let ladder = ladder(mode, watch);
     let Some((lean_name, lean)) = ladder.iter().rev().find(|(_, profile)| !profile.agentic).copied() else {
-        return Err(no_profile(mode));
+        return Err(Misfit::Other(no_profile(mode)));
     };
     let Some(end) = span.end else {
         return Ok(built(lean_name, lean, output, room, UNKNOWN_LENGTH));
@@ -121,7 +139,8 @@ pub fn plan(mode: Mode, span: &Span, prompt_tokens: i64, config: &Config) -> Res
             return Ok(built(name, profile, output, needed.ceil() as i64, ""));
         }
     }
-    Err(too_long(mode, seconds, lean_name, room as f64 / tokens_per_second(lean, &config.tokens)))
+    let longest = room as f64 / tokens_per_second(lean, &config.tokens);
+    Err(Misfit::TooLong { fail: too_long(mode, seconds, lean_name, longest), longest })
 }
 
 fn rate(fps: f64) -> String {
