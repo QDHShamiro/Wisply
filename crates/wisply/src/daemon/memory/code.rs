@@ -106,6 +106,7 @@ fn answer(index: &mut Index, c: &Call) -> Result<String, String> {
         ("callers", 2) => index.callers(&pos[1]).map_err(db),
         ("outline", 2) => index.outline(&pos[1]).map_err(db),
         ("body", 2) => index.body(&pos[1]),
+        ("path", 3) => index.path(&pos[1], &pos[2]).map_err(db),
         ("impact", 1) => index.impact(c.val("base"), c.on("tests")),
         _ => {
             let text = pos.join(" ");

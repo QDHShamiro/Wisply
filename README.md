@@ -229,7 +229,8 @@ vault/
 
 `wisply code` keeps a map of each project folder: every function, class, struct, trait and interface, and who calls
 it. It reads Java, Kotlin, Rust, Python, JavaScript, TypeScript, Go, C#, C, C++, PHP, Ruby, Lua, Swift, Scala and Dart
-through tree-sitter, refreshes itself when files change and finds code by what it does without any model: names split into
+through tree-sitter, plus the headings of Markdown docs and the tables, views and indexes of SQL files (and which tables
+each one uses), refreshes itself when files change and finds code by what it does without any model: names split into
 words, stems, code synonyms and BM25 over symbols, function bodies and paths, in well under a millisecond (on your
 computer, no cloud). It does the job a separate code-graph tool like Graphify does, built in.
 
@@ -241,11 +242,19 @@ $ wisply code "where do we save the player's balance"
 $ wisply code outline src/Shop.java    all methods of one file with signatures
 $ wisply code body ShopManager.buy     just that method, not the 900-line file
 $ wisply code callers buy              who calls it
+$ wisply code path onCommand saveBalance
+                                       how one reaches the other: each call with file and line
 $ wisply code impact --tests           what my current changes touch, and which tests cover it
 ```
 
 The answer is a few lines of text with file and line. The AI opens only the files it names. A graph of the same map
 (notes and code, per project) is in the window.
+
+Measured against grep on Wisply's own code (641 Rust files and their JavaScript, TypeScript, Dart and Markdown), for 10
+function names: `wisply code <name>` printed 5,126 characters in all (about 1,300 tokens), `rg -n -w <name>` printed
+439,350. Most of that is one name, `refresh`, which rg also finds in two minified web bundles. Without it, it is 3,934
+against 24,607, about 6 times less. The closest case was `cut_view`, 304 against 440 characters. Wisply shows the
+definition and up to 12 groups of callers; rg shows every line with the word, comments and docs included.
 
 ### The window
 
@@ -776,7 +785,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
 | **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
-| **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code impact` |
+| **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
@@ -844,7 +853,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | | |
 |---|---|
 | Look | `code` (overview) · `code Name` (definition and uses) · `code "what it does"` (by meaning) · `code outline <file>` · `code body <Name>` |
-| Follow | `code callers <Name>` · `code impact [--base main] [--tests]` (what the current changes touch) · `code ... --project <path>` |
+| Follow | `code callers <Name>` · `code path <From> <To>` (the chain of calls between two places) · `code impact [--base main] [--tests]` (what the current changes touch) · `code ... --project <path>` |
 
 **Long output, search and checks**
 

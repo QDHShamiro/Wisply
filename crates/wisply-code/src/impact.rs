@@ -9,6 +9,8 @@ use super::ask::{Sym, place, syms};
 use super::index::Index;
 
 const IMPACT: usize = 6;
+/// Markdown headings are in the map for finding docs, but a changed paragraph has no callers to list.
+const SECTION: &str = "section";
 const FAMILY: &[(&str, &str)] =
     &[("kotlin", "java"), ("scala", "java"), ("typescript", "javascript"), ("tsx", "javascript"), ("cpp", "c")];
 
@@ -16,7 +18,7 @@ static HUNK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@@ -\d+(?:,\d+)? \
 static TEST_PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|/)(tests?|spec|__tests__)/|_test\.|\.test\.|Test\.").expect("tests"));
 
-fn family(lang: &str) -> &str {
+pub(crate) fn family(lang: &str) -> &str {
     FAMILY.iter().find(|(l, _)| *l == lang).map_or(lang, |(_, f)| f)
 }
 
@@ -32,7 +34,10 @@ impl Index {
         for (path, spans) in &ranges {
             let all = syms(&self.db, "select * from symbols where path = ?1", [path]).map_err(err)?;
             for (a, b) in spans {
-                let inside = all.iter().filter(|s| s.line <= *b && s.end >= *a).min_by_key(|s| s.end - s.line);
+                let inside = all
+                    .iter()
+                    .filter(|s| s.kind != SECTION && s.line <= *b && s.end >= *a)
+                    .min_by_key(|s| s.end - s.line);
                 if let Some(s) = inside {
                     hit.insert(s.id, s.clone());
                 }
