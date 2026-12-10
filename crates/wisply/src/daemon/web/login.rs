@@ -140,7 +140,9 @@ fn sync_all(d: &Daemon) -> Result<String, Fail> {
     }
     match sync(d, &own) {
         Some(count) => Ok(format!("ok (copied {count} cookies from your browser into the Wisply browser)")),
-        None => Err(Fail::hint("the other browser did not hand over its cookies", "wisply ext-reload, then run it again")),
+        None => {
+            Err(Fail::hint("the other browser did not hand over its cookies", "wisply ext-reload, then run it again"))
+        }
     }
 }
 
