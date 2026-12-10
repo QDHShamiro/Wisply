@@ -253,7 +253,7 @@ mod tests {
                     log login mcp memory mobile more net notify open pc peek phone press progress pupil rc read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
-                    viewport voice wait watch wiki windows";
+                    viewport voice wait watch who wiki windows";
         assert_eq!(known(), want.split(' ').collect::<Vec<_>>());
     }
 }
