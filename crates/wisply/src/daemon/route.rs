@@ -6,7 +6,8 @@ use wisply_core::{APP_ONLY, CHAT, CLIENT, Call, Fail, Flag, SHARED, WEB_ONLY, bu
 
 use super::ctx::Ctx;
 use super::{
-    Daemon, Out, agents, brain, channels, claude, desk, flow, go, media, phone, record, routines, secure, think, web,
+    Daemon, Out, agents, brain, channels, claude, desk, flow, go, media, phone, proof, record, routines, secure, think,
+    web,
 };
 
 const POST_VIEW: &[&str] = &[
@@ -181,6 +182,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "rc" => claude::rc(d, c),
         "phone" => phone::run(d, ctx, c),
         "record" => record::run(d, ctx, c),
+        "proof" => proof::run(d, ctx, c),
         "tokens" => super::tokens::run(d, c).map(Out::Text),
         "grep" => super::grep::run(d, ctx, c),
         "squeeze" => super::squeeze::run(d, ctx, c),

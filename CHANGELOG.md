@@ -163,6 +163,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply code path <From> <To>` shows the chain of calls from one function to another, each call with file and line, and says so when only the other direction exists. A call goes to the function in the same file first; names defined in five or more files (`new`, `run`) are not followed, because that would be a guess. The code map also reads Markdown headings (as sections, for `outline` and search by meaning) and the tables, views, indexes, functions and triggers of `.sql` files, with the tables each statement reads or points to. Release notes (`CHANGELOG.md` and the like) stay out.
 - `wisply todo tidy` groups stale to-dos by project with one keep line and one drop line per group, so one answer per project settles it, and `--keep` marks to-dos as still wanted for 14 more days. `wisply agents tidy` does the same for sessions that have waited longer than a day, and `wisply agents stop` takes several ids.
 - Read on a big `.json` or JSON-lines file now gets the same JSON cut as shell output: the first and last items, every item with an error word or an unusual value, and the keys that are the same everywhere named once. Before, only code files were cut and a big JSON file reached the model whole.
+- `wisply proof start [name]` ... `wisply proof stop`: the proof of a browser test in one folder
+  (`~/.wisply/proof/<time>-<name>/`). Every web step between start and stop is noted with its result and a
+  screenshot taken right after it, the tab is filmed through CDP `Page.startScreencast` (at most 5 frames a second,
+  only when the page changes), and console errors, exceptions, failed requests and 4xx/5xx answers are collected.
+  Stop writes `steps.md`, `errors.md`, `report.html` and `video.mp4` (frames and step screenshots on one timeline,
+  ffmpeg, gaps over 4 s shortened) and answers in a few lines with the first errors. Wisply's own browser has no
+  screencast yet, there the video is built from the step screenshots. Passwords, `--secret`/`--env` values and fields
+  named like a key, token, PIN or card are written as `***`. Folders older than 14 days are removed at the next start.
+- `wisply proof review [folder] [--model opus]`: a second AI judges the newest proof. Wisply starts `claude -p`
+  hidden, with read-only tools in the proof folder, and keeps its answer (first line PASS or FAIL, then the reasons
+  with step numbers) in `review.md`.
+- Selftest: proof start, a proved click, stop and cancel.
 
 ### Fixed
 - The code map tries a parser download a second time before it gives the language up for ten minutes, and `bench stack`

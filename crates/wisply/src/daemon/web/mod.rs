@@ -65,6 +65,7 @@ const SESSION_FREE: &[&str] = &[
     "record-start",
     "record-stop",
     "record-status",
+    "proof-stop",
 ];
 const FRONT_WAIT: f64 = 5.0;
 const TAB_URLS_KEPT: usize = 40;

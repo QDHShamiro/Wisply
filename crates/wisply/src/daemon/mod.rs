@@ -27,6 +27,7 @@ mod media;
 pub(crate) mod memory;
 mod pc;
 mod phone;
+mod proof;
 mod record;
 mod repeat;
 mod research;

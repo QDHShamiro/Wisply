@@ -521,6 +521,35 @@ never kept, scripts with secrets are never saved, and an unused unnamed one goes
 For heavy work a kit tool can be Rust: `wisply kit add <name> "what it does" --rust tool.rs` (or a Cargo folder)
 builds it once with `rustc -O` or `cargo build --release` and again only when the code changes.
 
+## Proof: show that a test really ran
+
+"Tested, works" is easy to say. `wisply proof` makes it something you can look at:
+
+```
+wisply proof start login
+wisply open https://shop.example/login
+wisply fill "Email=a@b.de" "Password=..."
+wisply click "Sign in"
+wisply expect "Welcome"
+wisply proof stop
+```
+```
+proof saved: C:/Users/you/.wisply/proof/1201-075806-login (0:12, 4 steps, 0 failed, 2 errors)
+! 0:09 console: payment widget failed to load
+! 0:09 http 404: GET https://shop.example/api/cart
+video.mp4 (0.4 MB), steps.md, report.html -> check it: wisply proof review
+```
+
+Between start and stop every web step is written down with its result and a screenshot right after it, the tab is
+filmed (only when it changes, at most 5 frames a second) and the page's console errors, exceptions and failed
+requests are collected. The folder holds `report.html` (video, errors, every step with its picture), `steps.md`,
+`errors.md` and `video.mp4`. The AI only gets the few lines above back. Passwords and fields named like a key, PIN or
+card are written as `***`. Proofs older than 14 days are removed.
+
+`wisply proof review` hands the folder to a second AI: Wisply starts `claude -p --model opus` hidden, read-only in
+that folder, and it answers PASS or FAIL with the step or error each reason rests on (`review.md`). So the model that
+did the work is not the one that grades it.
+
 ## Headless
 
 `wisply headless` runs a browser with no window, with the Wisply extension loaded, for servers and CI.
