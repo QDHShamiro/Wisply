@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -17,6 +18,9 @@ pub const MOBILE_USAGE: &str =
 pub const NOTIFY_USAGE: &str = "notify event <done|waiting|ci_red|ci_green|limit|resumed|disk|bug> <title> [text]";
 const SHOWN: usize = 20;
 const NAME_SHOWN: usize = 28;
+const OLD_WAIT_S: i64 = 86_400;
+const NO_FOLDER: &str = "no folder";
+const TIDY_ASK: &str = "Nothing stopped. Do not run these lines yourself: ask the user once per folder whether the whole group stops or stays (up to 4 folders in one question), then run only the line they chose";
 
 fn short_count(n: i64) -> String {
     match n {
@@ -60,9 +64,60 @@ pub fn line(r: &Row, at: i64) -> String {
     )
 }
 
-fn find(rows: &[Row], id: Option<&String>) -> Result<Row, Fail> {
+fn find(rows: &[Row], id: Option<&str>) -> Result<Row, Fail> {
     let id = id.ok_or_else(|| Fail::hint("agent id needed", "wisply agents"))?;
-    rows.iter().find(|r| &r.id == id).cloned().ok_or_else(|| Fail::hint(format!("no agent '{id}'"), "wisply agents"))
+    rows.iter().find(|r| r.id == id).cloned().ok_or_else(|| Fail::hint(format!("no agent '{id}'"), "wisply agents"))
+}
+
+/// Waiting sessions older than a day, by folder, biggest group first; each group gets one stop line.
+pub fn tidy(rows: &[Row], at: i64) -> String {
+    let old: Vec<&Row> = rows.iter().filter(|r| r.status == Status::Waiting && at - r.since >= OLD_WAIT_S).collect();
+    if old.is_empty() {
+        let waiting = rows.iter().filter(|r| r.status == Status::Waiting).count();
+        return format!("no session has waited longer than a day ({waiting} waiting)");
+    }
+    let mut groups: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
+    for r in &old {
+        groups.entry(if r.dir_short.is_empty() { NO_FOLDER } else { r.dir_short.as_str() }).or_default().push(r);
+    }
+    let mut order: Vec<(&str, Vec<&Row>)> = groups.into_iter().collect();
+    order.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(b.0)));
+    let folders = if order.len() == 1 { "1 folder".to_string() } else { format!("{} folders", order.len()) };
+    let mut out = vec![format!("{} sessions waited longer than a day, in {folders}. {TIDY_ASK}:", old.len())];
+    for (folder, group) in order {
+        out.push(format!("{folder} ({}):", group.len()));
+        out.extend(group.iter().map(|r| format!("  {}", line(r, at))));
+        let ids: Vec<&str> = group.iter().filter(|r| r.background).map(|r| r.id.as_str()).collect();
+        if !ids.is_empty() {
+            out.push(format!("  stop: wisply agents stop {}", ids.join(",")));
+        }
+        let open = group.len() - ids.len();
+        if open > 0 {
+            out.push(format!("  {open} of them run in a terminal window: close that window to end them"));
+        }
+    }
+    out.push("a stopped session keeps its talk: claude attach <id> brings it back".into());
+    out.join("\n")
+}
+
+fn stop_all(rows: &[Row], args: &[String]) -> Result<String, Fail> {
+    let ids: Vec<&str> = args.iter().flat_map(|a| a.split(',')).map(str::trim).filter(|s| !s.is_empty()).collect();
+    let found: Vec<Row> = ids.iter().map(|id| find(rows, Some(*id))).collect::<Result<_, _>>()?;
+    match found.as_slice() {
+        [] => Err(Fail::hint("agent id needed", "wisply agents")),
+        [one] => stop(&one.id).map(|()| "stopped".into()),
+        many => {
+            let (mut done, mut failed) = (Vec::new(), Vec::new());
+            for row in many {
+                match stop(&row.id) {
+                    Ok(()) => done.push(row.id.as_str()),
+                    Err(e) => failed.push(format!("{} ({})", row.id, e.text())),
+                }
+            }
+            let out = format!("stopped {} of {}: {}", done.len(), many.len(), done.join(", "));
+            Ok(if failed.is_empty() { out } else { format!("{out}; not stopped: {}", failed.join(", ")) })
+        }
+    }
 }
 
 fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
@@ -70,7 +125,10 @@ fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
         return Ok(server::shared(home).backend.status().to_string());
     }
     let rows = snapshot(false)?;
-    let row = find(&rows, c.pos.get(1))?;
+    if c.pos[0] == "stop" {
+        return stop_all(&rows, &c.pos[1..]);
+    }
+    let row = find(&rows, c.pos.get(1).map(String::as_str))?;
     match c.pos[0].as_str() {
         "show" => {
             let mut v = row.json();
@@ -86,7 +144,7 @@ fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
             }
             resume(&row.sid, &row.dir, text).map(|()| "sent".into())
         }
-        _ => stop(&row.id).map(|()| "stopped".into()),
+        _ => Err(Fail::hint(format!("unknown agents command '{}'", c.pos[0]), "wisply agents")),
     }
 }
 
@@ -95,6 +153,9 @@ pub fn agents(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fai
         return act(home, c, secret);
     }
     let rows = snapshot(true)?;
+    if c.pos.first().is_some_and(|s| s == "tidy") {
+        return Ok(tidy(&rows, now()));
+    }
     if c.on("json") {
         let wired = rows.iter().map(|r| {
             let mut v = r.json();
@@ -263,6 +324,46 @@ mod tests {
         assert!(text.starts_with("ab12 running 60s job [place] "), "{text}");
         assert!(text.ends_with("$0.50 | ok"), "{text}");
         assert!(!text.contains("private"));
+    }
+
+    #[test]
+    fn tidy_groups_day_old_waiting_sessions_by_folder() {
+        let day = OLD_WAIT_S;
+        let at = 10 + 3 * day;
+        let mut rows = Vec::new();
+        for (id, folder, status, age, background) in [
+            ("a1", "core", Status::Waiting, 2 * day, true),
+            ("a2", "core", Status::Waiting, 3 * day, true),
+            ("a3", "core", Status::Waiting, 2 * day, false),
+            ("b1", "mod", Status::Waiting, day, true),
+            ("c1", "mod", Status::Waiting, 60, true),
+            ("d1", "arch", Status::Done, 3 * day, true),
+        ] {
+            let mut r = row(id, status);
+            r.dir_short = folder.into();
+            r.since = at - age;
+            r.background = background;
+            rows.push(r);
+        }
+        let text = tidy(&rows, at);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("4 sessions waited longer than a day, in 2 folders. Nothing stopped."), "{text}");
+        assert_eq!(lines[1], "core (3):", "{text}");
+        assert!(lines[2].starts_with("  a1 waiting 48h job [core]"), "{text}");
+        assert_eq!(lines[5], "  stop: wisply agents stop a1,a2", "{text}");
+        assert_eq!(lines[6], "  1 of them run in a terminal window: close that window to end them", "{text}");
+        assert_eq!(lines[7], "mod (1):", "{text}");
+        assert!(text.contains("  stop: wisply agents stop b1\n"), "{text}");
+        assert!(!text.contains("c1") && !text.contains("d1"), "fresh and done sessions stay out: {text}");
+        assert_eq!(tidy(&rows[4..], at), "no session has waited longer than a day (1 waiting)");
+    }
+
+    #[test]
+    fn stop_knows_every_id_before_it_stops_one() {
+        let rows = vec![row("a1", Status::Waiting), row("b2", Status::Waiting)];
+        let err = stop_all(&rows, &["a1,zz9".into()]).unwrap_err().text();
+        assert!(err.contains("no agent 'zz9'"), "{err}");
+        assert!(stop_all(&rows, &[]).unwrap_err().text().contains("agent id needed"));
     }
 
     #[test]
