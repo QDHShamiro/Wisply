@@ -159,10 +159,11 @@ mod tests {
         s.set_clock(5_000_000.0);
         s.learn("click|a|x", "click", "a", "x", "snap", "").unwrap();
         s.learn("click|a|y", "click", "a", "y", "open https://a", "").unwrap();
+        s.learn("click|a|v", "click", "a", "v", "snap -f Christian", "").unwrap();
+        // learn drops stale lessons itself, so the stale one goes in last.
         s.set_clock(1_000.0);
         s.learn("type|a|z", "type", "a", "z", "type z", "").unwrap();
         s.set_clock(5_000_000.0);
-        s.learn("click|a|v", "click", "a", "v", "snap -f Christian", "").unwrap();
         let general = |l: &Lesson| (!l.fix.starts_with("open")).then(|| l.fix.replace("Christian", "<words>"));
         assert_eq!(s.tidy_lessons("lessons_test", general).unwrap(), 2);
         let left: Vec<(String, String)> = s.lessons().unwrap().into_iter().map(|l| (l.sig, l.fix)).collect();
