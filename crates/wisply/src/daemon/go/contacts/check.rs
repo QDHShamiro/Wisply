@@ -144,6 +144,9 @@ fn fold_into(keep: &mut Person, other: Person) -> Vec<String> {
             ));
         }
     }
+    if keep.about.is_empty() {
+        keep.about = other.about.clone();
+    }
     let same_dm = keep.dm.is_empty() && keep.discord.eq_ignore_ascii_case(&other.discord);
     if (took_discord || same_dm) && !other.dm.is_empty() {
         keep.dm = other.dm.clone();

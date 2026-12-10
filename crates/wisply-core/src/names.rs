@@ -5,6 +5,7 @@ const SYSTEM: &[&str] = &[
     "go",
     "contact",
     "contacts",
+    "who",
     "channels",
     "ping",
     "stop",

@@ -5,6 +5,19 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [Unreleased]
+
+### Added
+- `wisply who <name>` says who a name, nickname or misheard word means and what is known about them. A near miss
+  ("Oscar" for Oskar) comes back as "probably", two people with one nickname as a question, an unknown name with the
+  command that saves it.
+- Contacts carry a short note: `wisply contact add Anna about="who that is"`. A contact needs no chat handle, so a
+  word dictation keeps getting wrong can be one too (`contact add Wisply alias=whisper`).
+- The prompt hook names the people in a request by itself in one line (`Wisply names: Albi = Albion (discord
+  xALBIONx): ...`), each person once per session, at most two per request and nothing when a plain name has no note.
+- "nein, Oscar ist der aus der Schule" (or "no, Oscar is ...") corrects the note of that person on the spot and
+  says how to change it back.
+
 ## [4.6.0] - 2026-12-08
 
 ### Added
