@@ -404,7 +404,7 @@ async function route(cmd, a, tab) {
     case "downloads":
       return downloads();
     case "cookies-export":
-      return { out: "ok", cookies: await chrome.cookies.getAll({ url: String(a.url || "") }) };
+      return { out: "ok", cookies: await chrome.cookies.getAll(a.url ? { url: String(a.url) } : {}) };
     case "console":
       return consoleCmd(a, tab);
     case "viewport":

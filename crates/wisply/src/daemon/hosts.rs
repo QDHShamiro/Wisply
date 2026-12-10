@@ -126,6 +126,16 @@ impl Host {
 
 pub const OWN: &str = "wisply";
 
+fn newest(hosts: Vec<Arc<Host>>) -> Option<Arc<Host>> {
+    let mut best: Option<Arc<Host>> = None;
+    for h in hosts {
+        if best.as_ref().is_none_or(|b| (h.focused(), h.connected) > (b.focused(), b.connected)) {
+            best = Some(h);
+        }
+    }
+    best
+}
+
 #[derive(Default)]
 pub struct Hosts {
     list: Mutex<Vec<Arc<Host>>>,
@@ -188,7 +198,11 @@ impl Hosts {
                 return Ok(Some(Arc::clone(h)));
             }
             if !quiet {
-                let names: Vec<&str> = hosts.iter().map(|h| h.brand.as_str()).collect();
+                let names: Vec<&str> = hosts.iter().map(|h| h.brand.as_str()).filter(|b| *b != OWN).collect();
+                // Only the Wisply browser is up: the caller starts the browser the user asked for.
+                if names.is_empty() {
+                    return Ok(None);
+                }
                 return Err(Fail::hint(
                     format!("{pref} is not connected (connected: {})", names.join(", ")),
                     "wisply config browser auto",
@@ -198,13 +212,19 @@ impl Hosts {
         if let Some(own) = hosts.iter().find(|h| h.brand == OWN) {
             return Ok(Some(Arc::clone(own)));
         }
-        let mut best: Option<Arc<Host>> = None;
-        for h in hosts {
-            if best.as_ref().is_none_or(|b| (h.focused(), h.connected) > (b.focused(), b.connected)) {
-                best = Some(h);
-            }
-        }
-        Ok(best)
+        Ok(newest(hosts))
+    }
+
+    pub fn own(&self) -> Option<Arc<Host>> {
+        self.branded(OWN)
+    }
+
+    pub fn branded(&self, brand: &str) -> Option<Arc<Host>> {
+        self.alive().into_iter().find(|h| h.brand == brand)
+    }
+
+    pub fn other(&self) -> Option<Arc<Host>> {
+        newest(self.alive().into_iter().filter(|h| h.brand != OWN).collect())
     }
 
     pub fn abort(&self) {

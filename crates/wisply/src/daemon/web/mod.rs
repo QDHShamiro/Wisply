@@ -8,6 +8,7 @@ pub mod keys;
 mod launch;
 mod login;
 mod read;
+mod reserve;
 mod shot;
 mod sites;
 mod tabkeys;
@@ -15,7 +16,7 @@ mod tabref;
 mod url;
 mod wait;
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use regex::Regex;
@@ -23,7 +24,7 @@ use serde_json::{Map, Value, json};
 use wisply_core::{Call, Fail, Flag, OUT_CHARS, cap};
 
 use super::ctx::Ctx;
-use super::hosts::{Called, truthy, yes};
+use super::hosts::{Called, Host, OWN, truthy, yes};
 use super::{Daemon, Out, STOPPED};
 
 pub use clean::{cleanup_now, done, keep};
@@ -213,13 +214,85 @@ pub fn call_on(
     d: &Daemon,
     ctx: &mut Ctx,
     cmd: &str,
-    mut args: Map<String, Value>,
+    args: Map<String, Value>,
     timeout: f64,
     tab: Option<String>,
 ) -> Result<Map<String, Value>, Fail> {
-    let host = launch::ensure_host(d)?;
+    call_at(d, ctx, cmd, args, timeout, tab, None)
+}
+
+pub fn session_host(d: &Daemon, ctx: &Ctx) -> Result<Arc<Host>, Fail> {
+    match launch::stay(d, &ctx.brand) {
+        Some(host) => Ok(host),
+        None => launch::ensure_host(d),
+    }
+}
+
+fn host_for(d: &Daemon, ctx: &mut Ctx, cmd: &str, args: &Map<String, Value>) -> Result<Arc<Host>, Fail> {
+    if cmd != "open" {
+        return session_host(d, ctx);
+    }
+    let url = args.get("url").and_then(Value::as_str).unwrap_or("");
+    if reserve::wanted(&d.home, url) {
+        match launch::reserve(d) {
+            Ok(host) => return Ok(host),
+            Err(why) if !why.is_empty() => {
+                ctx.note(&format!("this page works best in your own browser, but {why}"));
+            }
+            Err(_) => {}
+        }
+    }
+    launch::ensure_host(d)
+}
+
+fn elsewhere(
+    d: &Daemon,
+    ctx: &mut Ctx,
+    own: &Arc<Host>,
+    asked: Map<String, Value>,
+    msg: &Map<String, Value>,
+    timeout: f64,
+) -> Option<Result<Map<String, Value>, Fail>> {
+    let place = msg.get("where");
+    let gate = reserve::gate(place)?;
+    let url = asked.get("url").and_then(Value::as_str)?.to_string();
+    let tab = place.and_then(|w| w.get("tab")).and_then(Value::as_str).unwrap_or("").to_string();
+    if gate == reserve::Gate::BotCheck && !tab.is_empty() && reserve::passes(own, &tab, &ctx.group) {
+        track(d, ctx, "open", msg);
+        let mut again = asked;
+        again.insert("new".into(), json!(false));
+        return Some(call_at(d, ctx, "open", again, timeout, Some(tab), Some(Arc::clone(own))));
+    }
+    let other = launch::reserve(d).ok()?;
+    if truthy(msg.get("created")) && !tab.is_empty() {
+        let shut = json!({"id": tab, "force": true});
+        let _ = own.call("close", shut, None, secs(FRONT_WAIT), Some(ctx.group.as_str()));
+    }
+    if gate == reserve::Gate::BotCheck {
+        reserve::remember(&d.home, &url);
+    }
+    ctx.note(&format!("opened in {} instead: {}", other.brand, gate.why()));
+    Some(call_at(d, ctx, "open", asked, timeout, None, Some(other)))
+}
+
+fn call_at(
+    d: &Daemon,
+    ctx: &mut Ctx,
+    cmd: &str,
+    mut args: Map<String, Value>,
+    timeout: f64,
+    tab: Option<String>,
+    pin: Option<Arc<Host>>,
+) -> Result<Map<String, Value>, Fail> {
+    let pinned = pin.is_some();
+    let mut host = match pin {
+        Some(host) => host,
+        None => host_for(d, ctx, cmd, &args)?,
+    };
+    ctx.settle(&host.brand);
+    let asked = (!pinned && cmd == "open" && host.brand == OWN).then(|| args.clone());
     if cmd == "open"
-        && host.brand == super::hosts::OWN
+        && host.brand == OWN
         && let Some(url) = args.get("url").and_then(Value::as_str)
     {
         login::bring(d, &host, url, false);
@@ -229,6 +302,11 @@ pub fn call_on(
         Some(tab) => Some(tab),
         None => session_tab(d, ctx, cmd, &mut args)?,
     };
+    if host.brand != ctx.brand
+        && let Some(moved) = d.hosts.branded(&ctx.brand)
+    {
+        host = moved;
+    }
     let reply = host.call(cmd, Value::Object(args.clone()), own.as_deref(), secs(timeout), Some(ctx.group.as_str()));
     let msg = match reply {
         Ok(Value::Object(msg)) => msg,
@@ -251,9 +329,14 @@ pub fn call_on(
         {
             ctx.tabs.retain(|t| t != own);
             ctx.owned.remove(own);
-            return call_on(d, ctx, cmd, args, timeout, None);
+            return call_at(d, ctx, cmd, args, timeout, None, pinned.then_some(host));
         }
         return Err(Fail::new(err));
+    }
+    if let Some(asked) = asked
+        && let Some(moved) = elsewhere(d, ctx, &host, asked, &msg, timeout)
+    {
+        return moved;
     }
     track(d, ctx, cmd, &msg);
     if let Some(target) = msg.get("target").filter(|t| yes(t)) {
@@ -316,6 +399,27 @@ fn session_tab(d: &Daemon, ctx: &mut Ctx, cmd: &str, args: &mut Map<String, Valu
         format!("this session has no tab: its tabs were closed after an earlier reply (last page {})", head(&last, 80)),
         format!("wisply open {last}"),
     ))
+}
+
+pub fn aside<T>(
+    d: &Daemon,
+    ctx: &mut Ctx,
+    url: &str,
+    work: impl FnOnce(&Daemon, &mut Ctx) -> Result<T, Fail>,
+) -> Result<T, Fail> {
+    let mut open = Call { name: "open".into(), pos: vec![url.to_string()], ..Call::default() };
+    open.flags.insert("new".into(), Flag::On);
+    let (target, home, before) = (ctx.target.clone(), ctx.brand.clone(), ctx.seen());
+    let got = cmds::open(d, ctx, &open).and_then(|_| work(d, ctx));
+    let known = before.get(&ctx.brand).or_else(|| before.get(""));
+    if let Some(tab) = ctx.tabs.iter().find(|t| !known.is_some_and(|k| k.contains(t))).cloned() {
+        let _ = cmds::close(d, ctx, &Call { name: "close".into(), pos: vec![tab], ..Call::default() });
+    }
+    ctx.target = target;
+    if !home.is_empty() {
+        ctx.settle(&home);
+    }
+    got
 }
 
 pub fn tab_url(ctx: &Ctx, tab: &str) -> Option<String> {

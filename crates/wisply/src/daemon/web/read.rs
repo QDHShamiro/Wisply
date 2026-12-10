@@ -9,7 +9,7 @@ use std::time::Duration;
 use regex::{Captures, Regex};
 use ureq::ResponseExt;
 use ureq::tls::{RootCerts, TlsConfig};
-use wisply_core::{Call, Fail, Flag};
+use wisply_core::{Call, Fail};
 
 use super::super::Daemon;
 use super::super::channels::{self, github, ledger};
@@ -36,11 +36,7 @@ static FOOT: LazyLock<Regex> = LazyLock::new(|| re(r"\[\^[^\]]+\](:?)"));
 static PARA: LazyLock<Regex> = LazyLock::new(|| re(r"\n\s*\n"));
 static OUT_LINK: LazyLock<Regex> = LazyLock::new(|| re(r"\]\((https?://[^)\s]+)\)"));
 const HEAD_CHARS: usize = 60_000;
-static GATE: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"(?i)<title>\s*(just a moment|attention required|access denied|verify you are human|are you a robot|checking your browser)",
-    )
-});
+static GATE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<title>\s*({})", super::reserve::GATE_TITLES)));
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
@@ -156,18 +152,11 @@ fn direct_or_browser(d: &Daemon, ctx: &mut Ctx, url: &str, c: &Call, chars: usiz
 
 fn browser(d: &Daemon, ctx: &mut Ctx, url: &str, c: &Call, chars: usize, why: &str) -> Result<String, Fail> {
     let key = format!("web:{}", channels::site(url));
-    let mut open = Call { name: "open".into(), pos: vec![url.to_string()], ..Call::default() };
-    open.flags.insert("new".into(), Flag::On);
     let mut text = Call { name: "text".into(), ..Call::default() };
     if let Some(f) = c.flags.get("f") {
         text.flags.insert("f".into(), f.clone());
     }
-    let (target, tabs) = (ctx.target.clone(), ctx.tabs.clone());
-    let got = cmds::open(d, ctx, &open).and_then(|_| cmds::text(d, ctx, &text));
-    if let Some(tab) = ctx.tabs.iter().find(|t| !tabs.contains(t)).cloned() {
-        let _ = cmds::close(d, ctx, &Call { name: "close".into(), pos: vec![tab], ..Call::default() });
-    }
-    ctx.target = target;
+    let got = super::aside(d, ctx, url, |d, ctx| cmds::text(d, ctx, &text));
     let failed = got.as_ref().err().map(Fail::text).unwrap_or_default();
     ledger::note(&d.home, &key, "browser", got.is_ok(), &failed);
     ledger::note(&d.home, "web", "browser", got.is_ok(), &failed);
@@ -213,16 +202,8 @@ pub fn fetch_page(url: &str) -> Result<Fetched, Fail> {
 }
 
 pub fn browser_js(d: &Daemon, ctx: &mut Ctx, url: &str, code: &str) -> Result<String, Fail> {
-    let mut open = Call { name: "open".into(), pos: vec![url.to_string()], ..Call::default() };
-    open.flags.insert("new".into(), Flag::On);
     let js = Call { name: "js".into(), pos: vec![code.to_string()], ..Call::default() };
-    let (target, tabs) = (ctx.target.clone(), ctx.tabs.clone());
-    let got = cmds::open(d, ctx, &open).and_then(|_| cmds::js(d, ctx, &js));
-    if let Some(tab) = ctx.tabs.iter().find(|t| !tabs.contains(t)).cloned() {
-        let _ = cmds::close(d, ctx, &Call { name: "close".into(), pos: vec![tab], ..Call::default() });
-    }
-    ctx.target = target;
-    got
+    super::aside(d, ctx, url, |d, ctx| cmds::js(d, ctx, &js))
 }
 
 fn source(ctx: &Ctx, url: &str) -> Source {
