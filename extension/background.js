@@ -4,6 +4,7 @@ import * as A from "./actions.js";
 import { mediaAudio, shot, frames } from "./media.js";
 import { SETTLE_MAX_MS, stillBusy, withKeys, snap, text, table, wait, expect } from "./read.js";
 import { withDialog } from "./pagecall.js";
+import { proofStart, proofDrain, proofStop } from "./proof.js";
 import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss } from "./tools.js";
 
 const HOST = "dev.qdhshamiro.wisply";
@@ -295,6 +296,12 @@ async function route(cmd, a, tab) {
       return recStop();
     case "record-status":
       return { out: rec.on ? rec.steps.length + " browser steps" : "not recording" };
+    case "proof-start":
+      return proofStart(a, await tabOf(tab));
+    case "proof-drain":
+      return proofDrain(a.follow ? await tabOf(tab).catch(() => null) : null, !!a.shot);
+    case "proof-stop":
+      return proofStop();
     case "config":
       cfg.blocklist = a.blocklist || [];
       cfg.risk = a.risk || [];
@@ -404,7 +411,7 @@ async function route(cmd, a, tab) {
     case "downloads":
       return downloads();
     case "cookies-export":
-      return { out: "ok", cookies: await chrome.cookies.getAll({ url: String(a.url || "") }) };
+      return { out: "ok", cookies: await chrome.cookies.getAll(a.url ? { url: String(a.url) } : {}) };
     case "console":
       return consoleCmd(a, tab);
     case "viewport":

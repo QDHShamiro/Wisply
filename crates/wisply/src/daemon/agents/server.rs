@@ -91,6 +91,14 @@ impl Backend for Live {
         remote::values(sample.as_ref(), cpu, remote::gpu())
     }
 
+    fn todos(&self) -> Vec<Value> {
+        let Ok(store) = wisply_memory::Store::open(&self.home) else { return Vec::new() };
+        let open = store.todos(None, true).unwrap_or_default();
+        open.iter()
+            .map(|t| json!({"id": t.id, "project": t.project, "task": t.task, "priority": t.priority, "status": t.status}))
+            .collect()
+    }
+
     fn status(&self) -> Value {
         let facts = pc::facts(&self.home);
         let guard = Guard::load(&self.home);

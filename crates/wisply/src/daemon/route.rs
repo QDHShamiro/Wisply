@@ -6,7 +6,8 @@ use wisply_core::{APP_ONLY, CHAT, CLIENT, Call, Fail, Flag, SHARED, WEB_ONLY, bu
 
 use super::ctx::Ctx;
 use super::{
-    Daemon, Out, agents, brain, channels, claude, desk, flow, go, media, phone, record, routines, secure, think, web,
+    Daemon, Out, agents, brain, channels, claude, desk, flow, go, media, phone, proof, record, routines, secure, think,
+    web,
 };
 
 const POST_VIEW: &[&str] = &[
@@ -164,6 +165,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "think" => think::run(d, ctx, c),
         "pc" => super::pc::run(d, c),
         "agents" | "mobile" | "notify" => agents::run(d, ctx, c),
+        "fallback" => super::relay::run(d, c),
         "research" => super::research::run(d, ctx, c).map(Out::Text),
         "autoload" => autoload(d, c),
         "ext-reload" => super::ext::reload(d).map(Out::Text),
@@ -172,7 +174,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "demo" => super::check::demo(d, ctx, c).map(Out::Text),
         "access-prompt" => Ok(Out::Text(desk::access())),
         "do" => flow::run(d, ctx, c),
-        "go" | "contact" | "contacts" => go::command(d, ctx, c),
+        "go" | "contact" | "contacts" | "who" => go::command(d, ctx, c),
         "run" | "routine" | "routines" | "learn" => routines::command(d, ctx, c),
         "channels" => channels::run(d, ctx, c),
         "brain" => brain::command(d, ctx, c),
@@ -181,6 +183,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "rc" => claude::rc(d, c),
         "phone" => phone::run(d, ctx, c),
         "record" => record::run(d, ctx, c),
+        "proof" => proof::run(d, ctx, c),
         "tokens" => super::tokens::run(d, c).map(Out::Text),
         "grep" => super::grep::run(d, ctx, c),
         "squeeze" => super::squeeze::run(d, ctx, c),

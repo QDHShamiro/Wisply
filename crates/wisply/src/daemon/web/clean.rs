@@ -11,15 +11,22 @@ use super::{num, obj, plural, ref_kind, secs};
 const DONE_GRACE_S: f64 = 20.0;
 const ASK_TIMEOUT_S: f64 = 5.0;
 
-fn scope(ctx: &Ctx) -> Map<String, Value> {
-    if ctx.sid.is_empty() { Map::new() } else { obj(json!({"only": ctx.owned})) }
-}
+type Replies = Vec<(String, Map<String, Value>)>;
 
-fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, args: Map<String, Value>) -> Result<Vec<Map<String, Value>>, Fail> {
+// Tab ids repeat between browsers, so each browser only hears about the session's tabs that live in it.
+fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, tab: Option<&str>, extra: &Map<String, Value>) -> Result<Replies, Fail> {
+    let side = tab.and_then(|id| ctx.side_of(id));
     let mut replies = Vec::new();
     for host in d.hosts.alive() {
-        match host.call(cmd, Value::Object(args.clone()), None, secs(ASK_TIMEOUT_S), Some(ctx.group.as_str())) {
-            Ok(Value::Object(reply)) => replies.push(reply),
+        if side.as_ref().is_some_and(|brand| *brand != host.brand) {
+            continue;
+        }
+        let mut args = extra.clone();
+        if tab.is_none() && !ctx.sid.is_empty() {
+            args.insert("only".into(), json!(ctx.owned_in(&host.brand)));
+        }
+        match host.call(cmd, Value::Object(args), None, secs(ASK_TIMEOUT_S), Some(ctx.group.as_str())) {
+            Ok(Value::Object(reply)) => replies.push((host.brand.clone(), reply)),
             Ok(_) | Err(Called::Timeout) => {}
             Err(Called::Aborted) => return Err(Fail::uncounted(STOPPED)),
         }
@@ -30,22 +37,21 @@ fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, args: Map<String, Value>) -> Resul
 pub fn done(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let quiet = c.on("quiet");
     ctx.hooked = true;
-    let mut keep_open = scope(ctx);
-    keep_open.insert("close".into(), json!(false));
+    let keep_open = obj(json!({"close": false}));
     ctx.closing = 0.0;
     if !config::on(&config::load(&d.home), "cleanup") {
-        browsers(d, ctx, "cleanup", keep_open)?;
+        browsers(d, ctx, "cleanup", None, &keep_open)?;
         return Ok(if quiet {
             String::new()
         } else {
             "left everything open (cleanup is off: wisply config cleanup on)".into()
         });
     }
-    if !ctx.sid.is_empty() && ctx.owned.is_empty() && !ctx.launched_apps() {
+    if !ctx.sid.is_empty() && !ctx.any_owned() && !ctx.launched_apps() {
         return Ok(if quiet { String::new() } else { "nothing to close".into() });
     }
     if quiet && !ctx.sid.is_empty() {
-        browsers(d, ctx, "cleanup", keep_open)?;
+        browsers(d, ctx, "cleanup", None, &keep_open)?;
         ctx.closing = now() + DONE_GRACE_S;
         return Ok(String::new());
     }
@@ -57,11 +63,10 @@ pub fn cleanup_now(d: &Daemon, ctx: &mut Ctx, quiet: bool) -> Result<String, Fai
     if !ctx.sid.is_empty() && web_tab && ctx.tabs.first().is_some_and(|t| ctx.owned.contains(t)) {
         ctx.closed_url = Some(ctx.url());
     }
-    let mut args = scope(ctx);
-    args.insert("front".into(), json!(desk::browser_in_front()));
-    let replies = browsers(d, ctx, "cleanup", args)?;
-    let tabs: i64 = replies.iter().map(|r| num(r.get("closed"))).sum();
-    let viewed: i64 = replies.iter().map(|r| num(r.get("kept"))).sum();
+    let args = obj(json!({"front": desk::browser_in_front()}));
+    let replies = browsers(d, ctx, "cleanup", None, &args)?;
+    let tabs: i64 = replies.iter().map(|(_, r)| num(r.get("closed"))).sum();
+    let viewed: i64 = replies.iter().map(|(_, r)| num(r.get("kept"))).sum();
     let list = |r: &Map<String, Value>, key: &str| -> Vec<String> {
         r.get(key)
             .and_then(Value::as_array)
@@ -70,9 +75,10 @@ pub fn cleanup_now(d: &Daemon, ctx: &mut Ctx, quiet: bool) -> Result<String, Fai
     };
     let (apps, left) = desk::cleanup(ctx);
     if !ctx.sid.is_empty() {
-        let gone: BTreeSet<String> = replies.iter().flat_map(|r| list(r, "shut")).collect();
-        ctx.tabs.retain(|t| !gone.contains(t));
-        ctx.owned.clear();
+        for (brand, reply) in &replies {
+            ctx.shut(brand, &list(reply, "shut").into_iter().collect());
+        }
+        ctx.disown();
     }
     if quiet {
         return Ok(String::new());
@@ -87,7 +93,7 @@ pub fn cleanup_now(d: &Daemon, ctx: &mut Ctx, quiet: bool) -> Result<String, Fai
     let mut lines =
         vec![if parts.is_empty() { "nothing to close".into() } else { format!("closed {}", parts.join(", ")) }];
     if viewed > 0 {
-        let why: BTreeSet<String> = replies.iter().flat_map(|r| list(r, "why")).collect();
+        let why: BTreeSet<String> = replies.iter().flat_map(|(_, r)| list(r, "why")).collect();
         let place = if why.contains("yours") {
             " (in the user's own window)"
         } else if why.is_empty() {
@@ -108,11 +114,9 @@ pub fn keep(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let kind = spec.map(String::as_str).and_then(ref_kind);
     let mut tabs = 0;
     if spec.is_none() || kind == Some("t") {
-        let mut args = obj(json!({"id": spec}));
-        if spec.is_none() && !ctx.sid.is_empty() {
-            args.insert("only".into(), json!(ctx.owned));
-        }
-        tabs = browsers(d, ctx, "keep", args)?.iter().map(|r| num(r.get("kept"))).sum();
+        let args = obj(json!({"id": spec}));
+        let tab = spec.map(String::as_str);
+        tabs = browsers(d, ctx, "keep", tab, &args)?.iter().map(|(_, r)| num(r.get("kept"))).sum();
     }
     let mut apps = 0;
     if spec.is_none_or(|s| kind == Some("w") || s.to_lowercase().starts_with("app:")) {

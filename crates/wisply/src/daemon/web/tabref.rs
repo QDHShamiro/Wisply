@@ -9,6 +9,9 @@ const TAB_WAIT: f64 = 15.0;
 const TWIN_MIN: usize = 12;
 
 pub fn tab(d: &Daemon, ctx: &mut Ctx, id: &str) -> Result<String, Fail> {
+    if let Some(brand) = ctx.parked_with(id) {
+        ctx.settle(&brand);
+    }
     match out(d, ctx, "tab", obj(json!({"id": id})), TAB_WAIT, SNAP_LINES) {
         Err(e) if e.msg.split(" -> ").next() == Some(format!("no tab {id}").as_str()) => moved(d, ctx, id, e),
         done => done,

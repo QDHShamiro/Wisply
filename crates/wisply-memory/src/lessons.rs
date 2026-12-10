@@ -4,7 +4,6 @@ use super::store::{Store, now};
 
 const MISSES_OUT: i64 = 2;
 const KEEP_S: f64 = 30.0 * 86_400.0;
-const TIDIED: &str = "lessons_tidied";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lesson {
@@ -80,18 +79,24 @@ impl Store {
         self.db.execute("delete from lessons where sig = ?1", [sig])
     }
 
-    pub fn tidy_lessons(&self, keep: impl Fn(&Lesson) -> bool) -> rusqlite::Result<usize> {
-        if self.meta(TIDIED)?.is_some() {
+    /// Runs once per `mark`: backs the table up as `<mark>_backup`, then `fix` returns the new fix text or `None` to drop.
+    pub fn tidy_lessons(&self, mark: &str, fix: impl Fn(&Lesson) -> Option<String>) -> rusqlite::Result<usize> {
+        if self.meta(mark)?.is_some() {
             return Ok(0);
         }
-        self.db.execute_batch("create table if not exists lessons_old as select * from lessons")?;
+        let table: String = mark.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        self.db.execute_batch(&format!("create table if not exists {table}_backup as select * from lessons"))?;
         let mut gone = self.db.execute("delete from lessons where updated < ?1", [self.cutoff()])?;
         for l in self.lessons()? {
-            if !keep(&l) {
-                gone += self.unlearn(&l.sig)?;
+            match fix(&l) {
+                None => gone += self.unlearn(&l.sig)?,
+                Some(new) if new != l.fix => {
+                    self.db.execute("update lessons set fix = ?2 where sig = ?1", params![l.sig, new])?;
+                }
+                Some(_) => {}
             }
         }
-        self.set_meta(TIDIED, &self.clock.unwrap_or_else(now).to_string())?;
+        self.set_meta(mark, &self.clock.unwrap_or_else(now).to_string())?;
         Ok(gone)
     }
 }
@@ -154,15 +159,21 @@ mod tests {
         s.set_clock(5_000_000.0);
         s.learn("click|a|x", "click", "a", "x", "snap", "").unwrap();
         s.learn("click|a|y", "click", "a", "y", "open https://a", "").unwrap();
+        s.learn("click|a|v", "click", "a", "v", "snap -f Christian", "").unwrap();
+        // learn drops stale lessons itself, so the stale one goes in last.
         s.set_clock(1_000.0);
         s.learn("type|a|z", "type", "a", "z", "type z", "").unwrap();
         s.set_clock(5_000_000.0);
-        assert_eq!(s.tidy_lessons(|l| !l.fix.starts_with("open")).unwrap(), 2);
-        assert_eq!(s.lessons().unwrap().iter().map(|l| l.sig.as_str()).collect::<Vec<_>>(), ["click|a|x"]);
-        let kept: i64 = s.db.query_row("select count(*) from lessons_old", [], |r| r.get(0)).unwrap();
-        assert_eq!(kept, 3);
+        let general = |l: &Lesson| (!l.fix.starts_with("open")).then(|| l.fix.replace("Christian", "<words>"));
+        assert_eq!(s.tidy_lessons("lessons_test", general).unwrap(), 2);
+        let left: Vec<(String, String)> = s.lessons().unwrap().into_iter().map(|l| (l.sig, l.fix)).collect();
+        assert_eq!(left.len(), 2);
+        assert!(left.contains(&("click|a|x".into(), "snap".into())), "{left:?}");
+        assert!(left.contains(&("click|a|v".into(), "snap -f <words>".into())), "{left:?}");
+        let kept: i64 = s.db.query_row("select count(*) from lessons_test_backup", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 4);
         s.learn("click|a|w", "click", "a", "w", "open x", "").unwrap();
-        assert_eq!(s.tidy_lessons(|_| false).unwrap(), 0);
+        assert_eq!(s.tidy_lessons("lessons_test", |_| None).unwrap(), 0);
         drop(s);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -14,10 +14,26 @@ const KIND_CHARS: usize = 80;
 const FIX_MAX: usize = 200;
 const NOT_LEARNED: &[&str] = &["tabs", "downloads", "console", "tools"];
 const HELPERS: &[&str] = &["snap", "text", "windows", "tabs", "scroll"];
+/// Flags whose value names what one task looked for; a lesson keeps the flag and drops the words.
+const VALUE_FLAGS: &[(&str, &str)] = &[
+    ("-f", WORDS),
+    ("--find", WORDS),
+    ("--filter", WORDS),
+    ("--until", "<text>"),
+    ("-s", "<selector>"),
+    ("--scope", "<selector>"),
+    ("--selector", "<selector>"),
+];
+const WORDS: &str = "<words>";
+const SCRIPT: &str = "\"…\"";
+const CODE_VERBS: &[&str] = &["js"];
+const GENERAL: &str = "lessons_general";
 
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#).expect("quoted pattern"));
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("digit pattern"));
 static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[edotw]\d+$").expect("ref pattern"));
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|\S+"#).expect("token pattern"));
+static WINDOW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^app:\d+$").expect("window pattern"));
 static TIDY: Once = Once::new();
 
 pub struct Failed {
@@ -48,9 +64,52 @@ fn host(url: &str) -> &str {
 pub fn target(ctx: &Ctx) -> String {
     match ctx.target.as_ref() {
         Some((kind, _)) if kind == "web" => host(&ctx.url()).to_lowercase(),
+        Some((kind, name)) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) => format!("{kind}:#"),
         Some((kind, name)) => format!("{kind}:{}", name.to_lowercase()),
         None => String::new(),
     }
+}
+
+/// The way that worked without the words of one task: filter values become placeholders, a script becomes `"…"`.
+pub fn general(fix: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut slot: Option<&str> = None;
+    let mut code = false;
+    for (i, m) in TOKEN.find_iter(fix).enumerate() {
+        let tok = m.as_str();
+        if let Some(placeholder) = slot.take() {
+            out.push(placeholder.into());
+            continue;
+        }
+        if i == 0 {
+            code = CODE_VERBS.contains(&tok);
+        }
+        let (flag, joined) = tok.split_once('=').map_or((tok, false), |(f, _)| (f, true));
+        if let Some((_, placeholder)) = VALUE_FLAGS.iter().find(|(f, _)| *f == flag) {
+            if joined {
+                out.push(format!("{flag}={placeholder}"));
+            } else {
+                out.push(tok.into());
+                slot = Some(placeholder);
+            }
+            continue;
+        }
+        out.push(if code && i > 0 && !tok.starts_with('-') { SCRIPT.into() } else { tok.into() });
+    }
+    out.join(" ")
+}
+
+fn placeholder(word: &str) -> bool {
+    word == SCRIPT || word == WORDS || VALUE_FLAGS.iter().any(|(_, p)| *p == word)
+}
+
+/// A lesson kept after tidying, with its general fix; `None` drops it (a window number never comes back).
+pub fn kept(l: &Lesson) -> Option<String> {
+    if WINDOW.is_match(&l.target) {
+        return None;
+    }
+    let fix = general(&l.fix);
+    worth(&l.cmd, &fix).then_some(fix)
 }
 
 pub fn kind(out: &str) -> String {
@@ -66,14 +125,17 @@ pub fn worth(verb: &str, fix: &str) -> bool {
     let mut words = fix.split_whitespace();
     let first = words.next().unwrap_or("");
     let step = first == verb || HELPERS.contains(&first);
-    step && fix.chars().count() <= FIX_MAX && !words.any(|w| REF.is_match(w.trim_matches('"')))
+    let rest: Vec<&str> = words.collect();
+    let only_blanks = first == verb && !rest.is_empty() && rest.iter().all(|w| placeholder(w));
+    step && !only_blanks && fix.chars().count() <= FIX_MAX && !rest.iter().any(|w| REF.is_match(w.trim_matches('"')))
 }
 
 fn learned(f: Failed, name: &str, here: &str, fix: String, t: f64) -> Option<String> {
-    if t - f.at > WINDOW_S || f.target != here || f.verb != name || f.fix == fix {
+    let words_only = general(&f.fix) == general(&fix);
+    if t - f.at > WINDOW_S || f.target != here || f.verb != name || words_only {
         return None;
     }
-    let fix = f.helper.unwrap_or(fix);
+    let fix = general(&f.helper.unwrap_or(fix));
     worth(name, &fix).then_some(fix)
 }
 
@@ -88,7 +150,7 @@ pub fn after(d: &Daemon, ctx: &mut Ctx, name: &str, argv: &[String], code: i32, 
         return None;
     }
     TIDY.call_once(|| {
-        let _ = with_store(d, |s| s.tidy_lessons(|l| worth(&l.cmd, &l.fix)));
+        let _ = with_store(d, |s| s.tidy_lessons(GENERAL, kept));
     });
     let (t, here, fix) = (now(), target(ctx), fix_text(argv));
     let offered = ctx.offered.take();
@@ -161,7 +223,7 @@ mod tests {
         );
         assert_eq!(
             hit(failed("click", "click e12", Some("snap -f Login")), "click", "click e40", 120.0).as_deref(),
-            Some("snap -f Login")
+            Some("snap -f <words>")
         );
         assert!(hit(failed("click", "click e12", None), "click", "click e40", 120.0).is_none());
         assert!(hit(failed("click", "click x", None), "open", "open https://a.b", 120.0).is_none());
@@ -173,5 +235,36 @@ mod tests {
         );
         assert!(worth("click", "snap") && worth("press", "windows") && worth("type", "type \"Name\" Bob --enter"));
         assert!(!worth("click", "open x") && !worth("click", "scroll e9") && !worth("press", "press w3 Enter"));
+    }
+
+    #[test]
+    fn lessons_keep_the_way_and_drop_the_words() {
+        assert_eq!(general("snap --all -f partner|🤝|advert|werbung"), "snap --all -f <words>");
+        assert_eq!(general("windows -f Terminal"), "windows -f <words>");
+        assert_eq!(general("text -f \"Payments go to\""), "text -f <words>");
+        assert_eq!(general("scroll --until Delete"), "scroll --until <text>");
+        assert_eq!(general("snap -s ul[aria-label=\"Direktnachrichten\"] --all"), "snap -s <selector> --all");
+        assert_eq!(general("click \"Pay now\" --yes -f Thanks|paid"), "click \"Pay now\" --yes -f <words>");
+        assert_eq!(general("snap --find=Login"), "snap --find=<words>");
+        assert_eq!(general("js \"return document.title\""), "js \"…\"");
+        let lesson = |cmd: &str, target: &str, fix: &str| Lesson {
+            sig: String::new(),
+            cmd: cmd.into(),
+            target: target.into(),
+            kind: String::new(),
+            fix: fix.into(),
+            ups: 1,
+            downs: 0,
+        };
+        assert_eq!(
+            kept(&lesson("click", "discord.com", "snap --all -f partner|advert")).as_deref(),
+            Some("snap --all -f <words>")
+        );
+        assert!(kept(&lesson("js", "discord.com", "js \"return 1\"")).is_none(), "a script alone teaches nothing");
+        assert!(kept(&lesson("press", "app:17828522", "windows -f Terminal")).is_none(), "that window is gone");
+        assert_eq!(kept(&lesson("press", "app:discord", "windows")).as_deref(), Some("windows"));
+        let retry = |old: &str, new: &str| learned(failed("snap", old, None), "snap", "github.com", new.into(), 120.0);
+        assert!(retry("snap -f Christian", "snap -f Chris").is_none(), "other words alone are no lesson");
+        assert_eq!(retry("snap -f Christian", "snap --all -f Chris").as_deref(), Some("snap --all -f <words>"));
     }
 }

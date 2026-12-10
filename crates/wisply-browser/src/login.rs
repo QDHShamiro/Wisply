@@ -111,3 +111,28 @@ pub fn fill(b: &Browser, tab: &Arc<Tab>) -> Out {
     watch.wait(3000, LOAD_MS, None);
     Ok(json!(format!("ok (signed in as {} from the vault) -> {}", named(&login.user), short(&tab.url(), 80))))
 }
+
+// Signs in by itself when a login form is on the page and the vault already holds
+// this site's password, so no command is needed. Quiet: returns None when there is
+// nothing to fill, so an ordinary page is left untouched.
+pub fn auto(b: &Browser, tab: &Arc<Tab>) -> Option<String> {
+    let site = lock(&tab.site).clone();
+    if site.is_empty() || foreign(&site) || !tab.url().starts_with("https://") {
+        return None;
+    }
+    let login = vault::find(&b.home, &site)?;
+    if b.call(tab, "dom.hasLogin", json!([]), 2000).ok()? != json!(true) {
+        return None;
+    }
+    let watch = tab.watch();
+    let mut state = b.call(tab, "dom.login", json!([login.user, login.pass]), CALL_MS).ok()?;
+    if state == json!("user") {
+        thread::sleep(STEP_WAIT);
+        state = b.call(tab, "dom.login", json!(["", login.pass]), CALL_MS).ok()?;
+    }
+    if state != json!("filled") {
+        return None;
+    }
+    watch.wait(3000, LOAD_MS, None);
+    Some(format!("signed in automatically as {} (from the saved login)", named(&login.user)))
+}

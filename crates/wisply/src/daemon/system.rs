@@ -25,6 +25,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
+        proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
 apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w3>   clip [set \"text\"]   shot w3|screen --seconds 10 (mp4)
@@ -46,7 +47,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
 browser browser [status] | browser show | browser hide | browser use auto|wisply|brave (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
-        login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
+        login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login sync (copies every login from your open browser at once) | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)
 system  status   channels   stop   abort   config [key value]   log [n] | log stats [n]   version
         wait ci [--pr N|--branch B|--sha S] [--repo o/r] [--timeout 30m] (one green/red line)   wait until \"<command>\" [--every 5s --timeout 10m]
@@ -72,13 +73,15 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         statusline [on [--force] | off | status | set <segment> on|off | preview] (the Claude Code status line: branch, PR, tokens, limits, task)
         pc (checks this PC: score and the 3 biggest slowdowns; fix <n>|all, clean [--dry], startup [off|on <n>], game, afk|play|auto, net [host], disk, updates, on|off, log [n])
         insight | insight add \"title | why | proof\" | insight list | insight sessions (reads the command log of AI sessions: errors, slow commands, token eaters, lessons; Wisply apps and one-session loops are named apart; each real finding goes to the user as a proposal in wisply ui under Improvements)
-        agents [--all] [--json] (every Claude session: running, waiting, done, limit, tokens, cost estimate; resumes limit-stopped background sessions once after the reset)
+        agents [--all] [--json] (every Claude session: running, waiting, done, limit, tokens, cost estimate; resumes limit-stopped background sessions once after the reset) | agents tidy (sessions waiting over a day, by folder) | agents stop <id>[,<id>]
+        fallback [on|off|status|keys|test [provider]] (when the Claude limit hits, answers go on through free cloud models and the local model; a relay on 127.0.0.1 that speaks the Claude API, ANTHROPIC_BASE_URL=http://127.0.0.1:9947; big sessions stay local, private text never leaves the PC)
         mobile pair [--name handy] | list | revoke <name> | status | on | off (phone API for the Wisply app, localhost and Tailscale only)
         notify event <done|waiting|ci_red|ci_green|limit|resumed|disk|bug> <title> [text] (Windows toast that never takes focus, plus the phone feed)
 code    codemode \"<javascript>\" [--yes] [--timeout 5m] [--file f | -] (many shell, file and wisply steps in one call, only the result comes back; wisply codemode help)
         mcp (MCP server on stdin/stdout for any AI: one tool \"wisply\" that takes a command or code mode code)
         run <name|words> [k=v ...] [--yes]   routines [-f word]   routine save|show|rm|rename|forget <name> (tasks done before, replayed in one call)
-        go \"<order>\" [--dry] [--yes] [--now] | go --list | go --cancel N | go --teach \"<order>\" | go --unknown [clear] | contacts [word] [--all] | contacts check | contact merge <keep> <other> | contact add <name> discord=<user> whatsapp=<chat> alias=a,b (no AI, German or English: go \"schreib Anna bin gleich da\", go \"spiel Daft Punk\", go \"such auf youtube lofi\", go \"erinner mich in 10 min an Pizza\"; --dry previews; Ctrl+Alt+Space types one)
+        go \"<order>\" [--dry] [--yes] [--now] | go --list | go --cancel N | go --teach \"<order>\" | go --unknown [clear] | contacts [word] [--all] | contacts check | contact merge <keep> <other> | contact add <name> discord=<user> whatsapp=<chat> alias=a,b about=\"who that is\" (no AI, German or English: go \"schreib Anna bin gleich da\", go \"spiel Daft Punk\", go \"such auf youtube lofi\", go \"erinner mich in 10 min an Pizza\"; --dry previews; Ctrl+Alt+Space types one)
+        who <name> (who a name, nickname or misheard word means and what is known about them; a guess says \"probably\"; the prompt hook names people by itself, \"nein, Oscar ist ...\" corrects one)
         learn [\"<task>\"] | learn save <name> \"<what it does>\" --file run.js --check check.js [k=v] | learn ok|practice|show|drop <name> (skills: taught once, practiced with a check, then one call; send-message, read-form, find-file, pr-ci come with Wisply)
 
 Any action takes -f \"a|b\" to show the matching lines of the result in the same call.
@@ -169,11 +172,17 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
                     }
                     None => {
                         let fail = super::brain::hint_for(d, ctx, &call, fail);
+                        super::proof::note(d, ctx, &call, Err(&fail.text()));
                         super::repeat::ran(key, Some(&fail));
                         return Err(fail);
                     }
                 },
             };
+            let said = match &out {
+                Out::Text(text) => text.as_str(),
+                _ => "",
+            };
+            super::proof::note(d, ctx, &call, Ok(said));
             return Ok((route::with_view(d, ctx, &call, out), call.name));
         }
     };
@@ -337,6 +346,7 @@ fn status(d: &Daemon, ctx: &Ctx) -> String {
     lines.extend(media::usage(&d.home));
     lines.extend(super::pc::status_line(d));
     lines.extend(super::agents::status_line(d));
+    lines.extend(super::relay::status_line());
     lines.extend(crate::update::status_line(&d.home));
     lines.push(format!("home {}", posix(&d.home)));
     lines.join("\n")

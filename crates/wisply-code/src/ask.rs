@@ -17,8 +17,20 @@ const OUTLINE_MAX: usize = 80;
 const SIG: usize = 110;
 const BODY_MAX: i64 = 150;
 const EMBED_LINES: i64 = 30;
-pub const MEANT: &[&str] =
-    &["function", "method", "constructor", "class", "struct", "enum", "trait", "interface", "record", "macro"];
+pub const MEANT: &[&str] = &[
+    "function",
+    "method",
+    "constructor",
+    "class",
+    "struct",
+    "enum",
+    "trait",
+    "interface",
+    "record",
+    "macro",
+    "table",
+    "view",
+];
 #[derive(Debug, Clone)]
 pub struct Sym {
     pub id: i64,
@@ -67,7 +79,7 @@ pub(crate) fn place(s: &Sym) -> String {
 }
 
 impl Index {
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 

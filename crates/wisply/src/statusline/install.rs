@@ -9,6 +9,8 @@ use crate::setup::claude_env::{load, save};
 const KEY: &str = "statusLine";
 const WORD: &str = "statusline";
 const PROGRAM: &str = "wisply";
+const TICK: &str = "refreshInterval";
+const TICK_SECONDS: u64 = 5;
 
 #[derive(Debug, PartialEq)]
 pub enum Owner {
@@ -74,7 +76,7 @@ pub fn turn_on(file: &Path, home: &Path, exe: &Path, force: bool) -> Result<On, 
     let current = command_of(&map);
     let mut outcome = On::Set;
     match (&current, map.get(KEY)) {
-        (Some(cmd), _) if *cmd == wanted => return Ok(On::Same),
+        (Some(cmd), Some(old)) if *cmd == wanted && old.get(TICK).is_some() => return Ok(On::Same),
         (Some(cmd), _) if is_ours(cmd) => outcome = On::Updated,
         (_, Some(old)) if !old.is_null() => {
             if !force {
@@ -87,7 +89,7 @@ pub fn turn_on(file: &Path, home: &Path, exe: &Path, force: bool) -> Result<On, 
         }
         _ => {}
     }
-    map.insert(KEY.into(), json!({"type": "command", "command": wanted}));
+    map.insert(KEY.into(), json!({"type": "command", "command": wanted, TICK: TICK_SECONDS}));
     save(file, map)?;
     Ok(outcome)
 }

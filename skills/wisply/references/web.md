@@ -27,11 +27,18 @@
 - Links that open a new tab switch the target (`! new tab t9 opened from t4`).
 - `close` only closes Wisply tabs and tabs this session opened, unless you add `--force`. `keep t3` takes a tab out of the cleanup.
 - Several browsers connected: the last focused one is used. `config browser brave|chrome|edge|auto`.
+- `config browser auto` (the default) works in Wisply's own hidden browser. Google account pages and sites with a bot check open in the user's own browser instead (`opened in brave instead: ...`) until the session's next `open`. `tabs` names the session's tabs in the other browser, `tab t3` switches to one.
 
 ## Waiting
 - Actions already wait for navigation and for the page to go quiet.
 - `wait "Order placed" --timeout 20s`, `wait url:/dashboard`, `wait "Loading" --gone`, `wait 1500` (times: `90s`, `10m` or milliseconds).
 - `wait "All checks have passed" --reload 15s --timeout 10m` reloads the tab every 15 s until the text is there (CI checks, deploys, queues). It waits inside the Wisply daemon and other Wisply commands keep working. Longer than 2 minutes through a shell tool: give that call a longer timeout, or use the MCP tool.
+
+## Proof of a test
+
+`proof start [name]`, test, `proof stop`: every web step with result and shot, a video, console
+errors and failed requests in `~/.wisply/proof/<time>-<name>/` (`report.html`, `steps.md`, `errors.md`). Then
+`proof review` (Opus judges it, PASS/FAIL). Hand the user the folder, not "tested".
 
 ## Pages Wisply cannot script
 - `cannot script this page` (brave://, chrome://, Web Store, PDF viewer): use desktop control on the browser window, `wisply snap w1 --web`.

@@ -6,9 +6,11 @@ use crate::bodies::{self, Clip, Sampling};
 use crate::captions::Segment;
 use crate::config::Config;
 use crate::fail::{Fail, Kind};
+use crate::fallback;
 use crate::gemini::{Gemini, Reply, Request, Transport};
 use crate::guard::{Ask, Guard};
-use crate::planner::{self, Plan, Span};
+use crate::merge;
+use crate::planner::{self, Misfit, Plan, Span};
 use crate::prompt::{self, Facts};
 use crate::render::{self, Heading};
 use crate::schema::{self, Mode};
@@ -30,6 +32,14 @@ const STANDARD: Mode = Mode::Steps;
 const FIRST_PAGE: usize = 1;
 const NO_TRANSCRIPT: &str = "No transcript, so quiet parts were not pointed out to Gemini";
 const NOT_KEPT: &str = "The answer could not be kept for the next call";
+const NO_PARTS: &str = "No part of the video gave an answer";
+const FALLBACK_MODEL: &str = "subtitles";
+const MODEL_JOINER: &str = "+";
+const FALLBACK_NOTE: &str = "Subtitles only for {part}: {reason}, so this is a text \
+                             excerpt without pictures, sound or steps.";
+const FALLBACK_RETRY: &str = " Watch it fully later: {hint}.";
+const TOO_MANY_PARTS: &str = "{length} of video would need {count} parts, at most {most} are allowed per call";
+const TOO_MANY_HINT: &str = "watch a section with --start and --end";
 
 pub struct Watcher<'a> {
     pub youtube: &'a YouTube<'a>,
@@ -38,6 +48,7 @@ pub struct Watcher<'a> {
     pub jitter: &'a dyn Fn() -> f64,
 }
 
+#[derive(Clone, Copy)]
 struct Job<'a> {
     video: &'a Video,
     info: &'a VideoInfo,
@@ -52,6 +63,7 @@ struct Answer {
     model: String,
     requests: usize,
     notes: Vec<String>,
+    usage: Option<String>,
 }
 
 fn page_number(asked: Option<&str>) -> Result<usize, Fail> {
@@ -122,7 +134,13 @@ impl Watcher<'_> {
         for model in &self.config.gemini.model_ladder {
             let Some(found) = self.youtube.store.analysis(&self.key(job, plan, model))? else { continue };
             if let Ok(analysis) = analysis::read(&found.payload, job.mode, 0.0, false) {
-                return Ok(Some(Answer { analysis, model: model.clone(), requests: 0, notes: Vec::new() }));
+                return Ok(Some(Answer {
+                    analysis,
+                    model: model.clone(),
+                    requests: 0,
+                    notes: Vec::new(),
+                    usage: None,
+                }));
             }
         }
         Ok(None)
@@ -164,16 +182,46 @@ impl Watcher<'_> {
         if let Err(fail) = saved.and_then(|()| guard.prune()) {
             notes.push(sentence(NOT_KEPT, &fail.message));
         }
-        if let Ok(today) = guard.usage_today(&reply.model) {
-            let (used, allowed) = (today.used, today.allowed);
-            notes.push(format!("Today {used} of {allowed} requests on {} are used.", reply.model));
-        }
-        Ok(Answer { analysis, model: reply.model, requests: reply.requests as usize, notes })
+        let usage = guard
+            .usage_today(&reply.model)
+            .ok()
+            .map(|today| format!("Today {} of {} requests on {} are used.", today.used, today.allowed, reply.model));
+        Ok(Answer { analysis, model: reply.model, requests: reply.requests as usize, notes, usage })
     }
 
-    fn answer(&self, job: &Job) -> Result<(Answer, Vec<String>), Fail> {
-        let (segments, mut notes) = self.speech(job.video);
-        let quiet = self.quiet(&segments, &job.span);
+    fn leaf(&self, job: &Job, plan: &Plan, prompt: &str, segments: &[Segment]) -> Result<Answer, Fail> {
+        let got = match self.kept(job, plan)? {
+            Some(answer) => Ok(answer),
+            None => self.asked(job, plan, prompt),
+        };
+        match got {
+            Ok(mut answer) => {
+                let mut notes = planner::notes(plan, job.mode, &self.config.watch);
+                notes.append(&mut answer.notes);
+                answer.notes = notes;
+                Ok(answer)
+            }
+            Err(fail) if fail.kind == Kind::Limit => self.subtitles_only(job, segments, fail),
+            Err(fail) => Err(fail),
+        }
+    }
+
+    fn subtitles_only(&self, job: &Job, segments: &[Segment], fail: Fail) -> Result<Answer, Fail> {
+        if segments.is_empty() {
+            return Err(fail);
+        }
+        let found = fallback::excerpt(segments, &job.span, job.mode, &self.config.watch, &self.config.analysis);
+        let analysis = found.unwrap_or_else(|| fallback::nothing(job.mode));
+        let part = Range { start: job.span.start, end: job.span.end }.label();
+        let mut note = FALLBACK_NOTE.replace("{part}", &part).replace("{reason}", &fail.message);
+        if !fail.hint.is_empty() {
+            note.push_str(&FALLBACK_RETRY.replace("{hint}", &fail.hint));
+        }
+        Ok(Answer { analysis, model: FALLBACK_MODEL.to_string(), requests: 0, notes: vec![note], usage: None })
+    }
+
+    fn cover(&self, job: &Job, segments: &[Segment]) -> Result<Answer, Fail> {
+        let quiet = self.quiet(segments, &job.span);
         let facts = Facts {
             title: &job.info.title,
             channel: &job.info.channel,
@@ -186,13 +234,65 @@ impl Watcher<'_> {
         };
         let prompt = prompt::build(job.mode, &facts, &self.config.analysis);
         let prompt_tokens = planner::text_tokens(&prompt, &self.config.tokens);
-        let plan = planner::plan(job.mode, &job.span, prompt_tokens, self.config)?;
-        notes.extend(planner::notes(&plan, job.mode, &self.config.watch));
-        let answer = match self.kept(job, &plan)? {
-            Some(answer) => answer,
-            None => self.asked(job, &plan, &prompt)?,
-        };
-        Ok((answer, notes))
+        match planner::try_plan(job.mode, &job.span, prompt_tokens, self.config) {
+            Ok(plan) => self.leaf(job, &plan, &prompt, segments),
+            Err(Misfit::TooLong { fail, longest }) => self.split(job, segments, fail, longest),
+            Err(Misfit::Other(fail)) => Err(fail),
+        }
+    }
+
+    fn split(&self, job: &Job, segments: &[Segment], fail: Fail, longest: f64) -> Result<Answer, Fail> {
+        let Some(end) = job.span.end else { return Err(fail) };
+        let seconds = (end - job.span.start).max(0.0);
+        if !(longest > 0.0 && longest.is_finite()) {
+            return Err(fail);
+        }
+        let count = (seconds / longest).ceil() as usize;
+        if count < 2 {
+            return Err(fail);
+        }
+        let most = self.config.watch.max_parts;
+        if count > most {
+            let message = TOO_MANY_PARTS
+                .replace("{length}", &timecode::format(seconds))
+                .replace("{count}", &count.to_string())
+                .replace("{most}", &most.to_string());
+            return Err(Fail::hint(Kind::Input, message, TOO_MANY_HINT));
+        }
+        let size = seconds / count as f64;
+        let mut answers = Vec::with_capacity(count);
+        for index in 0..count {
+            let start = job.span.start + size * index as f64;
+            let stop = if index + 1 == count { end } else { start + size };
+            let span = Span { start, end: Some(stop), whole: false };
+            let part = Job { seen: Some(Range { start, end: Some(stop) }), span, ..*job };
+            answers.push(self.cover(&part, segments)?);
+        }
+        self.join(answers)
+    }
+
+    fn join(&self, answers: Vec<Answer>) -> Result<Answer, Fail> {
+        let mut models: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut usage = None;
+        let mut requests = 0;
+        let mut analyses = Vec::with_capacity(answers.len());
+        for answer in answers {
+            if !models.contains(&answer.model) {
+                models.push(answer.model);
+            }
+            for note in answer.notes {
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
+            usage = answer.usage.or(usage);
+            requests += answer.requests;
+            analyses.push(answer.analysis);
+        }
+        let seam = self.config.watch.seam_seconds;
+        let analysis = merge::parts(analyses, seam).ok_or_else(|| Fail::new(Kind::Service, NO_PARTS))?;
+        Ok(Answer { analysis, model: models.join(MODEL_JOINER), requests, notes, usage })
     }
 }
 
@@ -216,8 +316,10 @@ pub fn run(watcher: &Watcher, args: &[String]) -> Result<String, Fail> {
         seen: window.map(|_| Range { start, end }),
         span: Span { start, end, whole: window.is_none() },
     };
-    let (answer, mut notes) = watcher.answer(&job)?;
+    let (segments, mut notes) = watcher.speech(&video);
+    let answer = watcher.cover(&job, &segments)?;
     notes.extend(answer.notes);
+    notes.extend(answer.usage);
     let title = if info.title.trim().is_empty() { video.url.as_str() } else { info.title.as_str() };
     let heading = Heading {
         title,
@@ -226,6 +328,7 @@ pub fn run(watcher: &Watcher, args: &[String]) -> Result<String, Fail> {
         requests: answer.requests,
         duration: info.duration,
         window: job.seen,
+        text_only: answer.requests == 0 && answer.model.split(MODEL_JOINER).any(|model| model == FALLBACK_MODEL),
     };
     render::page(&answer.analysis, &heading, page, &watcher.config.render, &notes)
 }

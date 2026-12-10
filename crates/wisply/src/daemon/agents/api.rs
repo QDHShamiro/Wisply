@@ -8,6 +8,7 @@ use super::auth::{Auth, PairError, Verdict};
 use super::board::safe_id;
 use super::extra;
 use super::model::{Row, Status};
+use super::plan;
 use super::remote::{self, Input, Shot};
 use super::tasks::{self, Start};
 
@@ -46,6 +47,9 @@ pub trait Backend: Send + Sync {
     }
     fn pc(&self) -> Value {
         json!({})
+    }
+    fn todos(&self) -> Vec<Value> {
+        Vec::new()
     }
 }
 
@@ -120,7 +124,9 @@ impl Api {
             ("GET", ["v1", "projects"]) => Reply::Json(200, Value::Array(self.backend.projects())),
             ("GET", ["v1", "asks"]) => Reply::Json(200, Value::Array(self.backend.asks())),
             ("POST", ["v1", "asks", id, "answer"]) => self.answer(id, body),
-            (m, p) => remote::route(self, m, p, query, body).unwrap_or_else(|| fail(404, "not found")),
+            (m, p) => remote::route(self, m, p, query, body)
+                .or_else(|| plan::route(self, m, p, query, body))
+                .unwrap_or_else(|| fail(404, "not found")),
         }
     }
 
@@ -273,6 +279,10 @@ pub mod fake {
         fn action(&self, name: &str) -> Result<(), Fail> {
             self.calls.lock().unwrap().push(format!("action {name}"));
             Ok(())
+        }
+
+        fn todos(&self) -> Vec<Value> {
+            vec![json!({"id": 7, "project": "p", "task": "Mathe lernen", "priority": "high", "status": "open"})]
         }
 
         fn status(&self) -> Value {

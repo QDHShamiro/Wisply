@@ -410,6 +410,13 @@ pub fn tabs(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         }
         text = best.join("\n");
     }
+    for (brand, side) in ctx.parked.iter().filter(|(_, side)| !side.tabs.is_empty()) {
+        text.push_str(&format!(
+            "\nthis session also has {} in {brand}: {}",
+            plural(side.tabs.len() as i64, "tab"),
+            side.tabs.join(", ")
+        ));
+    }
     Ok(capped(d, ctx, &text, "tabs", Some(80), OUT_CHARS))
 }
 

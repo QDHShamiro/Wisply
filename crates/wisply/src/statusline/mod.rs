@@ -119,12 +119,32 @@ fn draw(home: &Path) -> String {
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg));
     let line = render::line(&input, git.as_ref(), time, &cfg);
-    let line = render::with_extra(
-        line,
-        cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten(),
-    );
     let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten());
-    render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten())
+    let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten());
+    let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
+    let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
+    render::with_task(line, task, clock, cfg.ascii)
+}
+
+fn time_field(home: &Path, input: &Value, cwd: Option<&Path>, time: u64, cfg: &Config) -> Option<String> {
+    spawn_seed(home);
+    let folder = cwd.map(|c| c.to_string_lossy().into_owned());
+    crate::progress::clock(home, input["session_id"].as_str(), folder.as_deref(), time, cfg.ascii, cfg.german)
+}
+
+fn spawn_seed(home: &Path) {
+    let mark = home.join(crate::progress::SEEDED);
+    if mark.exists() {
+        return;
+    }
+    let Ok(exe) = env::current_exe() else { return };
+    let claimed = mark.parent().map(std::fs::create_dir_all).and_then(|_| std::fs::File::create_new(&mark).ok());
+    if claimed.is_none() {
+        return;
+    }
+    let log = config::dir(home).join("refresh.log");
+    let _ = std::fs::create_dir_all(config::dir(home));
+    crate::spawn::detached(&exe, &["progress", "seed"], home, &log);
 }
 
 fn progress_field(home: &Path, input: &Value, cwd: Option<&Path>, time: u64, cfg: &Config) -> Option<String> {
@@ -333,7 +353,15 @@ fn preview(home: &Path) -> String {
     };
     let line = render::line(&sample, Some(&view), time, &cfg);
     let step = crate::progress::paint::draw(Some(40), "2/5", "Running the tests", Some("Bash cargo test"), cfg.ascii);
-    render::with_extra(line, step.filter(|_| cfg.shown("progress")))
+    let clock = crate::progress::paint::Clock::Running {
+        elapsed: 185,
+        left: Some((240, 720)),
+        late: false,
+        helpers: 0,
+        helpers_left: None,
+    };
+    let clock = cfg.shown("time").then(|| crate::progress::paint::clock(&clock, cfg.ascii, cfg.german));
+    render::with_task(line, step.filter(|_| cfg.shown("progress")), clock, cfg.ascii)
 }
 
 #[cfg(test)]

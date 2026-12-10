@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::mem;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -67,6 +68,13 @@ impl Fails {
     }
 }
 
+#[derive(Default)]
+pub struct Side {
+    pub tabs: Vec<String>,
+    pub owned: BTreeSet<String>,
+    urls: Vec<(String, String)>,
+}
+
 pub struct Ctx {
     pub sid: String,
     pub group: String,
@@ -103,6 +111,8 @@ pub struct Ctx {
     pub last_script: Option<(String, f64, String)>,
     pub tab_urls: Vec<(String, String)>,
     pub failed_cmds: Vec<crate::prewarn::Entry>,
+    pub brand: String,
+    pub parked: BTreeMap<String, Side>,
 }
 
 impl Ctx {
@@ -143,6 +153,8 @@ impl Ctx {
             last_script: None,
             tab_urls: Vec::new(),
             failed_cmds: Vec::new(),
+            brand: String::new(),
+            parked: BTreeMap::new(),
         }
     }
 
@@ -183,8 +195,79 @@ impl Ctx {
         true
     }
 
+    pub fn settle(&mut self, brand: &str) {
+        if self.brand == brand {
+            return;
+        }
+        if !self.brand.is_empty() {
+            let here = Side {
+                tabs: mem::take(&mut self.tabs),
+                owned: mem::take(&mut self.owned),
+                urls: mem::take(&mut self.tab_urls),
+            };
+            if !here.tabs.is_empty() || !here.owned.is_empty() {
+                self.parked.insert(self.brand.clone(), here);
+            }
+            let there = self.parked.remove(brand).unwrap_or_default();
+            (self.tabs, self.owned, self.tab_urls) = (there.tabs, there.owned, there.urls);
+        }
+        self.brand = brand.to_string();
+    }
+
+    fn here(&self, brand: &str) -> bool {
+        self.brand.is_empty() || self.brand == brand
+    }
+
+    pub fn owned_in(&self, brand: &str) -> BTreeSet<String> {
+        if self.here(brand) {
+            return self.owned.clone();
+        }
+        self.parked.get(brand).map(|side| side.owned.clone()).unwrap_or_default()
+    }
+
+    pub fn any_owned(&self) -> bool {
+        !self.owned.is_empty() || self.parked.values().any(|side| !side.owned.is_empty())
+    }
+
+    pub fn parked_with(&self, tab: &str) -> Option<String> {
+        if self.tabs.iter().any(|t| t == tab) {
+            return None;
+        }
+        self.parked.iter().find(|(_, side)| side.tabs.iter().any(|t| t == tab)).map(|(brand, _)| brand.clone())
+    }
+
+    pub fn side_of(&self, tab: &str) -> Option<String> {
+        if self.tabs.iter().any(|t| t == tab) {
+            return Some(self.brand.clone()).filter(|brand| !brand.is_empty());
+        }
+        self.parked_with(tab)
+    }
+
+    pub fn seen(&self) -> BTreeMap<String, Vec<String>> {
+        let mut all: BTreeMap<String, Vec<String>> =
+            self.parked.iter().map(|(brand, side)| (brand.clone(), side.tabs.clone())).collect();
+        all.insert(self.brand.clone(), self.tabs.clone());
+        all
+    }
+
+    pub fn shut(&mut self, brand: &str, gone: &BTreeSet<String>) {
+        if self.here(brand) {
+            self.tabs.retain(|t| !gone.contains(t));
+        } else if let Some(side) = self.parked.get_mut(brand) {
+            side.tabs.retain(|t| !gone.contains(t));
+        }
+    }
+
+    pub fn disown(&mut self) {
+        self.owned.clear();
+        for side in self.parked.values_mut() {
+            side.owned.clear();
+        }
+        self.parked.retain(|_, side| !side.tabs.is_empty());
+    }
+
     pub fn idle_close_at(&self) -> Option<f64> {
-        let open = !self.owned.is_empty() || self.launched_apps();
+        let open = self.any_owned() || self.launched_apps();
         (open && !self.hooked && !self.sid.is_empty() && self.closing <= 0.0).then_some(self.used + IDLE_CLOSE_S)
     }
 
@@ -209,6 +292,10 @@ impl Ctx {
         }
         row["closing"] = json!(self.closing as i64);
         row["hooked"] = json!(self.hooked);
+        row["brand"] = json!(self.brand);
+        let parked =
+            self.parked.iter().map(|(brand, side)| (brand.clone(), json!({"tabs": side.tabs, "owned": side.owned})));
+        row["parked"] = Value::Object(parked.collect());
         row
     }
 }
@@ -269,6 +356,7 @@ impl Contexts {
             }
             c.tabs.clear();
             c.owned.clear();
+            c.parked.clear();
         }
     }
 
@@ -339,6 +427,19 @@ impl Contexts {
             let closing = s.get("closing").and_then(Value::as_f64).unwrap_or(0.0);
             c.closing = if closing > 0.0 { closing.max(t + 1.0) } else { 0.0 };
             c.hooked = s.get("hooked").and_then(Value::as_bool).unwrap_or(false);
+            c.brand = match (s.get("brand").and_then(Value::as_str), &c.target) {
+                (Some(brand), _) => brand.to_string(),
+                (None, Some((kind, name))) if kind == "web" => name.clone(),
+                _ => String::new(),
+            };
+            for (brand, side) in s.get("parked").and_then(Value::as_object).into_iter().flatten() {
+                let side = Side {
+                    tabs: strings(side.get("tabs")),
+                    owned: strings(side.get("owned")).into_iter().collect(),
+                    urls: Vec::new(),
+                };
+                c.parked.insert(brand.clone(), side);
+            }
             self.map.insert(sid.clone(), c);
         }
         data.get("epochs").and_then(Value::as_object).cloned().unwrap_or_default()
@@ -371,6 +472,43 @@ mod tests {
         assert_eq!(ctxs.next_closing(), Some(t + IDLE_CLOSE_S));
         ctxs.find("hooked").unwrap().closing = t + 20.0;
         assert_eq!(ctxs.next_closing(), Some(t + 20.0));
+    }
+
+    #[test]
+    fn a_session_keeps_its_tabs_apart_per_browser() {
+        let mut c = Ctx::scratch("s", "Wisply #1");
+        c.settle("wisply");
+        c.tabs = vec!["t2".into(), "t1".into()];
+        c.owned = ["t1".to_string(), "t2".to_string()].into();
+        c.settle("brave");
+        assert!(c.tabs.is_empty() && c.owned.is_empty() && c.any_owned());
+        c.tabs = vec!["t1".into(), "t54".into()];
+        c.owned.insert("t54".into());
+        assert_eq!(c.parked_with("t2").as_deref(), Some("wisply"));
+        assert_eq!(c.parked_with("t1"), None);
+        assert_eq!(c.side_of("t1").as_deref(), Some("brave"));
+        assert_eq!(c.side_of("t2").as_deref(), Some("wisply"));
+        assert_eq!(c.side_of("t9"), None);
+        assert_eq!(c.owned_in("wisply").into_iter().collect::<Vec<_>>(), ["t1", "t2"]);
+        assert_eq!(c.owned_in("brave").into_iter().collect::<Vec<_>>(), ["t54"]);
+        assert!(c.owned_in("chrome").is_empty());
+        c.shut("wisply", &["t1".to_string()].into());
+        c.settle("wisply");
+        assert_eq!(c.tabs, ["t2"]);
+        assert_eq!(c.seen()["brave"], ["t1", "t54"]);
+        c.disown();
+        assert!(!c.any_owned() && c.parked.contains_key("brave"));
+    }
+
+    #[test]
+    fn a_session_from_before_the_update_keeps_its_tabs_in_the_first_browser() {
+        let mut c = Ctx::scratch("s", "Wisply #1");
+        c.tabs = vec!["t7".into()];
+        c.owned.insert("t7".into());
+        assert_eq!(c.owned_in("brave").len(), 1);
+        c.settle("brave");
+        assert_eq!(c.tabs, ["t7"]);
+        assert!(c.parked.is_empty());
     }
 
     #[test]

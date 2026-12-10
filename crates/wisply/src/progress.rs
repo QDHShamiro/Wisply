@@ -8,17 +8,26 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "progress/eta.rs"]
+mod eta;
+#[cfg(test)]
+#[path = "progress/eta_tests.rs"]
+mod eta_tests;
 #[path = "progress/label.rs"]
 mod label;
 #[path = "progress/paint.rs"]
 pub mod paint;
+#[path = "progress/seed.rs"]
+mod seed;
+#[path = "progress/turn.rs"]
+mod turn;
 
 use label::{activity, own_report};
 use paint::{draw, plain};
 
 const FOLDER: &str = "progress";
-const USAGE: &str =
-    "wisply progress [<percent> | <done>/<total>] [\"what you are doing\"] | show [--color] [--ascii] | clear";
+pub const SEEDED: &str = "progress/learned/seeded";
+const USAGE: &str = "wisply progress [<percent> | <done>/<total>] [\"what you are doing\"] | show [--color] [--ascii] [--german] | stats | seed | clear";
 const BAD_AMOUNT: &str = "the amount is a percent from 0 to 100 or done/total, like 40 or 3/8 -> try: wisply progress 40 \"what you are doing\"";
 const NOTHING: &str = "no progress noted -> try: wisply progress 40 \"what you are doing\"";
 const NO_KEY: &str = "no session and no folder to note progress for";
@@ -184,6 +193,15 @@ impl Plan {
         }
     }
 
+    fn counted(&self) -> Option<(usize, usize)> {
+        if !self.steps.is_empty() {
+            return Some((self.steps.iter().filter(|s| s.state == State::Done).count(), self.steps.len()));
+        }
+        let percent = usize::try_from(self.percent?).ok()?;
+        let typed = self.count.split_once('/').and_then(|(d, t)| Some((d.parse().ok()?, t.parse().ok()?)));
+        Some(typed.unwrap_or((percent, 100)))
+    }
+
     fn view(&self) -> Option<View> {
         let total = self.steps.len();
         let done = self.steps.iter().filter(|s| s.state == State::Done).count();
@@ -327,6 +345,40 @@ pub fn field(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii:
     draw(percent, count, text, last.as_deref(), ascii)
 }
 
+fn counted(folder: &Path, names: &[String], now: u64) -> Option<(usize, usize)> {
+    names.iter().find_map(|k| fresh_plan(&folder.join(format!("{k}.json")), now))?.counted()
+}
+
+pub fn turn_event(home: &Path, event: &Value) -> Option<String> {
+    let names = keys(event["session_id"].as_str(), None);
+    let key = names.first()?;
+    let folder = dir(home);
+    let time = now();
+    let steps = counted(&folder, &names, time);
+    turn::event(&folder, key, event, time, steps)
+}
+
+pub fn clock(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii: bool, german: bool) -> Option<String> {
+    let folder = dir(home);
+    let names = keys(sid, cwd);
+    let key = keys(sid, None).into_iter().next()?;
+    let got = turn::clock(&folder, &key, now, counted(&folder, &names, now))?;
+    Some(paint::clock(&got, ascii, german))
+}
+
+fn stats(home: &Path) -> String {
+    let book = eta::Book::load(&dir(home));
+    let turns = book.past.iter().filter(|p| p.kind == eta::TURN).count();
+    match eta::quality(&book) {
+        Some((checked, near, under)) => format!(
+            "learned from {turns} past tasks\nlast {checked} guesses: {near}% within 2x of the real time, {under}% done before the max"
+        ),
+        None => {
+            format!("learned from {turns} past tasks\nno guess checked yet, that starts with the next finished task")
+        }
+    }
+}
+
 fn mark(file: &Path, label: &str) {
     let line = format!("{}\t{label}", now());
     let failed = fs::write(file, line.as_bytes()).is_err();
@@ -353,10 +405,19 @@ pub fn note(home: &Path, event: &Value) -> bool {
             if !own_report(tool, input) {
                 mark(&dir(home).join(format!("{key}.now")), &activity(tool, input));
             }
+            tick(home, event, time);
             return false;
         }
     };
+    tick(home, event, time);
     true
+}
+
+fn tick(home: &Path, event: &Value, now: u64) {
+    let names = keys(event["session_id"].as_str(), None);
+    let Some(key) = names.first() else { return };
+    let folder = dir(home);
+    turn::tool(&folder, key, now, counted(&folder, &names, now));
 }
 
 fn parse_amount(word: &str) -> Option<(i64, String)> {
@@ -382,7 +443,7 @@ fn report(home: &Path, key: &str, words: &[&str]) -> Result<String, String> {
 
 fn command(home: &Path, args: &[String]) -> Result<String, String> {
     let mut session = env::var("CLAUDE_CODE_SESSION_ID").ok();
-    let (mut color, mut ascii, mut rest) = (false, false, Vec::new());
+    let (mut color, mut ascii, mut german, mut rest) = (false, false, false, Vec::new());
     let mut list = args.iter();
     while let Some(arg) = list.next() {
         match arg.as_str() {
@@ -392,6 +453,7 @@ fn command(home: &Path, args: &[String]) -> Result<String, String> {
             }
             "--color" => color = true,
             "--ascii" => ascii = true,
+            "--german" => german = true,
             _ => rest.push(arg.as_str()),
         }
     }
@@ -400,9 +462,19 @@ fn command(home: &Path, args: &[String]) -> Result<String, String> {
     let Some(key) = keys(sid, cwd).into_iter().next() else { return Err(NO_KEY.into()) };
     match rest.as_slice() {
         [] | ["show"] => {
-            let line = field(home, sid, cwd, now(), ascii || !color);
+            let task = field(home, sid, cwd, now(), ascii || !color);
+            let time = clock(home, sid, cwd, now(), ascii || !color, german);
+            let parts: Vec<String> = task.into_iter().chain(time).collect();
+            let line = (!parts.is_empty()).then(|| parts.join(" | "));
             let line = line.map(|l| if color { l } else { plain(&l) });
             Ok(line.unwrap_or_else(|| NOTHING.to_string()))
+        }
+        ["stats"] => Ok(stats(home)),
+        ["seed"] => {
+            let claude = seed::claude_dir().ok_or("no Claude Code folder found")?;
+            let learned = seed::run(&dir(home), &claude);
+            let _ = fs::write(home.join(SEEDED), "");
+            Ok(format!("learned from {learned} past tasks"))
         }
         ["clear"] => {
             for ext in ["json", "now"] {

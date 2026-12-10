@@ -149,6 +149,11 @@ fn go(d: &Daemon, ctx: &mut Ctx, c: &Call, said: &str) -> Result<Out, Fail> {
     act::run(d, ctx, &plan.act, yes).map(|out| Out::Text(timed(&out, t0)))
 }
 
+/// The prompt hook line that says who the names in a prompt mean.
+pub fn names_line(home: &Path, prompt: &str, ctx: &mut Ctx) -> Option<String> {
+    contacts::note(home, prompt, &mut ctx.told, now())
+}
+
 pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if c.name != "go" {
         if discover::wants(c) {

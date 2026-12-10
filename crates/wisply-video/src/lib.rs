@@ -5,6 +5,7 @@ pub mod captions;
 pub mod config;
 mod explain;
 pub mod fail;
+mod fallback;
 #[cfg(test)]
 mod fixture;
 pub mod gemini;
@@ -12,6 +13,7 @@ pub mod guard;
 mod info;
 mod key;
 mod limits;
+mod merge;
 pub mod pacific;
 pub mod planner;
 pub mod process;

@@ -516,15 +516,23 @@ mod engine {
     }
 }
 
+/// How long a copied session cookie lasts, so a login survives the browser's idle exit.
+const COOKIE_KEEP_DAYS: i64 = 14;
+
 fn cookie(row: &serde_json::Value) -> Option<wry::cookie::Cookie<'static>> {
-    use wry::cookie::{Cookie, Expiration, SameSite, time::OffsetDateTime};
+    use wry::cookie::{
+        Cookie, Expiration, SameSite,
+        time::{Duration, OffsetDateTime},
+    };
     let text = |k: &str| row.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
     let flag = |k: &str| row.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
     if text("name").is_empty() || text("domain").is_empty() {
         return None;
     }
     let mut c = Cookie::new(text("name"), text("value"));
-    c.set_domain(text("domain"));
+    // A host-only cookie must not broaden to subdomains, so drop any leading dot.
+    let domain = if flag("hostOnly") { text("domain").trim_start_matches('.').to_string() } else { text("domain") };
+    c.set_domain(domain);
     c.set_path(if text("path").is_empty() { "/".to_string() } else { text("path") });
     c.set_secure(flag("secure"));
     c.set_http_only(flag("httpOnly"));
@@ -533,10 +541,13 @@ fn cookie(row: &serde_json::Value) -> Option<wry::cookie::Cookie<'static>> {
         "no_restriction" => SameSite::None,
         _ => SameSite::Lax,
     });
+    // Keep a session cookie (no expiry) past the browser's idle exit instead of dropping
+    // it, so a login copied from the user's browser does not vanish on the next restart.
     let until = row.get("expirationDate").and_then(serde_json::Value::as_f64);
-    if let Some(at) = until.and_then(|t| OffsetDateTime::from_unix_timestamp(t as i64).ok()) {
-        c.set_expires(Expiration::DateTime(at));
-    }
+    let at = until
+        .and_then(|t| OffsetDateTime::from_unix_timestamp(t as i64).ok())
+        .unwrap_or_else(|| OffsetDateTime::now_utc() + Duration::days(COOKIE_KEEP_DAYS));
+    c.set_expires(Expiration::DateTime(at));
     Some(c)
 }
 

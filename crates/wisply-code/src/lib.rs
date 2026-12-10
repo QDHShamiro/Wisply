@@ -1,8 +1,10 @@
 mod ask;
+mod docs;
 mod extract;
 mod find;
 mod impact;
 mod index;
+mod path;
 mod words;
 
 pub use ask::{MEANT, Sym};

@@ -27,7 +27,9 @@ mod media;
 pub(crate) mod memory;
 mod pc;
 mod phone;
+mod proof;
 mod record;
+mod relay;
 mod repeat;
 mod research;
 mod route;
@@ -271,6 +273,7 @@ pub fn serve() -> ExitCode {
     go::start(d.home.clone());
     agents::start(d.home.clone());
     auto::start(d.home.clone());
+    relay::start(&d);
     servers::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);

@@ -221,15 +221,17 @@ vault/
   and keeps up to 3 hints for that project: the same file read three times, the same error twice, code edited and never
   built or tested, huge tool outputs. The next session of any AI in that project starts with them. `config coach off`
   turns it off.
-- **`todo tidy`** lists to-dos whose date has passed or that sat untouched for 14 days. It never closes anything on its
-  own: `todo tidy --done 3,7` or `--drop 4` does that, `todo undo 4` takes it back.
+- **`todo tidy`** lists to-dos whose date has passed or that sat untouched for 14 days, grouped by project, so one
+  answer per project settles the whole group. It never closes anything on its own: `todo tidy --done 3,7` or
+  `--drop 4` does that, `todo undo 4` takes it back, and `--keep 5` marks a to-do as still wanted for 14 more days.
 - Keys and passwords are cut out before anything is saved. Everything stays on your computer.
 
 ### Code map: know the project before reading it
 
 `wisply code` keeps a map of each project folder: every function, class, struct, trait and interface, and who calls
 it. It reads Java, Kotlin, Rust, Python, JavaScript, TypeScript, Go, C#, C, C++, PHP, Ruby, Lua, Swift, Scala and Dart
-through tree-sitter, refreshes itself when files change and finds code by what it does without any model: names split into
+through tree-sitter, plus the headings of Markdown docs and the tables, views and indexes of SQL files (and which tables
+each one uses), refreshes itself when files change and finds code by what it does without any model: names split into
 words, stems, code synonyms and BM25 over symbols, function bodies and paths, in well under a millisecond (on your
 computer, no cloud). It does the job a separate code-graph tool like Graphify does, built in.
 
@@ -241,11 +243,19 @@ $ wisply code "where do we save the player's balance"
 $ wisply code outline src/Shop.java    all methods of one file with signatures
 $ wisply code body ShopManager.buy     just that method, not the 900-line file
 $ wisply code callers buy              who calls it
+$ wisply code path onCommand saveBalance
+                                       how one reaches the other: each call with file and line
 $ wisply code impact --tests           what my current changes touch, and which tests cover it
 ```
 
 The answer is a few lines of text with file and line. The AI opens only the files it names. A graph of the same map
 (notes and code, per project) is in the window.
+
+Measured against grep on Wisply's own code (641 Rust files and their JavaScript, TypeScript, Dart and Markdown), for 10
+function names: `wisply code <name>` printed 5,126 characters in all (about 1,300 tokens), `rg -n -w <name>` printed
+439,350. Most of that is one name, `refresh`, which rg also finds in two minified web bundles. Without it, it is 3,934
+against 24,607, about 6 times less. The closest case was `cut_view`, 304 against 440 characters. Wisply shows the
+definition and up to 12 groups of callers; rg shows every line with the word, comments and docs included.
 
 ### The window
 
@@ -511,6 +521,35 @@ never kept, scripts with secrets are never saved, and an unused unnamed one goes
 For heavy work a kit tool can be Rust: `wisply kit add <name> "what it does" --rust tool.rs` (or a Cargo folder)
 builds it once with `rustc -O` or `cargo build --release` and again only when the code changes.
 
+## Proof: show that a test really ran
+
+"Tested, works" is easy to say. `wisply proof` makes it something you can look at:
+
+```
+wisply proof start login
+wisply open https://shop.example/login
+wisply fill "Email=a@b.de" "Password=..."
+wisply click "Sign in"
+wisply expect "Welcome"
+wisply proof stop
+```
+```
+proof saved: C:/Users/you/.wisply/proof/1201-075806-login (0:12, 4 steps, 0 failed, 2 errors)
+! 0:09 console: payment widget failed to load
+! 0:09 http 404: GET https://shop.example/api/cart
+video.mp4 (0.4 MB), steps.md, report.html -> check it: wisply proof review
+```
+
+Between start and stop every web step is written down with its result and a screenshot right after it, the tab is
+filmed (only when it changes, at most 5 frames a second) and the page's console errors, exceptions and failed
+requests are collected. The folder holds `report.html` (video, errors, every step with its picture), `steps.md`,
+`errors.md` and `video.mp4`. The AI only gets the few lines above back. Passwords and fields named like a key, PIN or
+card are written as `***`. Proofs older than 14 days are removed.
+
+`wisply proof review` hands the folder to a second AI: Wisply starts `claude -p --model opus` hidden, read-only in
+that folder, and it answers PASS or FAIL with the step or error each reason rests on (`review.md`). So the model that
+did the work is not the one that grades it.
+
 ## Headless
 
 `wisply headless` runs a browser with no window, with the Wisply extension loaded, for servers and CI.
@@ -587,7 +626,9 @@ pc 72/100 · RAM 87 % (brave 6.1 GB) · C: 18 GB free · 6 autostarts · ping 1.
 `done`, `limit`, `error`), time since the last change, tokens, estimated cost and the last line (keys, tokens, mail
 addresses and paths are masked). The window has an Agents page and the status line a field like
 `agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
-Claude transcripts; the cost is an estimate from public per-model prices.
+Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
+that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
+session keeps its talk (`claude attach <id>`).
 
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
@@ -776,7 +817,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
 | **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
-| **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code impact` |
+| **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
@@ -785,7 +826,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
-| **Status line** | `statusline on` · `statusline off` · `statusline set tokens off` · `statusline preview` · `progress 3/8 "what you are doing"` · `progress show` |
+| **Status line** | `statusline on` · `statusline off` · `statusline set tokens off` · `statusline preview` · `progress 3/8 "what you are doing"` · `progress show` · `progress stats` · `statusline set german on` |
 
 <details>
 <summary><b>All commands</b></summary>
@@ -844,7 +885,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | | |
 |---|---|
 | Look | `code` (overview) · `code Name` (definition and uses) · `code "what it does"` (by meaning) · `code outline <file>` · `code body <Name>` |
-| Follow | `code callers <Name>` · `code impact [--base main] [--tests]` (what the current changes touch) · `code ... --project <path>` |
+| Follow | `code callers <Name>` · `code path <From> <To>` (the chain of calls between two places) · `code impact [--base main] [--tests]` (what the current changes touch) · `code ... --project <path>` |
 
 **Long output, search and checks**
 

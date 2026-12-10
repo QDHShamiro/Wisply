@@ -5,6 +5,65 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [4.7.0] - 2026-12-10
+
+### Added
+- `wisply who <name>` says who a name, nickname or misheard word means and what is known about them. A near miss
+  ("Oscar" for Oskar) comes back as "probably", two people with one nickname as a question, an unknown name with the
+  command that saves it.
+- Contacts carry a short note: `wisply contact add Anna about="who that is"`. A contact needs no chat handle, so a
+  word dictation keeps getting wrong can be one too (`contact add Wisply alias=whisper`).
+- The prompt hook names the people in a request by itself in one line (`Wisply names: Albi = Albion (discord
+  xALBIONx): ...`), each person once per session, at most two per request and nothing when a plain name has no note.
+- "nein, Oscar ist der aus der Schule" (or "no, Oscar is ...") corrects the note of that person on the spot and
+  says how to change it back.
+- The status line shows how long the running task has taken and about how long it still takes, with a longest time:
+  `3m · ~4m left (max 12m)`. It warns when a task runs longer than that, says `done after 6m40s` when the answer is
+  there and counts running helpers. Wisply works this out itself from your own earlier tasks and the pace of the
+  task list, checks every guess against the real time and corrects the next one. Nothing leaves the PC and only
+  times, a size class and the first word of each task are kept. `wisply progress show` prints the same for other
+  AIs, `wisply progress stats` how often the guesses were right, `wisply statusline set time off` hides it and
+  `wisply statusline set german on` writes it in German. Run `wisply statusline on` once so the clock ticks every
+  5 seconds.
+- `wisply code path <From> <To>` shows the chain of calls from one function to another, each call with file and line, and says so when only the other direction exists. A call goes to the function in the same file first; names defined in five or more files (`new`, `run`) are not followed, because that would be a guess. The code map also reads Markdown headings (as sections, for `outline` and search by meaning) and the tables, views, indexes, functions and triggers of `.sql` files, with the tables each statement reads or points to. Release notes (`CHANGELOG.md` and the like) stay out.
+- `wisply todo tidy` groups stale to-dos by project with one keep line and one drop line per group, so one answer per project settles it, and `--keep` marks to-dos as still wanted for 14 more days. `wisply agents tidy` does the same for sessions that have waited longer than a day, and `wisply agents stop` takes several ids.
+- `wisply proof start [name]` ... `wisply proof stop`: the proof of a browser test in one folder
+  (`~/.wisply/proof/<time>-<name>/`). Every web step between start and stop is noted with its result and a
+  screenshot taken right after it, the tab is filmed through CDP `Page.startScreencast` (at most 5 frames a second,
+  only when the page changes), and console errors, exceptions, failed requests and 4xx/5xx answers are collected.
+  Stop writes `steps.md`, `errors.md`, `report.html` and `video.mp4` (frames and step screenshots on one timeline,
+  ffmpeg, gaps over 4 s shortened) and answers in a few lines with the first errors. Wisply's own browser has no
+  screencast yet, there the video is built from the step screenshots. Passwords, `--secret`/`--env` values and fields
+  named like a key, token, PIN or card are written as `***`. Folders older than 14 days are removed at the next start.
+- `wisply proof review [folder] [--model opus]`: a second AI judges the newest proof. Wisply starts `claude -p`
+  hidden, with read-only tools in the proof folder, and keeps its answer (first line PASS or FAIL, then the reasons
+  with step numbers) in `review.md`.
+- Selftest: proof start, a proved click, stop and cancel.
+- `wisply fallback on|off|status|keys|test`: when the Claude limit hits, work goes on through free cloud models and
+  the local model. A relay on 127.0.0.1 speaks the Claude API and translates tools, streaming and tool results both
+  ways. Small requests go to free clouds, big sessions stay local, private words (`memory_private`) only reach the
+  local model, and while a game runs the local model is only used after a yes. Off by default.
+- Wisply's own browser signs in by itself: copied logins survive its idle exit (session cookies are kept for about
+  14 days, host-only cookies stay host-only), and a login page of a site with a saved password is filled and sent
+  without a prompt.
+- Wisply's own browser now covers `net`, `console`, `webmcp`, dialogs that stay open until `wisply dialog` answers,
+  iframes of other sites (`snap --frame`), `record start|stop`, frames and media audio. A page asking for a new
+  window gets a real tab, slow pages are marked as still loading. CI runs the selftest against it on Windows.
+- `wisply pupil watch` cuts a video that does not fit one request into equal parts, watches them one after another
+  and joins them into one timeline. When the free limit is used up, the affected parts come from the subtitles and
+  are marked in the output.
+- Phone API: own dates with repeats, iCal feeds (`calendar_feeds`), free time slots and to-dos placed into a day
+  (`GET/POST /v1/cal`, `GET /v1/plan`, `POST /v1/plan/todo`).
+- `wisply agents tidy` lists sessions that have waited for over a day, by folder.
+
+### Changed
+- Wisply's own browser keeps a spare tab ready, so the first `open` is faster, and waits longer for its first start
+  after an update. `pw`/`pwd` URL parameters are masked in the log.
+
+### Fixed
+- Learned fixes keep the way that worked, not the words of one task: `snap --all -f partner|advert|…` is now stored as `snap --all -f <words>`, a fix that only changed the words is no lesson, a script alone is no lesson, and fixes tied to a window number that never comes back are dropped. A one-time pass cleans the stored fixes the same way and keeps a backup table.
+- cargo-deny: p521 0.14.1 and ecdsa 0.17.1 close RUSTSEC-2026-0662.
+
 ## [4.6.0] - 2026-12-08
 
 ### Added

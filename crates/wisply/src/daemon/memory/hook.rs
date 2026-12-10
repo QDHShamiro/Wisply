@@ -360,6 +360,7 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     typed.extend(routines::values_in(&prompt));
     lines.extend(routines::offer(d, ctx, typed));
     if config::on(&config::load(&d.home), "memory") {
+        lines.extend(super::super::go::names_line(&d.home, &prompt, ctx));
         let notes = super::projects::hint(ctx, &data, &prompt);
         if !notes.is_empty() {
             lines.push(notes);

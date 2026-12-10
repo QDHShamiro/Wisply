@@ -9,12 +9,15 @@ use super::cache::{self, Mark, Slot};
 use super::words::{fold, near};
 
 mod check;
+mod who;
+
+pub use who::{note, who};
 
 pub const APPS: &[&str] = &["discord", "whatsapp"];
 const FILE: &str = "contacts.json";
 const PREFIX_MIN: usize = 3;
 const FUZZY_MIN: usize = 4;
-const USAGE: &str = "wisply contact add Anna discord=anna_99 alias=annie | contact rm Anna | contacts | contacts check | contact merge Keep Other | contacts scan [--add]";
+const USAGE: &str = "wisply contact add Anna discord=anna_99 alias=annie about=\"who that is\" | who Anna | contact rm Anna | contacts | contacts check | contact merge Keep Other | contacts scan [--add]";
 
 static LOCK: Mutex<()> = Mutex::new(());
 static PEOPLE: Slot<Mark, Vec<Person>> = Slot::new();
@@ -28,6 +31,8 @@ pub struct Person {
     pub app: String,
     pub dm: String,
     pub sent: u64,
+    /// What is known about them: who they are, their role, rules for dealing with them.
+    pub about: String,
     /// Apps whose handle the app could not find on the last try.
     pub missed: Vec<String>,
     /// Contacts this one is not, so `contacts check` stops pairing them.
@@ -68,6 +73,7 @@ impl Person {
             app: s(v, "app"),
             dm: s(v, "dm"),
             sent: v["sent"].as_u64().unwrap_or(0),
+            about: s(v, "about"),
             missed: list(&v["missed"]),
             apart: list(&v["apart"]),
         }
@@ -75,7 +81,8 @@ impl Person {
 
     fn json(&self) -> Value {
         json!({"name": self.name, "alias": self.alias, "discord": self.discord, "whatsapp": self.whatsapp,
-            "app": self.app, "dm": self.dm, "sent": self.sent, "missed": self.missed, "apart": self.apart})
+            "app": self.app, "dm": self.dm, "sent": self.sent, "about": self.about, "missed": self.missed,
+            "apart": self.apart})
     }
 
     fn words(&self) -> Vec<String> {
@@ -206,7 +213,7 @@ fn pairs(c: &Call) -> Vec<(String, String)> {
         .skip(2)
         .filter_map(|p| p.split_once('=').map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string())))
         .collect();
-    for k in ["discord", "whatsapp", "alias", "app", "dm"] {
+    for k in ["discord", "whatsapp", "alias", "app", "dm", "about"] {
         if let Some(v) = c.val(k) {
             out.push((k.to_string(), v.to_string()));
         }
@@ -226,6 +233,7 @@ fn add(home: &Path, c: &Call) -> Result<String, Fail> {
             "discord" => p.discord = v,
             "whatsapp" | "wa" => p.whatsapp = v,
             "dm" => p.dm = v,
+            "about" | "info" => p.about = who::short(&v),
             "app" if APPS.contains(&v.to_lowercase().as_str()) => p.app = v.to_lowercase(),
             "alias" => {
                 for a in v.split(',').map(|a| a.trim().to_lowercase()).filter(|a| !a.is_empty()) {
@@ -275,6 +283,9 @@ pub fn row(p: &Person) -> String {
     if p.sent > 0 {
         parts.push(format!("sent={}", p.sent));
     }
+    if !p.about.is_empty() {
+        parts.push(format!("about={}", quoted(&p.about)));
+    }
     parts.join(" ")
 }
 
@@ -285,7 +296,7 @@ fn quoted(v: &str) -> String {
 const LIST_MAX: usize = 30;
 
 fn used(p: &Person) -> bool {
-    p.sent > 0 || !p.alias.is_empty() || !p.app.is_empty() || !p.whatsapp.is_empty()
+    p.sent > 0 || !p.alias.is_empty() || !p.app.is_empty() || !p.whatsapp.is_empty() || !p.about.is_empty()
 }
 
 fn listed(people: &[Person], word: Option<&str>, all: bool) -> String {
@@ -328,6 +339,9 @@ fn sent(home: &Path, c: &Call) -> Result<String, Fail> {
 }
 
 pub fn command(home: &Path, c: &Call) -> Result<String, Fail> {
+    if c.name == "who" {
+        return who(home, c);
+    }
     let first = c.pos.first().map(|p| p.to_lowercase());
     if first.as_deref() == Some("check") {
         return Ok(check::check(&load(home)));
