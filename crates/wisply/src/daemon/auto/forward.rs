@@ -114,6 +114,8 @@ pub struct Done {
     pub usage: Usage,
     /// The answer of Anthropic when it refused a request we had changed and `hold` asked us to keep it back.
     pub refused: Option<String>,
+    /// The refusal is the Claude usage limit (hours), not a short rate limit Claude Code waits out itself.
+    pub limit: bool,
 }
 
 /// Statuses that mean "this request is not valid for that model", not "try again later".
@@ -124,6 +126,22 @@ fn rejected(status: u16) -> bool {
 /// Anthropic has no room on that model right now (rate limit or overloaded).
 pub fn busy(status: u16) -> bool {
     matches!(status, 429 | 529)
+}
+
+/// A `retry-after` this long means the limit of the plan, not a burst.
+const LONG_LIMIT_S: u64 = 60;
+
+/// The Claude usage limit: Anthropic marks it in the unified rate limit header, a long `retry-after` or the text.
+pub fn usage_limit(status: u16, headers: &[(String, String)], text: &str) -> bool {
+    if status != 429 {
+        return false;
+    }
+    let header = |name: &str| {
+        headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_ascii_lowercase())
+    };
+    header("anthropic-ratelimit-unified-status").is_some_and(|v| v == "rejected")
+        || header("retry-after").and_then(|v| v.parse::<u64>().ok()).is_some_and(|s| s >= LONG_LIMIT_S)
+        || text.to_ascii_lowercase().contains("usage limit")
 }
 
 /// `Err` only before the client got a single byte, so the caller can still answer with an error of its own.
@@ -150,7 +168,8 @@ pub fn forward(conn: &mut TcpStream, req: &Request, body: Vec<u8>, base: &str, h
     if hold && (rejected(status) || busy(status)) {
         let mut text = String::new();
         let _ = reader.by_ref().take(64 * 1024).read_to_string(&mut text);
-        return Ok(Done { status, usage: Usage::default(), refused: Some(text) });
+        let limit = usage_limit(status, &headers, &text);
+        return Ok(Done { status, usage: Usage::default(), refused: Some(text), limit });
     }
     http::start_stream(conn, status, &headers).map_err(|e| format!("client gone: {e}"))?;
     let mut tee = Tee::default();
@@ -161,14 +180,14 @@ pub fn forward(conn: &mut TcpStream, req: &Request, body: Vec<u8>, base: &str, h
             Ok(n) => {
                 tee.feed(&chunk[..n]);
                 if http::write_chunk(conn, &chunk[..n]).is_err() {
-                    return Ok(Done { status, usage: tee.finish(), refused: None });
+                    return Ok(Done { status, usage: tee.finish(), refused: None, limit: false });
                 }
             }
             Err(_) => break,
         }
     }
     http::end_stream(conn);
-    Ok(Done { status, usage: tee.finish(), refused: None })
+    Ok(Done { status, usage: tee.finish(), refused: None, limit: false })
 }
 
 #[cfg(test)]
@@ -190,6 +209,16 @@ data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":77}}\n\n";
             u,
             Usage { model: "claude-sonnet-5-5".into(), input: 12, output: 77, cache_read: 900, cache_write: 30 }
         );
+    }
+
+    #[test]
+    fn only_the_plan_limit_counts_as_the_usage_limit() {
+        let h = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        assert!(usage_limit(429, &h("anthropic-ratelimit-unified-status", "rejected"), ""));
+        assert!(usage_limit(429, &h("Retry-After", "3600"), ""));
+        assert!(usage_limit(429, &[], r#"{"error":{"message":"Claude usage limit reached"}}"#));
+        assert!(!usage_limit(429, &h("retry-after", "5"), "rate limited"), "a short burst limit is waited out");
+        assert!(!usage_limit(529, &h("anthropic-ratelimit-unified-status", "rejected"), ""));
     }
 
     #[test]

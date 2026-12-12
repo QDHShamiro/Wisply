@@ -90,6 +90,16 @@ fn defaults() -> Map<String, Value> {
         ("fallback_ask_wait", json!(90)),
         ("fallback_custom", json!("[]")),
         ("fallback_upstream", json!("")),
+        ("ember", json!(false)),
+        ("ember_plus", json!(true)),
+        ("ember_server", json!("")),
+        ("ember_model", json!("")),
+        ("ember_args", json!("")),
+        ("ember_idle_min", json!(15)),
+        ("ember_ram_mb", json!(20000)),
+        ("ember_tools", json!(super::relay::EMBER_TOOLS)),
+        ("ember_tool_chars", json!(1500)),
+        ("ember_effort", json!("auto")),
         ("agents_work", json!("")),
         ("agents_lock", json!("")),
         ("phone_api", json!(false)),
@@ -277,10 +287,10 @@ fn rc_changed(home: &Path, key: &str) -> Option<String> {
 
 /// A change of the Wisply Auto keys takes effect at once: the Weiche starts or the Claude settings follow.
 fn auto_changed(home: &Path, key: &str) -> Option<String> {
-    if !matches!(key, "auto" | "auto_port" | "auto_pick") {
+    if !matches!(key, "auto" | "auto_port" | "auto_pick" | "ember") {
         return None;
     }
-    if key != "auto_pick" {
+    if !matches!(key, "auto_pick" | "ember") {
         super::auto::start(home.to_path_buf());
     }
     super::auto::sync(home)

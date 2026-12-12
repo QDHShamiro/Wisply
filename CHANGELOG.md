@@ -5,6 +5,16 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [Unreleased]
+
+### Added
+- Ember: your own model on this PC as an entry in `/model`. Wisply starts the llama-server you set
+  (`ember_server`, `ember_model`, `ember_args`) on the first request, only with enough free RAM, and stops it after
+  15 minutes without a request or when a game starts. When the Claude usage limit is full, the Weiche hands the
+  request to Ember instead of the error. Switching between Claude and Ember in the middle of a chat keeps the history.
+  Ember gets Claude Code's coding tools only (the full tool list is often over 100k tokens), shortened descriptions,
+  the effort of Claude Code and a short work checklist. `wisply fallback stop-ember` stops it.
+
 ## [4.7.0] - 2026-12-10
 
 ### Added
