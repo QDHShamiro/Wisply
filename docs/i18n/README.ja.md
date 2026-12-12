@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="Wisply のアイコン">
+  <img src="../icon.png" width="104" height="104" alt="Wisply のアイコン">
 </p>
 
 <h1 align="center">Wisply</h1>
@@ -7,7 +7,7 @@
 <p align="center"><b>Stop stacking plugins.</b></p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <a href="../../README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
   <a href="README.zh-CN.md">简体中文</a> · <b>日本語</b>
 </p>
 
@@ -30,7 +30,7 @@ Wisply は AI アプリ（Claude Code、Codex、Cursor など 13 のアプリ）
 
 ページを見る：スクリーンショットで約 15,850 トークン、Wisply で約 440（−97%）。14 分の動画：約 14,100 対 約 518（−96%）。
 どの数字も自分で計り直せます：`wisply bench`、`wisply bench --real`、`wisply bench stack`。表はすべて
-[英語の README](README.md#the-numbers) にあります。
+[英語の README](../../README.md#the-numbers) にあります。
 
 ## クイックスタート
 
@@ -42,7 +42,7 @@ Claude Code で：
 /wisply:setup
 ```
 
-ほかのアプリ：[Install](README.md#install)。
+ほかのアプリ：[Install](../../README.md#install)。
 
 ## 必要なもの
 
@@ -52,6 +52,6 @@ Python も Node もアカウントもいりません。
 ## 安全
 
 銀行と支払いのサイトは読むだけ、購入・支払い・削除のボタンには `--yes` が必要で、ページの隠れたテキストはモデルに
-届きません。詳しくは [SECURITY.md](SECURITY.md)。
+届きません。詳しくは [SECURITY.md](../../SECURITY.md)。
 
-この翻訳は短い版です。完全で最新の版は[英語の README](README.md) です。ライセンス：Apache 2.0。
+この翻訳は短い版です。完全で最新の版は[英語の README](../../README.md) です。ライセンス：Apache 2.0。
