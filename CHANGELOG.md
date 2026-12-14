@@ -5,6 +5,12 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [Unreleased]
+
+### Added
+- A `watch` skill (`wisply:watch`): Claude Code, Codex and the `.mcpb` get a skill of their own for looking at a video
+  link, clip or recording with `wisply watch`, zooming with `--from/--to/--at`, and listening with `wisply listen`.
+
 ## [4.7.0] - 2026-12-10
 
 ### Added
