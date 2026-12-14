@@ -13,6 +13,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
   `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
   `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
+- `wisply pdf [--out file.pdf] [--landscape]` saves the page as a PDF, `wisply cookies [url] [--values]` lists the
+  cookies of the page (values only on request) and `wisply storage [--values]` its localStorage and sessionStorage.
+
+### Fixed
+- `wisply login` in a tab of another browser said "unknown browser command login"; it now says that only the Wisply
+  browser fills saved sign-ins and what to use instead.
 
 ## [4.7.0] - 2026-12-10
 

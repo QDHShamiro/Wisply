@@ -11,6 +11,7 @@ mod read;
 mod reserve;
 mod shot;
 mod sites;
+mod store;
 mod tabkeys;
 mod tabref;
 mod url;
@@ -124,6 +125,9 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "downloads" => out(d, ctx, "downloads", Map::new(), 15.0, SNAP_LINES)?,
         "console" => out(d, ctx, "console", Map::new(), 15.0, 60)?,
         "viewport" => cmds::viewport(d, ctx, c)?,
+        "pdf" => store::pdf(d, ctx, c)?,
+        "cookies" => store::cookies(d, ctx, c)?,
+        "storage" => store::storage(d, ctx, c)?,
         "net" => data::net(d, ctx, c)?,
         "tools" => data::tools(d, ctx)?,
         "call" => data::call_tool(d, ctx, c)?,

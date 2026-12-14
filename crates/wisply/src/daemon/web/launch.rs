@@ -141,7 +141,11 @@ wisply browser show | hide | use <name>|auto | list | add <name> <exe> [extensio
             config::command(&d.home, &["browser".to_string(), name.clone()])?;
             Ok(format!("ok (browser = {name})"))
         }
-        other => Err(Fail::hint(format!("unknown browser word '{other}'"), "wisply browser show | hide | use <name>")),
+        "login" => Err(Fail::hint("login is its own command", "wisply login (or wisply login list)")),
+        other => Err(Fail::hint(
+            format!("unknown browser word '{other}'"),
+            "wisply browser show | hide | use <name> | list | add <name> <program>",
+        )),
     }
 }
 

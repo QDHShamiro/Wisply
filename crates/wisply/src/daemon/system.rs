@@ -25,6 +25,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
+        pdf [--out page.pdf] [--landscape]   cookies [url] [--values]   storage [--values] (localStorage and sessionStorage)
         proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
@@ -46,7 +47,8 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         ui (a window: projects, notes, to-dos, graph, what each session does)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
-browser browser [status] | browser show | browser hide | browser use auto|wisply|brave (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
+browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
+        browser list (every known browser and where it is) | browser add <name> <program> [extensions-page] (any other Chromium browser, see docs/browsers.md)
         login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login sync (copies every login from your open browser at once) | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)
 system  status   channels   stop   abort   config [key value]   log [n] | log stats [n]   version
