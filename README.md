@@ -81,7 +81,7 @@ Where another tool is still shorter, and what was not measured: [Honest numbers]
 | | |
 |---|---|
 | 💻 **A computer** | Windows 10/11, macOS or Linux |
-| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex or another Chromium browser (Firefox does not work) |
+| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; any other Chromium browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)). Firefox does not work |
 | 🤖 **An AI app** | Claude Code, Codex, Cursor, VS Code, Claude Desktop or any other MCP client |
 
 Nothing else. No Python, no Node, no account. Wisply is one program.

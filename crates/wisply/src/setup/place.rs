@@ -218,7 +218,7 @@ pub fn browser_dirs() -> Vec<(&'static str, PathBuf)> {
     } else {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"))
     };
-    crate::browsers::ALL
+    crate::browsers::all()
         .iter()
         .flat_map(|b| b.hosts.iter().map(|rel| (b.name, rel.split('/').fold(base.clone(), |dir, part| dir.join(part)))))
         .collect()

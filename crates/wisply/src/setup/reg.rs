@@ -77,7 +77,7 @@ fn host_key(base: &str) -> String {
 }
 
 fn bases() -> Vec<&'static str> {
-    let mut all: Vec<&str> = browsers::ALL.iter().flat_map(|b| b.hosts.iter().copied()).collect();
+    let mut all: Vec<&str> = browsers::all().iter().flat_map(|b| b.hosts.iter().copied()).collect();
     all.sort_unstable();
     all.dedup();
     all
@@ -89,7 +89,7 @@ pub fn register(home: &Path, _installed: &[&str]) -> Vec<&'static str> {
         .into_iter()
         .filter(|base| create(&host_key(base)).and_then(|k| set(&k, PCWSTR::null(), REG_SZ, &target)).is_ok())
         .collect();
-    browsers::ALL.iter().filter(|b| b.hosts.iter().any(|h| done.contains(h))).map(|b| b.name).collect()
+    browsers::all().iter().filter(|b| b.hosts.iter().any(|h| done.contains(h))).map(|b| b.name).collect()
 }
 
 pub fn unregister() {
