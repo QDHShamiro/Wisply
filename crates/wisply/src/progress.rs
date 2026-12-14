@@ -332,7 +332,7 @@ fn fresh_last(file: &Path, now: u64) -> Option<String> {
     (now.saturating_sub(at) <= LAST_FRESH && !label.is_empty()).then_some(label)
 }
 
-pub fn field(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii: bool) -> Option<String> {
+pub fn field(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii: bool, german: bool) -> Option<String> {
     let folder = dir(home);
     let names = keys(sid, cwd);
     let plan = names.iter().find_map(|k| fresh_plan(&folder.join(format!("{k}.json")), now));
@@ -342,7 +342,12 @@ pub fn field(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii:
         Some(v) => (v.percent, v.count.as_str(), v.text.as_str()),
         None => (None, "", ""),
     };
-    draw(percent, count, text, last.as_deref(), ascii)
+    let task = draw(percent, count, text, last.as_deref(), ascii);
+    let step = crate::pyramid::step(home, sid, now, german, ascii).map(|(text, phase)| paint::step(&text, phase));
+    match (step, task) {
+        (Some(step), Some(task)) => Some(format!("{step} {task}")),
+        (step, task) => step.or(task),
+    }
 }
 
 fn counted(folder: &Path, names: &[String], now: u64) -> Option<(usize, usize)> {
@@ -462,7 +467,7 @@ fn command(home: &Path, args: &[String]) -> Result<String, String> {
     let Some(key) = keys(sid, cwd).into_iter().next() else { return Err(NO_KEY.into()) };
     match rest.as_slice() {
         [] | ["show"] => {
-            let task = field(home, sid, cwd, now(), ascii || !color);
+            let task = field(home, sid, cwd, now(), ascii || !color, german);
             let time = clock(home, sid, cwd, now(), ascii || !color, german);
             let parts: Vec<String> = task.into_iter().chain(time).collect();
             let line = (!parts.is_empty()).then(|| parts.join(" | "));

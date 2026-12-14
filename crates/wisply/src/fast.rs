@@ -22,6 +22,8 @@ mod peek;
 mod prewarn;
 #[path = "progress.rs"]
 mod progress;
+#[path = "pyramid.rs"]
+mod pyramid;
 #[path = "reads.rs"]
 mod reads;
 #[path = "readstate.rs"]
