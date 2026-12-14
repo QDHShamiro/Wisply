@@ -15,6 +15,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
   `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
   `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
+- The Wisply browser blocks ads and trackers on macOS and Linux too, with a WebKit content rule list made from the
+  same ad list it uses on Windows.
 - `wisply pdf [--out file.pdf] [--landscape]` saves the page as a PDF, `wisply cookies [url] [--values]` lists the
   cookies of the page (values only on request) and `wisply storage [--values]` its localStorage and sessionStorage.
 - Firefox, Firefox Developer Edition and Nightly, LibreWolf, Zen, Floorp and Waterfox. `wisply setup` writes a
