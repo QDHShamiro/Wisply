@@ -251,8 +251,23 @@ pub fn autoload(d: &Daemon, c: &Call) -> Result<String, Fail> {
     let wanted = c.pos.first().cloned().or_else(|| installed_browsers().contains(&pref.as_str()).then_some(pref));
     let names: Vec<String> = match wanted {
         Some(w) => vec![w],
-        None => installed_browsers().into_iter().take(1).map(String::from).collect(),
+        None => installed_browsers()
+            .into_iter()
+            .filter(|b| !crate::browsers::is_gecko(b))
+            .take(1)
+            .map(String::from)
+            .collect(),
     };
+    if let Some(name) = names.first().filter(|n| crate::browsers::is_gecko(n)) {
+        return Err(Fail::hint(
+            format!("{name} loads Wisply by hand"),
+            format!(
+                "open {} in {name}, Load Temporary Add-on, pick {}",
+                page(name),
+                d.home.join(crate::setup::place::GECKO_EXTENSION).join("manifest.json").display()
+            ),
+        ));
+    }
     let mut lines = Vec::new();
     for name in &names {
         if host_for(d, name).is_some() {

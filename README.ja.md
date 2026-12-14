@@ -46,7 +46,7 @@ Claude Code で：
 
 ## 必要なもの
 
-Windows 10/11、macOS または Linux · Brave、Chrome または Edge（Firefox は使えません）· MCP に対応した AI アプリ。
+Windows 10/11、macOS または Linux · Brave、Chrome、Edge または Firefox· MCP に対応した AI アプリ。
 Python も Node もアカウントもいりません。
 
 ## 安全

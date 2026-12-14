@@ -6,7 +6,7 @@ export const cfg = { blocklist: [], risk: [], pointer: true, navLines: 40, navCh
 const LOAD_MS = 20000;
 const LOADING_WAIT_MS = 8000;
 const EARLY = new Set(["snap", "diff", "act.text", "act.visibleText", "act.table", "act.peek", "act.settle"]);
-const PAGE_FILES = ["page.js", "page-media.js", "page-snap.js", "page-read.js", "page-act.js"];
+const PAGE_FILES = ["page.js", "page-media.js", "page-snap.js", "page-read.js", "page-act.js"].concat(C.CDP ? [] : ["page-dom.js"]);
 
 function trunc(s, n) {
   s = String(s || "");
