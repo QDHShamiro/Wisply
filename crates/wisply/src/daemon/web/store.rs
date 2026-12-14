@@ -108,18 +108,17 @@ pub fn cookies(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     Ok(lines.join("\n"))
 }
 
-const STORAGE_JS: &str = r#"(() => {
-  const full = __VALUES__, rows = [];
-  for (const [kind, store] of [["local", () => localStorage], ["session", () => sessionStorage]]) {
-    let s;
-    try { s = store(); } catch (e) { rows.push(kind + "Storage blocked: " + e.message); continue; }
-    for (let i = 0; i < s.length; i++) {
-      const k = s.key(i), v = s.getItem(k) || "";
-      rows.push(kind + "  " + k + (full ? " = " + (v.length > 80 ? v.slice(0, 80) + "..." : v) : " (" + v.length + " chars)"));
-    }
+/// A function body: `js` runs code with a top-level `return` as one (an IIFE's value would be lost there).
+const STORAGE_JS: &str = r#"const full = __VALUES__, rows = [];
+for (const [kind, store] of [["local", () => localStorage], ["session", () => sessionStorage]]) {
+  let s;
+  try { s = store(); } catch (e) { rows.push(kind + "Storage blocked: " + e.message); continue; }
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i), v = s.getItem(k) || "";
+    rows.push(kind + "  " + k + (full ? " = " + (v.length > 80 ? v.slice(0, 80) + "..." : v) : " (" + v.length + " chars)"));
   }
-  return rows.length ? location.host + ": " + rows.length + " entries\n" + rows.join("\n") : "no localStorage or sessionStorage entries on " + location.host;
-})()"#;
+}
+return rows.length ? location.host + ": " + rows.length + " entries\n" + rows.join("\n") : "no localStorage or sessionStorage entries on " + location.host;"#;
 
 pub fn storage(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let code = STORAGE_JS.replace("__VALUES__", if c.on("values") { "true" } else { "false" });
@@ -141,6 +140,12 @@ mod tests {
         assert_eq!(a[0], "sid (6 chars)  .shop.example/  session, httpOnly, secure");
         let shown = cookie_lines(&[json!({"name": "x", "value": "v", "domain": "a.b", "path": "/"})], true);
         assert!(shown[0].starts_with("x = v  a.b/"));
+    }
+
+    #[test]
+    fn the_storage_code_returns_at_the_top_so_js_keeps_its_value() {
+        assert!(STORAGE_JS.lines().last().unwrap().starts_with("return "));
+        assert!(!STORAGE_JS.starts_with('('));
     }
 
     #[test]
