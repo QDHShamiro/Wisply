@@ -10,6 +10,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Added
 - A `watch` skill (`wisply:watch`): Claude Code, Codex and the `.mcpb` get a skill of their own for looking at a video
   link, clip or recording with `wisply watch`, zooming with `--from/--to/--at`, and listening with `wisply listen`.
+- More browsers built in: Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon and the Beta, Dev,
+  Canary and Nightly builds of Chrome, Edge and Brave.
+- Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
+  `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
+  `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
 
 ## [4.7.0] - 2026-12-10
 
