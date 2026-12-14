@@ -81,7 +81,7 @@ Where another tool is still shorter, and what was not measured: [Honest numbers]
 | | |
 |---|---|
 | 💻 **A computer** | Windows 10/11, macOS or Linux |
-| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; any other Chromium browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)). Firefox does not work |
+| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; Firefox, LibreWolf, Zen, Floorp, Waterfox; any other browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)) |
 | 🤖 **An AI app** | Claude Code, Codex, Cursor, VS Code, Claude Desktop or any other MCP client |
 
 Nothing else. No Python, no Node, no account. Wisply is one program.
@@ -838,7 +838,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Look | `open <url>` · `snap [-f "a\|b"] [-s e40] [--diff] [--all]` · `text` (Markdown via [Defuddle](https://github.com/kepano/defuddle)) · `read <url> [url2 ...]` (pages and PDFs, no browser) · `shot --marks` |
 | Act | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `check` · `hover` · `drag` · `scroll --until "text"` · `upload` |
 | Wait | `wait "text" \| url:/x \| 1500 [--gone]` · `expect "text"` · `wait "Done" w3` (in an app) |
-| Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` |
+| Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` · `pdf --out page.pdf` · `cookies [--values]` · `storage` |
 | Tabs | `tabs` · `tab t3` · `close` · `back` · `forward` · `reload` · `dialog accept\|dismiss` · `dismiss` (cookie banners) · `viewport 390x844` |
 | Clean up | `done` · `keep [t3\|w2]` · `config cleanup off` · `config window off` (tabs in your window) · `config focus away` (may take the front when you are away) |
 | Video | `watch <link\|file\|e40>` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--text` · `--full` · `listen` · `frames e40 [--scenes] [--live]` |
@@ -950,7 +950,9 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 | `cannot script this page` (brave://, Web Store) | `wisply snap w1 --web` controls the browser window instead |
 | Something hangs | `wisply stop`; the next call starts fresh |
 
-- Firefox is not supported (no `debugger` extension API). No iPhone.
+- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, and pdf, net, console,
+  viewport, dialog, drag and proof video need a Chromium browser. Its add-on is loaded as a temporary one for now
+  ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.
 - Linux: everything works on X11 and is tested there on every push. Under Wayland the basics work (AT-SPI, ydotool,

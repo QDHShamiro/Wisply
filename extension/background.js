@@ -5,7 +5,7 @@ import { mediaAudio, shot, frames } from "./media.js";
 import { SETTLE_MAX_MS, stillBusy, withKeys, snap, text, table, wait, expect } from "./read.js";
 import { withDialog } from "./pagecall.js";
 import { proofStart, proofDrain, proofStop } from "./proof.js";
-import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss } from "./tools.js";
+import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies } from "./tools.js";
 
 const HOST = "dev.qdhshamiro.wisply";
 const VERSION = chrome.runtime.getManifest().version;
@@ -15,6 +15,8 @@ let backoff = 300;
 let timer = null;
 
 function brandInfo() {
+  const fox = !C.CDP && /Firefox\/([\d.]+)/.exec(navigator.userAgent || "");
+  if (fox) return { brand: "firefox", browserVersion: fox[1] };
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
   const pick = (re) => brands.find((b) => re.test(b.brand));
   const b = pick(/brave/i) || pick(/edge/i) || pick(/opera/i) || pick(/vivaldi/i) || pick(/yandex|yabrowser/i) || pick(/google chrome/i) || pick(/chromium/i);
@@ -131,7 +133,7 @@ async function openTab(a, tab) {
   const calm = await page(tabId, "act.settle", [300, SETTLE_MAX_MS, 0, 150], 0, 8000).catch(() => null);
   lap("settle");
   let t = await chrome.tabs.get(tabId);
-  if (nav.error && nav.error !== "net::ERR_ABORTED") throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
+  if (nav.error && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(nav.error)) throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
   if (a.quiet) return header(tabId, { title: t.title, url: t.url });
   const narrow = !!(a.filter || a.scope);
   const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media };
@@ -416,6 +418,10 @@ async function route(cmd, a, tab) {
       return consoleCmd(a, tab);
     case "viewport":
       return viewport(a, tab);
+    case "pdf":
+      return pdf(a, tab);
+    case "cookies":
+      return cookies(a, tab);
     case "dismiss":
       return dismiss(a, tab);
     default:

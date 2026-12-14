@@ -1,3 +1,8 @@
+import * as G from "./gecko.js";
+
+// Chromium browsers have chrome.debugger; Firefox does not, and gecko.js stands in where it can.
+export const CDP = !!(globalThis.chrome && chrome.debugger && chrome.debugger.sendCommand);
+export const missing = G.missing;
 const attached = new Map();
 const dialogs = new Map();
 const logs = new Map();
@@ -36,6 +41,7 @@ function emit(kind, tabId, data) {
 }
 
 export function send(tabId, method, params) {
+  if (!CDP) return G.send(tabId, method, params);
   const call = chrome.debugger.sendCommand({ tabId }, method, params || {});
   return method === "Runtime.evaluate" ? untilDialog(tabId, call) : call;
 }
@@ -64,6 +70,10 @@ export async function attach(tabId) {
     a.last = now;
     return;
   }
+  if (!CDP) {
+    attached.set(tabId, { last: now, runtime: false });
+    return;
+  }
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
   } catch (e) {
@@ -82,6 +92,7 @@ export function netList(tabId) {
 }
 
 export async function netBody(tabId, requestId) {
+  if (!CDP) throw G.missing("net");
   await attach(tabId);
   return send(tabId, "Network.getResponseBody", { requestId });
 }
@@ -116,6 +127,7 @@ export async function answerDialog(tabId, accept, text) {
 }
 
 export async function enableConsole(tabId) {
+  if (!CDP) throw G.missing("console");
   await attach(tabId);
   const a = attached.get(tabId);
   if (a && !a.runtime) {
@@ -144,7 +156,7 @@ function push(tabId, line) {
   logs.set(tabId, list);
 }
 
-chrome.debugger.onEvent.addListener((src, method, params) => {
+if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
   const tabId = src.tabId;
   if (method === "Page.javascriptDialogOpening") {
     dialogs.set(tabId, { type: params.type, message: params.message, prompt: params.defaultPrompt });
@@ -179,7 +191,7 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
   }
 });
 
-chrome.debugger.onDetach.addListener((src) => {
+if (CDP) chrome.debugger.onDetach.addListener((src) => {
   attached.delete(src.tabId);
 });
 
@@ -195,12 +207,12 @@ export function sweep() {
   for (const [tabId, a] of attached) {
     if (now - a.last > IDLE_MS && !dialogs.has(tabId)) {
       attached.delete(tabId);
-      chrome.debugger.detach({ tabId }).catch(() => {});
+      if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
     }
   }
 }
 
 export function detachAll() {
-  for (const tabId of attached.keys()) chrome.debugger.detach({ tabId }).catch(() => {});
+  if (CDP) for (const tabId of attached.keys()) chrome.debugger.detach({ tabId }).catch(() => {});
   attached.clear();
 }

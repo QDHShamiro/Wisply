@@ -8,6 +8,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- A `watch` skill (`wisply:watch`): Claude Code, Codex and the `.mcpb` get a skill of their own for looking at a video
+  link, clip or recording with `wisply watch`, zooming with `--from/--to/--at`, and listening with `wisply listen`.
 - More browsers built in: Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon and the Beta, Dev,
   Canary and Nightly builds of Chrome, Edge and Brave.
 - Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
@@ -15,6 +17,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
 - The Wisply browser blocks ads and trackers on macOS and Linux too, with a WebKit content rule list made from the
   same ad list it uses on Windows.
+- `wisply pdf [--out file.pdf] [--landscape]` saves the page as a PDF, `wisply cookies [url] [--values]` lists the
+  cookies of the page (values only on request) and `wisply storage [--values]` its localStorage and sessionStorage.
+- Firefox, Firefox Developer Edition and Nightly, LibreWolf, Zen, Floorp and Waterfox. `wisply setup` writes a
+  Firefox copy of the extension to `~/.wisply/extension-firefox` and registers the native host for Firefox; load it at
+  `about:debugging` with "Load Temporary Add-on". Without a debugger API, Wisply clicks and types with page events
+  there; pdf, net, console, viewport, dialog, drag and proof video still need a Chromium browser and say so.
+
+### Fixed
+- `wisply login` in a tab of another browser said "unknown browser command login"; it now says that only the Wisply
+  browser fills saved sign-ins and what to use instead.
 
 ## [4.7.0] - 2026-12-10
 

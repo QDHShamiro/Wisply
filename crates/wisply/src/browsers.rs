@@ -42,10 +42,19 @@ const BUILTIN_ORDER: &[&str] = &[
     "edge-dev",
     "brave-beta",
     "brave-nightly",
+    "firefox",
+    "librewolf",
+    "zen",
+    "floorp",
+    "waterfox",
+    "firefox-dev",
+    "firefox-nightly",
 ];
-const PLAIN: &[&str] = &["", "browser", "chrome", "chromium"];
+const PLAIN: &[&str] = &["", "browser", "chrome", "chromium", "firefox"];
 const WRAPPERS: &[&str] = &["cmd", "conhost", "sh", "bash", "wisply", "wisply-full"];
 const DEFAULT_PAGE: &str = "chrome://extensions/";
+/// Firefox and its forks load an unpacked add-on here ("Load Temporary Add-on").
+pub const GECKO_PAGE: &str = "about:debugging#/runtime/this-firefox";
 
 const BUILTIN: &[Browser] = &[
     Browser {
@@ -309,6 +318,83 @@ const BUILTIN: &[Browser] = &[
         hosts: os(&[r"Software\Google\Chrome"], &["Google/Chrome"], &["google-chrome"]),
         marks: &[("chrome", ""), ("google chrome", ""), ("google-chrome", ""), ("google-chrome-stable", "")],
     },
+    Browser {
+        name: "firefox-dev",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"Firefox Developer Edition\firefox.exe"],
+            &["/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox"],
+            &["firefox-developer-edition", "firefox-dev"],
+        ),
+        hosts: os(&[r"Software\Mozilla"], &["Mozilla"], &[".mozilla"]),
+        marks: &[("firefox", "developer edition"), ("firefox", "developer-edition"), ("firefox-developer-edition", "")],
+    },
+    Browser {
+        name: "firefox-nightly",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"Firefox Nightly\firefox.exe"],
+            &["/Applications/Firefox Nightly.app/Contents/MacOS/firefox"],
+            &["firefox-nightly"],
+        ),
+        hosts: os(&[r"Software\Mozilla"], &["Mozilla"], &[".mozilla"]),
+        marks: &[("firefox", "nightly"), ("firefox-nightly", "")],
+    },
+    Browser {
+        name: "librewolf",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"LibreWolf\librewolf.exe"],
+            &["/Applications/LibreWolf.app/Contents/MacOS/librewolf"],
+            &["librewolf"],
+        ),
+        hosts: os(
+            &[r"Software\LibreWolf", r"Software\Mozilla"],
+            &["LibreWolf", "Mozilla"],
+            &[".librewolf", ".mozilla"],
+        ),
+        marks: &[("librewolf", "")],
+    },
+    Browser {
+        name: "waterfox",
+        page: GECKO_PAGE,
+        exes: os(&[r"Waterfox\waterfox.exe"], &["/Applications/Waterfox.app/Contents/MacOS/waterfox"], &["waterfox"]),
+        hosts: os(&[r"Software\Waterfox", r"Software\Mozilla"], &["Waterfox", "Mozilla"], &[".waterfox", ".mozilla"]),
+        marks: &[("waterfox", "")],
+    },
+    Browser {
+        name: "zen",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"Zen Browser\zen.exe", r"Zen\zen.exe"],
+            &["/Applications/Zen.app/Contents/MacOS/zen", "/Applications/Zen Browser.app/Contents/MacOS/zen"],
+            &["zen-browser", "zen"],
+        ),
+        hosts: os(&[r"Software\Mozilla"], &["Mozilla", "zen"], &[".mozilla", ".zen"]),
+        marks: &[("zen", ""), ("zen-bin", ""), ("zen-browser", "")],
+    },
+    Browser {
+        name: "floorp",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"Ablaze Floorp\floorp.exe", r"Floorp\floorp.exe"],
+            &["/Applications/Floorp.app/Contents/MacOS/floorp"],
+            &["floorp"],
+        ),
+        hosts: os(&[r"Software\Mozilla"], &["Mozilla", "Floorp"], &[".mozilla", ".floorp"]),
+        marks: &[("floorp", "")],
+    },
+    Browser {
+        name: "firefox",
+        page: GECKO_PAGE,
+        exes: os(
+            &[r"Mozilla Firefox\firefox.exe"],
+            &["/Applications/Firefox.app/Contents/MacOS/firefox"],
+            &["firefox", "firefox-esr"],
+        ),
+        hosts: os(&[r"Software\Mozilla"], &["Mozilla"], &[".mozilla"]),
+        marks: &[("firefox", ""), ("firefox-esr", "")],
+    },
 ];
 
 struct Table {
@@ -355,11 +441,22 @@ pub fn parse_user(text: &str) -> Result<Vec<Browser>, String> {
         if name.is_empty() || exes.is_empty() {
             return Err("browsers.toml: every [[browser]] needs name and exe".into());
         }
-        let page = item.get("page").and_then(|p| p.as_str()).filter(|p| p.contains("://")).unwrap_or(DEFAULT_PAGE);
-        let page = if page.ends_with('/') { leak(page) } else { leak(&format!("{page}/")) };
+        let page = item
+            .get("page")
+            .and_then(|p| p.as_str())
+            .filter(|p| p.contains("://") || p.starts_with("about:"))
+            .unwrap_or(DEFAULT_PAGE);
+        let gecko = page.starts_with("about:");
+        let page = if gecko || page.ends_with('/') { leak(page) } else { leak(&format!("{page}/")) };
         let mut hosts = strings(item, "host");
         if hosts.is_empty() {
-            hosts = if cfg!(windows) { vec![r"Software\Google\Chrome".to_string()] } else { Vec::new() };
+            hosts = match (cfg!(windows), cfg!(target_os = "macos"), gecko) {
+                (true, _, true) => vec![r"Software\Mozilla".to_string()],
+                (true, _, false) => vec![r"Software\Google\Chrome".to_string()],
+                (false, true, true) => vec!["Mozilla".to_string()],
+                (false, false, true) => vec![".mozilla".to_string()],
+                _ => Vec::new(),
+            };
         }
         let mut marks = strings(item, "marks");
         if marks.is_empty() {
@@ -442,6 +539,18 @@ pub fn page(name: &str) -> &'static str {
     get(name).map_or(DEFAULT_PAGE, |b| b.page)
 }
 
+impl Browser {
+    /// Firefox or a fork of it: other add-on folder, other host file, no debugger.
+    pub fn gecko(&self) -> bool {
+        self.page.starts_with("about:")
+    }
+}
+
+/// True for Firefox and its forks, also for the brand a Firefox extension reports.
+pub fn is_gecko(name: &str) -> bool {
+    name == "firefox" || get(name).is_some_and(Browser::gecko)
+}
+
 fn parts(exe: &str) -> (String, String) {
     let path = exe.trim().to_lowercase().replace('\\', "/");
     let file = path.rsplit('/').next().unwrap_or_default();
@@ -498,9 +607,10 @@ mod tests {
         }
         assert_eq!(BUILTIN.len(), BUILTIN_ORDER.len() + 1, "only chrome-for-testing is left out of the order");
         for b in BUILTIN {
-            assert!(b.page.ends_with("://extensions/"), "{}", b.name);
+            assert!(b.page.ends_with("://extensions/") || b.page == GECKO_PAGE, "{}", b.name);
             assert!(!b.marks.is_empty(), "{}", b.name);
         }
+        assert!(is_gecko("librewolf") && is_gecko("firefox") && !is_gecko("brave") && !is_gecko("odd"));
         assert_eq!(page("opera-gx"), "opera://extensions/");
         assert_eq!(page("nothing-known"), "chrome://extensions/");
     }
@@ -528,6 +638,13 @@ mod tests {
         assert_eq!(list[0].name, "my-browser");
         assert_eq!(list[0].page, "mine://extensions/");
         assert_eq!(list[0].exes, &["MyBrowser/app/mine.exe"]);
+        let fork = parse_user(&format!(
+            "[[browser]]\nname = \"mercury\"\nexe = \"Mercury/mercury.exe\"\npage = \"{GECKO_PAGE}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(fork[0].page, GECKO_PAGE);
+        assert!(fork[0].gecko() && !list[0].gecko());
+        assert_eq!(fork[0].hosts, os(&[r"Software\Mozilla"], &["Mozilla"], &[".mozilla"]));
         assert!(parse_user("[[browser]]\nname = \"x\"\n").is_err());
         assert!(parse_user("nonsense = [").is_err());
     }
@@ -554,6 +671,14 @@ mod tests {
             ("/opt/vivaldi/vivaldi-bin", "vivaldi"),
             ("/opt/google/chrome/chrome", "chrome"),
             ("/usr/lib/chromium/chromium", "chromium"),
+            (r"C:\Program Files\Mozilla Firefox\firefox.exe", "firefox"),
+            (r"C:\Program Files\Firefox Developer Edition\firefox.exe", "firefox-dev"),
+            (r"C:\Program Files\Firefox Nightly\firefox.exe", "firefox-nightly"),
+            (r"C:\Program Files\LibreWolf\librewolf.exe", "librewolf"),
+            (r"C:\Program Files\Zen Browser\zen.exe", "zen"),
+            ("/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox", "firefox-dev"),
+            ("/usr/lib/firefox/firefox", "firefox"),
+            ("/usr/lib/firefox-developer-edition/firefox", "firefox-dev"),
         ];
         for (exe, name) in cases {
             assert_eq!(from_exe(exe), Some(name), "{exe}");
@@ -581,6 +706,9 @@ mod tests {
         assert_eq!(brand("chrome", ""), "chrome");
         assert_eq!(brand("", ""), "browser");
         assert_eq!(brand("YaBrowser", ""), "yandex");
+        assert_eq!(brand("firefox", r"C:\Program Files\LibreWolf\librewolf.exe"), "librewolf");
+        assert_eq!(brand("firefox", r"C:\Program Files\Mozilla Firefox\firefox.exe"), "firefox");
+        assert_eq!(brand("firefox", ""), "firefox");
     }
 
     #[cfg(windows)]

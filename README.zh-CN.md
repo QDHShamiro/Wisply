@@ -45,7 +45,7 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 
 ## 需要什么
 
-Windows 10/11、macOS 或 Linux · Brave、Chrome 或 Edge（不支持 Firefox）· 一个支持 MCP 的 AI 应用。不需要 Python、
+Windows 10/11、macOS 或 Linux · Brave、Chrome、Edge 或 Firefox· 一个支持 MCP 的 AI 应用。不需要 Python、
 不需要 Node、不需要账号。
 
 ## 安全

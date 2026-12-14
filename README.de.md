@@ -47,7 +47,7 @@ Andere Apps: [Install](README.md#install).
 
 ## Was du brauchst
 
-Windows 10/11, macOS oder Linux · Brave, Chrome oder Edge (Firefox geht nicht) · eine KI-App mit MCP. Kein Python,
+Windows 10/11, macOS oder Linux · Brave, Chrome, Edge oder Firefox · eine KI-App mit MCP. Kein Python,
 kein Node, kein Konto.
 
 ## Sicherheit

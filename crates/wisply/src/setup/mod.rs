@@ -17,7 +17,7 @@ use crate::client::ask;
 use crate::daemon::MARKER;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const PURGE_DIRS: &[&str] = &["out", "extension", "bin", "routines"];
+const PURGE_DIRS: &[&str] = &["out", "extension", place::GECKO_EXTENSION, "bin", "routines"];
 const PURGE_FILES: &[&str] =
     &["key", "log.jsonl", "config.json", "daemon.pid", "episodes.jsonl", "apps.json", "bench-real.json", MARKER];
 
@@ -180,7 +180,8 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("{access}");
     }
     let mut lines = connected(home, &exe);
-    if lines.is_empty() && !manual && global && !browsers.is_empty() {
+    let firefox = browser.is_some_and(crate::browsers::is_gecko);
+    if lines.is_empty() && !manual && global && !firefox && browsers.iter().any(|b| !crate::browsers::is_gecko(b)) {
         println!("loading the extension by itself (takes ~10 s) ...");
         let mut argv = vec!["autoload"];
         argv.extend(browser);
@@ -205,6 +206,31 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
 
 fn manual_steps(wanted: Option<&str>, found: &[&str], folder: &str) -> Vec<String> {
     let page = |name: &str| crate::browsers::page(name).trim_end_matches('/').to_string();
+    let gecko = |name: &&str| crate::browsers::is_gecko(name);
+    let fox = std::path::Path::new(folder).with_file_name(place::GECKO_EXTENSION).join("manifest.json");
+    let fox_steps = |name: &str| {
+        vec![
+            format!("  1. open {} in {name}", page(name)),
+            "  2. Load Temporary Add-on".to_string(),
+            format!("  3. pick {} (Firefox drops it when it closes: then do this again)", fox.display()),
+        ]
+    };
+    if let Some(name) = wanted.filter(gecko) {
+        let mut out = vec![format!("one manual step left in {name}:")];
+        out.extend(fox_steps(name));
+        return out;
+    }
+    let firefox = found.iter().copied().find(gecko).filter(|_| wanted.is_none());
+    let found: Vec<&str> = found.iter().copied().filter(|n| !gecko(n)).collect();
+    let mut steps = chromium_steps(wanted, &found, folder, &page);
+    if let Some(name) = firefox {
+        steps.push(format!("in {name}:"));
+        steps.extend(fox_steps(name));
+    }
+    steps
+}
+
+fn chromium_steps(wanted: Option<&str>, found: &[&str], folder: &str, page: &dyn Fn(&str) -> String) -> Vec<String> {
     let (head, open) = match wanted {
         Some(name) => (format!("one manual step left in {name}:"), format!("open {} in {name}", page(name))),
         None if found.is_empty() => (
@@ -239,9 +265,10 @@ fn missing(name: &str, found: &[&str]) -> Option<String> {
         return None;
     }
     let page = crate::browsers::page(&name);
-    Some(if name == "firefox" || name == "safari" {
+    Some(if name == "safari" {
         format!(
-            "{name} does not work with Wisply: it needs a Chromium browser (Brave, Chrome, Edge, Opera, Vivaldi ...)"
+            "{name} does not work with Wisply: it needs a Chromium browser (Brave, Chrome, Edge, Opera, Vivaldi ...) \
+             or Firefox"
         )
     } else if crate::browsers::get(&name).is_some() {
         format!("{name} was not found on this computer: install it, or if it is there, load the extension at {page}")
@@ -301,8 +328,8 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     for dir in PURGE_DIRS {
         let _ = fs::remove_dir_all(home.join(dir));
     }
-    let host = place::host_json(home);
-    for file in PURGE_FILES.iter().map(|f| home.join(f)).chain([host]) {
+    let hosts = [place::host_json(home), place::gecko_host_json(home)];
+    for file in PURGE_FILES.iter().map(|f| home.join(f)).chain(hosts) {
         let _ = fs::remove_file(file);
     }
     println!("removed the browser link and the Wisply files in {} (memory and notes stay)", home.display());
@@ -323,6 +350,12 @@ mod tests {
         let all = manual_steps(None, &found, "C:/x/extension");
         assert_eq!(all[1], "  1. open brave://extensions in brave or opera://extensions in opera-gx");
         assert!(manual_steps(None, &[], "x")[1].contains("chrome://extensions (every Chromium browser"));
+        let fox = manual_steps(Some("firefox"), &["brave", "firefox"], "C:/x/extension");
+        assert_eq!(fox[1], "  1. open about:debugging#/runtime/this-firefox in firefox");
+        assert!(fox[3].contains("extension-firefox") && fox[3].contains("manifest.json"), "{}", fox[3]);
+        let both = manual_steps(None, &["brave", "firefox"], "C:/x/extension");
+        assert_eq!(both[1], "  1. open brave://extensions in brave");
+        assert_eq!(both[4], "in firefox:");
     }
 
     #[test]
@@ -337,7 +370,8 @@ mod tests {
         assert_eq!(missing("brave", &found), None);
         assert_eq!(missing("Edge", &found), None);
         assert!(missing("opera-gx", &found).unwrap().contains("opera://extensions/"));
-        assert!(missing("firefox", &found).unwrap().contains("does not work"));
+        assert!(missing("safari", &found).unwrap().contains("does not work"));
+        assert!(missing("firefox", &found).unwrap().contains("about:debugging"));
         assert!(missing("thorium", &found).unwrap().contains("chrome://extensions/"));
     }
 }
