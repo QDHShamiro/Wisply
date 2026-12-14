@@ -1,5 +1,5 @@
 {
-  "description": "Closes the tabs and apps Wisply opened when Claude finishes a reply (wisply config cleanup off keeps them), names a learned routine that fits the user's request, and keeps the Wisply memory: a short start summary, notes that fit a request, sessions queued for local learning (wisply memory off turns it off), and shortens long Bash logs, JSON, grep results and web pages to their important lines with the full text kept in ~/.wisply/headroom/out (a file ~/.wisply/headroom/off turns that off), and keeps a per-session table of files Claude read so an unchanged re-read comes back as a short stub and a huge whole-file view as its top, outline and end (a file ~/.wisply/headroom/reads-off turns that off), hints at Edit instead of Write on files already read, and after each edit names new weak spots wisply think finds in that file (~/.wisply/think/quick-off turns that off), and notes the plan steps and the last tool of each session in ~/.wisply/progress for the status line (wisply statusline set progress off hides it), and times each task and helper in ~/.wisply/progress/learned to show the time left (wisply statusline set time off hides it)",
+  "description": "Closes the tabs and apps Wisply opened when Claude finishes a reply (wisply config cleanup off keeps them), names a learned routine that fits the user's request, and keeps the Wisply memory: a short start summary, notes that fit a request, sessions queued for local learning (wisply memory off turns it off), and shortens long Bash logs, JSON, grep results and web pages to their important lines with the full text kept in ~/.wisply/headroom/out (a file ~/.wisply/headroom/off turns that off), and keeps a per-session table of files Claude read so an unchanged re-read comes back as a short stub and a huge whole-file view as its top, outline and end (a file ~/.wisply/headroom/reads-off turns that off), hints at Edit instead of Write on files already read, and after each edit names new weak spots wisply think finds in that file (~/.wisply/think/quick-off turns that off), and notes the plan steps and the last tool of each session in ~/.wisply/progress for the status line (wisply statusline set progress off hides it), and times each task and helper in ~/.wisply/progress/learned to show the time left (wisply statusline set time off hides it), and runs the prompt pyramid on a new build task the user typed: file edits wait until Claude looked at the code and the user answered its questions, and the end of the reply waits once for a check after the last edit (wisply config pyramid off turns it off)",
   "hooks": {
     "SessionStart": [
       {
@@ -30,15 +30,14 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; \"$L\" hook post",
-            "timeout": 5,
-            "async": true
+            "timeout": 5
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",
@@ -115,7 +114,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Grep|WebSearch|WebFetch|Read|Edit|Write|MultiEdit|NotebookEdit|TodoWrite|TaskCreate|TaskUpdate|update_plan",
+        "matcher": "Bash|Grep|Glob|WebSearch|WebFetch|Read|Edit|Write|MultiEdit|NotebookEdit|TodoWrite|TaskCreate|TaskUpdate|update_plan|Agent|Task|AskUserQuestion|ExitPlanMode|mcp__.*wisply.*",
         "hooks": [
           {
             "type": "command",

@@ -51,8 +51,10 @@ const SYSTEM: &[&str] = &[
     "local-url",
     "insight",
 ];
-const MEMORY: &[&str] =
-    &["remember", "recall", "forget", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code"];
+const MEMORY: &[&str] = &[
+    "remember", "recall", "forget", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code", "pyramid",
+    "example",
+];
 const MEMORY_LANE: &[&str] =
     &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
 const HOOK_LANE: &[&str] = &["suggest", "hook"];
@@ -254,9 +256,11 @@ mod tests {
     #[test]
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
-                    contacts cookies demo desktop dialog dismiss do doctor done downloads drag expect ext-reload fallback fetch fill focus forget forward \
-                    frames go grep group headless help hover improve inbox insight install js keep keys kit launch lean learn lint list listen local \
-                    log login mcp memory mobile more net notify open pc pdf peek phone press progress proof pupil rc read recall record reload remember \
+                    contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
+                    ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
+                    improve inbox insight install js keep keys kit launch lean learn lint list listen local log login \
+                    mcp memory mobile more net notify open pc pdf peek phone press progress proof pupil pyramid rc \
+                    read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";

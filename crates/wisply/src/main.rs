@@ -21,6 +21,7 @@ mod prewarn;
 mod proctree;
 mod progress;
 mod pupil;
+mod pyramid;
 mod reads;
 mod readstate;
 mod readview;

@@ -149,7 +149,7 @@ fn spawn_seed(home: &Path) {
 
 fn progress_field(home: &Path, input: &Value, cwd: Option<&Path>, time: u64, cfg: &Config) -> Option<String> {
     let folder = cwd.map(|c| c.to_string_lossy().into_owned());
-    crate::progress::field(home, input["session_id"].as_str(), folder.as_deref(), time, cfg.ascii)
+    crate::progress::field(home, input["session_id"].as_str(), folder.as_deref(), time, cfg.ascii, cfg.german)
 }
 
 fn wants_extras(cfg: &Config) -> bool {
