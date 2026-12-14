@@ -5,6 +5,15 @@ zip and `SHA256SUMS.txt`: up to 2.x `lighting.exe`, `lighting-macos`, `lighting-
 and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`, `wisply-linux-arm64`,
 `wisply.mcpb` and one archive per system with the window and the extension.
 
+## [Unreleased]
+
+### Added
+- More browsers built in: Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon and the Beta, Dev,
+  Canary and Nightly builds of Chrome, Edge and Brave.
+- Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
+  `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
+  `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
+
 ## [4.7.0] - 2026-12-10
 
 ### Added
