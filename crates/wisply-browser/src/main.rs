@@ -3,6 +3,8 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 mod block;
 mod cmds;
+#[cfg(not(windows))]
+mod filters;
 mod host;
 mod input;
 mod login;
@@ -167,6 +169,8 @@ impl Ui {
         let view = View { webview, window };
         #[cfg(windows)]
         engine::prepare(&view.webview, &self.browser, id, !shown);
+        #[cfg(not(windows))]
+        filters::block_ads(&view.webview, &self.downloads.with_file_name("filters"));
         self.views.insert(id, view);
         Ok(())
     }
