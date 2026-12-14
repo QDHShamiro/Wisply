@@ -190,4 +190,18 @@ async function dismiss(a, tab) {
   return 'ok (' + r.kind + ' "' + r.clicked + '")';
 }
 
-export { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss };
+async function pdf(a, tab) {
+  const tabId = await tabOf(tab);
+  await C.attach(tabId);
+  const r = await C.send(tabId, "Page.printToPDF", { printBackground: a.background !== false, landscape: !!a.landscape, preferCSSPageSize: true });
+  return { out: "ok", data: r.data };
+}
+
+async function cookies(a, tab) {
+  let url = a.url ? String(a.url) : "";
+  if (!url) url = (await chrome.tabs.get(await tabOf(tab))).url || "";
+  if (!/^https?:/.test(url)) throw new Error("cookies need a web page (http or https), this tab shows " + (url || "nothing") + " -> try: wisply cookies <url>");
+  return { out: "ok", url, cookies: await chrome.cookies.getAll({ url }) };
+}
+
+export { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies };

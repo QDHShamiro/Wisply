@@ -5,7 +5,7 @@ import { mediaAudio, shot, frames } from "./media.js";
 import { SETTLE_MAX_MS, stillBusy, withKeys, snap, text, table, wait, expect } from "./read.js";
 import { withDialog } from "./pagecall.js";
 import { proofStart, proofDrain, proofStop } from "./proof.js";
-import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss } from "./tools.js";
+import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies } from "./tools.js";
 
 const HOST = "dev.qdhshamiro.wisply";
 const VERSION = chrome.runtime.getManifest().version;
@@ -416,6 +416,10 @@ async function route(cmd, a, tab) {
       return consoleCmd(a, tab);
     case "viewport":
       return viewport(a, tab);
+    case "pdf":
+      return pdf(a, tab);
+    case "cookies":
+      return cookies(a, tab);
     case "dismiss":
       return dismiss(a, tab);
     default:

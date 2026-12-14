@@ -266,6 +266,31 @@ pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> O
     Ok(img.get("data").cloned().unwrap_or(Value::Null))
 }
 
+pub(super) fn pdf(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if !b.use_cdp {
+        return Err(format!("pdf needs the Windows engine -> try: {}", &USE_BRAVE[8..]));
+    }
+    let params = json!({"printBackground": a.get("background") != Some(&json!(false)),
+                        "landscape": on(a, "landscape"), "preferCSSPageSize": true});
+    let r = b.cdp(tab, "Page.printToPDF", params)?;
+    Ok(json!({"out": "ok", "data": r.get("data").cloned().unwrap_or(Value::Null)}))
+}
+
+pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if !b.use_cdp {
+        return Err(format!("cookies need the Windows engine -> try: {}", &USE_BRAVE[8..]));
+    }
+    let url = if s(a, "url").is_empty() { tab.url() } else { s(a, "url").to_string() };
+    if !url.starts_with("http") {
+        return Err(format!(
+            "cookies need a web page (http or https), this tab shows {} -> try: wisply cookies <url>",
+            if url.is_empty() { "nothing" } else { &url }
+        ));
+    }
+    let r = b.cdp(tab, "Network.getCookies", json!({"urls": [url]}))?;
+    Ok(json!({"out": "ok", "url": url, "cookies": r.get("cookies").cloned().unwrap_or(json!([]))}))
+}
+
 pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     if !b.use_cdp {
         return Err(format!("shot needs the Windows engine -> try: wisply shot screen, or {}", &USE_BRAVE[8..]));

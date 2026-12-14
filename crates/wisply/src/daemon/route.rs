@@ -16,7 +16,7 @@ const POST_VIEW: &[&str] = &[
 ];
 const FOREIGN: &[&str] = &[
     "snap", "text", "table", "read", "js", "fetch", "frames", "inbox", "unread", "listen", "watch", "net", "console",
-    "clip", "open",
+    "clip", "open", "cookies", "storage",
 ];
 const AIMED: &[&str] = &["click", "press", "type"];
 const MEDIA: &[&str] = &[

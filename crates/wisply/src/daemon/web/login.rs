@@ -8,7 +8,7 @@ use wisply_core::{Call, Fail};
 
 use super::super::Daemon;
 use super::super::ctx::{Ctx, now};
-use super::super::hosts::Host;
+use super::super::hosts::{Host, OWN};
 use super::sites::host_of;
 use super::{SNAP_LINES, launch, obj, out, secs};
 
@@ -146,6 +146,18 @@ fn sync_all(d: &Daemon) -> Result<String, Fail> {
     }
 }
 
+// The saved sign-ins live in the Wisply browser; other browsers fill with their own password manager.
+fn fills_here(brand: &str) -> bool {
+    brand.is_empty() || brand == OWN
+}
+
+fn not_here(brand: &str) -> Fail {
+    Fail::hint(
+        format!("this tab is in {brand}, and only the Wisply browser fills saved sign-ins"),
+        "let the password manager of that browser fill it, or wisply fill \"Email=...\" (wisply browser use wisply for the vault)",
+    )
+}
+
 pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let first = c.pos.first().map(String::as_str).unwrap_or("");
     let second = c.pos.get(1).map(String::as_str).unwrap_or("");
@@ -157,10 +169,14 @@ pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "copy" if !second.is_empty() => copy(d, &super::normalize_url(second)),
         "forget" | "import" | "copy" => Err(Fail::hint(format!("login {first} needs a value"), "wisply help login")),
         "" if ctx.tabs.is_empty() => vault(d, json!({"do": "list"})),
+        "" if !fills_here(&ctx.brand) => Err(not_here(&ctx.brand)),
         "" => out(d, ctx, "login", Map::new(), LOGIN_WAIT, SNAP_LINES),
         url => {
             let page = obj(json!({"url": super::normalize_url(url)}));
             out(d, ctx, "open", page, LOGIN_WAIT, SNAP_LINES)?;
+            if !fills_here(&ctx.brand) {
+                return Err(not_here(&ctx.brand));
+            }
             out(d, ctx, "login", Map::new(), LOGIN_WAIT, SNAP_LINES)
         }
     }
@@ -169,6 +185,13 @@ pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_wisply_browser_fills_from_the_vault() {
+        assert!(fills_here("") && fills_here(OWN));
+        assert!(!fills_here("brave"));
+        assert!(not_here("brave").text().contains("this tab is in brave"));
+    }
 
     #[test]
     fn sites_drop_www_and_google_stays() {
