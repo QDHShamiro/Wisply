@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::place::{HOST_NAME, host_json};
+use super::place::{HOST_NAME, gecko_host_json, host_json};
 use crate::browsers;
 
 const BROADCAST_MS: u32 = 2000;
@@ -76,24 +76,31 @@ fn host_key(base: &str) -> String {
     format!(r"{base}\NativeMessagingHosts\{HOST_NAME}")
 }
 
-fn bases() -> Vec<&'static str> {
-    let mut all: Vec<&str> = browsers::all().iter().flat_map(|b| b.hosts.iter().copied()).collect();
+/// Every registry base once, and whether Firefox reads it (Software\Mozilla and the forks' keys).
+fn bases() -> Vec<(&'static str, bool)> {
+    let mut all: Vec<(&str, bool)> =
+        browsers::all().iter().flat_map(|b| b.hosts.iter().map(|h| (*h, b.gecko()))).collect();
     all.sort_unstable();
-    all.dedup();
+    all.dedup_by_key(|(base, _)| *base);
     all
 }
 
 pub fn register(home: &Path, _installed: &[&str]) -> Vec<&'static str> {
-    let target = host_json(home).display().to_string();
+    let chromium = host_json(home).display().to_string();
+    let firefox = gecko_host_json(home).display().to_string();
     let done: Vec<&str> = bases()
         .into_iter()
-        .filter(|base| create(&host_key(base)).and_then(|k| set(&k, PCWSTR::null(), REG_SZ, &target)).is_ok())
+        .filter(|(base, gecko)| {
+            let target = if *gecko { &firefox } else { &chromium };
+            create(&host_key(base)).and_then(|k| set(&k, PCWSTR::null(), REG_SZ, target)).is_ok()
+        })
+        .map(|(base, _)| base)
         .collect();
     browsers::all().iter().filter(|b| b.hosts.iter().any(|h| done.contains(h))).map(|b| b.name).collect()
 }
 
 pub fn unregister() {
-    for base in bases() {
+    for (base, _) in bases() {
         let full = HSTRING::from(host_key(base));
         let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &full) };
     }
@@ -192,8 +199,13 @@ mod tests {
     fn every_browser_gets_a_host_key_and_shared_keys_are_written_once() {
         let all = bases();
         for base in [r"Software\Google\Chrome", r"Software\Vivaldi", r"Software\Microsoft\Edge", r"Software\Chromium"] {
-            assert_eq!(all.iter().filter(|b| **b == base).count(), 1, "{base}");
+            assert_eq!(all.iter().filter(|b| b.0 == base).count(), 1, "{base}");
         }
+        assert_eq!(
+            all.iter().filter(|b| b.0 == r"Software\Mozilla").collect::<Vec<_>>(),
+            [&(r"Software\Mozilla", true)]
+        );
+        assert!(all.contains(&(r"Software\Google\Chrome", false)));
         assert_eq!(host_key(r"Software\Vivaldi"), format!(r"Software\Vivaldi\NativeMessagingHosts\{HOST_NAME}"));
         assert_eq!(browser_path("no-such-browser"), None);
         assert!(read(HKEY_CURRENT_USER, "Environment", "Path").is_none_or(|p| !p.is_empty()));

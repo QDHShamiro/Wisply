@@ -81,7 +81,7 @@ Where another tool is still shorter, and what was not measured: [Honest numbers]
 | | |
 |---|---|
 | 💻 **A computer** | Windows 10/11, macOS or Linux |
-| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; any other Chromium browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)). Firefox does not work |
+| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; Firefox, LibreWolf, Zen, Floorp, Waterfox; any other browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)) |
 | 🤖 **An AI app** | Claude Code, Codex, Cursor, VS Code, Claude Desktop or any other MCP client |
 
 Nothing else. No Python, no Node, no account. Wisply is one program.
@@ -950,7 +950,9 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 | `cannot script this page` (brave://, Web Store) | `wisply snap w1 --web` controls the browser window instead |
 | Something hangs | `wisply stop`; the next call starts fresh |
 
-- Firefox is not supported (no `debugger` extension API). No iPhone.
+- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, and pdf, net, console,
+  viewport, dialog, drag and proof video need a Chromium browser. Its add-on is loaded as a temporary one for now
+  ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.
 - Linux: everything works on X11 and is tested there on every push. Under Wayland the basics work (AT-SPI, ydotool,

@@ -47,7 +47,7 @@ Otras apps: [Install](README.md#install).
 
 ## Qué necesitas
 
-Windows 10/11, macOS o Linux · Brave, Chrome o Edge (Firefox no funciona) · una app de IA con MCP. Sin Python, sin
+Windows 10/11, macOS o Linux · Brave, Chrome, Edge o Firefox · una app de IA con MCP. Sin Python, sin
 Node, sin cuenta.
 
 ## Seguridad
