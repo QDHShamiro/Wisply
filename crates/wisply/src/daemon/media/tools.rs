@@ -2,7 +2,7 @@ use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,9 @@ const FFMPEG_SPOTS: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe", "/opt/homebrew/bin/
 const TICK: Duration = Duration::from_millis(50);
 const ERR_CHARS: usize = 160;
 const FETCH_WAIT: Duration = Duration::from_secs(30);
+const START_WAIT: Duration = Duration::from_secs(20);
+
+static STARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("tag"));
 static CUE: LazyLock<Regex> =
@@ -68,13 +71,42 @@ pub fn need_ffmpeg(home: &Path) -> Result<PathBuf, Fail> {
     })
 }
 
+/// True when the program answers `--version`. A pip launcher whose Python was removed is still on PATH but
+/// ends at once without a word; only programs that answered are remembered, so a repaired one counts next time.
+pub fn starts(exe: &Path) -> bool {
+    if STARTS.lock().is_ok_and(|seen| seen.iter().any(|p| p == exe)) {
+        return true;
+    }
+    let ok = run(exe, &["--version".to_string()], START_WAIT).is_ok_and(|r| r.ok && !r.out.trim().is_empty());
+    if ok && let Ok(mut seen) = STARTS.lock() {
+        seen.push(exe.to_path_buf());
+    }
+    ok
+}
+
+/// A yt-dlp on PATH that does not start, so Wisply uses its own copy instead.
+pub fn broken_ytdlp() -> Option<PathBuf> {
+    which("yt-dlp").filter(|p| !starts(p))
+}
+
 pub fn ytdlp(home: &Path) -> Result<PathBuf, Fail> {
     let own = home.join("bin").join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
-    own.is_file().then_some(own).or_else(|| which("yt-dlp")).ok_or_else(|| {
-        Fail::hint(
+    if own.is_file() {
+        return Ok(own);
+    }
+    let system = which("yt-dlp");
+    if let Some(path) = system.as_ref().filter(|p| starts(p)) {
+        return Ok(path.clone());
+    }
+    Err(match system {
+        Some(bad) => Fail::hint(
+            format!("yt-dlp at {} does not start (its Python is probably gone)", bad.display()),
+            "wisply doctor --fix (gets Wisply its own copy)",
+        ),
+        None => Fail::hint(
             "yt-dlp is not installed",
             if cfg!(windows) { "winget install yt-dlp.yt-dlp" } else { "install yt-dlp" },
-        )
+        ),
     })
 }
 
