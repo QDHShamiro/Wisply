@@ -375,7 +375,7 @@ fn ember_jobs_run_through_claude_code_and_need_ember_on() {
     assert!(super::ember_with("ember", "codex".into(), true).unwrap_err().contains("not Codex"));
     assert!(super::ember_with("ember", "auto".into(), false).unwrap_err().contains("wisply ember setup"));
     assert_eq!(super::ember_with("haiku", "codex".into(), false).unwrap(), "codex", "other models keep their app");
-    let ask = parse(&s(&["sum it up", "--model", "Ember"])).unwrap();
+    let ask = parse(&s(&["sum it up", "--check", "c", "--model", "Ember"])).unwrap();
     assert_eq!(ask.model.as_deref(), Some("ember"));
     assert!(parse(&s(&["x", "--model", "gpt"])).unwrap_err().contains("ember"));
 }
