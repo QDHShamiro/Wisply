@@ -15,11 +15,13 @@ pub(in crate::daemon) mod handoff;
 mod hook;
 pub mod index;
 mod insight;
+mod keep;
 pub mod learn;
 mod learner;
 mod ledger;
 mod list;
 mod listview;
+mod pins;
 mod projects;
 mod pyramid;
 pub(super) mod room;
@@ -33,14 +35,14 @@ mod wiki;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::thread;
 use std::time::Duration;
 
 use wisply_core::{Call, Fail};
 use wisply_memory::{
-    DbResult, Hit, NewNote, Note, Store, Todo, date, day, mentions, oneline, project_of, scrub, short, snippet, terms,
-    words,
+    DbResult, Hit, Note, Store, Todo, date, day, mentions, oneline, project_of, short, snippet, terms, words,
 };
+
+use keep::{TITLE_MAX, keep, remember, save_note};
 
 use super::Daemon;
 use super::ctx::Ctx;
@@ -51,14 +53,12 @@ const LINE: usize = 100;
 const BODY_LINE: usize = 56;
 const TODO_HITS: usize = 2;
 const RECALL_COST: usize = 150;
-const TITLE_MAX: usize = 160;
 const SESSION_CHARS: usize = 8;
 const FILES_SHOWN: usize = 8;
 const TASK_SHORT: usize = 80;
 const LONG_TODOS: usize = 15;
 const DIGEST_PER_LIST: usize = 5;
 const QUERY_BUDGET: Duration = Duration::from_secs(4);
-const EMBED_BUDGET: Duration = Duration::from_secs(10);
 
 thread_local! {
     static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
@@ -69,6 +69,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "recall" => recall(d, ctx, c),
         "remember" => remember(d, ctx, c),
         "forget" => forget(d, c),
+        "pins" => pins::pins(d, ctx, c),
         "group" => group::group(d, c),
         "todo" => list::todo(d, ctx, c),
         "bug" => list::bug(d, ctx, c),
@@ -151,7 +152,7 @@ fn full_note(n: &Note, groups: &[String]) -> String {
     });
     let session: String = n.session.chars().take(SESSION_CHARS).collect();
     format!(
-        "#{} {} {} [{}, {}, {}]\n{}{}{}{}",
+        "#{} {} {} [{}, {}, {}]\n{}{}{}{}{}{}",
         n.id,
         date(n.updated),
         n.kind,
@@ -162,6 +163,8 @@ fn full_note(n: &Note, groups: &[String]) -> String {
         if n.body.is_empty() { String::new() } else { format!("\n{}", n.body) },
         if files.is_empty() { String::new() } else { format!("\nfiles: {files}") },
         if groups.is_empty() { String::new() } else { format!("\ngroups: {}", groups.join(", ")) },
+        if n.pinned { "\npinned" } else { "" },
+        if n.superseded_by == 0 { String::new() } else { format!("\nreplaced by #{}", n.superseded_by) },
     )
 }
 
@@ -186,6 +189,7 @@ fn open_note(d: &Daemon, ctx: &Ctx, id: i64) -> Result<String, Fail> {
     let found = with_store(d, |s| {
         let Some(n) = s.note(id)? else { return Ok(None) };
         s.touch(&[id])?;
+        s.opened(id)?;
         s.used(&[id], &ctx.sid, "open")?;
         let groups = s.groups_of(&[id])?.remove(&id).unwrap_or_default();
         Ok(Some(full_note(&n, &groups)))
@@ -224,7 +228,12 @@ fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &Hash
     let limit = number(c, "max")?.filter(|n| *n > 0).map_or(RECALL_MAX, |n| usize::try_from(n).unwrap_or(RECALL_MAX));
     let scope = if c.on("all") { "" } else { here.as_str() };
     let (hits, groups, mut todos) = with_store(d, |s| {
-        let hits = s.search_in(text, scope, limit, vec.as_deref(), 0.0, only.map(|(_, ids)| ids))?;
+        let only = only.map(|(_, ids)| ids);
+        let hits = if c.on("all") {
+            s.search_every(text, scope, limit, vec.as_deref(), 0.0, only)?
+        } else {
+            s.search_in(text, scope, limit, vec.as_deref(), 0.0, only)?
+        };
         let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
         s.touch(&ids)?;
         s.used(&ids, &ctx.sid, "search")?;
@@ -287,45 +296,6 @@ fn first_sentence(text: &str) -> &str {
         prev = ch;
     }
     text
-}
-
-fn remember(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
-    let (group, said) = group::split(c, group::Where::Lead);
-    let text = scrub(&said);
-    if text.chars().count() < 4 {
-        return Err(Fail::hint("what should Wisply remember?", "wisply remember \"Brave is the only browser\""));
-    }
-    let kind = c.val("kind").filter(|k| !k.is_empty()).unwrap_or("fact");
-    let id = keep(d, ctx, text, kind, &project(ctx, c))?;
-    let groups = wisply_memory::group_names(group.as_deref().unwrap_or(""));
-    if groups.is_empty() {
-        return Ok(format!("remembered #{id} (wisply forget {id} undoes it)"));
-    }
-    with_store(d, |s| s.group_add(&[id], &groups, wisply_memory::BY_USER))?;
-    Ok(format!("remembered #{id} in {} (wisply forget {id} undoes it)", groups.join(", ")))
-}
-
-fn keep(d: &Daemon, ctx: &Ctx, text: String, kind: &str, here: &str) -> Result<i64, Fail> {
-    let first = first_sentence(&text);
-    let title = if first.chars().count() <= TITLE_MAX { first.to_string() } else { oneline(&text, TITLE_MAX) };
-    let body = if text == title { "" } else { text.as_str() };
-    let new = NewNote { project: here, kind, title: &title, body, source: "user", session: &ctx.sid };
-    save_note(d, &new, text.clone())
-}
-
-/// Saves a note and embeds `text` for it in the background.
-fn save_note(d: &Daemon, new: &NewNote, text: String) -> Result<i64, Fail> {
-    let id = with_store(d, |s| s.add_note(new))?.ok_or_else(|| Fail::new("nothing to remember"))?;
-    let home = d.home.clone();
-    let _ = thread::Builder::new().name("embed".into()).spawn(move || {
-        if let Ok(mut vecs) = embed::embed(&home, std::slice::from_ref(&text), false, EMBED_BUDGET)
-            && let Some(v) = vecs.pop()
-            && let Ok(mut s) = Store::open(&home)
-        {
-            let _ = s.save_vecs(&[(id, v)]);
-        }
-    });
-    Ok(id)
 }
 
 fn forget(d: &Daemon, c: &Call) -> Result<String, Fail> {
