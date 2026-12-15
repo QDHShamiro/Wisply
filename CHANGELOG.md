@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-15
+
 ### Added
 - `wisply job "<task>" --check "<command>"` hands a routine job to a cheap helper in the background: a learned kit
   tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check command (`job_model auto`), or Codex
@@ -51,6 +53,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Fixed
 - `wisply login` in a tab of another browser said "unknown browser command login"; it now says that only the Wisply
   browser fills saved sign-ins and what to use instead.
+
+### Fixed
+- The prompt pyramid now arms on short build tasks for you: "bau mir einen Pomodoro-Timer", "mach mir eine Rechnung
+  als HTML" or "build me a habit tracker" named no known thing and stayed under ten words, so the gate stayed off on
+  half of the blind-test tasks. More objects count (timer, tracker, planer, converter, quiz, kalender, manager, ...),
+  and lists, summaries, messages and plans stay small chores.
+- The graph no longer turns into a white area when the window loses WebGL: it reloads once without the glow, a failed
+  start is remembered for the next launch, and a window that cannot draw says so.
+
+### Changed
+- Specs moved to docs/specs and the translated READMEs to docs/i18n.
 
 ## [4.7.0] - 2026-12-10
 
