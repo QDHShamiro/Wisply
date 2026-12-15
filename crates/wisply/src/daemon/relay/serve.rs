@@ -171,6 +171,8 @@ fn answer_with_fallback(home: &Path, body: &Value, out: &mut impl Write) {
     }
     let model = body["model"].as_str().unwrap_or("");
     let mut need = need_for(home, body, model);
+    // Ember is the model on this PC: what is sent to it never goes to a provider on the internet.
+    need.private |= model == ember::MODEL;
     let key = if need.small {
         ("fallback_small_chain", DEFAULT_SMALL_CHAIN)
     } else {

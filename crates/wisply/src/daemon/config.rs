@@ -18,7 +18,7 @@ const ASR_MODES: [&str; 2] = ["local", "groq"];
 /// `job_*` keys: when heavy jobs wait for an idle PC, which helper model starts and which AI app runs it.
 const JOB_CHOICES: [(&str, &[&str]); 3] = [
     ("job_idle", &["auto", "always", "off"]),
-    ("job_model", &["auto", "haiku", "sonnet"]),
+    ("job_model", &["auto", "haiku", "sonnet", "ember"]),
     ("job_with", &["auto", "claude", "codex"]),
 ];
 const RISK_WORDS: &[&str] = &[
@@ -374,7 +374,7 @@ browser = \"auto\""
         assert_eq!(fail(&["window", "maybe"]), "err: window is on or off -> try: wisply config window on");
         assert_eq!(
             fail(&["job_model", "opus"]),
-            "err: job_model is one of auto, haiku, sonnet -> try: wisply config job_model auto"
+            "err: job_model is one of auto, haiku, sonnet, ember -> try: wisply config job_model auto"
         );
         assert_eq!(command(&h, &args(&["job_with", "Codex"])).unwrap(), ("job_with = \"codex\"".into(), true));
         assert_eq!(command(&h, &args(&["job_hint", "off"])).unwrap(), ("job_hint = false".into(), true));

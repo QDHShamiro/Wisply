@@ -101,7 +101,7 @@ fn number(cfg: &Map<String, Value>, key: &str, fallback: u64) -> u64 {
         .unwrap_or(fallback)
 }
 
-fn local_url(cfg: &Map<String, Value>) -> String {
+pub fn local_url(cfg: &Map<String, Value>) -> String {
     let url = config::text(cfg, "fallback_local_url");
     if url.trim().is_empty() { DEFAULT_LOCAL_URL.to_string() } else { url.trim().to_string() }
 }
@@ -234,6 +234,29 @@ fn log_tail(home: &Path) -> String {
     text[start..].split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// While this file exists the status line shows "Ember loading".
+pub fn loading_mark(home: &Path) -> PathBuf {
+    local_state::dir(home).join("ember.loading")
+}
+
+/// The loading mark for as long as the server loads, gone on every way out.
+struct Loading(PathBuf);
+
+impl Loading {
+    fn mark(home: &Path) -> Loading {
+        let path = loading_mark(home);
+        let _ = std::fs::create_dir_all(local_state::dir(home));
+        let _ = std::fs::write(&path, "");
+        Loading(path)
+    }
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn ours_alive() -> Option<u32> {
     lock(&SERVER).as_ref().map(|s| s.pid).filter(|pid| sys::alive(*pid))
 }
@@ -258,6 +281,7 @@ pub fn ensure(home: &Path) -> Result<(), String> {
         Some(pid) => pid,
         None => start(home, &cfg, &base)?,
     };
+    let _loading = Loading::mark(home);
     let until = Instant::now() + LOAD_WAIT;
     while Instant::now() < until {
         if healthy(&base) {

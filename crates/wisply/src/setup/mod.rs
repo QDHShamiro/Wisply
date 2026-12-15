@@ -30,6 +30,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     if let Some(at) = args.iter().position(|a| a == "--models") {
         return models_only(&args[at + 1..]);
     }
+    if first == "setup" && args.get(1).is_some_and(|a| a == "ember") {
+        let rest: Vec<String> = ["setup".to_string()].into_iter().chain(args[2..].iter().cloned()).collect();
+        return crate::ember::run(home, &rest);
+    }
     let global = flag("--register") || wisply_proto::home_var().is_none();
     let done = match first {
         "uninstall" => uninstall(home, flag("--purge"), global),
