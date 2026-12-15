@@ -173,7 +173,7 @@ impl Store {
     }
 
     pub fn merge_note(&mut self, n: &NewNote, files: &[String]) -> rusqlite::Result<Option<(i64, bool)>> {
-        for hit in self.search(n.title, n.project, 3, None, 0.0)? {
+        for hit in self.search_every(n.title, n.project, 3, None, 0.0, None)? {
             let r = hit.note;
             if r.project == n.project
                 && !FILE_SOURCES.contains(&r.source.as_str())

@@ -12,7 +12,7 @@ use wisply_memory::{DRAFTS_MAX, DbResult, Hit, Store, date, day, now, oneline, p
 
 use super::super::ctx::Ctx;
 use super::super::{Daemon, config, routines};
-use super::{LINE, embed, keep, todo_line, todo_list, with_store};
+use super::{LINE, embed, keep, pins, todo_line, todo_list, with_store};
 
 const START_TODOS: usize = 12;
 const START_SESSIONS: usize = 3;
@@ -177,6 +177,7 @@ fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<St
         "Wisply after the summary ({}): wisply recall \"<words>\" searches your notes, wisply todo tracks work.",
         if here.is_empty() { "no project" } else { here }
     )];
+    lines.extend(pins::block(s, here, &mut ids));
     lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, &mut ids));
     let mut notes: Vec<(i64, String)> = Vec::new();
     if !goal.trim().is_empty() {
@@ -252,6 +253,7 @@ pub(super) fn start_text(s: &mut Store, here: &str, commits: Vec<String>, sid: &
         }
     }
     lines.extend(commits);
+    lines.extend(pins::block(s, here, &mut ids));
     lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, &mut ids));
     lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, &mut ids));
     s.used(&ids, sid, "start")?;
@@ -400,7 +402,8 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
     {
         let said = wisply_memory::scrub(&wisply_memory::fact(&m[1]));
         let shown = oneline(&said, 90);
-        let id = keep(d, ctx, said, "preference", &project_of(&ctx.cwd))?;
+        // The prompt hook has 3 s, so only the cheap same-text check runs here.
+        let id = keep(d, ctx, said, "preference", &project_of(&ctx.cwd))?.id();
         return Ok((
             format!("Wisply memory saved #{id}: \"{shown}\" (wisply forget {id} if that was not meant to be kept)"),
             None,
