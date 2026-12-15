@@ -65,13 +65,16 @@ const SAME: &[(&str, &str)] = &[
     ("search_code", "code"),
     ("code_search", "code"),
     ("symbols", "code"),
+    ("hear", "listen"),
+    ("transcribe", "listen"),
+    ("speech_to_text", "listen"),
+    ("sleep", "wait"),
+    ("url", "tabs"),
+    ("apps", "windows"),
 ];
 
 const GUESS: &[(&str, &str)] = &[
     ("find", "snap -f \"word\" (page), code <name> (code) or recall \"words\" (memory)"),
-    ("url", "tabs (every tab with its URL)"),
-    ("sleep", "wait <ms|\"text\"> (milliseconds: wait 2000)"),
-    ("apps", "windows (open apps) or launch <app>"),
     ("chat", "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\""),
     ("exec", "codemode --file x.js (shell, files and wisply steps in one call) or js <code> (JavaScript in the page)"),
     (
@@ -82,9 +85,6 @@ const GUESS: &[(&str, &str)] = &[
     ("bash", "codemode --file x.js (shell, files and wisply steps in one call)"),
     ("run_command", "codemode --file x.js (shell, files and wisply steps in one call)"),
     ("notes", "remember \"fact\" (keep it) or recall \"words\" (find it)"),
-    ("hear", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
-    ("transcribe", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
-    ("speech_to_text", "listen <link|file> (speech to text, --local stays on this PC) or pupil hear <file>"),
     ("ocr", "read app:Name (the text of an app window) or read <url|file.pdf>"),
     ("new_tab", "open <url> -n (a new tab)"),
     ("new_page", "open <url> -n (a new tab)"),
@@ -148,6 +148,11 @@ mod tests {
             ("note", "remember"),
             ("search-code", "code"),
             ("symbols", "code"),
+            ("hear", "listen"),
+            ("Transcribe", "listen"),
+            ("sleep", "wait"),
+            ("url", "tabs"),
+            ("apps", "windows"),
         ];
         for (word, real) in cases {
             assert_eq!(same(word, never), Some(real), "{word}");
@@ -157,7 +162,7 @@ mod tests {
     #[test]
     fn real_commands_and_unclear_words_are_never_renamed() {
         assert_eq!(same("snap", |n| n == "snap"), None);
-        for word in ["sleep", "exec", "find", "zzz", "hear", "notes", ""] {
+        for word in ["exec", "find", "zzz", "notes", "restart", ""] {
             assert_eq!(same(word, never), None, "{word}");
         }
     }
@@ -166,8 +171,8 @@ mod tests {
     fn unclear_words_get_a_hint_not_a_run() {
         assert!(guess("exec").is_some_and(|h| h.starts_with("codemode --file")));
         assert!(guess("browser-new-tab").is_some_and(|h| h.starts_with("open <url> -n")));
-        assert!(guess("Transcribe").is_some_and(|h| h.contains("pupil hear")));
-        assert!(guess("sleep").is_some_and(|h| h.contains("wait 2000")));
+        assert!(guess("notes").is_some_and(|h| h.contains("recall")));
+        assert_eq!(guess("hear"), None);
         assert_eq!(guess("snap"), None);
     }
 }

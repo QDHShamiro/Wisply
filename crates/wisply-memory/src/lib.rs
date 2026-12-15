@@ -13,12 +13,14 @@ mod list;
 mod nindex;
 mod page;
 mod pages;
+mod pins;
 mod project;
 pub mod projects;
 mod rank;
 mod start;
 mod store;
 mod text;
+mod tidy;
 mod transcript;
 mod uses;
 mod vault;
@@ -41,11 +43,13 @@ pub use list::{
     WAITS, prio_of, valid,
 };
 pub use pages::{WIKI_KINDS, render as render_page, safe_name, template, write_draft, write_session};
+pub use pins::PIN_MAX;
 pub use project::{know, project_of, root_of};
 pub use rank::{mentions, snippet, terms, words};
 pub use start::{Counts, DRAFTS_MAX, Session};
 pub use store::{Hit, NewNote, Note, Store, VEC_DIM, date, day, now};
 pub use text::{fact, fts_query, oneline, scrub, short, similar, stop_word};
+pub use tidy::{Kept, STALE_DAYS, Tidy, note_hash};
 pub use transcript::{
     CHUNK_CHARS, Condensed, Style, chunks, chunks_of, condense, condense_as, decisive, project_of_files,
     project_of_work,
