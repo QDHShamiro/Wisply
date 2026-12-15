@@ -233,7 +233,7 @@ fn fetch(url: &str, part: &Path, size: u64, name: &str, say: &mut dyn FnMut(Stri
     out.flush().map_err(|e| e.to_string())
 }
 
-fn tar_exe() -> PathBuf {
+pub fn tar_exe() -> PathBuf {
     if cfg!(windows) {
         let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:/Windows"), PathBuf::from);
         let sys = root.join("System32").join("tar.exe");

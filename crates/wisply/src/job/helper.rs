@@ -111,6 +111,10 @@ fn claude(home: &Path, job: &Job, exe: &Path, model: &str) -> Result<Command, St
     let tools = if job.edit.is_empty() { "Bash,Read,Glob,Grep" } else { "Bash,Read,Glob,Grep,Edit,Write" };
     let budget = if model == "haiku" { "1.0" } else { "3.0" };
     let mut cmd = Command::new(exe);
+    if model == crate::daemon::EMBER_MODEL {
+        // The helper reads no user settings (`--setting-sources project`), so it learns the Weiche from here.
+        cmd.env("ANTHROPIC_BASE_URL", crate::daemon::auto::url_of(&crate::daemon::config::load(home)));
+    }
     cmd.args(["-p", "--model", model, "--output-format", "stream-json", "--verbose", "--setting-sources", "project"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", budget, "--tools", tools, "--allowedTools", tools])

@@ -18,7 +18,7 @@ const ASR_MODES: [&str; 2] = ["local", "groq"];
 /// `job_*` keys: when heavy jobs wait for an idle PC, which helper model starts and which AI app runs it.
 const JOB_CHOICES: [(&str, &[&str]); 3] = [
     ("job_idle", &["auto", "always", "off"]),
-    ("job_model", &["auto", "haiku", "sonnet"]),
+    ("job_model", &["auto", "haiku", "sonnet", "ember"]),
     ("job_with", &["auto", "claude", "codex"]),
 ];
 const RISK_WORDS: &[&str] = &[
@@ -96,6 +96,16 @@ fn defaults() -> Map<String, Value> {
         ("fallback_ask_wait", json!(90)),
         ("fallback_custom", json!("[]")),
         ("fallback_upstream", json!("")),
+        ("ember", json!(false)),
+        ("ember_plus", json!(true)),
+        ("ember_server", json!("")),
+        ("ember_model", json!("")),
+        ("ember_args", json!("")),
+        ("ember_idle_min", json!(15)),
+        ("ember_ram_mb", json!(20000)),
+        ("ember_tools", json!(super::relay::EMBER_TOOLS)),
+        ("ember_tool_chars", json!(1500)),
+        ("ember_effort", json!("auto")),
         ("agents_work", json!("")),
         ("agents_lock", json!("")),
         ("phone_api", json!(false)),
@@ -298,10 +308,10 @@ fn rc_changed(home: &Path, key: &str) -> Option<String> {
 
 /// A change of the Wisply Auto keys takes effect at once: the Weiche starts or the Claude settings follow.
 fn auto_changed(home: &Path, key: &str) -> Option<String> {
-    if !matches!(key, "auto" | "auto_port" | "auto_pick") {
+    if !matches!(key, "auto" | "auto_port" | "auto_pick" | "ember") {
         return None;
     }
-    if key != "auto_pick" {
+    if !matches!(key, "auto_pick" | "ember") {
         super::auto::start(home.to_path_buf());
     }
     super::auto::sync(home)
@@ -364,7 +374,7 @@ browser = \"auto\""
         assert_eq!(fail(&["window", "maybe"]), "err: window is on or off -> try: wisply config window on");
         assert_eq!(
             fail(&["job_model", "opus"]),
-            "err: job_model is one of auto, haiku, sonnet -> try: wisply config job_model auto"
+            "err: job_model is one of auto, haiku, sonnet, ember -> try: wisply config job_model auto"
         );
         assert_eq!(command(&h, &args(&["job_with", "Codex"])).unwrap(), ("job_with = \"codex\"".into(), true));
         assert_eq!(command(&h, &args(&["job_hint", "off"])).unwrap(), ("job_hint = false".into(), true));

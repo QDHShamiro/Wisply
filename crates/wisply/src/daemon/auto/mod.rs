@@ -74,11 +74,24 @@ pub fn start(home: PathBuf) {
     let _ = thread::Builder::new().name("auto".into()).spawn(move || serve(&listener, &ctx));
 }
 
+/// Room the local model leaves for the answer; the rest is the window Claude Code may fill before it compacts.
+const EMBER_ANSWER_ROOM: u64 = 8_192;
+const EMBER_DEFAULT_CTX: u64 = 65_536;
+
+/// The window of the local model when the entry "Ember" is on.
+fn ember_window(cfg: &serde_json::Map<String, Value>) -> Option<u64> {
+    if !config::on(cfg, "ember") {
+        return None;
+    }
+    let ctx = cfg.get("fallback_local_ctx").and_then(Value::as_u64).filter(|n| *n > 0).unwrap_or(EMBER_DEFAULT_CTX);
+    Some(ctx.saturating_sub(EMBER_ANSWER_ROOM).max(EMBER_ANSWER_ROOM))
+}
+
 fn port_of(cfg: &serde_json::Map<String, Value>) -> u16 {
     config::text(cfg, "auto_port").parse::<u16>().unwrap_or(47851)
 }
 
-fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
+pub fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
     format!("http://127.0.0.1:{}", port_of(cfg))
 }
 
@@ -146,7 +159,8 @@ pub fn sync(home: &std::path::Path) -> Option<String> {
         }) {
             return Some("Wisply Auto: the Weiche does not answer yet, so the Claude settings are left alone (run `wisply setup` again)".into());
         }
-        let (changed, own) = crate::setup::auto::on(&file, &url, config::on(&cfg, "auto_pick")).ok()?;
+        let (changed, own) =
+            crate::setup::auto::on(&file, &url, config::on(&cfg, "auto_pick"), ember_window(&cfg)).ok()?;
         if let Some(own) = own {
             let _ = config::command(home, &["auto_upstream".into(), own]);
         }
@@ -258,12 +272,17 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
     if req.path() == "/wisply-auto/health" {
         return http::reply(&mut conn, 200, "text/plain", "ok");
     }
+    let ember = config::on(&config::load(&ctx.home), "ember");
+    if ember && asks_ember(&req) {
+        return to_ember(ctx, &req, &mut conn, None);
+    }
     let (body, chosen) = route(ctx, &req);
     if let Some(c) = chosen.as_ref().filter(|c| c.routed) {
         record::last(&ctx.home, ctx.record, c);
     }
     let started = std::time::Instant::now();
-    let hold = chosen.as_ref().is_some_and(|c| c.routed);
+    // With Ember on, a refusal is kept back too: the usage limit goes to the local model instead.
+    let hold = chosen.as_ref().is_some_and(|c| c.routed) || (ember && is_messages(&req));
     let sent = forward::forward(&mut conn, &req, body, &ctx.upstream, hold);
     let (done, chosen) = match sent {
         Ok(done) if done.refused.is_some() => match retry(ctx, &req, chosen.as_ref(), done.status, &mut conn) {
@@ -277,9 +296,61 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
         record::finish(&ctx.home, ctx.record, chosen, done.status, &done.usage, started.elapsed());
     }
     if let Some(text) = &done.refused {
+        if ember && done.limit {
+            // The status line of an Auto session then shows `Auto→Ember`.
+            if let Some(c) = chosen.as_ref().filter(|c| c.routed) {
+                let moved = record::Chosen { model: super::relay::EMBER_MODEL.into(), effort: None, ..c.clone() };
+                record::last(&ctx.home, ctx.record, &moved);
+            }
+            return to_ember(ctx, &req, &mut conn, Some((done.status, text.clone())));
+        }
         // No fallback took it: tell Claude exactly what Anthropic said.
         http::reply(&mut conn, done.status, "application/json", text);
     }
+}
+
+fn is_messages(req: &Request) -> bool {
+    req.method == "POST" && req.path().starts_with("/v1/messages")
+}
+
+/// A request for the entry "Ember".
+fn asks_ember(req: &Request) -> bool {
+    is_messages(req)
+        && serde_json::from_slice::<Value>(&req.body)
+            .is_ok_and(|b| b.get("model").and_then(Value::as_str) == Some(super::relay::EMBER_MODEL))
+}
+
+/// Sends the request to the relay's free lane, where the local model answers. `limited` is Anthropic's answer when
+/// the Claude limit is the reason: if the local model cannot take over either, Claude Code gets that answer as before.
+fn to_ember(ctx: &Ctx, req: &Request, conn: &mut TcpStream, limited: Option<(u16, String)>) {
+    let lane = match super::relay::ember_lane(&ctx.home) {
+        Ok(lane) => lane,
+        Err(e) => {
+            return match limited {
+                Some((status, text)) => http::reply(conn, status, "application/json", &text),
+                None => http::error(conn, 502, &format!("ember: the relay does not start: {e}")),
+            };
+        }
+    };
+    match forward::forward(conn, req, as_ember(&req.body), &lane, true) {
+        Ok(done) => {
+            if let Some(text) = done.refused {
+                let (status, text) = limited.unwrap_or((done.status, text));
+                http::reply(conn, status, "application/json", &text);
+            }
+        }
+        Err(e) => match limited {
+            Some((status, text)) => http::reply(conn, status, "application/json", &text),
+            None => http::error(conn, 502, &format!("ember: {e}")),
+        },
+    }
+}
+
+/// The request with Ember as its model: the relay then keeps it on this PC, also when the Claude limit sent it.
+fn as_ember(raw: &[u8]) -> Vec<u8> {
+    let Ok(mut body) = serde_json::from_slice::<Value>(raw) else { return raw.to_vec() };
+    body["model"] = Value::from(super::relay::EMBER_MODEL);
+    serde_json::to_vec(&body).unwrap_or_else(|_| raw.to_vec())
 }
 
 /// How long Haiku rests after Anthropic was busy on it, and after it refused a request.

@@ -117,6 +117,13 @@ mod imp {
         if ok { status.total >> 20 } else { 0 }
     }
 
+    pub fn free_mb() -> u64 {
+        let mut status = MemoryStatus { length: size_of::<MemoryStatus>() as u32, load: 0, total: 0, rest: [0; 6] };
+        let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) } != 0;
+        // `rest[0]` is ullAvailPhys.
+        if ok { status.rest[0] >> 20 } else { 0 }
+    }
+
     pub fn image(pid: u32) -> Option<String> {
         let process = unsafe { OpenProcess(QUERY_LIMITED, 0, pid) };
         if process.is_null() {
@@ -167,6 +174,16 @@ mod imp {
         })
         .unwrap_or(0)
     }
+
+    pub fn free_mb() -> u64 {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|t| {
+                let line = t.lines().find(|l| l.starts_with("MemAvailable:"))?;
+                line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb >> 10)
+            })
+            .unwrap_or(0)
+    }
 }
 
 pub fn alive(pid: u32) -> bool {
@@ -203,6 +220,11 @@ pub fn free_port() -> Option<u16> {
 
 pub fn total_mb() -> u64 {
     imp::total_mb()
+}
+
+/// Free physical memory in MB, 0 when it cannot be read.
+pub fn free_mb() -> u64 {
+    imp::free_mb()
 }
 
 pub fn cores() -> usize {

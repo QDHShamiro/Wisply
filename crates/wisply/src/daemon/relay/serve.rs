@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::super::agents::events;
 use super::super::config;
 use super::super::memory::chain;
+use super::ember;
 use super::fallback;
 use super::pick::{self, Game, Need};
 use super::providers::{self, DEFAULT_BIG_CHAIN, DEFAULT_SMALL_CHAIN};
@@ -23,6 +24,8 @@ const ASK_GAP_S: u64 = 600;
 const ASK_POLL: Duration = Duration::from_secs(2);
 const ASK_WAIT_S: u64 = 90;
 const ASK_MINUTES: u64 = 60;
+/// How long the local provider is skipped after Ember could not start it.
+const EMBER_COOL_S: u64 = 60;
 
 enum Tried {
     Done,
@@ -157,9 +160,19 @@ fn settle_game(
 
 fn answer_with_fallback(home: &Path, body: &Value, out: &mut impl Write) {
     let cfg = config::load(home);
-    let all = providers::all(&cfg);
+    let ember_on = config::on(&cfg, "ember");
+    let slimmed = ember_on.then(|| ember::slim(body, &cfg));
+    let body = slimmed.as_ref().unwrap_or(body);
+    let mut all = providers::all(&cfg);
+    if let Some(effort) = ember::effort(&cfg, body).filter(|_| ember_on) {
+        for p in all.iter_mut().filter(|p| p.local) {
+            p.extra["chat_template_kwargs"] = serde_json::json!({"reasoning_effort": effort});
+        }
+    }
     let model = body["model"].as_str().unwrap_or("");
     let mut need = need_for(home, body, model);
+    // Ember is the model on this PC: what is sent to it never goes to a provider on the internet.
+    need.private |= model == ember::MODEL;
     let key = if need.small {
         ("fallback_small_chain", DEFAULT_SMALL_CHAIN)
     } else {
@@ -167,18 +180,36 @@ fn answer_with_fallback(home: &Path, body: &Value, out: &mut impl Write) {
     };
     let names = providers::chain(&cfg, key.0, key.1);
     settle_game(home, &cfg, &all, &names, &mut need);
-    let order = pick::order(&all, &names, &need);
+    let mut order = pick::order(&all, &names, &need);
+    let mut note = String::new();
+    if order.iter().any(|p| p.local)
+        && let Err(why) = ember::ensure(home)
+    {
+        all.iter().filter(|p| p.local).for_each(|p| state::cool(&p.name, EMBER_COOL_S));
+        note = format!(" (Ember: {why})");
+        order = pick::order(&all, &names, &need);
+    }
     if order.is_empty() {
         let _ = plain_error(
             out,
             OVERLOADED,
             "overloaded_error",
-            &format!("wisply fallback: {}", pick::why_none(&all, &names, &need)),
+            &format!("wisply fallback: {}{note}", pick::why_none(&all, &names, &need)),
         );
         return;
     }
-    if let Err(details) = fallback::run(body, &order, out) {
-        let _ = plain_error(out, OVERLOADED, "overloaded_error", &format!("wisply fallback failed: {details}"));
+    let local_first = order.first().is_some_and(|p| p.local);
+    let plus = local_first && ember_on && config::on(&cfg, "ember_plus");
+    let body = if plus { ember::plus(body) } else { body.clone() };
+    if local_first {
+        ember::begin();
+    }
+    let sent = fallback::run(&body, &order, out);
+    if local_first {
+        ember::end();
+    }
+    if let Err(details) = sent {
+        let _ = plain_error(out, OVERLOADED, "overloaded_error", &format!("wisply fallback failed: {details}{note}"));
     }
 }
 

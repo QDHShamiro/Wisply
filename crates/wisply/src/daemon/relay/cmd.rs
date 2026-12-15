@@ -22,7 +22,10 @@ const TEST_PROMPT: &str = "Reply with the single word: ok";
 const DEFAULT_ALLOW_MIN: u64 = 60;
 
 fn usage() -> Fail {
-    Fail::hint("fallback takes on, off, status, keys, test or local", "wisply fallback status")
+    Fail::hint(
+        "fallback takes on, off, status, keys, test, local, ember, ember-test or stop-ember",
+        "wisply fallback status",
+    )
 }
 
 fn set(home: &Path, on: bool) -> Result<(), Fail> {
@@ -86,6 +89,7 @@ fn status(home: &Path) -> String {
         if super::super::game::running().is_empty() { "not running" } else { "running" },
         if allowed > 0 { format!("allowed for {}", wait_text(allowed)) } else { policy_word(&policy).to_string() }
     ));
+    lines.push(super::ember::status(home));
     lines.push(if state::limited() {
         format!(
             "claude: limit hit, fallback active for {}",
@@ -162,6 +166,13 @@ pub fn run(home: &Path, c: &Call) -> Result<String, Fail> {
         "status" => Ok(status(home)),
         "keys" => Ok(keys(home)),
         "local" => allow(c),
+        "ember" => Ok(super::ember::status(home)),
+        "ember-test" => super::probe::run(home).map_err(|e| Fail::hint(e, "wisply ember status")),
+        "stop-ember" => Ok(if super::ember::stop() {
+            "stopped the local model Wisply had started".to_string()
+        } else {
+            "no local model of Wisply's own was running".to_string()
+        }),
         "test" => test(home, c.pos.get(1).map(String::as_str)),
         "on" => {
             set(home, true)?;

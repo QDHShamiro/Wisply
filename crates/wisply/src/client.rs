@@ -88,6 +88,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
         "pupil" => crate::pupil::run(home, rest),
         "call" => crate::call::run(home, rest),
         "local" => crate::local::run(home, rest),
+        "ember" => crate::ember::run(home, rest),
         "job" => crate::job::run(home, rest),
         _ => return None,
     })

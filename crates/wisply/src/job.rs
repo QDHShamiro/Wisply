@@ -92,10 +92,10 @@ fn option(ask: &mut Ask, name: &str, value: String) -> Result<(), String> {
         "--with" if ["claude", "codex", "auto"].contains(&low.as_str()) => ask.with = Some(low),
         "--with" => return Err("--with is claude, codex or auto".into()),
         "--model" if low.contains("opus") || low.contains("fable") => {
-            return Err("job helpers run on haiku or sonnet; bigger models stay in the main session".into());
+            return Err("job helpers run on haiku, sonnet or ember; bigger models stay in the main session".into());
         }
-        "--model" if low == "haiku" || low == "sonnet" => ask.model = Some(low),
-        "--model" => return Err("--model is haiku or sonnet".into()),
+        "--model" if ["haiku", "sonnet", "ember"].contains(&low.as_str()) => ask.model = Some(low),
+        "--model" => return Err("--model is haiku, sonnet or ember (the model on this PC)".into()),
         "--steps" => {
             ask.steps = low.parse().ok().filter(|n| (STEPS.0..=STEPS.2).contains(n)).ok_or("--steps is 1 to 30")?;
         }
@@ -229,8 +229,22 @@ fn last_usage(path: &Path) -> Option<(u64, String)> {
 fn model_for(asked: Option<String>, setting: &str, checked: bool) -> String {
     match (asked, setting) {
         (Some(model), _) => model,
-        (None, "haiku" | "sonnet") => setting.to_string(),
+        (None, "haiku" | "sonnet" | "ember") => setting.to_string(),
         (None, _) => if checked { "haiku" } else { "sonnet" }.to_string(),
+    }
+}
+
+/// Ember answers through Claude Code and the Weiche: Codex cannot reach it, and it has to be set up and on.
+fn ember_with(model: &str, with: String, ember_on: bool) -> Result<String, String> {
+    if model != crate::daemon::EMBER_MODEL {
+        return Ok(with);
+    }
+    if !ember_on {
+        return Err("--model ember needs Ember on: wisply ember setup (or wisply ember on)".into());
+    }
+    match with.as_str() {
+        "codex" => Err("Ember runs through Claude Code, not Codex: drop --with codex".into()),
+        _ => Ok("claude".into()),
     }
 }
 
@@ -274,7 +288,9 @@ fn plan(home: &Path, args: &[String]) -> Result<(Job, bool), ExitCode> {
     let dir = folder(&here, ask.dir.as_deref().unwrap_or(".")).map_err(|why| usage(&why))?;
     let edit = edit_dirs(home, &dir, &ask.edit).map_err(|why| usage(&why))?;
     let cfg = crate::daemon::config::load(home);
+    let model = model_for(ask.model.take(), &setting(&cfg, "job_model", "auto"), ask.check.is_some());
     let with = ask.with.clone().unwrap_or_else(|| setting(&cfg, "job_with", "auto"));
+    let with = ember_with(&model, with, crate::daemon::config::on(&cfg, "ember")).map_err(|why| usage(&why))?;
     if let Err(why) = helper::app(&with) {
         eprintln!("{}", Fail::hint(why, "install Claude Code or Codex, or pick one with --with").text());
         return Err(ExitCode::FAILURE);
@@ -284,7 +300,6 @@ fn plan(home: &Path, args: &[String]) -> Result<(Job, bool), ExitCode> {
         eprintln!("{}", Fail::new(format!("cannot make the job folder ({e})")).text());
         ExitCode::FAILURE
     })?;
-    let model = model_for(ask.model.take(), &setting(&cfg, "job_model", "auto"), ask.check.is_some());
     let job = Job {
         id,
         task: ask.task,

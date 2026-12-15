@@ -49,7 +49,7 @@ fn parse_refuses_what_a_job_cannot_be() {
     let err = |args: &[&str]| parse(&s(args)).unwrap_err();
     assert!(err(&["x"]).contains("pass check"));
     assert!(err(&["--check", "c"]).contains("say what the job is"));
-    assert!(err(&["x", "--check", "c", "--model", "opus"]).contains("haiku or sonnet"));
+    assert!(err(&["x", "--check", "c", "--model", "opus"]).contains("haiku, sonnet or ember"));
     assert!(err(&["x", "--check", "c", "--steps", "31"]).contains("1 to 30"));
     assert!(err(&["x", "--check", "c", "--timeout", "5s"]).contains("30s to 4h"));
     assert!(err(&["x", "--check", "c", "--now=1"]).contains("takes no value"));
@@ -365,6 +365,19 @@ fn the_helper_model_follows_the_flag_then_the_setting_then_the_check() {
     assert_eq!(super::model_for(None, "haiku", false), "haiku");
     assert_eq!(super::model_for(None, "auto", true), "haiku", "a check command proves the work");
     assert_eq!(super::model_for(None, "auto", false), "sonnet", "facts without a check need the stronger helper");
+    assert_eq!(super::model_for(None, "ember", false), "ember", "job_model ember keeps every job on this PC");
+}
+
+#[test]
+fn ember_jobs_run_through_claude_code_and_need_ember_on() {
+    assert_eq!(super::ember_with("ember", "auto".into(), true).unwrap(), "claude");
+    assert_eq!(super::ember_with("ember", "claude".into(), true).unwrap(), "claude");
+    assert!(super::ember_with("ember", "codex".into(), true).unwrap_err().contains("not Codex"));
+    assert!(super::ember_with("ember", "auto".into(), false).unwrap_err().contains("wisply ember setup"));
+    assert_eq!(super::ember_with("haiku", "codex".into(), false).unwrap(), "codex", "other models keep their app");
+    let ask = parse(&s(&["sum it up", "--check", "c", "--model", "Ember"])).unwrap();
+    assert_eq!(ask.model.as_deref(), Some("ember"));
+    assert!(parse(&s(&["x", "--model", "gpt"])).unwrap_err().contains("ember"));
 }
 
 #[test]

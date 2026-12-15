@@ -99,15 +99,32 @@ fn with_auto_choice(home: &Path, mut input: Value) -> Value {
         input["wisply_auto"] = serde_json::json!({"direct": true, "picked": auto});
         return input;
     }
+    if [named("id"), named("display_name")].iter().any(|n| n == crate::daemon::EMBER_MODEL) {
+        input["ember"] = serde_json::json!({"loading": ember_loading(home)});
+        return input;
+    }
     if !auto {
         return input;
     }
     let chosen = input["session_id"].as_str().and_then(|s| crate::daemon::auto::record::read_last(home, s));
     input["wisply_auto"] = match chosen {
-        Some(c) => serde_json::json!({"model": c["model"], "effort": c["effort"]}),
+        Some(c) => {
+            let loading = c["model"] == crate::daemon::EMBER_MODEL && ember_loading(home);
+            serde_json::json!({"model": c["model"], "effort": c["effort"], "loading": loading})
+        }
         None => serde_json::json!({}),
     };
     input
+}
+
+/// How long a loading mark counts: a daemon that died while loading leaves an old one behind.
+const EMBER_LOADING_MAX_S: u64 = 600;
+
+/// Wisply is starting Ember, the local model: the line says so, so a slow first answer has a reason on screen.
+fn ember_loading(home: &Path) -> bool {
+    std::fs::metadata(crate::daemon::ember_loading_mark(home))
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age.as_secs() < EMBER_LOADING_MAX_S))
 }
 
 fn draw(home: &Path) -> String {
