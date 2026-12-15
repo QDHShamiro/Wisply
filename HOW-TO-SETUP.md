@@ -15,7 +15,7 @@ skills/wisply/                               SKILL.md + references/, loaded on d
 commands/                                      /wisply:setup, :status, :bench, :doctor, :tokens
 crates/wisply/                               the one binary: client, daemon, MCP server, native host, setup, selftest
 crates/wisply/src/daemon/                    web/, desk/ (Windows UIA, macOS AX, Linux AT-SPI), memory/, routines/, brain/, check/ (selftest, bench, stack/ = bench stack)
-crates/wisply/src/setup/                     setup, install <ai>, uninstall, settings.json env, PATH and native host
+crates/wisply/src/setup/                     setup, install <ai>, uninstall, settings.json env + allow rules, Wisply block in CLAUDE.md/AGENTS.md, backup/--undo, PATH and native host
 crates/wisply/src/hook.rs                    Headroom (`wisply hook post`), runs without the daemon in its 50 ms budget
 crates/wisply/src/progress.rs                `wisply progress` and the status line field: plan steps and last tool per session in ~/.wisply/progress
 crates/wisply/assets/fixture.html            selftest page (traps: hidden injection text, modal, confirm(), cookie banner, iframe, long lists, nameless button, video)

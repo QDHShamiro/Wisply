@@ -45,8 +45,8 @@ const GROUPS: &[(&str, &[&str])] = &[
     (
         "memory and code",
         &[
-            "recall", "remember", "forget", "group", "todo", "bug", "list", "wiki", "memory", "code", "hook", "grep",
-            "squeeze",
+            "recall", "remember", "forget", "pins", "group", "todo", "bug", "list", "wiki", "memory", "code", "hook",
+            "grep", "squeeze",
         ],
     ),
 ];

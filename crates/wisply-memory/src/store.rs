@@ -70,6 +70,12 @@ const MIGRATE: &[&str] = &[
     "alter table sessions add column rejected text default ''",
     "alter table notes add column via text default ''",
     "alter table lessons add column last_sid text default ''",
+    "alter table notes add column pinned integer default 0",
+    "alter table notes add column superseded_by integer default 0",
+    "alter table notes add column used integer default 0",
+    "alter table notes add column hash text default ''",
+    "create index if not exists notes_hash on notes(hash, project)",
+    "create index if not exists notes_pinned on notes(project) where pinned = 1",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -86,6 +92,10 @@ pub struct Note {
     pub updated: f64,
     pub hits: i64,
     pub origin: String,
+    pub pinned: bool,
+    pub superseded_by: i64,
+    /// How often the note was opened in full (`recall <id>`).
+    pub used: i64,
 }
 
 impl Note {
@@ -167,6 +177,9 @@ pub(crate) fn note_of(row: &Row) -> rusqlite::Result<Note> {
         updated: real(row, "updated"),
         hits: row.get::<_, Option<i64>>("hits")?.unwrap_or(0),
         origin: text(row, "origin"),
+        pinned: row.get::<_, Option<i64>>("pinned")?.unwrap_or(0) != 0,
+        superseded_by: row.get::<_, Option<i64>>("superseded_by")?.unwrap_or(0),
+        used: row.get::<_, Option<i64>>("used")?.unwrap_or(0),
     })
 }
 
@@ -209,6 +222,7 @@ impl Store {
             std::thread::sleep(BUSY_PAUSE);
         }
         super::list::migrate(&db);
+        super::tidy::backfill(&db);
         let key = dir.join("memory.db");
         Ok(Store { db, vecs: None, lex: shared(&key), seen: None, clock: None })
     }
@@ -217,16 +231,21 @@ impl Store {
         self.db.query_row("select * from notes where id = ?1", [id], note_of).optional()
     }
 
+    /// The title and body as they are stored.
+    pub(crate) fn prepared(&self, n: &NewNote) -> (String, String) {
+        (oneline(&scrub(n.title), TITLE_CHARS), scrub(n.body).trim().to_string())
+    }
+
     pub fn add_note(&mut self, n: &NewNote) -> rusqlite::Result<Option<i64>> {
-        let title = oneline(&scrub(n.title), TITLE_CHARS);
+        let (title, body) = self.prepared(n);
         if title.is_empty() {
             return Ok(None);
         }
-        let body = scrub(n.body).trim().to_string();
         let t = now();
+        let hash = super::tidy::note_hash(&title, &body);
         self.db.execute(
-            "insert into notes(project, kind, title, body, files, source, session, created, updated, origin) \
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, '')",
+            "insert into notes(project, kind, title, body, files, source, session, created, updated, origin, hash) \
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, '', ?9)",
             params![
                 n.project,
                 if n.kind.is_empty() { "note" } else { n.kind },
@@ -235,7 +254,8 @@ impl Store {
                 "[]",
                 n.source,
                 n.session,
-                t
+                t,
+                hash
             ],
         )?;
         Ok(Some(self.db.last_insert_rowid()))
@@ -257,10 +277,31 @@ impl Store {
         for id in ids {
             stmt.execute([id])?;
         }
+        drop(stmt);
+        self.keep_stamp();
+        Ok(())
+    }
+
+    /// Counts a note read in full, which ranks it a little higher.
+    pub fn opened(&mut self, id: i64) -> rusqlite::Result<()> {
+        self.db.execute("update notes set used = used + 1 where id = ?1", [id])?;
+        self.keep_stamp();
+        Ok(())
+    }
+
+    /// Hits and opens do not change the word index, so it needs no new sync.
+    fn keep_stamp(&mut self) {
         if let Some((version, _)) = self.seen {
             self.seen = Some((version, self.db.total_changes()));
         }
-        Ok(())
+    }
+
+    /// Builds the word index anew at the next search, after projects changed.
+    pub(crate) fn reindex(&mut self) {
+        if let Ok(mut w) = self.lex.write() {
+            *w = NoteIndex::default();
+        }
+        self.seen = None;
     }
 
     pub fn save_vecs(&mut self, pairs: &[(i64, Vec<f32>)]) -> rusqlite::Result<()> {
@@ -387,6 +428,31 @@ impl Store {
         min_sim: f32,
         only: Option<&HashSet<i64>>,
     ) -> rusqlite::Result<Vec<Hit>> {
+        self.find(query, project, limit, (vec, min_sim), only, false)
+    }
+
+    /// Like `search_in`, but replaced notes and old unused imports are found too (`recall --all`).
+    pub fn search_every(
+        &mut self,
+        query: &str,
+        project: &str,
+        limit: usize,
+        vec: Option<&[f32]>,
+        min_sim: f32,
+        only: Option<&HashSet<i64>>,
+    ) -> rusqlite::Result<Vec<Hit>> {
+        self.find(query, project, limit, (vec, min_sim), only, true)
+    }
+
+    fn find(
+        &mut self,
+        query: &str,
+        project: &str,
+        limit: usize,
+        (vec, min_sim): (Option<&[f32]>, f32),
+        only: Option<&HashSet<i64>>,
+        all: bool,
+    ) -> rusqlite::Result<Vec<Hit>> {
         if only.is_some_and(HashSet::is_empty) {
             return Ok(Vec::new());
         }
@@ -435,28 +501,31 @@ impl Store {
         };
         let bare: Vec<i64> = cands.iter().filter(|(_, c)| c.lex.is_none()).map(|(id, _)| *id).collect();
         let loaded = self.notes_by_id(&bare)?;
-        let mut ranked: Vec<(i64, f64, Option<f32>)> = Vec::with_capacity(cands.len());
+        let mut ranked: Vec<(i64, f64, Option<f32>, f64)> = Vec::with_capacity(cands.len());
         for (id, c) in &cands {
-            let s = match (&c.lex, loaded.get(id)) {
+            let (s, cover) = match (&c.lex, loaded.get(id)) {
                 (Some(h), _) => {
                     let cover = h.cover.max(super::rank::semantic(c.sim));
-                    boost(c.score, cover, &h.project, h.user, h.updated)
+                    (boost(c.score, cover, &h.project, h.user, h.updated), cover)
                 }
                 (None, Some(n)) => {
                     let cover = super::rank::coverage(n, &surface, c.sim);
-                    boost(c.score, cover, &n.project, n.source == "user", n.updated)
+                    (boost(c.score, cover, &n.project, n.source == "user", n.updated), cover)
                 }
                 (None, None) => continue,
             };
-            ranked.push((*id, s, c.sim));
+            ranked.push((*id, s, c.sim, cover));
         }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ranked.truncate(limit * FOLD_POOL * 2);
+        self.settle(&mut ranked, all)?;
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
         ranked.truncate(limit * FOLD_POOL);
         let ids: Vec<i64> = ranked.iter().map(|r| r.0).collect();
         let mut notes = self.notes_by_id(&ids)?;
         let out: Vec<Hit> = ranked
             .into_iter()
-            .filter_map(|(id, score, sim)| notes.remove(&id).map(|note| Hit { note, score, sim }))
+            .filter_map(|(id, score, sim, _)| notes.remove(&id).map(|note| Hit { note, score, sim }))
             .collect();
         Ok(super::rank::fold(out, limit))
     }

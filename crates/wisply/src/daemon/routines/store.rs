@@ -94,8 +94,22 @@ pub fn load(home: &Path, name: &str) -> Result<Value, Fail> {
         load_all(home).into_iter().filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with(&low))).collect();
     match hits.len() {
         1 => Ok(hits.into_iter().next().unwrap_or_default()),
-        0 => Err(Fail::hint(format!("no routine \"{name}\""), "wisply routines")),
+        0 => Err(Fail::hint(format!("no routine \"{name}\""), closest(home, name))),
         _ => Err(Fail::hint(format!("\"{name}\" matches {}", names(&hits)), "use the full name")),
+    }
+}
+
+/// The hint for a routine name that does not exist: the up to 3 names sharing the most words with it.
+fn closest(home: &Path, name: &str) -> String {
+    let ws = words(&name.replace(['-', '_'], " "));
+    let mut near: Vec<(usize, Value)> =
+        load_all(home).into_iter().map(|r| (score(&ws, &r).1, r)).filter(|(n, _)| *n > 0).collect();
+    near.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    let top: Vec<Value> = near.into_iter().take(3).map(|(_, r)| r).collect();
+    if top.is_empty() {
+        "wisply routines".into()
+    } else {
+        format!("closest: {} (wisply routines lists all)", names(&top))
     }
 }
 
@@ -366,6 +380,9 @@ mod tests {
         assert_eq!((back["stats"]["runs"].as_u64(), back["stats"]["saved"].as_u64()), (Some(1), Some(800)));
         assert_eq!(load(&home, "github-issues page=").unwrap()["name"], "github-issues");
         assert_eq!(find(&home, "github issues bitte").unwrap()["name"], "github-issues");
+        let typo = load(&home, "zeig-issues-schnell").unwrap_err().text();
+        assert!(typo.contains("closest: github-issues"), "{typo}");
+        assert!(load(&home, "zzz-qqq").unwrap_err().text().contains("-> try: wisply routines"));
         let _ = fs::remove_dir_all(&home);
     }
 }

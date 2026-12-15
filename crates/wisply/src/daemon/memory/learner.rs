@@ -140,7 +140,7 @@ fn inbox(home: &Path) -> std::path::PathBuf {
 fn draft(home: &Path, store: &mut Store, links: &mut Links, lesson: &Value, project: &str, sid: &str, r: &Record) {
     let Some(i) = links.last else { return };
     let (kind, title, body) = (field(lesson, "kind"), field(lesson, "title"), field(lesson, "body"));
-    let known = store.search(&title, project, 5, None, 0.0).unwrap_or_default();
+    let known = store.search_every(&title, project, 5, None, 0.0, None).unwrap_or_default();
     if known.iter().any(|h| h.note.source == "vault" && similar(&h.note.title, &title) >= DUP_SIM) {
         return;
     }
@@ -168,7 +168,7 @@ fn draft(home: &Path, store: &mut Store, links: &mut Links, lesson: &Value, proj
 fn known_titles(store: &mut Store, project: &str, title: &str, part: &str, sid: &str) -> String {
     let own = format!("s:{sid}");
     let probe = format!("{title} {}", oneline(part, 300));
-    let hits = store.search(&probe, project, KNOWN, None, 0.0).unwrap_or_default();
+    let hits = store.search_every(&probe, project, KNOWN, None, 0.0, None).unwrap_or_default();
     let lines: Vec<String> = hits
         .iter()
         .filter(|h| h.note.kind != "draft" && h.note.origin != own)

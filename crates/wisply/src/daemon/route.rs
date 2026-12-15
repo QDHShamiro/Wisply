@@ -154,7 +154,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     }
     let first = c.pos.first().map(String::as_str);
     match name {
-        "recall" | "remember" | "forget" | "group" | "todo" | "bug" | "list" | "memory" | "wiki" | "hook"
+        "recall" | "remember" | "forget" | "pins" | "group" | "todo" | "bug" | "list" | "memory" | "wiki" | "hook"
         | "suggest" | "code" | "board" | "insight" | "pyramid" | "example" => {
             super::memory::run(d, ctx, c).map(Out::Text)
         }
