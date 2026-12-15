@@ -4,6 +4,7 @@ pub(crate) mod config;
 mod git;
 mod github;
 pub(crate) mod install;
+mod jobs;
 mod pc;
 mod proc;
 mod render;
@@ -121,6 +122,7 @@ fn draw(home: &Path) -> String {
     let line = render::line(&input, git.as_ref(), time, &cfg);
     let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten());
     let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten());
+    let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten());
     let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     render::with_task(line, task, clock, cfg.ascii)

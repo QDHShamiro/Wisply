@@ -33,8 +33,8 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
-  <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+  <b>English</b> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.es.md">Español</a> ·
+  <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.ja.md">日本語</a>
 </p>
 
 <picture>
@@ -454,6 +454,25 @@ keeps the rest in a file.
 - `wisply wait until "<command>" [--every 5s] [--timeout 10m]` repeats the command until it exits 0 and prints only
   its last output (exit 2 on timeout).
 
+## Jobs: routine work in the background
+
+`wisply job "<task>" --check "<command>"` hands work with a clear pass check to a cheap helper: build and test until
+green, wait for CI, collect data, a repeated chore. Wisply tries a learned kit tool first, then Haiku with one Sonnet
+retry; a job without a check command (finding or collecting facts) gets Sonnet, `--with codex` uses Codex. It runs the
+check itself and prints one short report, so the build logs never enter your chat. Exit code 0 passed, 1 not passed,
+3 still running.
+
+- `--done "a|b"` instead of a check: yes/no items the helper answers. `--edit src,docs` names the folders it may
+  change; without it the job only reads. `--bg` returns at once (`wisply job wait j7` later), `--now` skips the wait
+  for an idle PC that builds and tests get, `--steps 12`, `--timeout 15m`, `--model haiku|sonnet`, `--dir d`.
+- A guard hook counts the helper's steps and stops push, merge, commit, delete, deploy, installs, payments and other
+  machines; the report names them as NEEDS-GO for you to decide. A go the job's own check passes without is shown as
+  a next step, the job still counts as passed.
+- `wisply job list`, `show j7`, `stop j7`, `stats`. A notice comes when a job ends, the status line shows `jobs 1 run
+  saved $0.21`, and jobs appear on the agents board. A passed job with a repeat command becomes a kit tool, so the next
+  similar job needs no model at all. `wisply config job_idle auto|always|off`, `job_model`, `job_with`, `job_notify`
+  and `job_hint` change the defaults.
+
 ## Tools and skills of your own
 
 An AI that keeps doing the same thing by hand can turn it into a tool. `wisply kit add` keeps a command, with an
@@ -824,6 +843,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
