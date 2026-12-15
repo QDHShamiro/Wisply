@@ -27,7 +27,9 @@ const THING: &str = concat!(
     r"generator|cli|library|bibliothek|services?|dienste?|backend|frontend|integration(?:en|s)?|workflows?|pipelines?|",
     r"automation|automatisierung|hooks?|skills?|overlays?|launcher|add-?ons?|templates?|vorlagen?|layouts?|",
     r"animation(?:en|s)?|chat|login|panels?|scoreboards?|hologram(?:me|s)?|npcs?|quests?|arenas?|portfolio|blog|",
-    r"rechner|calculator|präsentation(?:en)?|presentations?|datapacks?|resourcepacks?|texturepacks?)",
+    r"rechner|calculator|präsentation(?:en)?|presentations?|datapacks?|resourcepacks?|texturepacks?|",
+    r"timer|tracker|planer|planner|erinnerer|konverter|converter|quiz|kalender|calendars?|checker|",
+    r"manager|verwaltung|viewer|player|uhr|clock|counter|zähler)",
 );
 
 fn re(pattern: &str) -> Regex {
@@ -61,6 +63,12 @@ static WANT: LazyLock<Regex> = LazyLock::new(|| {
         thing = THING
     ))
 });
+static FOR_ME: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i)\b(?:bau(?:e|st)?|mach(?:e|st)?|erstell(?:e|st)?|programmier(?:e|st)?|build|make|create|code)\s+",
+        r"(?:mir|uns|me|us)\s+(?:mal\s+)?(?:schnell\s+|quickly\s+)?(?:ein|eine|einen|nen|ne|a|an)\b",
+    ))
+});
 static THINGS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\b\w*{THING}\b")));
 static NOT_BUILD: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
@@ -82,7 +90,9 @@ static PRONOUN: LazyLock<Regex> = LazyLock::new(|| {
 static SMALL: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"(?i)^(?:ordner|folder|verzeichnis|directory|branch|commit|notiz|todo|termin|erinnerung|reminder|alias|",
-        r"backup|zip|link|issue|ticket|tag|release|screenshot|pr|gist|kopie|copy|symlink|shortcut|verknüpfung)$",
+        r"backup|zip|link|issue|ticket|tag|release|screenshot|pr|gist|kopie|copy|symlink|shortcut|verknüpfung|",
+        r"liste|list|übersicht|overview|zusammenfassung|summary|nachricht|message|mail|e-mail|email|kaffee|coffee|",
+        r"plan|vorschlag|suggestion|beispiel|example|tabelle|table)$",
     ))
 });
 static SKIP: LazyLock<Regex> = LazyLock::new(|| {
@@ -194,7 +204,8 @@ pub fn build_task(prompt: &str) -> bool {
     if words < SHORT_WORDS && !thing && PRONOUN.is_match(&head) {
         return false;
     }
-    thing || words >= LONG_WORDS
+    // "bau mir einen Pomodoro-Timer": a build for the user names its object, however short.
+    thing || words >= LONG_WORDS || FOR_ME.is_match(&head)
 }
 
 /// The user said to go ahead without questions, or that it was already talked through.
