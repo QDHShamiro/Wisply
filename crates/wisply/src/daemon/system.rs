@@ -34,12 +34,13 @@ apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w
 chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply <w5|\"@Name\"> \"text\" [--wait] [--yes]
 video   watch <link|file|e40> [\"question\"] [--from 1:00 --to 2:00] [--at 0:10,0:20] [--fps n] [--frames] [--text]
         listen <link|file|e40> [\"question\"] [--from --to] [--live] [--lang de] [--local]   shot --ask \"question\"
-memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b]   forget <id>
+memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b] [--pin] [--replace #id] [--also]   forget <id>
+        pins [add|drop <id>] [--suggest] (up to 10 pinned rules per project, shown at session start)
         group | group <name> [<ids> | --match \"words\"] [--drop] (a note can be in several groups, its project folder counts as one; a misspelled name takes the closest group, no hit inside searches everywhere)
         todo [--all] | todo add \"task\" [--list name] [--doing] | todo done|doing|drop|open <id> [note] | todo note <id> \"text\"
         todo add \"task\" [--kind bug|feature|task|idea] [--prio high|mid|low] [--project p] | todo wait <id> restart|you | todo prio|kind <id> <value> | todo undo <id>
         bug add <server> \"what is broken\" [--prio high] | bug [server]   list [--server s] [--kind k] [--warn] [--done] | list servers | list check [server] | list ignore <id> | list accept|reject <id> (one list in wisply ui: bugs, features, tasks, ideas, server logs)
-        memory [learn|on|off]   memory lessons | memory unlearn <n> (fixes learned from failed commands)
+        memory [learn|on|off]   memory lessons | memory unlearn <n> (fixes learned from failed commands)   memory tidy [--apply] (projectless notes get a project)
         memory slim [--dry|--undo] [--dir d] (project lines of Claude's MEMORY.md move to PROJECTS.md, Wisply names the matching ones when a project comes up)
         memory (who learns: config memory_chain gemini,groq,openrouter,local, in order; a busy one pauses, the next takes over)   config memory_private \"word, word\" (those sessions never go to a cloud)
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)

@@ -6,7 +6,7 @@ use super::super::route::later;
 use super::super::{Daemon, config, game};
 use super::{chain, embed, index, learner, projects, with_store};
 
-const MEMORY_HELP: &str = "wisply memory [learn | on | off | lessons | unlearn <n> | bench | slim [--dry|--undo]] | search: wisply recall \"words\"";
+const MEMORY_HELP: &str = "wisply memory [learn | on | off | lessons | unlearn <n> | tidy [--apply] | bench | slim [--dry|--undo]] | search: wisply recall \"words\"";
 const FIX_CHARS: usize = 80;
 
 pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
@@ -19,6 +19,7 @@ pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         }
         "lessons" => lessons(d),
         "unlearn" => unlearn(d, c),
+        "tidy" => tidy(d, c),
         "learn" => learn(d),
         "slim" => projects::slim(d, ctx, c),
         "search" | "find" | "recall" => {
@@ -123,4 +124,15 @@ fn unlearn(d: &Daemon, c: &Call) -> Result<String, Fail> {
     let l = &all[n - 1];
     with_store(d, |s| s.unlearn(&l.sig))?;
     Ok(format!("dropped fix {n}: {} {} -> `wisply {}`", l.cmd, l.kind, oneline(&l.fix, FIX_CHARS)))
+}
+
+fn tidy(d: &Daemon, c: &Call) -> Result<String, Fail> {
+    let apply = c.on("apply");
+    let t = with_store(d, |s| s.tidy_projects(apply))?;
+    let verb = if apply { "got" } else { "would get" };
+    let tail = if apply { "" } else { " (wisply memory tidy --apply writes it)" };
+    Ok(format!(
+        "{} projectless notes {verb} a project from the files they touched, {} stay global{tail}",
+        t.derived, t.global
+    ))
 }
