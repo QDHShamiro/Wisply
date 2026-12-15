@@ -24,12 +24,29 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
   `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
   `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
+- The Wisply browser blocks ads and trackers on macOS and Linux too, with a WebKit content rule list made from the
+  same ad list it uses on Windows.
 - `wisply pdf [--out file.pdf] [--landscape]` saves the page as a PDF, `wisply cookies [url] [--values]` lists the
   cookies of the page (values only on request) and `wisply storage [--values]` its localStorage and sessionStorage.
 - Firefox, Firefox Developer Edition and Nightly, LibreWolf, Zen, Floorp and Waterfox. `wisply setup` writes a
   Firefox copy of the extension to `~/.wisply/extension-firefox` and registers the native host for Firefox; load it at
   `about:debugging` with "Load Temporary Add-on". Without a debugger API, Wisply clicks and types with page events
   there; pdf, net, console, viewport, dialog, drag and proof video still need a Chromium browser and say so.
+- The prompt pyramid for new build tasks in Claude Code. When you type a new build task ("bau mir einen
+  Discord-Bot", "create a landing page"), Claude first sets the goal with a pass/fail check, reads the code, asks
+  you what it cannot predict and builds to your examples. File edits and Bash commands that write files stay
+  locked until it looked around and you answered, and the end of the reply waits once for a test or check after
+  the last edit. Fixes, questions and small chores run as before, "ohne Fragen", "einfach machen" or "schnell"
+  skip it, follow-up prompts of the same task don't lock again, and `claude -p`, the SDK and background agents are
+  never locked. The status line shows the step (`▲ research`, `▲ interview`, `▲ build`, `▲ checked ✓`).
+  `wisply config pyramid off` turns it off.
+- `wisply pyramid "<goal>"` shows the notes, your known answers and your examples for a task in one call, and
+  `wisply pyramid ok "<goal> | <check>"` records a goal you agreed on. `wisply example add <file|url|"text">
+  ["why"]` keeps an example of a good result, `wisply example` lists and finds them, `wisply example rm <id>`
+  drops one. Praise like "perfekt" or "genau so" after a build task keeps its result as an example by itself, and
+  your answers to Claude's questions are remembered, so the next task predicts them instead of asking again.
+  Codex, Gemini, Cursor and the other AIs get the same four steps as instructions through the skill and the MCP
+  server.
 
 ### Fixed
 - `wisply login` in a tab of another browser said "unknown browser command login"; it now says that only the Wisply

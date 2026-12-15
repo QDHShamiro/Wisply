@@ -44,6 +44,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory (who learns: config memory_chain gemini,groq,openrouter,local, in order; a busy one pauses, the next takes over)   config memory_private \"word, word\" (those sessions never go to a cloud)
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
         wiki | wiki accept <n> [folder] | wiki drop <n> | wiki show <n> (drafts in the vault inbox)
+        pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
         ui (a window: projects, notes, to-dos, graph, what each session does)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
