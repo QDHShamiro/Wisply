@@ -52,8 +52,8 @@ const SYSTEM: &[&str] = &[
     "insight",
 ];
 const MEMORY: &[&str] = &[
-    "remember", "recall", "forget", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code", "pyramid",
-    "example",
+    "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
+    "pyramid", "example",
 ];
 const MEMORY_LANE: &[&str] =
     &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
@@ -260,7 +260,7 @@ mod tests {
                     contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
-                    mcp memory mobile more net notify open pc pdf peek phone press progress proof pupil pyramid rc \
+                    mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \

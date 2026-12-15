@@ -298,6 +298,35 @@ fn read_turns_local_pages_and_pictures_into_text() {
 }
 
 #[test]
+fn pins_replace_and_duplicates_keep_the_notes_tidy() {
+    let home = Home::new("pins", true);
+    let first = ["remember", "Package manager is npm", "--kind", "decision", "--global", "--pin"];
+    assert_eq!(home.run(&first).1, "remembered #1 (wisply forget 1 undoes it); pinned");
+    let again = home.run(&["remember", "package  manager is NPM", "--kind", "decision", "--global"]);
+    assert_eq!(again, (0, "already remembered #1".into()));
+    let (code, clash) = home.run(&["remember", "Package manager is pnpm", "--kind", "decision", "--global"]);
+    assert!(
+        code == 1 && clash.contains("not saved, similar notes exist:\n  #1 decision Package manager is npm"),
+        "{clash}"
+    );
+    assert!(clash.contains("--replace #1"), "{clash}");
+    let next = ["remember", "Package manager is pnpm", "--kind", "decision", "--global", "--replace", "#1"];
+    assert_eq!(home.run(&next).1, "remembered #2 (wisply forget 2 undoes it); #1 is replaced");
+    assert_eq!(home.run(&["pins", "--global"]).1, "pins in global: 1/10\n#2 decision Package manager is pnpm");
+    let (_, found) = home.run(&["recall", "package manager"]);
+    assert!(found.contains("#2 ") && !found.contains("#1 "), "{found}");
+    let (_, every) = home.run(&["recall", "package manager", "--all"]);
+    assert!(every.contains("#2 ") && every.contains("#1 "), "{every}");
+    assert!(home.run(&["recall", "1"]).1.ends_with("\nreplaced by #2"));
+    assert_eq!(home.run(&["pins", "drop", "2"]).1, "#2 unpinned: Package manager is pnpm");
+    assert_eq!(home.run(&["pins", "add", "2"]).1, "#2 pinned: Package manager is pnpm");
+    let (_, start) = home.run(&["hook", "start", "{}"]);
+    assert!(start.contains("Pinned:\n  #2 Package manager is pnpm"), "{start}");
+    assert!(!start.contains("Remembered:\n  #2 "), "{start}");
+    assert!(home.run(&["memory", "tidy"]).1.starts_with("0 projectless notes would get a project"));
+}
+
+#[test]
 fn memory_keeps_notes_and_todos_in_memory_db() {
     let home = Home::new("mem", true);
     let said = home.run(&["remember", "Brave is the only browser.", "Never Chrome."]).1;
