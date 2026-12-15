@@ -343,24 +343,31 @@ Weiche cannot start, the base URL is taken out of the Claude settings again.
 
 ### Ember: your own model on this PC
 
-Ember is a local model (for example Qwen4 35B in llama.cpp) that answers when you pick "Ember" in `/model`, and by
+Ember is a local model (Qwen3.6 35B on a PC with 32 GB RAM) that answers when you pick "Ember" in `/model`, and by
 itself when your Claude usage limit is full. It is free, nothing leaves the PC, and it is slower and weaker than Claude
 on hard work. You can switch between Claude and Ember in the middle of a chat; the history stays.
 
 ```
-wisply config ember_server E:/LocalAI/llama.cpp/llama-server.exe
-wisply config ember_model E:/LocalAI/models/model.gguf
-wisply config ember_args "--n-cpu-moe 30 -fa on"   # extra llama-server flags
-wisply config ember on           # the "Ember" entry in /model and the switch on a full limit
-wisply fallback status           # is it running, how long idle
-wisply fallback stop-ember       # stop it now
+wisply ember setup               # shows the plan: PC, llama.cpp build, model, folder
+wisply ember setup --yes         # loads both (checked by sha256, goes on after a break) and turns Ember on
+wisply ember test                # how fast it reads and writes on this PC, and whether it calls tools
+wisply ember                     # on or off, running or not, which model, and a hint when a better one fits
+wisply ember stop | off | rm     # stop it now | take it out of /model | delete what setup loaded
+wisply job "<task>" --model ember   # a background helper that stays on this PC
 ```
+
+Setup picks the model by RAM: Qwen4 35B from 38 GB, Qwen3.6 35B from 24 GB, Gemma 4 26B from 20 GB, Qwen3.5 9B from
+13 GB and Qwen3.5 4B from 10 GB. llama.cpp comes as the release build for the graphics card (CUDA for NVIDIA, Vulkan
+for AMD and Intel, Metal on Apple chips, else CPU only) and spreads the model over graphics memory and RAM by itself.
+It loads into the Wisply folder, or the disk with the most room, and waits while a game runs. Files you have already
+come in with `--model <file.gguf>` and `--server <llama-server>`, and `--dir`, `--gpu` pick the folder and the build.
 
 Wisply starts the server on the first request (only with `ember_ram_mb`, 20 GB by default, of free RAM), stops it after
 `ember_idle_min` minutes (15) without a request and at once when a game starts, unless `wisply fallback local` allowed
 it. Claude Code sends every tool it has, often more than 100k tokens with MCP servers, so Ember keeps only the tools in
 `ember_tools` plus the ones the chat already used and shortens long descriptions (`ember_tool_chars`); the prompt start
-then stays the same, so the next turn answers fast. `ember_effort auto` follows Claude Code's effort (medium becomes
+then stays the same, so the next turn answers fast. What you send to Ember never goes to a provider on the internet,
+and the status line shows `Ember` or `Auto→Ember`, with "loading…" while the model starts. `ember_effort auto` follows Claude Code's effort (medium becomes
 low), `ember_plus off` drops the short work checklist Ember gets on top of the system prompt. Claude Code compacts the
 chat before it outgrows `fallback_local_ctx` (64k by default).
 

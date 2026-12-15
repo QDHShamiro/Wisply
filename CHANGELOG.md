@@ -14,6 +14,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   request to Ember instead of the error. Switching between Claude and Ember in the middle of a chat keeps the history.
   Ember gets Claude Code's coding tools only (the full tool list is often over 100k tokens), shortened descriptions,
   the effort of Claude Code and a short work checklist. `wisply fallback stop-ember` stops it.
+- `wisply ember setup` (or `wisply setup ember`) sets Ember up on any PC: it finds the RAM and the graphics card, picks
+  the model that fits (Qwen4 35B, Qwen3.6 35B, Gemma 4 26B, Qwen3.5 9B or 4B), loads the pinned llama.cpp build for
+  CUDA, Vulkan, Metal or the CPU and the model, each checked by sha256, going on after a break and waiting while a game
+  runs, then turns Ember on and runs `wisply ember test`. The test measures how fast it reads and writes and whether it
+  calls a tool, against the goals of a first answer under 30 s and about 10 words per second. `wisply ember` shows the
+  state and a hint when a better model fits, `wisply ember rm` deletes only what setup loaded.
+- The status line shows `Ember` and `Auto→Ember` (when the full limit handed a chat to Ember), with "loading…" while
+  the model starts. A request for Ember never goes to a provider on the internet.
+- `wisply job --model ember` (or `job_model ember`) runs the helper on Ember through Claude Code; it stays on Ember on a
+  retry.
 - `wisply job "<task>" --check "<command>"` hands a routine job to a cheap helper in the background: a learned kit
   tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check command (`job_model auto`), or Codex
   with `--with codex`. Only the result, the proof and the end of

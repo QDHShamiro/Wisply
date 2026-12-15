@@ -168,9 +168,10 @@ fn work(home: &Path, job: &mut Job, flags: &Flags) -> Outcome {
     loop {
         let earlier: Vec<&Try> = job.tries.iter().filter(|t| !t.by.starts_with("kit")).collect();
         let failed = earlier.iter().filter(|t| t.end != "busy").count();
+        // Ember stays Ember on a retry: whoever picked it wants the job to stay on this PC.
         let model = if app == "codex" {
             "codex".to_string()
-        } else if failed == 0 {
+        } else if failed == 0 || job.model == crate::daemon::EMBER_MODEL {
             job.model.clone()
         } else {
             "sonnet".to_string()

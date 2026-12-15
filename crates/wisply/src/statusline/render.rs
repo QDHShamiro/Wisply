@@ -199,7 +199,7 @@ fn github_slot(c: &Ctx) -> Option<String> {
 }
 
 fn short_model(id: &str) -> &str {
-    [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
+    [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("ember", "Ember")]
         .into_iter()
         .find(|(k, _)| id.contains(k))
         .map_or(id, |(_, n)| n)
@@ -207,8 +207,21 @@ fn short_model(id: &str) -> &str {
 
 const AUTO_HERE: &str = "Wisply Auto is paused in this Remote Control session: /model sonnet or /wisply:rc off";
 
+/// Ember (the local model) takes a minute to load; the line says so instead of looking stuck.
+fn loading_note(v: &Value, ascii: bool) -> &'static str {
+    match (v["loading"] == true, ascii) {
+        (false, _) => "",
+        (true, true) => " loading...",
+        (true, false) => " loading\u{2026}",
+    }
+}
+
 fn model_part(c: &Ctx) -> Option<String> {
     let arrow = if c.cfg.ascii { ">" } else { "\u{2192}" };
+    let loading = |v: &Value| loading_note(v, c.cfg.ascii);
+    if let Some(ember) = c.input.get("ember") {
+        return Some(paint(GREY, &format!("Ember{}", loading(ember))));
+    }
     if let Some(auto) = c.input.get("wisply_auto") {
         if auto["direct"] == true {
             if auto["picked"] == true {
@@ -218,7 +231,7 @@ fn model_part(c: &Ctx) -> Option<String> {
             return Some(paint(GREY, &format!("RC{arrow}{name}")));
         }
         let shown = match text(auto, &["model"]) {
-            Some(id) => format!("Auto{arrow}{}", short_model(id)),
+            Some(id) => format!("Auto{arrow}{}{}", short_model(id), loading(auto)),
             None => "Wisply Auto".into(),
         };
         return Some(paint(GREY, &shown));
@@ -376,6 +389,27 @@ mod tests {
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), AUTO_HERE);
         input["wisply_auto"] = json!({"direct": true, "picked": false});
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), "RC\u{2192}Opus | effort:HIGH");
+    }
+
+    #[test]
+    fn ember_shows_when_it_runs_and_while_it_loads() {
+        let mut cfg = Config::defaults();
+        for part in ["context", "tokens", "limit5h", "limitweek", "effort"] {
+            cfg.set(part, false).unwrap();
+        }
+        let mut input = sample();
+        input["wisply_auto"] = json!({"model": "ember", "effort": null, "loading": true});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Ember loading\u{2026}");
+        input["wisply_auto"] = json!({"model": "ember", "effort": null, "loading": false});
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Ember");
+        let mut picked = sample();
+        picked["ember"] = json!({"loading": true});
+        assert_eq!(plain(&line(&picked, None, NOW, &cfg)), "Ember loading\u{2026}");
+        cfg.set("ascii", true).unwrap();
+        picked["ember"] = json!({"loading": false});
+        assert_eq!(plain(&line(&picked, None, NOW, &cfg)), "Ember");
+        picked["ember"] = json!({"loading": true});
+        assert_eq!(plain(&line(&picked, None, NOW, &cfg)), "Ember loading...");
     }
 
     #[test]

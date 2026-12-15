@@ -91,7 +91,7 @@ fn port_of(cfg: &serde_json::Map<String, Value>) -> u16 {
     config::text(cfg, "auto_port").parse::<u16>().unwrap_or(47851)
 }
 
-fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
+pub fn url_of(cfg: &serde_json::Map<String, Value>) -> String {
     format!("http://127.0.0.1:{}", port_of(cfg))
 }
 
@@ -297,6 +297,11 @@ fn handle(ctx: &Ctx, mut conn: TcpStream) {
     }
     if let Some(text) = &done.refused {
         if ember && done.limit {
+            // The status line of an Auto session then shows `Auto→Ember`.
+            if let Some(c) = chosen.as_ref().filter(|c| c.routed) {
+                let moved = record::Chosen { model: super::relay::EMBER_MODEL.into(), effort: None, ..c.clone() };
+                record::last(&ctx.home, ctx.record, &moved);
+            }
             return to_ember(ctx, &req, &mut conn, Some((done.status, text.clone())));
         }
         // No fallback took it: tell Claude exactly what Anthropic said.
@@ -327,7 +332,7 @@ fn to_ember(ctx: &Ctx, req: &Request, conn: &mut TcpStream, limited: Option<(u16
             };
         }
     };
-    match forward::forward(conn, req, req.body.clone(), &lane, true) {
+    match forward::forward(conn, req, as_ember(&req.body), &lane, true) {
         Ok(done) => {
             if let Some(text) = done.refused {
                 let (status, text) = limited.unwrap_or((done.status, text));
@@ -339,6 +344,13 @@ fn to_ember(ctx: &Ctx, req: &Request, conn: &mut TcpStream, limited: Option<(u16
             None => http::error(conn, 502, &format!("ember: {e}")),
         },
     }
+}
+
+/// The request with Ember as its model: the relay then keeps it on this PC, also when the Claude limit sent it.
+fn as_ember(raw: &[u8]) -> Vec<u8> {
+    let Ok(mut body) = serde_json::from_slice::<Value>(raw) else { return raw.to_vec() };
+    body["model"] = Value::from(super::relay::EMBER_MODEL);
+    serde_json::to_vec(&body).unwrap_or_else(|_| raw.to_vec())
 }
 
 /// How long Haiku rests after Anthropic was busy on it, and after it refused a request.
