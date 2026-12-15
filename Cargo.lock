@@ -5789,8 +5789,13 @@ dependencies = [
 name = "wisply-browser"
 version = "4.7.0"
 dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde_json",
  "tao",
+ "webkit2gtk",
  "webview2-com",
  "windows",
  "winresource",

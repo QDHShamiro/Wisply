@@ -3,7 +3,7 @@ mod away;
 mod brief;
 mod cfg;
 mod hook;
-mod idle;
+pub(crate) mod idle;
 mod net;
 mod ring;
 mod setup;

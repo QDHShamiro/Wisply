@@ -376,20 +376,34 @@ pub fn upload(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         files.push(path);
     }
     let names: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    let framed = field.as_deref().is_some_and(|f| f.starts_with('f'));
+    // A frame or Firefox (no debugger) gets the bytes: the page itself puts them in the file field.
+    let framed = field.as_deref().is_some_and(|f| f.starts_with('f')) || crate::browsers::is_gecko(&ctx.brand);
     let mut args = obj(json!({"ref": field, "files": names}));
     let size: u64 = files.iter().map(|p| fs::metadata(p).map_or(0, |m| m.len())).sum();
     if framed && size <= UPLOAD_INLINE {
-        let mut inline = Vec::new();
-        for p in &files {
-            let bytes = fs::read(p).map_err(|e| Fail::new(format!("cannot read {}: {}", p.display(), reason(&e))))?;
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            inline.push(json!({"name": name, "mime": mime(p),
-                               "b64": base64::engine::general_purpose::STANDARD.encode(bytes)}));
-        }
-        args.insert("data".into(), json!(inline));
+        args.insert("data".into(), inline(&files)?);
     }
-    out(d, ctx, "upload", args, 30.0, SNAP_LINES)
+    match out(d, ctx, "upload", args.clone(), 30.0, SNAP_LINES) {
+        Err(e) if !args.contains_key("data") && size <= UPLOAD_INLINE && e.text().contains(NEEDS_DATA) => {
+            args.insert("data".into(), inline(&files)?);
+            out(d, ctx, "upload", args, 30.0, SNAP_LINES)
+        }
+        done => done,
+    }
+}
+
+/// What the extension says when it can only take the file bytes (Firefox, or a frame).
+const NEEDS_DATA: &str = "needs the file data";
+
+fn inline(files: &[std::path::PathBuf]) -> Result<Value, Fail> {
+    let mut list = Vec::new();
+    for p in files {
+        let bytes = fs::read(p).map_err(|e| Fail::new(format!("cannot read {}: {}", p.display(), reason(&e))))?;
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        list.push(json!({"name": name, "mime": mime(p),
+                         "b64": base64::engine::general_purpose::STANDARD.encode(bytes)}));
+    }
+    Ok(json!(list))
 }
 
 pub fn tabs(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {

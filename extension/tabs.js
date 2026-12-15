@@ -230,7 +230,7 @@ export function watchNav(tabId) {
     onCommitted: (d) => { if (mine(d)) { st.started = true; st.committed = true; } },
     onDOMContentLoaded: (d) => { if (mine(d)) st.dcl = true; },
     onCompleted: (d) => { if (mine(d)) { st.dcl = true; st.done = true; } },
-    onErrorOccurred: (d) => { if (mine(d) && d.error !== "net::ERR_ABORTED") { st.error = d.error; st.dcl = true; st.done = true; } },
+    onErrorOccurred: (d) => { if (mine(d) && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(d.error)) { st.error = d.error; st.dcl = true; st.done = true; } },
     onHistoryStateUpdated: (d) => { if (mine(d)) st.spa = true; },
     onReferenceFragmentUpdated: (d) => { if (mine(d)) st.spa = true; },
   };

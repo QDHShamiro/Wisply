@@ -21,6 +21,8 @@ const READS: &[&str] = &[
     "status",
     "downloads",
     "console",
+    "cookies",
+    "storage",
     "expect",
     "wait",
     "clip",

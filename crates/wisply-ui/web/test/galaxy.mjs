@@ -3,15 +3,32 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 globalThis.WebGL2RenderingContext = { UNSIGNED_BYTE: 5121 };
+const stores = { sessionStorage: new Map(), localStorage: new Map() };
+for (const [name, map] of Object.entries(stores)) globalThis[name] = { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) };
 globalThis.window = { matchMedia: () => ({ matches: false }), devicePixelRatio: 2 };
 
 const entry = `
-export { HALO, TAU, clock, halo } from "./src/views/graph-glow";
+export { HALO, TAU, clock, guard, halo } from "./src/views/graph-glow";
 export { sky } from "./src/views/graph-sky";
 export { motion } from "./src/views/graph-motion";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" }, bundle: true, format: "esm", write: false, logLevel: "silent" });
 const m = await import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].text).toString("base64"));
+
+assert.equal(m.guard.plain, false);
+m.guard.trip();
+assert.equal(m.guard.plain, true);
+assert.equal(stores.sessionStorage.size, 1);
+assert.equal(stores.localStorage.size, 0);
+m.guard.pin();
+assert.equal(stores.localStorage.size, 1);
+stores.sessionStorage.clear();
+const load = (tag) => import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].text + `;export const ${tag} = 1;`).toString("base64"));
+const again = await load("again");
+assert.equal(again.guard.plain, true);
+stores.localStorage.clear();
+const fresh = await load("fresh");
+assert.equal(fresh.guard.plain, false);
 
 const layer = m.halo();
 assert.equal(layer.name, "halo");

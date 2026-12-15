@@ -1,4 +1,12 @@
-import { attach, send } from "./cdp.js";
+import { attach, send, CDP } from "./cdp.js";
+import { page } from "./pagecall.js";
+
+// Without the debugger (Firefox) the moves are DOM events made in the page, see page-dom.js.
+async function dom(tabId, fn, args) {
+  const r = await page(tabId, "dom." + fn, args);
+  if (r && r.none) throw new Error(fn === "insert" ? "no text field has the focus -> try: wisply click <ref> first" : "nothing on the page at that point -> try: wisply snap");
+  return r;
+}
 
 const MODS = { alt: 1, option: 1, ctrl: 2, control: 2, strg: 2, meta: 4, cmd: 4, win: 4, super: 4, shift: 8, umschalt: 8, altgr: 3 };
 const MOD_KEYS = { 1: ["Alt", "AltLeft", 18], 2: ["Control", "ControlLeft", 17], 4: ["Meta", "MetaLeft", 91], 8: ["Shift", "ShiftLeft", 16] };
@@ -69,8 +77,13 @@ export function parseCombo(combo) {
 }
 
 export async function press(tabId, combo) {
-  await attach(tabId);
   const { mods, key } = parseCombo(combo);
+  if (!CDP) {
+    const [k, code, vk, text] = keyDef(key);
+    await dom(tabId, "key", [{ key: k, code, vk, text, mods }]);
+    return;
+  }
+  await attach(tabId);
   const held = [];
   for (const bit of [2, 1, 4, 8]) {
     if (mods & bit) {
@@ -104,10 +117,15 @@ export async function click(tabId, x, y, opts) {
     timings.push(n + " " + (now - t));
     t = now;
   };
-  await attach(tabId);
-  lap("attach");
   const button = (opts && opts.button) || "left";
   const count = (opts && opts.count) || 1;
+  if (!CDP) {
+    await dom(tabId, "clickAt", [x, y, button, count]);
+    lap("dom");
+    return;
+  }
+  await attach(tabId);
+  lap("attach");
   const buttons = { left: 1, right: 2, middle: 4 }[button] || 1;
   send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }).catch(() => {});
   for (let i = 1; i <= count; i++) {
@@ -119,17 +137,20 @@ export async function click(tabId, x, y, opts) {
 }
 
 export async function move(tabId, x, y) {
+  if (!CDP) return void (await dom(tabId, "hover", [x, y]));
   await attach(tabId);
   send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }).catch(() => {});
   await new Promise((r) => setTimeout(r, 80));
 }
 
 export async function wheel(tabId, x, y, dy) {
+  if (!CDP) return void (await dom(tabId, "wheel", [x, y, dy]));
   await attach(tabId);
   await send(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy });
 }
 
 export async function drag(tabId, a, b) {
+  if (!CDP) throw new Error("drag needs the Chromium debugger, which Firefox does not have -> try: wisply browser use brave (or any Chromium browser)");
   await attach(tabId);
   await send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: a.x, y: a.y, button: "left", clickCount: 1 });
   const steps = 10;
@@ -143,6 +164,7 @@ export async function drag(tabId, a, b) {
 }
 
 export async function insertText(tabId, text) {
+  if (!CDP) return void (await dom(tabId, "insert", [text]));
   await attach(tabId);
   await send(tabId, "Input.insertText", { text });
 }

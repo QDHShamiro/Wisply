@@ -102,7 +102,7 @@ jobs:
           mkdir -p "pack/$d/skills" dist
           cp -R out/. "pack/$d/"
           cp -R extension "pack/$d/extension"
-          cp -R skills/wisply "pack/$d/skills/wisply"
+          cp -R skills/. "pack/$d/skills/"
           cp LICENSE NOTICE README.md "pack/$d/"
           cp "$L" "dist/${{ matrix.client }}"
           if [ "$RUNNER_OS" = Windows ]; then
@@ -147,7 +147,7 @@ jobs:
           mkdir -p "$s/bin" "$s/skills"
           cp dist/wisply.exe dist/wisply-macos dist/wisply-linux-x64 dist/wisply-linux-arm64 "$s/bin/"
           cp -R extension "$s/extension"
-          cp -R skills/wisply "$s/skills/wisply"
+          cp -R skills/. "$s/skills/"
           cp LICENSE NOTICE README.md "$s/"
           if [ -f docs/icon.png ]; then cp docs/icon.png "$s/icon.png"; fi
           jq --arg v "$(jq -r .version .claude-plugin/plugin.json)" '.version = $v' mcpb/manifest.json > "$s/manifest.json"

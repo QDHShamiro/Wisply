@@ -53,7 +53,7 @@ Setzt `wisply voice` voraus (Audiogeräte und Keys, siehe `wisply voice`). Beim 
 
 ## Morgen-Briefing
 
-`wisply call briefing` (`--dry` zeigt nur den Text) fasst offene To-dos, laufende und wartende Agents und neue Albion-Nachrichten (nur lesen) zusammen. Täglich ohne sichtbares Fenster: `wisply call schedule on 07:30`, aus mit `schedule off`, Stand mit `schedule status`. Gmail und Kalender sind nicht drin (bräuchten einen neuen Login, siehe `SPEC-call.md`).
+`wisply call briefing` (`--dry` zeigt nur den Text) fasst offene To-dos, laufende und wartende Agents und neue Albion-Nachrichten (nur lesen) zusammen. Täglich ohne sichtbares Fenster: `wisply call schedule on 07:30`, aus mit `schedule off`, Stand mit `schedule status`. Gmail und Kalender sind nicht drin (bräuchten einen neuen Login, siehe `specs/SPEC-call.md`).
 
 ## Einstellungen und Sicherheit
 

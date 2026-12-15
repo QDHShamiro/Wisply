@@ -73,16 +73,26 @@ pub fn post() {
     if let Ok(event) = &parsed
         && event["hook_event_name"].as_str().is_some_and(|n| n != "PostToolUse")
     {
+        let ours = crate::pyramid::event(&root, event);
+        if let Some(out) = ours.as_ref().filter(|o| o.wins()) {
+            let mut out_lock = io::stdout().lock();
+            let _ = out_lock.write_all(out.render().as_bytes());
+            let _ = out_lock.flush();
+            return;
+        }
         let text = crate::progress::turn_event(&root, event)
             .or_else(|| crate::prewarn::hint(&root, event))
             .or_else(|| crate::reads::other_event(&paths.state, event))
             .or_else(|| crate::goalbrake::hint(&root, event));
-        if let Some(text) = text {
+        if let Some(text) = joined(text, ours.map(|o| o.render())) {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.as_bytes());
             let _ = out.flush();
         }
         return;
+    }
+    if let Ok(event) = &parsed {
+        crate::pyramid::note(&root, event);
     }
     if let Ok(event) = &parsed
         && crate::progress::note(&root, event)
@@ -99,12 +109,18 @@ pub fn post() {
         let _ = out.flush();
         return;
     }
+    let hint = parsed.as_ref().ok().and_then(|e| crate::jobhint::hint(&root, e));
     if paths.state.join("off").exists() {
+        if let Some(text) = crate::jobhint::reply(None, hint) {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        }
         return;
     }
     let event = parsed.map_err(|e| format!("hook input is not JSON ({e})"));
     let (reply, kept, entry) = run_event(event, &paths, started, BUDGET);
-    if let Some(text) = reply {
+    if let Some(text) = crate::jobhint::reply(reply, hint) {
         let mut out = io::stdout().lock();
         let _ = out.write_all(text.as_bytes());
         let _ = out.flush();
@@ -115,6 +131,19 @@ pub fn post() {
     if kept {
         tidy(&paths);
     }
+}
+
+/// Two hook texts in one answer: JSON keeps its shape and takes the other as more context.
+fn joined(first: Option<String>, more: Option<String>) -> Option<String> {
+    let (Some(first), Some(more)) = (&first, &more) else { return first.or(more) };
+    let mut parsed = serde_json::from_str::<Value>(first).ok();
+    if let Some(context) = parsed.as_mut().and_then(|v| v["hookSpecificOutput"].get_mut("additionalContext"))
+        && let Some(text) = context.as_str()
+    {
+        *context = json!(format!("{text}\n\n{more}"));
+        return parsed.map(|v| v.to_string());
+    }
+    Some(format!("{first}\n\n{more}"))
 }
 
 fn take_input(source: impl Read + Send + 'static, max: u64, wait: Duration) -> Option<Vec<u8>> {

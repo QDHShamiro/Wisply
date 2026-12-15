@@ -7,6 +7,8 @@ mod goalbrake;
 mod headless;
 mod hook;
 mod host;
+mod job;
+mod jobhint;
 mod junk;
 mod kit;
 #[cfg(windows)]
@@ -21,6 +23,7 @@ mod prewarn;
 mod proctree;
 mod progress;
 mod pupil;
+mod pyramid;
 mod reads;
 mod readstate;
 mod readview;
@@ -55,6 +58,10 @@ fn main() -> ExitCode {
         "host" => host::serve(args.get(1).map(String::as_str).unwrap_or("")),
         "hook" if args.get(1).is_some_and(|a| a == "post") => hook::post(),
         origin if origin.starts_with("chrome-extension://") => host::serve(origin),
+        // Firefox starts the host with the host file and the add-on id.
+        file if file.ends_with(".json") && args.get(1).is_some_and(|id| id == setup::place::GECKO_ID) => {
+            host::serve(&format!("moz-extension://{}", setup::place::GECKO_ID))
+        }
         "statusline" => return statusline::run(&args[1..]),
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "daemon" if daemon::may_serve() => return daemon::serve(),

@@ -6,6 +6,7 @@ mod extra;
 mod family;
 mod groups;
 mod growth;
+mod kinds;
 mod learner;
 mod lessons;
 mod list;

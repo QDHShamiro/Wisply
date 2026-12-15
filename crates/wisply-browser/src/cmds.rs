@@ -416,6 +416,8 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
         "dialog" => dialog(b, tab, a),
         "login" => crate::login::fill(b, tab),
         "viewport" => viewport(b, tab, a),
+        "pdf" => pdf(b, tab, a),
+        "cookies" => cookies(b, tab, a),
         "dismiss" => dismiss(b, tab),
         _ => Err(format!("unknown browser command {cmd}")),
     }

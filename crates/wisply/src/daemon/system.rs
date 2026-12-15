@@ -25,6 +25,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
+        pdf [--out page.pdf] [--landscape]   cookies [url] [--values]   storage [--values] (localStorage and sessionStorage)
         proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
@@ -43,10 +44,12 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory (who learns: config memory_chain gemini,groq,openrouter,local, in order; a busy one pauses, the next takes over)   config memory_private \"word, word\" (those sessions never go to a cloud)
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
         wiki | wiki accept <n> [folder] | wiki drop <n> | wiki show <n> (drafts in the vault inbox)
+        pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
         ui (a window: projects, notes, to-dos, graph, what each session does)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
-browser browser [status] | browser show | browser hide | browser use auto|wisply|brave (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
+browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
+        browser list (every known browser and where it is) | browser add <name> <program> [extensions-page] (any other Chromium browser, see docs/browsers.md)
         login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login sync (copies every login from your open browser at once) | login forget <site> | login import <passwords.csv> | login copy <url> (takes the cookies from your open browser)
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)
 system  status   channels   stop   abort   config [key value]   log [n] | log stats [n]   version
@@ -83,6 +86,7 @@ code    codemode \"<javascript>\" [--yes] [--timeout 5m] [--file f | -] (many sh
         go \"<order>\" [--dry] [--yes] [--now] | go --list | go --cancel N | go --teach \"<order>\" | go --unknown [clear] | contacts [word] [--all] | contacts check | contact merge <keep> <other> | contact add <name> discord=<user> whatsapp=<chat> alias=a,b about=\"who that is\" (no AI, German or English: go \"schreib Anna bin gleich da\", go \"spiel Daft Punk\", go \"such auf youtube lofi\", go \"erinner mich in 10 min an Pizza\"; --dry previews; Ctrl+Alt+Space types one)
         who <name> (who a name, nickname or misheard word means and what is known about them; a guess says \"probably\"; the prompt hook names people by itself, \"nein, Oscar ist ...\" corrects one)
         learn [\"<task>\"] | learn save <name> \"<what it does>\" --file run.js --check check.js [k=v] | learn ok|practice|show|drop <name> (skills: taught once, practiced with a check, then one call; send-message, read-form, find-file, pr-ci come with Wisply)
+        job \"<task>\" --check \"<command>\" | --done \"a|b\" [--edit dir,dir] [--with claude|codex] [--model haiku|sonnet] [--now|--idle] [--bg] [--steps 12] [--timeout 15m] [--dir d] | job list | job show|wait|stop <id> | job stats (hands a routine job to a cheap helper in the background: a learned kit tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check; only the result and the proof come back; builds and tests wait until the PC is idle; a job that passed with a repeat command becomes a kit tool)
 
 Any action takes -f \"a|b\" to show the matching lines of the result in the same call.
 Output is plain text, one line per action. Big results go to a file (path printed).

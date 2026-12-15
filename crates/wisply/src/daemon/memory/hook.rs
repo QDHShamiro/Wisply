@@ -86,7 +86,9 @@ fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &
             super::index::learn_now();
         }
         ("stop", Some(path)) => {
-            super::ledger::advance(&d.home, sid, path, Some(super::ledger::crons_in(data)));
+            let before = super::ledger::load(&d.home, sid).map(|l| l.answers).unwrap_or_default();
+            let after = super::ledger::advance(&d.home, sid, path, Some(super::ledger::crons_in(data)));
+            super::pyramid::learn(d, sid, here, &before, &after.answers);
         }
         ("end", path) => {
             super::projects::at_end(data, cwd);
@@ -366,10 +368,19 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
             lines.push(notes);
         }
     }
-    if let Ok(tip) = memory_tip(d, ctx, prompt).map(|t| t.trim().to_string())
-        && !tip.is_empty()
-    {
-        lines.push(tip);
+    let cfg = config::load(&d.home);
+    let pyramid = config::on(&cfg, "memory") && config::on(&cfg, "pyramid");
+    if pyramid && let Some(kept) = super::pyramid::praised(d, ctx, &prompt) {
+        lines.push(kept);
+    }
+    let build = pyramid && crate::pyramid::words::build_task(&prompt) && !crate::pyramid::words::skipped(&prompt);
+    let (tip, vec) = memory_tip(d, ctx, prompt.clone(), build).unwrap_or_default();
+    if !tip.trim().is_empty() {
+        lines.push(tip.trim().to_string());
+    }
+    if build {
+        let vec = vec.or_else(|| embed::embed(&d.home, std::slice::from_ref(&prompt), true, HINT_BUDGET).ok()?.pop());
+        lines.extend(super::pyramid::hint(d, ctx, &prompt, vec.as_deref()));
     }
     let weekly = super::super::brain::weekly_tip(&d.home);
     if !weekly.is_empty() {
@@ -378,9 +389,11 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     Ok(lines.join("\n"))
 }
 
-fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String) -> Result<String, Fail> {
+/// The memory hint for a prompt, and the prompt's vector when it was made, so other hints reuse it.
+/// On a build task the pyramid names its own notes, as answers and examples, so they are left to it.
+fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<(String, Option<Vec<f32>>), Fail> {
     if !config::on(&config::load(&d.home), "memory") {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     if let Some(m) = SAY.captures(&prompt)
         && wisply_memory::fact(&m[1]).chars().count() >= SAVED_MIN
@@ -388,23 +401,24 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String) -> Result<String, Fail>
         let said = wisply_memory::scrub(&wisply_memory::fact(&m[1]));
         let shown = oneline(&said, 90);
         let id = keep(d, ctx, said, "preference", &project_of(&ctx.cwd))?;
-        return Ok(format!(
-            "Wisply memory saved #{id}: \"{shown}\" (wisply forget {id} if that was not meant to be kept)"
+        return Ok((
+            format!("Wisply memory saved #{id}: \"{shown}\" (wisply forget {id} if that was not meant to be kept)"),
+            None,
         ));
     }
     if stems(&without_paths(&prompt)).len() < HINT_WORDS {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     let here = project_of(&ctx.cwd);
     let Ok(mut vecs) = embed::embed(&d.home, std::slice::from_ref(&prompt), true, HINT_BUDGET) else {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     };
     let vec = vecs.pop();
     let hits = with_store(d, |s| hints(s, &prompt, &here, vec.as_deref()))?;
     let (mut out, mut ids) = (Vec::new(), Vec::new());
     for n in hits.iter().map(|h| &h.note) {
         let key = format!("m:{}", n.id);
-        if ctx.told.contains_key(&key) {
+        if ctx.told.contains_key(&key) || (build && n.source == super::pyramid::SOURCE) {
             continue;
         }
         ctx.told.insert(key, now());
@@ -415,11 +429,12 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String) -> Result<String, Fail>
         }
     }
     with_store(d, |s| s.used(&ids, &ctx.sid, "hint"))?;
-    Ok(if out.is_empty() {
+    let tip = if out.is_empty() {
         String::new()
     } else {
         format!("Wisply memory may help (wisply recall <id>): {}", out.join(" | "))
-    })
+    };
+    Ok((tip, vec))
 }
 
 pub(super) fn hints(s: &mut Store, prompt: &str, here: &str, vec: Option<&[f32]>) -> DbResult<Vec<Hit>> {

@@ -21,6 +21,7 @@ mod ledger;
 mod list;
 mod listview;
 mod projects;
+mod pyramid;
 pub(super) mod room;
 mod seen;
 mod stale;
@@ -79,6 +80,8 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "code" => code::code(d, ctx, c),
         "board" => board::board(d, ctx, c),
         "insight" => insight::run(d, c),
+        "pyramid" => pyramid::pyramid(d, ctx, c),
+        "example" => pyramid::example(d, ctx, c),
         name => Err(super::route::later(name)),
     }
 }
@@ -307,7 +310,12 @@ fn keep(d: &Daemon, ctx: &Ctx, text: String, kind: &str, here: &str) -> Result<i
     let title = if first.chars().count() <= TITLE_MAX { first.to_string() } else { oneline(&text, TITLE_MAX) };
     let body = if text == title { "" } else { text.as_str() };
     let new = NewNote { project: here, kind, title: &title, body, source: "user", session: &ctx.sid };
-    let id = with_store(d, |s| s.add_note(&new))?.ok_or_else(|| Fail::new("nothing to remember"))?;
+    save_note(d, &new, text.clone())
+}
+
+/// Saves a note and embeds `text` for it in the background.
+fn save_note(d: &Daemon, new: &NewNote, text: String) -> Result<i64, Fail> {
+    let id = with_store(d, |s| s.add_note(new))?.ok_or_else(|| Fail::new("nothing to remember"))?;
     let home = d.home.clone();
     let _ = thread::Builder::new().name("embed".into()).spawn(move || {
         if let Ok(mut vecs) = embed::embed(&home, std::slice::from_ref(&text), false, EMBED_BUDGET)

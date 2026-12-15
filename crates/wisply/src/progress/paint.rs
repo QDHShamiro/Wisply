@@ -104,6 +104,17 @@ pub fn clock(clock: &Clock, ascii: bool, german: bool) -> String {
     }
 }
 
+/// The prompt pyramid step: amber while locked, blue while building, green once checked.
+pub fn step(text: &str, phase: crate::pyramid::Phase) -> String {
+    use crate::pyramid::Phase;
+    let code = match phase {
+        Phase::Research | Phase::Interview => EARLY,
+        Phase::Build => MIDWAY,
+        Phase::Checked => LATE,
+    };
+    paint(code, text)
+}
+
 pub fn draw(percent: Option<i64>, count: &str, text: &str, last: Option<&str>, ascii: bool) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(percent) = percent {
