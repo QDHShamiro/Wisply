@@ -777,9 +777,9 @@ Linux (`scripts/ci-browser.sh`). Wisply is for an agent that has to use a logged
 [Releases](https://github.com/QDHShamiro/Wisply/releases/latest), unpack it, then in that folder:
 
 ```bash
-./wisply setup
-wisply install cursor     # or: codex | antigravity | gemini | vscode | windsurf | claude-desktop
-                          #     lmstudio | bionic | cline | roo | zed
+./wisply setup             # also adds Wisply to every AI app it finds
+wisply install cursor     # only for an app setup did not find: codex | antigravity | gemini | vscode
+                          #     windsurf | claude-desktop | lmstudio | bionic | cline | roo | zed
 ```
 
 For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply`, then install `wisply` from
@@ -789,9 +789,13 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 <summary><b>What setup does, and MCP config by hand</b></summary>
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
-itself and puts `wisply` on your PATH. For Claude Code it also sets `WISPLY_BIN` in `~/.claude/settings.json`.
-`install <app>` adds the MCP server to that app's config and leaves everything else alone; for LM Studio, Bionic and
-Antigravity it also copies the Wisply skill.
+itself and puts `wisply` on your PATH. For Claude Code it sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
+`Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
+`~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test. Every
+file it changes outside `~/.wisply` is copied first: `wisply setup --undo` puts them back. `setup --manual` only copies
+and registers (the updater uses it). `install <app>` adds the MCP server to one app setup did not find and leaves
+everything else alone; for LM Studio, Bionic and Antigravity it also copies the Wisply skill.
 
 ```json
 {
