@@ -12,7 +12,7 @@ use super::{Daemon, Out, Pending, Req, Res, STOPPED, Work, config, panic_text, r
 const CLOSE_RETRY_S: f64 = 1.0;
 const UNTIPPED: &[&str] = &[
     "codemode", "help", "ping", "version", "status", "stop", "abort", "keep", "config", "log", "do", "run", "routine",
-    "routines", "learn",
+    "routines", "learn", "selftest",
 ];
 const TIP: &str = "tip: code mode is the default here: a task with more than one step runs as ONE wisply codemode --file x.js (MCP: the code argument) that looks, decides and acts inside the script and returns only the result; single calls only for a one-command task (wisply codemode help)";
 
