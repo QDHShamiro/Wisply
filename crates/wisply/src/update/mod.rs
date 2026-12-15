@@ -1,7 +1,7 @@
 mod apply;
 mod auto;
 mod plugins;
-pub use plugins::path_git;
+pub use plugins::{codex_dir, path_git};
 mod rc;
 mod release;
 mod restart;

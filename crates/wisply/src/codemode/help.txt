@@ -16,7 +16,7 @@ Calls (all return promises; start at once, run up to 8 in parallel):
     .text() .lines() .json() .nothrow() .cwd(dir) .env({K: "v"}) .timeout(ms) .stdin(text)
     result: .stdout .stderr .exitCode .ok
   await wisply`snap -f login`              any wisply command, result is its text
-    also wisply("open", url) / wisply(["recall", words]); .nothrow() -> {ok, code, out}
+    also wisply("open", url) / wisply(["recall", words]); .nothrow() -> {ok, code, out}, also usable as its text
     or by name: wisply.open(url), wisply.click("Merge", {f: "merged", yes: true}), wisply.recall("build")
   await read(path)   await write(path, text)   await edit(path, from, to, {all: true})
   await glob("src/**/*.rs")                 list of paths

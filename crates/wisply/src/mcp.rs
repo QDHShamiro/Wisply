@@ -234,8 +234,8 @@ fn pull_secret(argv: &[String]) -> Result<(Vec<String>, Option<String>), String>
 }
 
 fn wait_seconds(argv: &[String]) -> f64 {
-    let Some(&(_, default_ms)) = argv.first().and_then(|c| LONG_WAITS.iter().find(|(name, _)| *name == c.as_str()))
-    else {
+    let name = argv.first().map(|c| wisply_core::same(c).unwrap_or(c.as_str()));
+    let Some(&(_, default_ms)) = name.and_then(|c| LONG_WAITS.iter().find(|(n, _)| *n == c)) else {
         return 0.0;
     };
     match argv.windows(2).find(|w| w[0] == "--timeout").map(|w| w[1].as_str()) {
