@@ -8,6 +8,7 @@ use wisply_core::{Call, Fail, ago, local_parts};
 use super::board::{now, resume, snapshot, stop, tail};
 use super::events::{KINDS, emit};
 use super::extra;
+use super::jobs;
 use super::model::{Row, Status};
 use super::qr;
 use super::server;
@@ -100,16 +101,33 @@ pub fn tidy(rows: &[Row], at: i64) -> String {
     out.join("\n")
 }
 
-fn stop_all(rows: &[Row], args: &[String]) -> Result<String, Fail> {
+/// Claude sessions from the board plus `wisply job` runs; the jobs still show when the board can't be read.
+fn with_jobs(home: &Path, force: bool) -> Result<Vec<Row>, Fail> {
+    let jobs = jobs::rows(home);
+    match snapshot(force) {
+        Ok(mut rows) => {
+            rows.extend(jobs);
+            Ok(rows)
+        }
+        Err(_) if !jobs.is_empty() => Ok(jobs),
+        Err(e) => Err(e),
+    }
+}
+
+fn stop_row(home: &Path, row: &Row) -> Result<(), Fail> {
+    if jobs::is_job(row) { jobs::stop(home, &row.id) } else { stop(&row.id) }
+}
+
+fn stop_all(home: &Path, rows: &[Row], args: &[String]) -> Result<String, Fail> {
     let ids: Vec<&str> = args.iter().flat_map(|a| a.split(',')).map(str::trim).filter(|s| !s.is_empty()).collect();
     let found: Vec<Row> = ids.iter().map(|id| find(rows, Some(*id))).collect::<Result<_, _>>()?;
     match found.as_slice() {
         [] => Err(Fail::hint("agent id needed", "wisply agents")),
-        [one] => stop(&one.id).map(|()| "stopped".into()),
+        [one] => stop_row(home, one).map(|()| "stopped".into()),
         many => {
             let (mut done, mut failed) = (Vec::new(), Vec::new());
             for row in many {
-                match stop(&row.id) {
+                match stop_row(home, row) {
                     Ok(()) => done.push(row.id.as_str()),
                     Err(e) => failed.push(format!("{} ({})", row.id, e.text())),
                 }
@@ -124,12 +142,18 @@ fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
     if c.pos[0] == "status" {
         return Ok(server::shared(home).backend.status().to_string());
     }
-    let rows = snapshot(false)?;
+    let rows = with_jobs(home, false)?;
     if c.pos[0] == "stop" {
-        return stop_all(&rows, &c.pos[1..]);
+        return stop_all(home, &rows, &c.pos[1..]);
     }
     let row = find(&rows, c.pos.get(1).map(String::as_str))?;
     match c.pos[0].as_str() {
+        "show" if jobs::is_job(&row) => {
+            let mut v = row.json();
+            v["tail"] = serde_json::json!(jobs::tail(home, &row.id));
+            Ok(v.to_string())
+        }
+        "say" if jobs::is_job(&row) => Err(Fail::hint("a job takes no replies", "start a new one: wisply job help")),
         "show" => {
             let mut v = row.json();
             extra::flag(&mut v, home, &row);
@@ -152,14 +176,16 @@ pub fn agents(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fai
     if c.pos.first().is_some_and(|s| ["show", "say", "stop", "status"].contains(&s.as_str())) {
         return act(home, c, secret);
     }
-    let rows = snapshot(true)?;
     if c.pos.first().is_some_and(|s| s == "tidy") {
-        return Ok(tidy(&rows, now()));
+        return Ok(tidy(&snapshot(true)?, now()));
     }
+    let rows = with_jobs(home, true)?;
     if c.on("json") {
         let wired = rows.iter().map(|r| {
             let mut v = r.json();
-            extra::flag(&mut v, home, r);
+            if !jobs::is_job(r) {
+                extra::flag(&mut v, home, r);
+            }
             v
         });
         return Ok(Value::Array(wired.collect()).to_string());
@@ -361,9 +387,9 @@ mod tests {
     #[test]
     fn stop_knows_every_id_before_it_stops_one() {
         let rows = vec![row("a1", Status::Waiting), row("b2", Status::Waiting)];
-        let err = stop_all(&rows, &["a1,zz9".into()]).unwrap_err().text();
+        let err = stop_all(Path::new("."), &rows, &["a1,zz9".into()]).unwrap_err().text();
         assert!(err.contains("no agent 'zz9'"), "{err}");
-        assert!(stop_all(&rows, &[]).unwrap_err().text().contains("agent id needed"));
+        assert!(stop_all(Path::new("."), &rows, &[]).unwrap_err().text().contains("agent id needed"));
     }
 
     #[test]

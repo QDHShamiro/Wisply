@@ -1,4 +1,4 @@
-mod agents;
+pub(crate) mod agents;
 pub(crate) mod auto;
 pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
@@ -9,13 +9,13 @@ mod brain;
 mod channels;
 mod check;
 mod claude;
-mod config;
+pub(crate) mod config;
 mod ctx;
 mod desk;
 mod doctor;
 mod ext;
 mod flow;
-mod game;
+pub(crate) mod game;
 mod go;
 mod grep;
 mod hosts;
