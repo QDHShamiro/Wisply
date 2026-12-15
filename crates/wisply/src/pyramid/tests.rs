@@ -42,6 +42,11 @@ fn new_build_tasks_are_told_apart_from_fixes_questions_and_chores() {
         "Ich will einen Shop für meine Plugins",
         "Add a dark mode to the settings page",
         "/feature-god scoreboard mit Kills und Deaths",
+        "bau mir einen Pomodoro-Timer",
+        "bau mir einen Geburtstags-Erinnerer",
+        "mach mir eine Rechnung als HTML",
+        "build me a habit tracker",
+        "erstell einen Umrechner für Backrezepte",
     ];
     for prompt in builds {
         assert!(build_task(prompt), "should arm: {prompt}");
@@ -59,6 +64,10 @@ fn new_build_tasks_are_told_apart_from_fixes_questions_and_chores() {
         "Erklär mir wie der Login funktioniert",
         "Bau den Bot",
         "<task-notification>build a website for the shop</task-notification>",
+        "mach mir eine Liste der offenen Tabs",
+        "make me a summary of the meeting",
+        "erstell mir einen Plan für morgen",
+        "mach mir einen Kaffee bitte",
     ];
     for prompt in others {
         assert!(!build_task(prompt), "should not arm: {prompt}");
