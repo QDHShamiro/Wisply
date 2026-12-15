@@ -166,7 +166,7 @@ pub fn line(kind: Kind, parts: &[Value]) -> String {
     out
 }
 
-fn command(shell: &Shell, line: &str) -> Command {
+pub(crate) fn command(shell: &Shell, line: &str) -> Command {
     let mut cmd = Command::new(&shell.path);
     match shell.kind {
         Kind::Power => {

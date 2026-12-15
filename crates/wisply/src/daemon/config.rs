@@ -15,6 +15,12 @@ const UPDATE_MODES: [&str; 3] = ["auto", "notify", "off"];
 const PUSH_MODES: [&str; 2] = ["off", "ntfy"];
 const GAME_MODES: [&str; 2] = ["pause", "allow"];
 const ASR_MODES: [&str; 2] = ["local", "groq"];
+/// `job_*` keys: when heavy jobs wait for an idle PC, which helper model starts and which AI app runs it.
+const JOB_CHOICES: [(&str, &[&str]); 3] = [
+    ("job_idle", &["auto", "always", "off"]),
+    ("job_model", &["auto", "haiku", "sonnet"]),
+    ("job_with", &["auto", "claude", "codex"]),
+];
 const RISK_WORDS: &[&str] = &[
     "buy",
     "purchase",
@@ -110,6 +116,11 @@ fn defaults() -> Map<String, Value> {
         ("list_tidy", json!(true)),
         ("codemode", json!(true)),
         ("codemode_save", json!(true)),
+        ("job_hint", json!(true)),
+        ("job_idle", json!("auto")),
+        ("job_model", json!("auto")),
+        ("job_notify", json!(true)),
+        ("job_with", json!("auto")),
         ("coach", json!(true)),
         ("coldcache", json!(true)),
         ("auto", json!(true)),
@@ -250,6 +261,15 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
             "wisply config voice_asr local",
         ));
     }
+    if let Some((_, modes)) = JOB_CHOICES.iter().find(|(name, _)| name == key)
+        && !modes.contains(&raw.to_lowercase().as_str())
+    {
+        return Err(Fail::hint(
+            format!("{key} is one of {}", modes.join(", ")),
+            format!("wisply config {key} {}", modes[0]),
+        ));
+    }
+    let val = if JOB_CHOICES.iter().any(|(name, _)| name == key) { json!(raw.to_lowercase()) } else { val };
     let line = format!("{key} = {}", dumps(&val));
     cfg.insert(key.clone(), val);
     let pretty = serde_json::to_string_pretty(&Value::Object(cfg)).unwrap_or_default();
@@ -341,6 +361,12 @@ browser = \"auto\""
         );
         assert!(fail(&["shot_width", "big"]).starts_with("err: shot_width takes a whole number"));
         assert_eq!(fail(&["window", "maybe"]), "err: window is on or off -> try: wisply config window on");
+        assert_eq!(
+            fail(&["job_model", "opus"]),
+            "err: job_model is one of auto, haiku, sonnet -> try: wisply config job_model auto"
+        );
+        assert_eq!(command(&h, &args(&["job_with", "Codex"])).unwrap(), ("job_with = \"codex\"".into(), true));
+        assert_eq!(command(&h, &args(&["job_hint", "off"])).unwrap(), ("job_hint = false".into(), true));
         assert!(on(&load(&h), "window"));
         assert_eq!(command(&h, &args(&["window", "No"])).unwrap(), ("window = false".into(), true));
         assert_eq!(command(&h, &args(&["window", "YES"])).unwrap(), ("window = true".into(), true));

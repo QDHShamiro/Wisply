@@ -101,6 +101,7 @@ pub const CLIENT: &[&str] = &[
     "codemode",
     "call",
     "local",
+    "job",
     "setup",
     "install",
     "uninstall",

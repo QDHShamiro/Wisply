@@ -12,6 +12,8 @@ use wisply_proto::{Conn, Reply, Request};
 mod goalbrake;
 #[path = "hook.rs"]
 mod hook;
+#[path = "jobhint.rs"]
+mod jobhint;
 #[path = "junk.rs"]
 mod junk;
 #[path = "more.rs"]
@@ -69,6 +71,7 @@ const LOCAL: &[&str] = &[
     "call",
     "local",
     "codemode",
+    "job",
 ];
 
 /// Firefox starts the native host as `wisply <host file>.json <add-on id>` (the id is `setup::place::GECKO_ID`).

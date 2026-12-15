@@ -68,7 +68,7 @@ fn command(home: &Path, args: &[String]) -> Result<Done, Fail> {
     }
 }
 
-fn root(home: &Path) -> PathBuf {
+pub(crate) fn root(home: &Path) -> PathBuf {
     home.join("kit")
 }
 
@@ -142,7 +142,7 @@ fn show(home: &Path, args: &[String]) -> Result<String, Fail> {
     Ok(lines.join("\n"))
 }
 
-fn remove(home: &Path, args: &[String]) -> Result<String, Fail> {
+pub(crate) fn remove(home: &Path, args: &[String]) -> Result<String, Fail> {
     let name = named(args.first())?;
     load(home, name)?;
     fs::remove_dir_all(root(home).join(name)).map_err(|e| Fail::new(format!("cannot remove '{name}': {e}")))?;
@@ -233,7 +233,7 @@ fn parts(o: &Order<'_>) -> Result<Parts, Fail> {
     Ok(Parts { krate, saved, run, code })
 }
 
-fn add(home: &Path, args: &[String]) -> Result<String, Fail> {
+pub(crate) fn add(home: &Path, args: &[String]) -> Result<String, Fail> {
     let o = order(args)?;
     let p = parts(&o)?;
     let found = risk::of(&format!("{}\n{}", p.run.join(" "), p.code));
@@ -318,7 +318,7 @@ fn fill(part: &str, args: &[String], file: Option<&str>, used: &mut bool) -> Res
     Ok(out)
 }
 
-fn plan(home: &Path, args: &[String]) -> Result<(Vec<String>, PathBuf), Fail> {
+pub(crate) fn plan(home: &Path, args: &[String]) -> Result<(Vec<String>, PathBuf), Fail> {
     let name = named(args.first())?;
     let yes = args.get(1).is_some_and(|a| a == "--yes");
     let given = &args[1 + usize::from(yes)..];

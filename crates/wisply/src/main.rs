@@ -7,6 +7,8 @@ mod goalbrake;
 mod headless;
 mod hook;
 mod host;
+mod job;
+mod jobhint;
 mod junk;
 mod kit;
 #[cfg(windows)]

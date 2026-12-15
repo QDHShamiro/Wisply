@@ -4,6 +4,7 @@ pub(in crate::daemon) mod board;
 mod cmd;
 pub(in crate::daemon) mod events;
 mod extra;
+mod jobs;
 mod limit;
 mod model;
 mod net;
