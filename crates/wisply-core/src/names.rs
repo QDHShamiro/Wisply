@@ -52,8 +52,8 @@ const SYSTEM: &[&str] = &[
     "insight",
 ];
 const MEMORY: &[&str] = &[
-    "remember", "recall", "forget", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code", "pyramid",
-    "example",
+    "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
+    "pyramid", "example",
 ];
 const MEMORY_LANE: &[&str] =
     &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
@@ -244,14 +244,11 @@ mod tests {
 
     #[test]
     fn words_agents_typed_for_keys_apps_and_chats_name_the_real_command() {
-        let cases = [
-            ("sleep", "wait <ms|\"text\"> (milliseconds: wait 2000)"),
-            ("apps", "windows (open apps) or launch <app>"),
-            ("chat", "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\""),
-        ];
-        for (word, hint) in cases {
-            assert_eq!(unknown(word).text(), format!("err: unknown command '{word}' -> try: wisply {hint}"));
-        }
+        assert_eq!(same("sleep"), Some("wait"));
+        assert_eq!(same("apps"), Some("windows"));
+        assert_eq!(same("hear"), Some("listen"));
+        let hint = "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\"";
+        assert_eq!(unknown("chat").text(), format!("err: unknown command 'chat' -> try: wisply {hint}"));
     }
 
     #[test]
@@ -260,7 +257,7 @@ mod tests {
                     contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
-                    mcp memory mobile more net notify open pc pdf peek phone press progress proof pupil pyramid rc \
+                    mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
                     status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \

@@ -57,6 +57,15 @@ fn the_last_expression_is_the_result() {
     assert_eq!(value("['a', 'b']"), "a\nb");
     assert_eq!(value("const x = 5; return x * 2"), "10");
     assert_eq!(value("await $`ls`.lines()"), "a\nb");
+    assert_eq!(value("(await wisply`tabs`.nothrow()).split(' ')[0]"), "ran");
+    assert_eq!(
+        value("const r = await wisply('boom').nothrow(); [r.ok, r.code, r.includes('no page')]"),
+        "false\n1\ntrue"
+    );
+    assert_eq!(
+        value("await wisply('boom').nothrow()"),
+        r#"{"ok":false,"code":1,"out":"err: no page -> try: open one"}"#
+    );
     assert_eq!(value("({ out: $`ls`, n: sleep(5).then(() => 3) })"), r#"{"out":"a\nb","n":3}"#);
     assert_eq!(value("shell + ' ' + os + ' ' + cwd"), "bash test /work");
 }

@@ -155,10 +155,12 @@ impl Store {
 
     pub fn titles(&self, project: &str, rules: bool, limit: usize) -> rusqlite::Result<Vec<(i64, String)>> {
         let sql = if rules {
-            "select id, title from notes where kind = 'rule' and source = 'vault' and project = ?1 \
+            "select id, title from notes where kind = 'rule' and source = 'vault' and project = ?1 and pinned = 0 \
+             and superseded_by = 0 \
              order by updated desc limit ?2"
         } else {
-            "select id, title from notes where source = 'user' and project in (?1, '') \
+            "select id, title from notes where source = 'user' and project in (?1, '') and pinned = 0 \
+             and superseded_by = 0 \
              order by project = ?1 desc, updated desc limit ?2"
         };
         if rules && project.is_empty() {

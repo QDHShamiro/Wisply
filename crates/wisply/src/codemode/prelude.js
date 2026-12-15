@@ -68,6 +68,33 @@
     });
   }
 
+  // What wisply`...`.nothrow() gives: {ok, code, out} that also reads like its text (.split, .includes, `${r}`).
+  class Reply {
+    constructor(r) {
+      this.ok = r.code === 0;
+      this.code = r.code;
+      this.out = r.out;
+    }
+    get length() {
+      return this.out.length;
+    }
+    toString() {
+      return this.out;
+    }
+    toJSON() {
+      return { ok: this.ok, code: this.code, out: this.out };
+    }
+  }
+  for (const name of Object.getOwnPropertyNames(String.prototype)) {
+    const f = String.prototype[name];
+    if (typeof f !== "function" || name in Reply.prototype) continue;
+    Object.defineProperty(Reply.prototype, name, {
+      value(...a) {
+        return f.apply(this.out, a);
+      },
+    });
+  }
+
   class ShellError extends Error {
     constructor(out, label) {
       const tail = lines(out.stderr.trim() ? out.stderr : out.stdout).slice(-6).join("\n");
@@ -218,7 +245,7 @@
         e.code = r.code;
         throw placed(e, this.at);
       }
-      return this.throws ? r.out : { ok: r.code === 0, code: r.code, out: r.out };
+      return this.throws ? r.out : new Reply(r);
     }
     text() {
       return this.then((r) => (typeof r === "string" ? r : r.out));

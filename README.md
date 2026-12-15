@@ -777,9 +777,9 @@ Linux (`scripts/ci-browser.sh`). Wisply is for an agent that has to use a logged
 [Releases](https://github.com/QDHShamiro/Wisply/releases/latest), unpack it, then in that folder:
 
 ```bash
-./wisply setup
-wisply install cursor     # or: codex | antigravity | gemini | vscode | windsurf | claude-desktop
-                          #     lmstudio | bionic | cline | roo | zed
+./wisply setup             # also adds Wisply to every AI app it finds
+wisply install cursor     # only for an app setup did not find: codex | antigravity | gemini | vscode
+                          #     windsurf | claude-desktop | lmstudio | bionic | cline | roo | zed
 ```
 
 For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply`, then install `wisply` from
@@ -789,9 +789,13 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 <summary><b>What setup does, and MCP config by hand</b></summary>
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
-itself and puts `wisply` on your PATH. For Claude Code it also sets `WISPLY_BIN` in `~/.claude/settings.json`.
-`install <app>` adds the MCP server to that app's config and leaves everything else alone; for LM Studio, Bionic and
-Antigravity it also copies the Wisply skill.
+itself and puts `wisply` on your PATH. For Claude Code it sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
+`Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
+`~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test. Every
+file it changes outside `~/.wisply` is copied first: `wisply setup --undo` puts them back. `setup --manual` only copies
+and registers (the updater uses it). `install <app>` adds the MCP server to one app setup did not find and leaves
+everything else alone; for LM Studio, Bionic and Antigravity it also copies the Wisply skill.
 
 ```json
 {
@@ -893,13 +897,14 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 
 | | |
 |---|---|
-| Keep | `remember "fact" [--kind decision] [--global] [--group a,b]` · "merk dir …" / "remember …" in a prompt · learned from finished sessions |
-| Find | `recall "words" [--all]` · `recall group:<name> ["words"]` · `recall 42` · `forget 42` |
+| Keep | `remember "fact" [--kind decision] [--global] [--group a,b] [--pin] [--replace #12] [--also]` · "merk dir …" / "remember …" in a prompt · learned from finished sessions |
+| Find | `recall "words" [--all]` (`--all`: every project, and old unused imports) · `recall group:<name> ["words"]` · `recall 42` · `forget 42` |
+| Pins | `pins` · `pins add\|drop 12` · `pins --suggest` (at most 10 per project, shown at every session start) |
 | Groups | `group` (list) · `group <name>` (its notes) · `group <name> 12 13` · `group <name> --match "words"` · `group <name> --drop 12` |
 | To-dos | `todo [--all]` · `todo add "task" [--kind bug\|feature\|task\|idea] [--prio high\|mid\|low] [--list x]` · `todo doing\|done\|drop\|open 12` · `todo wait 12 restart\|you` · `todo note 12 "text"` · `todo undo 12` · `todo tidy [--done 3,7] [--drop 4]` (lists to-dos with a passed date or no change for 14 days, closes only on ask) · `config list_tidy on\|off` (local model tidies open entries) |
 | Bugs | `bug add <server> "what is broken"` · `bug [server]` · `list [--warn] [--done]` · `list servers` · `list check [server]` · `list on\|off <server>` · `list log <server> <path>` · `list ignore 12` · `list accept\|reject 12` · `config servers_file <path>` |
 | Notes | `wiki` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |
-| Model | `memory` · `memory model` · `memory learn` · `memory lessons` · `memory import claude-mem` · `config memory_api <url>` · `memory off` · `memory bench` · `memory slim [--dry\|--undo]` (Claude's project lines load only when a project comes up) |
+| Model | `memory` · `memory model` · `memory learn` · `memory lessons` · `memory tidy [--apply]` (projectless notes get a project) · `memory import claude-mem` · `config memory_api <url>` · `memory off` · `memory bench` · `memory slim [--dry\|--undo]` (Claude's project lines load only when a project comes up) |
 
 **Code map** (per project folder, kept in `~/.wisply/code`; outside a project it uses the last used one)
 

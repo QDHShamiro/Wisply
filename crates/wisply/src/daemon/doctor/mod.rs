@@ -87,6 +87,18 @@ fn tool_rows(home: &Path) -> Vec<Row> {
         };
         let own = found.as_ref().is_some_and(|p| p.starts_with(home.join("bin")));
         let what = if tool.name == "ffmpeg" { "screen video, sound" } else { "video and sound from links" };
+        let broken = if tool.name == "ffmpeg" { None } else { tools::broken_ytdlp() };
+        if found.is_none()
+            && let Some(bad) = broken
+        {
+            rows.push(row(
+                Level::Warn,
+                tool.name,
+                format!("{} does not start (its Python is probably gone), {what} fail", bad.display()),
+                "wisply doctor --fix (gets Wisply its own copy)",
+            ));
+            continue;
+        }
         match (found, own) {
             (None, _) => rows.push(row(
                 Level::Warn,
@@ -343,6 +355,7 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
             }
             let got = if name == "ffmpeg" { install::ffmpeg(home) } else { install::ytdlp(home) };
             match got {
+                Ok(text) if text.ends_with("is current") => println!("ok   {name:<7} {text}"),
                 Ok(text) => println!("fixed {name:<6} {text}"),
                 Err(why) => println!("FAIL {name:<7} could not install: {why}"),
             }

@@ -34,12 +34,13 @@ apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w
 chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply <w5|\"@Name\"> \"text\" [--wait] [--yes]
 video   watch <link|file|e40> [\"question\"] [--from 1:00 --to 2:00] [--at 0:10,0:20] [--fps n] [--frames] [--text]
         listen <link|file|e40> [\"question\"] [--from --to] [--live] [--lang de] [--local]   shot --ask \"question\"
-memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b]   forget <id>
+memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b] [--pin] [--replace #id] [--also]   forget <id>
+        pins [add|drop <id>] [--suggest] (up to 10 pinned rules per project, shown at session start)
         group | group <name> [<ids> | --match \"words\"] [--drop] (a note can be in several groups, its project folder counts as one; a misspelled name takes the closest group, no hit inside searches everywhere)
         todo [--all] | todo add \"task\" [--list name] [--doing] | todo done|doing|drop|open <id> [note] | todo note <id> \"text\"
         todo add \"task\" [--kind bug|feature|task|idea] [--prio high|mid|low] [--project p] | todo wait <id> restart|you | todo prio|kind <id> <value> | todo undo <id>
         bug add <server> \"what is broken\" [--prio high] | bug [server]   list [--server s] [--kind k] [--warn] [--done] | list servers | list check [server] | list ignore <id> | list accept|reject <id> (one list in wisply ui: bugs, features, tasks, ideas, server logs)
-        memory [learn|on|off]   memory lessons | memory unlearn <n> (fixes learned from failed commands)
+        memory [learn|on|off]   memory lessons | memory unlearn <n> (fixes learned from failed commands)   memory tidy [--apply] (projectless notes get a project)
         memory slim [--dry|--undo] [--dir d] (project lines of Claude's MEMORY.md move to PROJECTS.md, Wisply names the matching ones when a project comes up)
         memory (who learns: config memory_chain gemini,groq,openrouter,local, in order; a busy one pauses, the next takes over)   config memory_private \"word, word\" (those sessions never go to a cloud)
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
@@ -67,7 +68,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         think <step> (finds, fixes and proves improvements without AI; wisply think help lists the steps)
         headless [start|stop|status|install] (a browser without a window for servers and CI; install fetches Chrome for Testing)
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
-        setup [--manual] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, the daemon, the browser extension and the MCP entry; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
+        setup [--manual|--undo] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, does it all: daemon, browser extension, MCP entry, Claude Code allow rules + the Wisply block in CLAUDE.md (and AGENTS.md), every AI app it finds, tools, doctor fixes, self-test; --undo puts back the files it changed, --manual only copies and registers; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
         doctor [--fix] | doctor ai [<app>] [--fix|--undo] (checks the install, tools and AI apps; --fix repairs what it can)
         lean | lean apply <skills|connectors|effort|compact|texts|all> | lean undo [group] | lean report | lean check (makes Claude Code cheaper from your last 14 days: idle skills and connectors, effort, compact window, long texts; it asks nothing and changes nothing until apply, and undo puts every key back)
         bench | bench --real | bench stack [--alone] [--md] [--net] (tokens and ms of the page commands; stack measures every job by hand, with wisply and with rtk or graphify when installed, and checks which facts each answer keeps)   selftest
