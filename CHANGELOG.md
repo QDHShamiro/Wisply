@@ -10,6 +10,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [5.0.0] - 2026-12-15
 
 ### Added
+- `wisply setup` does it all on a new PC: allows `Bash(wisply *)`, `Bash(rtk wisply *)` and the MCP tool, puts the
+  `## Wisply` block into `~/.claude/CLAUDE.md` (and an existing `~/.codex/AGENTS.md`), adds the MCP server to every AI
+  app it finds, runs `doctor --fix` and ends with the self-test. Every changed file is backed up first; `setup --undo`
+  puts them back and `uninstall` removes the rules and the block. Old `lighting` MCP entries are dropped.
+- Memory pins and tidying: `remember --pin`, `--replace #id` and `--also`; the same text is kept once per project.
+  `pins [add|drop <id>] [--suggest]` (at most 10 per project) are shown first at session start and after a compact.
+  `recall` hides replaced notes and old unused imports (`recall --all` shows them), and `memory tidy [--apply]` gives
+  projectless notes a project from the files they touched.
 - `wisply job "<task>" --check "<command>"` hands a routine job to a cheap helper in the background: a learned kit
   tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check command (`job_model auto`), or Codex
   with `--with codex`. Only the result, the proof and the end of
