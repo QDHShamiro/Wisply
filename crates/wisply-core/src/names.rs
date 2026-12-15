@@ -244,14 +244,11 @@ mod tests {
 
     #[test]
     fn words_agents_typed_for_keys_apps_and_chats_name_the_real_command() {
-        let cases = [
-            ("sleep", "wait <ms|\"text\"> (milliseconds: wait 2000)"),
-            ("apps", "windows (open apps) or launch <app>"),
-            ("chat", "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\""),
-        ];
-        for (word, hint) in cases {
-            assert_eq!(unknown(word).text(), format!("err: unknown command '{word}' -> try: wisply {hint}"));
-        }
+        assert_eq!(same("sleep"), Some("wait"));
+        assert_eq!(same("apps"), Some("windows"));
+        assert_eq!(same("hear"), Some("listen"));
+        let hint = "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\"";
+        assert_eq!(unknown("chat").text(), format!("err: unknown command 'chat' -> try: wisply {hint}"));
     }
 
     #[test]
