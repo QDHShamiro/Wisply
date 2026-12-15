@@ -1,5 +1,7 @@
 mod agents;
 pub(crate) mod auto;
+mod backup;
+mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
 pub(crate) mod legacy_lock;
@@ -10,7 +12,7 @@ pub(crate) mod place;
 mod reg;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use crate::client::ask;
@@ -34,6 +36,9 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         let rest: Vec<String> = ["setup".to_string()].into_iter().chain(args[2..].iter().cloned()).collect();
         return crate::ember::run(home, &rest);
     }
+    if first == "setup" && flag("--undo") {
+        return undo(home);
+    }
     let global = flag("--register") || wisply_proto::home_var().is_none();
     let done = match first {
         "uninstall" => uninstall(home, flag("--purge"), global),
@@ -49,6 +54,19 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("wisply {first}: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn undo(home: &Path) -> ExitCode {
+    match backup::undo(home) {
+        Ok(lines) => {
+            println!("{}", lines.join("\n"));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("wisply setup --undo: {e}");
             ExitCode::from(1)
         }
     }
@@ -121,7 +139,99 @@ fn connected(home: &Path, exe: &Path) -> Vec<String> {
     out.lines().filter(|l| l.starts_with("browser ") && !l.contains("none connected")).map(String::from).collect()
 }
 
+/// The files setup may change outside its own folder; they are copied before a change (`setup --undo`).
+fn watched(apps: &[&str]) -> Vec<PathBuf> {
+    let mut files = vec![claude_env::settings_file(), claude::memory_file(), claude::agents_file()];
+    files.extend(apps.iter().flat_map(|name| agents::files(name)));
+    files
+}
+
+fn claude_code(settings: &Path) {
+    if !settings.parent().is_some_and(Path::is_dir) {
+        return;
+    }
+    match claude::allow(settings) {
+        Ok(added) if !added.is_empty() => {
+            println!("allowed {} in {} (Claude Code runs Wisply without asking)", added.join(", "), settings.display())
+        }
+        Ok(_) => {}
+        Err(e) => println!("{e}"),
+    }
+    let codex = claude::agents_file();
+    let mds = std::iter::once(claude::memory_file()).chain(codex.is_file().then_some(codex));
+    for md in mds {
+        match claude::add_block(&md) {
+            Ok(true) => {
+                println!("added the Wisply rules to {} (browser and desktop work goes to Wisply)", md.display())
+            }
+            Ok(false) => {}
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+
+fn ai_apps(apps: &[&'static str], exe: &Path) {
+    if apps.is_empty() {
+        return;
+    }
+    let root = place::source_root();
+    let mut added = Vec::new();
+    for name in apps {
+        let before = backup::Snapshot::take(agents::files(name));
+        match agents::install(name, exe, root.as_deref()) {
+            Ok(()) if !before.changed().is_empty() => added.push(*name),
+            Ok(()) => {}
+            Err(e) => println!("could not add Wisply to {name}: {e}"),
+        }
+    }
+    let done = if added.is_empty() {
+        "Wisply already in all of them".to_string()
+    } else {
+        format!("added Wisply to {} (restart them to load it)", added.join(", "))
+    };
+    println!("AI apps found: {} | {done}", apps.join(", "));
+}
+
+/// Lines of doctor output worth showing in setup: what it changed and what is still wrong.
+fn worth(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter(|l| ["fixed", "FAIL", "warn"].iter().any(|p| l.starts_with(p)) || l.contains("repaired "))
+        .collect()
+}
+
+fn repair(home: &Path, exe: &Path) {
+    println!("checking tools and AI files (doctor --fix, doctor ai --fix) ...");
+    for argv in [&["doctor", "--fix"][..], &["doctor", "ai", "--fix"]] {
+        match installed(home, exe, argv) {
+            Ok(out) => {
+                let lines = worth(&out);
+                if !lines.is_empty() {
+                    println!("{}", lines.join("\n"));
+                }
+            }
+            Err(e) => println!("{} failed: {e}", argv.join(" ")),
+        }
+    }
+}
+
+fn selftest(home: &Path, exe: &Path) {
+    println!("self-test (about a minute; it opens its own test page and window and moves the mouse) ...");
+    match installed(home, exe, &["selftest"]) {
+        Ok(out) => {
+            let failed: Vec<&str> = out.lines().filter(|l| l.starts_with("FAIL")).collect();
+            if !failed.is_empty() {
+                println!("{}", failed.join("\n"));
+            }
+            println!("self-test: {}", out.lines().last().unwrap_or("no result"));
+        }
+        Err(e) => println!("self-test could not start: {e}"),
+    }
+}
+
 fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
+    let full = global && !manual;
+    let apps = if full { agents::found() } else { Vec::new() };
+    let snap = backup::Snapshot::take(if full { watched(&apps) } else { Vec::new() });
     let old = wisply_proto::old_home();
     let moved = migrate::from_old(home, &old).map_err(|e| format!("could not copy {}: {e}", old.display()))?;
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
@@ -171,6 +281,10 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
             println!("{line}");
         }
+        if full {
+            claude_code(&file);
+            ai_apps(&apps, &exe);
+        }
     } else {
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
     }
@@ -182,6 +296,16 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         && let Ok(access) = installed(home, &exe, &["access-prompt"])
     {
         println!("{access}");
+    }
+    match snap.keep(home) {
+        Ok(Some((dir, n))) => {
+            println!("copied the {n} changed files to {} first ({})", dir.display(), backup::UNDO_HINT)
+        }
+        Ok(None) => {}
+        Err(e) => println!("{e}"),
+    }
+    if full {
+        repair(home, &exe);
     }
     let mut lines = connected(home, &exe);
     let firefox = browser.is_some_and(crate::browsers::is_gecko);
@@ -197,6 +321,11 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
     }
     if !lines.is_empty() {
         println!("{}", lines.join("\n"));
+    }
+    if full {
+        selftest(home, &exe);
+    }
+    if !lines.is_empty() {
         println!("ready: try `wisply open https://example.com`");
         return Ok(());
     }
@@ -314,6 +443,18 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
         }
         #[cfg(windows)]
         let _ = reg::run_entry("Wisply Remote Control", None);
+        match claude::disallow(&file) {
+            Ok(true) => println!("removed the Wisply allow rules from {}", file.display()),
+            Ok(false) => {}
+            Err(e) => println!("{e}"),
+        }
+        for md in [claude::memory_file(), claude::agents_file()] {
+            match claude::remove_block(&md) {
+                Ok(true) => println!("removed the Wisply rules from {}", md.display()),
+                Ok(false) => {}
+                Err(e) => println!("{e}"),
+            }
+        }
         match crate::statusline::install::turn_off(&file, home) {
             Ok(crate::statusline::install::Off::Removed | crate::statusline::install::Off::Restored) => {
                 println!("removed the Wisply status line from {}", file.display())

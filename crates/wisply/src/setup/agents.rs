@@ -58,6 +58,51 @@ pub fn config_file(name: &str) -> Option<PathBuf> {
     })
 }
 
+fn on_path(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else { return false };
+    let suffixes: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    std::env::split_paths(&path).any(|dir| suffixes.iter().any(|s| dir.join(format!("{name}{s}")).is_file()))
+}
+
+/// The folder (or program) that shows an AI app is installed, so setup adds Wisply only where it is used.
+fn present(name: &str) -> bool {
+    let home = wisply_proto::user_dir();
+    let Some(file) = config_file(name) else { return false };
+    let dir = |p: &Path| p.is_dir();
+    match name {
+        "antigravity" => dir(&home.join(".gemini").join("antigravity")),
+        "gemini" => file.is_file() || on_path("gemini"),
+        "codex" => dir(&home.join(".codex")) || on_path("codex"),
+        "cline" | "roo" => file.parent().and_then(Path::parent).is_some_and(dir),
+        "bionic" => false,
+        // Zed's settings.json often has comments that merge_json cannot keep; then it stays `wisply install zed`.
+        "zed" => {
+            file.parent().is_some_and(dir)
+                && fs::read_to_string(&file).map_or(true, |t| serde_json::from_str::<Value>(&t).is_ok())
+        }
+        _ => file.parent().is_some_and(dir),
+    }
+}
+
+/// The AI apps on this computer that setup adds the Wisply MCP server to (bionic shares LM Studio's file).
+pub fn found() -> Vec<&'static str> {
+    NAMES.iter().copied().filter(|n| present(n)).collect()
+}
+
+/// Every file `install` writes for an app, so setup can copy them first.
+pub fn files(name: &str) -> Vec<PathBuf> {
+    let mut list: Vec<PathBuf> = config_file(name).into_iter().collect();
+    if name == "antigravity" {
+        list.push(wisply_proto::user_dir().join(".gemini").join("antigravity").join("mcp_config.json"));
+    }
+    list
+}
+
+/// An entry from the time Wisply was called Lighting: same program, so the app would load the tools twice.
+fn old_lighting(entry: &Value) -> bool {
+    entry.get("command").and_then(Value::as_str).is_some_and(|c| c.to_lowercase().contains("lighting"))
+}
+
 fn entry(exe: &Path) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("command".into(), json!(exe.display().to_string()));
@@ -82,6 +127,11 @@ pub fn merge_json(path: &Path, key: &str, value: Map<String, Value>) -> io::Resu
         data[key] = json!({});
     }
     data[key]["wisply"] = Value::Object(value);
+    if let Some(servers) = data[key].as_object_mut()
+        && servers.get("lighting").is_some_and(old_lighting)
+    {
+        servers.remove("lighting");
+    }
     let eol = eol_of(path);
     let text = serde_json::to_string_pretty(&data).map_err(io::Error::other)?.replace('\n', eol);
     if let Some(dir) = path.parent() {
@@ -98,20 +148,30 @@ pub fn merge_toml(path: &Path, exe: &Path) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let eol = eol_of(path);
-    let mut kept = Vec::new();
-    let mut skipping = false;
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
     for line in text.lines() {
-        if line.trim_end() == "[mcp_servers.wisply]" {
-            skipping = true;
-            continue;
+        if line.starts_with('[') {
+            blocks.push(Vec::new());
         }
-        if skipping && line.starts_with('[') {
-            skipping = false;
-        }
-        if !skipping {
-            kept.push(line);
+        if let Some(block) = blocks.last_mut() {
+            block.push(line);
         }
     }
+    let table = |b: &[&str], name: &str| {
+        b.first().is_some_and(|h| {
+            let h = h.trim_end();
+            h == format!("[mcp_servers.{name}]") || h.starts_with(&format!("[mcp_servers.{name}."))
+        })
+    };
+    let lighting = blocks.iter().any(|b| {
+        b.first().is_some_and(|h| h.trim_end() == "[mcp_servers.lighting]")
+            && b[1..].iter().any(|l| l.trim_start().starts_with("command") && l.to_lowercase().contains("lighting"))
+    });
+    let kept: Vec<&str> = blocks
+        .iter()
+        .filter(|b| !table(b, "wisply") && !(lighting && table(b, "lighting")))
+        .flat_map(|b| b.iter().copied())
+        .collect();
     let rest = kept.join("\n").trim_end().to_string();
     let block = format!("[mcp_servers.wisply]\ncommand = \"{exe}\"\nargs = [\"mcp\"]\n");
     let out = if rest.is_empty() { block } else { format!("{rest}\n\n{block}") };
@@ -218,6 +278,23 @@ mod tests {
                 && !text.contains("\"old\"")
                 && text.contains(r#"command = "C:\\x\\wisply.exe""#)
         );
+        let old = "[mcp_servers.lighting]\ncommand = 'C:/u/.lighting/bin/lighting.exe'\nargs = [\"mcp\"]\n\n\
+                   [mcp_servers.lighting.env]\nA = '1'\n\n[mcp_servers.node]\ncommand = 'node'\n";
+        fs::write(&toml, old).unwrap();
+        merge_toml(&toml, exe).unwrap();
+        let text = fs::read_to_string(&toml).unwrap();
+        assert!(!text.contains("lighting") && text.contains("[mcp_servers.node]\ncommand = 'node'"), "{text}");
+        assert!(text.contains("[mcp_servers.wisply]"), "{text}");
+        let named = "[mcp_servers.lighting]\ncommand = 'other.exe'\n";
+        fs::write(&toml, named).unwrap();
+        merge_toml(&toml, exe).unwrap();
+        assert!(fs::read_to_string(&toml).unwrap().contains("command = 'other.exe'"));
+        fs::write(&json_file, r#"{"mcpServers":{"lighting":{"command":"C:/u/.lighting/bin/lighting.exe"},"x":{}}}"#)
+            .unwrap();
+        merge_json(&json_file, "mcpServers", entry(exe)).unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&json_file).unwrap()).unwrap();
+        assert!(v["mcpServers"]["lighting"].is_null() && v["mcpServers"]["x"].is_object());
+        assert!(!found().contains(&"bionic") && found().iter().all(|n| NAMES.contains(n)));
         assert!(config_file("nope").is_none() && NAMES.iter().all(|n| config_file(n).is_some()));
         let _ = fs::remove_dir_all(&dir);
     }

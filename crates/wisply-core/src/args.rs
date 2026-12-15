@@ -37,6 +37,7 @@ const VALUED: &[&str] = &[
     "threshold",
     "runs",
     "kind",
+    "replace",
     "list",
     "project",
     "base",
