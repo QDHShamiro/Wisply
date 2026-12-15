@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="Wisply 图标">
+  <img src="../icon.png" width="104" height="104" alt="Wisply 图标">
 </p>
 
 <h1 align="center">Wisply</h1>
@@ -7,7 +7,7 @@
 <p align="center"><b>Stop stacking plugins.</b></p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
+  <a href="../../README.md">English</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
   <b>简体中文</b> · <a href="README.ja.md">日本語</a>
 </p>
 
@@ -29,7 +29,7 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 ## 实测数据
 
 查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
-每个数字都可以自己重测：`wisply bench`、`wisply bench --real`、`wisply bench stack`。完整表格见[英文 README](README.md#the-numbers)。
+每个数字都可以自己重测：`wisply bench`、`wisply bench --real`、`wisply bench stack`。完整表格见[英文 README](../../README.md#the-numbers)。
 
 ## 快速开始
 
@@ -41,7 +41,7 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 /wisply:setup
 ```
 
-其他应用：[Install](README.md#install)。
+其他应用：[Install](../../README.md#install)。
 
 ## 需要什么
 
@@ -50,6 +50,6 @@ Windows 10/11、macOS 或 Linux · Brave、Chrome、Edge 或 Firefox· 一个支
 
 ## 安全
 
-银行和支付网站只读，购买、付款、删除按钮需要 `--yes`，网页上隐藏的文字永远不会传给模型。详见 [SECURITY.md](SECURITY.md)。
+银行和支付网站只读，购买、付款、删除按钮需要 `--yes`，网页上隐藏的文字永远不会传给模型。详见 [SECURITY.md](../../SECURITY.md)。
 
-这份翻译是简短版。完整且最新的版本是[英文 README](README.md)。许可证：Apache 2.0。
+这份翻译是简短版。完整且最新的版本是[英文 README](../../README.md)。许可证：Apache 2.0。

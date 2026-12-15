@@ -8,6 +8,7 @@ use wisply_core::Fail;
 use super::api::{Api, Backend};
 use super::auth::Auth;
 use super::board;
+use super::jobs;
 use super::limit::Guard;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
@@ -29,19 +30,30 @@ struct Live {
 
 impl Backend for Live {
     fn rows(&self) -> Result<Vec<Row>, Fail> {
-        board::snapshot(false)
+        let jobs = jobs::rows(&self.home);
+        match board::snapshot(false) {
+            Ok(mut rows) => {
+                rows.extend(jobs);
+                Ok(rows)
+            }
+            Err(_) if !jobs.is_empty() => Ok(jobs),
+            Err(e) => Err(e),
+        }
     }
 
     fn tail(&self, row: &Row) -> Vec<String> {
-        board::tail(row)
+        if jobs::is_job(row) { jobs::tail(&self.home, &row.id) } else { board::tail(row) }
     }
 
     fn reply(&self, row: &Row, text: &str) -> Result<(), Fail> {
+        if jobs::is_job(row) {
+            return Err(Fail::new("a job takes no replies"));
+        }
         board::resume(&row.sid, &row.dir, text)
     }
 
     fn stop(&self, row: &Row) -> Result<(), Fail> {
-        board::stop(&row.id)
+        if jobs::is_job(row) { jobs::stop(&self.home, &row.id) } else { board::stop(&row.id) }
     }
 
     fn projects(&self) -> Vec<Value> {

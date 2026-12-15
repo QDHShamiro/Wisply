@@ -4,7 +4,7 @@ mod gate;
 mod host;
 mod learned;
 mod saved;
-mod shell;
+pub(crate) mod shell;
 
 use std::collections::BTreeMap;
 use std::env;
