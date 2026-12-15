@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const HOST_NAME: &str = "dev.qdhshamiro.wisply";
+/// The add-on id Firefox knows Wisply by (manifest browser_specific_settings.gecko.id).
+pub const GECKO_ID: &str = "wisply@qdhshamiro.dev";
+/// Folder in the Wisply home with the extension made for Firefox.
+pub const GECKO_EXTENSION: &str = "extension-firefox";
 pub const MAIN: &str = "wisply";
 pub const ALIAS: &str = "lighting";
 pub const FULL: &str = "wisply-full";
@@ -91,7 +95,31 @@ pub fn copy_extension(home: &Path, root: Option<&Path>) -> io::Result<Option<Str
     manifest["version"] = json!(wisply_core::ext_version(env!("CARGO_PKG_VERSION")));
     let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
     write_if_changed(&dst.join("manifest.json"), text.as_bytes())?;
+    let gecko = home.join(GECKO_EXTENSION);
+    copy_tree(&src, &gecko)?;
+    let text = serde_json::to_string_pretty(&firefox_manifest(&manifest)).map_err(io::Error::other)?;
+    write_if_changed(&gecko.join("manifest.json"), text.as_bytes())?;
     Ok(extension_id(&manifest))
+}
+
+/// The same extension for Firefox: an add-on id instead of a key, background scripts instead of a
+/// service worker, and no debugger permission (Firefox has none, gecko.js covers what it can).
+pub fn firefox_manifest(chromium: &Value) -> Value {
+    let mut m = chromium.clone();
+    if let Some(o) = m.as_object_mut() {
+        o.remove("key");
+        o.remove("minimum_chrome_version");
+        o.insert("background".into(), json!({"scripts": ["background.js"], "type": "module"}));
+        if let Some(Value::Array(perms)) = o.get_mut("permissions") {
+            perms.retain(|p| p != "debugger");
+        }
+        o.insert(
+            "browser_specific_settings".into(),
+            json!({"gecko": {"id": GECKO_ID, "strict_min_version": "128.0",
+                             "data_collection_permissions": {"required": ["none"]}}}),
+        );
+    }
+    m
 }
 
 pub fn copy_skill(root: Option<&Path>, dst: &Path) -> io::Result<()> {
@@ -197,6 +225,11 @@ pub fn host_json(home: &Path) -> PathBuf {
     home.join(format!("{HOST_NAME}.json"))
 }
 
+/// Firefox wants its own host file: allowed_extensions with the add-on id instead of allowed_origins.
+pub fn gecko_host_json(home: &Path) -> PathBuf {
+    home.join(format!("{HOST_NAME}.firefox.json"))
+}
+
 pub fn write_host(home: &Path, exe: &Path, ext_id: Option<&str>) -> io::Result<()> {
     let origins: Vec<String> = ext_id.map(|id| format!("chrome-extension://{id}/")).into_iter().collect();
     let manifest = json!({
@@ -207,32 +240,50 @@ pub fn write_host(home: &Path, exe: &Path, ext_id: Option<&str>) -> io::Result<(
         "allowed_origins": origins,
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(io::Error::other)?;
-    write_if_changed(&host_json(home), text.as_bytes()).map(|_| ())
+    write_if_changed(&host_json(home), text.as_bytes())?;
+    let mut gecko = manifest;
+    if let Some(o) = gecko.as_object_mut() {
+        o.remove("allowed_origins");
+        o.insert("allowed_extensions".into(), json!([GECKO_ID]));
+    }
+    let text = serde_json::to_string_pretty(&gecko).map_err(io::Error::other)?;
+    write_if_changed(&gecko_host_json(home), text.as_bytes()).map(|_| ())
 }
 
+/// Where one browser looks for native host files: (browser, folder of the browser, host folder, Firefox?).
+/// Chromium: ~/.config/<host>/NativeMessagingHosts (macOS: ~/Library/Application Support/<host>/...).
+/// Firefox on Linux: ~/<host>/native-messaging-hosts, e.g. ~/.mozilla/native-messaging-hosts.
 #[cfg(not(windows))]
-pub fn browser_dirs() -> Vec<(&'static str, PathBuf)> {
+pub fn browser_dirs() -> Vec<(&'static str, PathBuf, PathBuf, bool)> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let base = if cfg!(target_os = "macos") {
+    let macos = cfg!(target_os = "macos");
+    let base = if macos {
         home.join("Library").join("Application Support")
     } else {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"))
     };
-    crate::browsers::ALL
-        .iter()
-        .flat_map(|b| b.hosts.iter().map(|rel| (b.name, rel.split('/').fold(base.clone(), |dir, part| dir.join(part)))))
-        .collect()
+    let mut out = Vec::new();
+    for b in crate::browsers::all() {
+        let gecko = b.gecko();
+        for rel in b.hosts {
+            let root = if gecko && !macos { &home } else { &base };
+            let dir = rel.split('/').fold(root.clone(), |dir, part| dir.join(part));
+            let sub = if gecko && !macos { "native-messaging-hosts" } else { "NativeMessagingHosts" };
+            out.push((b.name, dir.clone(), dir.join(sub), gecko));
+        }
+    }
+    out
 }
 
 #[cfg(not(windows))]
 pub fn register(home: &Path, installed: &[&str]) -> Vec<&'static str> {
-    let data = fs::read(host_json(home)).unwrap_or_default();
+    let chromium = fs::read(host_json(home)).unwrap_or_default();
+    let firefox = fs::read(gecko_host_json(home)).unwrap_or_default();
     let mut names: Vec<&'static str> = Vec::new();
-    for (name, dir) in browser_dirs() {
+    for (name, dir, hosts, gecko) in browser_dirs() {
         let wanted = dir.exists() || installed.contains(&name);
-        if wanted
-            && write_if_changed(&dir.join("NativeMessagingHosts").join(format!("{HOST_NAME}.json")), &data).is_ok()
-            && !names.contains(&name)
+        let data = if gecko { &firefox } else { &chromium };
+        if wanted && write_if_changed(&hosts.join(format!("{HOST_NAME}.json")), data).is_ok() && !names.contains(&name)
         {
             names.push(name);
         }
@@ -242,8 +293,8 @@ pub fn register(home: &Path, installed: &[&str]) -> Vec<&'static str> {
 
 #[cfg(not(windows))]
 pub fn unregister() {
-    for (_, dir) in browser_dirs() {
-        let _ = fs::remove_file(dir.join("NativeMessagingHosts").join(format!("{HOST_NAME}.json")));
+    for (_, _, hosts, _) in browser_dirs() {
+        let _ = fs::remove_file(hosts.join(format!("{HOST_NAME}.json")));
     }
 }
 
@@ -283,6 +334,19 @@ mod tests {
     }
 
     #[test]
+    fn the_firefox_manifest_has_an_add_on_id_and_no_service_worker() {
+        let manifest: Value =
+            serde_json::from_str(&fs::read_to_string("../../extension/manifest.json").unwrap()).unwrap();
+        let fox = firefox_manifest(&manifest);
+        assert_eq!(fox["browser_specific_settings"]["gecko"]["id"], GECKO_ID);
+        assert_eq!(fox["background"], json!({"scripts": ["background.js"], "type": "module"}));
+        assert!(fox.get("key").is_none() && fox.get("minimum_chrome_version").is_none());
+        let perms = fox["permissions"].as_array().unwrap();
+        assert!(!perms.contains(&json!("debugger")) && perms.contains(&json!("nativeMessaging")));
+        assert_eq!(fox["host_permissions"], manifest["host_permissions"]);
+    }
+
+    #[test]
     fn copies_skip_unchanged_files_and_the_host_points_at_the_exe() {
         let dir = std::env::temp_dir().join(format!("lt-place-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -291,6 +355,9 @@ mod tests {
         write_host(&dir, &dir.join("bin").join(exe_name(MAIN)), Some("abc")).unwrap();
         let host = read_json(&host_json(&dir)).unwrap();
         assert_eq!(host["allowed_origins"], json!(["chrome-extension://abc/"]));
+        let fox = read_json(&gecko_host_json(&dir)).unwrap();
+        assert_eq!(fox["allowed_extensions"], json!([GECKO_ID]));
+        assert_eq!((fox["path"].clone(), fox.get("allowed_origins")), (host["path"].clone(), None));
         assert!(host["path"].as_str().unwrap().ends_with(&exe_name(MAIN)));
         blocklist(&dir).unwrap();
         assert!(fs::read_to_string(dir.join("blocklist.txt")).unwrap().contains("paypal.com"));

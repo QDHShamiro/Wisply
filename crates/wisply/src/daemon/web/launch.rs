@@ -23,7 +23,7 @@ const OWN_RETRY: f64 = 300.0;
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_STARTING: Mutex<()> = Mutex::new(());
 
-use crate::browsers::{self, ORDER};
+use crate::browsers;
 
 fn browser_pref(d: &Daemon) -> String {
     let pref = config::text(&config::load(&d.home), "browser").to_lowercase();
@@ -91,7 +91,7 @@ pub fn command(d: &Daemon, c: &Call) -> Result<String, Fail> {
             let running = if on.is_empty() { "none".to_string() } else { on.join(", ") };
             Ok(format!(
                 "browser = {} (running: {running})
-wisply browser show | hide | use wisply|brave|auto",
+wisply browser show | hide | use <name>|auto | list | add <name> <exe> [extensions-page]",
                 browser_pref(d)
             ))
         }
@@ -107,18 +107,45 @@ wisply browser show | hide | use wisply|brave|auto",
             }
             Ok("ok (hidden)".into())
         }
+        "list" => {
+            let lines: Vec<String> = browsers::order()
+                .iter()
+                .map(|n| {
+                    format!("{n}: {}", browser_exe(n).map_or("not found".to_string(), |p| p.display().to_string()))
+                })
+                .collect();
+            Ok(lines.join("\n"))
+        }
+        "add" => {
+            let (Some(name), Some(exe)) = (c.pos.get(1), c.pos.get(2)) else {
+                return Err(Fail::hint(
+                    "browser add needs a name and the program",
+                    "wisply browser add mybrowser C:\\Apps\\My\\mybrowser.exe mybrowser://extensions",
+                ));
+            };
+            let file = browsers::add_user(name, exe, c.pos.get(3).map(String::as_str))
+                .map_err(|e| Fail::hint(e, "see docs/browsers.md"))?;
+            Ok(format!(
+                "ok (saved in {}; run wisply setup, then wisply stop so the next call picks it up)",
+                file.display()
+            ))
+        }
         "use" => {
             let name = c.pos.get(1).map(|n| n.to_lowercase()).unwrap_or_default();
-            if name != "auto" && name != OWN && !ORDER.contains(&name.as_str()) {
+            if name != "auto" && name != OWN && !browsers::order().contains(&name.as_str()) {
                 return Err(Fail::hint(
                     "browser use needs a name",
-                    format!("one of: auto, {OWN}, {}", ORDER.join(", ")),
+                    format!("one of: auto, {OWN}, {}", browsers::order().join(", ")),
                 ));
             }
             config::command(&d.home, &["browser".to_string(), name.clone()])?;
             Ok(format!("ok (browser = {name})"))
         }
-        other => Err(Fail::hint(format!("unknown browser word '{other}'"), "wisply browser show | hide | use <name>")),
+        "login" => Err(Fail::hint("login is its own command", "wisply login (or wisply login list)")),
+        other => Err(Fail::hint(
+            format!("unknown browser word '{other}'"),
+            "wisply browser show | hide | use <name> | list | add <name> <program>",
+        )),
     }
 }
 
@@ -160,7 +187,7 @@ pub fn reserve(d: &Daemon) -> Result<Arc<Host>, &'static str> {
 }
 
 fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {
-    let order: Vec<&str> = if ORDER.contains(&pref) { vec![pref] } else { ORDER.to_vec() };
+    let order: Vec<&str> = if browsers::order().contains(&pref) { vec![pref] } else { browsers::order().to_vec() };
     for name in order {
         let Some(exe) = browser_exe(name) else { continue };
         if running(&exe) {
@@ -223,7 +250,7 @@ pub fn browser_exe(name: &str) -> Option<PathBuf> {
 }
 
 pub fn installed_browsers() -> Vec<&'static str> {
-    ORDER.iter().copied().filter(|n| browser_exe(n).is_some()).collect()
+    browsers::order().iter().copied().filter(|n| browser_exe(n).is_some()).collect()
 }
 
 #[cfg(not(windows))]

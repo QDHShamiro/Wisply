@@ -14,6 +14,49 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   request to Ember instead of the error. Switching between Claude and Ember in the middle of a chat keeps the history.
   Ember gets Claude Code's coding tools only (the full tool list is often over 100k tokens), shortened descriptions,
   the effort of Claude Code and a short work checklist. `wisply fallback stop-ember` stops it.
+- `wisply job "<task>" --check "<command>"` hands a routine job to a cheap helper in the background: a learned kit
+  tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check command (`job_model auto`), or Codex
+  with `--with codex`. Only the result, the proof and the end of
+  the check come back, so the tool output stays out of the main chat. A guard hook lets the helper read, build and
+  test, but stops push, merge, delete, deploy, installs and payments with a NEEDS-GO line; files change only in the
+  `--edit` folders. Builds and tests wait for an idle PC and run at the lowest priority. A job that passed with a
+  repeat command becomes a kit tool. `wisply job list|show|wait|stop|stats`, a notice when a job ends, a `jobs`
+  status line segment with today's savings, jobs on the agents board, a `job` skill and a one-time hint when a session
+  polls or builds by hand (`wisply config job_hint off`).
+- A `watch` skill (`wisply:watch`): Claude Code, Codex and the `.mcpb` get a skill of their own for looking at a video
+  link, clip or recording with `wisply watch`, zooming with `--from/--to/--at`, and listening with `wisply listen`.
+- More browsers built in: Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon and the Beta, Dev,
+  Canary and Nightly builds of Chrome, Edge and Brave.
+- Any other Chromium browser in one step: `wisply browser add <name> <program> [extensions-page]` writes
+  `~/.wisply/browsers.toml`, and Wisply then finds, starts and sets it up like a built-in one.
+  `wisply browser list` shows every known browser and where it was found. See docs/browsers.md.
+- The Wisply browser blocks ads and trackers on macOS and Linux too, with a WebKit content rule list made from the
+  same ad list it uses on Windows.
+- `wisply pdf [--out file.pdf] [--landscape]` saves the page as a PDF, `wisply cookies [url] [--values]` lists the
+  cookies of the page (values only on request) and `wisply storage [--values]` its localStorage and sessionStorage.
+- Firefox, Firefox Developer Edition and Nightly, LibreWolf, Zen, Floorp and Waterfox. `wisply setup` writes a
+  Firefox copy of the extension to `~/.wisply/extension-firefox` and registers the native host for Firefox; load it at
+  `about:debugging` with "Load Temporary Add-on". Without a debugger API, Wisply clicks and types with page events
+  there; pdf, net, console, viewport, dialog, drag and proof video still need a Chromium browser and say so.
+- The prompt pyramid for new build tasks in Claude Code. When you type a new build task ("bau mir einen
+  Discord-Bot", "create a landing page"), Claude first sets the goal with a pass/fail check, reads the code, asks
+  you what it cannot predict and builds to your examples. File edits and Bash commands that write files stay
+  locked until it looked around and you answered, and the end of the reply waits once for a test or check after
+  the last edit. Fixes, questions and small chores run as before, "ohne Fragen", "einfach machen" or "schnell"
+  skip it, follow-up prompts of the same task don't lock again, and `claude -p`, the SDK and background agents are
+  never locked. The status line shows the step (`▲ research`, `▲ interview`, `▲ build`, `▲ checked ✓`).
+  `wisply config pyramid off` turns it off.
+- `wisply pyramid "<goal>"` shows the notes, your known answers and your examples for a task in one call, and
+  `wisply pyramid ok "<goal> | <check>"` records a goal you agreed on. `wisply example add <file|url|"text">
+  ["why"]` keeps an example of a good result, `wisply example` lists and finds them, `wisply example rm <id>`
+  drops one. Praise like "perfekt" or "genau so" after a build task keeps its result as an example by itself, and
+  your answers to Claude's questions are remembered, so the next task predicts them instead of asking again.
+  Codex, Gemini, Cursor and the other AIs get the same four steps as instructions through the skill and the MCP
+  server.
+
+### Fixed
+- `wisply login` in a tab of another browser said "unknown browser command login"; it now says that only the Wisply
+  browser fills saved sign-ins and what to use instead.
 
 ## [4.7.0] - 2026-12-10
 

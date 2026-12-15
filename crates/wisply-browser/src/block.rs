@@ -86,6 +86,24 @@ fn ad_domain(host: &str) -> Option<&'static str> {
     ADS.iter().copied().find(|d| within(host, d))
 }
 
+/// The ad list as WebKit content rules: macOS and Linux block with these, WebView2 asks `blocked` per request.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn webkit_rules() -> String {
+    let rules: Vec<serde_json::Value> = ADS
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "trigger": {
+                    "url-filter": format!("^[^:]+:(//)?([^/]+\\.)?{}[/:]", d.replace('.', "\\.")),
+                    "load-type": ["third-party"],
+                },
+                "action": { "type": "block" },
+            })
+        })
+        .collect();
+    serde_json::Value::Array(rules).to_string()
+}
+
 pub fn blocked(request: &str, page: &str, kind: Kind, lean: bool) -> bool {
     if kind == Kind::Page || !request.starts_with("http") {
         return false;
@@ -114,6 +132,17 @@ mod tests {
     fn a_tracker_site_itself_still_opens() {
         assert!(!blocked("https://hotjar.com/", PAGE, Kind::Page, true));
         assert!(!blocked("https://static.hotjar.com/app.js", "https://www.hotjar.com/pricing", Kind::Other, false));
+    }
+
+    #[test]
+    fn the_webkit_rules_block_every_ad_domain_from_other_sites_only() {
+        let rules: Vec<serde_json::Value> = serde_json::from_str(&webkit_rules()).unwrap();
+        assert_eq!(rules.len(), ADS.len());
+        let first = &rules[ADS.iter().position(|d| *d == "doubleclick.net").unwrap()];
+        assert_eq!(first["trigger"]["url-filter"], r"^[^:]+:(//)?([^/]+\.)?doubleclick\.net[/:]");
+        assert_eq!(first["trigger"]["load-type"][0], "third-party");
+        assert_eq!(first["action"]["type"], "block");
+        assert!(rules.iter().all(|r| !r["trigger"]["url-filter"].as_str().unwrap().contains("..")));
     }
 
     #[test]

@@ -13,7 +13,7 @@ fn tool(sid: &str, name: &str, input: Value, response: Value) -> Value {
 }
 
 fn shown(home: &Path, sid: &str) -> String {
-    field(home, Some(sid), None, now(), true).map(|l| plain(&l)).unwrap_or_default()
+    field(home, Some(sid), None, now(), true, false).map(|l| plain(&l)).unwrap_or_default()
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn a_todo_list_gives_percent_count_and_the_running_step() {
     ]});
     assert!(note(&home, &tool("s1", "TodoWrite", todos, Value::Null)));
     assert_eq!(shown(&home, "s1"), "task [==--------] 25% 1/4 Writing the fix");
-    let colored = field(&home, Some("s1"), None, now(), false).unwrap();
+    let colored = field(&home, Some("s1"), None, now(), false, false).unwrap();
     assert!(colored.contains("\u{1b}[38;5;136m25%\u{1b}[0m"), "{colored:?}");
     assert_eq!(shown(&home, "s2"), "");
     let plan = json!({"plan": [{"step": "Look", "status": "completed"}, {"step": "Build", "status": "in_progress"}]});
@@ -67,7 +67,7 @@ fn the_last_tool_is_shown_next_to_the_plan() {
     assert_eq!(shown(&home, "s1"), "task [----------] 0% 0/1 Fixing > Bash cargo test");
     let later = now() + LAST_FRESH + 1;
     assert_eq!(
-        field(&home, Some("s1"), None, later, true).map(|l| plain(&l)).unwrap(),
+        field(&home, Some("s1"), None, later, true, false).map(|l| plain(&l)).unwrap(),
         "task [----------] 0% 0/1 Fixing"
     );
     assert!(!note(&home, &json!({"session_id": "s1"})));
@@ -140,7 +140,7 @@ fn old_progress_is_not_shown_any_more() {
     let todos = json!({"todos": [{"content": "A", "status": "completed"}, {"content": "B", "status": "pending"}]});
     note(&home, &tool("s1", "TodoWrite", todos, Value::Null));
     let at = now();
-    let line = |time: u64| field(&home, Some("s1"), None, time, true).map(|l| plain(&l));
+    let line = |time: u64| field(&home, Some("s1"), None, time, true, false).map(|l| plain(&l));
     assert_eq!(line(at + DONE_FRESH + 1).as_deref(), Some("task [=====-----] 50% 1/2 B"));
     assert_eq!(line(at + PLAN_FRESH + 5), None);
     let done = json!({"todos": [{"content": "A", "status": "completed"}, {"content": "B", "status": "completed"}]});
@@ -157,9 +157,9 @@ fn a_folder_stands_in_when_there_is_no_session() {
     assert_eq!(keys(Some(" "), None), Vec::<String>::new());
     let key = keys(None, Some("C:/work/app")).remove(0);
     report(&home, &key, &["2/4", "Building"]).unwrap();
-    let line = field(&home, Some("unknown"), Some("c:\\work\\app"), now(), true).map(|l| plain(&l));
+    let line = field(&home, Some("unknown"), Some("c:\\work\\app"), now(), true, false).map(|l| plain(&l));
     assert_eq!(line.as_deref(), Some("task [=====-----] 50% 2/4 Building"));
-    assert_eq!(field(&home, Some("unknown"), Some("C:/other"), now(), true), None);
+    assert_eq!(field(&home, Some("unknown"), Some("C:/other"), now(), true, false), None);
     let _ = fs::remove_dir_all(&home);
 }
 

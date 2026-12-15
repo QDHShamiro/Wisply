@@ -3,6 +3,7 @@ import * as T from "./tabs.js";
 import { page, guard, tabOf, trunc } from "./actions.js";
 
 async function net(a, tab) {
+  if (!C.CDP) throw C.missing("net");
   const tabId = await tabOf(tab);
   const list = C.netList(tabId);
   if (a.op !== "body") return { calls: list.map((x) => ({ id: x.id, url: x.url, status: x.status, size: x.size })) };
@@ -96,9 +97,9 @@ async function upload(a, tab) {
   if (m.nofile) throw new Error(a.ref ? "no file input at or near " + a.ref + " -> try: the upload button or its label" : "no file field on this page -> try: " + pick);
   const at = a.ref || "the file field";
   const fr = /^f(\d+)\.e\d+$/.exec(a.ref || "");
-  if (fr) {
-    if (!a.data) throw new Error("file too big for a frame upload (max 8 MB)");
-    const [r] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [Number(fr[1])] }, args: [id, a.data], func: (mark, data) => {
+  if (fr || !C.CDP) {
+    if (!a.data) throw new Error((fr ? "a frame upload" : "upload in Firefox") + " needs the file data, at most 8 MB");
+    const [r] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [fr ? Number(fr[1]) : 0] }, args: [id, a.data], func: (mark, data) => {
       const el = document.querySelector('[data-lt-mark="' + mark + '"]');
       el && el.removeAttribute("data-lt-mark");
       const inp = el && el.matches('input[type=file]') ? el : null;
@@ -190,4 +191,18 @@ async function dismiss(a, tab) {
   return 'ok (' + r.kind + ' "' + r.clicked + '")';
 }
 
-export { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss };
+async function pdf(a, tab) {
+  const tabId = await tabOf(tab);
+  await C.attach(tabId);
+  const r = await C.send(tabId, "Page.printToPDF", { printBackground: a.background !== false, landscape: !!a.landscape, preferCSSPageSize: true });
+  return { out: "ok", data: r.data };
+}
+
+async function cookies(a, tab) {
+  let url = a.url ? String(a.url) : "";
+  if (!url) url = (await chrome.tabs.get(await tabOf(tab))).url || "";
+  if (!/^https?:/.test(url)) throw new Error("cookies need a web page (http or https), this tab shows " + (url || "nothing") + " -> try: wisply cookies <url>");
+  return { out: "ok", url, cookies: await chrome.cookies.getAll({ url }) };
+}
+
+export { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies };

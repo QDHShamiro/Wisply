@@ -205,3 +205,15 @@ fn the_hook_input_is_bounded_in_size_and_time() {
     assert_eq!(take_input(Stuck, 8, short), None);
     assert!(started.elapsed() < SLOW_CI / 4, "a pipe that never closes must not hold the hook");
 }
+
+#[test]
+fn two_hook_texts_become_one_answer() {
+    let context = json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "a"}});
+    let both: Value = serde_json::from_str(&joined(Some(context.to_string()), Some("b".into())).unwrap()).unwrap();
+    assert_eq!(both["hookSpecificOutput"]["additionalContext"], "a\n\nb");
+    assert_eq!(both["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+    assert_eq!(joined(Some("a".into()), Some("b".into())).as_deref(), Some("a\n\nb"));
+    assert_eq!(joined(None, Some("b".into())).as_deref(), Some("b"));
+    assert_eq!(joined(Some("a".into()), None).as_deref(), Some("a"));
+    assert_eq!(joined(None, None), None);
+}

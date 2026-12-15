@@ -12,6 +12,8 @@ use wisply_proto::{Conn, Reply, Request};
 mod goalbrake;
 #[path = "hook.rs"]
 mod hook;
+#[path = "jobhint.rs"]
+mod jobhint;
 #[path = "junk.rs"]
 mod junk;
 #[path = "more.rs"]
@@ -22,6 +24,8 @@ mod peek;
 mod prewarn;
 #[path = "progress.rs"]
 mod progress;
+#[path = "pyramid.rs"]
+mod pyramid;
 #[path = "reads.rs"]
 mod reads;
 #[path = "readstate.rs"]
@@ -69,12 +73,17 @@ const LOCAL: &[&str] = &[
     "call",
     "local",
     "codemode",
+    "job",
 ];
+
+/// Firefox starts the native host as `wisply <host file>.json <add-on id>` (the id is `setup::place::GECKO_ID`).
+const GECKO_ID: &str = "wisply@qdhshamiro.dev";
 
 fn runs_in_full(first: &str, raw: &[String]) -> bool {
     let second = raw.get(1).map(String::as_str);
     LOCAL.contains(&first)
         || first.starts_with("chrome-extension://")
+        || (first.ends_with(".json") && second == Some(GECKO_ID))
         || raw.iter().any(|a| a == "--env")
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
         // `rc --here` restarts the Claude above this process, which the daemon cannot see.
@@ -400,6 +409,15 @@ mod tests {
         assert!(runs_in_full("rc", &here));
         assert!(runs_in_full("rc", &args(&["rc", "--here", "off"])));
         assert!(!runs_in_full("rc", &args(&["rc"])));
+    }
+
+    #[test]
+    fn the_browser_hosts_run_in_wisply_full() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(runs_in_full("chrome-extension://abc/", &args(&["chrome-extension://abc/"])));
+        let fox = args(&[r"C:\Users\me\.wisply\dev.qdhshamiro.wisply.firefox.json", GECKO_ID]);
+        assert!(runs_in_full(&fox[0], &fox));
+        assert!(!runs_in_full("notes.json", &args(&["notes.json"])));
     }
 
     #[test]

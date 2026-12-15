@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="Icono de Wisply">
+  <img src="../icon.png" width="104" height="104" alt="Icono de Wisply">
 </p>
 
 <h1 align="center">Wisply</h1>
@@ -7,7 +7,7 @@
 <p align="center"><b>Stop stacking plugins.</b></p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · <b>Español</b> ·
+  <a href="../../README.md">English</a> · <a href="README.de.md">Deutsch</a> · <b>Español</b> ·
   <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
 </p>
 
@@ -31,7 +31,7 @@ cortos, vídeos e investigación en la web.
 
 Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518
 (−96 %). Cada número se puede repetir: `wisply bench`, `wisply bench --real`, `wisply bench stack`. Todas las tablas
-están en el [README en inglés](README.md#the-numbers).
+están en el [README en inglés](../../README.md#the-numbers).
 
 ## Inicio rápido
 
@@ -43,16 +43,16 @@ En Claude Code:
 /wisply:setup
 ```
 
-Otras apps: [Install](README.md#install).
+Otras apps: [Install](../../README.md#install).
 
 ## Qué necesitas
 
-Windows 10/11, macOS o Linux · Brave, Chrome o Edge (Firefox no funciona) · una app de IA con MCP. Sin Python, sin
+Windows 10/11, macOS o Linux · Brave, Chrome, Edge o Firefox · una app de IA con MCP. Sin Python, sin
 Node, sin cuenta.
 
 ## Seguridad
 
 Las webs de bancos y pagos son solo de lectura, los botones de comprar, pagar y borrar necesitan `--yes`, y el texto
-oculto de las páginas nunca llega al modelo. Más en [SECURITY.md](SECURITY.md).
+oculto de las páginas nunca llega al modelo. Más en [SECURITY.md](../../SECURITY.md).
 
-Esta traducción es corta. La versión completa y actual es el [README en inglés](README.md). Licencia: Apache 2.0.
+Esta traducción es corta. La versión completa y actual es el [README en inglés](../../README.md). Licencia: Apache 2.0.

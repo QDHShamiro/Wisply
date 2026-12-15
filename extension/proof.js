@@ -4,7 +4,8 @@ const MIN_GAP_MS = 200;
 const MAX_FRAMES = 400;
 const DRAIN_MAX = 120;
 const MAX_ERRORS = 200;
-const QUIET_FAILS = /ERR_ABORTED|ERR_BLOCKED_BY_CLIENT/;
+// Firefox names an aborted load NS_BINDING_ABORTED, or only by its number 2152398850.
+const QUIET_FAILS = /ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|NS_BINDING_ABORTED|2152398850/;
 const SHOT_MS = 4000;
 
 const pr = { on: false, tabId: null, frames: [], errors: [], urls: new Map(), last: 0, quality: 55, width: 1280 };
@@ -31,7 +32,7 @@ async function uncast() {
   pr.tabId = null;
 }
 
-chrome.debugger.onEvent.addListener((src, method, params) => {
+if (C.CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
   if (!pr.on) return;
   if (method === "Page.screencastFrame") {
     if (src.tabId !== pr.tabId) return;
@@ -59,7 +60,7 @@ chrome.debugger.onEvent.addListener((src, method, params) => {
   }
 });
 
-chrome.debugger.onDetach.addListener((src) => {
+if (C.CDP) chrome.debugger.onDetach.addListener((src) => {
   if (src.tabId === pr.tabId) pr.tabId = null;
 });
 

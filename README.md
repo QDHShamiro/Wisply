@@ -33,8 +33,8 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> ·
-  <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a>
+  <b>English</b> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.es.md">Español</a> ·
+  <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.ja.md">日本語</a>
 </p>
 
 <picture>
@@ -81,7 +81,7 @@ Where another tool is still shorter, and what was not measured: [Honest numbers]
 | | |
 |---|---|
 | 💻 **A computer** | Windows 10/11, macOS or Linux |
-| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex or another Chromium browser (Firefox does not work) |
+| 🌐 **A browser** | Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Arc, Yandex, Thorium, Comet, Whale and more; Firefox, LibreWolf, Zen, Floorp, Waterfox; any other browser with `wisply browser add` ([docs/browsers.md](docs/browsers.md)) |
 | 🤖 **An AI app** | Claude Code, Codex, Cursor, VS Code, Claude Desktop or any other MCP client |
 
 Nothing else. No Python, no Node, no account. Wisply is one program.
@@ -116,6 +116,7 @@ Windsurf, Antigravity): [Install](#install).
 | 🖥️ **Every app** | Reads normal apps through the accessibility tree, games and canvas apps through OCR. On Windows clicks and typing reach the app in the background; your mouse stays where it is. |
 | 📱 **Your Android phone** | `phone snap` shows the screen as text, `phone tap p3` taps, over USB debugging. |
 | 🧠 **Learns your tasks** | Do something twice and it becomes a routine that runs in one call. |
+| 🔺 **Asks before it builds** | A new build task gets a goal with a check, a look at the code, your answers and your examples before the first edit, and a check after the last one. In Claude Code edits wait until then; `wisply config pyramid off` turns it off. |
 | 💾 **Remembers** | A memory on your computer: decisions, to-dos and what happened in earlier sessions, ~500 tokens at the start of each session. |
 | 📓 **Works with Obsidian** | Your notes are a folder of plain Markdown files. Open it in Obsidian or in Wisply's own window; the AI finds the notes with `recall`. Session notes and drafts write themselves. |
 | 🗺️ **Knows your code** | A code map of every project (like Graphify, built in): who defines and calls what, an outline per file, a search by meaning, and what a change touches. Far fewer files to read. |
@@ -475,6 +476,25 @@ keeps the rest in a file.
   2 timeout or error.
 - `wisply wait until "<command>" [--every 5s] [--timeout 10m]` repeats the command until it exits 0 and prints only
   its last output (exit 2 on timeout).
+
+## Jobs: routine work in the background
+
+`wisply job "<task>" --check "<command>"` hands work with a clear pass check to a cheap helper: build and test until
+green, wait for CI, collect data, a repeated chore. Wisply tries a learned kit tool first, then Haiku with one Sonnet
+retry; a job without a check command (finding or collecting facts) gets Sonnet, `--with codex` uses Codex. It runs the
+check itself and prints one short report, so the build logs never enter your chat. Exit code 0 passed, 1 not passed,
+3 still running.
+
+- `--done "a|b"` instead of a check: yes/no items the helper answers. `--edit src,docs` names the folders it may
+  change; without it the job only reads. `--bg` returns at once (`wisply job wait j7` later), `--now` skips the wait
+  for an idle PC that builds and tests get, `--steps 12`, `--timeout 15m`, `--model haiku|sonnet`, `--dir d`.
+- A guard hook counts the helper's steps and stops push, merge, commit, delete, deploy, installs, payments and other
+  machines; the report names them as NEEDS-GO for you to decide. A go the job's own check passes without is shown as
+  a next step, the job still counts as passed.
+- `wisply job list`, `show j7`, `stop j7`, `stats`. A notice comes when a job ends, the status line shows `jobs 1 run
+  saved $0.21`, and jobs appear on the agents board. A passed job with a repeat command becomes a kit tool, so the next
+  similar job needs no model at all. `wisply config job_idle auto|always|off`, `job_model`, `job_with`, `job_notify`
+  and `job_hint` change the defaults.
 
 ## Tools and skills of your own
 
@@ -846,6 +866,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
@@ -861,7 +882,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Look | `open <url>` · `snap [-f "a\|b"] [-s e40] [--diff] [--all]` · `text` (Markdown via [Defuddle](https://github.com/kepano/defuddle)) · `read <url> [url2 ...]` (pages and PDFs, no browser) · `shot --marks` |
 | Act | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `check` · `hover` · `drag` · `scroll --until "text"` · `upload` |
 | Wait | `wait "text" \| url:/x \| 1500 [--gone]` · `expect "text"` · `wait "Done" w3` (in an app) |
-| Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` |
+| Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` · `pdf --out page.pdf` · `cookies [--values]` · `storage` |
 | Tabs | `tabs` · `tab t3` · `close` · `back` · `forward` · `reload` · `dialog accept\|dismiss` · `dismiss` (cookie banners) · `viewport 390x844` |
 | Clean up | `done` · `keep [t3\|w2]` · `config cleanup off` · `config window off` (tabs in your window) · `config focus away` (may take the front when you are away) |
 | Video | `watch <link\|file\|e40>` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--text` · `--full` · `listen` · `frames e40 [--scenes] [--live]` |
@@ -973,7 +994,9 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 | `cannot script this page` (brave://, Web Store) | `wisply snap w1 --web` controls the browser window instead |
 | Something hangs | `wisply stop`; the next call starts fresh |
 
-- Firefox is not supported (no `debugger` extension API). No iPhone.
+- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, and pdf, net, console,
+  viewport, dialog, drag and proof video need a Chromium browser. Its add-on is loaded as a temporary one for now
+  ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.
 - Linux: everything works on X11 and is tested there on every push. Under Wayland the basics work (AT-SPI, ydotool,

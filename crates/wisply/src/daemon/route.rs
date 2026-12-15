@@ -16,7 +16,7 @@ const POST_VIEW: &[&str] = &[
 ];
 const FOREIGN: &[&str] = &[
     "snap", "text", "table", "read", "js", "fetch", "frames", "inbox", "unread", "listen", "watch", "net", "console",
-    "clip", "open",
+    "clip", "open", "cookies", "storage",
 ];
 const AIMED: &[&str] = &["click", "press", "type"];
 const MEDIA: &[&str] = &[
@@ -155,7 +155,9 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let first = c.pos.first().map(String::as_str);
     match name {
         "recall" | "remember" | "forget" | "group" | "todo" | "bug" | "list" | "memory" | "wiki" | "hook"
-        | "suggest" | "code" | "board" | "insight" => super::memory::run(d, ctx, c).map(Out::Text),
+        | "suggest" | "code" | "board" | "insight" | "pyramid" | "example" => {
+            super::memory::run(d, ctx, c).map(Out::Text)
+        }
         "read" if first.is_some_and(web::wants_read) => web::read(d, ctx, c).map(Out::Text),
         "read" => desk::run(d, ctx, c, None),
         "text" if c.val("on") == Some("app") || first.is_some_and(windowish) => desk::run(d, ctx, c, None),
