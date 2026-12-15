@@ -8,6 +8,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- `wisply job "<task>" --check "<command>"` hands a routine job to a cheap helper in the background: a learned kit
+  tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check command (`job_model auto`), or Codex
+  with `--with codex`. Only the result, the proof and the end of
+  the check come back, so the tool output stays out of the main chat. A guard hook lets the helper read, build and
+  test, but stops push, merge, delete, deploy, installs and payments with a NEEDS-GO line; files change only in the
+  `--edit` folders. Builds and tests wait for an idle PC and run at the lowest priority. A job that passed with a
+  repeat command becomes a kit tool. `wisply job list|show|wait|stop|stats`, a notice when a job ends, a `jobs`
+  status line segment with today's savings, jobs on the agents board, a `job` skill and a one-time hint when a session
+  polls or builds by hand (`wisply config job_hint off`).
 - A `watch` skill (`wisply:watch`): Claude Code, Codex and the `.mcpb` get a skill of their own for looking at a video
   link, clip or recording with `wisply watch`, zooming with `--from/--to/--at`, and listening with `wisply listen`.
 - More browsers built in: Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon and the Beta, Dev,
