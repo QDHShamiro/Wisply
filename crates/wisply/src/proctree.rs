@@ -101,10 +101,12 @@ mod sys {
 
     pub fn runs_under(dir: &Path, file: &str) -> bool {
         let want = dir.to_string_lossy().to_lowercase();
-        list().iter().filter(|p| p.file == file).any(|p| {
-            let full = path(p.pid).to_lowercase();
-            full.is_empty() || full.starts_with(&want)
-        })
+        list().iter().filter(|p| p.file == file).any(|p| counts(&path(p.pid).to_lowercase(), &want))
+    }
+
+    /// A process whose path can't be read (it is starting or ending) counts, so nothing is stopped by mistake.
+    fn counts(full: &str, want: &str) -> bool {
+        full.is_empty() || full.starts_with(want)
     }
 
     #[cfg(test)]
@@ -138,8 +140,16 @@ mod sys {
             let me = std::env::current_exe().unwrap();
             let file = me.file_name().unwrap().to_string_lossy().to_lowercase();
             assert!(runs_under(me.parent().unwrap(), &file));
-            assert!((0..5).any(|_| !runs_under(Path::new(r"Q:\no\such\folder"), &file)));
             assert!(!starter().is_empty());
+        }
+
+        // Pure, because test runners start and end processes of this name all the time.
+        #[test]
+        fn only_programs_in_that_folder_or_unreadable_ones_count() {
+            let want = r"q:\no\such\folder";
+            assert!(counts(r"q:\no\such\folder\wisply.exe", want));
+            assert!(counts("", want));
+            assert!(!counts(r"c:\users\me\.wisply\bin\wisply.exe", want));
         }
     }
 }
