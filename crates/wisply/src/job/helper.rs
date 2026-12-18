@@ -136,7 +136,7 @@ fn codex(job: &Job, exe: &Path) -> Command {
     cmd
 }
 
-fn clean_env(home: &Path, cmd: &mut Command, id: &str) {
+pub(crate) fn clean_env(home: &Path, cmd: &mut Command, id: &str) {
     for var in SESSION_VARS {
         cmd.env_remove(var);
     }

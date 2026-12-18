@@ -1,0 +1,211 @@
+use std::fs;
+use std::path::PathBuf;
+
+use super::check::{self, Key, Place, Said};
+use super::flash::{self, Def, Map};
+use super::{TIMEOUT, memory, parse, stats};
+
+fn s(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| (*w).to_string()).collect()
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("wisply-scout-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    dir
+}
+
+/// A project with `src/proxy.rs`: `fn retry` on line 3, its `send` call on line 5, and `let x = 1;` twice.
+fn project(tag: &str) -> PathBuf {
+    let root = scratch(tag);
+    let text =
+        "use std::io;\n\nfn retry(model: &str) {\n    let x = 1;\n    send(model, \"sonnet\");\n    let x = 1;\n}\n";
+    fs::write(root.join("src/proxy.rs"), text).unwrap();
+    root
+}
+
+#[test]
+fn parse_reads_the_question_and_its_options() {
+    let ask = parse(&s(&["where", "is", "the", "retry", "--with", "Codex", "--fresh", "--timeout", "2m"])).unwrap();
+    assert_eq!(ask.question, "where is the retry");
+    assert_eq!((ask.with.as_str(), ask.fresh, ask.timeout_s), ("codex", true, 120));
+    assert_eq!(parse(&s(&["x", "--timeout", "1s"])).unwrap().timeout_s, TIMEOUT.0);
+    assert_eq!(parse(&s(&["x"])).unwrap().timeout_s, TIMEOUT.1);
+    assert!(parse(&s(&["help"])).unwrap().help);
+    assert!(parse(&s(&[])).is_err());
+    assert!(parse(&s(&["x", "--with", "gemini"])).is_err());
+    assert!(parse(&s(&["x", "--dir"])).is_err());
+    assert!(parse(&s(&["x", "--steps", "3"])).is_err());
+}
+
+#[test]
+fn verify_keeps_only_what_the_files_hold_and_fixes_near_line_numbers() {
+    let root = project("verify");
+    let abs = format!("{}\\src\\proxy.rs", root.display()).replace('/', "\\");
+    let answer = format!(
+        "**ANSWER:** The retry calls send with sonnet.\nmore words\nPLACES:\n- `{abs}:3-7`  retry fn\n\
+         src/proxy.rs:1-99 clamped end\nsrc/proxy.rs:3-7 the same place again\nsrc/gone.rs:1-4 a file that is not there\n../outside.rs:1 outside\n\
+         src/proxy.rs:50-60 past the end\nKEY LINES:\nsrc/proxy.rs:4: send(model, \"sonnet\");\n\
+         ./src/proxy.rs:3: `fn retry(model: &str) {{`\nsrc/proxy.rs:1: let x = 1;\nsrc/proxy.rs:2: fn invented() {{}}\n\
+         src/proxy.rs:30: use std::io;\nMISSING: none"
+    );
+    let said = check::verify(&answer, &root);
+    assert_eq!(said.answer, "The retry calls send with sonnet. more words");
+    assert_eq!(
+        said.places,
+        vec![
+            Place { path: "src/proxy.rs".into(), start: 3, end: 7, what: "retry fn".into() },
+            Place { path: "src/proxy.rs".into(), start: 1, end: 7, what: "clamped end".into() },
+        ]
+    );
+    let keys: Vec<(usize, &str)> = said.keys.iter().map(|k| (k.line, k.code.as_str())).collect();
+    assert_eq!(keys, vec![(5, "send(model, \"sonnet\");"), (3, "fn retry(model: &str) {"), (1, "use std::io;")]);
+    assert_eq!(said.dropped, 5, "gone, outside, past the end, the double `let x`, the invented line");
+    assert!(said.missing.is_empty() && said.whole());
+    assert_eq!(said.files(), vec!["src/proxy.rs".to_string()]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_cut_quote_only_has_to_start_the_line() {
+    let lines: Vec<String> = ["a", "    send(model, \"sonnet\");", "b"].iter().map(|l| (*l).to_string()).collect();
+    assert_eq!(check::find_line(&lines, 2, "send(model, ..."), Some(1));
+    assert_eq!(check::find_line(&lines, 2, "send(other"), None);
+    assert_eq!(check::find_line(&lines, 2, "}"), None);
+}
+
+#[test]
+fn missing_text_keeps_an_answer_out_of_memory() {
+    let (said, _, _) = check::parse("ANSWER: half\nPLACES:\nMISSING: where the limit is set");
+    assert_eq!(said.missing, "where the limit is set");
+    for none in ["MISSING: none", "MISSING: -", "MISSING: (nothing)", "MISSING:", "MISSING: none (a side note)"] {
+        assert!(check::parse(none).0.missing.is_empty(), "{none}");
+    }
+    for some in ["MISSING: none of the callers", "MISSING: no caller found", "MISSING: `retry` is not there"] {
+        assert!(!check::parse(some).0.missing.is_empty(), "{some}");
+    }
+    let (free, places, _) = check::parse("It is in  src/a.rs,\nnear the top.");
+    assert_eq!((free.answer.as_str(), places.len()), ("It is in src/a.rs, near the top.", 0));
+}
+
+#[test]
+fn render_keeps_the_shape_and_the_size_limit() {
+    let place = |i: usize| Place { path: format!("src/f{i}.rs"), start: i, end: i + 9, what: "x".repeat(90) };
+    let key = |i: usize| Key { path: format!("src/f{i}.rs"), line: i, code: "y".repeat(170) };
+    let said = Said {
+        answer: "a".repeat(800),
+        places: (1..=6).map(place).collect(),
+        keys: (1..=8).map(key).collect(),
+        missing: String::new(),
+        dropped: 0,
+    };
+    let text = check::render(&said, "(scout: test)");
+    assert!(text.chars().count() <= check::OUT_CHARS, "{}", text.chars().count());
+    assert!(text.starts_with("ANSWER: aaa") && text.contains("...\nPLACES:\nsrc/f1.rs:1-10  xxx"));
+    assert!(text.contains("KEY LINES:\nsrc/f1.rs:1: yyy") && text.ends_with("(scout: test)"));
+    let one =
+        Said { places: vec![Place { path: "a.rs".into(), start: 4, end: 4, what: String::new() }], ..Said::default() };
+    assert_eq!(check::render(&one, ""), "ANSWER: \nPLACES:\na.rs:4");
+}
+
+#[test]
+fn memory_answers_only_while_every_file_is_unchanged() {
+    let root = project("memory");
+    let home = scratch("memory-home");
+    assert_eq!(memory::key("  Where is `retry`?  "), memory::key("where is retry"));
+    let files = vec!["src/proxy.rs".to_string()];
+    memory::keep(&home, &root, "Where is retry?", "ANSWER: kept", &files, Some(42), 1.0);
+    assert_eq!(memory::find(&home, &root, "where is retry").as_deref(), Some("ANSWER: kept"));
+    assert_eq!(memory::note_of(&home, &root, "where is retry"), Some(42));
+    assert_eq!(memory::find(&home, &root, "where is send"), None);
+    fs::write(root.join("src/proxy.rs"), "changed").unwrap();
+    assert_eq!(memory::find(&home, &root, "where is retry"), None, "a changed file asks again");
+    assert_eq!(memory::note_of(&home, &root, "where is retry"), Some(42), "the note is still replaced");
+    memory::keep(&home, &root, "q", "t", &["src/gone.rs".to_string()], None, 2.0);
+    assert_eq!(memory::find(&home, &root, "q"), None, "nothing kept without a file");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn names_are_the_code_words_of_a_question() {
+    let pairs = |q: &str| flash::names(q).into_iter().map(|(p, n)| format!("{p}|{n}")).collect::<Vec<_>>();
+    assert_eq!(pairs("where is read_event defined?"), ["|read_event"]);
+    assert_eq!(pairs("Where does Index::refresh() run"), ["Index|refresh"]);
+    assert_eq!(pairs("who calls `Index` and readEvent, read_event"), ["|Index", "|readEvent", "|read_event"]);
+    assert!(pairs("How does the auto proxy retry with Sonnet?").is_empty());
+    assert!(pairs("where is `job.rs`").is_empty());
+    assert!(flash::asks_where("Wo ist read_event?") && flash::asks_where("which file has the retry"));
+    assert!(!flash::asks_where("how do two parts work") && !flash::asks_where("what calls read_event"));
+}
+
+#[test]
+fn defs_read_the_code_map_reply() {
+    let reply =
+        "defined:\n  src/a.rs:12 fn read_event in Seen\n  src/b.rs:3 fn read_event\ncalled from:\n  src/c.rs:9 fn x";
+    let exact = flash::defs(reply, true);
+    assert_eq!(exact.len(), 2);
+    assert_eq!(
+        exact[0],
+        Def { path: "src/a.rs".into(), line: 12, kind: "fn".into(), name: "read_event".into(), parent: "Seen".into() }
+    );
+    assert_eq!(flash::defs(reply, false).len(), 3);
+    assert!(flash::defs("no exact match, close names:\n  src/a.rs:1 fn read", true).is_empty());
+    let near = flash::defs("closest by name and body, names with those words:\n  src/a.rs:5 fn retry", false);
+    assert_eq!(near[0].name, "retry");
+}
+
+#[test]
+fn the_code_map_answers_alone_only_a_clear_where_question() {
+    let root = project("flash");
+    let def = |line: usize, parent: &str| Def {
+        path: "src/proxy.rs".into(),
+        line,
+        kind: "fn".into(),
+        name: "retry".into(),
+        parent: parent.into(),
+    };
+    let map = |defs: Vec<Def>| Map { exact: vec![("retry".into(), defs)], near: Vec::new() };
+    let q = "where is retry defined";
+    let names = flash::names("where is `retry` defined");
+    let said = flash::answer(q, &names, &map(vec![def(3, "")]), &root).unwrap();
+    assert_eq!(said.places[0].path, "src/proxy.rs");
+    assert_eq!(said.keys[0].code, "fn retry(model: &str) {");
+    assert!(flash::answer(q, &names, &map(vec![def(3, ""), def(9, "")]), &root).is_none(), "two definitions");
+    assert!(flash::answer(q, &names, &map(vec![def(4, "")]), &root).is_none(), "the line moved");
+    let long = "where is retry defined and what does it send to the proxy";
+    assert!(flash::answer(long, &names, &map(vec![def(3, "")]), &root).is_none(), "too long");
+    assert!(flash::answer("how does retry work", &names, &map(vec![def(3, "")]), &root).is_none());
+    let typed = flash::names("where is Proxy::retry");
+    let two = map(vec![def(3, "Proxy"), def(3, "Other")]);
+    assert!(flash::answer("where is Proxy::retry", &typed, &two, &root).is_some(), "the type picks one");
+    let hints =
+        flash::hints(&Map { exact: vec![("retry".into(), vec![def(3, "Proxy")])], near: vec![def(3, "Proxy")] });
+    assert_eq!(hints, ["src/proxy.rs:3 fn retry in Proxy"]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn stats_count_answers_by_source_and_estimate_the_saving() {
+    let home = scratch("stats");
+    assert_eq!(stats(&home), None);
+    fs::create_dir_all(home.join("scout")).unwrap();
+    let log = [
+        r#"{"by":"memory","cost":0,"places":0}"#,
+        r#"{"by":"flash","cost":0,"places":1}"#,
+        r#"{"by":"claude","cost":0.004,"places":3}"#,
+        r#"{"by":"claude","cost":0.002,"places":0}"#,
+        r#"{"by":"none","cost":0,"places":0}"#,
+    ];
+    fs::write(home.join("scout/log.jsonl"), log.join("\n")).unwrap();
+    let line = stats(&home).unwrap();
+    assert!(
+        line.starts_with(
+            "scout: 3 answers (1 from memory, 1 from the code map, 1 by the helper, 2 without places) for $0.01"
+        ),
+        "{line}"
+    );
+    assert!(line.contains("~14 look-up round trips saved"), "{line}");
+    fs::remove_dir_all(&home).unwrap();
+}

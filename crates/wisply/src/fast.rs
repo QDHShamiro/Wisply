@@ -32,6 +32,8 @@ mod reads;
 mod readstate;
 #[path = "readview.rs"]
 mod readview;
+#[path = "scouthint.rs"]
+mod scouthint;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -74,6 +76,7 @@ const LOCAL: &[&str] = &[
     "local",
     "codemode",
     "job",
+    "scout",
 ];
 
 /// Firefox starts the native host as `wisply <host file>.json <add-on id>` (the id is `setup::place::GECKO_ID`).

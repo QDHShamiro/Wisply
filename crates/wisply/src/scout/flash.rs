@@ -1,0 +1,200 @@
+//! The code map before any AI: a short "where is X" question about one name that the map defines exactly
+//! once is answered from the map; for every other question the names the map knows become hints for the
+//! helper.
+
+use std::fs;
+use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use super::check::{Key, Place, Said};
+
+const WORDS_MAX: usize = 8;
+const NAMES_MAX: usize = 3;
+pub const HINTS_MAX: usize = 10;
+const MAP_WAIT: Duration = Duration::from_secs(4);
+const WHERE: [&str; 12] = [
+    "where",
+    "wo",
+    "defined",
+    "definition",
+    "declared",
+    "located",
+    "locate",
+    "find",
+    "finde",
+    "zeig",
+    "definiert",
+    "liegt",
+];
+const WHERE_PHRASES: [&str; 2] = ["which file", "welche datei"];
+
+/// One definition line of `wisply code`: `  path:line kind name[ in parent]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Def {
+    pub path: String,
+    pub line: usize,
+    pub kind: String,
+    pub name: String,
+    pub parent: String,
+}
+
+/// What the code map said about the question: per name its exact definitions, and the names that share
+/// words with the question.
+#[derive(Debug, Default)]
+pub struct Map {
+    pub exact: Vec<(String, Vec<Def>)>,
+    pub near: Vec<Def>,
+}
+
+fn camel(word: &str) -> bool {
+    word.as_bytes().windows(2).any(|p| p[0].is_ascii_lowercase() && p[1].is_ascii_uppercase())
+}
+
+fn code_like(word: &str) -> bool {
+    let ok = word.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')
+        && word.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && word.trim_matches(['_', ':']).chars().count() >= 3;
+    ok && (word.contains('_') || word.contains("::") || camel(word))
+}
+
+/// The names in a question, as `(parent, name)`: words in backticks, `snake_case`, `camelCase` and
+/// `Type::item`.
+pub fn names(question: &str) -> Vec<(String, String)> {
+    let mut words: Vec<String> = question
+        .split('`')
+        .enumerate()
+        .filter(|(i, _)| i % 2 == 1)
+        .map(|(_, part)| part.trim().trim_end_matches("()").to_string())
+        .filter(|w| w.chars().count() >= 2 && w.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':'))
+        .collect();
+    for word in question.split('`').step_by(2).flat_map(str::split_whitespace) {
+        let word = word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':')).trim_end_matches(':');
+        let word = word.strip_suffix("()").unwrap_or(word);
+        if code_like(word) {
+            words.push(word.to_string());
+        }
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for word in words.iter().filter(|w| !w.is_empty()) {
+        let (parent, name) = word.rsplit_once("::").unwrap_or(("", word));
+        let parent = parent.rsplit("::").next().unwrap_or_default();
+        let pair = (parent.to_string(), name.to_string());
+        if !name.is_empty() && !out.iter().any(|(_, n)| n == name) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+/// A question that asks where something is, not how it works.
+pub fn asks_where(question: &str) -> bool {
+    let low = question.to_lowercase();
+    WHERE_PHRASES.iter().any(|p| low.contains(p))
+        || low.split(|c: char| !c.is_alphanumeric()).any(|word| WHERE.contains(&word))
+}
+
+/// Reads the definition lines of a `wisply code` reply; with `exact`, only those under `defined:`.
+pub fn defs(text: &str, exact: bool) -> Vec<Def> {
+    let mut out = Vec::new();
+    let mut inside = !exact;
+    for line in text.lines() {
+        if !line.starts_with("  ") {
+            inside = if exact { line.trim() == "defined:" } else { line.trim_end().ends_with(':') };
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(at), Some(kind), Some(name)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let Some((path, num)) = at.rsplit_once(':') else { continue };
+        let Ok(line_no) = num.parse::<usize>() else { continue };
+        let parent = match (parts.next(), parts.next()) {
+            (Some("in"), Some(parent)) => parent.to_string(),
+            _ => String::new(),
+        };
+        out.push(Def { path: path.to_string(), line: line_no, kind: kind.into(), name: name.into(), parent });
+    }
+    out
+}
+
+fn ask_map(home: &Path, root: &Path, words: &str) -> Option<String> {
+    let root_text = root.display().to_string();
+    let argv = vec!["code".to_string(), words.to_string(), "--project".into(), root_text];
+    let (home, root) = (home.to_path_buf(), root.to_path_buf());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(crate::client::ask_as(&home, &argv, "", None, &root));
+    });
+    match rx.recv_timeout(MAP_WAIT) {
+        Ok(Ok((0, text))) => Some(text),
+        _ => None,
+    }
+}
+
+/// The definitions of each name, from the code map (through the daemon, which keeps it fresh).
+pub fn exact(home: &Path, root: &Path, names: &[(String, String)]) -> Map {
+    let mut map = Map::default();
+    for (_, name) in names.iter().take(NAMES_MAX) {
+        if let Some(text) = ask_map(home, root, name) {
+            map.exact.push((name.clone(), defs(&text, true)));
+        }
+    }
+    map
+}
+
+/// The map's closest names for the whole question, as hints for the helper.
+pub fn near(home: &Path, root: &Path, question: &str) -> Vec<Def> {
+    let words: Vec<&str> = question.split_whitespace().collect();
+    if words.len() < 2 {
+        return Vec::new();
+    }
+    ask_map(home, root, &words.join(" ")).map(|text| defs(&text, false)).unwrap_or_default()
+}
+
+/// Up to `HINTS_MAX` map lines for the helper, exact definitions first.
+pub fn hints(map: &Map) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for def in map.exact.iter().flat_map(|(_, d)| d).chain(&map.near) {
+        let within = if def.parent.is_empty() { String::new() } else { format!(" in {}", def.parent) };
+        let line = format!("{}:{} {} {}{within}", def.path, def.line, def.kind, def.name);
+        if !out.contains(&line) && out.len() < HINTS_MAX {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// The answer straight from the map: a "where" question of at most `WORDS_MAX` words about exactly one name,
+/// which the map defines exactly once (within the named type, if any), at a line that still holds the name.
+pub fn answer(question: &str, names: &[(String, String)], map: &Map, root: &Path) -> Option<Said> {
+    let [(parent, name)] = names else { return None };
+    if question.split_whitespace().count() > WORDS_MAX || !asks_where(question) {
+        return None;
+    }
+    let (_, found) = map.exact.iter().find(|(n, _)| n == name)?;
+    let fits: Vec<&Def> = found.iter().filter(|d| parent.is_empty() || d.parent.eq_ignore_ascii_case(parent)).collect();
+    let [def] = fits.as_slice() else { return None };
+    let path = super::check::rel(&def.path, root)?;
+    let raw = fs::read(root.join(&path)).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let code = text.lines().nth(def.line.checked_sub(1)?)?.trim().to_string();
+    if !code.contains(def.name.as_str()) {
+        return None;
+    }
+    let within = if def.parent.is_empty() { String::new() } else { format!(" in {}", def.parent) };
+    Some(Said {
+        answer: format!("{} is a {} defined in {path} at line {}{within}.", def.name, def.kind, def.line),
+        places: vec![Place {
+            path: path.clone(),
+            start: def.line,
+            end: def.line,
+            what: format!("{} {}{within}", def.kind, def.name),
+        }],
+        keys: vec![Key { path, line: def.line, code: code.chars().take(180).collect() }],
+        missing: String::new(),
+        dropped: 0,
+    })
+}

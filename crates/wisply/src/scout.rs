@@ -1,0 +1,253 @@
+//! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
+//! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
+//! unchanged, the code map for a one-name "where is X", else a cheap helper (Haiku or Codex, read-only) that
+//! searches in parallel. Its places and key lines are checked against the files before they go back.
+
+mod ask;
+pub(crate) mod check;
+mod flash;
+mod memory;
+#[cfg(test)]
+mod tests;
+
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use wisply_core::Fail;
+
+use check::Said;
+
+const TIMEOUT: (u64, u64, u64) = (10, 90, 300);
+const NOTE_WAIT: Duration = Duration::from_secs(4);
+const NOTE_PLACES: usize = 5;
+const NOTE_CHARS: usize = 700;
+const QUESTION_CHARS: usize = 400;
+/// Measured over 14 days of real sessions: a burst of look-ups took 5.6 round trips, scout takes one.
+pub const TRIPS_SAVED: f64 = 4.6;
+/// What one look-up round trip cost on average in those sessions (Opus, cached context).
+pub const TRIP_USD: f64 = 0.105;
+
+pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
+Finds where and how something is done in this code in one call: a cheap helper (Haiku, or Codex) searches in
+parallel and sends back only file:line places and the key lines, each checked against the files. A short
+\"where is <name>\" comes from the code map without AI, and an answer is kept until one of its files changes
+(--fresh asks again). Use it instead of a chain of grep/read calls; read the places it names directly.";
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Ask {
+    pub question: String,
+    pub dir: Option<String>,
+    pub with: String,
+    pub fresh: bool,
+    pub timeout_s: u64,
+    pub help: bool,
+}
+
+pub fn parse(args: &[String]) -> Result<Ask, String> {
+    let mut ask = Ask { with: "auto".into(), timeout_s: TIMEOUT.1, ..Ask::default() };
+    let mut words: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} needs a value"));
+        match arg.as_str() {
+            "--dir" => ask.dir = Some(value("--dir")?),
+            "--with" => {
+                let with = value("--with")?.to_lowercase();
+                if !["auto", "claude", "codex"].contains(&with.as_str()) {
+                    return Err("--with is claude, codex or auto".into());
+                }
+                ask.with = with;
+            }
+            "--timeout" => {
+                let secs = crate::job::duration(&value("--timeout")?).ok_or("--timeout takes a time like 90s or 2m")?;
+                ask.timeout_s = secs.clamp(TIMEOUT.0, TIMEOUT.2);
+            }
+            "--fresh" => ask.fresh = true,
+            "help" | "-h" | "--help" if words.is_empty() => ask.help = true,
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            word => words.push(word),
+        }
+    }
+    ask.question = words.join(" ").trim().chars().take(QUESTION_CHARS).collect();
+    if ask.question.is_empty() && !ask.help {
+        return Err("say what to find: wisply scout \"where is the retry of the auto proxy\"".into());
+    }
+    Ok(ask)
+}
+
+fn usage(why: &str) -> ExitCode {
+    eprintln!("{}", Fail::hint(why, "wisply scout help").text());
+    ExitCode::from(2)
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// The project folder for `--dir` or the current folder.
+fn root_for(dir: Option<&str>) -> Result<PathBuf, String> {
+    let base = match dir {
+        Some(d) => PathBuf::from(d),
+        None => env::current_dir().map_err(|e| format!("no current folder ({e})"))?,
+    };
+    if !base.is_dir() {
+        return Err(format!("{} is not a folder", base.display()));
+    }
+    Ok(wisply_memory::root_of(&base).unwrap_or(base))
+}
+
+struct Run<'a> {
+    home: &'a Path,
+    started: Instant,
+}
+
+impl Run<'_> {
+    fn ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn log(&self, by: &str, said: Option<&Said>, cost: f64) {
+        let line = json!({
+            "at": now(),
+            "by": by,
+            "ms": self.ms(),
+            "cost": cost,
+            "places": said.map_or(0, |s| s.places.len()),
+            "dropped": said.map_or(0, |s| s.dropped),
+        });
+        let path = self.home.join("scout").join("log.jsonl");
+        let _ = fs::create_dir_all(self.home.join("scout"));
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+fn secs(ms: u64) -> String {
+    if ms < 10_000 { format!("{:.1} s", ms as f64 / 1000.0) } else { format!("{} s", ms / 1000) }
+}
+
+/// The note in Wisply's memory for this question, made once and replaced when the answer changes.
+fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>) -> Option<i64> {
+    let places = check::places_text(said, NOTE_PLACES);
+    let text: String =
+        format!("Code places for \"{question}\" (wisply scout): {places}").chars().take(NOTE_CHARS).collect();
+    let mut argv = vec!["remember".to_string(), text, "--kind".into(), "code".into()];
+    if let Some(id) = old {
+        argv.extend(["--replace".into(), id.to_string()]);
+    }
+    let (home, root) = (home.to_path_buf(), root.to_path_buf());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(crate::client::ask_as(&home, &argv, "", None, &root));
+    });
+    let (code, reply) = rx.recv_timeout(NOTE_WAIT).ok()?.ok()?;
+    let id = reply.split_once('#')?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok();
+    if code == 0 { id } else { old }
+}
+
+fn show(text: &str) -> ExitCode {
+    println!("{text}");
+    let _ = std::io::stdout().flush();
+    ExitCode::SUCCESS
+}
+
+fn helper_footer(by: &str, ms: u64, seen: &crate::job::helper::Seen, said: &Said) -> String {
+    let model = if by == "codex" { "codex" } else { "haiku" };
+    let spent = if seen.cost > 0.0 {
+        format!("${:.4}", seen.cost)
+    } else {
+        format!("{}k tokens", (seen.input + seen.written + seen.read + seen.output).div_ceil(1000))
+    };
+    let mut footer = format!("(scout: {model}, {}, {spent}, {} searches", secs(ms), seen.steps);
+    if said.dropped > 0 {
+        footer.push_str(&format!("; {} places or key lines dropped, they did not match the files", said.dropped));
+    }
+    footer.push(')');
+    footer
+}
+
+pub fn run(home: &Path, args: &[String]) -> ExitCode {
+    let ask = match parse(args) {
+        Ok(ask) if ask.help => return show(USAGE),
+        Ok(ask) => ask,
+        Err(why) => return usage(&why),
+    };
+    let root = match root_for(ask.dir.as_deref()) {
+        Ok(root) => root,
+        Err(why) => return usage(&why),
+    };
+    let run = Run { home, started: Instant::now() };
+    if !ask.fresh
+        && let Some(text) = memory::find(home, &root, &ask.question)
+    {
+        run.log("memory", None, 0.0);
+        return show(&format!("{text}\n(scout: from memory, its files are unchanged; --fresh asks again)"));
+    }
+    let names = flash::names(&ask.question);
+    let mut map = flash::exact(home, &root, &names);
+    if !ask.fresh
+        && let Some(said) = flash::answer(&ask.question, &names, &map, &root)
+    {
+        run.log("flash", Some(&said), 0.0);
+        return show(&check::render(&said, "(scout: code map, no AI)"));
+    }
+    map.near = flash::near(home, &root, &ask.question);
+    let input = ask::prompt(&ask.question, &flash::hints(&map));
+    let got = match ask::run(home, &root, &ask.with, &input, Duration::from_secs(ask.timeout_s)) {
+        Ok(got) => got,
+        Err(why) => {
+            run.log("none", None, 0.0);
+            eprintln!("{}", Fail::hint(why, "search with grep and read yourself, or wisply code <name>").text());
+            return ExitCode::from(1);
+        }
+    };
+    let said = check::verify(&got.seen.answer, &root);
+    run.log(got.by, Some(&said), got.seen.cost);
+    let footer = helper_footer(got.by, got.ms, &got.seen, &said);
+    let body = check::render(&said, "");
+    let shown = show(&check::render(&said, &footer));
+    if said.whole() {
+        let old = memory::note_of(home, &root, &ask.question);
+        let id = note(home, &root, &ask.question, &said, old);
+        memory::keep(home, &root, &ask.question, &body, &said.files(), id, now());
+    }
+    shown
+}
+
+/// Totals of the log for `wisply tokens`: answers by source, helper cost, and the round trips they likely
+/// saved.
+pub fn stats(home: &Path) -> Option<String> {
+    let text = fs::read_to_string(home.join("scout").join("log.jsonl")).ok()?;
+    let (mut memory, mut flash, mut helper, mut failed, mut cost) = (0u64, 0u64, 0u64, 0u64, 0.0f64);
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+        cost += entry["cost"].as_f64().unwrap_or(0.0);
+        let places = entry["places"].as_u64().unwrap_or(0);
+        match entry["by"].as_str().unwrap_or_default() {
+            "memory" => memory += 1,
+            "flash" => flash += 1,
+            "none" => failed += 1,
+            _ if places > 0 => helper += 1,
+            _ => failed += 1,
+        }
+    }
+    let answered = memory + flash + helper;
+    if answered + failed == 0 {
+        return None;
+    }
+    let trips = answered as f64 * TRIPS_SAVED;
+    Some(format!(
+        "scout: {answered} answers ({memory} from memory, {flash} from the code map, {helper} by the helper{}) for \
+         ${cost:.2}; estimate ~{trips:.0} look-up round trips saved, ~${:.2} at ${TRIP_USD} each (all time)",
+        if failed > 0 { format!(", {failed} without places") } else { String::new() },
+        trips * TRIP_USD
+    ))
+}
