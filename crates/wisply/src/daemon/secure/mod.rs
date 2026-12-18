@@ -1,17 +1,17 @@
-mod allow;
+pub(super) mod allow;
 mod app;
 mod asar;
 mod axml;
 mod deps;
 mod deps2;
-mod fetch;
+pub(super) mod fetch;
 mod fix;
 mod hygiene;
-mod report;
+pub(super) mod report;
 mod rules;
-mod scan;
-mod site;
-mod zip;
+pub(super) mod scan;
+pub(super) mod site;
+pub(super) mod zip;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -81,7 +81,7 @@ fn folder_of(start: PathBuf) -> Result<PathBuf, Fail> {
     Ok(wisply_memory::root_of(&start).unwrap_or(start))
 }
 
-fn closed_game() -> Result<(), Fail> {
+pub(super) fn closed_game() -> Result<(), Fail> {
     if std::env::var_os("WISPLY_SECURE_ANY_TIME").is_some() {
         return Ok(());
     }

@@ -63,8 +63,11 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         local [status] | local get [--only llm|asr] | local stop | local rm [--yes] (small models on this PC: call understands free answers, voice listens without the cloud; about 750 MB, runs only while needed)
         kit | kit add <name> \"what it does\" [--file script | --rust file.rs|cargo-folder] [--replace] -- <program> [args with {1} {all} {file} {exe}] | kit run <name> [args] | kit show|rm <name> (tools of your own, kept for this user: every session and every AI runs them)
         skill | skill find <words> [--web] | skill new <name> \"what it does, use when ...\" --file text.md | skill add <folder> | skill get <owner/repo/path> | skill check <folder or name> | skill rm <name> (finds, builds, checks and installs skills for every AI on this PC)
+        skill sync [--dry] (the skills Wisply keeps and the ones used 2+ times in 30 days get their newest copy in every AI, a backup first; runs every 10 min, config skill_sync off stops it)
         secure [folder|domain|file.jar|file.apk|file.exe] [--history] [--no-deps] [--json] (keys, vulnerable dependencies, risky code, headers of your own sites; not while a game runs)
         secure allow <domain> [--remove]   secure fix [folder] [--with claude|codex] (FIX.md + branch secure/fix-date, re-checks, never commits)
+        slop [folder|file|domain] [--text \"draft\" --as mail|social|readme|doc|slide|web] [--skip id,id] [--fail-on high] [--json] (what makes sites, code, documents, texts, images and videos look AI-made, plus security and speed holes; score 0-100)
+        slop <domain> [--perf] [--attack] (live: page, bundles, keys; --attack tests Supabase/Firebase rules and CORS of allowed sites only)   slop rules [word]
         think <step> (finds, fixes and proves improvements without AI; wisply think help lists the steps)
         headless [start|stop|status|install] (a browser without a window for servers and CI; install fetches Chrome for Testing)
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
