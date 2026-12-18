@@ -365,6 +365,10 @@ mod tests {
         let src = Source { unit: "slide", map: Some(&mapped), ..Source::new("d.pptx", three, MARKUP) };
         let at: Vec<String> = rule_hits(&src, &ignore).iter().map(Hit::at).collect();
         assert_eq!(at, ["d.pptx:slide4", "d.pptx:slide9"]);
+        let inline = "<body style=\"background:linear-gradient(135deg,#667eea,#764ba2)\">\n";
+        let page = files::classify("index.html", inline, 0).unwrap().mask;
+        let hits = rule_hits(&Source::new("index.html", inline, page), &ignore);
+        assert!(hits.iter().any(|h| h.rule == "look.purple-gradient-css"), "{hits:?}");
         let report =
             draft("🚀 Exciting news! We're thrilled to announce our game-changing app! #ai #tech", SOCIAL, &[]);
         assert!(report.score() < 100, "{}", report.text());
