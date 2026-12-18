@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 const ABOUT: &str = "Fills PDF forms from a list of values. Use when a PDF form has to be filled.";
@@ -173,5 +175,80 @@ fn wrong_calls_and_broken_skills_say_what_is_missing() {
     );
     assert_eq!((yaml("Fix: things"), yaml("Plain words")), ("\"Fix: things\"".to_string(), "Plain words".to_string()));
     assert_eq!(short(&"word ".repeat(40)).chars().count(), ABOUT_SHOWN + 3);
+    let _ = fs::remove_dir_all(home.parent().unwrap());
+}
+
+fn edit(dir: &Path, text: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(dir.join("notes.md"), text).unwrap();
+}
+
+#[test]
+fn sync_keeps_the_newest_copy_in_every_ai_and_backs_up_the_old_one() {
+    let (home, user) = room("sync");
+    let (claude, codex) = (user.join(".claude").join("skills"), user.join(".codex").join("skills"));
+    fs::create_dir_all(user.join(".cursor")).unwrap();
+    folder(&claude, "plan-it", ABOUT, &[("notes.md", "one")]);
+    folder(&claude, "rare", ABOUT, &[]);
+    folder(&codex, "plan-it", "Another skill with the same name. Use when testing a stranger copy.", &[]);
+    let uses = BTreeMap::from([("plan-it".to_string(), 3), ("rare".to_string(), 1), ("wisply:job".to_string(), 9)]);
+    let dry = sync::sync(&home, &user, &uses, true);
+    assert_eq!(dry.changed, ["plan-it from claude -> codex, cursor"]);
+    assert!(dry.text(&home).contains("would update: plan-it") && !store(&home).exists());
+    let done = sync::sync(&home, &user, &uses, false);
+    assert_eq!((done.kept.len(), done.used.clone()), (0, vec!["plan-it".to_string()]));
+    assert_eq!(done.changed, ["plan-it from claude -> codex, cursor"]);
+    let cursor = user.join(".cursor").join("skills").join("plan-it");
+    for copy in [store(&home).join("plan-it"), codex.join("plan-it"), cursor.clone()] {
+        assert_eq!(fs::read_to_string(copy.join("notes.md")).unwrap(), "one", "{}", copy.display());
+        assert!(copy.join(MARK).is_file());
+    }
+    assert!(!store(&home).join("rare").exists() && !codex.join("rare").exists());
+    let old = store(&home).join(".old").join("plan-it");
+    let saved: Vec<String> = fs::read_dir(&old).unwrap().flatten().map(|e| leaf(&e.path())).collect();
+    assert!(saved.len() == 1 && saved[0].ends_with("-codex"), "{saved:?}");
+    assert!(fs::read_to_string(old.join(&saved[0]).join(SKILL)).unwrap().contains("Another skill"));
+    assert_eq!(sync::sync(&home, &user, &uses, false).changed, Vec::<String>::new());
+    edit(&cursor, "two");
+    assert_eq!(sync::sync(&home, &user, &uses, false).changed, ["plan-it from cursor -> claude, codex"]);
+    assert_eq!(fs::read_to_string(claude.join("plan-it").join("notes.md")).unwrap(), "two");
+    let list = say(&home, &user, &["list"]);
+    assert!(list.lines().nth(1).unwrap().starts_with("1 of them are the same in every AI"), "{list}");
+    assert!(list.contains("plan-it - Fills PDF") && list.contains("| synced"), "{list}");
+    let done = sync::sync(&home, &user, &BTreeMap::new(), false);
+    assert_eq!((&done.kept, &done.used), (&vec!["plan-it".to_string()], &Vec::<String>::new()));
+    let text = done.text(&home);
+    assert!(text.starts_with("ok: 1 skill(s) are the same in every AI (kept: plan-it)"), "{text}");
+    let _ = fs::remove_dir_all(home.parent().unwrap());
+}
+
+#[test]
+fn sync_skips_a_broken_skill_and_keeps_five_backups_at_most() {
+    let (home, user) = room("sync-broken");
+    let claude = user.join(".claude").join("skills");
+    let dir = claude.join("bad-one");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(SKILL), "---\nname: bad-one\ndescription: x\n---\nSee `references/gone.md`.\n").unwrap();
+    for n in 0..=FILES_MAX {
+        fs::write(dir.join(format!("{n}.txt")), "x").unwrap();
+    }
+    let uses = BTreeMap::from([("bad-one".to_string(), 5)]);
+    let done = sync::sync(&home, &user, &uses, false);
+    assert!(done.used.is_empty() && done.skipped.len() == 1, "{:?}", done.skipped);
+    let text = done.text(&home);
+    assert!(text.contains("\nnot synced: bad-one (202 files with ") && text.contains("too much to copy"), "{text}");
+    assert!(!store(&home).join("bad-one").exists());
+    fs::remove_file(dir.join("0.txt")).unwrap();
+    fs::remove_file(dir.join("1.txt")).unwrap();
+    let done = sync::sync(&home, &user, &uses, false);
+    assert_eq!(done.used, ["bad-one"], "a broken reference does not stop the copy: {:?}", done.skipped);
+    let old = store(&home).join(".old").join("x");
+    for n in 0..8 {
+        fs::create_dir_all(old.join(format!("17000000{n:02}-claude"))).unwrap();
+    }
+    sync::prune(&old);
+    let left: Vec<String> = fs::read_dir(&old).unwrap().flatten().map(|e| leaf(&e.path())).collect();
+    assert_eq!(left.len(), 5);
+    assert!(left.iter().all(|n| n.as_str() >= "1700000003-claude"), "{left:?}");
     let _ = fs::remove_dir_all(home.parent().unwrap());
 }

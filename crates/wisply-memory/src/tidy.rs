@@ -129,6 +129,7 @@ impl Store {
                     && n.superseded_by == 0
                     && (n.project == project || n.project.is_empty())
                     && similar(&n.title, title) >= CLASH_SIM
+                    && !other_subject(&n.title, title)
             })
             .take(CLASH_SHOWN)
             .collect())
@@ -229,6 +230,25 @@ fn owner(paths: &[String], dirs: &mut HashMap<String, String>) -> Option<String>
     }
     let best = votes.iter().map(|(_, c)| *c).max()?;
     votes.into_iter().find(|(_, c)| *c == best).map(|(n, _)| n)
+}
+
+/// The first quoted part of a title (`'video/format'`, "x" or `x`), a quote opening a word only.
+fn quoted(title: &str) -> Option<&str> {
+    let mut prev = ' ';
+    for (i, c) in title.char_indices() {
+        if matches!(c, '\'' | '"' | '`') && !prev.is_alphanumeric() {
+            let rest = &title[i + c.len_utf8()..];
+            return rest.find(c).map(|end| &rest[..end]).filter(|s| !s.trim().is_empty());
+        }
+        prev = c;
+    }
+    None
+}
+
+/// Notes from one template ("... bei 'video/format': ...") share most words; a different quoted subject makes
+/// them different notes, not a clash.
+fn other_subject(a: &str, b: &str) -> bool {
+    matches!((quoted(a), quoted(b)), (Some(x), Some(y)) if !x.eq_ignore_ascii_case(y))
 }
 
 #[cfg(test)]

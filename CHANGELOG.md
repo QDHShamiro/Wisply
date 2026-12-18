@@ -14,6 +14,29 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   LINES) and every place and line is checked against the files; wrong ones are dropped, near line numbers fixed. A
   complete answer becomes a `code` note. The hook suggests scout at the third look-up in a row (`scout_hint`), and
   `wisply tokens` shows the answers and the estimated round trips saved.
+## [5.1.0] - 2026-12-18
+
+### Added
+- `wisply slop` finds what makes work look made by AI and left unchecked, plus the security and speed holes that come
+  with it: 518 checks on look, words (English and German), documents (DOCX, PPTX, XLSX, PDF), launch leftovers, code,
+  security, speed, images and videos, with a score from 0 to 100. `wisply slop` checks the project you are in,
+  `wisply slop <file>` one file, `wisply slop --text "draft" --as mail` a draft and `wisply slop <domain>` a live site
+  (`--perf` adds server time, `--attack` reads Supabase and Firebase rules and CORS of sites in `wisply secure allow`).
+  `--skip`, a `.slopignore`, `--fail-on high` for CI and `--json`; `wisply slop rules [word]` lists the checks.
+- The `anti-ai-slop` skill (`wisply:anti-ai-slop`): picks one of three design directions first, builds without the
+  known AI tells, proves the result with `wisply slop` and holds a vibe-coded app to a security and speed gate before
+  it goes live.
+- Two skills for planning a build: `wisply:grill-me` asks about a plan one question at a time with a recommended answer
+  and crosses off what the code, the notes and earlier answers already settle; `wisply:feature-god` takes a feature
+  from the first look through 2 to 3 compared ways, an approved numbered plan and a pass/fail check to a merged pull
+  request. Both keep the answers with `wisply pyramid ok`, so the next plan predicts them. Claude Code, Codex and the
+  `.mcpb` get them with the plugin.
+- Wisply keeps your important skills the same in every AI. Every 10 minutes the daemon takes the skills it keeps and
+  the ones used at least twice in the last 30 days in Claude Code, finds the newest copy and puts it into Claude Code,
+  Codex, Cursor, Gemini, Antigravity, LM Studio and `~/.agents`. A copy it replaces goes to `~/.wisply/skills/.old`
+  first (the last 5 per skill). Change a skill in one AI and the others have it within 10 minutes. `wisply skill sync`
+  runs it now, `--dry` only says what it would do, and `wisply skill` marks the synced ones. Skills over 200 files or
+  5 MB stay where they are; linked skill folders are read, never written. `wisply config skill_sync off` stops it.
 
 ### Changed
 - Faster CI: a Rust cache restores the dependencies a main build saved, the PR self-test build uses a `ci` profile
@@ -21,6 +44,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   builds both chips in one cargo run.
 - `scripts/release.sh X.Y.Z` bumps every version spot (Cargo.toml, Cargo.lock, plugin files, marketplace ref) and dates
   the changelog in one step; `--check` (also run in CI) says whether they agree.
+
+### Fixed
+- `wisply skill check` no longer calls a pattern such as `references/{a,b}.yml` or `references/<plugin>/` a reference
+  that goes nowhere.
+- `--json` output no longer ends with a `!` tip or note line, so programs can parse it.
+- The most common failed commands of the last week: `fill e5 "value"` types into that field instead of asking for
+  `Label=value` pairs, `upload #file-input photo.png` takes a CSS selector for the file field, `type e5` without
+  text says how to empty a field, and `reload` and `js` open the last page again after Wisply closed an idle tab.
+- `remember` no longer warns about a similar note when two notes share a template but name another subject in
+  quotes (such as "prediction wrong at 'video/format'" and "... at 'paper/kit'").
 
 ## [5.0.0] - 2026-12-15
 
