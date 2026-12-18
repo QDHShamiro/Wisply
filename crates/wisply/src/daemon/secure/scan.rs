@@ -20,6 +20,10 @@ const SECRETS: &[(&str, &str)] = &[
     ("JWT", r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
     ("Discord webhook", r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]{20,}"),
     ("password in a database URL", r#"(?i)jdbc:\w+://[^\s"']*[?&;]password=[^\s&"';]{4,}"#),
+    ("Stripe secret key", r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}"),
+    ("Stripe test key", r"\bsk_test_[A-Za-z0-9]{20,}"),
+    ("Supabase secret key", r"\bsb_secret_[A-Za-z0-9_-]{20,}"),
+    ("webhook signing secret", r"\bwhsec_[A-Za-z0-9+/=]{20,}"),
 ];
 const KEY_FILES: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"];
 const KEY_NAMES: &[&str] = &["id_rsa", "id_ed25519", "id_ecdsa"];
@@ -127,7 +131,8 @@ fn config_file(name: &str) -> bool {
 }
 
 pub fn secret_sev(why: &str) -> Sev {
-    if why.starts_with("Google API key") || why.starts_with("JWT") { Sev::Medium } else { Sev::High }
+    let medium = ["Google API key", "JWT", "Stripe test key"];
+    if medium.iter().any(|m| why.starts_with(m)) { Sev::Medium } else { Sev::High }
 }
 
 pub fn scan_history(root: &Path) -> Vec<Finding> {

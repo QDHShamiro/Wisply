@@ -77,6 +77,9 @@ const VALUED: &[&str] = &[
     "guide",
     "before",
     "tokens",
+    "as",
+    "skip",
+    "fail-on",
 ];
 const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group"];
 const ALIAS: &[(&str, &str)] = &[

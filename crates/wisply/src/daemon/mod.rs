@@ -37,6 +37,7 @@ mod routines;
 mod secure;
 mod servers;
 mod skillsync;
+mod slop;
 mod squeeze;
 mod system;
 mod think;
