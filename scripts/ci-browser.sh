@@ -5,7 +5,9 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) EXE=.exe ;;
   *) EXE= ;;
 esac
-target/release/wisply$EXE setup --manual
+BIN="${WISPLY_BIN:-target/ci}"
+[ -x "$BIN/wisply$EXE" ] || BIN=target/release
+"$BIN/wisply$EXE" setup --manual
 L="$HOME/.wisply/bin/wisply$EXE"
 OWN="$HOME/.wisply/bin/wisply-browser$EXE"
 mv "$OWN" "$OWN.off"
