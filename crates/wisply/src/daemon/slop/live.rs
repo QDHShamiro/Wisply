@@ -13,7 +13,7 @@ use super::facts::{self, Facts};
 use super::files::{self, Ignore};
 use super::probe::{self, Backend};
 use super::report::{Hit, Meta, Report, Sev};
-use super::rules::{CLIENT, CODE, CSS, HTML, MARKUP};
+use super::rules::{CLIENT, CODE, CSS, MARKUP, PAGE};
 use super::scan::{Source, rule_hits};
 
 const MAX_HOPS: usize = 4;
@@ -281,11 +281,11 @@ fn weight_hits(page: &Fetched, files: &[(Fetched, Asset)]) -> Vec<Hit> {
 fn look_hits(page: &Fetched, files: &[(Fetched, Asset)], ignore: &Ignore, facts: &mut Facts) -> Vec<Hit> {
     let html = page.resp.text();
     let lang = files::language(&html, MARKUP);
-    let mut src = Source::new("/", &html, MARKUP | HTML);
+    let mut src = Source::new("/", &html, PAGE);
     src.lang = lang;
     let mut out = rule_hits(&src, ignore);
     facts.name("index.html", false);
-    facts.see("index.html", &html, MARKUP | HTML, lang, false);
+    facts.see("index.html", &html, PAGE, lang, false);
     for (f, kind) in files {
         let text = chunked(&f.resp.text());
         let mask = if *kind == Asset::Style { CSS } else { MARKUP | CODE | CLIENT };

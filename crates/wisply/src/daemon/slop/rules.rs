@@ -24,6 +24,8 @@ pub const SOCIAL: u32 = 1 << 15;
 pub const CI: u32 = 1 << 16;
 pub const COMMENT: u32 = 1 << 30;
 pub const TEXTS: u32 = PROSE | README | DOC | SLIDE | MAIL | SOCIAL;
+/// An HTML page: markup plus the CSS of its `<style>` blocks and `style=` attributes.
+pub const PAGE: u32 = MARKUP | CSS | HTML;
 
 const SCOPES: &[(&str, u32)] = &[
     ("markup", MARKUP),

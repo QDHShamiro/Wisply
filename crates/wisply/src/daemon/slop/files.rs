@@ -3,7 +3,7 @@ use std::path::Path;
 use regex::Regex;
 
 use super::rules::{
-    CI, CLIENT, CODE, CONFIG, CSS, DOC, HTML, MAIL, MARKUP, PROSE, README, RULES, SERVER, SHEET, SLIDE, SOCIAL, SQL,
+    CI, CLIENT, CODE, CONFIG, CSS, DOC, MAIL, MARKUP, PAGE, PROSE, README, RULES, SERVER, SHEET, SLIDE, SOCIAL, SQL,
     TEXTS, tag,
 };
 
@@ -246,10 +246,10 @@ pub fn classify(name: &str, text: &str, tags: u32) -> Option<Class> {
         "pdf" => binary(Kind::Pdf, DOC),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "heic" => binary(Kind::Image, 0),
         "mp4" | "mov" | "m4v" | "webm" | "mkv" => binary(Kind::Video, 0),
-        "html" | "htm" => plain(MARKUP | HTML, false),
-        "php" => plain(MARKUP | HTML | CODE | SERVER, true),
+        "html" | "htm" => plain(PAGE, false),
+        "php" => plain(PAGE | CODE | SERVER, true),
         "erb" | "ejs" | "hbs" | "handlebars" | "njk" | "liquid" | "twig" | "jinja" | "j2" | "mustache" | "pug" => {
-            plain(MARKUP | HTML, false)
+            plain(PAGE, false)
         }
         "jsx" | "tsx" => plain(MARKUP | CODE | side(&low, &file, text, tags, true), false),
         "vue" | "svelte" | "astro" => plain(MARKUP | CSS | CODE | side(&low, &file, text, tags, true), false),
@@ -285,7 +285,7 @@ pub fn mask_for(word: &str) -> Option<u32> {
         "doc" | "docx" | "pdf" | "report" => DOC,
         "slide" | "slides" | "pptx" => SLIDE,
         "prose" | "text" | "essay" | "blog" | "store" => PROSE,
-        "web" | "html" | "page" | "site" => MARKUP | HTML,
+        "web" | "html" | "page" | "site" => PAGE,
         _ => return None,
     })
 }
