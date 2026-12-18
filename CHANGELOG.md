@@ -14,6 +14,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `scripts/release.sh X.Y.Z` bumps every version spot (Cargo.toml, Cargo.lock, plugin files, marketplace ref) and dates
   the changelog in one step; `--check` (also run in CI) says whether they agree.
 
+### Fixed
+- The most common failed commands of the last week: `fill e5 "value"` types into that field instead of asking for
+  `Label=value` pairs, `upload #file-input photo.png` takes a CSS selector for the file field, `type e5` without
+  text says how to empty a field, and `reload` and `js` open the last page again after Wisply closed an idle tab.
+- `remember` no longer warns about a similar note when two notes share a template but name another subject in
+  quotes (such as "prediction wrong at 'video/format'" and "... at 'paper/kit'").
+
 ## [5.0.0] - 2026-12-15
 
 ### Added
