@@ -40,6 +40,7 @@ const SYSTEM: &[&str] = &[
     "grep",
     "squeeze",
     "secure",
+    "slop",
     "think",
     "update",
     "pc",
@@ -259,7 +260,7 @@ mod tests {
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record reload remember \
-                    reply research review routine routines run safe scroll search secure select selftest setup shot skill snap squeeze \
+                    reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
                     status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";
         assert_eq!(known(), want.split(' ').collect::<Vec<_>>());

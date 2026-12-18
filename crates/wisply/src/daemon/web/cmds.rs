@@ -125,7 +125,13 @@ pub fn type_in(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
             args.insert("secret".into(), json!(true));
             secret
         }
-        None if rest.is_empty() => return Err(Fail::hint("type needs text", "wisply type e3 \"hello\"")),
+        None if rest.is_empty() => {
+            let at = c.pos.first().map_or("e3", String::as_str);
+            return Err(Fail::hint(
+                format!("type got no text for {at} (an empty value in a script?)"),
+                format!("wisply type {at} \"hello\", or wisply type {at} \"\" to empty the field"),
+            ));
+        }
         None => rest.join(" "),
     };
     args.insert("value".into(), json!(value));
@@ -205,13 +211,20 @@ fn fill_pairs(pos: &[String]) -> Option<Vec<(String, String)>> {
 
 pub fn fill(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let Some(found) = fill_pairs(&c.pos) else {
-        let hint = match c.pos.as_slice() {
-            [r, _, ..] if super::ref_kind(r) == Some("e") => {
-                format!("wisply type {r} \"<value>\" (one field by its ref)")
+        // `fill e5 "value"` means one field by its ref: that is `type`.
+        if let [r, _, ..] = c.pos.as_slice()
+            && super::ref_kind(r) == Some("e")
+        {
+            let mut typing = with(c, "type", c.pos.clone(), &[]);
+            if c.on("submit") {
+                typing.flags.insert("enter".into(), Flag::On);
             }
-            _ => "wisply fill \"Email=me@x.de\" \"Password=@secret\" --env PASS".into(),
-        };
-        return Err(Fail::hint("fill wants Label=value pairs", hint));
+            return type_in(d, ctx, &typing);
+        }
+        return Err(Fail::hint(
+            "fill wants Label=value pairs",
+            "wisply fill \"Email=me@x.de\" \"Password=@secret\" --env PASS, or wisply fill e5 \"value\"",
+        ));
     };
     let mut pairs = Vec::new();
     for (label, value) in found {
@@ -351,8 +364,8 @@ fn mime(path: &Path) -> &'static str {
 }
 
 pub fn upload(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
-    let field = c.pos.first().filter(|p| REF_RE.is_match(p)).cloned();
     let first_is_file = c.pos.first().is_some_and(|p| local_file(ctx, p).is_file());
+    let field = c.pos.first().filter(|p| REF_RE.is_match(p) || (!first_is_file && css_like(p))).cloned();
     if field.is_none() && !first_is_file {
         let got = c.pos.first().map_or_else(|| "nothing".to_string(), |p| format!("\"{p}\""));
         return Err(Fail::hint(
@@ -377,7 +390,8 @@ pub fn upload(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     }
     let names: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     // A frame or Firefox (no debugger) gets the bytes: the page itself puts them in the file field.
-    let framed = field.as_deref().is_some_and(|f| f.starts_with('f')) || crate::browsers::is_gecko(&ctx.brand);
+    let framed = field.as_deref().is_some_and(|f| f.starts_with('f') && REF_RE.is_match(f))
+        || crate::browsers::is_gecko(&ctx.brand);
     let mut args = obj(json!({"ref": field, "files": names}));
     let size: u64 = files.iter().map(|p| fs::metadata(p).map_or(0, |m| m.len())).sum();
     if framed && size <= UPLOAD_INLINE {
@@ -389,6 +403,17 @@ pub fn upload(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
             out(d, ctx, "upload", args, 30.0, SNAP_LINES)
         }
         done => done,
+    }
+}
+
+/// `#id`, `.class` or `input[type=file]`: a CSS selector for the file field instead of a ref.
+fn css_like(p: &str) -> bool {
+    let mut chars = p.chars();
+    match chars.next() {
+        Some('#') => chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '-'),
+        Some('.') => chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && !p.contains(['/', '\\']),
+        Some(c) if c.is_ascii_alphabetic() => p.contains('[') && p.ends_with(']') && !p.contains(['/', '\\']),
+        _ => false,
     }
 }
 
@@ -493,6 +518,16 @@ mod tests {
         assert!(only_keys(&pos(&["f1.e3"])).unwrap_err().text().contains("wisply press Enter"));
         assert!(only_keys(&pos(&["ctrl+a", "t3"])).is_ok());
         assert!(only_keys(&[]).is_err());
+    }
+
+    #[test]
+    fn upload_takes_a_css_selector_for_the_file_field() {
+        for yes in ["#wsp-up", "#dvup", ".drop-zone", "input[type=file]", "form input[name=a]"] {
+            assert!(css_like(yes), "{yes}");
+        }
+        for no in ["./a.png", "a.png", "C:/x/y.png", "#", "#1", "e5", "notes[1].txt/x", ".5"] {
+            assert!(!css_like(no), "{no}");
+        }
     }
 
     #[test]
