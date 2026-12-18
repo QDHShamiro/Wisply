@@ -230,6 +230,7 @@ fn extras(home: &Path) -> Vec<String> {
             short(int(st.get("chars")).div_euclid(4) as f64)
         ));
     }
+    lines.extend(crate::scout::stats(home));
     lines
 }
 
