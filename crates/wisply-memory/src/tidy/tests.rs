@@ -100,6 +100,23 @@ fn a_pinned_note_outranks_its_unpinned_twin() {
 }
 
 #[test]
+fn template_notes_with_another_quoted_subject_are_no_clash() {
+    let (mut s, dir) = open("template");
+    let say = |key: &str, was: &str, now: &str| {
+        format!("feature-god prediction wrong at '{key}': recommended '{was}', the user chose '{now}' instead")
+    };
+    let old = s.add_note(&new("web", "decision", &say("video/format", "16-9", "9-16"), "user")).unwrap().unwrap();
+    assert!(similar(&say("video/format", "16-9", "9-16"), &say("paper/kit", "vanilla", "custom")) >= CLASH_SIM);
+    assert!(s.clashes("web", "decision", &say("paper/kit", "vanilla", "custom")).unwrap().is_empty());
+    let same = s.clashes("web", "decision", &say("video/format", "16-9", "4-3")).unwrap();
+    assert_eq!(same.iter().map(|n| n.id).collect::<Vec<_>>(), [old]);
+    assert_eq!(quoted("don't use 'npm' here"), Some("npm"));
+    assert_eq!(quoted("it's fine"), None);
+    drop(s);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn replaced_notes_leave_recall_and_hand_over_the_pin() {
     let (mut s, dir) = open("replace");
     let old = s.add_note(&new("web", "decision", "Package manager is npm", "user")).unwrap().unwrap();

@@ -93,7 +93,7 @@ async function upload(a, tab) {
   const pick = 'wisply snap -f "upload|file", then wisply upload <ref> <file>';
   const m = await page(tabId, "act.mark", [a.ref || "", id, true]);
   if (m.many) throw new Error(m.many + " file fields on this page, so Wisply needs the one to use -> try: " + pick);
-  if (m.gone) throw new Error(a.ref + " is gone -> try: wisply snap");
+  if (m.gone) throw new Error(m.css ? "nothing on the page matches " + a.ref + " -> try: " + pick : a.ref + " is gone -> try: wisply snap");
   if (m.nofile) throw new Error(a.ref ? "no file input at or near " + a.ref + " -> try: the upload button or its label" : "no file field on this page -> try: " + pick);
   const at = a.ref || "the file field";
   const fr = /^f(\d+)\.e\d+$/.exec(a.ref || "");

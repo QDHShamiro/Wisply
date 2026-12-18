@@ -71,7 +71,7 @@ const SESSION_FREE: &[&str] = &[
 const FRONT_WAIT: f64 = 5.0;
 const TAB_URLS_KEPT: usize = 40;
 const TAB_FIRST: &[&str] = &["press", "type", "scroll"];
-const REOPEN: &[&str] = &["snap", "text", "shot", "frames", "expect"];
+const REOPEN: &[&str] = &["snap", "text", "shot", "frames", "expect", "reload", "js"];
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("web pattern")
