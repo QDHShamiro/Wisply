@@ -177,6 +177,17 @@ fn the_code_map_answers_alone_only_a_clear_where_question() {
     let long = "where is retry defined and what does it send to the proxy";
     assert!(flash::answer(long, &names, &map(vec![def(3, "")]), &root).is_none(), "too long");
     assert!(flash::answer("how does retry work", &names, &map(vec![def(3, "")]), &root).is_none());
+    for asks_more in [
+        "where is `retry` called",
+        "where is retry used",
+        "find all callers of `retry`",
+        "where does retry get its model",
+    ] {
+        assert!(flash::answer(asks_more, &names, &map(vec![def(3, "")]), &root).is_none(), "{asks_more}");
+    }
+    for plain in ["wo ist `retry` definiert?", "which file defines retry()", "where is the fn retry"] {
+        assert!(flash::answer(plain, &names, &map(vec![def(3, "")]), &root).is_some(), "{plain}");
+    }
     let typed = flash::names("where is Proxy::retry");
     let two = map(vec![def(3, "Proxy"), def(3, "Other")]);
     assert!(flash::answer("where is Proxy::retry", &typed, &two, &root).is_some(), "the type picks one");

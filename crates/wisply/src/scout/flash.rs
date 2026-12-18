@@ -29,6 +29,11 @@ const WHERE: [&str; 12] = [
     "liegt",
 ];
 const WHERE_PHRASES: [&str; 2] = ["which file", "welche datei"];
+/// Words that may stand around the name in a question the map answers alone; any other word (called,
+/// used, callers, sends) asks more than where the name is defined.
+const PLAIN: &str = "is ist are sind the a an der die das den me mir i ich can do does s which welche welcher file \
+                     datei in of von has hat contains defines declares implemented implementiert zeige lives fn \
+                     function funktion struct type typ const enum trait method methode class klasse module modul";
 
 /// One definition line of `wisply code`: `  path:line kind name[ in parent]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +98,18 @@ pub fn asks_where(question: &str) -> bool {
     let low = question.to_lowercase();
     WHERE_PHRASES.iter().any(|p| low.contains(p))
         || low.split(|c: char| !c.is_alphanumeric()).any(|word| WHERE.contains(&word))
+}
+
+/// Every word besides the name is a "where" word or a filler, so the question asks for the definition
+/// and nothing else: "where is `retry` called" needs the helper.
+fn only_where(question: &str, parent: &str, name: &str) -> bool {
+    let (parent, name) = (parent.to_lowercase(), name.to_lowercase());
+    let low = question.to_lowercase();
+    let words = low.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'));
+    words.map(|w| w.trim_matches(':')).filter(|w| !w.is_empty()).all(|w| {
+        let item = w.rsplit("::").next().unwrap_or(w);
+        WHERE.contains(&w) || PLAIN.split(' ').any(|p| p == w) || item == name || w == parent
+    })
 }
 
 /// Reads the definition lines of a `wisply code` reply; with `exact`, only those under `defined:`.
@@ -167,11 +184,13 @@ pub fn hints(map: &Map) -> Vec<String> {
     out
 }
 
-/// The answer straight from the map: a "where" question of at most `WORDS_MAX` words about exactly one name,
-/// which the map defines exactly once (within the named type, if any), at a line that still holds the name.
+/// The answer straight from the map: a question of at most `WORDS_MAX` words that only asks where exactly
+/// one name is, which the map defines exactly once (within the named type, if any), at a line that still
+/// holds the name.
 pub fn answer(question: &str, names: &[(String, String)], map: &Map, root: &Path) -> Option<Said> {
     let [(parent, name)] = names else { return None };
-    if question.split_whitespace().count() > WORDS_MAX || !asks_where(question) {
+    let plain = asks_where(question) && only_where(question, parent, name);
+    if question.split_whitespace().count() > WORDS_MAX || !plain {
         return None;
     }
     let (_, found) = map.exact.iter().find(|(n, _)| n == name)?;
