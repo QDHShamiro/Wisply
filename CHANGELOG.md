@@ -7,6 +7,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply slop` finds what makes work look made by AI and left unchecked, plus the security and speed holes that come
+  with it: 518 checks on look, words (English and German), documents (DOCX, PPTX, XLSX, PDF), launch leftovers, code,
+  security, speed, images and videos, with a score from 0 to 100. `wisply slop` checks the project you are in,
+  `wisply slop <file>` one file, `wisply slop --text "draft" --as mail` a draft and `wisply slop <domain>` a live site
+  (`--perf` adds server time, `--attack` reads Supabase and Firebase rules and CORS of sites in `wisply secure allow`).
+  `--skip`, a `.slopignore`, `--fail-on high` for CI and `--json`; `wisply slop rules [word]` lists the checks.
+- The `anti-ai-slop` skill (`wisply:anti-ai-slop`): picks one of three design directions first, builds without the
+  known AI tells, proves the result with `wisply slop` and holds a vibe-coded app to a security and speed gate before
+  it goes live.
+
+### Fixed
+- `--json` output no longer ends with a `!` tip or note line, so programs can parse it.
+
 ### Changed
 - Faster CI: a Rust cache restores the dependencies a main build saved, the PR self-test build uses a `ci` profile
   without fat LTO (the published release keeps it), and a newer push to a PR cancels the older run. The macOS release
