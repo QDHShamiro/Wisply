@@ -14,6 +14,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   LINES) and every place and line is checked against the files; wrong ones are dropped, near line numbers fixed. A
   complete answer becomes a `code` note. The hook suggests scout at the third look-up in a row (`scout_hint`), and
   `wisply tokens` shows the answers and the estimated round trips saved.
+
 ## [5.1.0] - 2026-12-18
 
 ### Added
