@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: v3-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
@@ -34,6 +38,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest,cargo-deny
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Linux packages
         if: runner.os == 'Linux'
         continue-on-error: true
@@ -69,6 +78,7 @@ jobs:
           for f in extension/manifest.json hooks/hooks.json .mcp.json .claude-plugin/plugin.json .codex-plugin/plugin.json; do jq -e . "$f" > /dev/null; done
           test "$(jq -r .version .claude-plugin/plugin.json)" = "$(jq -r .version .codex-plugin/plugin.json)"
           jq -r '.hooks.Stop[0].hooks[0].command' hooks/hooks.json | grep -q 'done --quiet$'
+          bash scripts/release.sh --check
       - name: Lint
         id: lint
         continue-on-error: true
@@ -89,25 +99,25 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: cargo deny check
-      - name: Release build
+      - name: Release build (ci profile)
         id: build
         continue-on-error: true
-        run: cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
       - name: Size
         if: steps.build.outcome == 'success'
         shell: bash
-        run: ls -l target/release/ | grep -E "wisply(-full|-ui)?(\.exe)?$"
+        run: ls -l target/ci/ | grep -E "wisply(-full|-ui)?(\.exe)?$"
       - name: Keep the Windows exe
         if: runner.os == 'Windows' && steps.build.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: wisply-v3-windows
           path: |
-            target/release/wisply.exe
-            target/release/wisply-full.exe
-            target/release/wisply-ui.exe
-            target/release/wisply-task.exe
-            target/release/wisply-browser.exe
+            target/ci/wisply.exe
+            target/ci/wisply-full.exe
+            target/ci/wisply-ui.exe
+            target/ci/wisply-task.exe
+            target/ci/wisply-browser.exe
           retention-days: 7
       - name: Skip the Edge welcome screen
         if: runner.os == 'Windows' && steps.build.outcome == 'success'
@@ -123,7 +133,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          target/release/wisply.exe setup edge
+          target/ci/wisply.exe setup edge
           L="$USERPROFILE/.wisply/bin/wisply.exe"
           "$L" status
           "$L" status | grep -E "^browser .*edge"
