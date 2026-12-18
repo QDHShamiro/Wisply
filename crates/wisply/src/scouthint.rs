@@ -2,7 +2,8 @@
 //! command like grep, sed or cat), the PostToolUse hook says that `wisply scout` can finish the search in one
 //! call. At most three times per session. Calls that end within a moment of each other came from one reply
 //! and count once, since one reply with parallel calls is what scout itself does. Built into both binaries,
-//! so it reads `scout_hint` from config.json itself.
+//! so it reads `scout_hint` from config.json itself. Once the session has called scout (shell or MCP), the
+//! tip stays off: reading the places scout named is the right next step, not a missed search.
 
 use std::fs;
 use std::path::Path;
@@ -86,17 +87,42 @@ pub fn read_only(command: &str) -> bool {
     any
 }
 
-/// `Some(true)` for a look-up, `Some(false)` for any other tool, which ends the run of look-ups.
-pub fn looks(tool: &str, command: Option<&str>) -> Option<bool> {
+/// A shell command that runs `wisply scout`, not one that only names it in quotes like `grep "wisply scout"`.
+fn runs_scout(command: &str) -> bool {
+    unquote(command).split(['\n', ';', '|', '&']).any(|part| {
+        let (name, rest) = program(part.trim());
+        matches!(name, "wisply" | "wisply-full") && rest.first() == Some(&"scout")
+    })
+}
+
+/// What a tool call means for the tip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Call {
+    /// A look-up: Read, Grep, Glob, LS or a read-only shell command.
+    Look,
+    /// `wisply scout` itself, in a shell or through the wisply MCP tool.
+    Scout,
+    /// Anything else, which ends the run of look-ups.
+    Other,
+}
+
+/// What a call is, from the hook's `tool_name` and `tool_input`; `None` for a shell call without a command.
+pub fn call(tool: &str, input: &Value) -> Option<Call> {
     if LOOK_TOOLS.contains(&tool) {
-        return Some(true);
+        return Some(Call::Look);
     }
-    match (tool, command) {
-        ("Bash", Some(cmd)) if cmd.contains("wisply scout") => Some(false),
-        ("Bash", Some(cmd)) => Some(read_only(cmd)),
-        ("Bash", None) => None,
-        _ => Some(false),
+    if tool.starts_with("mcp__") && tool.ends_with("__wisply") {
+        let cmd = input["cmd"].as_str().unwrap_or_default().trim_start();
+        return Some(if cmd.starts_with("scout ") { Call::Scout } else { Call::Other });
     }
+    if tool != "Bash" {
+        return Some(Call::Other);
+    }
+    let cmd = input["command"].as_str()?;
+    if runs_scout(cmd) {
+        return Some(Call::Scout);
+    }
+    Some(if read_only(cmd) { Call::Look } else { Call::Other })
 }
 
 fn count(state: &str, key: &str) -> u64 {
@@ -104,14 +130,14 @@ fn count(state: &str, key: &str) -> u64 {
 }
 
 /// State `n=2 s=1 t=<ms>`: look-ups in this run, tips shown, when the last look-up ended. Returns the new
-/// state and whether to show the tip now.
-pub fn step(state: &str, look: bool, now_ms: u64) -> (String, bool) {
+/// state and whether to show the tip now. A scout call uses up the tips of the session.
+pub fn step(state: &str, call: Call, now_ms: u64) -> (String, bool) {
     let (mut run, mut shown, last) = (count(state, "n="), count(state, "s="), count(state, "t="));
-    if !look {
-        if run == 0 {
-            return (state.to_string(), false);
-        }
-        return (format!("n=0 s={shown} t={last}"), false);
+    match call {
+        Call::Scout => return (format!("n=0 s={TIMES} t={last}"), false),
+        Call::Other if run == 0 => return (state.to_string(), false),
+        Call::Other => return (format!("n=0 s={shown} t={last}"), false),
+        Call::Look => {}
     }
     let same_reply = last > 0 && now_ms.saturating_sub(last) < SAME_REPLY_MS;
     let mut show = false;
@@ -146,7 +172,7 @@ pub fn hint(home: &Path, event: &Value) -> Option<String> {
     if std::env::var_os("WISPLY_JOB").is_some() || std::env::var_os("WISPLY_SCOUT").is_some() {
         return None;
     }
-    let look = looks(event["tool_name"].as_str()?, event["tool_input"]["command"].as_str())?;
+    let what = call(event["tool_name"].as_str()?, &event["tool_input"])?;
     let sid: String = event["session_id"]
         .as_str()?
         .chars()
@@ -159,11 +185,11 @@ pub fn hint(home: &Path, event: &Value) -> Option<String> {
     let dir = home.join("scout").join("hint");
     let path = dir.join(&sid);
     let before = fs::read_to_string(&path).ok();
-    if (!look && before.is_none()) || !enabled(home) {
+    if (what == Call::Other && before.is_none()) || !enabled(home) {
         return None;
     }
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let (state, show) = step(before.as_deref().unwrap_or_default(), look, u64::try_from(now_ms).unwrap_or(0));
+    let (state, show) = step(before.as_deref().unwrap_or_default(), what, u64::try_from(now_ms).unwrap_or(0));
     if before.as_deref() != Some(state.as_str())
         && (fs::create_dir_all(&dir).is_err() || fs::write(&path, &state).is_err())
     {
@@ -186,6 +212,7 @@ pub fn join(a: Option<String>, b: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn reading_commands_count_and_writing_ones_do_not() {
@@ -201,30 +228,58 @@ mod tests {
         assert!(!read_only("git commit -m x"));
         assert!(!read_only("find . -name x -delete"));
         assert!(!read_only("grep $(cat list) f"));
-        assert_eq!(looks("Grep", None), Some(true));
-        assert_eq!(looks("Edit", None), Some(false));
-        assert_eq!(looks("Bash", Some("wisply scout \"where is x\"")), Some(false));
+        let bash = |command: &str| json!({ "command": command });
+        assert_eq!(call("Grep", &json!({})), Some(Call::Look));
+        assert_eq!(call("Edit", &json!({})), Some(Call::Other));
+        assert_eq!(call("Bash", &json!({})), None);
+        assert_eq!(call("Bash", &bash("grep -n x a.rs")), Some(Call::Look));
+        assert_eq!(call("Bash", &bash("cargo test")), Some(Call::Other));
+        assert_eq!(call("Bash", &bash("wisply scout \"where is x\"")), Some(Call::Scout));
+        assert_eq!(
+            call("Bash", &bash("cd /e/x && ~/.wisply/bin/wisply.exe scout \"how\" | tail -9")),
+            Some(Call::Scout)
+        );
+        assert_eq!(call("Bash", &bash("grep -rn \"wisply scout\" README.md")), Some(Call::Look));
+        let mcp = |cmd: &str| json!({ "cmd": cmd });
+        assert_eq!(call("mcp__plugin_wisply_wisply__wisply", &mcp("scout \"where is x\"")), Some(Call::Scout));
+        assert_eq!(call("mcp__wisply__wisply", &mcp("recall scout")), Some(Call::Other));
+        assert_eq!(call("mcp__other__tool", &mcp("scout x")), Some(Call::Other));
     }
 
     #[test]
     fn the_tip_comes_at_the_third_reply_of_look_ups_and_at_most_three_times() {
-        let (one, a) = step("", true, 10_000);
-        let (same, b) = step(&one, true, 10_500);
-        let (two, c) = step(&same, true, 13_000);
-        let (three, d) = step(&two, true, 16_000);
+        let (one, a) = step("", Call::Look, 10_000);
+        let (same, b) = step(&one, Call::Look, 10_500);
+        let (two, c) = step(&same, Call::Look, 13_000);
+        let (three, d) = step(&two, Call::Look, 16_000);
         assert_eq!((a, b, c, d), (false, false, false, true));
         assert!(three.starts_with("n=3 s=1"));
-        let (four, e) = step(&three, true, 19_000);
+        let (four, e) = step(&three, Call::Look, 19_000);
         assert!(!e);
-        let (reset, f) = step(&four, false, 20_000);
+        let (reset, f) = step(&four, Call::Other, 20_000);
         assert_eq!((reset.as_str(), f), ("n=0 s=1 t=19000", false));
-        assert_eq!(step(&reset, false, 21_000).0, reset);
+        assert_eq!(step(&reset, Call::Other, 21_000).0, reset);
         let mut state = "n=0 s=3 t=1".to_string();
         for at in [10_000, 20_000, 30_000] {
-            let (next, shown) = step(&state, true, at);
+            let (next, shown) = step(&state, Call::Look, at);
             assert!(!shown);
             state = next;
         }
+    }
+
+    #[test]
+    fn reading_the_places_scout_named_brings_no_tip() {
+        let (one, _) = step("", Call::Look, 10_000);
+        let (two, _) = step(&one, Call::Look, 13_000);
+        let (scouted, a) = step(&two, Call::Scout, 16_000);
+        assert!(!a && scouted.starts_with("n=0 s=3"), "{scouted}");
+        let mut state = scouted;
+        for at in [30_000, 33_000, 36_000, 39_000] {
+            let (next, shown) = step(&state, Call::Look, at);
+            assert!(!shown, "{next}");
+            state = next;
+        }
+        assert_eq!(step("", Call::Scout, 1).0, "n=0 s=3 t=0", "scout first also ends the tips");
     }
 
     #[test]

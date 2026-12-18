@@ -285,8 +285,8 @@ crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
    there, and fixes line numbers that are off by a little. A complete answer is kept as a `code` note.
 
 The session start tells the AI about it, and the hook suggests it again when a session makes its third look-up in a
-row (at most 3 times, `wisply config scout_hint off`). `wisply tokens` counts the answers and estimates the round
-trips saved.
+row (at most 3 times, never once the session has used scout, `wisply config scout_hint off`). `wisply tokens` counts
+the answers and estimates the round trips saved.
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
 test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
