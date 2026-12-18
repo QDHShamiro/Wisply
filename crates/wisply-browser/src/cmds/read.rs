@@ -179,7 +179,11 @@ pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         ));
     }
     if on(&m, "gone") {
-        return Err(format!("{r} is gone -> try: wisply snap"));
+        return Err(if on(&m, "css") {
+            format!("nothing on the page matches {r} -> try: {pick}")
+        } else {
+            format!("{r} is gone -> try: wisply snap")
+        });
     }
     if on(&m, "nofile") {
         return Err(if r.is_empty() {
