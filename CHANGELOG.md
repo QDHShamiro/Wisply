@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-18
+
 ### Added
 - `wisply scout "<question>"` (MCP: `scout`) finds where or how something is done in code in one call instead of a
   burst of grep and read: from memory while the files are unchanged, from the code map for a plain where-question,
