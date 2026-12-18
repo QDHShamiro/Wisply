@@ -328,8 +328,16 @@
       all[0].setAttribute("data-lt-mark", id);
       return { ok: true, tag: "INPUT", type: "file" };
     }
-    const found = get(r);
-    if (!found) return { gone: true };
+    let found;
+    if (/^(?:f\d+\.)?e\d+$/.test(r)) found = get(r);
+    else {
+      try {
+        found = document.querySelector(r);
+      } catch (e) {
+        return { gone: true, css: true };
+      }
+    }
+    if (!found) return { gone: true, css: !/^(?:f\d+\.)?e\d+$/.test(r) };
     const el = file ? fileInput(found) : found;
     if (!el) return { nofile: true };
     el.setAttribute("data-lt-mark", id);
