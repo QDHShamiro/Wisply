@@ -20,6 +20,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 - `--json` output no longer ends with a `!` tip or note line, so programs can parse it.
+- Two skills for planning a build: `wisply:grill-me` asks about a plan one question at a time with a recommended answer
+  and crosses off what the code, the notes and earlier answers already settle; `wisply:feature-god` takes a feature
+  from the first look through 2 to 3 compared ways, an approved numbered plan and a pass/fail check to a merged pull
+  request. Both keep the answers with `wisply pyramid ok`, so the next plan predicts them. Claude Code, Codex and the
+  `.mcpb` get them with the plugin.
 
 ### Changed
 - Faster CI: a Rust cache restores the dependencies a main build saved, the PR self-test build uses a `ci` profile
