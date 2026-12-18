@@ -17,9 +17,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The `anti-ai-slop` skill (`wisply:anti-ai-slop`): picks one of three design directions first, builds without the
   known AI tells, proves the result with `wisply slop` and holds a vibe-coded app to a security and speed gate before
   it goes live.
-
-### Fixed
-- `--json` output no longer ends with a `!` tip or note line, so programs can parse it.
 - Two skills for planning a build: `wisply:grill-me` asks about a plan one question at a time with a recommended answer
   and crosses off what the code, the notes and earlier answers already settle; `wisply:feature-god` takes a feature
   from the first look through 2 to 3 compared ways, an approved numbered plan and a pass/fail check to a merged pull
@@ -34,6 +31,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   the changelog in one step; `--check` (also run in CI) says whether they agree.
 
 ### Fixed
+- `--json` output no longer ends with a `!` tip or note line, so programs can parse it.
 - The most common failed commands of the last week: `fill e5 "value"` types into that field instead of asking for
   `Label=value` pairs, `upload #file-input photo.png` takes a CSS selector for the file field, `type e5` without
   text says how to empty a field, and `reload` and `js` open the last page again after Wisply closed an idle tab.
