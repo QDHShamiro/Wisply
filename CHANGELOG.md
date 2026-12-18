@@ -14,6 +14,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `scripts/release.sh X.Y.Z` bumps every version spot (Cargo.toml, Cargo.lock, plugin files, marketplace ref) and dates
   the changelog in one step; `--check` (also run in CI) says whether they agree.
 
+### Added
+- Wisply keeps your important skills the same in every AI. Every 10 minutes the daemon takes the skills it keeps and
+  the ones used at least twice in the last 30 days in Claude Code, finds the newest copy and puts it into Claude Code,
+  Codex, Cursor, Gemini, Antigravity, LM Studio and `~/.agents`. A copy it replaces goes to `~/.wisply/skills/.old`
+  first (the last 5 per skill). Change a skill in one AI and the others have it within 10 minutes. `wisply skill sync`
+  runs it now, `--dry` only says what it would do, and `wisply skill` marks the synced ones. Skills over 200 files or
+  5 MB stay where they are; linked skill folders are read, never written. `wisply config skill_sync off` stops it.
+
+### Fixed
+- `wisply skill check` no longer calls a pattern such as `references/{a,b}.yml` or `references/<plugin>/` a reference
+  that goes nowhere.
+
 ## [5.0.0] - 2026-12-15
 
 ### Added

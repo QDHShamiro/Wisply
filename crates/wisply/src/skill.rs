@@ -12,12 +12,13 @@ use crate::risk;
 use crate::setup::place::copy_tree;
 
 mod look;
+pub mod sync;
 mod web;
 
 use look::{Checked, inspect, is_script, walk};
 
 const USAGE: &str = "wisply skill | find <words> [--web] | new <name> \"what it does, use when ...\" --file text.md | \
-                     add <folder> | get <owner/repo/path> | check <folder or name> | rm <name>";
+                     add <folder> | get <owner/repo/path> | check <folder or name> | rm <name> | sync [--dry]";
 const GUIDE: &str = "a good skill, part by part:
 1. name: a-z, 0-9 and dashes, and it says the task (pdf-forms, not helper)
 2. description: one or two sentences in the third person: what it does, then \"Use when ...\" with the words a user \
@@ -70,6 +71,10 @@ fn command(home: &Path, user: &Path, args: &[String]) -> Result<String, Fail> {
         Some("get") => get(home, user, rest),
         Some("check") => check(home, rest),
         Some("rm") => remove(home, user, rest),
+        Some("sync") => {
+            let dry = rest.iter().any(|a| a == "--dry");
+            Ok(sync::sync(home, user, &crate::daemon::lean::skill_uses(home, sync::DAYS), dry).text(home))
+        }
         Some(other) => Err(Fail::hint(format!("skill does not know '{other}'"), USAGE)),
     }
 }
@@ -144,8 +149,9 @@ fn short(text: &str) -> String {
     if flat.chars().count() <= ABOUT_SHOWN { flat } else { flat.chars().take(ABOUT_SHOWN).collect::<String>() + "..." }
 }
 
-fn row(s: &Seen) -> String {
-    format!("  {} - {} | in {}", s.name, short(&s.about), s.at.join(", "))
+fn row(s: &Seen, synced: bool) -> String {
+    let mark = if synced { " | synced" } else { "" };
+    format!("  {} - {} | in {}{mark}", s.name, short(&s.about), s.at.join(", "))
 }
 
 fn list(home: &Path, user: &Path) -> String {
@@ -156,7 +162,9 @@ fn list(home: &Path, user: &Path) -> String {
             .into();
     }
     let mut lines = vec![format!("{} skill(s) on this PC, look for one with: wisply skill find <words>", all.len())];
-    lines.extend(all.iter().map(row));
+    lines.extend(sync::status(home));
+    let synced = sync::managed(home);
+    lines.extend(all.iter().map(|s| row(s, synced.contains(&s.name))));
     lines.join("\n")
 }
 
@@ -184,7 +192,7 @@ fn find(home: &Path, user: &Path, args: &[String]) -> Result<String, Fail> {
     let mut lines = Vec::new();
     if !hits.is_empty() {
         lines.push(format!("{} on this PC:", hits.len()));
-        lines.extend(hits.iter().take(FOUND_MAX).map(|(_, s)| format!("{} | {}", row(s), slash(&s.dir))));
+        lines.extend(hits.iter().take(FOUND_MAX).map(|(_, s)| format!("{} | {}", row(s, false), slash(&s.dir))));
     }
     if online || hits.is_empty() {
         lines.push(web::find(home, &words).unwrap_or_else(|fail| fail.text()));

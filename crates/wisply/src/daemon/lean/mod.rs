@@ -54,6 +54,19 @@ pub fn names(list: &[&str]) -> String {
     if list.len() > MAX_NAMES { format!("{shown}, ... ({} more)", list.len() - MAX_NAMES) } else { shown }
 }
 
+/// How often each skill and slash command ran in Claude Code in the last `days` days.
+pub(crate) fn skill_uses(home: &Path, days: u64) -> BTreeMap<String, u64> {
+    let claude = Env::detect().claude;
+    let cache = home.join("skills").join(".usage");
+    let mut uses = BTreeMap::new();
+    for session in scan::scan_days(&claude, Some(&cache), ctx::now() as u64, days) {
+        for (name, n) in session.skills_used {
+            *uses.entry(name).or_default() += n;
+        }
+    }
+    uses
+}
+
 struct Seen {
     env: Env,
     file: PathBuf,
