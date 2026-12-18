@@ -177,10 +177,16 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
     if code == 0 && route::foreign(name) {
         out = route::ai_note(out);
     }
-    if code == 0 && !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
-        ctx.note(TIP);
+    // `--json` output is read by a program: a `!` line after it would break the parse.
+    let json = code == 0 && req.argv.iter().any(|a| a == "--json");
+    if json {
+        ctx.notes.clear();
+    } else {
+        if code == 0 && !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
+            ctx.note(TIP);
+        }
+        add_notes(d, ctx, &mut out);
     }
-    add_notes(d, ctx, &mut out);
     let row = Row {
         name,
         argv: &req.argv,
