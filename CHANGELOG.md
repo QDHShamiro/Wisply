@@ -7,6 +7,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- Faster CI: a Rust cache restores the dependencies a main build saved, the PR self-test build uses a `ci` profile
+  without fat LTO (the published release keeps it), and a newer push to a PR cancels the older run. The macOS release
+  builds both chips in one cargo run.
+- `scripts/release.sh X.Y.Z` bumps every version spot (Cargo.toml, Cargo.lock, plugin files, marketplace ref) and dates
+  the changelog in one step; `--check` (also run in CI) says whether they agree.
+
 ## [5.0.0] - 2026-12-15
 
 ### Added
