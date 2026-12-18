@@ -113,6 +113,7 @@ fn defaults() -> Map<String, Value> {
         ("secure", json!(true)),
         ("servers", json!(true)),
         ("servers_file", json!("")),
+        ("skill_sync", json!(true)),
         ("list_tidy", json!(true)),
         ("codemode", json!(true)),
         ("codemode_save", json!(true)),

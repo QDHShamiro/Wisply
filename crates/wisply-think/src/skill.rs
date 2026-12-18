@@ -114,7 +114,8 @@ pub fn lint(root: &Path) -> (Vec<String>, Vec<String>) {
     let mut named = Vec::new();
     for c in REF.captures_iter(body) {
         let r = c.get(1).or(c.get(2)).map(|m| m.as_str()).unwrap_or("");
-        if r.starts_with("http") || r.is_empty() {
+        // `references/{a,b}.yml` and `references/<plugin>/` name a pattern, not one file.
+        if r.starts_with("http") || r.is_empty() || r.contains(['{', '<']) {
             continue;
         }
         named.push(r.to_string());
@@ -164,7 +165,8 @@ mod tests {
         fs::write(dir.join("references/a.md"), "see `b.md`").unwrap();
         fs::write(
             dir.join("SKILL.md"),
-            "---\nname: Bad Name\ndescription: >\n  does things\nfoo: 1\n---\n\nUse `references/x.md`.\n",
+            "---\nname: Bad Name\ndescription: >\n  does things\nfoo: 1\n---\n\nUse `references/x.md`, `references/{a,b}.yml` \
+             and `references/<plugin>/`.\n",
         )
         .unwrap();
         let (errs, warns) = lint(&dir);

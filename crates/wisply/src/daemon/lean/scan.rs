@@ -330,7 +330,7 @@ pub fn read_file(path: &Path) -> Session {
     reader.session
 }
 
-fn recent(claude: &Path, now: u64) -> Vec<(PathBuf, Stamp)> {
+fn recent(claude: &Path, now: u64, days: u64) -> Vec<(PathBuf, Stamp)> {
     let mut files = Vec::new();
     for dir in fs::read_dir(claude.join("projects")).into_iter().flatten().flatten() {
         for entry in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
@@ -339,7 +339,7 @@ fn recent(claude: &Path, now: u64) -> Vec<(PathBuf, Stamp)> {
                 continue;
             }
             let Some(stamp) = cache::stamp(&path) else { continue };
-            if now.saturating_sub(stamp.0) <= WINDOW_DAYS * DAY {
+            if now.saturating_sub(stamp.0) <= days * DAY {
                 files.push((path, stamp));
             }
         }
@@ -363,7 +363,12 @@ fn read_all(paths: &[&Path]) -> Vec<Session> {
 }
 
 pub fn scan(claude: &Path, cache_dir: Option<&Path>, now: u64) -> Vec<Session> {
-    let dated = recent(claude, now);
+    scan_days(claude, cache_dir, now, WINDOW_DAYS)
+}
+
+/// The sessions of the last `days` days; a cache folder of its own per window, as it forgets files outside it.
+pub fn scan_days(claude: &Path, cache_dir: Option<&Path>, now: u64, days: u64) -> Vec<Session> {
+    let dated = recent(claude, now, days);
     let mut cache = Cache::open(cache_dir);
     let mut found: Vec<Option<Session>> = dated.iter().map(|(path, stamp)| cache.get(path, *stamp)).collect();
     let missing: Vec<usize> = (0..dated.len()).filter(|i| found[*i].is_none()).collect();
