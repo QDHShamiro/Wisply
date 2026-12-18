@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply scout "<question>"` (MCP: `scout`) finds where or how something is done in code in one call instead of a
+  burst of grep and read: from memory while the files are unchanged, from the code map for a plain where-question,
+  otherwise a cheap read-only helper (Haiku, or Codex with `--with codex`). The answer is short (ANSWER, PLACES, KEY
+  LINES) and every place and line is checked against the files; wrong ones are dropped, near line numbers fixed. A
+  complete answer becomes a `code` note. The hook suggests scout at the third look-up in a row until the session uses
+  it (`scout_hint`), and `wisply tokens` shows the answers and the estimated round trips saved.
+
 ## [5.1.0] - 2026-12-18
 
 ### Added

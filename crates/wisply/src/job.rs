@@ -5,7 +5,7 @@
 
 mod answer;
 mod guard;
-mod helper;
+pub(crate) mod helper;
 mod learn;
 mod runner;
 mod shellwords;

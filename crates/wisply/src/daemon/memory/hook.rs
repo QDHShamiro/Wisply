@@ -55,6 +55,10 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
+const SCOUT_START: &str = "Code search: to find where or how something is done in code, run wisply scout \
+                            \"<question>\" before any grep, glob or read (MCP: scout \"<question>\"). One cheap call \
+                            returns the file:line places and key lines, checked against the files; then read only \
+                            those. Grep or read directly only for an exact name or a file you already have open.";
 const CODEMODE_START: &str = "Code mode is the default: every task with more than one step (browser, apps, chats, uploads, shell, files, recall) runs as ONE wisply codemode script (MCP: the code argument), never as a chain of single calls; a single call only when the task is exactly one command. Scripts are kept: first wisply routines -f <word> and wisply run <name> k=v; a new one gets --name <what-it-does> (MCP: name), changing values --arg k=v.";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
@@ -130,6 +134,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         }
         .lines()
         .chain(codemode_line(d).as_deref())
+        .chain(scout_line(d).as_deref())
         .collect::<Vec<_>>()
         .join(
             "
@@ -148,6 +153,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         coach,
         lean,
         codemode_line(d),
+        scout_line(d),
         crate::update::notice(&d.home),
         crate::daemon::auto_notice(&d.home),
     ]
@@ -159,6 +165,10 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
 
 fn codemode_line(d: &Daemon) -> Option<String> {
     config::on(&config::load(&d.home), "codemode").then(|| CODEMODE_START.to_string())
+}
+
+fn scout_line(d: &Daemon) -> Option<String> {
+    config::on(&config::load(&d.home), "scout_hint").then(|| SCOUT_START.to_string())
 }
 
 fn listed(head: &str, rows: Vec<(i64, String)>, ids: &mut Vec<i64>) -> Vec<String> {
