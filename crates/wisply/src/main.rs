@@ -29,6 +29,8 @@ mod readstate;
 mod readview;
 mod review;
 mod risk;
+mod scout;
+mod scouthint;
 mod setup;
 mod skill;
 mod spawn;

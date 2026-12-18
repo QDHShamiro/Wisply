@@ -258,6 +258,41 @@ function names: `wisply code <name>` printed 5,126 characters in all (about 1,30
 against 24,607, about 6 times less. The closest case was `cut_view`, 304 against 440 characters. Wisply shows the
 definition and up to 12 groups of callers; rg shows every line with the word, comments and docs included.
 
+### Scout: one call instead of a search burst
+
+Finding where or how something is done in code usually costs the main AI five or six round trips of grep, glob and
+read, and each trip re-reads the whole chat. `wisply scout "<question>"` does that search in one call:
+
+```
+$ wisply scout "where does the job helper strip session variables before it starts claude"
+ANSWER: The helper strips session variables in `clean_env`, which `start` calls right before spawning claude. The
+list of variables to remove is the `SESSION_VARS` constant.
+PLACES:
+crates/wisply/src/job/helper.rs:139-152  clean_env: removes session vars, conditionally ANTHROPIC_BASE_URL, sets WISPLY_JOB
+crates/wisply/src/job/helper.rs:230-242  start: builds cmd, calls clean_env at line 237
+crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to remove
+KEY LINES:
+crates/wisply/src/job/helper.rs:140: for var in SESSION_VARS {
+crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
+(scout: haiku, 6.2 s, $0.0016, 6 searches)
+```
+
+1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
+2. **Code map:** a plain where-question with one clear name ("where is `read_event` defined") is answered from the
+   map, without any model.
+3. **Helper:** otherwise Haiku (effort low, read-only tools, $0.30 cap) or Codex with `--with codex` searches, with the
+   map's best matches as hints. Wisply reads every named file, drops places past the end and quoted lines that are not
+   there, and fixes line numbers that are off by a little. A complete answer is kept as a `code` note.
+
+The session start tells the AI about it, and the hook suggests it again when a session makes its third look-up in a
+row (at most 3 times, never once the session has used scout, `wisply config scout_hint off`). `wisply tokens` counts
+the answers and estimates the round trips saved.
+
+Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
+test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
+answer 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question took 11 turns and
+$0.009 by grep and read, and 5 turns and $0.005 with scout first.
+
 ### The window
 
 ```

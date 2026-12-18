@@ -91,6 +91,7 @@ pub fn post() {
         }
         return;
     }
+    let scout = parsed.as_ref().ok().and_then(|e| crate::scouthint::hint(&root, e));
     if let Ok(event) = &parsed {
         crate::pyramid::note(&root, event);
     }
@@ -109,7 +110,7 @@ pub fn post() {
         let _ = out.flush();
         return;
     }
-    let hint = parsed.as_ref().ok().and_then(|e| crate::jobhint::hint(&root, e));
+    let hint = crate::scouthint::join(parsed.as_ref().ok().and_then(|e| crate::jobhint::hint(&root, e)), scout);
     if paths.state.join("off").exists() {
         if let Some(text) = crate::jobhint::reply(None, hint) {
             let mut out = io::stdout().lock();
