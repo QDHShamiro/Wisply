@@ -52,9 +52,8 @@ jobs:
         run: |
           mkdir out
           if [ "$RUNNER_OS" = macOS ]; then
-            for t in aarch64-apple-darwin x86_64-apple-darwin; do
-              cargo build --release --locked --target "$t" -p wisply -p wisply-ui -p wisply-browser
-            done
+            # One cargo run for both chips: the two fat-LTO links run side by side instead of one after the other.
+            cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin -p wisply -p wisply-ui -p wisply-browser
             for b in wisply wisply-full wisply-ui wisply-browser; do
               lipo -create -output "out/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
             done
