@@ -65,6 +65,8 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         skill | skill find <words> [--web] | skill new <name> \"what it does, use when ...\" --file text.md | skill add <folder> | skill get <owner/repo/path> | skill check <folder or name> | skill rm <name> (finds, builds, checks and installs skills for every AI on this PC)
         secure [folder|domain|file.jar|file.apk|file.exe] [--history] [--no-deps] [--json] (keys, vulnerable dependencies, risky code, headers of your own sites; not while a game runs)
         secure allow <domain> [--remove]   secure fix [folder] [--with claude|codex] (FIX.md + branch secure/fix-date, re-checks, never commits)
+        slop [folder|file|domain] [--text \"draft\" --as mail|social|readme|doc|slide|web] [--skip id,id] [--fail-on high] [--json] (what makes sites, code, documents, texts, images and videos look AI-made, plus security and speed holes; score 0-100)
+        slop <domain> [--perf] [--attack] (live: page, bundles, keys; --attack tests Supabase/Firebase rules and CORS of allowed sites only)   slop rules [word]
         think <step> (finds, fixes and proves improvements without AI; wisply think help lists the steps)
         headless [start|stop|status|install] (a browser without a window for servers and CI; install fetches Chrome for Testing)
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)

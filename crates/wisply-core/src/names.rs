@@ -40,6 +40,7 @@ const SYSTEM: &[&str] = &[
     "grep",
     "squeeze",
     "secure",
+    "slop",
     "think",
     "update",
     "pc",

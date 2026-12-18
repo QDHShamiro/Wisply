@@ -36,6 +36,7 @@ mod route;
 mod routines;
 mod secure;
 mod servers;
+mod slop;
 mod squeeze;
 mod system;
 mod think;
