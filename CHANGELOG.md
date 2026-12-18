@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-18
+
 ### Added
 - `wisply slop` finds what makes work look made by AI and left unchecked, plus the security and speed holes that come
   with it: 518 checks on look, words (English and German), documents (DOCX, PPTX, XLSX, PDF), launch leftovers, code,
