@@ -74,7 +74,7 @@ fn presets(cfg: &serde_json::Map<String, Value>) -> Vec<Provider> {
         "NVIDIA_API_KEY",
     );
     nvidia.max_prompt = 100_000;
-    let mut gemini = cloud("gemini", GEMINI_URL, "gemini-2.5-flash", "GEMINI_API_KEY");
+    let mut gemini = cloud("gemini", GEMINI_URL, "gemini-3.5-flash-lite", "GEMINI_API_KEY");
     gemini.max_prompt = 200_000;
     gemini.vision = true;
     gemini.code_ok = false;

@@ -268,15 +268,48 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
             }
         }
     }
-    let (base, model) = whisper_service(home);
+    let (mut base, model) = whisper_service(home);
+    let mut busy = None;
     if base.is_empty() {
-        return Err(Fail::hint("no speech-to-text service", NO_ASR));
+        let kind = crate::daemon::local::Kind::Asr;
+        base = match crate::local::ensure(home, kind) {
+            Ok(url) => {
+                busy = Some(crate::local::busy(home, kind));
+                url
+            }
+            Err(crate::daemon::local::Why::NotInstalled) => {
+                return Err(Fail::hint("no speech-to-text service", NO_ASR));
+            }
+            Err(why) => return Err(Fail::hint(why.line(), NO_ASR)),
+        };
     }
     let url = format!("{base}/v1/audio/transcriptions");
-    match post_audio(&url, None, &model, lang, path) {
+    let wav = busy.is_some().then(|| local_wav(home, path)).flatten();
+    let out = match post_audio(&url, None, &model, lang, wav.as_deref().unwrap_or(path)) {
         Ok(data) => Ok(read_segments(&data, &format!("{model} at {base}"), lang)),
         Err((status, why)) => Err(Fail::new(format!("speech-to-text at {base} failed ({status}: {why})"))),
+    };
+    drop(busy);
+    if let Some(wav) = wav {
+        let _ = fs::remove_file(wav);
     }
+    out
+}
+
+fn local_wav(home: &Path, path: &Path) -> Option<PathBuf> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+        return None;
+    }
+    let exe = tools::ffmpeg(home)?;
+    let out = std::env::temp_dir().join(format!("wisply-asr-{}.wav", std::process::id()));
+    let args =
+        ["-y", "-loglevel", "error", "-i", path.display().to_string().as_str(), "-vn", "-ac", "1", "-ar", "16000"]
+            .map(String::from)
+            .into_iter()
+            .chain([out.display().to_string()])
+            .collect::<Vec<_>>();
+    let ok = tools::run(&exe, &args, SHRINK_WAIT).is_ok_and(|r| r.ok);
+    (ok && fs::metadata(&out).is_ok_and(|m| m.len() > 0)).then_some(out)
 }
 
 fn capture(live: &Live, ms: f64, lo: Option<f64>, dir: &Path) -> Result<(PathBuf, f64, bool), Fail> {

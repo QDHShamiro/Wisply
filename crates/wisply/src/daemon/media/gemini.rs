@@ -82,7 +82,12 @@ impl Gemini {
         let level = if sharp { "MEDIA_RESOLUTION_MEDIUM" } else { "MEDIA_RESOLUTION_LOW" };
         gen_cfg.insert("mediaResolution".into(), json!(level));
         if self.model.contains("flash") {
-            gen_cfg.insert("thinkingConfig".into(), json!({"thinkingBudget": 0}));
+            let think = if self.model.starts_with("gemini-2") {
+                json!({"thinkingBudget": 0})
+            } else {
+                json!({"thinkingLevel": "minimal"})
+            };
+            gen_cfg.insert("thinkingConfig".into(), think);
         }
         let body = json!({"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_cfg});
         let url = format!("{API}/v1beta/models/{}:generateContent", self.model);
