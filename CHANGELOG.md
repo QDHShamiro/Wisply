@@ -29,6 +29,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The `local` help names `--only embed` and the real download size (about 1.4 GB).
 
 ### Fixed
+- `wisply local get` broke off a model on a line below about 7 MB/s (`timeout: receive body` at 60 % of the 609 MB
+  search model) and started from zero on the next try: the 90 s limit covered the whole download. A broken-off
+  download now goes on where it stopped, in the same run and in the next one, and gives up only after three tries
+  in a row that bring no new byte.
+- A terminal or editor in full screen (Windows Terminal, VS Code, ...) counted as a game, so notes got no vectors
+  for recall by meaning, learning waited and notices stayed quiet while someone worked in it. Giving notes vectors
+  also ignored `local_game allow`. `wisply memory` names the real reason under `vectors wait:`, and the daemon log
+  says it once when it changes.
 - Parallel hooks of one session and sessions noting progress at once could drop a record under load: they waited
   only 50 ms (reads) or 200 ms (progress) for the file lock, polling it, so a writer that came straight back could
   starve the others. They now wait in line for the lock up to 1 s and still take a free lock at once.

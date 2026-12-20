@@ -1,7 +1,8 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -15,7 +16,11 @@ const QWEN: &str = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab
 const EMBED: &str =
     "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728";
 const SMALL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+/// Limit for one request's whole body, not for a pause in it: a slow line hits it on a big model, and the download
+/// then goes on where it broke off.
 const RECV_TIMEOUT_S: u64 = 90;
+/// Tries in a row that bring no new byte before a download gives up.
+const STALLS: u64 = 3;
 const STEP_PERCENT: u64 = 20;
 const CHUNK: usize = 1 << 16;
 const MB: u64 = 1 << 20;
@@ -211,26 +216,83 @@ pub fn seal(part: &Path, done: &Path, want: &str) -> Result<(), String> {
     fs::rename(part, done).map_err(|e| format!("cannot move {} ({e})", done.display()))
 }
 
+/// One download into `part`. A broken-off download, from this run or an earlier one, goes on where it stopped through
+/// a range request; the sha256 check after it catches a part that does not fit.
 fn fetch(url: &str, part: &Path, size: u64, name: &str, say: &mut dyn FnMut(String)) -> Result<(), String> {
     let agent: ureq::Agent =
         ureq::Agent::config_builder().timeout_recv_body(Some(Duration::from_secs(RECV_TIMEOUT_S))).build().into();
-    let mut resp = agent.get(url).call().map_err(|e| format!("download of {name} failed ({e})"))?;
-    let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
-    let mut out = File::create(part).map_err(|e| format!("cannot write {} ({e})", part.display()))?;
-    let (mut got, mut next, mut buf) = (0u64, STEP_PERCENT, vec![0u8; CHUNK]);
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("download of {name} broke off ({e})"))?;
-        if n == 0 {
-            break;
-        }
-        out.write_all(&buf[..n]).map_err(|e| format!("cannot write {} ({e})", part.display()))?;
-        got += n as u64;
-        while size > 0 && got * 100 / size >= next && next < 100 {
-            say(format!("local: {name} {next}% ({} MB)", got / MB));
-            next += STEP_PERCENT;
-        }
+    let got = fs::metadata(part).map_or(0, |m| m.len());
+    let got = if size > 0 && got <= size { got } else { 0 };
+    let mut f = Fetch { url, part, size, name, got, next: next_step(got, size) };
+    if got > 0 {
+        say(format!("local: {name} goes on at {} MB", got / MB));
     }
-    out.flush().map_err(|e| e.to_string())
+    let (mut stalls, mut buf) = (0, vec![0u8; CHUNK]);
+    loop {
+        if size > 0 && f.got >= size {
+            return Ok(());
+        }
+        let before = f.got;
+        let res = f.once(&agent, &mut buf, say);
+        if size == 0 {
+            return res;
+        }
+        if f.got > before {
+            stalls = 0;
+            continue;
+        }
+        stalls += 1;
+        if stalls >= STALLS {
+            return Err(res.err().unwrap_or_else(|| format!("download of {name} stopped at {} MB", f.got / MB)));
+        }
+        thread::sleep(Duration::from_secs(stalls));
+    }
+}
+
+/// The next progress step above `got`, in percent.
+fn next_step(got: u64, size: u64) -> u64 {
+    (got * 100 / size.max(1)) / STEP_PERCENT * STEP_PERCENT + STEP_PERCENT
+}
+
+struct Fetch<'a> {
+    url: &'a str,
+    part: &'a Path,
+    size: u64,
+    name: &'a str,
+    got: u64,
+    next: u64,
+}
+
+impl Fetch<'_> {
+    /// One request from byte `got` on, appended to the part; a server that ignores the range sends it all again.
+    fn once(&mut self, agent: &ureq::Agent, buf: &mut [u8], say: &mut dyn FnMut(String)) -> Result<(), String> {
+        let mut req = agent.get(self.url);
+        if self.got > 0 {
+            req = req.header("Range", format!("bytes={}-", self.got));
+        }
+        let mut resp = req.call().map_err(|e| format!("download of {} failed ({e})", self.name))?;
+        let resumed = self.got > 0 && resp.status() == 206;
+        if !resumed {
+            self.got = 0;
+            self.next = STEP_PERCENT;
+        }
+        let opened = if resumed { OpenOptions::new().append(true).open(self.part) } else { File::create(self.part) };
+        let mut out = opened.map_err(|e| format!("cannot write {} ({e})", self.part.display()))?;
+        let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
+        loop {
+            let n = reader.read(buf).map_err(|e| format!("download of {} broke off ({e})", self.name))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n]).map_err(|e| format!("cannot write {} ({e})", self.part.display()))?;
+            self.got += n as u64;
+            while self.size > 0 && self.got * 100 / self.size >= self.next && self.next < 100 {
+                say(format!("local: {} {}% ({} MB)", self.name, self.next, self.got / MB));
+                self.next += STEP_PERCENT;
+            }
+        }
+        out.flush().map_err(|e| e.to_string())
+    }
 }
 
 fn tar_exe() -> PathBuf {
@@ -336,6 +398,65 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// Serves `body` once cut off after `cut` bytes, then the rest for a range request; returns the request heads.
+    fn flaky_server(body: &'static [u8], cut: usize) -> (String, thread::JoinHandle<Vec<String>>) {
+        use std::io::BufRead;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut heads = Vec::new();
+            for _ in 0..2 {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut head = String::new();
+                let mut lines = std::io::BufReader::new(conn.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    lines.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    head.push_str(&line.to_ascii_lowercase());
+                }
+                let from = head.split("range: bytes=").nth(1).and_then(|r| r.split('-').next()?.parse().ok());
+                let reply = match from {
+                    Some(from) => {
+                        let rest = &body[from..];
+                        let top = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\n\r\n",
+                            rest.len(),
+                            body.len() - 1,
+                            body.len()
+                        );
+                        [top.as_bytes(), rest].concat()
+                    }
+                    None => {
+                        let top = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                        [top.as_bytes(), &body[..cut]].concat()
+                    }
+                };
+                conn.write_all(&reply).unwrap();
+                heads.push(head);
+            }
+            heads
+        });
+        (url, server)
+    }
+
+    #[test]
+    fn a_broken_off_download_goes_on_where_it_stopped() {
+        let dir = temp("resume");
+        let part = dir.join("model.bin.part");
+        let body: &'static [u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        let (url, server) = flaky_server(body, 10);
+        let mut said = Vec::new();
+        fetch(&url, &part, body.len() as u64, "test model", &mut |s| said.push(s)).unwrap();
+        let heads = server.join().unwrap();
+        assert_eq!(fs::read(&part).unwrap(), body);
+        assert!(!heads[0].contains("range:") && heads[1].contains("range: bytes=10-"), "{heads:?}");
+        assert!(said.iter().any(|s| s.contains("100%") || s.contains("80%")), "{said:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
