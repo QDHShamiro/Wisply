@@ -54,9 +54,12 @@ fn mark(home: &Path, site: &str, t: f64) {
     let _ = wisply_core::save(copied_file(home), json!(done).to_string());
 }
 
-fn other(d: &Daemon) -> Option<Arc<Host>> {
-    d.hosts.other()
+// Logins come only from the user's own browser, never from Wisply's empty headless one.
+fn yours(d: &Daemon) -> Option<Arc<Host>> {
+    d.hosts.yours()
 }
+
+const NO_BROWSER: &str = "no browser of yours with the Wisply extension is open to copy from";
 
 fn hand_over(own: &Host, from: &Host, url: &str) -> Option<usize> {
     let got = from.call("cookies-export", json!({"url": url}), None, secs(COPY_WAIT), None).ok()?;
@@ -69,17 +72,18 @@ fn hand_over(own: &Host, from: &Host, url: &str) -> Option<usize> {
 }
 
 // Copy every cookie the user's browser holds, so the Wisply browser is signed in
-// everywhere at once instead of only on the page opened right now.
-fn sync(d: &Daemon, own: &Host) -> Option<usize> {
-    let from = other(d)?;
+// everywhere at once instead of only on the page opened right now. An empty copy is not
+// remembered, so the next open tries again instead of waiting half a day.
+fn sync(d: &Daemon, own: &Host) -> Option<(usize, String)> {
+    let from = yours(d)?;
     let got = from.call("cookies-export", json!({}), None, secs(BULK_WAIT), None).ok()?;
     let cookies = got.get("cookies")?.as_array()?.clone();
     let count = cookies.len();
     if count > 0 {
         own.call("cookies-import", json!({"cookies": cookies}), None, secs(BULK_WAIT), None).ok()?;
+        mark(&d.home, ALL, now());
     }
-    mark(&d.home, ALL, now());
-    Some(count)
+    Some((count, from.brand.clone()))
 }
 
 pub fn bring(d: &Daemon, own: &Host, url: &str, again: bool) -> Option<usize> {
@@ -91,16 +95,19 @@ pub fn bring(d: &Daemon, own: &Host, url: &str, again: bool) -> Option<usize> {
     // signed in everywhere rather than only on this one page.
     if !again
         && !fresh(&d.home, ALL, now())
-        && let Some(count) = sync(d, own)
+        && let Some((count, _)) = sync(d, own)
+        && count > 0
     {
         return Some(count);
     }
     if !again && fresh(&d.home, &site, now()) {
         return None;
     }
-    let from = other(d)?;
+    let from = yours(d)?;
     let count = hand_over(own, &from, url)?;
-    mark(&d.home, &site, now());
+    if count > 0 {
+        mark(&d.home, &site, now());
+    }
     Some(count)
 }
 
@@ -118,32 +125,59 @@ fn copy(d: &Daemon, url: &str) -> Result<String, Fail> {
     if stays(&site) {
         return Err(Fail::hint(format!("{site} sign-ins stay in your own browser"), "wisply browser use brave"));
     }
-    if other(d).is_none() {
-        return Err(Fail::hint(
-            "no other browser with the Wisply extension is open to copy from",
-            "open Brave, then run it again",
-        ));
-    }
+    let Some(from) = yours(d) else { return Err(Fail::hint(NO_BROWSER, "open Brave, then run it again")) };
     match bring(d, &own, url, true) {
-        Some(count) => Ok(format!("ok (copied {count} cookies for {site} into the Wisply browser)")),
+        Some(0) => Err(Fail::hint(
+            format!("{} holds no cookies for {site}", from.brand),
+            format!("sign in to {site} in {}, then run it again", from.brand),
+        )),
+        Some(count) => {
+            Ok(format!("ok (copied {count} cookies for {site} from {} into the Wisply browser)", from.brand))
+        }
         None => Err(Fail::hint("the other browser did not hand over cookies", "wisply ext-reload, then run it again")),
     }
 }
 
 fn sync_all(d: &Daemon) -> Result<String, Fail> {
     let own = launch::own(d).ok_or_else(|| Fail::hint("the Wisply browser did not start", "wisply doctor"))?;
-    if other(d).is_none() {
-        return Err(Fail::hint(
-            "no other browser with the Wisply extension is open to copy from",
-            "open Brave, then run it again",
-        ));
+    if yours(d).is_none() {
+        return Err(Fail::hint(NO_BROWSER, "open Brave, then run it again"));
     }
     match sync(d, &own) {
-        Some(count) => Ok(format!("ok (copied {count} cookies from your browser into the Wisply browser)")),
+        Some((0, from)) => {
+            Err(Fail::hint(format!("{from} handed over no cookies"), "wisply ext-reload, then run it again"))
+        }
+        Some((count, from)) => Ok(format!("ok (copied {count} cookies from {from} into the Wisply browser)")),
         None => {
             Err(Fail::hint("the other browser did not hand over its cookies", "wisply ext-reload, then run it again"))
         }
     }
+}
+
+// Brave, Chrome and Edge save their password export as "<Browser> Passwords.csv"
+// ("Passwörter" in German), so the newest such file in Downloads is the one just made.
+fn export_in(dir: &Path) -> Option<PathBuf> {
+    let named = |e: &fs::DirEntry| {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        name.ends_with(".csv") && name.contains("passw")
+    };
+    let files = fs::read_dir(dir).ok()?.filter_map(Result::ok).filter(named);
+    files.filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).max_by_key(|(t, _)| *t).map(|(_, p)| p)
+}
+
+fn import(d: &Daemon, ctx: &Ctx, file: &str) -> Result<String, Fail> {
+    let path = if file.is_empty() {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+        home.map(|h| PathBuf::from(h).join("Downloads")).as_deref().and_then(export_in).ok_or_else(|| {
+            Fail::hint(
+                "no password export in Downloads",
+                "in Brave open brave://password-manager/settings, click Export passwords, then run wisply login import again",
+            )
+        })?
+    } else {
+        super::url::local_file(ctx, file)
+    };
+    vault(d, json!({"do": "import", "file": path.to_string_lossy()}))
 }
 
 // The saved sign-ins live in the Wisply browser; other browsers fill with their own password manager.
@@ -165,9 +199,9 @@ pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "list" => vault(d, json!({"do": "list"})),
         "sync" => sync_all(d),
         "forget" if !second.is_empty() => vault(d, json!({"do": "forget", "site": second})),
-        "import" if !second.is_empty() => vault(d, json!({"do": "import", "file": second})),
+        "import" => import(d, ctx, second),
         "copy" if !second.is_empty() => copy(d, &super::normalize_url(second)),
-        "forget" | "import" | "copy" => Err(Fail::hint(format!("login {first} needs a value"), "wisply help login")),
+        "forget" | "copy" => Err(Fail::hint(format!("login {first} needs a value"), "wisply help login")),
         "" if ctx.tabs.is_empty() => vault(d, json!({"do": "list"})),
         "" if !fills_here(&ctx.brand) => Err(not_here(&ctx.brand)),
         "" => out(d, ctx, "login", Map::new(), LOGIN_WAIT, SNAP_LINES),
@@ -208,6 +242,27 @@ mod tests {
         mark(&home, "a.example", 6.0);
         assert_eq!(copied(&home).into_keys().collect::<Vec<_>>(), ["a.example", "shop.example"]);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_newest_password_export_in_downloads_is_found() {
+        let dir = std::env::temp_dir().join(format!("wisply-login-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(export_in(&dir).is_none());
+        let put = |name: &str, age: u64| {
+            let path = dir.join(name);
+            fs::write(&path, "name,url,username,password\n").unwrap();
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        };
+        put("notes.csv", 0);
+        put("Brave Passwords.csv", 600);
+        assert_eq!(export_in(&dir), Some(dir.join("Brave Passwords.csv")));
+        put("Chrome-Passwörter.csv", 60);
+        put("passwords.txt", 0);
+        assert_eq!(export_in(&dir), Some(dir.join("Chrome-Passwörter.csv")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

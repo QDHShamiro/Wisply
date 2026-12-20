@@ -40,6 +40,8 @@ pub enum Called {
 
 pub struct Host {
     pub brand: String,
+    // Wisply's own headless Chrome: its profile is empty, so it is never the user's browser.
+    pub headless: bool,
     pub connected: f64,
     focused: Mutex<f64>,
     info: Mutex<Map<String, Value>>,
@@ -51,12 +53,13 @@ pub struct Host {
 }
 
 impl Host {
-    fn new(link: Link, hello: Map<String, Value>) -> Host {
+    fn new(link: Link, hello: Map<String, Value>, headless: bool) -> Host {
         let text = |key: &str| hello.get(key).and_then(Value::as_str).unwrap_or_default();
         let brand = crate::browsers::brand(text("brand"), text("exe"));
         let t = now();
         Host {
             brand,
+            headless,
             connected: t,
             focused: Mutex::new(if truthy(hello.get("focused")) { t } else { 0.0 }),
             info: Mutex::new(hello),
@@ -126,10 +129,20 @@ impl Host {
 
 pub const OWN: &str = "wisply";
 
+// A browser started by `wisply headless` (it reports HeadlessChrome, or runs from Wisply's own
+// Chrome folder) holds no sign-ins of the user.
+fn headless(home: &Path, hello: &Map<String, Value>) -> bool {
+    let low = |p: &str| p.replace('\\', "/").to_lowercase();
+    let own = low(&home.join("chrome").to_string_lossy()) + "/";
+    truthy(hello.get("headless"))
+        || hello.get("exe").and_then(Value::as_str).is_some_and(|exe| low(exe).starts_with(&own))
+}
+
 fn newest(hosts: Vec<Arc<Host>>) -> Option<Arc<Host>> {
     let mut best: Option<Arc<Host>> = None;
     for h in hosts {
-        if best.as_ref().is_none_or(|b| (h.focused(), h.connected) > (b.focused(), b.connected)) {
+        let rank = |h: &Host| (!h.headless, h.focused(), h.connected);
+        if best.as_ref().is_none_or(|b| rank(&h) > rank(b)) {
             best = Some(h);
         }
     }
@@ -227,6 +240,11 @@ impl Hosts {
         newest(self.alive().into_iter().filter(|h| h.brand != OWN).collect())
     }
 
+    // The user's own browser (Brave, Chrome, Edge ...), the one that holds their sign-ins.
+    pub fn yours(&self) -> Option<Arc<Host>> {
+        newest(self.alive().into_iter().filter(|h| h.brand != OWN && !h.headless).collect())
+    }
+
     pub fn abort(&self) {
         for host in self.all() {
             host.fail_all(&json!({"ok": false, "abort": true}));
@@ -243,7 +261,8 @@ impl Hosts {
 
     pub fn serve(&self, home: &Path, link: Link, hello: Map<String, Value>) {
         let epoch = hello.get("epoch").cloned();
-        let host = Arc::new(Host::new(link, hello));
+        let lone = headless(home, &hello);
+        let host = Arc::new(Host::new(link, hello, lone));
         self.note_epoch(&host.brand, epoch.as_ref());
         lock(&self.list).push(Arc::clone(&host));
         self.on_connect(home, &host);
@@ -321,5 +340,18 @@ mod tests {
             assert!(yes(&v), "{v}");
         }
         assert!(!truthy(None));
+    }
+
+    #[test]
+    fn wisplys_headless_chrome_is_not_the_users_browser() {
+        let home = Path::new("C:\\Users\\me\\.wisply");
+        let hello = |v: Value| v.as_object().cloned().unwrap_or_default();
+        let own = hello(json!({"exe": "c:/users/me/.wisply/chrome/chrome-win64/chrome.exe"}));
+        assert!(headless(home, &own));
+        assert!(headless(home, &hello(json!({"headless": true, "exe": "D:\\Chromium\\chrome.exe"}))));
+        let brave = hello(json!({"exe": "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"}));
+        assert!(!headless(home, &brave));
+        assert!(!headless(home, &hello(json!({"exe": "C:\\Users\\me\\.wisply\\chromex\\chrome.exe"}))));
+        assert!(!headless(home, &hello(json!({}))));
     }
 }
