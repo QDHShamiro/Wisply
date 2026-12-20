@@ -20,6 +20,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The yt-dlp hint names `python -m pip install -U yt-dlp` for pip installs; an old yt-dlp is what makes TikTok fail with "Unexpected response from webpage request".
 
 ### Added
+- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 - The status line shows what Wisply kept out of the session (`saved 42.2k tokens + 3 steps`): the tokens of tool
   output it cut, stubbed or dropped, and the steps Spark saved by placing a missed click by meaning, counted from the
   squeeze log. Only new rows are read, about 0.3 ms per look. Off with `wisply statusline set saved off`.
