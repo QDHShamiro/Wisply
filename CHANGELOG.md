@@ -34,6 +34,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply doctor` says whether recall finds notes by meaning or only by shared words, why (no model loaded, the set
   server not reachable, paused for a game) and the command that fixes it.
 - Hints for words that are no Wisply command: `pin`, `links`, `browsers`, `usage`, `vault`, `tresor`.
+- Spark: a click, hover or type whose words match no control asks Wisply's own search model which control means the
+  same. When one control clearly means it and it does not send, delete, pay or post, Spark acts and says so
+  (`spark: "herunterladen" = e7 link "Download" (no such words on the page, picked by meaning)`); otherwise the miss
+  names the three closest by meaning with their refs, so the next call takes a ref instead of a `snap`. A miss waits
+  at most 2 s for the model; the page's controls are kept, so the next miss on the same page takes about 0.4 s. Spark
+  uses only Wisply's own model (`wisply local get --only embed`) and rests while a game runs. `open` starts the model
+  in the background, so the first miss on a page does not wait out its load.
 
 ### Changed
 - `-f` with a term that is nowhere on a short page (up to 30 lines, about 400 tokens) shows the whole page with the
@@ -47,8 +54,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `-f` after an action waits up to 5 s for a match when nothing matched yet, so a slow page needs no
   `sleep` and a second `snap`.
 - The `local` help names `--only embed` and the real download size (about 1.4 GB).
+- Wisply's own search model serves eight requests at once on one shared cache: a recall or a missed click no longer
+  waits behind the background index of notes (a long note takes about 2.5 s on a CPU), and 32 control names take
+  0.9 s instead of 1.4 s. The background index sends no new notes while a missed click waits on the model.
 
 ### Fixed
+- The self-test's blocklist step could click before the browser had the list, or in another connected browser.
+  Every connected browser now gets the list and confirms it before the click.
 - Logins came over from Wisply's own headless Chrome (empty profile) instead of Brave when both were open, and an
   empty copy still counted for 12 hours. Now only your own browser is the source, an empty copy is tried again on the
   next open, and `login copy` / `login sync` name the browser they copied from.
