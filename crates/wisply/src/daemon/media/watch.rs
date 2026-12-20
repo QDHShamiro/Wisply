@@ -196,7 +196,19 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
         }
     };
     let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
-    Ok(compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes))
+    let mut done = compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes);
+    if let (Some(q), Some(h)) = (&job.question, heard.as_ref()) {
+        let mut context = super::tools::lines_of(&h.segs, 0.0, job.lo, job.hi);
+        if !text.is_empty() {
+            context.push("text on screen:".to_string());
+            context.extend(text.iter().cloned());
+        }
+        match super::listen::ask_text(home, q, &context, std::time::Instant::now()) {
+            Ok(answer) => done.lines.insert(1, answer),
+            Err(f) => done.lines.push(format!("! question: {}", f.text().trim_start_matches("err: "))),
+        }
+    }
+    Ok(done)
 }
 
 fn merge(words: &mut Vec<String>, new: Vec<String>) {
