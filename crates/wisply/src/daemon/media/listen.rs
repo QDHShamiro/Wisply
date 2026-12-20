@@ -20,6 +20,10 @@ const CLOUDS: [(&str, &str, &str, &str); 2] = [
 ];
 const CAPTION_WAIT: Duration = Duration::from_secs(120);
 const AUDIO_WAIT: Duration = Duration::from_secs(240);
+const CHUNK_S: f64 = 60.0;
+const GEMINI_PART_S: f64 = 120.0;
+const ASK_TRANSCRIBE: &str = "Transcribe this audio word for word in its original language. One line per sentence or phrase, each line starting with its time as m:ss. No other text. If nothing is spoken, write only: (no speech)";
+const MIN_PART_BYTES: u64 = 64_000;
 const SHRINK_WAIT: Duration = Duration::from_secs(300);
 const ASR_WAIT: Duration = Duration::from_secs(600);
 pub const MAX_LIVE_S: f64 = 600.0;
@@ -29,9 +33,8 @@ const LIVE_MIN_S: f64 = 5.0;
 const EMPTY_BYTES: usize = 1000;
 const NO_SPEECH: &str = "(no speech: only music or silence; on-screen text: wisply frames)";
 const NO_ASR: &str = "wisply listen <link|file> --local (on this PC, no key; once: wisply local get --only asr, default: wisply config audio local), or set GROQ_API_KEY (free key: console.groq.com/keys) or wisply config whisper_api <LocalAI url>";
-const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said with m:ss times where it helps. Plain text, short.\nQuestion: ";
-const ASK_TEXT: &str =
-    "Answer the question about this transcript (lines start with m:ss). Plain text, short, cite times.\nQuestion: ";
+const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said with m:ss times where it helps. Plain text, complete but compact.\nQuestion: ";
+const ASK_TEXT: &str = "Answer the question about this transcript (lines start with m:ss). Plain text, complete but compact, cite times.\nQuestion: ";
 
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
@@ -71,8 +74,13 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
     langs.extend(["de.*".to_string(), "en.*".to_string()]);
     let out = dir.join("sub").display().to_string();
     let joined = langs.join(",");
+    let own_file = dir.join("sub-language.txt").display().to_string();
     let args = [
         "--skip-download",
+        "--ignore-errors",
+        "--print-to-file",
+        "%(language)s",
+        own_file.as_str(),
         "--write-subs",
         "--write-auto-subs",
         "--sub-langs",
@@ -96,9 +104,14 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
                 && p.extension().is_some_and(|e| e == "vtt")
         })
         .collect();
+    let own = fs::read_to_string(dir.join("sub-language.txt"))
+        .ok()
+        .and_then(|t| t.trim().split('-').next().map(str::to_lowercase))
+        .filter(|l| !l.is_empty() && l != "na");
     let order: Vec<String> = lang
         .map(|l| format!(".{l}."))
         .into_iter()
+        .chain(own.iter().flat_map(|l| [format!(".{l}-orig."), format!(".{l}."), format!(".{l}-")]))
         .chain(["-orig.", ".en.", ".de.", ".en-", ".de-"].map(String::from))
         .collect();
     let rank = |p: &PathBuf| {
@@ -268,15 +281,178 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
             }
         }
     }
-    let (base, model) = whisper_service(home);
+    if !local && let Ok(heard) = gemini_transcript(home, path) {
+        return Ok(heard);
+    }
+    let (mut base, model) = whisper_service(home);
+    let mut busy = None;
     if base.is_empty() {
-        return Err(Fail::hint("no speech-to-text service", NO_ASR));
+        let kind = crate::daemon::local::Kind::Asr;
+        base = match crate::local::ensure(home, kind) {
+            Ok(url) => {
+                busy = Some(crate::local::busy(home, kind));
+                url
+            }
+            Err(crate::daemon::local::Why::NotInstalled) => {
+                return Err(Fail::hint("no speech-to-text service", NO_ASR));
+            }
+            Err(crate::daemon::local::Why::Gaming) => {
+                return Err(Fail::hint(
+                    "local speech-to-text is paused while a game runs",
+                    "wisply config local_game allow (runs it during a game), or close the game",
+                ));
+            }
+            Err(why) => return Err(Fail::hint(why.line(), NO_ASR)),
+        };
     }
-    let url = format!("{base}/v1/audio/transcriptions");
-    match post_audio(&url, None, &model, lang, path) {
-        Ok(data) => Ok(read_segments(&data, &format!("{model} at {base}"), lang)),
-        Err((status, why)) => Err(Fail::new(format!("speech-to-text at {base} failed ({status}: {why})"))),
+    let mut url = format!("{base}/v1/audio/transcriptions");
+    let parts = busy.is_some().then(|| local_parts(home, path)).flatten();
+    let files = parts.as_ref().map_or_else(|| vec![path.to_path_buf()], |p| p.files.clone());
+    let kind = crate::daemon::local::Kind::Asr;
+    let mut heard: Option<Heard> = None;
+    let mut failure = None;
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 && busy.is_some() {
+            busy = Some(crate::local::busy(home, kind));
+        }
+        let mut posted = post_audio(&url, None, &model, lang, file);
+        if matches!(posted, Err((0, _)))
+            && busy.is_some()
+            && let Ok(again) = crate::local::ensure(home, kind)
+        {
+            busy = Some(crate::local::busy(home, kind));
+            url = format!("{again}/v1/audio/transcriptions");
+            posted = post_audio(&url, None, &model, lang, file);
+        }
+        match posted {
+            Ok(data) => {
+                let got = read_segments(&data, &format!("{model} at {base}"), lang);
+                let shift = i as f64 * CHUNK_S;
+                match heard.as_mut() {
+                    None => {
+                        heard = Some(Heard {
+                            segs: got.segs.into_iter().map(|(t, x)| (t + shift, x)).collect(),
+                            lang: got.lang,
+                            engine: got.engine,
+                        })
+                    }
+                    Some(all) => all.segs.extend(got.segs.into_iter().map(|(t, x)| (t + shift, x))),
+                }
+            }
+            Err((status, why)) => {
+                failure = Some(format!(
+                    "speech-to-text at {base} failed ({status}: {why}) in part {} of {}",
+                    i + 1,
+                    files.len()
+                ));
+                break;
+            }
+        }
     }
+    drop(busy);
+    if let Some(p) = parts {
+        let _ = fs::remove_dir_all(p.dir);
+    }
+    match (heard, failure) {
+        (Some(mut h), Some(why)) => {
+            h.engine = format!("{}, incomplete: {why}", h.engine);
+            Ok(h)
+        }
+        (Some(h), None) => Ok(h),
+        (None, Some(why)) => Err(Fail::new(why)),
+        (None, None) => Err(Fail::new("speech-to-text got no audio")),
+    }
+}
+
+struct Parts {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+fn split_audio(home: &Path, path: &Path, seconds: f64, codec: &[&str], ext: &str) -> Option<Parts> {
+    let exe = tools::ffmpeg(home)?;
+    let dir = std::env::temp_dir().join(format!("wisply-asr-{}-{ext}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).ok()?;
+    let pattern = dir.join(format!("part%04d.{ext}")).display().to_string();
+    let every = seconds.to_string();
+    let mut args: Vec<String> =
+        ["-y", "-loglevel", "error", "-i", path.display().to_string().as_str(), "-vn", "-ac", "1", "-ar", "16000"]
+            .map(String::from)
+            .to_vec();
+    args.extend(codec.iter().map(|c| c.to_string()));
+    args.extend(["-f", "segment", "-segment_time", every.as_str(), pattern.as_str()].map(String::from));
+    let ok = tools::run(&exe, &args, SHRINK_WAIT).is_ok_and(|r| r.ok);
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+    files.sort();
+    files.retain(|f| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES / 4));
+    if ok && !files.is_empty() { Some(Parts { dir, files }) } else { None }
+}
+
+fn local_parts(home: &Path, path: &Path) -> Option<Parts> {
+    let mut parts = split_audio(home, path, CHUNK_S, &["-c:a", "pcm_s16le"], "wav")?;
+    parts.files.retain(|f| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES));
+    (!parts.files.is_empty()).then_some(parts)
+}
+
+static INLINE_STAMP: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*").unwrap_or_else(|_| unreachable!()));
+
+fn timed_lines(text: &str, shift: f64) -> Vec<Seg> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('[');
+        let Some((stamp, said)) = line.split_once(char::is_whitespace) else { continue };
+        let nums: Vec<f64> = stamp.trim_end_matches([']', ':']).split(':').filter_map(|n| n.parse().ok()).collect();
+        let secs = match nums.as_slice() {
+            [m, s] => m * 60.0 + s,
+            [h, m, s] => h * 3600.0 + m * 60.0 + s,
+            _ => continue,
+        };
+        let said = INLINE_STAMP.replace_all(said, "");
+        let said = said.trim();
+        if !said.is_empty() && !said.eq_ignore_ascii_case("(no speech)") {
+            out.push((secs + shift, said.to_string()));
+        }
+    }
+    out
+}
+
+fn gemini_transcript(home: &Path, path: &Path) -> Result<Heard, Fail> {
+    let g = gemini::gemini(home)?;
+    let parts = split_audio(home, path, GEMINI_PART_S, &["-c:a", "libopus", "-b:a", "24k"], "ogg")
+        .ok_or_else(|| Fail::new("could not cut the audio"))?;
+    let mut segs: Vec<Seg> = Vec::new();
+    let mut failure = None;
+    for (i, file) in parts.files.iter().enumerate() {
+        let part = g.file_part(file, "audio/ogg", &parts.dir.join(format!("gemini-{i}.json")));
+        let asked = part.and_then(|p| g.ask(home, vec![p, json!({"text": ASK_TRANSCRIBE})], false));
+        match asked {
+            Ok(a) => {
+                let shift = i as f64 * GEMINI_PART_S;
+                let lines = timed_lines(&a.text, shift);
+                if lines.is_empty() && !a.text.to_lowercase().contains("no speech") {
+                    segs.push((shift, a.text.trim().to_string()));
+                } else {
+                    segs.extend(lines);
+                }
+            }
+            Err(f) => {
+                failure =
+                    Some(format!("part {} of {}: {}", i + 1, parts.files.len(), f.text().trim_start_matches("err: ")));
+                break;
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&parts.dir);
+    if let Some(why) = failure {
+        return Err(Fail::new(why));
+    }
+    if segs.is_empty() {
+        return Err(Fail::new("Gemini heard no speech"));
+    }
+    let engine = format!("Gemini {}, fast: a few words may be skipped, --local for every word", g.model);
+    Ok(Heard { segs, lang: "?".into(), engine })
 }
 
 fn capture(live: &Live, ms: f64, lo: Option<f64>, dir: &Path) -> Result<(PathBuf, f64, bool), Fail> {
@@ -362,6 +538,12 @@ pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemini_lines_lose_inline_stamps_and_get_the_part_offset() {
+        let got = timed_lines("0:00 0:00hi there 0:03bye\n[1:05] ok\n0:09 (no speech)\nnoise", 120.0);
+        assert_eq!(got, vec![(120.0, "hi there bye".into()), (185.0, "ok".into())]);
+    }
 
     #[test]
     fn whisper_segments_drop_music_and_note_it() {
