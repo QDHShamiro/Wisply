@@ -31,6 +31,23 @@ use watch::{Job, Kind};
 const LISTEN_WAIT: Duration = Duration::from_secs(900);
 const WATCH_WAIT: Duration = Duration::from_secs(900);
 const ASK_WAIT: Duration = Duration::from_secs(300);
+const LONG_WAIT: Duration = Duration::from_secs(4 * 3600);
+const LINK_WAIT: Duration = Duration::from_secs(3600);
+
+fn media_seconds(home: &Path, file: &Path) -> Option<f64> {
+    let exe = tools::ffmpeg(home)?;
+    let args = ["-hide_banner".to_string(), "-i".to_string(), file.display().to_string()];
+    let ran = tools::run(&exe, &args, Duration::from_secs(30)).ok()?;
+    let rest = ran.err.split("Duration: ").nth(1)?;
+    let mut parts = rest.split(',').next()?.trim().split(':').map(|p| p.parse::<f64>().ok());
+    Some(parts.next()?? * 3600.0 + parts.next()?? * 60.0 + parts.next()??)
+}
+
+fn wait_for_file(home: &Path, file: &Path, base: Duration) -> Duration {
+    let wanted = media_seconds(home, file).map_or(base, |s| Duration::from_secs_f64(s * 1.5 + 300.0));
+    wanted.clamp(base, LONG_WAIT)
+}
+
 const TICK: Duration = Duration::from_millis(500);
 const LISTEN_CHARS: usize = 1800;
 const WATCH_CHARS: usize = 9000;
@@ -244,6 +261,11 @@ fn listen(d: &Daemon, ctx: &mut Ctx, c: &Call, before: String) -> Result<Out, Fa
         head
     };
     let home = d.home.clone();
+    let wait = match &job.src {
+        Src::File(file) => wait_for_file(&home, file, LISTEN_WAIT),
+        Src::Url(_) => LINK_WAIT,
+        Src::Page(_) => LISTEN_WAIT,
+    };
     let dir = scratch(&home, "listen");
     let page = match &job.src {
         Src::Url(url) if !job.local && web::any_browser(d) => Some(url.clone()),
@@ -277,7 +299,7 @@ fn listen(d: &Daemon, ctx: &mut Ctx, c: &Call, before: String) -> Result<Out, Fa
         let lead = if before.is_empty() { String::new() } else { format!("{before}\n") };
         Ok(web::capped(d, ctx, &format!("{lead}{head}\n{text}"), "listen", None, LISTEN_CHARS))
     };
-    Ok(Out::Wait(background("listen", LISTEN_WAIT, SHORTER, work, finish)))
+    Ok(Out::Wait(background("listen", wait, SHORTER, work, finish)))
 }
 
 fn page_captions(
@@ -335,7 +357,17 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let count = web::number(c, "count")?.unwrap_or(FRAMES_DEFAULT).clamp(FRAMES_MIN, FRAMES_MAX) as usize;
     let fps = number(c, "fps")?.map(|f| f.clamp(0.01, FPS_MAX));
     let target = c.pos.first().map(String::as_str).filter(|t| !t.is_empty());
+    let page_link = target
+        .filter(|t| web::REF_RE.is_match(t) && !c.on("live"))
+        .and_then(|_| place(d, ctx).ok())
+        .map(|here| web::text_of(&here, "url").to_string())
+        .filter(|url| SINGLE.is_match(url));
     let kind = match target {
+        Some(_) if page_link.is_some() => {
+            let url = web::normalize_url(&page_link.unwrap_or_default());
+            web::leak_check(d, &url, c)?;
+            Kind::Url(url)
+        }
         Some(t) if web::REF_RE.is_match(t) => {
             let mut frames = Call { name: "frames".into(), pos: vec![t.to_string()], flags: c.flags.clone() };
             frames.flags.insert("scenes".into(), Flag::On);
@@ -394,9 +426,13 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         frames: c.on("frames"),
     };
     let home = d.home.clone();
+    let wait = match &job.kind {
+        Kind::File(file) => wait_for_file(&home, file, WATCH_WAIT),
+        Kind::Url(_) => LINK_WAIT,
+    };
     let pending = background(
         "watch",
-        WATCH_WAIT,
+        wait,
         SHORTER,
         move || watch::run(&home, &job),
         |d, ctx, done| {

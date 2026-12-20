@@ -74,7 +74,7 @@ fn defaults() -> Map<String, Value> {
         ("memory_chain", json!("gemini,local")),
         ("memory_private", json!("")),
         ("gemini", json!(true)),
-        ("gemini_model", json!("gemini-2.5-flash")),
+        ("gemini_model", json!("gemini-3.5-flash-lite")),
         ("models_dir", json!("")),
         ("vault", json!("")),
         ("vault_inbox", json!("Inbox")),
