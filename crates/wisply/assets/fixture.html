@@ -50,6 +50,7 @@ body { font-family: Segoe UI, sans-serif; margin: 20px; }
 <div contenteditable="true" aria-label="Notes" style="border:1px solid #999;min-height:30px;width:320px"></div>
 <div role="combobox" aria-label="City picker" style="border:1px solid #999;width:320px;padding:4px"><input id="city" style="border:0;outline:0;width:300px"></div>
 <button id="late">Appears later</button>
+<button id="busy">Save draft</button> <span id="busyres"></span>
 <button id="hintbtn" data-testid="nameless-save" style="width:24px;height:24px"></button> <span id="hintres"></span>
 <p><label for="avatar" role="menuitem" tabindex="0">Upload avatar</label> <input id="avatar" type="file" hidden> <span id="avres"></span></p>
 <video id="clip" aria-label="demo clip" width="200" height="120" style="background:#000"><track kind="captions" srclang="en" label="English" src="data:text/vtt,WEBVTT%0A%0A00:00.000 --> 00:30.000%0AHello from the caption track"></video>
@@ -82,6 +83,7 @@ for (let i = 1; i <= 40; i++) {
   $("items").appendChild(li);
 }
 setTimeout(() => { $("late").style.display = "inline-block"; }, 1500);
+$("busy").onclick = () => { $("busyres").textContent = "Saving draft ..."; setTimeout(() => { $("busyres").textContent = "Draft saved"; }, 1200); };
 </script>
 </body>
 </html>

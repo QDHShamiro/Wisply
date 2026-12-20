@@ -1,6 +1,6 @@
 (() => {
   if (globalThis.__lt) return;
-  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), before: null, hidden: new Set(), muts: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
+  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), before: null, hidden: new Set(), stale: new Set(), muts: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
   const OURS = "LT-POINTER";
   const INTERACTIVE =
     'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[role="treeitem"],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"]),[onclick]';
