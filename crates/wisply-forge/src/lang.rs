@@ -1,0 +1,1862 @@
+//! The `.forge` language: line tokenizer and interpreter that produces a [`Scene`].
+
+use crate::diag::{Diag, nearest};
+use crate::expr::{self, Scope};
+use crate::math::{V3, Xf, v3};
+use crate::scene::*;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+struct Tok {
+    s: String,
+    col: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Line {
+    no: u32,
+    indent: usize,
+    toks: Vec<Tok>,
+    file: Arc<str>,
+}
+
+struct Def {
+    params: Vec<String>,
+    lines: Vec<Line>,
+}
+
+const KEYWORDS: &[&str] = &[
+    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot",
+    "part", "model", "let", "def", "end", "use", "origin",
+];
+const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
+
+fn is_keyword(s: &str) -> bool {
+    KEYWORDS.contains(&s)
+}
+
+/// Strip a `#` comment, keeping `#rrggbb` colours.
+fn strip_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let mut in_str = false;
+    for i in 0..b.len() {
+        match b[i] {
+            b'"' => in_str = !in_str,
+            b'#' if !in_str => {
+                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',');
+                let hex = b[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                let after = b.get(i + 1 + hex).copied();
+                let ends = after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != b'_');
+                if prev_ok && matches!(hex, 3 | 6 | 8) && ends {
+                    continue;
+                }
+                return &line[..i];
+            }
+            _ => {}
+        }
+    }
+    line
+}
+
+fn tokenize(text: &str) -> Vec<Tok> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].1.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let col = i as u32 + 1;
+        let mut s = String::new();
+        let mut depth = 0i32;
+        while i < chars.len() {
+            let c = chars[i].1;
+            if c == '"' {
+                s.push(c);
+                i += 1;
+                while i < chars.len() && chars[i].1 != '"' {
+                    s.push(chars[i].1);
+                    i += 1;
+                }
+                if i < chars.len() {
+                    s.push('"');
+                    i += 1;
+                }
+                continue;
+            }
+            if c.is_whitespace() && depth <= 0 {
+                break;
+            }
+            if c == '(' {
+                depth += 1;
+            }
+            if c == ')' {
+                depth -= 1;
+            }
+            s.push(c);
+            i += 1;
+        }
+        toks.push(Tok { s, col });
+    }
+    // split a glued leading operator: "-box" -> "-", "box"
+    if let Some(t) = toks.first()
+        && t.s.len() > 1
+        && matches!(t.s.as_bytes()[0], b'-' | b'+' | b'&')
+        && t.s.as_bytes()[1].is_ascii_alphabetic()
+    {
+        let t = toks.remove(0);
+        toks.insert(0, Tok { s: t.s[1..].to_string(), col: t.col + 1 });
+        toks.insert(0, Tok { s: t.s[..1].to_string(), col: t.col });
+    }
+    // join "h + 0.2" into "h+0.2" (not the leading body operator)
+    let mut i = 1;
+    while i < toks.len() {
+        let op = toks[i].s.clone();
+        let prev = toks[i - 1].s.clone();
+        let prev_ok = !is_keyword(&prev)
+            && !crate::scene::PRIM_NAMES.contains(&prev.as_str())
+            && !prev.contains('=')
+            && !prev.starts_with('"')
+            && !(i == 1 && matches!(prev.as_str(), "+" | "-" | "&"));
+        let ok_next = |t: &Tok| !is_keyword(&t.s) && !t.s.contains('=');
+        if i + 1 < toks.len() && matches!(op.as_str(), "+" | "-" | "*" | "/" | "^") && prev_ok && ok_next(&toks[i + 1])
+        {
+            let next = toks.remove(i + 1);
+            toks.remove(i);
+            toks[i - 1].s = format!("{prev}{op}{}", next.s);
+        } else if (prev.ends_with(['+', '*', '/', '^']) || (prev.ends_with('-') && prev.len() > 1))
+            && prev_ok
+            && ok_next(&toks[i])
+        {
+            let next = toks.remove(i);
+            toks[i - 1].s.push_str(&next.s);
+        } else {
+            i += 1;
+        }
+    }
+    toks
+}
+
+/// Common synonyms -> canonical words (whole words only).
+pub fn synonym(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "cylinder" | "cylinders" | "cylindre" | "column" | "rod" => "cyl",
+        "ball" | "sph" | "globe" => "sphere",
+        "cube" | "block" | "cuboid" | "brick_shape" | "rect3" => "box",
+        "donut" | "doughnut" | "ringshape" => "torus",
+        "pipe" | "hollow" => "tube",
+        "extrude" | "extrusion" | "prism" => "ext",
+        "revolve" | "spin" | "rotate_profile" => "lathe",
+        "ramp" | "slope" => "wedge",
+        "pill" => "capsule",
+        "quad" | "floor" => "plane",
+        "pos" | "position" | "move" | "translate" | "offset" | "loc" | "location" => "at",
+        "rotate" | "rotation" | "turn" | "angle" => "rot",
+        "rounded" | "fillet" | "radius_round" | "roundness" | "rounding" => "round",
+        "chamfer" => "bevel",
+        "segments" | "segs" | "sides" | "res" => "seg",
+        "mirrored" | "symmetry" | "sym" => "mirror",
+        "array" | "repeat" | "copies" => "rep",
+        "radial" | "circular" | "around" => "ring",
+        "material" | "colour" | "color" | "paint_with" => "mat",
+        "size" | "scaled" => "scale",
+        _ => return None,
+    })
+}
+
+/// Words after which `name(a, b, c)` is split into separate values.
+const SPLIT_CALLS: &[&str] = &[
+    "at",
+    "pos",
+    "position",
+    "rot",
+    "rotate",
+    "rotation",
+    "scale",
+    "pivot",
+    "rep",
+    "ring",
+    "box",
+    "sphere",
+    "cyl",
+    "cylinder",
+    "cone",
+    "capsule",
+    "torus",
+    "wedge",
+    "tube",
+    "plane",
+    "cube",
+    "ball",
+    "move",
+    "translate",
+    "round",
+    "seg",
+    "bevel",
+];
+
+fn split_commas(toks: Vec<Tok>) -> Vec<Tok> {
+    let mut out: Vec<Tok> = Vec::with_capacity(toks.len());
+    for t in toks {
+        if t.s.starts_with('"') {
+            out.push(t);
+            continue;
+        }
+        if let Some(p) = t.s.find('(')
+            && t.s.ends_with(')')
+            && SPLIT_CALLS.contains(&t.s[..p].to_ascii_lowercase().as_str())
+        {
+            out.push(Tok { s: t.s[..p].to_string(), col: t.col });
+            let inner = &t.s[p + 1..t.s.len() - 1];
+            let mut col = t.col + p as u32 + 1;
+            for a in split_top(inner) {
+                let a2 = a.trim();
+                if !a2.is_empty() {
+                    out.push(Tok { s: a2.to_string(), col });
+                }
+                col += a.len() as u32 + 1;
+            }
+            continue;
+        }
+        if t.s == "," {
+            continue;
+        }
+        if t.s.len() > 1 && t.s.ends_with(',') && !t.s.contains('(') {
+            out.push(Tok { s: t.s.trim_end_matches(',').to_string(), col: t.col });
+            continue;
+        }
+        // "1,0,0" glued
+        if t.s.contains(',') && !t.s.contains('(') && !t.s.contains('=') {
+            let mut col = t.col;
+            for a in t.s.split(',') {
+                if !a.is_empty() {
+                    out.push(Tok { s: a.to_string(), col });
+                }
+                col += a.len() as u32 + 1;
+            }
+            continue;
+        }
+        out.push(t);
+    }
+    out
+}
+
+fn canon_toks(toks: &mut [Tok]) {
+    for i in 0..toks.len() {
+        let prev = if i > 0 { toks[i - 1].s.to_ascii_lowercase() } else { String::new() };
+        if matches!(prev.as_str(), "let" | "def" | "set" | "part" | "model") {
+            continue;
+        }
+        if toks.get(i + 1).is_some_and(|t| t.s == "=") {
+            continue;
+        }
+        let low = toks[i].s.to_ascii_lowercase();
+        if let Some(c) = synonym(&low) {
+            toks[i].s = c.to_string();
+            continue;
+        }
+        // key synonyms: colour= material= position= ...
+        if let Some(p) = low.find('=')
+            && !low.starts_with('"')
+        {
+            let key = &low[..p];
+            let new = match key {
+                "material" => Some("mat"),
+                "colour" => Some("color"),
+                "smooth" | "blend" => Some("blend"),
+                "segments" | "segs" => Some("seg"),
+                "texture" | "texsize" => Some("tex"),
+                "roughness" => Some("rough"),
+                "metallic" | "metalness" => Some("metal"),
+                "emission" | "emissive" | "glow" => Some("emit"),
+                "worn" => Some("wear"),
+                "dirty" | "grime" => Some("dirt"),
+                "aged" | "rust" => Some("age"),
+                _ => None,
+            };
+            if let Some(n) = new {
+                toks[i].s = format!("{n}{}", &toks[i].s[p..]);
+            }
+        }
+    }
+}
+
+fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
+    let mut out = Vec::new();
+    for (n, raw) in text.lines().enumerate() {
+        let body = strip_comment(raw);
+        if body.trim().is_empty() {
+            continue;
+        }
+        let indent = body.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        let mut toks = split_commas(tokenize(body));
+        canon_toks(&mut toks);
+        if toks.is_empty() {
+            continue;
+        }
+        out.push(Line { no: n as u32 + 1, indent, toks, file: file.clone() });
+    }
+    out
+}
+
+/// Modifiers of one line.
+#[derive(Clone, Debug, Default)]
+struct Mods {
+    at: V3,
+    rot: V3,
+    scale: Option<V3>,
+    round: f32,
+    bevel: f32,
+    seg: Option<u32>,
+    mirror: u8,
+    rep: Option<(u32, V3)>,
+    ring: Option<(u32, f32)>,
+    mat: Option<MatSpec>,
+    mat_params: Vec<(String, Tok)>,
+    blend: Option<f32>,
+    pivot: Option<V3>,
+    parent: Option<String>,
+    detail: Option<Detail>,
+}
+
+impl Mods {
+    fn copies(&self) -> Vec<Xf> {
+        let s = Xf::scale(self.scale.unwrap_or(v3(1.0, 1.0, 1.0)));
+        let rs = Xf::rot_xyz(self.rot).then(&s);
+        let mut base: Vec<Xf> = match self.ring {
+            Some((n, r)) => (0..n.max(1))
+                .map(|i| {
+                    let a = 360.0 * i as f32 / n.max(1) as f32;
+                    Xf::translate(self.at).then(&Xf::rot_y(-a)).then(&Xf::translate(v3(r, 0.0, 0.0))).then(&rs)
+                })
+                .collect(),
+            None => vec![Xf::translate(self.at).then(&rs)],
+        };
+        if let Some((n, d)) = self.rep {
+            let mut v = Vec::new();
+            for i in 0..n.max(1) {
+                for b in &base {
+                    v.push(Xf::translate(d * i as f32).then(b));
+                }
+            }
+            base = v;
+        }
+        if self.mirror != 0 {
+            let mut v = base.clone();
+            for m in 1u8..8 {
+                if m & !self.mirror != 0 {
+                    continue;
+                }
+                for b in &base {
+                    v.push(Xf::mirror(m).then(b));
+                }
+            }
+            base = v;
+        }
+        base
+    }
+    fn is_transform(&self) -> bool {
+        self.at != V3::ZERO
+            || self.rot != V3::ZERO
+            || self.scale.is_some()
+            || self.mirror != 0
+            || self.rep.is_some()
+            || self.ring.is_some()
+    }
+}
+
+/// Merge modifiers parsed after an auto-corrected word into the ones before it.
+fn merge_mods(m: &mut Mods, r: Mods) {
+    if r.at != V3::ZERO {
+        m.at = r.at;
+    }
+    if r.rot != V3::ZERO {
+        m.rot = r.rot;
+    }
+    m.scale = r.scale.or(m.scale);
+    if r.round > 0.0 {
+        m.round = r.round;
+    }
+    if r.bevel > 0.0 {
+        m.bevel = r.bevel;
+    }
+    m.seg = r.seg.or(m.seg);
+    if r.mirror != 0 {
+        m.mirror = r.mirror;
+    }
+    m.rep = r.rep.or(m.rep);
+    m.ring = r.ring.or(m.ring);
+    m.mat = r.mat.or(m.mat.take());
+    m.mat_params.extend(r.mat_params);
+    m.blend = r.blend.or(m.blend);
+    m.pivot = r.pivot.or(m.pivot);
+    m.parent = r.parent.or(m.parent.take());
+    m.detail = r.detail.or(m.detail);
+}
+
+fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
+    let mut v = Vec::with_capacity(outer.len() * inner.len());
+    for o in outer {
+        for i in inner {
+            v.push(o.then(i));
+        }
+    }
+    v
+}
+
+struct Frame {
+    copies: Vec<Xf>,
+    mat: Option<MatSpec>,
+}
+
+struct Interp<'a> {
+    diags: Vec<Diag>,
+    scopes: Vec<HashMap<String, f64>>,
+    defs: HashMap<String, Arc<Def>>,
+    scene: Scene,
+    cur: Option<usize>,
+    part_outer: Vec<Xf>,
+    frames: Vec<Frame>,
+    used: HashSet<PathBuf>,
+    depth: u32,
+    loader: &'a dyn Fn(&Path) -> std::io::Result<String>,
+    check_only: bool,
+    /// round / bevel / seg written on the part line: defaults for its bodies
+    part_defaults: (f32, f32, Option<u32>),
+}
+
+struct ScopeView<'a>(&'a [HashMap<String, f64>]);
+impl Scope for ScopeView<'_> {
+    fn get(&self, name: &str) -> Option<f64> {
+        self.0.iter().rev().find_map(|s| s.get(name).copied())
+    }
+    fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.0.iter().flat_map(|s| s.keys().cloned()).collect();
+        v.sort();
+        v
+    }
+}
+
+type Res<T> = Result<T, Box<Diag>>;
+
+/// Output of [`parse`].
+pub struct Parsed {
+    pub scene: Scene,
+    pub diags: Vec<Diag>,
+}
+
+/// Parse and evaluate a `.forge` source. `file` is used in messages and to resolve `use`.
+pub fn parse(file: &str, text: &str, loader: &dyn Fn(&Path) -> std::io::Result<String>, check_only: bool) -> Parsed {
+    let file_rc: Arc<str> = file.into();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace(['\u{a0}', '\r'], " ");
+    let text = text.as_str();
+    let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
+    let mut it = Interp {
+        diags: Vec::new(),
+        scopes: vec![HashMap::new()],
+        defs: HashMap::new(),
+        scene: Scene { name: stem, parts: Vec::new(), origin: Origin::Bottom, file: file_rc.clone() },
+        cur: None,
+        part_outer: vec![Xf::IDENTITY],
+        frames: Vec::new(),
+        used: HashSet::new(),
+        depth: 0,
+        loader,
+        check_only,
+        part_defaults: (0.0, 0.0, None),
+    };
+    if let Ok(p) = std::fs::canonicalize(file) {
+        it.used.insert(p);
+    }
+    let lines = lines_of(&file_rc, text);
+    it.run(&lines);
+    it.finish();
+    Parsed { scene: it.scene, diags: it.diags }
+}
+
+impl Interp<'_> {
+    fn err(&self, l: &Line, t: &Tok, msg: impl Into<String>, hint: impl Into<String>) -> Box<Diag> {
+        Box::new(Diag::error(&l.file, l.no, t.col, msg, hint))
+    }
+    fn warn(&mut self, l: &Line, msg: impl Into<String>) {
+        if self.diags.iter().filter(|d| !d.is_error()).count() < 50 {
+            self.diags.push(Diag::warn(&l.file, l.no, msg));
+        }
+    }
+    fn num(&mut self, l: &Line, t: &Tok) -> Res<f32> {
+        let src = t.s.trim_matches('"');
+        match expr::eval(src, &ScopeView(&self.scopes)) {
+            Ok((v, warns)) => {
+                for w in warns {
+                    self.warn(l, w);
+                }
+                Ok(v as f32)
+            }
+            Err(e) => Err(Box::new(Diag::error(&l.file, l.no, t.col + e.pos as u32, e.msg, e.hint))),
+        }
+    }
+    fn num_str(&mut self, l: &Line, col: u32, src: &str) -> Res<f32> {
+        match expr::eval(src, &ScopeView(&self.scopes)) {
+            Ok((v, warns)) => {
+                for w in warns {
+                    self.warn(l, w);
+                }
+                Ok(v as f32)
+            }
+            Err(e) => Err(Box::new(Diag::error(&l.file, l.no, col, e.msg, e.hint))),
+        }
+    }
+
+    fn run(&mut self, lines: &[Line]) {
+        let mut i = 0;
+        while i < lines.len() {
+            if self.diags.iter().filter(|d| d.is_error()).count() >= 8 {
+                return;
+            }
+            let l = &lines[i];
+            let head = l.toks[0].s.to_ascii_lowercase();
+            if head == "def" {
+                let (end, r) = self.def(lines, i);
+                if let Err(d) = r {
+                    self.diags.push(*d);
+                }
+                i = end;
+                continue;
+            }
+            if let Err(d) = self.stmt(l) {
+                self.diags.push(*d);
+            }
+            i += 1;
+        }
+    }
+
+    fn def(&mut self, lines: &[Line], i: usize) -> (usize, Res<()>) {
+        let l = &lines[i];
+        // collect body
+        let mut j = i + 1;
+        let mut body = Vec::new();
+        let indented = lines.get(j).is_some_and(|n| n.indent > l.indent);
+        let mut closed = false;
+        while j < lines.len() {
+            let n = &lines[j];
+            let is_end = n.toks[0].s == "end" && n.toks.len() == 1;
+            if indented {
+                if n.indent <= l.indent {
+                    if is_end {
+                        j += 1;
+                    }
+                    closed = true;
+                    break;
+                }
+                if is_end {
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+            } else if is_end {
+                j += 1;
+                closed = true;
+                break;
+            }
+            body.push(n.clone());
+            j += 1;
+        }
+        if !indented && !closed {
+            return (
+                j,
+                Err(self.err(l, &l.toks[0], "def without body", "indent the lines of the def, or end it with 'end'")),
+            );
+        }
+        // header: def name(a, b) | def name a b
+        let rest: Vec<&Tok> = l.toks[1..].iter().collect();
+        if rest.is_empty() {
+            return (j, Err(self.err(l, &l.toks[0], "def needs a name", "def leg(h)")));
+        }
+        let joined: String = rest.iter().map(|t| t.s.as_str()).collect::<Vec<_>>().join(" ");
+        let (name, params): (String, Vec<String>) = if let Some(p) = joined.find('(') {
+            let name = joined[..p].trim().to_string();
+            let inner = joined[p + 1..].trim_end().trim_end_matches(')');
+            (name, inner.split([',', ' ']).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect())
+        } else {
+            (rest[0].s.clone(), rest[1..].iter().map(|t| t.s.clone()).collect())
+        };
+        let valid = |s: &str| {
+            !s.is_empty()
+                && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if !valid(&name) || is_keyword(&name) || PRIM_NAMES.contains(&name.as_str()) {
+            return (j, Err(self.err(l, rest[0], format!("bad def name '{name}'"), "use a new name, e.g. def leg(h)")));
+        }
+        for p in &params {
+            if !valid(p) || is_keyword(p) {
+                return (
+                    j,
+                    Err(self.err(
+                        l,
+                        rest[0],
+                        format!("bad parameter '{p}'"),
+                        "parameters are plain names: def leg(h, r)",
+                    )),
+                );
+            }
+        }
+        self.defs.insert(name, Arc::new(Def { params, lines: body }));
+        (j, Ok(()))
+    }
+
+    fn stmt(&mut self, l: &Line) -> Res<()> {
+        let t0 = &l.toks[0];
+        let head = t0.s.to_ascii_lowercase();
+        match head.as_str() {
+            "model" => {
+                if let Some(n) = l.toks.get(1) {
+                    self.scene.name = n.s.trim_matches('"').to_string();
+                }
+                Ok(())
+            }
+            "let" | "set" => self.let_stmt(l, 1),
+            "end" => Err(self.err(l, t0, "'end' without 'def'", "remove this line")),
+            "use" => self.use_stmt(l),
+            "origin" => self.origin(l),
+            "part" => self.part(l),
+            _ => {
+                if l.toks.len() >= 3 && l.toks[1].s == "=" {
+                    return self.let_stmt(l, 0);
+                }
+                if let Some(p) = t0.s.find('=')
+                    && l.toks.len() == 1
+                    && !t0.s[..p].contains(['(', '"'])
+                {
+                    let (n, v) = t0.s.split_at(p);
+                    let fake = Line {
+                        toks: vec![
+                            Tok { s: n.to_string(), col: t0.col },
+                            Tok { s: "=".into(), col: t0.col + p as u32 },
+                            Tok { s: v[1..].to_string(), col: t0.col + p as u32 + 1 },
+                        ],
+                        ..l.clone()
+                    };
+                    return self.let_stmt(&fake, 0);
+                }
+                self.body(l)
+            }
+        }
+    }
+
+    fn let_stmt(&mut self, l: &Line, start: usize) -> Res<()> {
+        let toks = &l.toks[start..];
+        // let a = expr  | let a=expr
+        let (name, name_tok, expr_toks): (String, &Tok, Vec<&Tok>) = if toks.len() >= 2 && toks[1].s == "=" {
+            (toks[0].s.clone(), &toks[0], toks[2..].iter().collect())
+        } else if let Some(t) = toks.first()
+            && let Some(p) = t.s.find('=')
+        {
+            let name = t.s[..p].to_string();
+            let mut v: Vec<&Tok> = toks[1..].iter().collect();
+            if p + 1 < t.s.len() {
+                // value glued: let a=1 -> evaluate the glued part below
+                let rest = t.s[p + 1..].to_string();
+                let val = self.num_str(l, t.col + p as u32 + 1, &rest)?;
+                if v.is_empty() {
+                    return self.assign(l, t, &name, val);
+                }
+                v.clear();
+            }
+            (name, t, v)
+        } else {
+            let t = toks.first().unwrap_or(&l.toks[0]);
+            return Err(self.err(l, t, "let needs '='", "let w = 0.45"));
+        };
+        if expr_toks.is_empty() {
+            return Err(self.err(l, name_tok, format!("let {name} has no value"), format!("let {name} = 0.45")));
+        }
+        let src: String = expr_toks.iter().map(|t| t.s.as_str()).collect::<Vec<_>>().join(" ");
+        let val = self.num_str(l, expr_toks[0].col, &src)?;
+        self.assign(l, name_tok, &name, val)
+    }
+
+    fn assign(&mut self, l: &Line, t: &Tok, name: &str, val: f32) -> Res<()> {
+        let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(self.err(l, t, format!("bad variable name '{name}'"), "names use letters, digits and _"));
+        }
+        if is_keyword(name) || PRIM_NAMES.contains(&name) || name == "pi" {
+            return Err(self.err(
+                l,
+                t,
+                format!("'{name}' is a reserved word"),
+                format!("pick another name, e.g. {name}_v"),
+            ));
+        }
+        if let Some(s) = self.scopes.last_mut() {
+            s.insert(name.to_string(), val as f64);
+        }
+        Ok(())
+    }
+
+    fn use_stmt(&mut self, l: &Line) -> Res<()> {
+        let t = l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "use needs a file", "use \"lib.forge\""))?;
+        let rel = t.s.trim_matches('"');
+        let base = Path::new(&*l.file).parent().unwrap_or(Path::new("."));
+        let path = base.join(rel);
+        let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
+        if !self.used.insert(key) {
+            return Ok(());
+        }
+        if self.depth > 16 {
+            return Err(self.err(l, t, "too many nested 'use'", "check for a use loop"));
+        }
+        let text = (self.loader)(&path).map_err(|e| {
+            self.err(l, t, format!("cannot read '{}': {e}", path.display()), "check the path (relative to this file)")
+        })?;
+        let fname: Arc<str> = path.to_string_lossy().replace('\\', "/").into();
+        let lines = lines_of(&fname, &text);
+        self.depth += 1;
+        self.run(&lines);
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn origin(&mut self, l: &Line) -> Res<()> {
+        let t = l
+            .toks
+            .get(1)
+            .ok_or_else(|| self.err(l, &l.toks[0], "origin needs a value", "origin bottom | center | keep | x y z"))?;
+        self.scene.origin = match t.s.as_str() {
+            "bottom" => Origin::Bottom,
+            "center" | "centre" => Origin::Center,
+            "keep" | "none" => Origin::Keep,
+            _ => {
+                if l.toks.len() < 4 {
+                    return Err(self.err(l, t, "origin needs bottom, center, keep or x y z", "origin 0 0 0"));
+                }
+                let (a, b, c) = (l.toks[1].clone(), l.toks[2].clone(), l.toks[3].clone());
+                Origin::At(v3(self.num(l, &a)?, self.num(l, &b)?, self.num(l, &c)?))
+            }
+        };
+        Ok(())
+    }
+
+    fn part(&mut self, l: &Line) -> Res<()> {
+        let name_tok =
+            l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "part needs a name", "part seat mat=oak"))?;
+        let mut name = name_tok.s.trim_matches('"').to_string();
+        if name.contains('=') || is_keyword(&name) {
+            return Err(self.err(l, name_tok, "part needs a name first", "part seat mat=oak"));
+        }
+        let mods = self.mods(l, 2, true)?;
+        self.part_defaults = (mods.round, mods.bevel, mods.seg);
+        if self.scene.parts.iter().any(|p| p.name == name) {
+            let mut k = 2;
+            while self.scene.parts.iter().any(|p| p.name == format!("{name}_{k}")) {
+                k += 1;
+            }
+            name = format!("{name}_{k}");
+        }
+        let mut mat =
+            mods.mat.clone().or_else(|| self.frames.iter().rev().find_map(|f| f.mat.clone())).unwrap_or_default();
+        self.apply_mat_params(l, &mut mat, &mods.mat_params)?;
+        let outer_frames: Vec<Xf> = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
+        self.part_outer = if mods.is_transform() { cross(&outer_frames, &mods.copies()) } else { outer_frames };
+        self.scene.parts.push(Part {
+            name,
+            parent: mods.parent.clone(),
+            pivot: mods.pivot,
+            mat,
+            blend: mods.blend.unwrap_or(0.0),
+            detail: mods.detail.unwrap_or(Detail::Mid),
+            bodies: Vec::new(),
+            line: l.no,
+            file: l.file.clone(),
+        });
+        self.cur = Some(self.scene.parts.len() - 1);
+        Ok(())
+    }
+
+    fn body(&mut self, l: &Line) -> Res<()> {
+        let mut k = 0;
+        let mut op = Op::Add;
+        match l.toks[0].s.as_str() {
+            "+" => k = 1,
+            "-" => {
+                op = Op::Sub;
+                k = 1
+            }
+            "&" => {
+                op = Op::Int;
+                k = 1
+            }
+            _ => {}
+        }
+        let t = l
+            .toks
+            .get(k)
+            .ok_or_else(|| self.err(l, &l.toks[0], "operator without a shape", "- box 0.1 0.1 0.1"))?
+            .clone();
+        let (word, call_args) = match t.s.find('(') {
+            Some(p) if !t.s.starts_with('(') => (t.s[..p].to_string(), Some(t.s[p..].to_string())),
+            _ => (t.s.clone(), None),
+        };
+        if let Some(def) = self.defs.get(&word).cloned() {
+            return self.call(l, &t, def, call_args, k + 1, op);
+        }
+        let mut prim_name = word.to_ascii_lowercase();
+        if !PRIM_NAMES.contains(&prim_name.as_str()) {
+            let mut cands: Vec<&str> = PRIM_NAMES.to_vec();
+            cands.extend(STATEMENTS);
+            let defs: Vec<String> = self.defs.keys().cloned().collect();
+            cands.extend(defs.iter().map(|s| s.as_str()));
+            match nearest(&word, cands.iter().copied()) {
+                Some(n) if PRIM_NAMES.contains(&n) => {
+                    self.warn(l, format!("unknown shape '{word}', using '{n}'"));
+                    prim_name = n.to_string();
+                }
+                Some(n) if self.defs.contains_key(n) => {
+                    self.warn(l, format!("unknown word '{word}', using '{n}'"));
+                    let def = self.defs.get(n).cloned().expect("def");
+                    return self.call(l, &t, def, call_args, k + 1, op);
+                }
+                Some("part") => {
+                    self.warn(l, format!("unknown word '{word}', using 'part'"));
+                    let mut l2 = l.clone();
+                    l2.toks[k].s = "part".into();
+                    return self.part(&l2);
+                }
+                Some(n) => {
+                    return Err(self.err(l, &t, format!("unknown word '{word}'"), format!("did you mean '{n}'?")));
+                }
+                None => {
+                    return Err(self.err(
+                        l,
+                        &t,
+                        format!("unknown word '{word}'"),
+                        format!("a line starts with a shape ({}), part, let, def or use", PRIM_NAMES.join(" ")),
+                    ));
+                }
+            }
+        }
+        let need = prim_need(&prim_name);
+        let start = k + 1 + usize::from(prim_name == "ext" || prim_name == "lathe");
+        let mut c = 0;
+        while let Some(a) = l.toks.get(start + c) {
+            if is_keyword(&a.s) || a.s.contains('=') || a.s.starts_with('~') || a.s.starts_with('"') {
+                break;
+            }
+            if !expr::looks_numeric(&a.s) && expr::eval(&a.s, &ScopeView(&self.scopes)).is_err() {
+                break;
+            }
+            c += 1;
+        }
+        let patched;
+        let l = if c == need + 3 {
+            self.warn(l, format!("{prim_name} takes {need} value(s); the 3 extra values are read as 'at x y z'"));
+            let mut l2 = l.clone();
+            l2.toks.insert(start + need, Tok { s: "at".into(), col: l.toks[start + need].col });
+            patched = l2;
+            &patched
+        } else {
+            l
+        };
+        let (prim, next) = self.prim(l, &prim_name, k + 1)?;
+        let mods = self.mods(l, next, false)?;
+        if self.cur.is_none() {
+            let name = self.scene.name.clone();
+            self.scene.parts.push(Part {
+                name,
+                parent: None,
+                pivot: None,
+                mat: self.frames.iter().rev().find_map(|f| f.mat.clone()).unwrap_or_default(),
+                blend: 0.0,
+                detail: Detail::Mid,
+                bodies: Vec::new(),
+                line: l.no,
+                file: l.file.clone(),
+            });
+            self.cur = Some(self.scene.parts.len() - 1);
+            self.part_outer = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
+        }
+        let mut mods = mods;
+        if mods.round == 0.0 && mods.bevel == 0.0 {
+            mods.round = self.part_defaults.0;
+            mods.bevel = self.part_defaults.1;
+        }
+        mods.seg = mods.seg.or(self.part_defaults.2);
+        let mut copies = mods.copies();
+        copies = cross(&self.part_outer, &copies);
+        let cur = self.cur.unwrap_or(0);
+        let mut mat = mods.mat.clone().or_else(|| self.frames.iter().rev().find_map(|f| f.mat.clone()));
+        if !mods.mat_params.is_empty() {
+            let mut m = mat.clone().unwrap_or_else(|| self.scene.parts[cur].mat.clone());
+            self.apply_mat_params(l, &mut m, &mods.mat_params)?;
+            mat = Some(m);
+        }
+        if op == Op::Add
+            && let Some(b) = mods.blend
+        {
+            let p = &mut self.scene.parts[cur];
+            p.blend = p.blend.max(b);
+        }
+        self.scene.parts[cur].bodies.push(Body {
+            op,
+            prim,
+            copies,
+            round: mods.round,
+            bevel: mods.bevel,
+            seg: mods.seg,
+            mat,
+            line: l.no,
+            file: l.file.clone(),
+        });
+        Ok(())
+    }
+
+    fn call(&mut self, l: &Line, t: &Tok, def: Arc<Def>, call_args: Option<String>, mut k: usize, op: Op) -> Res<()> {
+        if self.depth > 32 {
+            return Err(self.err(l, t, "macro calls nest too deep", "a def probably calls itself"));
+        }
+        let mut vals = Vec::new();
+        if let Some(a) = call_args {
+            let inner = a.trim_start_matches('(').trim_end_matches(')');
+            for part in split_top(inner) {
+                vals.push(self.num_str(l, t.col, part.trim())?);
+            }
+        } else {
+            while vals.len() < def.params.len() {
+                let Some(a) = l.toks.get(k).cloned() else { break };
+                if is_keyword(&a.s) || a.s.contains('=') {
+                    break;
+                }
+                vals.push(self.num(l, &a)?);
+                k += 1;
+            }
+        }
+        if vals.len() != def.params.len() {
+            return Err(self.err(
+                l,
+                t,
+                format!("{} needs {} value(s) ({}), got {}", t.s, def.params.len(), def.params.join(" "), vals.len()),
+                format!("{} {}", t.s.split('(').next().unwrap_or(""), vec!["0.1"; def.params.len()].join(" ")),
+            ));
+        }
+        let mods = self.mods(l, k, false)?;
+        if op != Op::Add {
+            return Err(self.err(l, t, "cannot subtract a def call", "write the - line inside the def"));
+        }
+        let mut scope = HashMap::new();
+        for (p, v) in def.params.iter().zip(vals) {
+            scope.insert(p.clone(), v as f64);
+        }
+        let mut mat = mods.mat.clone();
+        if !mods.mat_params.is_empty() {
+            let mut m = mat.clone().unwrap_or_default();
+            self.apply_mat_params(l, &mut m, &mods.mat_params)?;
+            mat = Some(m);
+        }
+        self.scopes.push(scope);
+        self.frames.push(Frame { copies: mods.copies(), mat });
+        self.depth += 1;
+        let before_outer = self.part_outer.clone();
+        // bodies of the def are placed with the call transform on top of the part transform
+        let frame_copies = self.frames.last().map(|f| f.copies.clone()).unwrap_or_default();
+        self.part_outer = cross(&before_outer, &frame_copies);
+        let cur_before = self.cur;
+        self.run(&def.lines);
+        if self.cur == cur_before {
+            self.part_outer = before_outer;
+        }
+        self.depth -= 1;
+        self.frames.pop();
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn prim(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
+        let need = prim_need(name) + usize::from(name == "ext" || name == "lathe");
+        let mut vals = Vec::new();
+        let mut shape = None;
+        let mut i = k;
+        let first_tok = &l.toks[k - 1];
+        if name == "ext" || name == "lathe" {
+            let Some(st) = l.toks.get(i).cloned().filter(|t| t.s.starts_with('"')) else {
+                return Err(self.err(l, first_tok, format!("{name} needs a 2D profile in quotes"), prim_usage(name)));
+            };
+            shape = Some(self.shape2(l, &st)?);
+            i += 1;
+        }
+        let nnum = if shape.is_some() { need - 1 } else { need };
+        while vals.len() < nnum {
+            let Some(a) = l.toks.get(i).cloned() else { break };
+            if is_keyword(&a.s) || a.s.contains('=') || a.s.starts_with('~') {
+                break;
+            }
+            vals.push(self.num(l, &a)?);
+            i += 1;
+        }
+        if vals.len() < nnum {
+            let given = vals.len();
+            for v in vals.iter_mut() {
+                if *v < 0.0 {
+                    *v = -*v;
+                }
+            }
+            let a = vals.first().copied().unwrap_or(match name {
+                "sphere" | "torus" => 0.25,
+                "cyl" | "cone" | "capsule" | "tube" => 0.1,
+                "ext" => 0.1,
+                _ => 0.5,
+            });
+            while vals.len() < nnum {
+                let n = vals.len();
+                let v = match (name, n) {
+                    (_, 0) => a,
+                    ("box" | "wedge", _) => vals[n - 1],
+                    ("plane", _) => a,
+                    ("cyl" | "capsule", 1) => a * 4.0,
+                    ("cone", 1) => 0.0,
+                    ("cone", 2) => a * 2.0,
+                    ("torus", 1) => a * 0.25,
+                    ("tube", 1) => a * 0.1,
+                    ("tube", 2) => a * 2.0,
+                    _ => a,
+                };
+                vals.push(v);
+            }
+            let shown: Vec<String> = vals.iter().map(|v| fmt_num(*v)).collect();
+            self.warn(
+                l,
+                format!(
+                    "{name} needs {nnum} value(s), got {given}; using {name}{} {} (full form: {})",
+                    if shape.is_some() { " \"..\"" } else { "" },
+                    shown.join(" "),
+                    prim_usage(name)
+                ),
+            );
+        }
+        // extra loose numbers: 3 of them are read as a position, others are ignored
+        let loose = {
+            let mut c = 0;
+            while let Some(a) = l.toks.get(i + c) {
+                if is_keyword(&a.s)
+                    || a.s.contains('=')
+                    || a.s.starts_with('~')
+                    || !expr::looks_numeric(&a.s) && expr::eval(&a.s, &ScopeView(&self.scopes)).is_err()
+                {
+                    break;
+                }
+                c += 1;
+            }
+            c
+        };
+        if loose > 0 {
+            self.warn(l, format!("{name} takes {nnum} value(s), extra value(s) ignored (write {})", prim_usage(name)));
+            i += loose;
+        }
+        if name != "cone" && vals.iter().any(|v| *v < 0.0) {
+            self.warn(l, format!("{name} sizes must be positive; using the absolute values"));
+            for v in vals.iter_mut() {
+                *v = v.abs();
+            }
+        }
+        let pos = |v: f32, what: &str, me: &Self| -> Res<f32> {
+            if v > 0.0 {
+                Ok(v)
+            } else {
+                Err(me.err(
+                    l,
+                    first_tok,
+                    format!("{name} {what} must be > 0 (got {v})"),
+                    format!("write {}", prim_usage(name)),
+                ))
+            }
+        };
+        let p = match name {
+            "box" => Prim::Box {
+                w: pos(vals[0], "width", self)?,
+                h: pos(vals[1], "height", self)?,
+                d: pos(vals[2], "depth", self)?,
+            },
+            "wedge" => Prim::Wedge {
+                w: pos(vals[0], "width", self)?,
+                h: pos(vals[1], "height", self)?,
+                d: pos(vals[2], "depth", self)?,
+            },
+            "sphere" => Prim::Sphere { r: pos(vals[0], "radius", self)? },
+            "cyl" => Prim::Cyl { r: pos(vals[0], "radius", self)?, h: pos(vals[1], "height", self)? },
+            "capsule" => Prim::Capsule { r: pos(vals[0], "radius", self)?, h: pos(vals[1], "height", self)? },
+            "cone" => {
+                if vals[0] < 0.0 || vals[1] < 0.0 || vals[0] + vals[1] <= 0.0 {
+                    return Err(self.err(l, first_tok, "cone radii must be >= 0 and not both 0", prim_usage("cone")));
+                }
+                Prim::Cone { r1: vals[0], r2: vals[1], h: pos(vals[2], "height", self)? }
+            }
+            "torus" => {
+                let big = pos(vals[0], "radius R", self)?;
+                let r = pos(vals[1], "tube radius r", self)?;
+                Prim::Torus { big, r: r.min(big * 0.999) }
+            }
+            "tube" => {
+                let r = pos(vals[0], "radius", self)?;
+                let t = pos(vals[1], "wall", self)?;
+                if t >= r {
+                    return Err(self.err(
+                        l,
+                        first_tok,
+                        format!("tube wall {t} must be smaller than radius {r}"),
+                        "tube r wall h, e.g. tube 0.05 0.005 0.3 (or use cyl)",
+                    ));
+                }
+                Prim::Tube { r, t, h: pos(vals[2], "height", self)? }
+            }
+            "plane" => Prim::Plane { w: pos(vals[0], "width", self)?, d: pos(vals[1], "depth", self)? },
+            "ext" => Prim::Ext { shape: shape.unwrap_or(Shape2 { items: vec![] }), h: pos(vals[0], "depth", self)? },
+            _ => {
+                let s = shape.unwrap_or(Shape2 { items: vec![] });
+                if s.items.iter().any(|it| it.polygon(16).iter().any(|p| p[0] < -1e-6)) {
+                    self.warn(l, "lathe profile has x < 0: x is the radius, negative parts are mirrored");
+                }
+                Prim::Lathe { shape: s }
+            }
+        };
+        Ok((p, i))
+    }
+
+    /// 2D profile: `rect w h - circle r at x y + poly x,y x,y ...`
+    fn shape2(&mut self, l: &Line, t: &Tok) -> Res<Shape2> {
+        let inner = t.s.trim_matches('"');
+        let toks: Vec<&str> = inner.split_whitespace().collect();
+        let mut items = Vec::new();
+        let mut i = 0;
+        let mut op = Op::Add;
+        let bad = |me: &Self, msg: String| {
+            me.err(l, t, msg, "profiles: \"rect w h\", \"circle r\", \"rounded w h r\", \"ngon n r\", \"star n r1 r2\", \"poly x,y x,y ...\", join with + or -, place with at x y")
+        };
+        while i < toks.len() {
+            let w = toks[i];
+            match w {
+                "+" => {
+                    op = Op::Add;
+                    i += 1;
+                    continue;
+                }
+                "-" => {
+                    op = Op::Sub;
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            let argn = match w {
+                "rect" => 2,
+                "circle" => 1,
+                "rounded" => 3,
+                "ngon" => 2,
+                "star" => 3,
+                "poly" => 0,
+                _ => {
+                    let hint = nearest(w, ["rect", "circle", "rounded", "ngon", "star", "poly"])
+                        .map(|s| format!(" (did you mean {s}?)"))
+                        .unwrap_or_default();
+                    return Err(bad(self, format!("unknown profile word '{w}'{hint}")));
+                }
+            };
+            i += 1;
+            let mut a = Vec::new();
+            for _ in 0..argn {
+                let Some(s) = toks.get(i) else { return Err(bad(self, format!("{w} needs {argn} values"))) };
+                a.push(self.num_str(l, t.col, s)?);
+                i += 1;
+            }
+            let item = match w {
+                "rect" => Item2::Rect { w: a[0], h: a[1] },
+                "circle" => Item2::Circle { r: a[0] },
+                "rounded" => Item2::Rounded { w: a[0], h: a[1], r: a[2] },
+                "ngon" => Item2::Ngon { n: (a[0] as u32).max(3), r: a[1] },
+                "star" => Item2::Star { n: (a[0] as u32).max(2), r1: a[1], r2: a[2] },
+                _ => {
+                    let mut pts = Vec::new();
+                    while let Some(s) = toks.get(i) {
+                        let Some((x, y)) = s.split_once(',') else { break };
+                        pts.push([self.num_str(l, t.col, x)?, self.num_str(l, t.col, y)?]);
+                        i += 1;
+                    }
+                    if pts.len() < 3 {
+                        return Err(bad(self, "poly needs at least 3 points x,y".into()));
+                    }
+                    Item2::Poly(pts)
+                }
+            };
+            let mut at = [0.0, 0.0];
+            let mut rot = 0.0;
+            loop {
+                match toks.get(i) {
+                    Some(&"at") => {
+                        let (Some(x), Some(y)) = (toks.get(i + 1), toks.get(i + 2)) else {
+                            return Err(bad(self, "at needs x y in a profile".into()));
+                        };
+                        at = [self.num_str(l, t.col, x)?, self.num_str(l, t.col, y)?];
+                        i += 3;
+                    }
+                    Some(&"rot") => {
+                        let Some(x) = toks.get(i + 1) else { return Err(bad(self, "rot needs an angle".into())) };
+                        rot = self.num_str(l, t.col, x)?;
+                        i += 2;
+                    }
+                    _ => break,
+                }
+            }
+            items.push(Shape2Item { op, item, at, rot });
+            op = Op::Add;
+        }
+        if items.first().is_none_or(|i| i.op != Op::Add) {
+            return Err(bad(self, "profile must start with a shape".into()));
+        }
+        Ok(Shape2 { items })
+    }
+
+    fn mods(&mut self, l: &Line, start: usize, part_line: bool) -> Res<Mods> {
+        let mut m = Mods::default();
+        let toks = l.toks.clone();
+        let mut i = start;
+        let n_args = |i: usize, max: usize| -> usize {
+            let mut c = 0;
+            while c < max {
+                match toks.get(i + 1 + c) {
+                    Some(t) if !is_keyword(&t.s) && !t.s.contains('=') && !t.s.starts_with('~') => c += 1,
+                    _ => break,
+                }
+            }
+            c
+        };
+        while i < toks.len() {
+            let t = &toks[i];
+            let w = t.s.as_str();
+            if let Some(k) = w.strip_prefix('~') {
+                m.blend = Some(if k.is_empty() { 0.02 } else { self.num_str(l, t.col + 1, k)?.max(0.0) });
+                i += 1;
+                continue;
+            }
+            if let Some(p) = w.find('=')
+                && !w.starts_with('"')
+            {
+                let key = w[..p].to_ascii_lowercase();
+                let val = Tok { s: w[p + 1..].to_string(), col: t.col + p as u32 + 1 };
+                match key.as_str() {
+                    "mat" => {
+                        m.mat = Some(self.mat_name(l, &val)?);
+                    }
+                    "parent" => m.parent = Some(val.s.trim_matches('"').to_string()),
+                    "detail" => {
+                        m.detail = Some(match val.s.as_str() {
+                            "low" => Detail::Low,
+                            "mid" => Detail::Mid,
+                            "high" => Detail::High,
+                            _ => {
+                                return Err(self.err(
+                                    l,
+                                    &val,
+                                    format!("detail '{}' unknown", val.s),
+                                    "detail=low|mid|high",
+                                ));
+                            }
+                        })
+                    }
+                    "seg" => m.seg = Some(self.num(l, &val)?.round().clamp(3.0, 256.0) as u32),
+                    "round" => m.round = self.num(l, &val)?.max(0.0),
+                    "bevel" => m.bevel = self.num(l, &val)?.max(0.0),
+                    "blend" | "smooth" => m.blend = Some(self.num(l, &val)?.max(0.0)),
+                    "tint" | "scale" | "wear" | "dirt" | "age" | "rough" | "metal" | "emit" | "tex" | "normal"
+                    | "color" => m.mat_params.push((key, val)),
+                    _ => {
+                        let keys = [
+                            "mat", "parent", "detail", "seg", "round", "bevel", "blend", "tint", "scale", "wear",
+                            "dirt", "age", "rough", "metal", "emit", "tex", "normal", "color",
+                        ];
+                        match nearest(&key, keys) {
+                            Some(k2) => {
+                                self.warn(l, format!("unknown setting '{key}=', using '{k2}='"));
+                                let mut l2 = l.clone();
+                                let mut toks2 = toks.clone();
+                                toks2[i].s = format!("{k2}={}", &w[p + 1..]);
+                                l2.toks = toks2;
+                                let rest = self.mods(&l2, i, part_line)?;
+                                merge_mods(&mut m, rest);
+                                return Ok(m);
+                            }
+                            None => {
+                                self.warn(l, format!("unknown setting '{key}=' ignored (known: mat= parent= detail= seg= tint= scale= wear= dirt= age= rough= metal= emit= tex=)"));
+                            }
+                        }
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            let lw = w.to_ascii_lowercase();
+            match lw.as_str() {
+                "at" | "pivot" => {
+                    let c = n_args(i, 3);
+                    if c == 0 {
+                        return Err(self.err(l, t, format!("{lw} needs x y z"), format!("{lw} 0 0.5 0")));
+                    }
+                    let mut v = [0.0f32; 3];
+                    for (k, slot) in v.iter_mut().enumerate().take(c) {
+                        *slot = self.num(l, &toks[i + 1 + k])?;
+                    }
+                    if c < 3 {
+                        self.warn(l, format!("{lw} needs x y z, got {c} value(s); missing ones are 0"));
+                    }
+                    let v = v3(v[0], v[1], v[2]);
+                    if lw == "at" {
+                        m.at = v;
+                    } else {
+                        m.pivot = Some(v);
+                    }
+                    i += 1 + c;
+                }
+                "rot" => {
+                    let c = n_args(i, 3);
+                    match c {
+                        0 => {
+                            return Err(self.err(
+                                l,
+                                t,
+                                "rot needs x y z in degrees",
+                                "rot 0 90 0  (or rotx 90 / roty 90 / rotz 90)",
+                            ));
+                        }
+                        1 => {
+                            let a = self.num(l, &toks[i + 1])?;
+                            self.warn(l, format!("rot with one angle is read as rot 0 {} 0 (around Y)", fmt_num(a)));
+                            m.rot = v3(0.0, a, 0.0);
+                        }
+                        2 => {
+                            m.rot = v3(self.num(l, &toks[i + 1])?, self.num(l, &toks[i + 2])?, 0.0);
+                            self.warn(l, "rot needs x y z; z set to 0");
+                        }
+                        _ => {
+                            m.rot =
+                                v3(self.num(l, &toks[i + 1])?, self.num(l, &toks[i + 2])?, self.num(l, &toks[i + 3])?)
+                        }
+                    }
+                    i += 1 + c;
+                }
+                "rotx" | "roty" | "rotz" => {
+                    if n_args(i, 1) < 1 {
+                        return Err(self.err(l, t, format!("{lw} needs an angle"), format!("{lw} 90")));
+                    }
+                    let a = self.num(l, &toks[i + 1])?;
+                    match lw.as_str() {
+                        "rotx" => m.rot.x = a,
+                        "roty" => m.rot.y = a,
+                        _ => m.rot.z = a,
+                    }
+                    i += 2;
+                }
+                "scale" => {
+                    let c = n_args(i, 3);
+                    m.scale = Some(match c {
+                        1 | 2 => {
+                            if c == 2 {
+                                return Err(self.err(l, t, "scale takes 1 or 3 values", "scale 2  or  scale 1 2 1"));
+                            }
+                            V3::splat(self.num(l, &toks[i + 1])?)
+                        }
+                        3 => v3(self.num(l, &toks[i + 1])?, self.num(l, &toks[i + 2])?, self.num(l, &toks[i + 3])?),
+                        _ => return Err(self.err(l, t, "scale needs a value", "scale 2  or  scale 1 2 1")),
+                    });
+                    i += 1 + c;
+                }
+                "round" | "bevel" | "seg" => {
+                    if n_args(i, 1) < 1 {
+                        return Err(self.err(
+                            l,
+                            t,
+                            format!("{lw} needs a value"),
+                            format!("{lw} {}", if lw == "seg" { "16" } else { "0.01" }),
+                        ));
+                    }
+                    let v = self.num(l, &toks[i + 1])?;
+                    match lw.as_str() {
+                        "round" => m.round = v.max(0.0),
+                        "bevel" => m.bevel = v.max(0.0),
+                        _ => m.seg = Some(v.round().clamp(3.0, 256.0) as u32),
+                    }
+                    i += 2;
+                }
+                "mirror" => {
+                    let Some(a) = toks.get(i + 1) else {
+                        return Err(self.err(l, t, "mirror needs axes", "mirror x  or  mirror xz"));
+                    };
+                    let mut mask = 0u8;
+                    for ch in a.s.chars() {
+                        mask |= match ch {
+                            'x' | 'X' => 1,
+                            'y' | 'Y' => 2,
+                            'z' | 'Z' => 4,
+                            _ => {
+                                return Err(self.err(
+                                    l,
+                                    a,
+                                    format!("mirror axes are x, y, z (got '{}')", a.s),
+                                    "mirror x  or  mirror xz",
+                                ));
+                            }
+                        };
+                    }
+                    m.mirror = mask;
+                    i += 2;
+                }
+                "rep" => {
+                    let c = n_args(i, 4);
+                    if c < 4 {
+                        return Err(self.err(
+                            l,
+                            t,
+                            "rep needs n dx dy dz",
+                            "rep 5 0.1 0 0  (5 copies, 0.1 apart in x)",
+                        ));
+                    }
+                    let n = self.num(l, &toks[i + 1])?.round().clamp(1.0, 1000.0) as u32;
+                    let d = v3(self.num(l, &toks[i + 2])?, self.num(l, &toks[i + 3])?, self.num(l, &toks[i + 4])?);
+                    m.rep = Some((n, d));
+                    i += 5;
+                }
+                "ring" => {
+                    let c = n_args(i, 2);
+                    if c < 2 {
+                        return Err(self.err(
+                            l,
+                            t,
+                            "ring needs n r",
+                            "ring 6 0.3  (6 copies on a circle of radius 0.3 around Y)",
+                        ));
+                    }
+                    let n = self.num(l, &toks[i + 1])?.round().clamp(1.0, 1000.0) as u32;
+                    let r = self.num(l, &toks[i + 2])?;
+                    m.ring = Some((n, r));
+                    i += 3;
+                }
+                "mat" => {
+                    let Some(v) = toks.get(i + 1) else {
+                        return Err(self.err(l, t, "mat needs a name", "mat oak  or  mat #c83a2a"));
+                    };
+                    m.mat = Some(self.mat_name(l, v)?);
+                    i += 2;
+                }
+                _ => {
+                    if part_line && is_keyword(&lw) {
+                        return Err(self.err(
+                            l,
+                            t,
+                            format!("'{w}' not allowed here"),
+                            "part name [mat=..] [~k] [parent=p] [pivot x y z]",
+                        ));
+                    }
+                    // a bare material or colour name: treat as mat
+                    if crate::material::is_preset(lw.split('(').next().unwrap_or("")) || parse_color(&lw).is_some() {
+                        m.mat = Some(self.mat_name(l, t)?);
+                        i += 1;
+                        continue;
+                    }
+                    let cands = [
+                        "at", "rot", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot", "rotx",
+                        "roty", "rotz",
+                    ];
+                    if expr::looks_numeric(w) {
+                        self.warn(l, format!("extra value '{w}' ignored (modifiers: at rot scale round bevel seg mirror rep ring mat)"));
+                        i += 1;
+                        continue;
+                    }
+                    if let Some(c) = nearest(w, cands) {
+                        self.warn(l, format!("unknown word '{w}', using '{c}'"));
+                        let mut l2 = l.clone();
+                        let mut toks2 = toks.clone();
+                        toks2[i].s = c.to_string();
+                        l2.toks = toks2;
+                        let rest = self.mods(&l2, i, part_line)?;
+                        merge_mods(&mut m, rest);
+                        return Ok(m);
+                    }
+                    if let Some((n, _, _)) = crate::material::lookup(w) {
+                        self.warn(l, format!("unknown word '{w}', using material '{n}'"));
+                        m.mat = Some(self.mat_name(l, &Tok { s: n.to_string(), col: t.col })?);
+                        i += 1;
+                        continue;
+                    }
+                    return Err(self.err(l, t, format!("unknown word '{w}'"), "modifiers: at x y z, rot x y z, scale s, round r, bevel r, seg n, mirror xz, rep n dx dy dz, ring n r, mat name"));
+                }
+            }
+        }
+        Ok(m)
+    }
+
+    fn mat_name(&mut self, l: &Line, t: &Tok) -> Res<MatSpec> {
+        let s = t.s.as_str();
+        let mut spec = MatSpec::default();
+        if s.starts_with('"') {
+            spec.base = MatBase::Custom { albedo: resolve_rel(&l.file, s.trim_matches('"')), normal: None };
+            return Ok(spec);
+        }
+        if let Some(c) = parse_color(s)
+            && (s.starts_with('#') || !crate::material::is_preset(&s.to_ascii_lowercase()))
+        {
+            spec.base = MatBase::Color(c);
+            return Ok(spec);
+        }
+        let (name, arg) = match s.find('(') {
+            Some(p) => (s[..p].to_ascii_lowercase(), Some(s[p + 1..].trim_end_matches(')').to_string())),
+            None => (s.to_ascii_lowercase(), None),
+        };
+        let color = match &arg {
+            Some(a) => Some(
+                parse_color(a.trim())
+                    .ok_or_else(|| self.err(l, t, format!("bad colour '{a}'"), "use #rrggbb or a name like red"))?,
+            ),
+            None => None,
+        };
+        if crate::material::is_preset(&name) {
+            spec.base = MatBase::Preset { name, color };
+            return Ok(spec);
+        }
+        match crate::material::lookup(&name) {
+            Some((p, c, _)) => {
+                let shown = match c {
+                    Some(_) => format!(
+                        "{p}({})",
+                        name.split(['_', '-'])
+                            .filter(|w| !crate::material::is_preset(w) && crate::material::mat_synonym(w).is_none())
+                            .collect::<Vec<_>>()
+                            .join("_")
+                    ),
+                    None => p.to_string(),
+                };
+                self.warn(l, format!("material '{name}' -> '{shown}'"));
+                spec.base = MatBase::Preset { name: p.to_string(), color: color.or(c) };
+            }
+            None => {
+                self.warn(l, format!("unknown material '{name}', using plastic (list: wisply-forge mats)"));
+            }
+        }
+        Ok(spec)
+    }
+
+    fn apply_mat_params(&mut self, l: &Line, m: &mut MatSpec, params: &[(String, Tok)]) -> Res<()> {
+        for (k, v) in params {
+            match k.as_str() {
+                "tint" | "color" => {
+                    let c = parse_color(v.s.trim_matches('"')).ok_or_else(|| {
+                        self.err(l, v, format!("bad colour '{}'", v.s), "use #rrggbb or a name like red")
+                    })?;
+                    if k == "color" {
+                        if let MatBase::Preset { color, .. } = &mut m.base {
+                            *color = Some(c);
+                        } else {
+                            m.base = MatBase::Color(c);
+                        }
+                    } else {
+                        m.tint = Some(c);
+                    }
+                }
+                "scale" => m.scale = self.num(l, v)?.clamp(0.05, 50.0),
+                "wear" => m.wear = Some(self.num(l, v)?.clamp(0.0, 1.0)),
+                "dirt" => m.dirt = Some(self.num(l, v)?.clamp(0.0, 1.0)),
+                "age" => m.age = Some(self.num(l, v)?.clamp(0.0, 1.0)),
+                "rough" => m.rough = Some(self.num(l, v)?.clamp(0.0, 1.0)),
+                "metal" => m.metal = Some(self.num(l, v)?.clamp(0.0, 1.0)),
+                "emit" => m.emit = Some(self.num(l, v)?.max(0.0)),
+                "tex" => {
+                    let t = self.num(l, v)? as u32;
+                    m.tex = t.clamp(64, 4096).next_power_of_two();
+                }
+                "normal" => {
+                    if let MatBase::Custom { normal, .. } = &mut m.base {
+                        *normal = Some(resolve_rel(&l.file, v.s.trim_matches('"')));
+                    } else {
+                        self.warn(l, "normal= only works with a custom texture: mat \"albedo.png\" normal=\"n.png\"");
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        // parents must exist
+        let names: Vec<String> = self.scene.parts.iter().map(|p| p.name.clone()).collect();
+        for i in 0..self.scene.parts.len() {
+            let p = &self.scene.parts[i];
+            if let Some(par) = &p.parent
+                && (!names.contains(par) || par == &p.name)
+            {
+                let hint = match nearest(par, names.iter().map(|s| s.as_str())) {
+                    Some(n) if n != p.name => format!("did you mean parent={n}?"),
+                    _ => "parent= must name another part".into(),
+                };
+                let d = Diag::error(&p.file, p.line, 1, format!("unknown parent '{par}'"), hint);
+                self.diags.push(d);
+            }
+        }
+        // cycles
+        for i in 0..self.scene.parts.len() {
+            let mut seen = 0;
+            let mut cur = self.scene.parts[i].parent.clone();
+            while let Some(c) = cur {
+                seen += 1;
+                if seen > self.scene.parts.len() {
+                    let p = &self.scene.parts[i];
+                    let d = Diag::error(&p.file, p.line, 1, "parent loop", "parents must form a tree");
+                    self.diags.push(d);
+                    break;
+                }
+                cur = self.scene.parts.iter().find(|p| p.name == c).and_then(|p| p.parent.clone());
+            }
+        }
+        let empty: Vec<(Arc<str>, u32, String)> = self
+            .scene
+            .parts
+            .iter()
+            .filter(|p| p.bodies.is_empty())
+            .map(|p| (p.file.clone(), p.line, p.name.clone()))
+            .collect();
+        for (f, line, name) in empty {
+            self.diags.push(Diag::warn(&f, line, format!("part '{name}' has no shapes")));
+        }
+        self.scene.parts.retain(|p| !p.bodies.is_empty());
+        for p in &self.scene.parts {
+            if p.bodies.iter().all(|b| b.op != Op::Add) {
+                let d = Diag::error(
+                    &p.file,
+                    p.line,
+                    1,
+                    format!("part '{}' only subtracts", p.name),
+                    "start with a + shape, then - shapes",
+                );
+                self.diags.push(d);
+            }
+        }
+        if self.scene.parts.is_empty() && !self.diags.iter().any(|d| d.is_error()) {
+            let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
+            self.diags.push(d);
+        }
+        let _ = self.check_only;
+    }
+}
+
+/// Number of numeric values a shape takes (without the profile string).
+fn prim_need(name: &str) -> usize {
+    match name {
+        "box" | "wedge" | "tube" | "cone" => 3,
+        "cyl" | "capsule" | "torus" | "plane" => 2,
+        "ext" | "sphere" => 1,
+        _ => 0,
+    }
+}
+
+/// Short number formatting for messages.
+pub fn fmt_num(v: f32) -> String {
+    let s = format!("{:.4}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".into() } else { s.to_string() }
+}
+
+fn split_top(s: &str) -> Vec<&str> {
+    let mut v = Vec::new();
+    let mut depth = 0;
+    let mut st = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                v.push(&s[st..i]);
+                st = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !s[st..].trim().is_empty() {
+        v.push(&s[st..]);
+    }
+    v
+}
+
+fn resolve_rel(file: &str, rel: &str) -> String {
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return rel.to_string();
+    }
+    Path::new(file).parent().unwrap_or(Path::new(".")).join(p).to_string_lossy().replace('\\', "/")
+}
+
+/// `#rgb`, `#rrggbb` or a colour name, as sRGB 0..1.
+pub fn parse_color(s: &str) -> Option<[f32; 3]> {
+    if let Some(h) = s.strip_prefix('#') {
+        let v = |a: &str| u8::from_str_radix(a, 16).ok().map(|x| x as f32 / 255.0);
+        return match h.len() {
+            3 => {
+                let f = |i: usize| v(&h[i..i + 1].repeat(2));
+                Some([f(0)?, f(1)?, f(2)?])
+            }
+            6 | 8 => Some([v(&h[0..2])?, v(&h[2..4])?, v(&h[4..6])?]),
+            _ => None,
+        };
+    }
+    crate::material::named_color(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn run(src: &str) -> Parsed {
+        parse("t.forge", src, &|_| Err(std::io::Error::other("no")), false)
+    }
+    fn errs(p: &Parsed) -> Vec<String> {
+        p.diags.iter().filter(|d| d.is_error()).map(|d| d.to_string()).collect()
+    }
+
+    const CHAIR: &str = "# kitchen chair
+model chair
+let h = 0.45
+part seat mat=oak_old
+  box 0.44 0.04 0.42 at 0 h 0 round 0.006
+part legs mat=oak_old
+  cyl 0.018 h at 0.19 h/2 0.18 mirror xz
+part back mat=oak_old
+  box 0.44 0.5 0.03 at 0 h+0.27 -0.2 round 0.01
+  - box 0.3 0.12 0.05 at 0 h+0.38 -0.2 round 0.02
+part cushion mat=fabric_wool tint=#7a2020 ~0.02
+  box 0.4 0.03 0.38 at 0 h+0.035 0 round 0.015
+";
+
+    #[test]
+    fn spec_example() {
+        let p = run(CHAIR);
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert_eq!(p.scene.name, "chair");
+        assert_eq!(p.scene.parts.len(), 4);
+        assert_eq!(p.scene.parts[1].bodies[0].copies.len(), 4);
+        assert!(p.scene.parts[2].is_sdf());
+        assert!(p.scene.parts[3].is_sdf());
+        assert_eq!(p.scene.parts[3].mat.tint.map(|t| (t[0] * 255.0).round() as u32), Some(0x7a));
+        let back = &p.scene.parts[2].bodies[1];
+        assert_eq!(back.op, Op::Sub);
+        assert!((back.copies[0].t.y - 0.83).abs() < 1e-5);
+    }
+
+    #[test]
+    fn error_format() {
+        let p = run("part a\n  box 1 2\n");
+        assert!(errs(&p).is_empty());
+        assert!(
+            p.diags[0].to_string().starts_with("t.forge:2: warn box needs 3 value(s), got 2; using box 1 2 2"),
+            "{}",
+            p.diags[0]
+        );
+        let p = run("part a\n  bxo 1 2 3\n");
+        assert!(errs(&p).is_empty() && p.diags[0].msg.contains("using 'box'"), "{:?}", p.diags);
+        let p = run("part a\n  frobnicate 1 2 3\n");
+        assert!(errs(&p)[0].starts_with("t.forge:2:3: error: unknown word 'frobnicate' | hint:"), "{:?}", errs(&p));
+        let p = run("part a\n  box 1 1 1 at 0 hh 0\n");
+        assert!(errs(&p)[0].contains("t.forge:2:18: error: unknown name 'hh'"), "{:?}", errs(&p));
+    }
+
+    #[test]
+    fn material_typo_warns() {
+        let p = run("part a mat=oak_odl\n  box 1 1 1\n");
+        assert!(errs(&p).is_empty());
+        let w: Vec<String> = p.diags.iter().map(|d| d.to_string()).collect();
+        assert!(w[0].contains("t.forge:1: warn material 'oak_odl' -> 'oak_old'"), "{w:?}");
+        assert!(matches!(&p.scene.parts[0].mat.base, MatBase::Preset { name, .. } if name == "oak_old"));
+    }
+
+    #[test]
+    fn forgiving_synonyms_commas_defaults() {
+        let src = "model x\npart a color=red round 0.01\n  cylinder 0.1 at(0, 0.5, 0)\n  cube 0.2 pos 1, 0, 0 rotate 0 90 0\n  ball 0.1 position 0 1\n  box(0.1, 0.2, 0.3)\n";
+        let p = run(&format!("\u{feff}{src}"));
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let b = &p.scene.parts[0].bodies;
+        assert_eq!(b.len(), 4);
+        assert!(matches!(b[0].prim, Prim::Cyl { r, h } if r == 0.1 && h == 0.4));
+        assert!((b[0].copies[0].t.y - 0.5).abs() < 1e-6);
+        assert!(b[0].round > 0.0, "part-line round is the body default");
+        assert!(matches!(b[1].prim, Prim::Box { w, h, d } if w == 0.2 && h == 0.2 && d == 0.2));
+        assert!((b[1].copies[0].t.x - 1.0).abs() < 1e-6);
+        assert!(matches!(b[2].prim, Prim::Sphere { .. }));
+        assert!((b[2].copies[0].t.y - 1.0).abs() < 1e-6);
+        assert!(matches!(b[3].prim, Prim::Box { w, h, d } if w == 0.1 && h == 0.2 && d == 0.3));
+        let p = run("part a mat=wood dirt=0.3 age=0.5 bogus=1\n  box 1 1 1\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert_eq!(p.scene.parts[0].mat.dirt, Some(0.3));
+        assert!(matches!(&p.scene.parts[0].mat.base, MatBase::Preset { name, .. } if name == "oak"));
+    }
+
+    #[test]
+    fn defs_and_calls() {
+        let src = "let s = 0.1\ndef leg(h, r)\n  cyl r h at 0 h/2 0\nend\npart legs\n  leg 0.4 0.02 at 0.2 0 0.2 mirror xz\n  leg(0.5, s/5)\n";
+        let p = run(src);
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let b = &p.scene.parts[0].bodies;
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0].copies.len(), 4);
+        assert!((b[0].copies[0].t.y - 0.2).abs() < 1e-6);
+        assert!((b[0].copies[0].t.x - 0.2).abs() < 1e-6);
+        assert!(matches!(b[1].prim, Prim::Cyl { r, .. } if (r - 0.02).abs() < 1e-6));
+    }
+
+    #[test]
+    fn indented_def_without_end() {
+        let src = "def post(h)\n  box 0.1 h 0.1\npart p\n  post 2 at 1 0 0\n";
+        let p = run(src);
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert_eq!(p.scene.parts[0].bodies.len(), 1);
+    }
+
+    #[test]
+    fn spaces_in_expressions_and_colours() {
+        let p = run(
+            "let h = 1\npart a mat=#c83a2a\n  box 1 1 1 at 0 h + 0.5 0 # comment\n  sphere 0.1 mat red rough=0.6 metal=0\n",
+        );
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert!((p.scene.parts[0].bodies[0].copies[0].t.y - 1.5).abs() < 1e-6);
+        assert!(matches!(p.scene.parts[0].mat.base, MatBase::Color(_)));
+        assert_eq!(p.scene.parts[0].bodies[1].mat.as_ref().and_then(|m| m.rough), Some(0.6));
+    }
+
+    #[test]
+    fn profiles() {
+        let p = run(
+            "part p\n  ext \"rect 0.4 0.3 - circle 0.05 at 0.1 0\" 0.02\n  lathe \"poly 0,0 0.1,0 0.12,0.2 0,0.2\"\n",
+        );
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        match &p.scene.parts[0].bodies[0].prim {
+            Prim::Ext { shape, h } => {
+                assert_eq!(shape.items.len(), 2);
+                assert_eq!(shape.items[1].op, Op::Sub);
+                assert!((h - 0.02).abs() < 1e-6);
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn ring_and_rep() {
+        let p = run("part p\n  box 0.1 0.1 0.1 ring 6 0.5\n  sphere 0.1 rep 3 0.2 0 0\n");
+        let b = &p.scene.parts[0].bodies;
+        assert_eq!(b[0].copies.len(), 6);
+        assert!((b[0].copies[0].t.x - 0.5).abs() < 1e-6);
+        assert_eq!(b[1].copies.len(), 3);
+        assert!((b[1].copies[2].t.x - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hierarchy_errors() {
+        let p = run("part a\n  box 1 1 1\npart b parent=aa\n  box 1 1 1\n");
+        assert!(errs(&p)[0].contains("did you mean parent=a"), "{:?}", errs(&p));
+    }
+}

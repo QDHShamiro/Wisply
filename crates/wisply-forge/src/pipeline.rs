@@ -1,0 +1,485 @@
+//! Build pipeline: source -> scene -> meshed model -> exports, plus the one-line result.
+
+use crate::diag::Diag;
+use crate::lang::{self, fmt_num};
+use crate::material::{self, Material};
+use crate::math::{Aabb, V3, Xf, v3};
+use crate::mesh::{self, Mesh, Raw};
+use crate::scene::{Detail, Op, Origin, Part, Prim, Scene};
+use crate::sdf;
+use std::path::{Path, PathBuf};
+
+/// One material group of a node.
+#[derive(Clone, Debug)]
+pub struct Prim3 {
+    pub mat: usize,
+    pub mesh: Mesh,
+}
+
+/// A node (one `part`): meshes are relative to `pos` (the pivot in model space).
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub pos: V3,
+    pub prims: Vec<Prim3>,
+    pub closed: bool,
+    pub sdf: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Model {
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub mats: Vec<Material>,
+    pub bounds: Aabb,
+}
+
+impl Model {
+    pub fn tri_count(&self) -> usize {
+        self.nodes.iter().flat_map(|n| &n.prims).map(|p| p.mesh.tri_count()).sum()
+    }
+    /// Local translation of node i relative to its parent.
+    pub fn local_pos(&self, i: usize) -> V3 {
+        let n = &self.nodes[i];
+        match n.parent {
+            Some(p) => n.pos - self.nodes[p].pos,
+            None => n.pos,
+        }
+    }
+    /// All meshes in model space with their material.
+    pub fn world_prims(&self) -> Vec<(usize, Mesh)> {
+        let mut v = Vec::new();
+        for n in &self.nodes {
+            for p in &n.prims {
+                let mut m = p.mesh.clone();
+                m.translate(n.pos);
+                v.push((p.mat, m));
+            }
+        }
+        v
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BuildOpts {
+    pub outs: Vec<PathBuf>,
+    pub png: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BuildResult {
+    pub ok: bool,
+    pub name: String,
+    pub tris: usize,
+    pub parts: usize,
+    pub mats: usize,
+    pub size: [f32; 3],
+    pub diags: Vec<String>,
+    pub written: Vec<String>,
+    pub checked_only: bool,
+}
+
+impl BuildResult {
+    pub fn text(&self, ms: f64) -> String {
+        let mut s = String::new();
+        if self.ok {
+            let name: String = self.name.chars().take(18).collect();
+            if self.checked_only {
+                s += &format!("ok {name} parts={} check {}ms\n", self.parts, fmt_ms(ms));
+            } else {
+                s += &format!(
+                    "ok {name} tris={} parts={} mats={} size={}x{}x{} {}ms\n",
+                    self.tris,
+                    self.parts,
+                    self.mats,
+                    fmt_num2(self.size[0]),
+                    fmt_num2(self.size[1]),
+                    fmt_num2(self.size[2]),
+                    fmt_ms(ms)
+                );
+            }
+        }
+        for d in &self.diags {
+            s += d;
+            s.push('\n');
+        }
+        s
+    }
+    pub fn json(&self, ms: f64) -> String {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let list = |v: &[String]| v.iter().map(|d| format!("\"{}\"", esc(d))).collect::<Vec<_>>().join(",");
+        format!(
+            "{{\"ok\":{},\"name\":\"{}\",\"tris\":{},\"parts\":{},\"mats\":{},\"size\":[{},{},{}],\"ms\":{},\"messages\":[{}],\"files\":[{}]}}",
+            self.ok,
+            esc(&self.name),
+            self.tris,
+            self.parts,
+            self.mats,
+            fmt_num(self.size[0]),
+            fmt_num(self.size[1]),
+            fmt_num(self.size[2]),
+            fmt_ms(ms),
+            list(&self.diags),
+            list(&self.written)
+        )
+    }
+}
+
+fn fmt_ms(ms: f64) -> String {
+    if ms < 10.0 { format!("{:.1}", ms) } else { format!("{:.0}", ms) }
+}
+
+fn fmt_num2(v: f32) -> String {
+    let s = format!("{:.2}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() { "0".into() } else { s.to_string() }
+}
+
+fn loader(p: &Path) -> std::io::Result<String> {
+    crate::disk_loader(p)
+}
+
+/// Parse + validate only.
+pub fn check(file: &str, text: &str) -> BuildResult {
+    let parsed = lang::parse(file, text, &loader, true);
+    let mut r = BuildResult {
+        name: parsed.scene.name.clone(),
+        parts: parsed.scene.parts.len(),
+        checked_only: true,
+        ..Default::default()
+    };
+    r.ok = !parsed.diags.iter().any(|d| d.is_error());
+    r.diags = sorted(&parsed.diags);
+    r
+}
+
+fn sorted(d: &[Diag]) -> Vec<String> {
+    // errors first, then warnings, each in source order
+    let mut v: Vec<&Diag> = d.iter().collect();
+    v.sort_by_key(|d| !d.is_error());
+    v.iter().map(|d| d.to_string()).collect()
+}
+
+/// Parse and mesh. Errors come back as diagnostics.
+pub fn build_model(file: &str, text: &str) -> (Option<Model>, Vec<Diag>) {
+    let parsed = lang::parse(file, text, &loader, false);
+    let mut diags = parsed.diags;
+    if diags.iter().any(|d| d.is_error()) {
+        return (None, diags);
+    }
+    let model = mesh_scene(&parsed.scene, &mut diags);
+    (Some(model), diags)
+}
+
+/// Full build with exports and the preview.
+pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
+    let (model, diags) = build_model(file, text);
+    let mut r = BuildResult { diags: sorted(&diags), ..Default::default() };
+    let Some(model) = model else {
+        return r;
+    };
+    r.name = model.name.clone();
+    r.tris = model.tri_count();
+    r.parts = model.nodes.len();
+    r.mats = model.mats.len();
+    r.size = model.bounds.size().arr();
+    r.ok = true;
+    let needs_tex = opts.outs.iter().any(|o| {
+        let e = ext_of(o);
+        e == "glb" || e == "fbx" || e == "obj"
+    }) || opts.png.is_some();
+    let texs = if needs_tex {
+        let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+        let (t, warns) = crate::tex::bake_all(&model.mats, &dir);
+        r.diags.extend(warns);
+        t
+    } else {
+        Vec::new()
+    };
+    for o in &opts.outs {
+        let res = crate::export::write(&model, &texs, o);
+        match res {
+            Ok(()) => r.written.push(o.to_string_lossy().replace('\\', "/")),
+            Err(e) => {
+                r.ok = false;
+                r.diags.push(format!(
+                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf)",
+                    file,
+                    o.display()
+                ));
+            }
+        }
+    }
+    if let Some(p) = &opts.png {
+        let img = crate::render::preview(&model, &texs, 512);
+        match crate::tex::write_png(p, &img.rgb, img.w, img.h, 3) {
+            Ok(()) => r.written.push(p.to_string_lossy().replace('\\', "/")),
+            Err(e) => {
+                r.ok = false;
+                r.diags.push(format!(
+                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder",
+                    file,
+                    p.display()
+                ));
+            }
+        }
+    }
+    r
+}
+
+pub fn ext_of(p: &Path) -> String {
+    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+fn detail_f(d: Detail) -> f32 {
+    match d {
+        Detail::Low => 0.6,
+        Detail::Mid => 1.0,
+        Detail::High => 1.6,
+    }
+}
+
+/// Mesh every part, share materials, apply the origin rule.
+pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
+    let mut mats: Vec<Material> = Vec::new();
+    let mat_index = |spec: &crate::scene::MatSpec, mats: &mut Vec<Material>| -> usize {
+        let key = spec.key();
+        if let Some(i) = mats.iter().position(|m| m.key == key) {
+            return i;
+        }
+        mats.push(material::resolve(spec));
+        mats.len() - 1
+    };
+    // mesh parts in parallel (each part independent)
+    let raws: Vec<Vec<(usize, Raw, bool)>> = {
+        let parts = &scene.parts;
+        let results: Vec<Vec<(usize, Raw, bool)>> = std::thread::scope(|s| {
+            let hs: Vec<_> = parts.iter().map(|p| s.spawn(move || mesh_part_groups(p))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        results
+    };
+    let mut nodes = Vec::new();
+    for (pi, part) in scene.parts.iter().enumerate() {
+        let groups = &raws[pi];
+        let mut by_mat: Vec<(usize, Raw)> = Vec::new();
+        let mut any_sdf = false;
+        for (bi, raw, is_sdf) in groups {
+            any_sdf |= *is_sdf;
+            let spec = part.bodies.get(*bi).and_then(|b| b.mat.clone()).unwrap_or_else(|| part.mat.clone());
+            let mi = mat_index(&spec, &mut mats);
+            match by_mat.iter_mut().find(|(m, _)| *m == mi) {
+                Some((_, r)) => r.append(raw),
+                None => by_mat.push((mi, raw.clone())),
+            }
+        }
+        let mut b = Aabb::EMPTY;
+        for (_, r) in &by_mat {
+            b = b.union(&r.bounds());
+        }
+        let closed = by_mat.iter().all(|(_, r)| r.is_closed());
+        let pos = part.pivot.unwrap_or_else(|| if b.is_empty() { V3::ZERO } else { b.center() });
+        let mut prims = Vec::new();
+        for (mi, mut r) in by_mat {
+            r.transform(&Xf::translate(-pos));
+            let tile = mats[mi].tile;
+            let long = mesh::long_axis(r.bounds().size());
+            let crease = if any_sdf { 50.0 } else { 60.0 };
+            prims.push(Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, tile, long) });
+        }
+        nodes.push(Node { name: part.name.clone(), parent: None, pos, prims, closed, sdf: any_sdf });
+    }
+    // hierarchy
+    for (i, part) in scene.parts.iter().enumerate() {
+        if let Some(pn) = &part.parent {
+            nodes[i].parent = scene.parts.iter().position(|q| &q.name == pn);
+        }
+    }
+    // bounds and origin
+    let mut bounds = Aabb::EMPTY;
+    for n in &nodes {
+        for p in &n.prims {
+            let mut b = p.mesh.bounds();
+            b.min += n.pos;
+            b.max += n.pos;
+            bounds = bounds.union(&b);
+        }
+    }
+    let shift = match scene.origin {
+        Origin::Bottom => v3(0.0, -bounds.min.y, 0.0),
+        Origin::Center => -bounds.center(),
+        Origin::At(p) => -p,
+        Origin::Keep => V3::ZERO,
+    };
+    for n in nodes.iter_mut() {
+        n.pos += shift;
+    }
+    bounds.min += shift;
+    bounds.max += shift;
+    let size = bounds.size().max_elem();
+    if size > 20.0 {
+        diags.push(Diag::warn(
+            &scene.file,
+            1,
+            format!("model is {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
+        ));
+    } else if size < 0.01 && size > 0.0 {
+        diags.push(Diag::warn(
+            &scene.file,
+            1,
+            format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
+        ));
+    }
+    Model { name: scene.name.clone(), nodes, mats, bounds }
+}
+
+/// Bodies of a part as raw shells with their body index (for the material). SDF output gets
+/// its triangles assigned to the nearest add-body.
+pub fn mesh_part_groups(part: &Part) -> Vec<(usize, Raw, bool)> {
+    let det = detail_f(part.detail);
+    let mut out: Vec<(usize, Raw, bool)> = Vec::new();
+    let mut sdf_bodies = vec![false; part.bodies.len()];
+    if part.is_sdf() {
+        if part.bodies.iter().any(|b| b.op == Op::Int) {
+            sdf_bodies.iter_mut().for_each(|s| *s = true);
+        } else {
+            // selective: only add-bodies touching a cutter (or, with ~k, another body) go through the SDF mesher
+            let k = part.blend.max(0.0);
+            let lbs: Vec<Aabb> = part.bodies.iter().map(|b| b.prim.local_bounds()).collect();
+            let copy_boxes: Vec<Vec<Aabb>> = part
+                .bodies
+                .iter()
+                .zip(&lbs)
+                .map(|(b, lb)| b.copies.iter().map(|c| lb.transform(c).grow(k * 0.5 + 1e-4)).collect())
+                .collect();
+            let wb = |i: usize| copy_boxes[i].iter().fold(Aabb::EMPTY, |acc, c| acc.union(c));
+            let cutters: Vec<Aabb> = (0..part.bodies.len()).filter(|&i| part.bodies[i].op != Op::Add).map(wb).collect();
+            for (i, b) in part.bodies.iter().enumerate() {
+                if b.op != Op::Add {
+                    sdf_bodies[i] = true;
+                    continue;
+                }
+                let bb = wb(i);
+                let mut hit = cutters.iter().any(|c| overlaps(c, &bb));
+                if k > 0.0 && !hit {
+                    let cb = &copy_boxes[i];
+                    let self_touch = (0..cb.len()).any(|x| (x + 1..cb.len()).any(|y| overlaps(&cb[x], &cb[y])));
+                    let other = (0..part.bodies.len()).any(|j| {
+                        j != i
+                            && part.bodies[j].op == Op::Add
+                            && copy_boxes[j].iter().any(|o| cb.iter().any(|c| overlaps(c, o)))
+                    });
+                    hit = self_touch || other;
+                }
+                sdf_bodies[i] = hit;
+            }
+        }
+    }
+    for (i, b) in part.bodies.iter().enumerate() {
+        if sdf_bodies[i] || b.op != Op::Add {
+            continue;
+        }
+        let mut round = b.round;
+        let mut bevel = b.bevel;
+        // automatic micro-bevel on sharp boxes: edge highlights for free
+        if round == 0.0
+            && bevel == 0.0
+            && let Prim::Box { w, h, d } = b.prim
+        {
+            bevel = (w.min(h).min(d) * 0.04).min(0.003);
+            if bevel < 0.0005 {
+                bevel = 0.0;
+            }
+        }
+        if round > 0.0 && bevel > 0.0 {
+            round = 0.0;
+        }
+        match crate::exact::shell(&b.prim, round, bevel, b.seg, det) {
+            Some(shell) => {
+                let mut raw = Raw::default();
+                for c in &b.copies {
+                    let mut s = shell.clone();
+                    s.transform(c);
+                    raw.append(&s);
+                }
+                out.push((i, raw, false));
+            }
+            None => sdf_bodies[i] = true,
+        }
+    }
+    if sdf_bodies.iter().any(|s| *s) {
+        let mut sub = part.clone();
+        sub.bodies = part.bodies.iter().enumerate().filter(|(i, _)| sdf_bodies[*i]).map(|(_, b)| b.clone()).collect();
+        let idx: Vec<usize> = (0..part.bodies.len()).filter(|i| sdf_bodies[*i]).collect();
+        if sub.bodies.iter().any(|b| b.op == Op::Add) {
+            let (raw, field) = sdf::mesh_part(&sub);
+            // split triangles by nearest body when bodies carry their own materials
+            let has_mats = sub.bodies.iter().any(|b| b.mat.is_some());
+            if has_mats {
+                let mut groups: Vec<(usize, Raw)> = Vec::new();
+                for t in &raw.tri {
+                    let c = (raw.pos[t[0] as usize] + raw.pos[t[1] as usize] + raw.pos[t[2] as usize]) / 3.0;
+                    let bi = idx[field.nearest_body(c)];
+                    let g = match groups.iter().position(|(b, _)| *b == bi) {
+                        Some(g) => g,
+                        None => {
+                            groups.push((bi, Raw { pos: raw.pos.clone(), tri: Vec::new() }));
+                            groups.len() - 1
+                        }
+                    };
+                    groups[g].1.tri.push(*t);
+                }
+                for (bi, mut g) in groups {
+                    compact(&mut g);
+                    out.push((bi, g, true));
+                }
+            } else {
+                out.push((usize::MAX, raw, true));
+            }
+        }
+    }
+    out
+}
+
+fn overlaps(a: &Aabb, b: &Aabb) -> bool {
+    a.min.x <= b.max.x
+        && a.max.x >= b.min.x
+        && a.min.y <= b.max.y
+        && a.max.y >= b.min.y
+        && a.min.z <= b.max.z
+        && a.max.z >= b.min.z
+}
+
+fn compact(r: &mut Raw) {
+    let mut remap = vec![u32::MAX; r.pos.len()];
+    let mut pos = Vec::new();
+    for t in r.tri.iter_mut() {
+        for v in t.iter_mut() {
+            if remap[*v as usize] == u32::MAX {
+                remap[*v as usize] = pos.len() as u32;
+                pos.push(r.pos[*v as usize]);
+            }
+            *v = remap[*v as usize];
+        }
+    }
+    r.pos = pos;
+}
+
+/// Short statistics of a GLB file.
+pub fn info(p: &Path) -> Result<String, String> {
+    let data = std::fs::read(p).map_err(|e| e.to_string())?;
+    let g = crate::export::glb::read(&data)?;
+    Ok(format!(
+        "{} nodes={} tris={} mats={} textures={} size={}x{}x{} bytes={}",
+        p.file_name().and_then(|s| s.to_str()).unwrap_or("glb"),
+        g.nodes,
+        g.tris,
+        g.mats,
+        g.images,
+        fmt_num2(g.size[0]),
+        fmt_num2(g.size[1]),
+        fmt_num2(g.size[2]),
+        data.len()
+    ))
+}

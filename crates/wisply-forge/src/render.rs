@@ -1,0 +1,574 @@
+//! Software preview renderer: 2×2 views (front, side, top, 3/4), supersampled, with a shadow-mapped
+//! key light, hemisphere ambient, screen-space AO, GGX specular with an environment for metals,
+//! normal maps, glass blending, ACES tone mapping and view labels.
+
+use crate::material::{Material, srgb_to_lin};
+use crate::math::{V3, v3};
+use crate::pipeline::Model;
+use crate::tex::Tex;
+
+pub struct Img {
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<u8>,
+}
+
+/// One triangle vertex in world space.
+#[derive(Clone, Copy)]
+struct Vx {
+    p: V3,
+    n: V3,
+    t: [f32; 4],
+    uv: [f32; 2],
+}
+
+struct Tri {
+    v: [Vx; 3],
+    mat: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Cam {
+    eye: V3,
+    fwd: V3,
+    right: V3,
+    up: V3,
+    persp: bool,
+    /// ortho: half height in metres; persp: tan(fov/2)
+    scale: f32,
+}
+
+impl Cam {
+    /// World -> (screen x, screen y in -1..1, depth along fwd).
+    fn project(&self, p: V3) -> (f32, f32, f32) {
+        let d = p - self.eye;
+        let z = d.dot(self.fwd);
+        let (x, y) = (d.dot(self.right), d.dot(self.up));
+        if self.persp {
+            let zz = z.max(1e-4);
+            (x / (zz * self.scale), y / (zz * self.scale), z)
+        } else {
+            (x / self.scale, y / self.scale, z)
+        }
+    }
+    fn ray_dir(&self, p: V3) -> V3 {
+        if self.persp { (p - self.eye).norm() } else { self.fwd }
+    }
+}
+
+fn look(eye: V3, target: V3, persp: bool, scale: f32) -> Cam {
+    let fwd = (target - eye).norm();
+    let wup = if fwd.y.abs() > 0.99 { v3(0.0, 0.0, -1.0) } else { v3(0.0, 1.0, 0.0) };
+    let right = fwd.cross(wup).norm();
+    let up = right.cross(fwd);
+    Cam { eye, fwd, right, up, persp, scale }
+}
+
+// ---------------------------------------------------------------- shadow map
+
+struct Shadow {
+    cam: Cam,
+    n: usize,
+    depth: Vec<f32>,
+}
+
+impl Shadow {
+    fn build(tris: &[Tri], center: V3, radius: f32, l: V3) -> Shadow {
+        let n = 1024;
+        let cam = look(center + l * (radius * 4.0), center, false, radius * 1.05);
+        let mut depth = vec![f32::MAX; n * n];
+        for t in tris {
+            let q: Vec<(f32, f32, f32)> =
+                t.v.iter()
+                    .map(|v| cam.project(v.p))
+                    .map(|(x, y, z)| ((x * 0.5 + 0.5) * n as f32, (0.5 - y * 0.5) * n as f32, z))
+                    .collect();
+            raster(&q, n, n, |x, y, _b, z| {
+                let i = y * n + x;
+                if z < depth[i] {
+                    depth[i] = z;
+                }
+            });
+        }
+        Shadow { cam, n, depth }
+    }
+    /// 1 = lit, 0 = shadowed (3×3 PCF).
+    fn lit(&self, p: V3, bias: f32) -> f32 {
+        let (x, y, z) = self.cam.project(p);
+        let fx = (x * 0.5 + 0.5) * self.n as f32;
+        let fy = (0.5 - y * 0.5) * self.n as f32;
+        let mut s = 0.0;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (ix, iy) = (
+                    (fx as i32 + dx).clamp(0, self.n as i32 - 1) as usize,
+                    (fy as i32 + dy).clamp(0, self.n as i32 - 1) as usize,
+                );
+                if z - bias <= self.depth[iy * self.n + ix] {
+                    s += 1.0;
+                }
+            }
+        }
+        s / 9.0
+    }
+}
+
+/// Rasterize a screen triangle; calls `f(x, y, bary, depth)` per covered pixel centre.
+fn raster(q: &[(f32, f32, f32)], w: usize, h: usize, mut f: impl FnMut(usize, usize, [f32; 3], f32)) {
+    let (a, b, c) = (q[0], q[1], q[2]);
+    let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    if area.abs() < 1e-9 {
+        return;
+    }
+    let minx = a.0.min(b.0).min(c.0).floor().max(0.0) as i32;
+    let maxx = a.0.max(b.0).max(c.0).ceil().min(w as f32 - 1.0) as i32;
+    let miny = a.1.min(b.1).min(c.1).floor().max(0.0) as i32;
+    let maxy = a.1.max(b.1).max(c.1).ceil().min(h as f32 - 1.0) as i32;
+    if minx > maxx || miny > maxy {
+        return;
+    }
+    let inv = 1.0 / area;
+    for y in miny..=maxy {
+        let py = y as f32 + 0.5;
+        for x in minx..=maxx {
+            let px = x as f32 + 0.5;
+            let w0 = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
+            let w1 = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
+            let w2 = 1.0 - w0 - w1;
+            if w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6 {
+                continue;
+            }
+            let z = w0 * a.2 + w1 * b.2 + w2 * c.2;
+            f(x as usize, y as usize, [w0, w1, w2], z);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- shading
+
+struct Surf {
+    albedo: V3,
+    rough: f32,
+    metal: f32,
+    ao: f32,
+    emit: V3,
+    alpha: f32,
+    n: V3,
+}
+
+fn lin3(c: [f32; 3]) -> V3 {
+    v3(srgb_to_lin(c[0]), srgb_to_lin(c[1]), srgb_to_lin(c[2]))
+}
+
+fn surface(m: &Material, tex: Option<&Tex>, uv: [f32; 2], n: V3, t: [f32; 4]) -> Surf {
+    let mut s = Surf {
+        albedo: v3(m.base[0], m.base[1], m.base[2]),
+        rough: m.rough.clamp(0.03, 1.0),
+        metal: m.metal.clamp(0.0, 1.0),
+        ao: 1.0,
+        emit: v3(m.emissive[0], m.emissive[1], m.emissive[2]),
+        alpha: m.base[3],
+        n,
+    };
+    if let Some(tx) = tex {
+        let (u, v) = (uv[0], -uv[1]);
+        let nn = tx.size;
+        let x = ((u - u.floor()) * nn as f32) as usize % nn;
+        let y = ((v - v.floor()) * nn as f32) as usize % nn;
+        let i = y * nn + x;
+        let b = &tx.base[i * 4..i * 4 + 4];
+        s.albedo = lin3([b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0]).mul(s.albedo);
+        s.alpha *= b[3] as f32 / 255.0;
+        let o = &tx.orm[i * 3..i * 3 + 3];
+        s.ao = o[0] as f32 / 255.0;
+        s.rough = (o[1] as f32 / 255.0 * m.rough).clamp(0.03, 1.0);
+        s.metal = (o[2] as f32 / 255.0 * m.metal).clamp(0.0, 1.0);
+        if let Some(e) = &tx.emit {
+            let ec = lin3([e[i * 3] as f32 / 255.0, e[i * 3 + 1] as f32 / 255.0, e[i * 3 + 2] as f32 / 255.0]);
+            let k = if s.emit.max_elem() > 0.0 { s.emit.max_elem().max(1.0) } else { 1.0 };
+            s.emit = ec * k;
+        }
+        let nm = &tx.nrm[i * 3..i * 3 + 3];
+        let tn = v3(nm[0] as f32 / 127.5 - 1.0, nm[1] as f32 / 127.5 - 1.0, nm[2] as f32 / 127.5 - 1.0);
+        let tt = v3(t[0], t[1], t[2]);
+        if tt.len() > 0.5 {
+            let bt = n.cross(tt) * t[3];
+            let p = tt * tn.x + bt * tn.y + n * tn.z;
+            if p.len() > 1e-6 {
+                s.n = p.norm();
+            }
+        }
+    }
+    s
+}
+
+fn env(r: V3, rough: f32) -> V3 {
+    let y = r.y;
+    let sky = v3(0.75, 0.82, 0.95).lerp(v3(0.35, 0.45, 0.65), y.max(0.0).powf(0.6));
+    let hor = v3(0.95, 0.92, 0.88);
+    let ground = v3(0.16, 0.14, 0.13);
+    let sharp = if y >= 0.0 { hor.lerp(sky, (y * 3.0).min(1.0)) } else { hor.lerp(ground, (-y * 4.0).min(1.0)) };
+    // a soft box light up front-left
+    let sb = (r.dot(v3(-0.45, 0.7, 0.55).norm()) - 0.9).max(0.0) * 25.0;
+    let sharp = sharp + V3::splat(sb);
+    sharp.lerp(v3(0.5, 0.52, 0.55), rough * rough)
+}
+
+fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
+    let n = if s.n.dot(v) < 0.0 { s.n * -1.0 } else { s.n };
+    let nl = n.dot(l).max(0.0);
+    let nv = n.dot(v).max(1e-3);
+    let h = (l + v).norm();
+    let nh = n.dot(h).max(0.0);
+    let a = s.rough * s.rough;
+    let a2 = a * a;
+    let d = a2 / (std::f32::consts::PI * (nh * nh * (a2 - 1.0) + 1.0).powi(2));
+    let k = (s.rough + 1.0).powi(2) / 8.0;
+    let g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    let f0 = V3::splat(0.04).lerp(s.albedo, s.metal);
+    let fr = |c: f32| f0 + (V3::splat(1.0) - f0) * (1.0 - c).powi(5);
+    let f = fr(h.dot(v).max(0.0));
+    let spec = f * (d * g / (4.0 * nv * nl.max(1e-3))).min(40.0);
+    let diff = s.albedo * (1.0 - s.metal);
+    let light = 3.0;
+    let direct = (diff.mul(V3::splat(1.0) - f) + spec) * (nl * lit * light);
+    let ao = s.ao * ssao;
+    let sky = v3(0.5, 0.56, 0.68).lerp(v3(0.28, 0.25, 0.22), (0.5 - n.y * 0.5).clamp(0.0, 1.0));
+    let fill = (n.dot(v3(0.6, 0.3, -0.4).norm()).max(0.0)) * 0.35;
+    let amb = diff.mul(sky * 1.1 + V3::splat(fill)) * ao;
+    let r = v * -1.0 + n * (2.0 * n.dot(v));
+    let fe = f0 + (V3::splat(1.0 - s.rough).max(f0) - f0) * (1.0 - nv).powi(5);
+    let spec_amb = env(r, s.rough).mul(fe) * (ao * (0.35 + 0.65 * lit.max(0.4)));
+    let _ = p;
+    direct + amb + spec_amb + s.emit
+}
+
+fn aces(x: f32) -> f32 {
+    let (a, b, c, d, e) = (2.51, 0.03, 2.43, 0.59, 0.14);
+    ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
+}
+
+fn to_srgb8(c: V3) -> [u8; 3] {
+    let f = |x: f32| (crate::material::lin_to_srgb(aces(x * 0.9)) * 255.0 + 0.5) as u8;
+    [f(c.x), f(c.y), f(c.z)]
+}
+
+// ---------------------------------------------------------------- views
+
+#[derive(Clone, Copy)]
+struct G {
+    depth: f32,
+    tri: u32,
+    b: [f32; 3],
+}
+
+fn render_view(
+    tris: &[Tri],
+    mats: &[Material],
+    texs: &[Option<Tex>],
+    cam: &Cam,
+    sh: &Shadow,
+    l: V3,
+    n: usize,
+    radius: f32,
+    ground_y: f32,
+) -> Vec<V3> {
+    let ss = 2;
+    let w = n * ss;
+    let mut g = vec![G { depth: f32::MAX, tri: u32::MAX, b: [0.0; 3] }; w * w];
+    let mut glass: Vec<usize> = Vec::new();
+    let to_px = |p: V3| {
+        let (x, y, z) = cam.project(p);
+        ((x * 0.5 + 0.5) * w as f32, (0.5 - y * 0.5) * w as f32, z)
+    };
+    for (ti, t) in tris.iter().enumerate() {
+        if mats[t.mat].base[3] < 0.999 || texs.get(t.mat).and_then(|x| x.as_ref()).is_some_and(|x| x.alpha) {
+            glass.push(ti);
+            continue;
+        }
+        let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
+        raster(&q, w, w, |x, y, b, z| {
+            let i = y * w + x;
+            if z < g[i].depth {
+                g[i] = G { depth: z, tri: ti as u32, b };
+            }
+        });
+    }
+    // perspective-correct barycentrics
+    let persp_b = |t: &Tri, b: [f32; 3]| -> [f32; 3] {
+        if !cam.persp {
+            return b;
+        }
+        let iz: Vec<f32> = t.v.iter().map(|v| 1.0 / (v.p - cam.eye).dot(cam.fwd).max(1e-4)).collect();
+        let s = b[0] * iz[0] + b[1] * iz[1] + b[2] * iz[2];
+        [b[0] * iz[0] / s, b[1] * iz[1] / s, b[2] * iz[2] / s]
+    };
+    let interp = |t: &Tri, b: [f32; 3]| -> Vx {
+        let f = |k: usize| b[k];
+        let p = t.v[0].p * f(0) + t.v[1].p * f(1) + t.v[2].p * f(2);
+        let nn = (t.v[0].n * f(0) + t.v[1].n * f(1) + t.v[2].n * f(2)).norm();
+        let tg = [0, 1, 2, 3].map(|c| t.v[0].t[c] * f(0) + t.v[1].t[c] * f(1) + t.v[2].t[c] * f(2));
+        let uv = [0, 1].map(|c| t.v[0].uv[c] * f(0) + t.v[1].uv[c] * f(1) + t.v[2].uv[c] * f(2));
+        Vx { p, n: nn, t: [tg[0], tg[1], tg[2], if tg[3] < 0.0 { -1.0 } else { 1.0 }], uv }
+    };
+    // world positions for AO
+    let mut wp = vec![V3::ZERO; w * w];
+    for i in 0..w * w {
+        if g[i].tri != u32::MAX {
+            let t = &tris[g[i].tri as usize];
+            wp[i] = interp(t, persp_b(t, g[i].b)).p;
+        }
+    }
+    let ao_r = radius * 0.06;
+    let mut out = vec![V3::ZERO; w * w];
+    for y in 0..w {
+        for x in 0..w {
+            let i = y * w + x;
+            // background: ground plane (y = ground_y) or sky gradient
+            let ndc = v3((x as f32 + 0.5) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / w as f32 * 2.0, 0.0);
+            if g[i].tri == u32::MAX {
+                let (ro, rd) = if cam.persp {
+                    (cam.eye, (cam.fwd + cam.right * (ndc.x * cam.scale) + cam.up * (ndc.y * cam.scale)).norm())
+                } else {
+                    (cam.eye + cam.right * (ndc.x * cam.scale) + cam.up * (ndc.y * cam.scale), cam.fwd)
+                };
+                let bg = v3(0.62, 0.66, 0.72).lerp(v3(0.86, 0.87, 0.88), ndc.y * -0.5 + 0.5);
+                let mut c = bg;
+                if rd.y < -1e-3 {
+                    let tt = (ground_y - ro.y) / rd.y;
+                    if tt > 0.0 {
+                        let p = ro + rd * tt;
+                        let d = (v3(p.x, 0.0, p.z)).len() / (radius * 3.0);
+                        let lit = sh.lit(p, radius * 0.004);
+                        let gcol = v3(0.55, 0.54, 0.52) * (0.55 + 0.45 * lit);
+                        // contact AO: darker close to the model footprint
+                        c = gcol.lerp(bg, d.clamp(0.0, 1.0).powf(1.5));
+                    }
+                }
+                out[i] = c;
+                continue;
+            }
+            let t = &tris[g[i].tri as usize];
+            let vx = interp(t, persp_b(t, g[i].b));
+            let m = &mats[t.mat];
+            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()), vx.uv, vx.n, vx.t);
+            let v = cam.ray_dir(vx.p) * -1.0;
+            let bias = radius * 0.004 + radius * 0.01 * (1.0 - vx.n.dot(l).abs());
+            let lit = if vx.n.dot(l) > 0.0 { sh.lit(vx.p + vx.n * (radius * 0.002), bias) } else { 0.0 };
+            // screen-space AO: neighbours in front of the tangent plane occlude
+            let mut occ = 0.0;
+            let mut cnt = 0.0f32;
+            let step = (ao_r / (2.0 * cam.scale * if cam.persp { g[i].depth } else { 1.0 }) * w as f32).clamp(2.0, 24.0)
+                as i32;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
+                for k in [1, 2] {
+                    let (sx, sy) = (x as i32 + dx * step * k / 2, y as i32 + dy * step * k / 2);
+                    if sx < 0 || sy < 0 || sx >= w as i32 || sy >= w as i32 {
+                        continue;
+                    }
+                    let j = sy as usize * w + sx as usize;
+                    if g[j].tri == u32::MAX {
+                        cnt += 1.0;
+                        continue;
+                    }
+                    let d = wp[j] - vx.p;
+                    let dl = d.len();
+                    if dl > 1e-6 && dl < ao_r * 2.5 {
+                        occ += (d.dot(vx.n) / dl - 0.15).max(0.0) * (1.0 - dl / (ao_r * 2.5));
+                    }
+                    cnt += 1.0;
+                }
+            }
+            let ssao = (1.0 - occ / cnt.max(1.0) * 2.2).clamp(0.35, 1.0);
+            out[i] = shade(&s, vx.p, v, l, lit, ssao);
+        }
+    }
+    // glass: forward blend over the opaque result
+    for &ti in &glass {
+        let t = &tris[ti];
+        let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
+        raster(&q, w, w, |x, y, b, z| {
+            let i = y * w + x;
+            if z >= g[i].depth {
+                return;
+            }
+            let vx = interp(t, persp_b(t, b));
+            let m = &mats[t.mat];
+            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()), vx.uv, vx.n, vx.t);
+            let v = cam.ray_dir(vx.p) * -1.0;
+            let c = shade(&s, vx.p, v, l, 1.0, 1.0);
+            let fres = 0.04 + 0.96 * (1.0 - vx.n.dot(v).abs()).powi(5);
+            let a = (s.alpha + fres).clamp(0.0, 1.0);
+            out[i] = out[i].mul(s.albedo.lerp(V3::splat(1.0), 0.3)).lerp(c, a);
+        });
+    }
+    // downsample
+    let mut o = vec![V3::ZERO; n * n];
+    for y in 0..n {
+        for x in 0..n {
+            let mut c = V3::ZERO;
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    c += out[(y * ss + sy) * w + x * ss + sx];
+                }
+            }
+            o[y * n + x] = c / (ss * ss) as f32;
+        }
+    }
+    o
+}
+
+/// 3×5 bitmap glyphs for the view labels.
+fn glyph(c: char) -> [u8; 5] {
+    match c {
+        'F' => [7, 4, 6, 4, 4],
+        'R' => [6, 5, 6, 5, 5],
+        'O' => [7, 5, 5, 5, 7],
+        'N' => [5, 7, 7, 7, 5],
+        'T' => [7, 2, 2, 2, 2],
+        'S' => [7, 4, 7, 1, 7],
+        'I' => [7, 2, 2, 2, 7],
+        'D' => [6, 5, 5, 5, 6],
+        'E' => [7, 4, 6, 4, 7],
+        'P' => [7, 5, 7, 4, 4],
+        '3' => [7, 1, 3, 1, 7],
+        '4' => [5, 5, 7, 1, 1],
+        '/' => [1, 1, 2, 4, 4],
+        _ => [0; 5],
+    }
+}
+
+fn label(img: &mut [u8], w: usize, x0: usize, y0: usize, text: &str) {
+    let sc = 2;
+    for (ci, ch) in text.chars().enumerate() {
+        let g = glyph(ch);
+        for (ry, row) in g.iter().enumerate() {
+            for cx in 0..3 {
+                if row >> (2 - cx) & 1 == 0 {
+                    continue;
+                }
+                for dy in 0..sc {
+                    for dx in 0..sc {
+                        let x = x0 + (ci * 4 + cx) * sc + dx;
+                        let y = y0 + ry * sc + dy;
+                        let i = (y * w + x) * 3;
+                        if i + 2 < img.len() {
+                            img[i..i + 3].copy_from_slice(&[40, 44, 52]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn collect(model: &Model) -> Vec<Tri> {
+    let mut tris = Vec::new();
+    for n in &model.nodes {
+        for p in &n.prims {
+            let m = &p.mesh;
+            let tg = crate::export::tangents(m, true);
+            for c in m.idx.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| {
+                    let i = c[k] as usize;
+                    Vx { p: m.pos[i] + n.pos, n: m.nrm[i].norm(), t: tg[i], uv: m.uv[i] }
+                });
+                tris.push(Tri { v, mat: p.mat });
+            }
+        }
+    }
+    tris
+}
+
+/// Render the 2×2 preview, `size`×`size` pixels in total.
+pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
+    let tris = collect(model);
+    let b = model.bounds;
+    let c = if b.is_empty() { V3::ZERO } else { b.center() };
+    let ext = if b.is_empty() { V3::splat(1.0) } else { b.size() };
+    let radius = (ext.len() * 0.5).max(1e-3);
+    let l = v3(-0.45, 0.85, 0.6).norm();
+    let sh = Shadow::build(&tris, c, radius, l);
+    let half = size / 2;
+    let fit = |a: f32, bb: f32| a.max(bb) * 0.5 * 1.12;
+    let d = radius * 4.0;
+    let cams = [
+        look(c + v3(0.0, 0.0, d), c, false, fit(ext.x, ext.y)),
+        look(c + v3(d, 0.0, 0.0), c, false, fit(ext.z, ext.y)),
+        look(c + v3(0.0, d, 0.0), c, false, fit(ext.x, ext.z)),
+        {
+            let dir = v3(0.62, 0.45, 0.78).norm();
+            let fov = (17.0f32).to_radians().tan();
+            look(c + dir * (radius * 1.1 / fov), c, true, fov)
+        },
+    ];
+    let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
+    let views: Vec<Vec<V3>> = std::thread::scope(|s| {
+        let hs: Vec<_> = cams
+            .iter()
+            .map(|cam| s.spawn(|| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y)))
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut img = vec![0u8; size * size * 3];
+    for (vi, v) in views.iter().enumerate() {
+        let (ox, oy) = ((vi % 2) * half, (vi / 2) * half);
+        for y in 0..half {
+            for x in 0..half {
+                let c = v.get(y * half + x).copied().unwrap_or(V3::ZERO);
+                let i = ((oy + y) * size + ox + x) * 3;
+                img[i..i + 3].copy_from_slice(&to_srgb8(c));
+            }
+        }
+    }
+    // separators
+    for k in 0..size {
+        for (x, y) in [(half, k), (k, half)] {
+            let i = (y * size + x) * 3;
+            img[i..i + 3].copy_from_slice(&[250, 250, 250]);
+        }
+    }
+    for (vi, name) in ["FRONT", "SIDE", "TOP", "3/4"].iter().enumerate() {
+        label(&mut img, size, (vi % 2) * half + 6, (vi / 2) * half + 6, name);
+    }
+    Img { w: size, h: size, rgb: img }
+}
+
+/// Plausibility statistics of a preview: (object coverage 0..1, luminance std-dev 0..1,
+/// number of distinct coarse hues among object pixels).
+pub fn stats(img: &Img) -> (f32, f32, usize) {
+    let n = img.w * img.h;
+    let mut obj = 0usize;
+    let mut sum = 0.0f64;
+    let mut sum2 = 0.0f64;
+    let mut hues = [0usize; 24];
+    for i in 0..n {
+        let p = &img.rgb[i * 3..i * 3 + 3];
+        let (r, g, b) = (p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0);
+        let lum = 0.3 * r + 0.55 * g + 0.15 * b;
+        sum += lum as f64;
+        sum2 += (lum * lum) as f64;
+        // background is a low-saturation blue-grey gradient: count clearly different pixels
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+        let bgish = sat < 0.16 && b >= r && lum > 0.55;
+        if !bgish {
+            obj += 1;
+            if sat > 0.12 && mx > 0.08 {
+                let h = if mx == r {
+                    ((g - b) / (mx - mn)).rem_euclid(6.0)
+                } else if mx == g {
+                    (b - r) / (mx - mn) + 2.0
+                } else {
+                    (r - g) / (mx - mn) + 4.0
+                };
+                hues[((h / 6.0 * 24.0) as usize).min(23)] += 1;
+            }
+        }
+    }
+    let mean = sum / n as f64;
+    let sd = (sum2 / n as f64 - mean * mean).max(0.0).sqrt();
+    let distinct = hues.iter().filter(|c| **c > n / 400).count();
+    (obj as f32 / n as f32, sd as f32, distinct)
+}

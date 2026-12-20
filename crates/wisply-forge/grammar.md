@@ -1,0 +1,102 @@
+# Wisply Forge grammar (.forge) - for AIs
+
+One statement per line. `#` starts a comment (`#c83a2a` colours are kept). Indent bodies under their `part`.
+Units: metres. Angles: degrees. Y is up, the front of a model faces **+Z**. The model is put on the ground (min y = 0).
+
+## Statements
+```
+model name                      # optional, names the model
+let w = 0.45                    # variable; math: + - * / ^ ( ) sin cos tan sqrt min max abs pi (degrees)
+part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node (own object in the export)
+  SHAPE values [modifiers]      # body lines of the part (indented)
+  - SHAPE ...                   # subtract from the part (SDF mesh)
+  & SHAPE ...                   # intersect with the part
+def name(a, b)                  # macro; body indented (or close with `end`)
+  box a b 0.1 at 0 a/2 0
+name 0.4 0.2 at 1 0 0           # call it like a shape, modifiers apply to the whole call
+use "lib.forge"                 # include another file (relative path)
+origin bottom|center|keep|x y z # default bottom
+```
+
+## Shapes (all centred on their own origin)
+```
+box w h d          sphere r          cyl r h           cone r1 r2 h      capsule r h
+torus R r          wedge w h d       tube r wall h     plane w d
+ext "PROFILE" depth                  # extrude 2D profile (x,y) along z
+lathe "PROFILE"                      # revolve profile (x = radius, y = height) around Y
+```
+PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
+each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
+
+## Modifiers (any order, after the values)
+```
+at x y z          position (centre of the shape)
+rot x y z         rotation in degrees, applied X then Y then Z
+scale s | sx sy sz
+round r           rounded edges (radius in metres), e.g. round 0.01
+bevel r           flat chamfer
+seg n             circle segments (default: automatic)
+mirror x|y|z|xz   adds mirrored copies (x = copy at -x)
+rep n dx dy dz    n copies, each shifted by dx dy dz
+ring n r          n copies on a circle of radius r around Y (radial array)
+mat NAME          material for this body only
+```
+On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bodies.
+
+## Combining
+- Plain lines inside a part are just added (no merge, overlap is fine, cheapest, exact).
+- `-` and `&` lines make a real boolean (meshed as SDF, sharp edges stay sharp).
+- `~k` on the part line (e.g. `~0.03`) blends all bodies smoothly (organic shapes: heads, trunks, rocks).
+
+## Materials
+`mat=NAME` on a part, `mat NAME` on a body. Options (on the same line): `tint=#rrggbb scale=2 wear=0.3
+dirt=0.3 age=0.5 rough=0.6 metal=0 emit=2 tex=1024`. Coloured presets: `mat paint(#3060a0)`, `mat neon(#ff2a6a)`.
+Plain colour: `mat #c83a2a` or `mat red rough=0.6`. Own texture: `mat "albedo.png" normal="n.png"`.
+Presets (`wisply-forge mats` lists all 80):
+- wood: oak oak_old pine walnut birch cherry mahogany plywood driftwood
+- metal: steel_brushed steel_rusty rust iron gunmetal chrome aluminum copper brass bronze gold silver
+- stone: concrete brick marble marble_black stone granite sandstone asphalt plaster
+- plastic: plastic plastic_red/blue/green/yellow/white/black/grey/orange plastic_glossy rubber silicone
+- fabric: fabric_wool fabric_linen denim velvet canvas leather leather_black
+- ceramic: tiles_white tiles_blue ceramic porcelain terracotta
+- glass/liquid: glass glass_green glass_frosted water juice ice
+- organic/food: skin skin_dark leaf moss grass bark dough cheese tomato_sauce salami mushroom bone
+- paper: cardboard paper paper_old
+- paint: paint paint_chipped paint_matte lacquer_black car_paint enamel
+- light: neon screen screen_on lamp led
+Words like `wood`, `metal`, `white_plastic`, `red_paint` are understood.
+
+## Forgiving
+Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and
+commas are fine. Missing values get defaults with a warning (`box 0.3` = cube). Typos are corrected with a warning.
+
+## Example 1: chair
+```
+model chair
+let h = 0.45
+part seat mat=oak_old
+  box 0.44 0.04 0.42 at 0 h 0 round 0.006
+part legs mat=oak_old
+  cyl 0.018 h at 0.19 h/2 0.18 mirror xz
+part back mat=oak_old
+  box 0.44 0.5 0.03 at 0 h+0.27 -0.2 round 0.01
+  - box 0.3 0.12 0.05 at 0 h+0.38 -0.2 round 0.02
+part cushion mat=fabric_wool tint=#7a2020 ~0.02
+  box 0.4 0.03 0.38 at 0 h+0.035 0 round 0.015
+```
+
+## Example 2: mug (lathe + handle)
+```
+model mug
+part body mat=ceramic(#2a6ab0) round 0.003
+  tube 0.045 0.005 0.1 at 0 0.05 0
+  cyl 0.045 0.006 at 0 0.003 0
+part handle mat=ceramic(#2a6ab0)
+  torus 0.03 0.007 rot 90 0 0 at 0.05 0.05 0
+```
+
+## Tips
+- Think in real sizes (a chair seat is 0.45 m high). Put parts on top of each other by their half heights.
+- Use `round` on almost everything (0.002-0.02): real objects have soft edges.
+- Prefer `mirror`, `rep`, `ring` over copied lines. Keep parts few and named (seat, legs, back).
+- Output: `ok NAME tris=.. parts=.. mats=.. size=WxHxD 9ms` or `file:line:col: error: ... | hint: ...`.
