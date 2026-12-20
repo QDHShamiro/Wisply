@@ -133,6 +133,22 @@ fn small_and_image_outputs_are_left_alone() {
 }
 
 #[test]
+fn spark_picks_in_wisply_output_are_counted_for_the_session() {
+    let paths = scratch("spark");
+    let out = format!("clicked e7 link \"Settings\"\nspark: \"Einstellungen\" = e7 link \"Settings\" {SPARK_MARK}");
+    run(&bash_event("s1", "wisply click Einstellungen", &out), &paths, Instant::now(), SLOW_CI);
+    let mcp = json!({"session_id": "s1", "tool_name": "mcp__plugin_wisply_wisply__wisply", "tool_input": {},
+                     "tool_response": [{"type": "text", "text": out}]});
+    run(mcp.to_string().as_bytes(), &paths, Instant::now(), SLOW_CI);
+    let other =
+        json!({"session_id": "s1", "tool_name": "TodoWrite", "tool_input": {}, "tool_response": {"x": SPARK_MARK}});
+    run(other.to_string().as_bytes(), &paths, Instant::now(), SLOW_CI);
+    let rows = logged(&paths);
+    let got: Vec<(Value, Value)> = rows.iter().map(|e| (e["act"].clone(), e["spark"].clone())).collect();
+    assert_eq!(got, [(json!("own"), json!(1)), (json!("spark"), json!(1))], "{rows:?}");
+}
+
+#[test]
 fn reading_a_kept_output_counts_as_a_reload() {
     let paths = scratch("reload");
     let kept = "C:\\Users\\x\\.wisply\\headroom\\out\\hr-0123456789.txt";
