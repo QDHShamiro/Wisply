@@ -22,6 +22,7 @@ const CACHE_HOURS: u64 = 24;
 const SKIM_CHARS: usize = 2400;
 const FULL_CHARS: usize = 12000;
 const TEXT_CHARS: usize = 1200;
+const GEMINI_MAX_S: f64 = 2700.0;
 const TEXT_FULL_CHARS: usize = 8000;
 const PARAGRAPH_S: f64 = 30.0;
 const SKIM_ROW: usize = 150;
@@ -156,7 +157,10 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let gate = lock(&BOXES).entry(dir.clone()).or_default().clone();
     let _busy = lock(&gate);
     let mut notes = Vec::new();
-    if !job.frames && !job.local && job.at.is_empty() {
+    let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
+    let too_long = span > GEMINI_MAX_S
+        && scenes::meta_of(home, job, &dir).is_ok_and(|m| m["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S);
+    if !job.frames && !job.local && job.at.is_empty() && !too_long {
         match by_gemini(home, job, &dir) {
             Ok(lines) => {
                 ledger::note(home, "video", "gemini", true, "");
