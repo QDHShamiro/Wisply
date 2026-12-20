@@ -32,7 +32,8 @@ const CHAPTERS: usize = 15;
 const DESCRIBE: &str = "Describe this video for someone who cannot see or hear it. Plain text, no tables. Sections: \
 Summary (2-3 sentences). Scenes: one line each, starting with m:ss. Text on screen: the important text, with m:ss. \
 Speech: the key things said, with m:ss. Under 350 words.";
-const ASK: &str = "Answer the question about this video. Cite m:ss times. Plain text, short.\nQuestion: ";
+const ASK: &str =
+    "Answer the question about this video completely but compactly. Cite m:ss times. Plain text.\nQuestion: ";
 
 static YOUTUBE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
