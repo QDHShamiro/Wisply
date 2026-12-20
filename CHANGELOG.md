@@ -8,6 +8,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Fixed
+- Long videos: `listen` and `watch` on a link no longer fail when YouTube answers 429 for machine-translated caption tracks (`--ignore-errors`), and they pick the caption track of the video's own language instead of the first one alphabetically. A `watch` with a question is answered from the transcript and the text on screen when Gemini does not watch the video, and videos over 45 minutes skip Gemini's own video mode (it burned 600k tokens and returned nothing).
+- Long audio without captions goes to the local speech-to-text in 60-second parts (a request longer than 3 minutes counted as idle and the service was stopped mid-request); a failed part restarts the service once, a partial transcript is marked incomplete and never cached. The wait for a file or link scales with its length (up to 4 h) instead of ending after 15 minutes.
+- `watch e1` on a tab that shows a single video (YouTube, TikTok, ...) reads the page's link (captions, frames, question) instead of recording the sound live from a paused player.
+- YouTube storyboards now come as WebP behind a `.jpg` name; they are decoded by content, so the preview frames work again.
 - `wisply watch` no longer drops the end of the text on screen without a word: when the list is cut it says how many lines are missing, and `--full`, `--from/--to` or `--at` lift the cap from 1,200 to 8,000 characters (a 26 s video with 20 numbered effects lost items 12 to 20).
 - `wisply listen` and `watch` start the local speech-to-text service by themselves when no key and no `whisper_api` is set (before: "no speech-to-text service" although `wisply local get --only asr` had run), and hand it a 16 kHz WAV, which it needs.
 - The default Gemini model is `gemini-3.5-flash-lite`: `gemini-2.5-flash` answers 404 for new users. Gemini 3 models get `thinkingLevel: minimal` instead of the `thinkingBudget: 0` they refuse (400).

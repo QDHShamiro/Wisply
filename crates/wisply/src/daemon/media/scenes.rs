@@ -267,7 +267,14 @@ fn board_tiles(board: &Value, times: &[f64], dir: &Path) -> Result<Vec<Tile>, Fa
         if !path.is_file() {
             fs::write(&path, tools::fetch(url)?).map_err(|e| Fail::new(e.to_string()))?;
         }
-        let Ok(img) = image::open(&path) else { continue };
+        let decoded = image::ImageReader::open(&path)
+            .and_then(image::ImageReader::with_guessed_format)
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.decode().map_err(|e| e.to_string()));
+        let Ok(img) = decoded else {
+            let _ = fs::remove_file(&path);
+            continue;
+        };
         let img = img.to_rgb8();
         let (w, h) = (img.width() / cols, img.height() / rows);
         let per = board["fps"].as_f64().filter(|f| *f > 0.0).map_or(len / f64::from(rows * cols), |f| 1.0 / f);
