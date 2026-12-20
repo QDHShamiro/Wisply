@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use wisply_memory::{Store, claude_dirs, know};
 
-use super::super::{config, game};
+use super::super::{config, local};
 use super::{early, embed, learner, watch};
 
 const EVERY: Duration = Duration::from_secs(300);
@@ -24,6 +24,7 @@ const VAULT_DIR: &str = "vault";
 static WAKE: OnceLock<SyncSender<()>> = OnceLock::new();
 static PROBLEM: Mutex<String> = Mutex::new(String::new());
 static SOON: AtomicBool = AtomicBool::new(false);
+static EMBED_STOP: Mutex<String> = Mutex::new(String::new());
 
 #[derive(Default)]
 struct Last {
@@ -143,16 +144,48 @@ fn pass(
 
 fn embed_some(home: &Path, store: &mut Store) {
     let end = Instant::now() + EMBED_PASS;
-    while Instant::now() < end && embed::ready(home) {
-        let Ok(todo) = store.unembedded(embed::batch(home, EMBED_BATCH)) else { break };
-        if todo.is_empty() || !game::running().is_empty() {
-            break;
+    let why = loop {
+        if Instant::now() >= end {
+            break String::new();
+        }
+        if !embed::ready(home) {
+            break "the model is not ready".to_string();
+        }
+        let todo = match store.unembedded(embed::batch(home, EMBED_BATCH)) {
+            Ok(todo) => todo,
+            Err(e) => break format!("cannot list the notes ({e})"),
+        };
+        if todo.is_empty() {
+            break String::new();
+        }
+        if let Some(game) = local::paused_by(home) {
+            break format!("paused while {game} runs (wisply config local_game allow keeps them going)");
         }
         let texts: Vec<String> = todo.iter().map(|(_, t)| t.clone()).collect();
-        let Ok(vecs) = embed::embed(home, &texts, false, EMBED_WAIT) else { break };
+        let vecs = match embed::embed(home, &texts, false, EMBED_WAIT) {
+            Ok(vecs) => vecs,
+            Err(e) => break e,
+        };
         let pairs: Vec<(i64, Vec<f32>)> = todo.iter().map(|(id, _)| *id).zip(vecs).collect();
-        if store.save_vecs(&pairs).is_err() {
-            break;
+        if let Err(e) = store.save_vecs(&pairs) {
+            break format!("cannot save the vectors ({e})");
         }
+    };
+    stopped(&why);
+}
+
+/// Why notes got no vectors in the last background pass, empty when all went well.
+pub fn embed_stop() -> String {
+    EMBED_STOP.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// Logs why notes get no vectors, once each time the reason changes; an empty reason means all is well.
+fn stopped(why: &str) {
+    let Ok(mut last) = EMBED_STOP.lock() else { return };
+    if *last != why {
+        if !why.is_empty() {
+            eprintln!("wisply daemon: notes get no vectors: {why}");
+        }
+        *last = why.to_string();
     }
 }
