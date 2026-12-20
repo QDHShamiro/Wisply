@@ -20,6 +20,8 @@ const CLOUDS: [(&str, &str, &str, &str); 2] = [
 ];
 const CAPTION_WAIT: Duration = Duration::from_secs(120);
 const AUDIO_WAIT: Duration = Duration::from_secs(240);
+const CHUNK_S: f64 = 180.0;
+const MIN_PART_BYTES: u64 = 64_000;
 const SHRINK_WAIT: Duration = Duration::from_secs(300);
 const ASR_WAIT: Duration = Duration::from_secs(600);
 pub const MAX_LIVE_S: f64 = 600.0;
@@ -300,32 +302,92 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
         };
     }
     let url = format!("{base}/v1/audio/transcriptions");
-    let wav = busy.is_some().then(|| local_wav(home, path)).flatten();
-    let out = match post_audio(&url, None, &model, lang, wav.as_deref().unwrap_or(path)) {
-        Ok(data) => Ok(read_segments(&data, &format!("{model} at {base}"), lang)),
-        Err((status, why)) => Err(Fail::new(format!("speech-to-text at {base} failed ({status}: {why})"))),
-    };
-    drop(busy);
-    if let Some(wav) = wav {
-        let _ = fs::remove_file(wav);
+    let parts = busy.is_some().then(|| local_parts(home, path)).flatten();
+    let files = parts.as_ref().map_or_else(|| vec![path.to_path_buf()], |p| p.files.clone());
+    let kind = crate::daemon::local::Kind::Asr;
+    let mut heard: Option<Heard> = None;
+    let mut failure = None;
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 && busy.is_some() {
+            busy = Some(crate::local::busy(home, kind));
+        }
+        match post_audio(&url, None, &model, lang, file) {
+            Ok(data) => {
+                let got = read_segments(&data, &format!("{model} at {base}"), lang);
+                let shift = i as f64 * CHUNK_S;
+                match heard.as_mut() {
+                    None => {
+                        heard = Some(Heard {
+                            segs: got.segs.into_iter().map(|(t, x)| (t + shift, x)).collect(),
+                            lang: got.lang,
+                            engine: got.engine,
+                        })
+                    }
+                    Some(all) => all.segs.extend(got.segs.into_iter().map(|(t, x)| (t + shift, x))),
+                }
+            }
+            Err((status, why)) => {
+                failure = Some(format!(
+                    "speech-to-text at {base} failed ({status}: {why}) in part {} of {}",
+                    i + 1,
+                    files.len()
+                ));
+                break;
+            }
+        }
     }
-    out
+    drop(busy);
+    if let Some(p) = parts {
+        let _ = fs::remove_dir_all(p.dir);
+    }
+    match (heard, failure) {
+        (Some(mut h), Some(why)) => {
+            h.engine = format!("{}, incomplete: {why}", h.engine);
+            Ok(h)
+        }
+        (Some(h), None) => Ok(h),
+        (None, Some(why)) => Err(Fail::new(why)),
+        (None, None) => Err(Fail::new("speech-to-text got no audio")),
+    }
 }
 
-fn local_wav(home: &Path, path: &Path) -> Option<PathBuf> {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
-        return None;
-    }
+struct Parts {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+fn local_parts(home: &Path, path: &Path) -> Option<Parts> {
     let exe = tools::ffmpeg(home)?;
-    let out = std::env::temp_dir().join(format!("wisply-asr-{}.wav", std::process::id()));
-    let args =
-        ["-y", "-loglevel", "error", "-i", path.display().to_string().as_str(), "-vn", "-ac", "1", "-ar", "16000"]
-            .map(String::from)
-            .into_iter()
-            .chain([out.display().to_string()])
-            .collect::<Vec<_>>();
+    let dir = std::env::temp_dir().join(format!("wisply-asr-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).ok()?;
+    let pattern = dir.join("part%04d.wav").display().to_string();
+    let seconds = CHUNK_S.to_string();
+    let args = [
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        path.display().to_string().as_str(),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "segment",
+        "-segment_time",
+        seconds.as_str(),
+        pattern.as_str(),
+    ]
+    .map(String::from);
     let ok = tools::run(&exe, &args, SHRINK_WAIT).is_ok_and(|r| r.ok);
-    (ok && fs::metadata(&out).is_ok_and(|m| m.len() > 0)).then_some(out)
+    let mut files: Vec<PathBuf> = fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+    files.sort();
+    files.retain(|f| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES));
+    if ok && !files.is_empty() { Some(Parts { dir, files }) } else { None }
 }
 
 fn capture(live: &Live, ms: f64, lo: Option<f64>, dir: &Path) -> Result<(PathBuf, f64, bool), Fail> {
