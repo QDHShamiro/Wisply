@@ -7,6 +7,34 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- A click, type or fill whose text matches nothing names the three closest controls with their refs
+  (`nothing matches "Send selected", closest: e41 button "Senden" | ...`), in Chrome and in Wisply's own browser, so
+  the next call takes a ref instead of guessing the text again.
+- `wisply doctor` says whether recall finds notes by meaning or only by shared words, why (no model loaded, the set
+  server not reachable, paused for a game) and the command that fixes it.
+- Hints for words that are no Wisply command: `pin`, `links`, `browsers`, `usage`, `vault`, `tresor`.
+
+### Changed
+- An action lists up to 10 new lines of what changed on the page (was 5), enough for a dialog or menu that opened.
+- `-f` after an action waits up to 5 s for a match when nothing matched yet, so a slow page needs no
+  `sleep` and a second `snap`.
+- The `local` help names `--only embed` and the real download size (about 1.4 GB).
+
+### Fixed
+- `wait "Saved|Error"` and `expect "a|b"` match either text, the same as `-f`, in the browser and in apps. They looked
+  for the whole string with the `|` in it and ran into the timeout although the text was on the page.
+- An action after a `-f` or `-s` look listed the whole unchanged page as new (`ok (+9 new)` with every control), and so
+  did closing a dialog. A look at part of the page, or a dialog over it, now keeps the rest as known, so the next action
+  lists only what changed.
+- The hint `... +4 more (wisply snap --diff)` after an action led to `(nothing new)`. `snap --diff` right after an
+  action now lists the lines the action added, in both browsers.
+- The snap hint `(all 13 lines, ~84 tokens: wisply snap --full)` reached the AI as `~84 tokens: [secret] snap --full`,
+  because the secret filter on every output read `tokens: wisply` as a token. It now says `~84 tokens -> wisply snap
+  --full`, in the browser and in apps.
+- `snap` right after `fill` or `type` said `unchanged since last snap`, because a typed value changes no element of
+  the page. A typed value now counts as a change, so the snap shows the field with its new value.
+
 ## [5.2.0] - 2026-12-18
 
 ### Added

@@ -153,7 +153,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("close modal", &["click", "Close modal"], ok);
     r.step("click role-less card", &["click", "Clickable card without role"], ok);
     r.step("card clicked", &["expect", "Card clicked"], ok);
-    r.step("wait for late button", &["wait", "Appears later", "--timeout", "5000"], ok);
+    r.step("wait for late button (a|b)", &["wait", "never on this page|Appears later", "--timeout", "5000"], ok);
     let aout =
         r.step("find upload menu item", &["snap", "-f", "Upload avatar"], |o, e| !e && has(r"(?m)^e\d+ menuitem", o));
     let aref = grab(r"(?m)^(e\d+) menuitem", &aout, "e0");
@@ -228,7 +228,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("snap --full", &["snap", "--full"], ok);
     r.step("toggle for a small change", &["click", "Dark mode"], ok);
     r.step("snap shows only changes", &["snap"], |o, e| {
-        !e && o.contains("changed since your last snap") && o.contains("Dark mode")
+        !e && o.contains("changed since your last snap") && o.contains("Dark mode") && !o.contains("[secret]")
     });
     r.step("blocklist enforced", &[super::BLOCKED], |o, e| e && o.contains("blocked"));
     r.step("record start (web)", &["record", "start", "selftest-rec", "--web"], |o, e| !e && o.contains("recording"));

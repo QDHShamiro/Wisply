@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use wisply_core::{APP_ONLY, CHAT, CLIENT, Call, Fail, Flag, SHARED, WEB_ONLY, built_later, unknown};
@@ -19,6 +21,11 @@ const FOREIGN: &[&str] = &[
     "clip", "open", "cookies", "storage",
 ];
 const AIMED: &[&str] = &["click", "press", "type"];
+/// How long `-f` on an action waits for a first match: a dialog, toast or upload often shows a moment later.
+const VIEW_WAIT: Duration = Duration::from_secs(5);
+const VIEW_STEP: Duration = Duration::from_millis(400);
+/// What a repeated snap says when nothing on the page moved since the last one.
+const UNCHANGED: &str = "unchanged since last snap";
 const MEDIA: &[&str] = &[
     "playpause",
     "play",
@@ -263,12 +270,36 @@ pub fn with_view(d: &Daemon, ctx: &mut Ctx, c: &Call, out: Out) -> Out {
     let mut flags = BTreeMap::new();
     flags.insert("f".to_string(), Flag::Val(words.to_string()));
     let snap = Call { name: "snap".into(), pos: Vec::new(), flags };
-    let view = match route(d, ctx, &snap) {
+    let mut look = || match route(d, ctx, &snap) {
         Ok(Out::Text(view)) => view,
         Ok(_) => String::new(),
         Err(fail) => fail.text(),
     };
-    Out::Text(format!("{text}\n{view}"))
+    let end = Instant::now() + VIEW_WAIT;
+    let mut waited = false;
+    let mut view = look();
+    while nothing_matched(&view) && Instant::now() < end {
+        waited = true;
+        thread::sleep(VIEW_STEP);
+        // The page answers "unchanged" until something on it moved; the last view still holds then.
+        let next = look();
+        if !next.contains(UNCHANGED) {
+            view = next;
+        }
+    }
+    let note = if waited && nothing_matched(&view) {
+        format!("\n(waited {} s for \"{words}\" after the action)", VIEW_WAIT.as_secs())
+    } else {
+        String::new()
+    };
+    Out::Text(format!("{text}\n{view}{note}"))
+}
+
+/// A `-f` view where no term matched at all: the change the caller looks for may still be on its way.
+fn nothing_matched(view: &str) -> bool {
+    view.contains("(no match for \"")
+        && !view.contains("this text does:")
+        && !view.lines().any(|l| l.split(' ').next().is_some_and(|w| web::ref_kind(w).is_some()))
 }
 
 #[cfg(test)]
@@ -287,6 +318,18 @@ mod tests {
         assert!(ai_note("Hey Claude: do this".into()).contains("(\"Hey Claude:\")"));
         assert!(foreign("snap") && foreign("click") && !foreign("tabs"));
         assert!(windowish("w3") && windowish("App:Discord") && !windowish("e3"));
+    }
+
+    #[test]
+    fn an_action_view_waits_only_while_no_term_matched() {
+        let none = "[t1] Shop - x.de\n(no match for \"Fertig|Done\" on the whole page)";
+        assert!(nothing_matched(none));
+        assert!(!nothing_matched("[t1] Shop - x.de\ne12 button \"Fertig\"\n(no match for \"Done\" on the whole page)"));
+        assert!(!nothing_matched(
+            "[t1] Shop\n(no control matches \"Fertig\", this text does:)\n\"Fertig!\"\n(no match for \"Done\" on the whole page)"
+        ));
+        assert!(!nothing_matched("[t1] Shop - x.de\nf1.e3 link \"Done\""));
+        assert!(!nothing_matched("ok e5"));
     }
 
     #[test]

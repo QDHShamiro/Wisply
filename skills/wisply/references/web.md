@@ -31,7 +31,7 @@
 
 ## Waiting
 - Actions already wait for navigation and for the page to go quiet.
-- `wait "Order placed" --timeout 20s`, `wait url:/dashboard`, `wait "Loading" --gone`, `wait 1500` (times: `90s`, `10m` or milliseconds).
+- `wait "Order placed" --timeout 20s`, `wait "Saved|Error"` (either one, as in `-f`), `wait url:/dashboard`, `wait "Loading" --gone`, `wait 1500` (times: `90s`, `10m` or milliseconds).
 - `wait "All checks have passed" --reload 15s --timeout 10m` reloads the tab every 15 s until the text is there (CI checks, deploys, queues). It waits inside the Wisply daemon and other Wisply commands keep working. Longer than 2 minutes through a shell tool: give that call a longer timeout, or use the MCP tool.
 
 ## Proof of a test

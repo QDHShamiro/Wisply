@@ -53,7 +53,46 @@
     return el ? { ref: ref(el), name: clean(nameOf(el)), role: L.roleOf(el) } : { none: true };
   }
 
+  function words(s) {
+    return String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+  }
+
+  // Same stem ("absend", "absenden") or one word inside the other, as in compounds ("absenden" holds "senden").
+  function alike(a, b) {
+    return a.startsWith(b.slice(0, 4)) || b.startsWith(a.slice(0, 4)) || a.includes(b) || b.includes(a);
+  }
+
+  // The controls that share the most words with a text that matched nothing, so the caller can pick a ref
+  // instead of guessing the text again.
+  function near(query, most) {
+    const want = words(query);
+    if (!want.length) return [];
+    const list = [];
+    for (const c of L.candidates(null, "")) {
+      const el = c.el;
+      const have = words([c.name, el.getAttribute("placeholder"), el.getAttribute("aria-placeholder"), el.getAttribute("data-placeholder"), el.getAttribute("title")].join(" "));
+      if (!have.length) continue;
+      let s = 0;
+      for (const w of want) {
+        if (have.includes(w)) s += 2;
+        else if (w.length >= 4 && have.some((h) => h.length >= 4 && alike(h, w))) s += 1;
+      }
+      if (!s) continue;
+      list.push({ c, s: s + (c.inView ? 0.5 : 0) - Math.abs(have.length - want.length) * 0.05 });
+    }
+    return list
+      .sort((a, b) => b.s - a.s)
+      .slice(0, most || 3)
+      .map((x) => ({ ref: ref(x.c.el), role: x.c.role, name: x.c.name, line: L.line(x.c.el, x.c.role, x.c.name) }));
+  }
+
   function find(query, opts) {
+    const res = findOnly(query, opts);
+    if (res.none && !(opts && opts.bare)) res.near = near(query, opts && opts.near);
+    return res;
+  }
+
+  function findOnly(query, opts) {
     if (/^#[\w:.-]+$/.test(query.trim())) return byHint(query.trim().slice(1));
     const ql = clean(query).toLowerCase();
     if (!ql) return { none: true };
@@ -203,11 +242,13 @@
       return !!el && visible(el);
     }
     if (spec.text) {
-      const t = spec.text.toLowerCase();
-      if ((document.body ? document.body.innerText : "").toLowerCase().includes(t)) return true;
+      // "a|b" means either one, the same as -f.
+      const terms = spec.text.toLowerCase().split("|").map((s) => s.trim()).filter(Boolean);
+      const has = (s) => terms.some((t) => s.toLowerCase().includes(t));
+      if (has(document.body ? document.body.innerText : "")) return true;
       for (const el of document.querySelectorAll("[aria-label],[title],img[alt],input[value],input[placeholder]")) {
         const n = el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || el.value || el.getAttribute("placeholder") || "";
-        if (n.toLowerCase().includes(t) && visible(el)) return true;
+        if (has(n) && visible(el)) return true;
       }
     }
     return false;

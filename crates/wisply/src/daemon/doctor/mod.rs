@@ -13,6 +13,7 @@ use super::brain;
 use super::ctx::now;
 use super::media::tools;
 use super::memory::chat::api_key;
+use super::memory::{OWN_HINT, Search, search_mode};
 use install::{Check, TOOLS};
 
 pub type Ask = fn(&Path, &[&str]) -> Result<(i32, String), String>;
@@ -230,6 +231,25 @@ fn data_rows(home: &Path) -> Vec<Row> {
     rows
 }
 
+/// Whether recall finds notes by meaning or only by shared words, and how to get meaning back.
+fn recall_row(search: Search) -> Row {
+    match search {
+        Search::Meaning(how) => row(Level::Ok, "recall", format!("by meaning: {how}"), ""),
+        Search::Words(why) => row(
+            Level::Warn,
+            "recall",
+            format!("words only: {why}"),
+            format!("{OWN_HINT} (about 640 MB, then recall also finds notes by meaning)"),
+        ),
+        Search::Paused(game) => row(
+            Level::Warn,
+            "recall",
+            format!("words only while {game} runs: the own model pauses for games"),
+            "none needed, it is back after the game (wisply config local_game allow keeps it on)",
+        ),
+    }
+}
+
 fn panics(home: &Path) -> (usize, String) {
     let Ok(mut f) = fs::File::open(home.join("daemon.log")) else { return (0, String::new()) };
     let len = f.metadata().map_or(0, |m| m.len());
@@ -365,7 +385,29 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
     rows.extend(tool_rows(home));
     rows.extend(key_rows());
     rows.extend(data_rows(home));
+    rows.push(recall_row(search_mode(home)));
     rows.extend(error_rows(home));
     rows.extend(statusline_rows(home));
     print(&rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recall_on_words_only_warns_with_the_command_that_fixes_it() {
+        let words =
+            recall_row(Search::Words("Wisply's own model is not loaded, 127.0.0.1:9930 is not reachable".into()));
+        assert_eq!(words.level, Level::Warn);
+        assert!(words.text.starts_with("words only: "));
+        assert!(words.fix.starts_with(OWN_HINT));
+        let paused = recall_row(Search::Paused("javaw.exe".into()));
+        assert_eq!(paused.level, Level::Warn);
+        assert!(paused.text.contains("javaw.exe runs"));
+        assert!(!paused.fix.contains(OWN_HINT));
+        let meaning = recall_row(Search::Meaning("Wisply's own model, started when recall needs it".into()));
+        assert_eq!(meaning.level, Level::Ok);
+        assert!(meaning.fix.is_empty());
+    }
 }

@@ -5,7 +5,7 @@ use wisply_core::{Call, Fail, OUT_CHARS};
 
 use super::super::config;
 use super::super::web::{SNAP_LINES, parse_ms, save_picture};
-use super::super::words::{best_only, terms, tiers};
+use super::super::words::{best_only, hit, terms, tiers};
 use super::super::{Out, Pending};
 use super::grab;
 use super::ocr;
@@ -108,7 +108,8 @@ pub fn wait(x: &mut Desk, c: &Call, aim: Option<&str>) -> Result<Out, Fail> {
         return Err(Fail::hint("waiting in an app needs \"text\"", "wisply wait \"Done\" w3 --timeout 60s"));
     }
     let shown = words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" ");
-    let want = shown.to_lowercase();
+    // "a|b" means either one, the same as -f.
+    let want = terms(&shown);
     let gone = c.on("gone");
     let spec = aim.map(String::from).or_else(|| c.pos.iter().find(|p| windowish(p)).cloned());
     let hwnd = x.target(spec.as_deref()).map_err(|h| match h {
@@ -124,7 +125,7 @@ pub fn wait(x: &mut Desk, c: &Call, aim: Option<&str>) -> Result<Out, Fail> {
             let wref = state::with(ctx, |st, ctx| Desk { d, st, ctx }.wref(hwnd));
             return Err(Fail::hint(format!("window {wref} is gone"), "wisply windows"));
         }
-        if app_text(hwnd).to_lowercase().contains(&want) {
+        if hit(&want, &[&app_text(hwnd)]) {
             return Ok(Some(true));
         }
         let due = last_ocr.is_none_or(|t| t.elapsed().as_secs_f64() >= OCR_EVERY_S);
@@ -134,7 +135,7 @@ pub fn wait(x: &mut Desk, c: &Call, aim: Option<&str>) -> Result<Out, Fail> {
         last_ocr = Some(Instant::now());
         let Ok(img) = grab_area(win::rect(hwnd), hwnd) else { return Ok(None) };
         let text: Vec<String> = ocr::recognize(&img, &lang)?.into_iter().map(|l| l.0).collect();
-        Ok(Some(text.join(" ").to_lowercase().contains(&want)))
+        Ok(Some(hit(&want, &[&text.join(" ")])))
     };
     Ok(Out::Wait(Pending::new(Duration::from_secs_f64(limit), POLL, move |d, ctx, end| {
         let hit = seen(d, ctx)?;
