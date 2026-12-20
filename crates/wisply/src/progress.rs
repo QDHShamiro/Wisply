@@ -33,8 +33,8 @@ const NOTHING: &str = "no progress noted -> try: wisply progress 40 \"what you a
 const NO_KEY: &str = "no session and no folder to note progress for";
 const NOT_SAVED: &str = "cannot save the progress";
 const CLEARED: &str = "progress cleared";
-const LOCK_TRIES: u32 = 40;
-const LOCK_PAUSE: Duration = Duration::from_millis(5);
+// How long a write waits in line for the progress file lock before it gives up.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 const READ_TRIES: u32 = 3;
 const READ_PAUSE: Duration = Duration::from_millis(2);
 const STEPS_MAX: usize = 200;
@@ -268,13 +268,7 @@ fn locked(file: &Path) -> Option<File> {
         other => other,
     };
     let handle = handle.ok()?;
-    for _ in 0..LOCK_TRIES {
-        if handle.try_lock().is_ok() {
-            return Some(handle);
-        }
-        thread::sleep(LOCK_PAUSE);
-    }
-    None
+    crate::filelock::within(handle, LOCK_WAIT)
 }
 
 fn sweep(dir: &Path) {
