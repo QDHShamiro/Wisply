@@ -280,6 +280,33 @@
     return res;
   }
 
+  // Every ref the caller has seen: the current view plus the page an open dialog hides.
+  function seen() {
+    return S.hidden.size ? new Set([...S.last, ...S.hidden]) : S.last;
+  }
+
+  // A dialog hides the page behind it. Those refs stay known, so closing it does not list the page as new.
+  function hide(res) {
+    S.hidden = res.modal ? new Set([...S.hidden, ...[...S.last].filter((r) => !res.ids.has(r))]) : new Set();
+  }
+
+  // Updates the refs the caller knows and returns what --diff compares with.
+  function known(opts, res) {
+    // Right after an action, --diff compares with the page before it, so it lists the lines the action result cut off.
+    const prev = opts.diff && S.before ? S.before : seen();
+    // -f and -s show part of the page: what they showed joins the known refs instead of replacing them,
+    // so the next action does not list the rest of the page as new.
+    const part = !!(opts.filter || opts.scope);
+    if (part) {
+      S.last = new Set([...S.last, ...res.ids]);
+      return prev;
+    }
+    hide(res);
+    S.last = res.ids;
+    S.before = null;
+    return prev;
+  }
+
   function snap(opts) {
     opts = opts || {};
     const sig = JSON.stringify([opts.all, opts.scope, opts.filter, opts.media, !!opts.links]);
@@ -294,8 +321,7 @@
     }
     if (opts.filter) res = widen(opts, res);
     S.links = false;
-    const prev = S.last;
-    S.last = res.ids;
+    const prev = known(opts, res);
     S.lastMuts = S.muts;
     S.lastHref = location.href;
     S.lastY = Math.round(scrollY);
@@ -326,8 +352,11 @@
 
   function diff() {
     const res = collectLines({});
-    const added = res.lines.filter((l) => /^e\d+ /.test(l) && !S.last.has(l.split(" ")[0]));
+    const before = seen();
+    const added = res.lines.filter((l) => /^e\d+ /.test(l) && !before.has(l.split(" ")[0]));
     const removed = [...S.last].filter((r) => !res.ids.has(r)).length;
+    S.before = before;
+    hide(res);
     S.last = res.ids;
     S.lastMuts = -1;
     return { added, removed, total: res.ids.size };
