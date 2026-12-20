@@ -78,7 +78,7 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
             "--cache-reuse",
             "256",
         ],
-        Kind::Asr => &["--inference-path", ASR_PATH, "-nt", "-bo", "1", "-l", "auto"],
+        Kind::Asr => &["--inference-path", ASR_PATH, "-bo", "1", "-l", "auto"],
         // Two slots: a question must not wait behind the background index (a note takes ~2.5 s on a CPU).
         Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "2", "--no-webui"],
     };
@@ -361,7 +361,7 @@ mod tests {
         let list = args(Kind::Asr, Path::new("w.bin"), 5001, 3);
         assert!(list.windows(2).any(|w| w[0] == "--inference-path" && w[1] == "/v1/audio/transcriptions"));
         assert!(!list.contains(&"-c".to_string()));
-        assert!(list.contains(&"-nt".to_string()));
+        assert!(!list.contains(&"-nt".to_string()));
     }
 
     #[test]
