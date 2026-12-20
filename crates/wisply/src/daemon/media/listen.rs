@@ -280,6 +280,12 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
             Err(crate::daemon::local::Why::NotInstalled) => {
                 return Err(Fail::hint("no speech-to-text service", NO_ASR));
             }
+            Err(crate::daemon::local::Why::Gaming) => {
+                return Err(Fail::hint(
+                    "local speech-to-text is paused while a game runs",
+                    "wisply config local_game allow (runs it during a game), or close the game",
+                ));
+            }
             Err(why) => return Err(Fail::hint(why.line(), NO_ASR)),
         };
     }
