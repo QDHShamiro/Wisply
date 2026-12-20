@@ -14,7 +14,6 @@
 
 ## Data without the UI
 - `wisply read <url>` asks the server for markdown and falls back to cleaned HTML. It sees no JavaScript content and no login: use `open` + `text` for those.
-- `wisply read <url> -q "question"` on a long page keeps the top and the parts with the question's words (about a tenth of the text, a few ms, no model) and names the file with the whole page.
 - Wisply keeps the JSON answers (GET) of its tabs. `open` says `data: 3 JSON calls (wisply net)`; `net [-f word]` lists them, `net 2` shows the shape (`items[] (40) {id, name, price}, total: 40`), then `fetch <url> --pick items[].name` gets exactly that, often instead of reading the page.
 - `fetch /api/me --pick login` runs fetch() in the page with the user's cookies and returns compact JSON. `--method POST --body '{"a":1}'` for writes (not on blocked sites).
 - `table e8` or `table #prices` returns a table as tab-separated rows.
