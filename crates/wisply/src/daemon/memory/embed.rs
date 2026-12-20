@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -90,7 +91,7 @@ fn reachable(base: &str) -> bool {
     ok
 }
 
-fn own(home: &Path) -> Option<String> {
+fn own(home: &Path, wait: Duration) -> Option<String> {
     if !local::get::installed(home, Kind::Embed) {
         return None;
     }
@@ -100,7 +101,7 @@ fn own(home: &Path) -> Option<String> {
         let _ = send.send(local::ensure(&owner, Kind::Embed).ok());
     };
     std::thread::Builder::new().name("embed-start".into()).spawn(start).ok()?;
-    recv.recv_timeout(OWN_WAIT).ok().flatten()
+    recv.recv_timeout(wait).ok().flatten()
 }
 
 /// Decided without starting anything: a model that is still starting must not turn a small batch into a big one.
@@ -109,13 +110,13 @@ pub fn batch(home: &Path, most: usize) -> usize {
     if remote { most } else { OWN_BATCH.min(most) }
 }
 
-fn target(home: &Path) -> Option<(String, String, bool)> {
+fn target(home: &Path, wait: Duration) -> Option<(String, String, bool)> {
     if let Some((base, model)) = api(home)
         && reachable(&base)
     {
         return Some((base, model, false));
     }
-    own(home).map(|url| (url, OWN_MODEL.to_string(), true))
+    own(home, wait).map(|url| (url, OWN_MODEL.to_string(), true))
 }
 
 fn reason(err: &ureq::Error) -> String {
@@ -171,20 +172,76 @@ pub fn status(home: &Path) -> String {
 
 pub fn ready(home: &Path) -> bool {
     let down = STATE.lock().ok().and_then(|s| s.down.clone()).is_some_and(|(until, _)| Instant::now() < until);
-    !down && target(home).is_some()
+    !down && target(home, OWN_WAIT).is_some()
+}
+
+/// Starts Wisply's own model in the background, without waiting, when it is set up and no set server answers, so the
+/// first Spark miss on a page finds it loaded instead of waiting out its load. Nothing starts while a game runs.
+pub fn warm(home: &Path) {
+    if api(home).is_none() && local::get::installed(home, Kind::Embed) {
+        let _ = own(home, Duration::ZERO);
+    }
 }
 
 pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Result<Vec<Vec<f32>>, String> {
+    embed_with(home, texts, if query { QUERY_PREFIX } else { "" }, budget, OWN_WAIT)
+}
+
+/// Embeds with its own instruction in front of every text, and waits at most `wait` for Wisply's own model to
+/// come up. A model that is still loading then keeps loading in the background, so the next call finds it ready.
+pub fn embed_with(
+    home: &Path,
+    texts: &[String],
+    prefix: &str,
+    budget: Duration,
+    wait: Duration,
+) -> Result<Vec<Vec<f32>>, String> {
     if let Some((until, why)) = STATE.lock().ok().and_then(|s| s.down.clone())
         && Instant::now() < until
     {
         return Err(why);
     }
-    let Some((base, model, ours)) = target(home) else {
+    let Some((base, model, ours)) = target(home, wait) else {
         let why = if api(home).is_some() { "the model is not reachable" } else { "the model is not running" };
         return Err(why.into());
     };
-    let prefix = if query { QUERY_PREFIX } else { "" };
+    send(home, (&base, &model, ours), texts, prefix, budget)
+}
+
+static FRONT: AtomicUsize = AtomicUsize::new(0);
+
+/// Held while someone waits on the model (a missed click): the background index of notes sends nothing new.
+pub struct Front;
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        FRONT.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn front() -> Front {
+    FRONT.fetch_add(1, Ordering::SeqCst);
+    Front
+}
+
+pub fn held() -> bool {
+    FRONT.load(Ordering::SeqCst) > 0
+}
+
+/// Embeds with Wisply's own model only, never with a model API from the config: for callers whose thresholds were
+/// measured on that model. Skips the probe of the config's API, which can take a second and a half on Windows.
+pub fn embed_own(home: &Path, texts: &[String], budget: Duration, wait: Duration) -> Result<Vec<Vec<f32>>, String> {
+    let base = own(home, wait).ok_or("Wisply's own model is not running")?;
+    send(home, (&base, OWN_MODEL, true), texts, "", budget)
+}
+
+fn send(
+    home: &Path,
+    (base, model, ours): (&str, &str, bool),
+    texts: &[String],
+    prefix: &str,
+    budget: Duration,
+) -> Result<Vec<Vec<f32>>, String> {
     let items: Vec<String> =
         texts.iter().map(|t| format!("{prefix}{}", t.chars().take(EMBED_CHARS).collect::<String>())).collect();
     let body = json!({"model": model, "input": items}).to_string();
