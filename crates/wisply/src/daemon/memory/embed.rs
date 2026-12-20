@@ -175,6 +175,14 @@ pub fn ready(home: &Path) -> bool {
     !down && target(home, OWN_WAIT).is_some()
 }
 
+/// Starts Wisply's own model in the background, without waiting, when it is set up and no set server answers, so the
+/// first Spark miss on a page finds it loaded instead of waiting out its load. Nothing starts while a game runs.
+pub fn warm(home: &Path) {
+    if api(home).is_none() && local::get::installed(home, Kind::Embed) {
+        let _ = own(home, Duration::ZERO);
+    }
+}
+
 pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Result<Vec<Vec<f32>>, String> {
     embed_with(home, texts, if query { QUERY_PREFIX } else { "" }, budget, OWN_WAIT)
 }

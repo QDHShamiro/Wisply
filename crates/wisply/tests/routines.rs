@@ -118,6 +118,8 @@ fn a_routine_offered_twice_without_a_run_is_not_offered_again() {
             "flaky": false});
         fs::write(home.0.join("routines").join(format!("{name}.json")), routine.to_string()).unwrap();
     }
+    // A cold first answer can miss the 3 s hook limit on a slow runner; a request no routine fits warms it.
+    home.run(&["suggest", &json!({"prompt": "wie wird das wetter morgen"}).to_string()]);
     let other = json!({"prompt": "<cross-session-message from-name=\"b0\">zeig die github issues und pulls"});
     assert!(!home.run(&["suggest", &other.to_string()]).1.contains("wisply run"));
     let (_, offered) = home.run(&["suggest", &json!({"prompt": "zeig mir die github issues und pulls"}).to_string()]);
