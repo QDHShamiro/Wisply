@@ -88,7 +88,7 @@ fn semantic_recall_ranks_by_vector_closeness() {
     let cases: &[(Vec<f32>, i64)] = &[
         (mix(&[(10, 0.95), (11, 0.31)]), a),
         (mix(&[(11, 1.0)]), b),
-        (mix(&[(12, 0.9), (13, 0.44)]), c),
+        (mix(&[(12, 0.95), (13, 0.3)]), c),
         (mix(&[(13, 0.97), (12, 0.24)]), e),
     ];
     for (q, want) in cases {
@@ -115,14 +115,36 @@ fn a_hit_by_meaning_beats_a_stray_word() {
     let door = s.add_note(&new("Door codes for the office are in the vault")).unwrap().unwrap();
     let bill = s.add_note(&new("Pay the phone bill each month")).unwrap().unwrap();
     let toward = |sim: f32, own: usize| mix(&[(20, sim), (own, (1.0 - sim * sim).sqrt())]);
-    s.save_vecs(&[(gate, toward(0.48, 21)), (door, toward(0.3, 22)), (bill, toward(0.25, 23))]).unwrap();
+    s.save_vecs(&[(gate, toward(0.85, 21)), (door, toward(0.6, 22)), (bill, toward(0.55, 23))]).unwrap();
     let hits = s.search("noisy door hinge", "", 8, Some(&mix(&[(20, 1.0)])), 0.0).unwrap();
     let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
     assert_eq!(ids, [gate, door, bill], "the gate is meant, the door only shares a word, the bill is noise");
-    assert!(hits[1].sim.is_some_and(|v| (v - 0.3).abs() < 0.01), "a word hit keeps its similarity");
+    assert!(hits[1].sim.is_some_and(|v| (v - 0.6).abs() < 0.01), "a word hit keeps its similarity");
     assert!(
         hits[0].score > hits[1].score * 1.2,
         "the meaning hit leads clearly: {} vs {}",
+        hits[0].score,
+        hits[1].score
+    );
+    drop(s);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rare_exact_words_beat_a_closer_meaning() {
+    let dir = home("exact");
+    let mut s = Store::open(&dir).unwrap();
+    let new =
+        |title: &'static str| NewNote { project: "", kind: "fact", title, body: "", source: "user", session: "s1" };
+    let flags = s.add_note(&new("Sniper LotTag NavRetry flags for survival")).unwrap().unwrap();
+    let near = s.add_note(&new("New commands and menu for the bot")).unwrap().unwrap();
+    s.save_vecs(&[(near, mix(&[(20, 1.0)]))]).unwrap();
+    let hits = s.search("Sniper LotTag NavRetry", "", 8, Some(&mix(&[(20, 1.0)])), 0.0).unwrap();
+    let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
+    assert_eq!(ids, [flags, near], "the note with every rare word leads, not the one closer in meaning");
+    assert!(
+        hits[0].score > hits[1].score * 3.0,
+        "a hit by meaning alone stays far behind every word: {} vs {}",
         hits[0].score,
         hits[1].score
     );
