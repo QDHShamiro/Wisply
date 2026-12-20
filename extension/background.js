@@ -24,7 +24,8 @@ function brandInfo() {
   const ua = navigator.userAgent || "";
   const hints = [["opera", / OPR\//], ["yandex", / YaBrowser\//], ["vivaldi", / Vivaldi\//]];
   const told = /chrom/.test(name) && hints.find((x) => x[1].test(ua));
-  return { brand: told ? told[0] : name, browserVersion: b ? b.version : "" };
+  const headless = /HeadlessChrome/.test(ua);
+  return { brand: told ? told[0] : name, browserVersion: b ? b.version : "", headless };
 }
 
 function post(msg) {
