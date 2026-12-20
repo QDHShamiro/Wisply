@@ -3,14 +3,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STATE_MAX_LINES: usize = 400;
 const STATE_KEEP: Duration = Duration::from_secs(7 * 86_400);
 const STATE_KEEP_ROWS: usize = 300;
 const SHRINK_MIN_BYTES: u64 = STATE_MAX_LINES as u64 * 16;
-const LOCK_TRIES: u32 = 25;
-const LOCK_PAUSE: Duration = Duration::from_millis(2);
+// How long a hook waits for the state lock before it gives up and drops its entry. 50 ms was too short under load:
+// parallel hooks of one session lost entries. The pause grows, so a free lock is still taken at once.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
+const LOCK_PAUSE_MAX: Duration = Duration::from_millis(20);
 
 #[derive(Clone)]
 pub struct Seen {
@@ -111,13 +113,18 @@ fn open_state(file: &Path) -> Option<File> {
         other => other,
     };
     let handle = handle.ok()?;
-    for _ in 0..LOCK_TRIES {
+    let start = Instant::now();
+    let mut pause = Duration::from_millis(1);
+    loop {
         if handle.try_lock().is_ok() {
             return Some(handle);
         }
-        thread::sleep(LOCK_PAUSE);
+        if start.elapsed() >= LOCK_WAIT {
+            return None;
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(LOCK_PAUSE_MAX);
     }
-    None
 }
 
 pub fn append(file: &Path, lines: &[String]) {
