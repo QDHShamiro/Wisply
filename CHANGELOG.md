@@ -8,6 +8,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Fixed
+- Recall by meaning ranks the right note higher. The thresholds were set for unrelated texts (0.35 to 0.55), but inside one
+  person's notes almost every hit sits above 0.55, so meaning lifted them all alike; they are now 0.7 to 0.9. A word
+  hit that covers the whole question also keeps most of its lead over notes found by meaning alone, because rare exact
+  words (names, flags, ids) are what the question is about. On the frozen bench (185 questions) the right note is first
+  for 145 instead of 136 and in the top 3 for 170 instead of 157.
 - Live streams: `watch` takes one frame of the stream and the last 45 seconds of sound and reads both; it no longer asks Gemini to watch a stream.
 - Audio without captions goes to Gemini in 2-minute parts first (about 3 minutes for 15 minutes of audio) and to the local service when Gemini fails or the quota is used up.
 - Long videos: `listen` and `watch` on a link no longer fail when YouTube answers 429 for machine-translated caption tracks (`--ignore-errors`), and they pick the caption track of the video's own language instead of the first one alphabetically. A `watch` with a question is answered from the transcript and the text on screen when Gemini does not watch the video, and videos over 45 minutes skip Gemini's own video mode (it burned 600k tokens and returned nothing).

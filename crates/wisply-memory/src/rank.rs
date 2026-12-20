@@ -11,9 +11,12 @@ const MIN_TERM: usize = 2;
 const BODY_WEIGHT: f64 = 0.6;
 const COVER_FLOOR: f64 = 0.3;
 const FOLD_SIM: f64 = 0.6;
-pub(crate) const SEMANTIC_SURE: f32 = 0.55;
-/// Below this a similarity says nothing: unrelated notes measured 0.21 to 0.32 with Qwen3-Embedding.
-const SEMANTIC_NOISE: f32 = 0.35;
+/// From here a similarity alone counts as covering the question.
+pub(crate) const SEMANTIC_SURE: f32 = 0.9;
+/// Below this a similarity says nothing. Inside one person's notes almost everything is related: on the frozen bench
+/// with Qwen3-Embedding the 20th closest note sits at 0.61 and the right one at 0.71 (medians), so 0.35 to 0.55 lifted
+/// nearly every hit. 0.7 to 0.9 was best on the tune questions and held on the hold-out ones.
+const SEMANTIC_NOISE: f32 = 0.7;
 const EXTRA_STOP: &[&str] = &[
     "fuer",
     "sein",
