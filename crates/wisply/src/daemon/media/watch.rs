@@ -22,6 +22,7 @@ const CACHE_HOURS: u64 = 24;
 const SKIM_CHARS: usize = 2400;
 const FULL_CHARS: usize = 12000;
 const TEXT_CHARS: usize = 1200;
+const TEXT_FULL_CHARS: usize = 8000;
 const PARAGRAPH_S: f64 = 30.0;
 const SKIM_ROW: usize = 150;
 const SKIM_CUT: usize = 140;
@@ -300,9 +301,13 @@ fn compose(
     });
     if !text.is_empty() {
         let mut shown = text.join("\n");
-        if shown.len() > TEXT_CHARS {
-            let cut = shown.char_indices().take_while(|(i, _)| *i < TEXT_CHARS).last().map_or(0, |(i, _)| i);
-            shown = format!("{}\n...", shown[..cut].rsplit_once('\n').map_or(&shown[..cut], |(a, _)| a));
+        let zoomed = job.lo.is_some() || job.hi.is_some() || !job.at.is_empty();
+        let limit = if job.full || zoomed { TEXT_FULL_CHARS } else { TEXT_CHARS };
+        if shown.len() > limit {
+            let cut = shown.char_indices().take_while(|(i, _)| *i < limit).last().map_or(0, |(i, _)| i);
+            let kept = shown[..cut].rsplit_once('\n').map_or(&shown[..cut], |(a, _)| a);
+            let left = shown.lines().count() - kept.lines().count();
+            shown = format!("{kept}\n... (+{left} more lines of text on screen; all of it: --full or --from/--to)");
         }
         lines.extend(["text on screen:".to_string(), shown]);
     } else if how == "storyboard" {

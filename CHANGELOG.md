@@ -8,6 +8,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Fixed
+- `wisply watch` no longer drops the end of the text on screen without a word: when the list is cut it says how many lines are missing, and `--full`, `--from/--to` or `--at` lift the cap from 1,200 to 8,000 characters (a 26 s video with 20 numbered effects lost items 12 to 20).
 - `wisply listen` and `watch` start the local speech-to-text service by themselves when no key and no `whisper_api` is set (before: "no speech-to-text service" although `wisply local get --only asr` had run), and hand it a 16 kHz WAV, which it needs.
 - The default Gemini model is `gemini-3.5-flash-lite`: `gemini-2.5-flash` answers 404 for new users. Gemini 3 models get `thinkingLevel: minimal` instead of the `thinkingBudget: 0` they refuse (400).
 - The yt-dlp hint names `python -m pip install -U yt-dlp` for pip installs; an old yt-dlp is what makes TikTok fail with "Unexpected response from webpage request".
