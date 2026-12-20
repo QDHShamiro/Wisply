@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- `wisply listen` and `watch` start the local speech-to-text service by themselves when no key and no `whisper_api` is set (before: "no speech-to-text service" although `wisply local get --only asr` had run), and hand it a 16 kHz WAV, which it needs.
+- The default Gemini model is `gemini-3.5-flash-lite`: `gemini-2.5-flash` answers 404 for new users. Gemini 3 models get `thinkingLevel: minimal` instead of the `thinkingBudget: 0` they refuse (400).
+- The yt-dlp hint names `python -m pip install -U yt-dlp` for pip installs; an old yt-dlp is what makes TikTok fail with "Unexpected response from webpage request".
+
 ### Added
 - A click, type or fill whose text matches nothing names the three closest controls with their refs
   (`nothing matches "Send selected", closest: e41 button "Senden" | ...`), in Chrome and in Wisply's own browser, so
