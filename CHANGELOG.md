@@ -29,6 +29,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The `local` help names `--only embed` and the real download size (about 1.4 GB).
 
 ### Fixed
+- Logins came over from Wisply's own headless Chrome (empty profile) instead of Brave when both were open, and an
+  empty copy still counted for 12 hours. Now only your own browser is the source, an empty copy is tried again on the
+  next open, and `login copy` / `login sync` name the browser they copied from.
+- `wisply login import` without a file takes your newest browser password export from Downloads
+  (`Brave Passwords.csv`, `Chrome-Passwörter.csv`, ...), and a relative file path now works from any folder.
 - `wisply local get` broke off a model on a line below about 7 MB/s (`timeout: receive body` at 60 % of the 609 MB
   search model) and started from zero on the next try: the 90 s limit covered the whole download. A broken-off
   download now goes on where it stopped, in the same run and in the next one, and gives up only after three tries
