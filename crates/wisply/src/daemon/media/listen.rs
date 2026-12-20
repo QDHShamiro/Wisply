@@ -316,12 +316,13 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
             busy = Some(crate::local::busy(home, kind));
         }
         let mut posted = post_audio(&url, None, &model, lang, file);
-        if matches!(posted, Err((0, _))) && busy.is_some() {
-            if let Ok(again) = crate::local::ensure(home, kind) {
-                busy = Some(crate::local::busy(home, kind));
-                url = format!("{again}/v1/audio/transcriptions");
-                posted = post_audio(&url, None, &model, lang, file);
-            }
+        if matches!(posted, Err((0, _)))
+            && busy.is_some()
+            && let Ok(again) = crate::local::ensure(home, kind)
+        {
+            busy = Some(crate::local::busy(home, kind));
+            url = format!("{again}/v1/audio/transcriptions");
+            posted = post_audio(&url, None, &model, lang, file);
         }
         match posted {
             Ok(data) => {

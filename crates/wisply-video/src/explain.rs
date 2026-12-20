@@ -10,7 +10,8 @@ const WARNING_PREFIX: &str = "WARNING:";
 const CURLY_APOSTROPHE: char = '\u{2019}';
 const ERROR_TEXT_CHARS: usize = 300;
 const NO_TEXT: &str = "no error text";
-const UPDATE_HINT: &str = "YouTube changes often: update yt-dlp (yt-dlp -U, or python -m pip install -U yt-dlp) and try again";
+const UPDATE_HINT: &str =
+    "YouTube changes often: update yt-dlp (yt-dlp -U, or python -m pip install -U yt-dlp) and try again";
 const PUBLIC_ONLY: &str = "only public videos can be watched";
 const WAIT: &str = "wait a few minutes and try again";
 
