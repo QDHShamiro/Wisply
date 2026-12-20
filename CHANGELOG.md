@@ -8,6 +8,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- The status line shows what Wisply kept out of the session (`saved 42.2k tokens + 3 steps`): the tokens of tool
+  output it cut, stubbed or dropped, and the steps Spark saved by placing a missed click by meaning, counted from the
+  squeeze log. Only new rows are read, about 0.3 ms per look. Off with `wisply statusline set saved off`.
 - A click, type or fill whose text matches nothing names the three closest controls with their refs
   (`nothing matches "Send selected", closest: e41 button "Senden" | ...`), in Chrome and in Wisply's own browser, so
   the next call takes a ref instead of guessing the text again.
