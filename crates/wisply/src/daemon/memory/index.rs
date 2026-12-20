@@ -161,6 +161,10 @@ fn embed_some(home: &Path, store: &mut Store) {
         if let Some(game) = local::paused_by(home) {
             break format!("paused while {game} runs (wisply config local_game allow keeps them going)");
         }
+        // A click waits on the model right now; the notes get their vectors on a later pass.
+        if embed::held() {
+            break String::new();
+        }
         let texts: Vec<String> = todo.iter().map(|(_, t)| t.clone()).collect();
         let vecs = match embed::embed(home, &texts, false, EMBED_WAIT) {
             Ok(vecs) => vecs,

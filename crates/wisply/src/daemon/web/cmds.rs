@@ -115,7 +115,9 @@ pub fn click(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if c.on("double") {
         args.insert("count".into(), json!(2));
     }
-    out(d, ctx, "click", args, LOAD_TIMEOUT + 10.0, ACTED_LINES)
+    let run = |ctx: &mut Ctx, args| out(d, ctx, "click", args, LOAD_TIMEOUT + 10.0, ACTED_LINES);
+    let tried = run(ctx, args.clone());
+    super::spark::retry(d, ctx, "click", &args, tried, run)
 }
 
 pub fn type_in(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
@@ -137,7 +139,9 @@ pub fn type_in(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     args.insert("value".into(), json!(value));
     args.insert("append".into(), json!(c.on("append")));
     args.insert("enter".into(), json!(c.on("enter")));
-    let res = out(d, ctx, "type", args, LOAD_TIMEOUT + 10.0, ACTED_LINES)?;
+    let run = |ctx: &mut Ctx, args| out(d, ctx, "type", args, LOAD_TIMEOUT + 10.0, ACTED_LINES);
+    let tried = run(ctx, args.clone());
+    let res = super::spark::retry(d, ctx, "type", &args, tried, run)?;
     let target = ctx.last_target.clone().unwrap_or(Value::Null);
     let role = target.get("role").and_then(Value::as_str).unwrap_or("");
     let name = target.get("name").and_then(Value::as_str).unwrap_or("");
@@ -290,7 +294,9 @@ pub fn check(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 
 pub fn hover(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let (args, _) = target_args(&c.pos, c)?;
-    out(d, ctx, "hover", args, LOAD_TIMEOUT, SNAP_LINES)
+    let run = |ctx: &mut Ctx, args| out(d, ctx, "hover", args, LOAD_TIMEOUT, SNAP_LINES);
+    let tried = run(ctx, args.clone());
+    super::spark::retry(d, ctx, "hover", &args, tried, run)
 }
 
 pub fn drag(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
