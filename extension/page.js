@@ -1,6 +1,6 @@
 (() => {
   if (globalThis.__lt) return;
-  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), muts: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
+  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), before: null, hidden: new Set(), muts: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
   const OURS = "LT-POINTER";
   const INTERACTIVE =
     'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[role="treeitem"],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"]),[onclick]';
@@ -22,6 +22,8 @@
       return;
     }
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // A typed or filled value changes no DOM node, so the observer misses it and a snap after fill said "unchanged".
+  for (const type of ["input", "change"]) document.addEventListener(type, () => S.muts++, true);
 
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 3) + "..." : s);

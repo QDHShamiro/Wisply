@@ -74,8 +74,9 @@ pub fn changes(old: Option<&(f64, Vec<String>)>, lines: &[String], wref: &str, n
     let gone: usize = before.iter().map(|(k, n)| n.saturating_sub(after.get(k).copied().unwrap_or(0))).sum();
     let tokens = lines.iter().map(|x| x.chars().count() + 1).sum::<usize>() / 4;
     let gone = if gone > 0 { format!(", -{gone} gone") } else { String::new() };
+    // "tokens -> wisply", not "tokens: wisply": all output goes through the secret scrub, which reads "tokens: x" as one.
     let mut out = vec![format!(
-        "changed since your last snap: +{}{gone} (all {} lines, ~{} tokens: wisply snap {wref} --full)",
+        "changed since your last snap: +{}{gone} (all {} lines, ~{} tokens -> wisply snap {wref} --full)",
         added.len(),
         lines.len(),
         thousands(tokens)
@@ -132,7 +133,12 @@ mod tests {
         let old = (100.0, lines(&["a", "b", "c", "d"]));
         let now = lines(&["a", "b", "c", "e"]);
         let out = changes(Some(&old), &now, "w2", 110.0).unwrap();
-        assert_eq!(out, "changed since your last snap: +1, -1 gone (all 4 lines, ~2 tokens: wisply snap w2 --full)\ne");
+        assert_eq!(
+            out,
+            "changed since your last snap: +1, -1 gone (all 4 lines, ~2 tokens -> wisply snap w2 --full)\ne"
+        );
+        // Every output passes the secret scrub on its way out: the hint must come through whole.
+        assert_eq!(wisply_memory::scrub(&out), out);
         assert!(changes(Some(&old), &now, "w2", 500.0).is_none());
         assert!(changes(Some(&old), &lines(&["x", "y", "z", "e"]), "w2", 110.0).is_none());
         assert!(changes(None, &now, "w2", 110.0).is_none());

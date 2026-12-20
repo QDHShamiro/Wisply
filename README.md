@@ -139,7 +139,8 @@ Windsurf, Antigravity): [Install](#install).
   `w2` a window). Only visible, usable elements are listed; page headers and 60-link footers collapse to one line.
 - **One call instead of many.** `open <url> -f "words"` returns only matching lines,
   `do "fill Email=a@b.c; click Continue; expect Welcome"` runs a whole sequence, a known task is `run <name>`.
-- **Errors name the next step.** `err: nothing matches "Log in" -> try: wisply snap -f "log in"`.
+- **Errors name the next step.** `err: nothing matches "Log in", closest: e4 button "Sign in" -> try: the ref of the
+  right one, or wisply snap -f "Log"`.
 - **Never in your way.** No window jumps to the front, not even over a full-screen game. Each AI session gets its
   own browser window, so parallel sessions never mix.
 

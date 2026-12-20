@@ -20,7 +20,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         click <ref|\"text\"> [--yes] [--force]   fill \"Label=value\" ... [--submit]   search [site] \"words\"
         type <ref> <text> [--env VAR] [--append]   press <keys>   select <ref> <option>
         check <ref> [off]   hover <ref>   drag <ref> <ref>   scroll [ref|up|down] [--until \"text\"]
-        wait <\"text\"|url:x|ms|ref> [--gone] [--reload 15s --timeout 10m]   expect <\"text\"|url:x> [--gone]
+        wait <\"text\"|url:x|ms|ref> [--gone] [--reload 15s --timeout 10m] (\"a|b\" = either)   expect <\"text\"|url:x> [--gone]
         shot [ref] [--marks] [--out page.png] (picture of the tab)   fetch <url> [--pick a.b]   js <code|--file f>
         dismiss   viewport <WxH|reset>
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
@@ -60,7 +60,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         peek <file|folder> ... [--head 10] [--outline] (size, lines and read advice for many files in one call, before reading them)
         progress [<percent> | <done>/<total>] [\"what you are doing\"] | progress show [--color] [--ascii] | progress clear (how far the task is, shown in the status line; plan tools are noted by themselves)
         call ask \"<question>\" [--choices ja,nein] [--wait 300] (rings the user free via ntfy, blocks until the answer, prints it) | call notice \"<text>\" | call away on|off | call briefing | call setup | call hook-config (a free way for any AI to call the user, help: call help)
-        local [status] | local get [--only llm|asr] | local stop | local rm [--yes] (small models on this PC: call understands free answers, voice listens without the cloud; about 750 MB, runs only while needed)
+        local [status] | local get [--only llm|asr|embed] | local stop | local rm [--yes] (small models on this PC: call understands free answers, voice listens without the cloud, embed lets recall search by meaning; about 1.4 GB, runs only while needed)
         kit | kit add <name> \"what it does\" [--file script | --rust file.rs|cargo-folder] [--replace] -- <program> [args with {1} {all} {file} {exe}] | kit run <name> [args] | kit show|rm <name> (tools of your own, kept for this user: every session and every AI runs them)
         skill | skill find <words> [--web] | skill new <name> \"what it does, use when ...\" --file text.md | skill add <folder> | skill get <owner/repo/path> | skill check <folder or name> | skill rm <name> (finds, builds, checks and installs skills for every AI on this PC)
         skill sync [--dry] (the skills Wisply keeps and the ones used 2+ times in 30 days get their newest copy in every AI, a backup first; runs every 10 min, config skill_sync off stops it)

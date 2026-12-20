@@ -95,6 +95,12 @@ const GUESS: &[(&str, &str)] = &[
     ("init", "setup"),
     ("start", "status (any command starts the daemon by itself)"),
     ("restart", "stop (the next command starts the daemon again)"),
+    ("pin", "pins add <id> (pin a note) or remember \"rule\" --kind rule --pin"),
+    ("links", "text --links (the page text with its links) or snap -f \"word\""),
+    ("browsers", "browser list (every known browser and where it is)"),
+    ("usage", "tokens (what this session used) or statusline (limits in the status line)"),
+    ("vault", "login list (the saved sign-ins)"),
+    ("tresor", "login list (the saved sign-ins)"),
 ];
 
 pub fn normal(name: &str) -> String {
@@ -172,6 +178,10 @@ mod tests {
         assert!(guess("exec").is_some_and(|h| h.starts_with("codemode --file")));
         assert!(guess("browser-new-tab").is_some_and(|h| h.starts_with("open <url> -n")));
         assert!(guess("notes").is_some_and(|h| h.contains("recall")));
+        assert!(guess("pin").is_some_and(|h| h.starts_with("pins add")));
+        assert!(guess("links").is_some_and(|h| h.starts_with("text --links")));
+        assert!(guess("browsers").is_some_and(|h| h.starts_with("browser list")));
+        assert!(guess("Usage").is_some_and(|h| h.starts_with("tokens")));
         assert_eq!(guess("hear"), None);
         assert_eq!(guess("snap"), None);
     }
