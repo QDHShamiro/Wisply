@@ -12,6 +12,7 @@ mod read;
 mod reserve;
 mod shot;
 mod sites;
+mod spark;
 mod store;
 mod tabkeys;
 mod tabref;

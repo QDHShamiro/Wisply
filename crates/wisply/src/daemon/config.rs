@@ -21,7 +21,7 @@ const JOB_CHOICES: [(&str, &[&str]); 3] = [
     ("job_model", &["auto", "haiku", "sonnet"]),
     ("job_with", &["auto", "claude", "codex"]),
 ];
-const RISK_WORDS: &[&str] = &[
+pub(crate) const RISK_WORDS: &[&str] = &[
     "buy",
     "purchase",
     "pay",
