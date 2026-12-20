@@ -79,8 +79,9 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
             "256",
         ],
         Kind::Asr => &["--inference-path", ASR_PATH, "-nt", "-bo", "1", "-l", "auto"],
-        // Two slots: a question must not wait behind the background index (a note takes ~2.5 s on a CPU).
-        Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "2", "--no-webui"],
+        // Eight slots on one shared cache: a question does not wait behind the background index (a note takes
+        // ~2.5 s on a CPU), and the short control labels of a page go through together (32 in 0.9 s, not 1.4 s).
+        Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "8", "-kvu", "--no-webui"],
     };
     list.extend(extra.iter().map(|a| (*a).to_string()));
     list
@@ -351,9 +352,9 @@ mod tests {
     }
 
     #[test]
-    fn the_embed_model_keeps_a_slot_free_for_questions() {
+    fn the_embed_model_keeps_slots_free_on_one_shared_cache() {
         let list = args(Kind::Embed, Path::new("e.gguf"), 5002, 2).join(" ");
-        assert!(list.contains("--embedding") && list.contains("-c 2048") && list.contains("-np 2"));
+        assert!(list.contains("--embedding") && list.contains("-c 2048") && list.contains("-np 8 -kvu"));
     }
 
     #[test]

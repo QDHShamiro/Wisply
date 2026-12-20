@@ -8,7 +8,7 @@ mod coach_read;
 mod code;
 mod cold;
 mod early;
-mod embed;
+pub mod embed;
 mod group;
 mod growth;
 pub(in crate::daemon) mod handoff;
