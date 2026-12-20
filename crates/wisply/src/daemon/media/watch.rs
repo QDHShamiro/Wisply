@@ -22,6 +22,8 @@ const CACHE_HOURS: u64 = 24;
 const SKIM_CHARS: usize = 2400;
 const FULL_CHARS: usize = 12000;
 const TEXT_CHARS: usize = 1200;
+const GEMINI_MAX_S: f64 = 2700.0;
+const TEXT_FULL_CHARS: usize = 8000;
 const PARAGRAPH_S: f64 = 30.0;
 const SKIM_ROW: usize = 150;
 const SKIM_CUT: usize = 140;
@@ -30,7 +32,8 @@ const CHAPTERS: usize = 15;
 const DESCRIBE: &str = "Describe this video for someone who cannot see or hear it. Plain text, no tables. Sections: \
 Summary (2-3 sentences). Scenes: one line each, starting with m:ss. Text on screen: the important text, with m:ss. \
 Speech: the key things said, with m:ss. Under 350 words.";
-const ASK: &str = "Answer the question about this video. Cite m:ss times. Plain text, short.\nQuestion: ";
+const ASK: &str =
+    "Answer the question about this video completely but compactly. Cite m:ss times. Plain text.\nQuestion: ";
 
 static YOUTUBE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -155,7 +158,11 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let gate = lock(&BOXES).entry(dir.clone()).or_default().clone();
     let _busy = lock(&gate);
     let mut notes = Vec::new();
-    if !job.frames && !job.local && job.at.is_empty() {
+    let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
+    let too_long = span > GEMINI_MAX_S
+        && scenes::meta_of(home, job, &dir).is_ok_and(|m| m["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S);
+    let live = scenes::meta_of(home, job, &dir).is_ok_and(|m| m["is_live"].as_bool() == Some(true));
+    if !job.frames && !job.local && job.at.is_empty() && !too_long && !live {
         match by_gemini(home, job, &dir) {
             Ok(lines) => {
                 ledger::note(home, "video", "gemini", true, "");
@@ -179,12 +186,20 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let dur = meta["duration"].as_f64().unwrap_or(0.0);
     let lo = job.lo.unwrap_or(0.0).max(0.0);
     let hi = [job.hi, Some(dur)].into_iter().flatten().filter(|x| *x > 0.0).reduce(f64::min);
-    let (heard, seen) = thread::scope(|s| {
-        let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
-        let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi));
-        let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
-        (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
-    });
+    let live = dur <= 0.0 && meta["is_live"].as_bool() == Some(true);
+    let (heard, seen) = if live {
+        match scenes::live_capture(home, job, dir) {
+            Ok((tiles, heard)) => (heard, Ok((tiles, true, "live"))),
+            Err(f) => (Err(Fail::new(f.text().trim_start_matches("err: "))), Err(f)),
+        }
+    } else {
+        thread::scope(|s| {
+            let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
+            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi));
+            let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
+            (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
+        })
+    };
     let mut notes = Vec::new();
     let heard = heard.map_err(|f| notes.push(format!("sound: {}", f.text().trim_start_matches("err: ")))).ok();
     let (tiles, readable, how) = match seen {
@@ -195,7 +210,19 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
         }
     };
     let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
-    Ok(compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes))
+    let mut done = compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes);
+    if let (Some(q), Some(h)) = (&job.question, heard.as_ref()) {
+        let mut context = super::tools::lines_of(&h.segs, 0.0, job.lo, job.hi);
+        if !text.is_empty() {
+            context.push("text on screen:".to_string());
+            context.extend(text.iter().cloned());
+        }
+        match super::listen::ask_text(home, q, &context, std::time::Instant::now()) {
+            Ok(answer) => done.lines.insert(1, answer),
+            Err(f) => done.lines.push(format!("! question: {}", f.text().trim_start_matches("err: "))),
+        }
+    }
+    Ok(done)
 }
 
 fn merge(words: &mut Vec<String>, new: Vec<String>) {
@@ -293,6 +320,7 @@ fn compose(
         let kind = match how {
             "storyboard" => "scenes from the video's preview images",
             "at" => "frames at the asked times",
+            "live" => "frame of the live stream, taken just now",
             _ => "scenes",
         };
         let desc = format!("{} {kind} at {}", tiles.len(), stamps.join(" "));
@@ -300,9 +328,13 @@ fn compose(
     });
     if !text.is_empty() {
         let mut shown = text.join("\n");
-        if shown.len() > TEXT_CHARS {
-            let cut = shown.char_indices().take_while(|(i, _)| *i < TEXT_CHARS).last().map_or(0, |(i, _)| i);
-            shown = format!("{}\n...", shown[..cut].rsplit_once('\n').map_or(&shown[..cut], |(a, _)| a));
+        let zoomed = job.lo.is_some() || job.hi.is_some() || !job.at.is_empty();
+        let limit = if job.full || zoomed { TEXT_FULL_CHARS } else { TEXT_CHARS };
+        if shown.len() > limit {
+            let cut = shown.char_indices().take_while(|(i, _)| *i < limit).last().map_or(0, |(i, _)| i);
+            let kept = shown[..cut].rsplit_once('\n').map_or(&shown[..cut], |(a, _)| a);
+            let left = shown.lines().count() - kept.lines().count();
+            shown = format!("{kept}\n... (+{left} more lines of text on screen; all of it: --full or --from/--to)");
         }
         lines.extend(["text on screen:".to_string(), shown]);
     } else if how == "storyboard" {

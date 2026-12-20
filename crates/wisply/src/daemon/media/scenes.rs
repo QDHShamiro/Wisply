@@ -14,11 +14,13 @@ use super::listen::{self, Heard};
 use super::tools::{self, Seg};
 use super::watch::{Job, Kind};
 
-const KEEP: &[&str] = &["title", "uploader", "duration", "chapters", "webpage_url", "width", "height", "language"];
+const KEEP: &[&str] =
+    &["title", "uploader", "duration", "chapters", "webpage_url", "width", "height", "language", "is_live"];
 const PROBE_WAIT: Duration = Duration::from_secs(120);
 const FILE_PROBE_WAIT: Duration = Duration::from_secs(60);
 const VIDEO_WAIT: Duration = Duration::from_secs(300);
 const FRAME_WAIT: Duration = Duration::from_secs(90);
+pub const LIVE_S: u64 = 45;
 const STREAM_S: f64 = 10800.0;
 const SHORT_S: f64 = 180.0;
 const DOWNLOAD_MAX_S: f64 = 900.0;
@@ -238,8 +240,59 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
     };
     let mut h = listen::transcribe(home, &path, lang, job.local)?;
     h.segs.iter_mut().for_each(|s| s.0 += offset);
-    save(if zoomed && matches!(job.kind, Kind::Url(_)) { &part } else { &whole }, &heard_json(&h));
+    if !h.engine.contains("incomplete") {
+        save(if zoomed && matches!(job.kind, Kind::Url(_)) { &part } else { &whole }, &heard_json(&h));
+    }
     Ok(h)
+}
+
+pub fn live_capture(home: &Path, job: &Job, dir: &Path) -> Result<(Vec<Tile>, Result<Heard, Fail>), Fail> {
+    let Kind::Url(url) = &job.kind else { return Err(Fail::new("a live stream needs a link")) };
+    let args = ["-g", "-f", "best[height<=480]/best", "--no-playlist", "--no-warnings", url.as_str()].map(String::from);
+    let ran = tools::run(&tools::ytdlp(home)?, &args, PROBE_WAIT)?;
+    let manifest = ran
+        .out
+        .lines()
+        .find(|l| l.starts_with("http"))
+        .map(String::from)
+        .ok_or_else(|| Fail::new(format!("no stream address for the live stream: {}", ran.why())))?;
+    let ffmpeg = tools::need_ffmpeg(home)?;
+    let shot = dir.join("live.jpg");
+    let scale = format!("scale={READ_WIDTH}:-2");
+    let args: Vec<String> = ["-y", "-loglevel", "error", "-nostdin", "-i", manifest.as_str(), "-frames:v", "1", "-vf"]
+        .into_iter()
+        .chain([scale.as_str(), shot.display().to_string().as_str()])
+        .map(String::from)
+        .collect();
+    tools::run(&ffmpeg, &args, FRAME_WAIT)?;
+    let img = image::open(&shot).map_err(|e| Fail::new(format!("no picture from the live stream ({e})")))?;
+    let audio = dir.join("live.ogg");
+    let secs = LIVE_S.to_string();
+    let args: Vec<String> = [
+        "-y",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        manifest.as_str(),
+        "-t",
+        secs.as_str(),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "24k",
+        audio.display().to_string().as_str(),
+    ]
+    .map(String::from)
+    .to_vec();
+    tools::run(&ffmpeg, &args, Duration::from_secs(LIVE_S + 90))?;
+    let heard = listen::transcribe(home, &audio, job.lang.as_deref(), job.local);
+    Ok((vec![(0.0, img.to_rgb8())], heard))
 }
 
 pub fn spread(lo: f64, hi: f64, n: usize) -> Vec<f64> {
@@ -265,7 +318,14 @@ fn board_tiles(board: &Value, times: &[f64], dir: &Path) -> Result<Vec<Tile>, Fa
         if !path.is_file() {
             fs::write(&path, tools::fetch(url)?).map_err(|e| Fail::new(e.to_string()))?;
         }
-        let Ok(img) = image::open(&path) else { continue };
+        let decoded = image::ImageReader::open(&path)
+            .and_then(image::ImageReader::with_guessed_format)
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.decode().map_err(|e| e.to_string()));
+        let Ok(img) = decoded else {
+            let _ = fs::remove_file(&path);
+            continue;
+        };
         let img = img.to_rgb8();
         let (w, h) = (img.width() / cols, img.height() / rows);
         let per = board["fps"].as_f64().filter(|f| *f > 0.0).map_or(len / f64::from(rows * cols), |f| 1.0 / f);
