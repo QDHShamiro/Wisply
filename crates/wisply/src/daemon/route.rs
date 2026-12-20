@@ -295,11 +295,15 @@ pub fn with_view(d: &Daemon, ctx: &mut Ctx, c: &Call, out: Out) -> Out {
     Out::Text(format!("{text}\n{view}{note}"))
 }
 
+/// The note a short page gets when -f matched nothing and the page shows all of it (extension/page-snap.js SHORT_NONE).
+const SHORT_NONE: &str = "(nothing matched; the page is short, so here is all of it)";
+
 /// A `-f` view where no term matched at all: the change the caller looks for may still be on its way.
 fn nothing_matched(view: &str) -> bool {
     view.contains("(no match for \"")
         && !view.contains("this text does:")
-        && !view.lines().any(|l| l.split(' ').next().is_some_and(|w| web::ref_kind(w).is_some()))
+        && (view.contains(SHORT_NONE)
+            || !view.lines().any(|l| l.split(' ').next().is_some_and(|w| web::ref_kind(w).is_some())))
 }
 
 #[cfg(test)]
@@ -325,6 +329,11 @@ mod tests {
         let none = "[t1] Shop - x.de\n(no match for \"Fertig|Done\" on the whole page)";
         assert!(nothing_matched(none));
         assert!(!nothing_matched("[t1] Shop - x.de\ne12 button \"Fertig\"\n(no match for \"Done\" on the whole page)"));
+        // A short page shows all of it on a miss: its refs are no match, so an action still waits for the term.
+        let short =
+            format!("[t1] Shop\ne1 button \"Kaufen\"\n(no match for \"Fertig\" on the whole page)\n{SHORT_NONE}");
+        assert!(nothing_matched(&short));
+        assert!(!nothing_matched(&short.replace(SHORT_NONE, "(the page is short, so here is all of it)")));
         assert!(!nothing_matched(
             "[t1] Shop\n(no control matches \"Fertig\", this text does:)\n\"Fertig!\"\n(no match for \"Done\" on the whole page)"
         ));

@@ -146,6 +146,57 @@
     });
   }
 
+  // A short status that says the page is still at work ("Wird gespeichert ...", "Loading…"). Buttons and links do not count.
+  const BUSY = /\b(wird|werden|lädt|lade|laden|loading|saving|sending|speicher|sende|bitte warten|please wait|processing|verarbeit|upload|hochlad|aktualisier|updating|connecting|verbind|generat|generier|searching|suche|working|thinking|preparing)/i;
+  const ACTIVE = "a,button,input,textarea,select,option,label,summary,[role=button],[role=link],[role=menuitem],[role=option],[role=tab]";
+
+  function inView(el) {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.bottom > 0 && r.top < innerHeight;
+  }
+
+  // The first sign in view that the page is still at work: a spinner without a value, or a short status ending in "..." or "…".
+  function busySign() {
+    for (const el of document.querySelectorAll('[role="progressbar"]:not([aria-valuenow])')) {
+      const t = (el.getAttribute("aria-label") || "a spinner").trim().slice(0, 60);
+      if (!S.stale.has(t) && visible(el) && inView(el)) return { t, el };
+    }
+    const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = tw.nextNode())) {
+      const t = n.data.trim();
+      if (t.length < 4 || t.length > 80 || !/(\.\.\.|…)$/.test(t) || !BUSY.test(t) || S.stale.has(t)) continue;
+      const p = n.parentElement;
+      if (p && !p.closest(ACTIVE) && visible(p) && inView(p)) return { t, el: p };
+    }
+    return null;
+  }
+
+  // Waits up to max ms while the page shows it is still at work, and says what it waited for and what the page shows now,
+  // so a save or send needs no wait, sleep or second look. A sign that outlasts max is stale and not waited for again.
+  function calm(max) {
+    const first = busySign();
+    if (!first) return { ms: 0, note: "" };
+    const t0 = Date.now();
+    return new Promise((resolve) => {
+      const iv = setInterval(() => {
+        const now = busySign();
+        const ms = Date.now() - t0;
+        if (now && ms < max) return;
+        clearInterval(iv);
+        const secs = (ms / 1000).toFixed(1);
+        if (now) {
+          S.stale.add(now.t);
+          const core = now.t.replace(/[\s.…]+$/, "");
+          resolve({ ms, note: ' (still "' + now.t + '" after ' + secs + ' s -> wisply wait "' + core + '" --gone)' });
+          return;
+        }
+        const shows = first.el.isConnected ? (first.el.innerText || "").trim().replace(/\s+/g, " ").slice(0, 80) : "";
+        resolve({ ms, note: " (waited " + secs + ' s until "' + first.t + '" went away' + (shows ? ', now "' + shows + '"' : "") + ")" });
+      }, 100);
+    });
+  }
+
   function scrollInfo() {
     return { y: Math.round(scrollY), h: document.documentElement.scrollHeight, vh: innerHeight, vw: innerWidth };
   }
@@ -210,5 +261,5 @@
     return t.length > max ? t.slice(0, max - 3) + "..." : t;
   }
 
-  L.read = { visible, text, table, viewSize, frameBox, settle, scrollInfo, scrollBy, visibleText, peek };
+  L.read = { visible, text, table, viewSize, frameBox, settle, calm, scrollInfo, scrollBy, visibleText, peek };
 })();
