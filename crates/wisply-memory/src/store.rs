@@ -13,6 +13,9 @@ use super::text::{oneline, scrub, stop_word};
 
 pub const VEC_DIM: usize = 256;
 const RRF_K: f64 = 60.0;
+/// How much of its vector points a search gives up when a word hit already covers the whole question: rare exact words
+/// (names, flags, ids) are what the person means, and a small model does not know them.
+const WORDS_FIRST: f64 = 0.8;
 const POOL: usize = 60;
 const PROJECT_BOOST: f64 = 1.3;
 const USER_BOOST: f64 = 1.2;
@@ -475,12 +478,14 @@ impl Store {
             }
         }
         if let Some(q) = vec.filter(|q| q.len() == VEC_DIM) {
+            let covered = cands.values().filter_map(|c| c.lex.as_ref().map(|h| h.cover)).fold(0.0, f64::max);
+            let share = 1.0 - WORDS_FIRST * covered;
             // A word hit whose meaning is at noise level gets no vector points: its place in the pool says nothing.
             for (rank, (sim, id)) in self.vector_hits(q, min_sim, only)?.into_iter().enumerate() {
                 let word_hit = cands.contains_key(&id);
                 let c = cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None });
                 if !word_hit || super::rank::semantic(Some(sim)) > 0.0 {
-                    c.score += 1.0 / (RRF_K + rank as f64 + 1.0);
+                    c.score += share / (RRF_K + rank as f64 + 1.0);
                 }
                 c.sim = Some(sim);
             }
