@@ -2,7 +2,7 @@
   const L = globalThis.__lt;
   if (!L || L.act) return;
   const { S, get, ref, nameOf, clean, trunc, q, describe } = L;
-  const { visible, text, table, viewSize, frameBox, settle, scrollInfo, scrollBy, visibleText, peek } = L.read;
+  const { visible, text, table, viewSize, frameBox, settle, calm, scrollInfo, scrollBy, visibleText, peek } = L.read;
   const REJECT = /(reject|decline|deny|refuse|necessary only|only necessary|essential only|ablehnen|nur notwendige|nur erforderliche|verweigern)/i;
   const ACCEPT = /(accept all|accept|agree|allow all|got it|okay|^ok$|akzeptieren|zustimmen|einverstanden|alle erlauben|verstanden)/i;
   const IMPLICIT = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/;
@@ -487,5 +487,5 @@
     return { ref: ref(el) };
   }
 
-  L.act = { find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
+  L.act = { find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, calm, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
 })();

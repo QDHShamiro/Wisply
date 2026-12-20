@@ -107,6 +107,8 @@ async function titleChange(tabId, title, ms) {
 
 // New lines an action shows before "+N more": enough for a dialog or menu that opened, so no snap is needed after it.
 const ACT_LINES = 10;
+// How long an action waits while the page says it is still at work ("Saving ..."). Same in wisply-browser cmds.rs.
+const BUSY_MS = 5000;
 
 async function after(tabId, nav, beforeUrl, extra, mark, startBudget, beforeTitle, target) {
   const quiet = page(tabId, "act.settle", [100, 1500], 0, 8000).catch(() => null);
@@ -127,6 +129,8 @@ async function after(tabId, nav, beforeUrl, extra, mark, startBudget, beforeTitl
   } catch (e) {
     return "ok" + (extra || "") + " (tab closed)";
   }
+  const busy = await page(tabId, "act.calm", [BUSY_MS], 0, BUSY_MS + 3000).catch(() => null);
+  if (busy && busy.note) extra = (extra || "") + busy.note;
   if (navigated || (tab.url && tab.url !== beforeUrl)) {
     const res = await page(tabId, "snap", [{ force: true }]).catch(() => null);
     const tail = res ? "\n" + formatSnap(tabId, res, cfg.navLines) : "";
