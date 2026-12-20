@@ -23,7 +23,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 - Parallel hooks of one session and sessions noting progress at once could drop a record under load: they waited
-  only 50 ms (reads) or 200 ms (progress) for the file lock. They now wait up to 1 s and still take a free lock at once.
+  only 50 ms (reads) or 200 ms (progress) for the file lock, polling it, so a writer that came straight back could
+  starve the others. They now wait in line for the lock up to 1 s and still take a free lock at once.
 - `wait "Saved|Error"` and `expect "a|b"` match either text, the same as `-f`, in the browser and in apps. They looked
   for the whole string with the `|` in it and ran into the timeout although the text was on the page.
 - An action after a `-f` or `-s` look listed the whole unchanged page as new (`ok (+9 new)` with every control), and so
