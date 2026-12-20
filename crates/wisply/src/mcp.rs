@@ -17,7 +17,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const DESCRIPTION: &str = concat!(
     "The user's real logged-in browser and any app on the computer, as short text. One wisply command line per call: ",
     "open <url> [-f a|b] | snap [-f a|b] | click e12|\"Sign in\" | fill \"Email=a@b.c\" --submit | type e3 hi | ",
-    "press Enter | text | read <url> | do \"a; b\" | windows | snap w2 | click d5 | read w2 (OCR) | ",
+    "press Enter | text | read <url> [-q question] | do \"a; b\" | windows | snap w2 | click d5 | read w2 (OCR) | ",
     "watch <video url|file|e40> | reply \"@Name\" \"hi\" --wait | inbox \"@Name\" | listen (sound) | keys. ",
     "Refs: e web, d app, o screen text, w window, t tab. -f after an action shows its result. ",
     "Ask the user by phone ring and get the answer: call ask \"<question>\" --choices yes,no --wait 90 (blocks, prints the answer). Repeated task: run <name or words>. Memory: recall \"words\" | recall group:<name> \"words\" (one group only, fewer tokens) | remember \"fact\" --group <name> | todo add \"task\". More: help. ",

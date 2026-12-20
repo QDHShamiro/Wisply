@@ -34,6 +34,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply doctor` says whether recall finds notes by meaning or only by shared words, why (no model loaded, the set
   server not reachable, paused for a game) and the command that fixes it.
 - Hints for words that are no Wisply command: `pin`, `links`, `browsers`, `usage`, `vault`, `tresor`.
+- Spark: a click, hover or type whose words match no control asks Wisply's own search model which control means the
+  same. When one control clearly means it and it does not send, delete, pay or post, Spark acts and says so
+  (`spark: "herunterladen" = e7 link "Download" (no such words on the page, picked by meaning)`); otherwise the miss
+  names the three closest by meaning with their refs, so the next call takes a ref instead of a `snap`. A miss waits
+  at most 2 s for the model; the page's controls are kept, so the next miss on the same page takes about 0.4 s. Spark
+  uses only Wisply's own model (`wisply local get --only embed`) and rests while a game runs.
+- `read <url> -q "question"`: a long page comes as its top and the parts with the question's words, about an eighth
+  of the text, and the whole page goes to a file named on the first line. Words count by their first six letters, a
+  question word not on the page matches near spellings (`Maskottchen` finds `mascot`) and the best part lends its
+  rare words to a second round (`file extension` finds `with_suffix`). On 42 questions over 14 pages no fact was
+  lost. No model, a fraction of a second, works offline and during a game.
 
 ### Changed
 - `-f` with a term that is nowhere on a short page (up to 30 lines, about 400 tokens) shows the whole page with the

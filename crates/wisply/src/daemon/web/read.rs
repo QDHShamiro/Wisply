@@ -117,6 +117,9 @@ fn read_one(
     if let Some(f) = c.val("f").filter(|f| !f.is_empty()) {
         text = paragraphs(&text, f);
     }
+    if let Some(q) = c.val("q").filter(|q| !q.trim().is_empty()) {
+        text = super::focus::focus(d, &page.title, &text, q);
+    }
     let top = format!("[read] {} - {} ({})", head(&page.title, 70), head(&page.place, 90), page.how);
     Ok(capped(d, ctx, &format!("{top}\n{text}"), "read", None, chars))
 }
@@ -160,7 +163,10 @@ fn browser(d: &Daemon, ctx: &mut Ctx, url: &str, c: &Call, chars: usize, why: &s
     let failed = got.as_ref().err().map(Fail::text).unwrap_or_default();
     ledger::note(&d.home, &key, "browser", got.is_ok(), &failed);
     ledger::note(&d.home, "web", "browser", got.is_ok(), &failed);
-    let body = got?;
+    let mut body = got?;
+    if let Some(q) = c.val("q").filter(|q| !q.trim().is_empty()) {
+        body = super::focus::focus(d, url, &body, q);
+    }
     let top = format!("[read] {} (in the browser: {})", head(url, 90), head(why, 120));
     Ok(capped(d, ctx, &format!("{top}\n{body}"), "read", None, chars))
 }
