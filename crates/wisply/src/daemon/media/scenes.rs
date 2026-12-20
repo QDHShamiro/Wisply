@@ -238,7 +238,9 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
     };
     let mut h = listen::transcribe(home, &path, lang, job.local)?;
     h.segs.iter_mut().for_each(|s| s.0 += offset);
-    save(if zoomed && matches!(job.kind, Kind::Url(_)) { &part } else { &whole }, &heard_json(&h));
+    if !h.engine.contains("incomplete") {
+        save(if zoomed && matches!(job.kind, Kind::Url(_)) { &part } else { &whole }, &heard_json(&h));
+    }
     Ok(h)
 }
 

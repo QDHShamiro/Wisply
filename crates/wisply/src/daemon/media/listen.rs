@@ -20,7 +20,7 @@ const CLOUDS: [(&str, &str, &str, &str); 2] = [
 ];
 const CAPTION_WAIT: Duration = Duration::from_secs(120);
 const AUDIO_WAIT: Duration = Duration::from_secs(240);
-const CHUNK_S: f64 = 180.0;
+const CHUNK_S: f64 = 60.0;
 const MIN_PART_BYTES: u64 = 64_000;
 const SHRINK_WAIT: Duration = Duration::from_secs(300);
 const ASR_WAIT: Duration = Duration::from_secs(600);
@@ -301,7 +301,7 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
             Err(why) => return Err(Fail::hint(why.line(), NO_ASR)),
         };
     }
-    let url = format!("{base}/v1/audio/transcriptions");
+    let mut url = format!("{base}/v1/audio/transcriptions");
     let parts = busy.is_some().then(|| local_parts(home, path)).flatten();
     let files = parts.as_ref().map_or_else(|| vec![path.to_path_buf()], |p| p.files.clone());
     let kind = crate::daemon::local::Kind::Asr;
@@ -311,7 +311,15 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
         if i > 0 && busy.is_some() {
             busy = Some(crate::local::busy(home, kind));
         }
-        match post_audio(&url, None, &model, lang, file) {
+        let mut posted = post_audio(&url, None, &model, lang, file);
+        if matches!(posted, Err((0, _))) && busy.is_some() {
+            if let Ok(again) = crate::local::ensure(home, kind) {
+                busy = Some(crate::local::busy(home, kind));
+                url = format!("{again}/v1/audio/transcriptions");
+                posted = post_audio(&url, None, &model, lang, file);
+            }
+        }
+        match posted {
             Ok(data) => {
                 let got = read_segments(&data, &format!("{model} at {base}"), lang);
                 let shift = i as f64 * CHUNK_S;
