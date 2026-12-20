@@ -31,9 +31,35 @@ const GAME_PATH_SKIP: &[&str] = &[
     "/steam/bin/",
 ];
 const MINECRAFT: &str = "minecraft";
+/// Terminals and editors: one in full screen is work, not a game, so background work goes on.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WORK_EXES: &[&str] = &[
+    "windowsterminal.exe",
+    "openconsole.exe",
+    "conhost.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "wezterm-gui.exe",
+    "alacritty.exe",
+    "mintty.exe",
+    "code.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "zed.exe",
+    "devenv.exe",
+    "idea64.exe",
+    "rustrover64.exe",
+];
 
 fn file_name(path: &str) -> String {
     path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string()
+}
+
+/// Whether a full-screen window of this program means a game runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn full_screen_game(exe: &str) -> bool {
+    !WORK_EXES.contains(&exe.to_lowercase().as_str())
 }
 
 pub fn is_game(path: &str) -> bool {
@@ -55,7 +81,7 @@ pub fn running() -> String {
 mod sys {
     use std::os::windows::io::RawHandle;
 
-    use super::{MINECRAFT, file_name, is_game};
+    use super::{MINECRAFT, file_name, full_screen_game, is_game};
 
     type Handle = isize;
 
@@ -187,7 +213,9 @@ mod sys {
         let front = unsafe { GetForegroundWindow() };
         if fullscreen(front) {
             let exe = if front == 0 { String::new() } else { exe_of(pid_of(front)) };
-            return format!("fullscreen {exe}").trim().to_string();
+            if full_screen_game(&exe) {
+                return format!("fullscreen {exe}").trim().to_string();
+            }
         }
         let mut pids = vec![0u32; MAX_PIDS];
         let mut needed = 0u32;
@@ -244,5 +272,14 @@ mod tests {
         assert!(!is_game("C:/Program Files (x86)/Steam/steamapps/common/Steamworks Shared/_CommonRedist/x.exe"));
         assert!(!is_game("C:/Program Files/Java/bin/javaw.exe"));
         assert_eq!(file_name(r"C:\a\b\Game.exe"), "Game.exe");
+    }
+
+    #[test]
+    fn a_full_screen_terminal_or_editor_is_no_game() {
+        assert!(!full_screen_game("WindowsTerminal.exe"));
+        assert!(!full_screen_game("code.exe"));
+        assert!(full_screen_game("Hades.exe"));
+        assert!(full_screen_game("chrome.exe"));
+        assert!(full_screen_game(""));
     }
 }
