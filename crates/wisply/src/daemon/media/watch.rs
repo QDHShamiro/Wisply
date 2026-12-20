@@ -161,7 +161,8 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
     let too_long = span > GEMINI_MAX_S
         && scenes::meta_of(home, job, &dir).is_ok_and(|m| m["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S);
-    if !job.frames && !job.local && job.at.is_empty() && !too_long {
+    let live = scenes::meta_of(home, job, &dir).is_ok_and(|m| m["is_live"].as_bool() == Some(true));
+    if !job.frames && !job.local && job.at.is_empty() && !too_long && !live {
         match by_gemini(home, job, &dir) {
             Ok(lines) => {
                 ledger::note(home, "video", "gemini", true, "");
@@ -185,12 +186,20 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let dur = meta["duration"].as_f64().unwrap_or(0.0);
     let lo = job.lo.unwrap_or(0.0).max(0.0);
     let hi = [job.hi, Some(dur)].into_iter().flatten().filter(|x| *x > 0.0).reduce(f64::min);
-    let (heard, seen) = thread::scope(|s| {
-        let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
-        let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi));
-        let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
-        (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
-    });
+    let live = dur <= 0.0 && meta["is_live"].as_bool() == Some(true);
+    let (heard, seen) = if live {
+        match scenes::live_capture(home, job, dir) {
+            Ok((tiles, heard)) => (heard, Ok((tiles, true, "live"))),
+            Err(f) => (Err(Fail::new(f.text().trim_start_matches("err: "))), Err(f)),
+        }
+    } else {
+        thread::scope(|s| {
+            let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
+            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi));
+            let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
+            (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
+        })
+    };
     let mut notes = Vec::new();
     let heard = heard.map_err(|f| notes.push(format!("sound: {}", f.text().trim_start_matches("err: ")))).ok();
     let (tiles, readable, how) = match seen {
@@ -311,6 +320,7 @@ fn compose(
         let kind = match how {
             "storyboard" => "scenes from the video's preview images",
             "at" => "frames at the asked times",
+            "live" => "frame of the live stream, taken just now",
             _ => "scenes",
         };
         let desc = format!("{} {kind} at {}", tiles.len(), stamps.join(" "));
