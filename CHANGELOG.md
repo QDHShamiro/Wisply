@@ -16,6 +16,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Hints for words that are no Wisply command: `pin`, `links`, `browsers`, `usage`, `vault`, `tresor`.
 
 ### Changed
+- `-f` with a term that is nowhere on a short page (up to 30 lines, about 400 tokens) shows the whole page with the
+  notes, so a label that differs from the task (`Videotitel` for the field `Titel`) needs no second look.
+- A repeated `snap` on a short page shows the whole page instead of `changed since your last snap: +1, -1 gone`,
+  which an AI followed with `snap --full` and one more turn.
+- An action waits up to 5 s while the page shows it is still at work (`Wird gespeichert ...`, `Loading…`, a spinner) and
+  says what the page shows then: `ok (waited 2.0 s until "Wird gespeichert ..." went away, now "Entwurf gespeichert")`.
+  A save or send needs no `wait`, `sleep` or second look to see whether it worked, in Chrome and in Wisply's own browser.
 - An action lists up to 10 new lines of what changed on the page (was 5), enough for a dialog or menu that opened.
 - `-f` after an action waits up to 5 s for a match when nothing matched yet, so a slow page needs no
   `sleep` and a second `snap`.
