@@ -3,6 +3,7 @@ mod call;
 mod client;
 mod codemode;
 mod daemon;
+mod filelock;
 mod goalbrake;
 mod headless;
 mod hook;

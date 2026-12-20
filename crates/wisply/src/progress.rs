@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -33,10 +33,8 @@ const NOTHING: &str = "no progress noted -> try: wisply progress 40 \"what you a
 const NO_KEY: &str = "no session and no folder to note progress for";
 const NOT_SAVED: &str = "cannot save the progress";
 const CLEARED: &str = "progress cleared";
-// How long a write waits for the progress file lock. 200 ms was too short under load: sessions writing at once lost
-// steps. The pause grows, so a free lock is still taken at once.
+// How long a write waits in line for the progress file lock before it gives up.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
-const LOCK_PAUSE_MAX: Duration = Duration::from_millis(20);
 const READ_TRIES: u32 = 3;
 const READ_PAUSE: Duration = Duration::from_millis(2);
 const STEPS_MAX: usize = 200;
@@ -270,18 +268,7 @@ fn locked(file: &Path) -> Option<File> {
         other => other,
     };
     let handle = handle.ok()?;
-    let start = Instant::now();
-    let mut pause = Duration::from_millis(1);
-    loop {
-        if handle.try_lock().is_ok() {
-            return Some(handle);
-        }
-        if start.elapsed() >= LOCK_WAIT {
-            return None;
-        }
-        thread::sleep(pause);
-        pause = (pause * 2).min(LOCK_PAUSE_MAX);
-    }
+    crate::filelock::within(handle, LOCK_WAIT)
 }
 
 fn sweep(dir: &Path) {
