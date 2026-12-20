@@ -45,6 +45,7 @@ pub fn open(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         ctx.note("opened the embed link as its watch page (YouTube shows Error 153 for embeds opened directly)");
     }
     leak_check(d, &url, c)?;
+    super::super::memory::embed::warm(&d.home);
     if c.on("text") {
         let args = obj(json!({"url": url, "new": c.on("new"), "quiet": true}));
         let head = out(d, ctx, "open", args, LOAD_TIMEOUT + 10.0, SNAP_LINES)?;
