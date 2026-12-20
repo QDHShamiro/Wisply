@@ -188,15 +188,33 @@ fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
     }
     let f = page(b, tab, "act.find", json!([text, {"role": a.get("role"), "first": a.get("first")}]))?;
     if on(&f, "none") {
-        return Err(format!(
-            "nothing matches \"{text}\" -> try: wisply snap -f \"{}\"",
-            text.split(' ').next().unwrap_or("")
-        ));
+        return Err(miss_text(text, &f));
     }
     if f.get("ambiguous").is_some_and(Value::is_array) {
         return Err(format!("\"{text}\" matches several:\n{}\n-> use a ref", list(&f, "ambiguous").join("\n")));
     }
     Ok(s(&f, "ref").to_string())
+}
+
+/// "nothing matches" with the closest controls (same text as the extension), so the next call can use a ref.
+fn miss_text(text: &str, found: &Value) -> String {
+    let word = text
+        .split(' ')
+        .find(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic))
+        .or_else(|| text.split(' ').next())
+        .unwrap_or(text);
+    let near: Vec<&str> = found
+        .get("near")
+        .and_then(Value::as_array)
+        .map(|all| all.iter().filter_map(|n| n.get("line").and_then(Value::as_str)).collect())
+        .unwrap_or_default();
+    if near.is_empty() {
+        return format!("nothing matches \"{text}\" -> try: wisply snap -f \"{word}\"");
+    }
+    format!(
+        "nothing matches \"{text}\", closest: {} -> try: the ref of the right one, or wisply snap -f \"{word}\"",
+        near.join(" | ")
+    )
 }
 
 fn rect(b: &Browser, tab: &Tab, r: &str, gone: &str) -> Result<Value, String> {
@@ -536,5 +554,24 @@ mod tests {
         assert!(framed("f1.e3"));
         assert!(!framed("e3"));
         assert!(!framed("foo.bar"));
+    }
+
+    #[test]
+    fn a_missed_text_names_the_closest_controls() {
+        let near =
+            json!({"none": true, "near": [{"line": "e41 button \"Senden\""}, {"line": "e7 button \"Abbrechen\""}]});
+        assert_eq!(
+            miss_text("1 ausgewähltes Element senden", &near),
+            "nothing matches \"1 ausgewähltes Element senden\", closest: e41 button \"Senden\" | e7 button \"Abbrechen\" \
+             -> try: the ref of the right one, or wisply snap -f \"ausgewähltes\""
+        );
+        assert_eq!(
+            miss_text("Log in", &json!({"none": true})),
+            "nothing matches \"Log in\" -> try: wisply snap -f \"Log\""
+        );
+        assert_eq!(
+            miss_text("Titel des Videos", &json!({"none": true})),
+            "nothing matches \"Titel des Videos\" -> try: wisply snap -f \"Titel\""
+        );
     }
 }

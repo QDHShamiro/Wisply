@@ -42,6 +42,7 @@ use wisply_memory::{
     DbResult, Hit, Note, Store, Todo, date, day, mentions, oneline, project_of, short, snippet, terms, words,
 };
 
+pub use embed::{OWN_HINT, Search, search_mode};
 use keep::{TITLE_MAX, keep, remember, save_note};
 
 use super::Daemon;

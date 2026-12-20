@@ -18,7 +18,7 @@ const OWN_MODEL: &str = "embed";
 const OWN_WAIT: Duration = Duration::from_secs(4);
 /// One note at a time: the own server has two slots, so the index fills one and a question always finds the other.
 const OWN_BATCH: usize = 1;
-const OWN_HINT: &str = "wisply local get --only embed";
+pub const OWN_HINT: &str = "wisply local get --only embed";
 const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost", "[::1]"];
 
 struct State {
@@ -37,6 +37,34 @@ fn api(home: &Path) -> Option<(String, String)> {
     let base = base.trim_end_matches('/');
     let base = base.strip_suffix("/v1").unwrap_or(base);
     (!base.is_empty() && !model.is_empty()).then(|| (base.to_string(), model))
+}
+
+/// How recall finds notes right now, for `doctor`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Search {
+    /// By meaning, through the named model.
+    Meaning(String),
+    /// Words only, the text says what is missing.
+    Words(String),
+    /// Words only while the named game runs: the own model pauses for it.
+    Paused(String),
+}
+
+pub fn search_mode(home: &Path) -> Search {
+    let set = api(home);
+    if let Some((base, model)) = &set
+        && reachable(base)
+    {
+        return Search::Meaning(format!("{model} at {}", shown(base)));
+    }
+    let away = set.as_ref().map(|(base, _)| format!(", {} is not reachable", shown(base))).unwrap_or_default();
+    if !local::get::installed(home, Kind::Embed) {
+        return Search::Words(format!("Wisply's own model is not loaded{away}"));
+    }
+    match local::paused_by(home) {
+        Some(game) => Search::Paused(game),
+        None => Search::Meaning(format!("Wisply's own model, started when recall needs it{away}")),
+    }
 }
 
 fn local(base: &str) -> bool {

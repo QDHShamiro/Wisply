@@ -261,6 +261,12 @@ fn tick(home: &Path) {
     });
 }
 
+/// The running game the local models pause for, if any (`local_game` "allow" never pauses them).
+pub fn paused_by(home: &Path) -> Option<String> {
+    let playing = game::running();
+    plan::gaming(&settings(home).game_mode, &playing).then_some(playing)
+}
+
 pub fn start(home: PathBuf) {
     cleanup(&home);
     let _ = thread::Builder::new().name("local".into()).spawn(move || {

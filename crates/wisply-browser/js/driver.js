@@ -103,7 +103,8 @@
     for (const n of res.notes || []) out.push(n);
     if (res.delta) {
       const d = res.delta;
-      const all = " (all " + d.total + " lines" + (d.chars ? ", ~" + Math.round(d.chars / 4).toLocaleString("en-US") + " tokens" : "") + ": wisply snap --full)";
+      // "tokens -> wisply", not "tokens: wisply": the daemon's secret scrub reads "tokens: x" as a secret.
+      const all = " (all " + d.total + " lines" + (d.chars ? ", ~" + Math.round(d.chars / 4).toLocaleString("en-US") + " tokens" : "") + " -> wisply snap --full)";
       out.push(res.lines.length || d.gone ? "changed since your last snap: +" + res.lines.length + (d.gone ? ", -" + d.gone + " gone" : "") + all : "no change since your last snap" + all);
       out.push(...res.lines);
       return out.join("\n");
@@ -219,11 +220,24 @@
       await quiet(() => L.act.settle(150, 2000, 500));
       d = await quiet(() => L.diff());
     }
+    return diffText(d);
+  }
+
+  // New lines an action shows before "+N more": enough for a dialog or menu that opened, so no snap is needed after it.
+  // Same text as extension/actions.js diffText.
+  const ACT_LINES = 10;
+
+  function diffText(d) {
     if (!d || (!d.added.length && !d.removed)) return "";
-    const shown = d.added.slice(0, 5);
-    let s = "";
-    if (d.added.length) s += " (+" + d.added.length + " new" + (d.removed ? ", -" + d.removed + " gone" : "") + ")\n" + shown.join("\n");
-    else s += " (-" + d.removed + " gone)";
+    if (!d.added.length) return " (-" + d.removed + " gone)";
+    const shown = [];
+    let chars = 0;
+    for (const line of d.added) {
+      if (shown.length >= ACT_LINES || (shown.length && chars + line.length > NAV_CHARS)) break;
+      shown.push(line);
+      chars += line.length + 1;
+    }
+    let s = " (+" + d.added.length + " new" + (d.removed ? ", -" + d.removed + " gone" : "") + ")\n" + shown.join("\n");
     if (d.added.length > shown.length) s += "\n... +" + (d.added.length - shown.length) + " more (wisply snap --diff)";
     return s;
   }
