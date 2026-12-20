@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 const VALUED: &[&str] = &[
     "f",
+    "q",
     "s",
     "d",
     "max",
@@ -84,6 +85,7 @@ const VALUED: &[&str] = &[
 const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group"];
 const ALIAS: &[(&str, &str)] = &[
     ("-f", "f"),
+    ("-q", "q"),
     ("-s", "s"),
     ("-d", "d"),
     ("-n", "new"),
