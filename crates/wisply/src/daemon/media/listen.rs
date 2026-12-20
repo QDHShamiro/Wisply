@@ -71,8 +71,13 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
     langs.extend(["de.*".to_string(), "en.*".to_string()]);
     let out = dir.join("sub").display().to_string();
     let joined = langs.join(",");
+    let own_file = dir.join("sub-language.txt").display().to_string();
     let args = [
         "--skip-download",
+        "--ignore-errors",
+        "--print-to-file",
+        "%(language)s",
+        own_file.as_str(),
         "--write-subs",
         "--write-auto-subs",
         "--sub-langs",
@@ -96,9 +101,14 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
                 && p.extension().is_some_and(|e| e == "vtt")
         })
         .collect();
+    let own = fs::read_to_string(dir.join("sub-language.txt"))
+        .ok()
+        .and_then(|t| t.trim().split('-').next().map(str::to_lowercase))
+        .filter(|l| !l.is_empty() && l != "na");
     let order: Vec<String> = lang
         .map(|l| format!(".{l}."))
         .into_iter()
+        .chain(own.iter().flat_map(|l| [format!(".{l}-orig."), format!(".{l}."), format!(".{l}-")]))
         .chain(["-orig.", ".en.", ".de.", ".en-", ".de-"].map(String::from))
         .collect();
     let rank = |p: &PathBuf| {
