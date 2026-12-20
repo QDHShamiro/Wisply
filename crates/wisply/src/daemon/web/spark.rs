@@ -22,13 +22,14 @@ const BUDGET: Duration = Duration::from_millis(2000);
 // (a cold model, a long page) makes the next miss on the page quick.
 const FILL_WAIT: Duration = Duration::from_secs(10);
 const FILL_BUDGET: Duration = Duration::from_secs(20);
-// Measured on 140 own cases (wording -> control on 15 public pages), the same with a nonsense word, and the same
-// with the meant control taken off the page: Spark acts when the closest control leads the second by GAP, scores
-// FLOOR and stands LIFT above the mean of the NEAR closest. It acted on 55 of 140, all of them right, on no
-// nonsense word, and on 1 of 140 pages without the meant control. The closest three held the meant one in 137.
-const GAP: f32 = 0.08;
+// Measured on own cases (wording -> control on 15 public pages), the same with a nonsense word, and the same with
+// the meant control taken off the page: Spark acts when the closest control leads the second by GAP, scores FLOOR
+// and stands LIFT above the mean of the NEAR closest. Against the first 32 controls of the page it acted on 62 of
+// 135, against 8 options on 71 of 140, all of them right and on no nonsense word; without the meant control it
+// acted on 1 of 135 pages and 4 of 140 sets. The closest three held the meant one in 130 of 135 pages.
+const GAP: f32 = 0.06;
 const FLOOR: f32 = 0.60;
-const LIFT: f32 = 0.25;
+const LIFT: f32 = 0.20;
 const NEAR: usize = 8;
 const MOST: usize = 32;
 const KEPT: usize = 4000;
@@ -295,6 +296,7 @@ mod tests {
         let c = |at: &str, name: &str| Control { at: at.into(), role: "button".into(), name: name.into() };
         let (a, b, x, y) = (c("e1", "Download"), c("e2", "Senden"), c("e3", "Home"), c("e4", "Help"));
         assert!(sure("herunterladen", &[(0.85, &a), (0.55, &x), (0.45, &y), (0.40, &b)]));
+        assert!(sure("herunterladen", &[(0.80, &a), (0.73, &x), (0.45, &y), (0.40, &b)]), "a lead of 0.07 is enough");
         assert!(!sure("herunterladen", &[(0.85, &a), (0.80, &x), (0.45, &y), (0.40, &b)]), "too close to call");
         assert!(!sure("qqqzzz", &[(0.58, &a), (0.30, &x), (0.25, &y), (0.20, &b)]), "too weak for any control");
         assert!(!sure("hallo", &[(0.70, &a), (0.61, &x), (0.60, &y), (0.58, &b)]), "no control stands out");
