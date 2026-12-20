@@ -2,15 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const STATE_MAX_LINES: usize = 400;
 const STATE_KEEP: Duration = Duration::from_secs(7 * 86_400);
 const STATE_KEEP_ROWS: usize = 300;
 const SHRINK_MIN_BYTES: u64 = STATE_MAX_LINES as u64 * 16;
-const LOCK_TRIES: u32 = 25;
-const LOCK_PAUSE: Duration = Duration::from_millis(2);
+// How long a hook waits in line for the state lock before it gives up and drops its entry.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct Seen {
@@ -111,13 +110,7 @@ fn open_state(file: &Path) -> Option<File> {
         other => other,
     };
     let handle = handle.ok()?;
-    for _ in 0..LOCK_TRIES {
-        if handle.try_lock().is_ok() {
-            return Some(handle);
-        }
-        thread::sleep(LOCK_PAUSE);
-    }
-    None
+    crate::filelock::within(handle, LOCK_WAIT)
 }
 
 pub fn append(file: &Path, lines: &[String]) {

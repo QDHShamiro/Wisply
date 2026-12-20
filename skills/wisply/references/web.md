@@ -3,7 +3,7 @@
 ## Snapshots
 - Only visible, usable elements are listed: hidden, covered and aria-hidden ones are left out, which also blocks hidden prompt-injection text. With a modal open, only the modal is listed.
 - A big nav/footer collapses to one line: `e1 nav "Main": 34 items (wisply snap -s e1)`. Long lists show 5 items plus `... +45 similar items (wisply snap -s e40 --all)`. `more: 23 below` means scroll or use `--all`.
-- `unchanged since last snap`: nothing changed, your refs still work. A repeated plain `snap` answers only what changed: `changed since your last snap: +2, -1 gone (all 40 lines: wisply snap --full)`. A big change, a new page or any flag gives the full view.
+- `unchanged since last snap`: nothing changed, your refs still work. A repeated plain `snap` answers only what changed: `changed since your last snap: +2, -1 gone (all 40 lines: wisply snap --full)`. A short page, a big change, a new page or any flag gives the full view.
 - On a page Wisply knows, `open`, plain `snap`, `back`, `forward` and `reload` show only the controls used there before (up to 15) plus notes, headings and alerts: `brain: 3 controls you use here, 30 others hidden (wisply snap --full shows all)`. Need another one: `snap -f word` or `click "Name"` (searches the whole page).
 - Refs stay valid until the page navigates. A stale ref answers `e12 is gone -> try: wisply snap`; when the same element is still there once, Wisply uses it and says so (`! e12 was gone (the page changed); used the same button "Save" instead`).
 - `snap --links` lists all link targets. A page with no controls shows its text: `(no controls in view) text: ...`. `(nothing drawn yet ...)` means the page only draws in a visible window: `wisply shot`.
@@ -30,7 +30,7 @@
 - `config browser auto` (the default) works in Wisply's own hidden browser. Google account pages and sites with a bot check open in the user's own browser instead (`opened in brave instead: ...`) until the session's next `open`. `tabs` names the session's tabs in the other browser, `tab t3` switches to one.
 
 ## Waiting
-- Actions already wait for navigation and for the page to go quiet.
+- Actions wait for navigation, for the page to go quiet and up to 5 s while it shows `Saving ...` or a spinner.
 - `wait "Order placed" --timeout 20s`, `wait "Saved|Error"` (either one), `wait url:/dashboard`, `wait "Loading" --gone`, `wait 1500` (times: `90s`, `10m` or milliseconds).
 - `wait "All checks have passed" --reload 15s --timeout 10m` reloads the tab every 15 s until the text is there (CI checks, deploys, queues). It waits in the daemon, so other commands keep working. Over 2 minutes in a shell tool: give the call a longer timeout or use the MCP tool.
 

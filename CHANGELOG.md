@@ -28,12 +28,35 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Hints for words that are no Wisply command: `pin`, `links`, `browsers`, `usage`, `vault`, `tresor`.
 
 ### Changed
+- `-f` with a term that is nowhere on a short page (up to 30 lines, about 400 tokens) shows the whole page with the
+  notes, so a label that differs from the task (`Videotitel` for the field `Titel`) needs no second look.
+- A repeated `snap` on a short page shows the whole page instead of `changed since your last snap: +1, -1 gone`,
+  which an AI followed with `snap --full` and one more turn.
+- An action waits up to 5 s while the page shows it is still at work (`Wird gespeichert ...`, `Loading…`, a spinner) and
+  says what the page shows then: `ok (waited 2.0 s until "Wird gespeichert ..." went away, now "Entwurf gespeichert")`.
+  A save or send needs no `wait`, `sleep` or second look to see whether it worked, in Chrome and in Wisply's own browser.
 - An action lists up to 10 new lines of what changed on the page (was 5), enough for a dialog or menu that opened.
 - `-f` after an action waits up to 5 s for a match when nothing matched yet, so a slow page needs no
   `sleep` and a second `snap`.
 - The `local` help names `--only embed` and the real download size (about 1.4 GB).
 
 ### Fixed
+- Logins came over from Wisply's own headless Chrome (empty profile) instead of Brave when both were open, and an
+  empty copy still counted for 12 hours. Now only your own browser is the source, an empty copy is tried again on the
+  next open, and `login copy` / `login sync` name the browser they copied from.
+- `wisply login import` without a file takes your newest browser password export from Downloads
+  (`Brave Passwords.csv`, `Chrome-Passwörter.csv`, ...), and a relative file path now works from any folder.
+- `wisply local get` broke off a model on a line below about 7 MB/s (`timeout: receive body` at 60 % of the 609 MB
+  search model) and started from zero on the next try: the 90 s limit covered the whole download. A broken-off
+  download now goes on where it stopped, in the same run and in the next one, and gives up only after three tries
+  in a row that bring no new byte.
+- A terminal or editor in full screen (Windows Terminal, VS Code, ...) counted as a game, so notes got no vectors
+  for recall by meaning, learning waited and notices stayed quiet while someone worked in it. Giving notes vectors
+  also ignored `local_game allow`. `wisply memory` names the real reason under `vectors wait:`, and the daemon log
+  says it once when it changes.
+- Parallel hooks of one session and sessions noting progress at once could drop a record under load: they waited
+  only 50 ms (reads) or 200 ms (progress) for the file lock, polling it, so a writer that came straight back could
+  starve the others. They now wait in line for the lock up to 1 s and still take a free lock at once.
 - `wait "Saved|Error"` and `expect "a|b"` match either text, the same as `-f`, in the browser and in apps. They looked
   for the whole string with the `|` in it and ran into the timeout although the text was on the page.
 - An action after a `-f` or `-s` look listed the whole unchanged page as new (`ok (+9 new)` with every control), and so

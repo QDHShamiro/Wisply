@@ -226,6 +226,9 @@ fn xy(r: &Value) -> (f64, f64) {
     (num(r, "x"), num(r, "y"))
 }
 
+/// How long an action waits while the page says it is still at work ("Saving ..."). Same in extension/actions.js.
+const BUSY_MS: u64 = 5000;
+
 struct After<'a> {
     before: String,
     extra: String,
@@ -258,13 +261,15 @@ fn after(b: &Browser, tab: &Arc<Tab>, x: After) -> Out {
     if b.tab(tab.id).is_none() {
         return Ok(json!(format!("ok{} (tab closed)", x.extra)));
     }
+    let busy = b.call(tab, "act.calm", json!([BUSY_MS]), BUSY_MS + 3000).unwrap_or(Value::Null);
+    let extra = format!("{}{}", x.extra, s(&busy, "note"));
     if navigated || tab.url() != x.before {
         let r = b.call(tab, "fmt.navTail", json!([]), LOAD_MS).unwrap_or(Value::Null);
         let url = if s(&r, "url").is_empty() { tab.url() } else { s(&r, "url").to_string() };
-        return Ok(json!(format!("ok{} -> {}{}", x.extra, short(&url, 80), s(&r, "tail"))));
+        return Ok(json!(format!("ok{extra} -> {}{}", short(&url, 80), s(&r, "tail"))));
     }
     let tail = b.call(tab, "fmt.sameTail", json!([x.target, st.spa]), LOAD_MS).unwrap_or(Value::Null);
-    Ok(json!(format!("ok{}{}", x.extra, tail.as_str().unwrap_or(""))))
+    Ok(json!(format!("ok{extra}{}", tail.as_str().unwrap_or(""))))
 }
 
 fn plain<'a>(tab: &Tab, watch: &'a Watch, extra: String) -> After<'a> {

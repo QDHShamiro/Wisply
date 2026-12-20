@@ -6,6 +6,12 @@
   const HIT_BUDGET_MS = 60;
   const WIDE_BUDGET_MS = 500;
   const WIDE_LINES = 12;
+  // A page this small costs fewer tokens whole than the next look, so a -f that misses shows all of it.
+  const SHORT_LINES = 30;
+  const SHORT_CHARS = 1500;
+  // route.rs nothing_matched reads these notes: keep the text the same there.
+  const SHORT_SOME = "(the page is short, so here is all of it)";
+  const SHORT_NONE = "(nothing matched; the page is short, so here is all of it)";
 
   function overlays(cut) {
     const out = [];
@@ -271,13 +277,42 @@
         miss = [];
       } else miss = miss.filter((_, i) => !wide.hit[i]);
     }
-    if (miss.length) {
-      const t = textHits(miss);
-      if (t.has.length) res.notes = res.notes.concat(['(no control matches "' + t.has.join("|") + '", this text does:)'].concat(t.said));
-      if (t.none.length) res.notes = res.notes.concat('(no match for "' + t.none.join("|") + '" on the whole page)');
-    }
+    if (miss.length) res = missNotes(opts, res, miss);
     res.searched = true;
     return res;
+  }
+
+  // Notes for the terms no control matched. A term that is nowhere on a short page brings the whole page,
+  // so the caller can pick the right line; text that matched already answers.
+  function missNotes(opts, res, miss) {
+    const t = textHits(miss);
+    if (t.has.length) res.notes = res.notes.concat(['(no control matches "' + t.has.join("|") + '", this text does:)'].concat(t.said));
+    if (!t.none.length) return res;
+    res.notes = res.notes.concat('(no match for "' + t.none.join("|") + '" on the whole page)');
+    const whole = !opts.scope && !res.modal ? shortPage(opts) : null;
+    if (!whole) return res;
+    const none = !t.has.length && !res.lines.some((l) => /^e\d+ /.test(l));
+    whole.notes = res.notes.concat(none ? SHORT_NONE : SHORT_SOME);
+    return whole;
+  }
+
+  // What a repeated plain snap shows: only the lines that changed, unless the page is short or changed a lot.
+  function plainDelta(res, seenLines) {
+    const added = res.lines.filter((l) => !seenLines.has(l));
+    const gone = [...seenLines].filter((l) => !S.plainLines.has(l)).length;
+    const chars = res.lines.reduce((n, l) => n + l.length + 1, 0);
+    // A short page costs fewer tokens whole than the `snap --full` that follows "changed since your last snap".
+    if (res.lines.length <= SHORT_LINES && chars <= SHORT_CHARS) return {};
+    if (added.length + gone > Math.max(4, res.lines.length / 2)) return {};
+    return { lines: added, delta: { gone, total: res.lines.length, chars } };
+  }
+
+  // The whole page when it is short, else null.
+  function shortPage(opts) {
+    if ((document.body ? document.body.innerText.length : 0) > SHORT_CHARS * 4) return null;
+    const whole = collectLines(Object.assign({}, opts, { filter: "", all: true, until: performance.now() + WIDE_BUDGET_MS }));
+    if (whole.error || whole.late || whole.modal || whole.lines.length > SHORT_LINES) return null;
+    return whole.lines.reduce((n, l) => n + l.length + 1, 0) <= SHORT_CHARS ? whole : null;
   }
 
   // Every ref the caller has seen: the current view plus the page an open dialog hides.
@@ -332,14 +367,7 @@
       S.plainHref = location.href;
       S.plainLines = new Set(res.lines);
     }
-    if (opts.plain && seenLines) {
-      const added = res.lines.filter((l) => !seenLines.has(l));
-      const gone = [...seenLines].filter((l) => !S.plainLines.has(l)).length;
-      if (added.length + gone <= Math.max(4, res.lines.length / 2)) {
-        out.lines = added;
-        out.delta = { gone, total: res.lines.length, chars: res.lines.reduce((n, l) => n + l.length + 1, 0) };
-      }
-    }
+    if (opts.plain && seenLines) Object.assign(out, plainDelta(res, seenLines));
     if (S.keys.size) out.keys = [...S.keys].slice(0, 40);
     if (opts.diff) {
       out.lines = res.lines.filter((l) => /^e\d+ /.test(l) && !prev.has(l.split(" ")[0]));

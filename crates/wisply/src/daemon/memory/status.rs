@@ -57,12 +57,13 @@ fn status(d: &Daemon) -> Result<String, Fail> {
         lines.push(format!("learner problem: {}", super::chain::brief(&st.error)));
     }
     let learning = c.queued > 0 && only_local(&d.home);
-    let game = if learning || c.vecs < c.notes { game::running() } else { String::new() };
+    let game = if learning { game::running() } else { String::new() };
     if learning && !game.is_empty() {
         lines.push(format!("learning waits: {game} runs"));
     }
-    if c.vecs < c.notes && !game.is_empty() {
-        lines.push(format!("vectors wait: {game} runs"));
+    let stop = index::embed_stop();
+    if c.vecs < c.notes && !stop.is_empty() {
+        lines.push(format!("vectors wait: {stop}"));
     }
     if let Some(t) = indexed.and_then(|v| v.parse::<f64>().ok()) {
         lines.push(format!("vault and Claude memory indexed {} ago", wisply_core::ago((now() - t).max(0.0) as u64)));
