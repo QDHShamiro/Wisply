@@ -38,6 +38,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   0.9 s instead of 1.4 s. The background index sends no new notes while a missed click waits on the model.
 
 ### Fixed
+- The self-test's blocklist step could click before the browser had the list, or in another connected browser.
+  Every connected browser now gets the list and confirms it before the click.
 - Logins came over from Wisply's own headless Chrome (empty profile) instead of Brave when both were open, and an
   empty copy still counted for 12 hours. Now only your own browser is the source, an empty copy is tried again on the
   next open, and `login copy` / `login sync` name the browser they copied from.
