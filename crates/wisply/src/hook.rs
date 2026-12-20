@@ -28,6 +28,8 @@ const LOG_MAX: u64 = 16_000_000;
 const INPUT_MAX: u64 = 64 * 1024 * 1024;
 const INPUT_WAIT: Duration = Duration::from_millis(2500);
 const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+/// The end of Spark's note on a click it placed by meaning: each one is a failed step Claude did not have to retry.
+pub const SPARK_MARK: &str = "(no such words on the page, picked by meaning)";
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 const SEGMENT: &str = r"(?:^|[;\n(]|&&|\|\|)\s*(?:(?:then|do|else)\s+)?(?:rtk\s+)?";
 const GIT: &str = r"git(?:\s+(?:-C\s+\S+|-c\s+\S+|--no-pager))*\s+";
@@ -193,6 +195,7 @@ fn handle(mut event: Value, paths: &Paths, started: Instant, budget: Duration) -
     entry.insert("t".into(), json!(unix_ms()));
     entry.insert("sid".into(), event["session_id"].clone());
     entry.insert("tool".into(), json!(tool));
+    let picked = spark_picks(tool, &event["tool_response"]);
     let reply = if let Some(done) = crate::reads::post_tool(&paths.state, &mut event, &mut entry) {
         Some(done)
     } else if tool == "Bash" {
@@ -206,11 +209,26 @@ fn handle(mut event: Value, paths: &Paths, started: Instant, budget: Duration) -
         }
         None
     };
+    if picked > 0 {
+        entry.insert("spark".into(), json!(picked));
+        entry.entry("act").or_insert_with(|| json!("spark"));
+    }
     let entry = entry.contains_key("act").then(|| {
         entry.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
         Value::Object(entry)
     });
     Ok((reply, entry))
+}
+
+/// Only Wisply's own output is looked at: a shell command or Wisply's MCP tool.
+fn spark_picks(tool: &str, response: &Value) -> usize {
+    if tool == "Bash" {
+        return response["stdout"].as_str().map_or(0, |out| out.matches(SPARK_MARK).count());
+    }
+    if tool.starts_with("mcp__") && tool.contains("wisply") {
+        return response.to_string().matches(SPARK_MARK).count();
+    }
+    0
 }
 
 fn act(entry: &mut Map<String, Value>, why: &str) -> Result<Option<String>, String> {
