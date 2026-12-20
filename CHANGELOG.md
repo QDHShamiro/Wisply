@@ -45,6 +45,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   question word not on the page matches near spellings (`Maskottchen` finds `mascot`) and the best part lends its
   rare words to a second round (`file extension` finds `with_suffix`). On 42 questions over 14 pages no fact was
   lost. No model, a fraction of a second, works offline and during a game.
+  uses only Wisply's own model (`wisply local get --only embed`) and rests while a game runs. `open` starts the model
+  in the background, so the first miss on a page does not wait out its load.
 
 ### Changed
 - `-f` with a term that is nowhere on a short page (up to 30 lines, about 400 tokens) shows the whole page with the
@@ -58,8 +60,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `-f` after an action waits up to 5 s for a match when nothing matched yet, so a slow page needs no
   `sleep` and a second `snap`.
 - The `local` help names `--only embed` and the real download size (about 1.4 GB).
+- Wisply's own search model serves eight requests at once on one shared cache: a recall or a missed click no longer
+  waits behind the background index of notes (a long note takes about 2.5 s on a CPU), and 32 control names take
+  0.9 s instead of 1.4 s. The background index sends no new notes while a missed click waits on the model.
 
 ### Fixed
+- The self-test's blocklist step could click before the browser had the list, or in another connected browser.
+  Every connected browser now gets the list and confirms it before the click.
 - Logins came over from Wisply's own headless Chrome (empty profile) instead of Brave when both were open, and an
   empty copy still counted for 12 hours. Now only your own browser is the source, an empty copy is tried again on the
   next open, and `login copy` / `login sync` name the browser they copied from.

@@ -8,7 +8,7 @@ mod stack;
 mod web;
 mod web2;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wisply_core::{Call, Fail};
@@ -112,15 +112,18 @@ impl<'a> Run<'a> {
 }
 
 fn blocked(d: &Daemon, ctx: &mut Ctx) -> (String, bool) {
-    let host = match super::web::ensure_host(d) {
-        Ok(h) => h,
-        Err(f) => return (f.text(), true),
-    };
+    if let Err(f) = super::web::ensure_host(d) {
+        return (f.text(), true);
+    }
     let mut payload = config::payload(&d.home);
     if let Some(list) = payload["blocklist"].as_array_mut() {
         list.push(json!("127.0.0.1"));
     }
-    host.post("config", payload);
+    // Every browser takes the list and confirms it before the click: the click may run in another connected browser
+    // than the one ensure_host names, and a list sent without waiting can arrive after the click.
+    for host in d.hosts.alive() {
+        let _ = host.call("config", payload.clone(), None, Duration::from_secs(5), None);
+    }
     let got = once(d, ctx, &argv(&["click", "Sign in"]));
     d.hosts.push_config(&d.home);
     got
