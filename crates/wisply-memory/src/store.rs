@@ -25,6 +25,7 @@ const FOLD_POOL: usize = 3;
 const BUSY: Duration = Duration::from_secs(15);
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 const TITLE_CHARS: usize = 200;
+const WAL_KEEP: i64 = 8 << 20;
 pub(crate) const TASK_CHARS: usize = 300;
 const FILE_SOURCES: &[&str] = &["vault", "claude", "files"];
 const SCHEMA: &str = "
@@ -37,7 +38,7 @@ create index if not exists notes_origin on notes(origin);
 create index if not exists notes_updated on notes(updated);
 create index if not exists notes_source on notes(source, kind, project, updated);
 create virtual table if not exists notes_fts using fts5(title, body, content='notes', content_rowid='id',
-  tokenize='unicode61 remove_diacritics 2', prefix='3');
+  tokenize='unicode61 remove_diacritics 2');
 create trigger if not exists notes_ai after insert on notes begin
   insert into notes_fts(rowid, title, body) values (new.id, new.title, new.body); end;
 create trigger if not exists notes_ad after delete on notes begin
@@ -197,6 +198,8 @@ fn floats(raw: &[u8]) -> impl Iterator<Item = f32> + '_ {
 fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "journal_mode", "wal")?;
     db.pragma_update(None, "synchronous", "normal")?;
+    // After a checkpoint the log file shrinks back to this size instead of keeping its largest size.
+    db.pragma_update(None, "journal_size_limit", WAL_KEEP)?;
     db.execute_batch(SCHEMA)?;
     for sql in MIGRATE {
         match db.execute(sql, []) {
@@ -205,6 +208,31 @@ fn prepare(db: &Connection) -> rusqlite::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Drops the 3-letter prefix index of older stores: search adds `*` only from 4 letters, so no query used it,
+/// and it held almost half the word index. Runs once; the freed pages go back to the disk right after.
+fn lean_words(db: &Connection) {
+    let old = |db: &Connection| {
+        db.query_row("select sql like '%prefix=%' from sqlite_master where name = 'notes_fts'", [], |r| r.get(0))
+            .unwrap_or(false)
+    };
+    if !old(db) || db.execute_batch("begin immediate").is_err() {
+        return;
+    }
+    let done = !old(db)
+        || db
+            .execute_batch(
+                "drop table notes_fts;
+                 create virtual table notes_fts using fts5(title, body, content='notes', content_rowid='id',
+                   tokenize='unicode61 remove_diacritics 2');
+                 insert into notes_fts(notes_fts) values ('rebuild');",
+            )
+            .is_ok();
+    let _ = db.execute_batch(if done { "commit" } else { "rollback" });
+    if done {
+        let _ = db.execute_batch("vacuum; pragma wal_checkpoint(truncate);");
+    }
 }
 
 fn busy(e: &rusqlite::Error) -> bool {
@@ -226,6 +254,7 @@ impl Store {
         }
         super::list::migrate(&db);
         super::tidy::backfill(&db);
+        lean_words(&db);
         let key = dir.join("memory.db");
         Ok(Store { db, vecs: None, lex: shared(&key), seen: None, clock: None })
     }
