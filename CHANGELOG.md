@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-21
+
 ### Added
 - `wisply local get --only rerank` loads a second small model (Qwen3-Reranker 0.6B, 640 MB) that re-sorts the first
   six hits of every recall. On the held-out bench questions the right note is first in 57 of 74 instead of 55 (on
