@@ -7,9 +7,15 @@ use std::time::Duration;
 
 const FIXTURE: &[u8] = include_bytes!("../../../assets/fixture.html");
 const DEMO: &[u8] = include_bytes!("../../../assets/demo.html");
+const COVERED: &[u8] = include_bytes!("../../../assets/covered.html");
+const LOOKUP: &[u8] = include_bytes!("../../../assets/lookup.html");
 const SLOW_SCRIPT: Duration = Duration::from_secs(14);
 const ITEMS: usize = 40;
 const EXTRA: &[(&str, &str)] = &[
+    (
+        "/framed",
+        "<title>Framed</title><iframe width=\"700\" height=\"600\"></iframe><script>const to = new URL('/covered', location.href); to.hostname = 'localhost'; document.querySelector('iframe').src = to.href</script>",
+    ),
     ("/frame", "<title>Frame</title><button onclick=\"this.textContent='Frame clicked'\">Frame button</button>"),
     ("/second", "<title>Second</title><h1>Second page</h1><p>Opened in a new tab.</p>"),
     ("/quiet", "<title>Quiet</title><p>Only text here, nothing to click.</p>"),
@@ -140,6 +146,8 @@ fn route(target: &str, site: Site, visits: &AtomicUsize) -> Option<(Vec<u8>, &'s
             (format!("<!doctype html><title>Found</title><p>Found: {}</p>", escape(&q)).into_bytes(), html)
         }
         "/" | "/index.html" => (FIXTURE.to_vec(), html),
+        "/covered" => (COVERED.to_vec(), html),
+        "/lookup" => (LOOKUP.to_vec(), html),
         "/doc.pdf" => (pdf("Hello Wisply PDF"), "application/pdf"),
         "/slow.js" => {
             thread::sleep(SLOW_SCRIPT);

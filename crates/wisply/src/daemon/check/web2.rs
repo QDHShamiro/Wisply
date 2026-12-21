@@ -63,6 +63,33 @@ pub fn reopen_check(d: &Daemon, base: &str) -> (bool, String) {
     (good, first_lines(&seen))
 }
 
+pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
+    let mut c = Ctx::scratch("selftest-next", "Wisply selftest n");
+    run(d, &mut c, &["open", &format!("{base}covered")]);
+    let covered = run(d, &mut c, &["click", "Place order"]);
+    let on_top = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}"$"#), &covered, "e0");
+    let risky = run(d, &mut c, &["click", &on_top("Delete all drafts")]);
+    run(d, &mut c, &["click", &on_top("Got it")]);
+    let free = run(d, &mut c, &["click", "Place order"]);
+    run(d, &mut c, &["open", &format!("{base}lookup")]);
+    let empty = run(d, &mut c, &["click", ""]);
+    let script = run(d, &mut c, &["js", "document.querySelector('.total').id; document.querySelector('.sum').id"]);
+    run(d, &mut c, &["open", &format!("{base}framed")]);
+    let shown = run(d, &mut c, &["snap", "--frame", "localhost", "-f", "Place order"]);
+    let framed = run(d, &mut c, &["click", &grab(r#"(?m)^(f\d+\.e\d+) button "Place order""#, &shown, "f0.e0")]);
+    run(d, &mut c, &["done"]);
+    let good = covered.contains("or a control on top:")
+        && risky.contains("--yes")
+        && free.contains("Ordered")
+        && empty.contains("the argument is empty")
+        && has(r#"(?m)^e\d+ button "Find order"$"#, &empty)
+        && script.contains("TypeError")
+        && script.ends_with("\nfinds nothing now: .sum")
+        && has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &framed);
+    let seen = [covered, risky, free, empty, script, framed];
+    (good, if good { first_lines(&seen) } else { seen.join(" / ").replace('\n', " ; ") })
+}
+
 pub fn brake_check(d: &Daemon) -> (bool, String) {
     let mut c = Ctx::scratch("selftest-brake", "Wisply selftest k");
     let words = argv(&["tab", "t9998"]);

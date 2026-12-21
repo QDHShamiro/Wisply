@@ -390,5 +390,5 @@
     return { added, removed, total: res.ids.size };
   }
 
-  Object.assign(L, { snap, diff });
+  Object.assign(L, { snap, diff, modalOf });
 })();
