@@ -336,3 +336,19 @@ fn a_binary_file_shown_as_text_becomes_one_line_every_time() {
     fs::write(dir.join("notes.bin"), &words).unwrap();
     assert!(run(&state, cat_event("b1", &dir, "notes.bin", &words)).0.is_none());
 }
+
+#[test]
+fn a_hook_that_cannot_get_the_lock_in_time_keeps_its_entry() {
+    let dir = scratch("spill");
+    let table = state_file(&dir.join("headroom"), "s11");
+    let row = |name: &str| vec![format!("R\t/{name}.rs\t1\t1\t1\t1\t1\t1\t0")];
+    append(&table, &row("a"));
+    let open = std::fs::OpenOptions::new().read(true).write(true).open(&table).unwrap();
+    let held = crate::filelock::within(open, Duration::from_secs(1)).unwrap();
+    append(&table, &row("b"));
+    assert_eq!(crate::readstate::parts(&table).len(), 1, "it waits beside the table");
+    drop(held);
+    append(&table, &row("c"));
+    assert_eq!(load(&table).seen.len(), 3, "an entry written while another hook held the file is not lost");
+    assert!(crate::readstate::parts(&table).is_empty(), "the next writer folds the waiting entry in");
+}
