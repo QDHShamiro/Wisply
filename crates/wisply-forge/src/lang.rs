@@ -30,7 +30,7 @@ struct Def {
 }
 
 const KEYWORDS: &[&str] = &[
-    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "mirror", "rep", "ring",
+    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
     "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph",
 ];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
@@ -163,6 +163,7 @@ pub fn synonym(w: &str) -> Option<&'static str> {
         "rotate" | "rotation" | "turn" | "angle" => "rot",
         "rounded" | "fillet" | "radius_round" | "roundness" | "rounding" => "round",
         "chamfer" => "bevel",
+        "subdiv" | "subsurf" | "subdivide" | "subdivision" => "subd",
         "segments" | "segs" | "sides" | "res" => "seg",
         "mirrored" | "symmetry" | "sym" => "mirror",
         "array" | "repeat" | "copies" => "rep",
@@ -353,6 +354,7 @@ struct Mods {
     bevel: f32,
     seg: Option<u32>,
     taper: Option<f32>,
+    subd: Option<u32>,
     mirror: u8,
     rep: Option<(u32, V3)>,
     ring: Option<(u32, f32)>,
@@ -419,6 +421,7 @@ fn merge_mods(m: &mut Mods, r: Mods) {
         m.rot = r.rot;
     }
     m.taper = r.taper.or(m.taper);
+    m.subd = r.subd.or(m.subd);
     m.scale = r.scale.or(m.scale);
     if r.round > 0.0 {
         m.round = r.round;
@@ -1338,6 +1341,7 @@ impl Interp<'_> {
             bevel: mods.bevel,
             seg: mods.seg,
             taper: mods.taper.unwrap_or(1.0),
+            subd: mods.subd.unwrap_or(0),
             mat,
             line: l.no,
             file: l.file.clone(),
@@ -1704,6 +1708,7 @@ impl Interp<'_> {
                     }
                     "seg" => m.seg = Some(self.num(l, &val)?.round().clamp(3.0, 256.0) as u32),
                     "taper" => m.taper = Some(self.num(l, &val)?.clamp(0.0, 10.0)),
+                    "subd" => m.subd = Some(self.num(l, &val)?.round().clamp(0.0, 4.0) as u32),
                     "round" => m.round = self.num(l, &val)?.max(0.0),
                     "bevel" => m.bevel = self.num(l, &val)?.max(0.0),
                     "blend" | "smooth" => m.blend = Some(self.num(l, &val)?.max(0.0)),
@@ -1711,7 +1716,7 @@ impl Interp<'_> {
                     | "color" => m.mat_params.push((key, val)),
                     _ => {
                         let keys = [
-                            "mat", "parent", "detail", "seg", "taper", "round", "bevel", "blend", "tint",
+                            "mat", "parent", "detail", "seg", "taper", "subd", "round", "bevel", "blend", "tint",
                             "scale", "wear", "dirt", "age", "rough", "metal", "emit", "tex", "normal", "color",
                         ];
                         match nearest(&key, keys) {
@@ -1809,7 +1814,7 @@ impl Interp<'_> {
                     });
                     i += 1 + c;
                 }
-                "round" | "bevel" | "seg" | "taper" => {
+                "round" | "bevel" | "seg" | "taper" | "subd" => {
                     if n_args(i, 1) < 1 {
                         return Err(self.err(
                             l,
@@ -1823,6 +1828,7 @@ impl Interp<'_> {
                         "round" => m.round = v.max(0.0),
                         "bevel" => m.bevel = v.max(0.0),
                         "taper" => m.taper = Some(v.clamp(0.0, 10.0)),
+                        "subd" => m.subd = Some(v.round().clamp(0.0, 4.0) as u32),
                         _ => m.seg = Some(v.round().clamp(3.0, 256.0) as u32),
                     }
                     i += 2;
@@ -1903,7 +1909,7 @@ impl Interp<'_> {
                         continue;
                     }
                     let cands = [
-                        "at", "rot", "scale", "round", "bevel", "seg", "taper", "mirror", "rep", "ring", "mat",
+                        "at", "rot", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring", "mat",
                         "pivot", "rotx", "roty", "rotz",
                     ];
                     if expr::looks_numeric(w) {

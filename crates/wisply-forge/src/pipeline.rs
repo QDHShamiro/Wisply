@@ -618,14 +618,20 @@ pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usiz
         }
         let smax = b.copies.iter().map(|c| c.scale_range().1).fold(1e-6f32, f32::max);
         let mut got = crate::exact::shell(&b.prim, round, bevel, b.seg, det, unit / smax);
-        if got.is_none() && b.taper != 1.0 {
-            // a taper needs the exact mesh: it wins over the round
+        if (got.is_none() && b.taper != 1.0) || b.subd > 0 {
+            // a taper needs the exact mesh: it wins over the round; subdivision starts from the
+            // sharp cage (it rounds every edge by itself)
             got = crate::exact::shell(&b.prim, 0.0, 0.0, b.seg, det, unit / smax);
         }
         if let Some(s) = got.as_mut()
             && b.taper != 1.0
         {
             crate::exact::taper(s, &b.prim, b.taper);
+        }
+        if let Some(s) = got.as_mut()
+            && b.subd > 0
+        {
+            *s = crate::subd::catmull_clark(s, b.subd);
         }
         match got {
             Some(shell) => {

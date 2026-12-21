@@ -42,6 +42,7 @@ at x y z          position (centre of the shape)
 rot x y z         rotation in degrees, applied X then Y then Z
 scale s | sx sy sz
 round r | bevel r rounded edges | flat chamfer (radius in metres), e.g. round 0.01
+subd n            subdivision surface 1-4 (Catmull-Clark): a blocky body becomes a smooth organic shape
 taper k           top (local +Y) is k times as wide as the bottom; ext narrows only its depth
 seg n             circle segments (default: automatic)
 mirror x|y|z|xz   adds mirrored copies (x = copy at -x)

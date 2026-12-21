@@ -26,6 +26,7 @@ pub mod scene;
 pub mod sdf;
 pub mod stdlib;
 pub mod style;
+pub mod subd;
 pub mod tex;
 
 pub use pipeline::{BuildOpts, BuildResult, build, check, info};
