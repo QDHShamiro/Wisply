@@ -17,6 +17,7 @@ const USAGE: &str =
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb
+       wisply-forge doctor file.glb|obj [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
        wisply-forge mats | morphs";
 
 fn main() -> ExitCode {
@@ -44,6 +45,7 @@ fn main() -> ExitCode {
             }
         },
         "cutout" => cutout(&args[1..]),
+        "doctor" => doctor(&args[1..]),
         "mats" => {
             for p in wisply_forge::material::PRESETS {
                 println!("{} - {}", p.name, p.desc);
@@ -71,6 +73,27 @@ fn main() -> ExitCode {
             }
             eprintln!("unknown command '{cmd}'\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `doctor file [--fix] [-o out]`: what breaks the file in a game engine; `--fix` writes it clean.
+fn doctor(args: &[String]) -> ExitCode {
+    let Some(f) = args.first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let fix = args.iter().any(|a| a == "--fix");
+    let out = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    let out = out.or_else(|| fix.then(|| PathBuf::from(f).with_extension("fixed.glb")));
+    match wisply_forge::import::doctor_cmd(std::path::Path::new(f), out.as_deref()) {
+        Ok((text, clean)) => {
+            print!("{text}");
+            if clean { ExitCode::SUCCESS } else { ExitCode::from(1) }
+        }
+        Err(e) => {
+            println!("{f}: error: {e}");
+            ExitCode::from(1)
         }
     }
 }

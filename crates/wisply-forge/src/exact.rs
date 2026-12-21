@@ -208,6 +208,12 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
                 out
             }
         }
+        Prim::Sweep { shape, path, closed } => {
+            let (mn, mx) = shape.bounds();
+            let cs = seg.unwrap_or_else(|| auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.5, detail, unit).max(8));
+            return Some(crate::sweep::sweep(shape, path, *closed, cs as usize));
+        }
+        Prim::Mesh(m) => return Some((*m.0).clone()),
         Prim::Lathe { shape } => {
             let n = seg.unwrap_or_else(|| {
                 let (_, mx) = shape.bounds();

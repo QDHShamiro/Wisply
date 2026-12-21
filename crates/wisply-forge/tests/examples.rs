@@ -170,11 +170,199 @@ fn cli_lod_collider_variants() {
 #[test]
 fn grammar_is_short_and_complete() {
     let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
-    assert!(g.lines().count() <= 160, "{} lines", g.lines().count());
-    for w in ["style realistic", "use \"std\"", "--lod", "--collider", "--variants", "rnd(seed)", "b=0.1"] {
+    assert!(g.lines().count() <= 170, "{} lines", g.lines().count());
+    for w in [
+        "style realistic",
+        "use \"std\"",
+        "--lod",
+        "--collider",
+        "--variants",
+        "rnd(seed)",
+        "b=0.1",
+        "sweep \"",
+        "cable \"",
+        "text \"",
+        "mesh \"",
+        "room ",
+        "door ",
+        "window ",
+        "scatter ",
+        "doctor",
+    ] {
         assert!(g.contains(w), "{w}");
     }
     for n in wisply_forge::stdlib::names() {
         assert!(g.contains(&format!(" {n} ")) || g.contains(&format!("{n} ")), "std part {n} not in grammar.md");
     }
+}
+
+/// Unit mistakes and runaway values are refused with a hint instead of making a broken model.
+#[test]
+fn unsafe_input_is_refused_with_a_hint() {
+    let opts = wisply_forge::BuildOpts::default();
+    let cases = [
+        ("part a\n  sphere 1e9\n", "max 1000 m"),
+        ("part a\n  sphere 1e-9\n", "no triangles"),
+        ("part a\n  box 0.1 0.1 0.1 rep 100000 0.1 0 0\n", "allowed 1..1000"),
+        ("part a\n  box 0.1 0.1 0.1 ring 5000 1\n", "allowed 1..1000"),
+        ("part a\n  sphere 0.1 scale 0 1 1\n", "not usable"),
+    ];
+    for (src, want) in cases {
+        let r = wisply_forge::build("t.forge", src, &opts);
+        let all = r.diags.join("\n");
+        assert!(!r.ok, "{src} built: {all}");
+        assert!(all.contains(want) && all.contains("hint:"), "{src}: {all}");
+    }
+    let ok = wisply_forge::build("t.forge", "part a\n  box 0.4 0.9 0.4 rep 3 0.5 0 0\n", &opts);
+    assert!(ok.ok, "{:?}", ok.diags);
+}
+
+#[test]
+fn sweep_cable_text_and_mesh_build_closed() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("forge_extra");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("cube.obj"),
+        "v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n\
+         f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n",
+    )
+    .unwrap();
+    let file = dir.join("t.forge").to_string_lossy().into_owned();
+    let cases = [
+        ("part rail\n  sweep \"circle 0.02\" path \"0,0,0 0,1,0 1,1,0\" smooth\n", 1.04, 1.04),
+        ("part hoop\n  sweep \"circle 0.02\" path \"1,0,0 0,0,1 -1,0,0 0,0,-1\" closed smooth\n", 2.04, 0.04),
+        ("part wire\n  cable \"0,2,0 3,2,0\" r=0.01 sag=0.3\n", 3.02, 0.32),
+        ("part sign\n  text \"PIZZA 24\" h=0.2 depth=0.02\n", 0.0, 0.2),
+        ("part crate\n  mesh \"cube.obj\" fit=0.5\n", 0.5, 0.5),
+    ];
+    for (src, w, h) in cases {
+        let (m, diags) = pipeline::build_model(&file, src);
+        let bad: Vec<_> = diags.iter().filter(|d| matches!(d.level, Level::Error)).map(|d| d.msg.clone()).collect();
+        assert!(bad.is_empty(), "{src}: {bad:?}");
+        let m = m.unwrap();
+        assert!(m.nodes.iter().all(|n| n.closed), "{src}: not watertight");
+        let s = m.bounds.size();
+        if w > 0.0 {
+            assert!(near(s.x, w, 0.08), "{src}: width {} want {w}", s.x);
+        }
+        assert!(near(s.y, h, 0.12), "{src}: height {} want {h}", s.y);
+    }
+    let bad = wisply_forge::build(&file, "part a\n  mesh \"nope.glb\"\n", &wisply_forge::BuildOpts::default());
+    assert!(!bad.ok && bad.diags.join(" ").contains("hint:"), "{:?}", bad.diags);
+}
+
+#[test]
+fn doctor_finds_five_broken_files_and_fix_leaves_none() {
+    use wisply_forge::import::doctor_cmd;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("forge_doctor");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = |k: f32| -> String {
+        let mut s = String::new();
+        for p in [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] {
+            s += &format!("v {} {} {}\n", p[0] as f32 * k, p[1] as f32 * k, p[2] as f32 * k);
+        }
+        s + "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n"
+    };
+    // every face with its own 4 points (unwelded)
+    let mut loose = String::new();
+    let faces = [[1, 4, 3, 2], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+    let pts = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+    for (i, f) in faces.iter().enumerate() {
+        for &v in f {
+            let p = pts[v - 1];
+            loose += &format!("v {} {} {}\n", p[0], p[1], p[2]);
+        }
+        loose += &format!("f {} {} {} {}\n", i * 4 + 1, i * 4 + 2, i * 4 + 3, i * 4 + 4);
+    }
+    let files = [
+        ("centimetres", cube(120.0), "scale"),
+        ("hole", cube(1.0).replace("f 4 1 5 8\n", ""), "open"),
+        ("zfight", cube(1.0) + "f 1 4 3 2\nf 1 1 2\n", "zfight"),
+        ("unwelded", loose, "duplicates"),
+        ("nan", cube(1.0).replacen("v 1 1 1", "v nan 1 1", 1), "nan"),
+    ];
+    for (name, src, want) in files {
+        let p = dir.join(format!("{name}.obj"));
+        std::fs::write(&p, src).unwrap();
+        let (rep, clean) = doctor_cmd(&p, None).unwrap();
+        assert!(!clean && rep.contains(want), "{name}: {rep}");
+        let out = dir.join(format!("{name}_fixed.glb"));
+        let (rep, clean) = doctor_cmd(&p, Some(&out)).unwrap();
+        assert!(clean, "{name} after --fix: {rep}");
+        assert!(rep.contains("0 problems left"), "{rep}");
+    }
+}
+
+#[test]
+fn room_openings_are_exact_and_scatter_spreads_copies() {
+    let src = "room kitchen 6 4 2.8 thick=0.15 wall=plaster floormat=tiles_white trim=0.1\n\
+               door n 0.9 2.1 at=1.2\nwindow e 1.2 1.0 sill=0.9\nopening w 2 2.4 at=-0.5\n";
+    let m = model("room", src);
+    let names: Vec<&str> = m.nodes.iter().map(|n| n.name.as_str()).collect();
+    for want in
+        ["kitchen_floor", "kitchen_wall_n", "kitchen_wall_s", "kitchen_wall_e", "kitchen_wall_w", "kitchen_trim"]
+    {
+        assert!(names.contains(&want), "{want} missing in {names:?}");
+    }
+    assert!(m.nodes.iter().all(|n| n.closed), "room not watertight");
+    // no wall surface inside the door (n wall, x 0.75..1.65, y 0..2.1) or the window (e wall, z -0.6..0.6, y 0.9..1.9)
+    let pts = |name: &str| -> Vec<(f32, f32, f32)> {
+        let n = m.nodes.iter().find(|n| n.name == name).unwrap();
+        let o = n.pos - m.shift; // back to scene coordinates (the origin rule lifts the floor onto y = 0)
+        n.prims.iter().flat_map(|p| p.mesh.pos.iter().map(move |q| (q.x + o.x, q.y + o.y, q.z + o.z))).collect()
+    };
+    let door = pts("kitchen_wall_n");
+    assert!(!door.iter().any(|p| p.0 > 0.751 && p.0 < 1.649 && p.1 > 0.001 && p.1 < 2.099), "geometry in the door");
+    assert!(
+        door.iter().any(|p| (p.0 - 0.75).abs() < 1e-3) && door.iter().any(|p| (p.0 - 1.65).abs() < 1e-3),
+        "door edges"
+    );
+    assert!(door.iter().any(|p| (p.1 - 2.1).abs() < 1e-3), "door top");
+    let win = pts("kitchen_wall_e");
+    assert!(!win.iter().any(|p| p.2 > -0.599 && p.2 < 0.599 && p.1 > 0.901 && p.1 < 1.899), "geometry in the window");
+    assert!(win.iter().any(|p| (p.1 - 0.9).abs() < 1e-3) && win.iter().any(|p| (p.1 - 1.9).abs() < 1e-3), "sill/top");
+    // bad openings are refused with a hint
+    let r = wisply_forge::build("t.forge", "room 3 3 2.5\ndoor s 4 2\n", &wisply_forge::BuildOpts::default());
+    assert!(!r.ok && r.diags.join(" ").contains("past the wall"), "{:?}", r.diags);
+
+    let src = "part ground mat=grass\n  box 4 0.1 4\ndef pebble\n  part pebbles mat=stone\n    sphere 0.04\nend\n\
+               scatter pebble 30 on ground top spacing=0.25 scale=0.8..1.2\n";
+    let m = model("scatter", src);
+    let peb = m.nodes.iter().find(|n| n.name == "pebbles").expect("pebbles part");
+    let ys: Vec<f32> = peb.prims.iter().flat_map(|p| p.mesh.pos.iter().map(|q| q.y + peb.pos.y - m.shift.y)).collect();
+    let xs: Vec<f32> = peb.prims.iter().flat_map(|p| p.mesh.pos.iter().map(|q| q.x + peb.pos.x)).collect();
+    let (ylo, yhi) = ys.iter().fold((f32::MAX, f32::MIN), |a, &y| (a.0.min(y), a.1.max(y)));
+    let (xlo, xhi) = xs.iter().fold((f32::MAX, f32::MIN), |a, &x| (a.0.min(x), a.1.max(x)));
+    assert!(ylo > 0.0 && yhi < 0.11, "pebbles sit on the top face: {ylo}..{yhi}");
+    assert!(xhi - xlo > 2.5, "spread {}", xhi - xlo);
+    // 30 separate pebbles: count the connected pieces (points closer than 1 mm are one point)
+    let mut pts: Vec<(f32, f32, f32)> = Vec::new();
+    let mut up: Vec<usize> = Vec::new();
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    for p in &peb.prims {
+        let base = pts.len();
+        pts.extend(p.mesh.pos.iter().map(|q| (q.x, q.y, q.z)));
+        up.extend(base..pts.len());
+        for t in p.mesh.idx.chunks(3) {
+            for k in 1..3 {
+                let (a, b) = (root(&mut up, base + t[0] as usize), root(&mut up, base + t[k] as usize));
+                up[a] = b;
+            }
+        }
+    }
+    let mut key: std::collections::HashMap<(i32, i32, i32), usize> = Default::default();
+    for (i, p) in pts.iter().enumerate() {
+        let k = ((p.0 * 1000.0) as i32, (p.1 * 1000.0) as i32, (p.2 * 1000.0) as i32);
+        let j = *key.entry(k).or_insert(i);
+        let (a, b) = (root(&mut up, i), root(&mut up, j));
+        up[a] = b;
+    }
+    let pieces: std::collections::HashSet<usize> = (0..pts.len()).map(|i| root(&mut up, i)).collect();
+    assert_eq!(pieces.len(), 30, "pebbles");
 }

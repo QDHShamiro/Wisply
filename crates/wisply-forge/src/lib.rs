@@ -17,6 +17,7 @@ pub mod export;
 pub mod expr;
 pub mod extras;
 pub mod human;
+pub mod import;
 pub mod lang;
 pub mod material;
 pub mod math;
@@ -30,7 +31,9 @@ pub mod sdf;
 pub mod stdlib;
 pub mod style;
 pub mod subd;
+pub mod sweep;
 pub mod tex;
+pub mod text;
 
 pub use pipeline::{BuildOpts, BuildResult, build, check, info};
 

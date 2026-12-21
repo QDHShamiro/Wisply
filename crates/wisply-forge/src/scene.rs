@@ -36,21 +36,76 @@ pub struct Shape2 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
-    Box { w: f32, h: f32, d: f32 },
-    Sphere { r: f32 },
-    Cyl { r: f32, h: f32 },
-    Cone { r1: f32, r2: f32, h: f32 },
-    Capsule { r: f32, h: f32 },
-    Torus { big: f32, r: f32 },
-    Wedge { w: f32, h: f32, d: f32 },
-    Ext { shape: Shape2, h: f32 },
-    Lathe { shape: Shape2 },
-    Tube { r: f32, t: f32, h: f32 },
-    Plane { w: f32, d: f32 },
+    Box {
+        w: f32,
+        h: f32,
+        d: f32,
+    },
+    Sphere {
+        r: f32,
+    },
+    Cyl {
+        r: f32,
+        h: f32,
+    },
+    Cone {
+        r1: f32,
+        r2: f32,
+        h: f32,
+    },
+    Capsule {
+        r: f32,
+        h: f32,
+    },
+    Torus {
+        big: f32,
+        r: f32,
+    },
+    Wedge {
+        w: f32,
+        h: f32,
+        d: f32,
+    },
+    Ext {
+        shape: Shape2,
+        h: f32,
+    },
+    Lathe {
+        shape: Shape2,
+    },
+    Tube {
+        r: f32,
+        t: f32,
+        h: f32,
+    },
+    Plane {
+        w: f32,
+        d: f32,
+    },
+    /// profile moved along a path (`sweep`, `cable`); the path is already smoothed
+    Sweep {
+        shape: Shape2,
+        path: Vec<V3>,
+        closed: bool,
+    },
+    /// a triangle mesh read from a file (`mesh "x.glb"`)
+    Mesh(MeshData),
 }
 
-pub const PRIM_NAMES: &[&str] =
-    &["box", "sphere", "cyl", "cone", "capsule", "torus", "wedge", "ext", "lathe", "tube", "plane"];
+/// A read mesh; compared by identity (two `mesh` lines of the same file share nothing).
+#[derive(Clone, Debug)]
+pub struct MeshData(pub Arc<crate::mesh::Raw>);
+
+impl PartialEq for MeshData {
+    fn eq(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &o.0)
+    }
+}
+
+pub const PRIM_NAMES: &[&str] = &[
+    "box", "sphere", "cyl", "cone", "capsule", "torus", "wedge", "ext", "lathe", "tube", "plane", "sweep", "cable",
+    "text", "mesh",
+];
 
 pub fn prim_usage(name: &str) -> &'static str {
     match name {
@@ -65,6 +120,12 @@ pub fn prim_usage(name: &str) -> &'static str {
         "lathe" => "lathe \"profile r,y ...\", e.g. lathe \"poly 0,0 0.1,0 0.12,0.2 0,0.2\"",
         "tube" => "tube r wall h, e.g. tube 0.05 0.005 0.3",
         "plane" => "plane w d, e.g. plane 2 2",
+        "sweep" => {
+            "sweep \"PROFILE\" path \"x,y,z x,y,z ...\" [smooth] [closed], e.g. sweep \"circle 0.01\" path \"0,0,0 0,1,0 1,1,0\" smooth"
+        }
+        "cable" => "cable \"x,y,z x,y,z\" r=0.006 sag=0.15, e.g. cable \"0,2.5,0 3,2.5,0\" sag=0.2",
+        "text" => "text \"WORDS\" h=cap-height depth=d [font=\"x.ttf\"], e.g. text \"PIZZA\" h=0.2 depth=0.02",
+        "mesh" => "mesh \"file.glb|obj\" [pick=name] [fit=size], e.g. mesh \"crate.glb\" fit=0.5",
         _ => "",
     }
 }
@@ -93,6 +154,15 @@ impl Prim {
                 let r = mx[0].abs().max(mn[0].abs());
                 Aabb { min: v3(-r, mn[1], -r), max: v3(r, mx[1], r) }
             }
+            Prim::Sweep { shape, path, .. } => {
+                let r = sweep_radius(shape);
+                let mut a = Aabb::EMPTY;
+                for p in path {
+                    a = a.union(&Aabb { min: *p - V3::splat(r), max: *p + V3::splat(r) });
+                }
+                a
+            }
+            Prim::Mesh(m) => m.0.bounds(),
         }
     }
     /// Smallest feature size, used to choose SDF resolution.
@@ -114,8 +184,19 @@ impl Prim {
                 let (mn, mx) = shape.bounds();
                 (mx[0] - mn[0]).min(mx[1] - mn[1])
             }
+            Prim::Sweep { shape, .. } => {
+                let (mn, mx) = shape.bounds();
+                (mx[0] - mn[0]).min(mx[1] - mn[1])
+            }
+            Prim::Mesh(m) => m.0.bounds().size().min_elem().max(0.002),
         }
     }
+}
+
+/// Largest distance of a sweep profile from its centre line.
+pub fn sweep_radius(shape: &Shape2) -> f32 {
+    let (mn, mx) = shape.bounds();
+    mn[0].abs().max(mx[0].abs()).hypot(mn[1].abs().max(mx[1].abs()))
 }
 
 impl Shape2 {

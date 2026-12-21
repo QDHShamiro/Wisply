@@ -223,6 +223,9 @@ pub fn build_model(file: &str, text: &str) -> (Option<Model>, Vec<Diag>) {
 }
 
 /// Full build with exports and the preview.
+/// Largest model the engine accepts (m); bigger is a unit mistake (mm, cm) or a typo.
+pub const MAX_SIZE: f32 = 1000.0;
+
 pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     if opts.variants > 1 {
         return crate::extras::build_variants(file, text, opts);
@@ -233,6 +236,23 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         return r;
     };
     let shown = b.shown();
+    let size = shown.bounds.size().max_elem();
+    if !size.is_finite() || size > MAX_SIZE {
+        r.diags.push(format!(
+            "{file}:1:1: error: model is {} m big (max {MAX_SIZE} m) - values are metres | hint: 450 mm = 0.45, \
+             45 cm = 0.45; a chair is about 0.45 x 0.9 x 0.45",
+            fmt_num(size)
+        ));
+        return r;
+    }
+    if shown.tri_count() == 0 {
+        r.diags.push(format!(
+            "{file}:1:1: error: model has no triangles (size {} m) | hint: values are metres, \
+             a 1 cm ball is sphere 0.005; check for shapes cut away by - lines",
+            fmt_num(size)
+        ));
+        return r;
+    }
     r.name = shown.name.clone();
     r.tris = shown.tri_count();
     r.parts = shown.nodes.len();
@@ -616,11 +636,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     let size = bounds.size().max_elem();
     // a creature has its real length on purpose (a sauropod is 20+ m)
     let creature_len = scene.creatures.iter().map(crate::creature::real_length).fold(0.0f32, f32::max);
-    if size > 20.0 && size > creature_len * 1.4 {
+    if size > 20.0 && size > creature_len * 1.4 && size <= MAX_SIZE {
         diags.push(Diag::warn(
             &scene.file,
             1,
-            format!("model is {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
+            format!("model is {} m big - values are metres (450 mm = 45 cm = 0.45)", fmt_num(size)),
         ));
     } else if size < 0.01 && size > 0.0 {
         diags.push(Diag::warn(

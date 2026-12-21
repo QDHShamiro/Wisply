@@ -5830,6 +5830,7 @@ dependencies = [
  "image",
  "png",
  "rayon",
+ "ttf-parser",
  "winresource",
 ]
 

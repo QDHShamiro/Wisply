@@ -468,6 +468,8 @@ fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
     v
 }
 
+mod kit;
+
 struct Frame {
     copies: Vec<Xf>,
     mat: Option<MatSpec>,
@@ -489,6 +491,10 @@ struct Interp<'a> {
     part_defaults: (f32, f32, Option<u32>),
     /// `let skin = skin(#f2c49b)`: word variables, replaced token by token
     words: HashMap<String, String>,
+    /// further shapes of one line (`text`: one per letter), pushed with the same modifiers
+    more_prims: Vec<Prim>,
+    /// `room` waiting for its `door` / `window` lines (built at the next room or the end)
+    room: Option<kit::RoomSpec>,
 }
 
 struct ScopeView<'a>(&'a [HashMap<String, f64>]);
@@ -553,6 +559,8 @@ pub fn parse_seeded(
         loader,
         check_only,
         part_defaults: (0.0, 0.0, None),
+        more_prims: Vec::new(),
+        room: None,
     };
     if let Ok(p) = std::fs::canonicalize(file) {
         it.used.insert(p);
@@ -569,6 +577,20 @@ impl Interp<'_> {
     fn err(&self, l: &Line, t: &Tok, msg: impl Into<String>, hint: impl Into<String>) -> Box<Diag> {
         Box::new(Diag::error(&l.file, l.no, t.col, msg, hint))
     }
+    /// Copy count of rep/ring: 1..=1000, more is refused (it would only make a slow, huge mesh).
+    fn copies(&mut self, l: &Line, t: &Tok, what: &str) -> Result<u32, Box<Diag>> {
+        let n = self.num(l, t)?.round();
+        if !(1.0..=1000.0).contains(&n) {
+            return Err(self.err(
+                l,
+                t,
+                format!("{what} makes {n} copies (allowed 1..1000)"),
+                "a row of 20 planks: rep 20 0.1 0 0; for clutter use fewer, bigger copies",
+            ));
+        }
+        Ok(n as u32)
+    }
+
     fn warn(&mut self, l: &Line, msg: impl Into<String>) {
         if self.diags.iter().filter(|d| !d.is_error()).count() < 50 {
             self.diags.push(Diag::warn(&l.file, l.no, msg));
@@ -755,6 +777,11 @@ impl Interp<'_> {
             "morph" if !self.defs.contains_key("morph") => self.morph_stmt(l),
             "creature" | "animal" | "dino" if !self.defs.contains_key(t0.s.as_str()) => self.creature_stmt(l),
             "part" => self.part(l),
+            "room" if !self.defs.contains_key("room") => self.room_stmt(l),
+            "door" | "window" | "opening" if !self.defs.contains_key(t0.s.as_str()) && self.room.is_some() => {
+                self.opening_stmt(l, &head)
+            }
+            "scatter" if !self.defs.contains_key("scatter") => self.scatter_stmt(l),
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
                     return self.let_stmt(l, 0);
@@ -1517,19 +1544,22 @@ impl Interp<'_> {
             let p = &mut self.scene.parts[cur];
             p.blend = p.blend.max(b);
         }
-        self.scene.parts[cur].bodies.push(Body {
-            op,
-            prim,
-            copies,
-            round: mods.round,
-            bevel: mods.bevel,
-            seg: mods.seg,
-            taper: mods.taper.unwrap_or(1.0),
-            subd: mods.subd.unwrap_or(0),
-            mat,
-            line: l.no,
-            file: l.file.clone(),
-        });
+        let more = std::mem::take(&mut self.more_prims);
+        for prim in std::iter::once(prim).chain(more) {
+            self.scene.parts[cur].bodies.push(Body {
+                op,
+                prim,
+                copies: copies.clone(),
+                round: mods.round,
+                bevel: mods.bevel,
+                seg: mods.seg,
+                taper: mods.taper.unwrap_or(1.0),
+                subd: mods.subd.unwrap_or(0),
+                mat: mat.clone(),
+                line: l.no,
+                file: l.file.clone(),
+            });
+        }
         Ok(())
     }
 
@@ -1601,6 +1631,9 @@ impl Interp<'_> {
     }
 
     fn prim(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
+        if matches!(name, "sweep" | "cable" | "text" | "mesh") {
+            return self.prim_extra(l, name, k);
+        }
         let need = prim_need(name) + usize::from(name == "ext" || name == "lathe");
         let mut vals = Vec::new();
         let mut shape = None;
@@ -1748,6 +1781,141 @@ impl Interp<'_> {
             }
         };
         Ok((p, i))
+    }
+
+    /// `sweep`, `cable`, `text`, `mesh`: quoted argument plus `key=value` options.
+    fn prim_extra(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
+        let first = l.toks[k - 1].clone();
+        let usage = prim_usage(name);
+        let Some(q) = l.toks.get(k).cloned().filter(|t| t.s.starts_with('"')) else {
+            return Err(self.err(l, &first, format!("{name} needs a quoted argument"), usage));
+        };
+        let arg = q.s.trim_matches('"').to_string();
+        let mut i = k + 1;
+        let mut opts: HashMap<String, (String, Tok)> = HashMap::new();
+        let mut path_tok = None;
+        while let Some(t) = l.toks.get(i).cloned() {
+            let lw = t.s.to_ascii_lowercase();
+            if lw == "path" {
+                path_tok = l.toks.get(i + 1).cloned().filter(|p| p.s.starts_with('"'));
+                if path_tok.is_none() {
+                    return Err(self.err(l, &t, "path needs points in quotes", usage));
+                }
+                i += 2;
+            } else if lw == "smooth" || lw == "closed" {
+                opts.insert(lw, ("1".into(), t));
+                i += 1;
+            } else if let Some((key, v)) = t.s.split_once('=').filter(|_| !is_keyword(&lw)) {
+                opts.insert(key.to_ascii_lowercase(), (v.trim_matches('"').to_string(), t.clone()));
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        let num = |me: &mut Self, key: &str, def: f32| -> Res<f32> {
+            match opts.get(key) {
+                Some((v, t)) => me.num_str(l, t.col, v),
+                None => Ok(def),
+            }
+        };
+        let pts = |me: &mut Self, t: &Tok, s: &str| -> Res<Vec<crate::math::V3>> {
+            let mut v = Vec::new();
+            for p in s.split_whitespace() {
+                let c: Vec<&str> = p.split(',').collect();
+                if c.len() != 3 {
+                    return Err(me.err(l, t, format!("path point '{p}' needs x,y,z"), "path \"0,0,0 0,1,0 1,1,0\""));
+                }
+                v.push(v3(me.num_str(l, t.col, c[0])?, me.num_str(l, t.col, c[1])?, me.num_str(l, t.col, c[2])?));
+            }
+            Ok(v)
+        };
+        let prim = match name {
+            "sweep" => {
+                let shape = self.shape2(l, &q)?;
+                let Some(pt) = path_tok else {
+                    return Err(self.err(l, &first, "sweep needs a path", usage));
+                };
+                let raw = pts(self, &pt, pt.s.trim_matches('"'))?;
+                let closed = opts.contains_key("closed");
+                if raw.len() < 2 || closed && raw.len() < 3 {
+                    return Err(self.err(l, &pt, "a path needs at least 2 points (3 when closed)", usage));
+                }
+                let path = if opts.contains_key("smooth") { crate::sweep::smooth_path(&raw, closed, 8) } else { raw };
+                Prim::Sweep { shape, path, closed }
+            }
+            "cable" => {
+                let ends = pts(self, &q, &arg)?;
+                if ends.len() < 2 {
+                    return Err(self.err(l, &q, "cable needs 2 points (or more for a cable over hooks)", usage));
+                }
+                let r = num(self, "r", 0.006)?.abs().max(1e-4);
+                let sag = num(self, "sag", 0.0)?;
+                let mut path = vec![ends[0]];
+                for w in ends.windows(2) {
+                    let n = (((w[1] - w[0]).len() / (r * 6.0)).ceil() as usize).clamp(8, 64);
+                    path.extend(crate::sweep::cable_path(w[0], w[1], sag, n).into_iter().skip(1));
+                }
+                let circle =
+                    crate::scene::Shape2Item { op: Op::Add, item: Item2::Circle { r }, at: [0.0, 0.0], rot: 0.0 };
+                Prim::Sweep { shape: Shape2 { items: vec![circle] }, path, closed: false }
+            }
+            "text" => {
+                let h = num(self, "h", 0.1)?.abs().max(1e-4);
+                let depth = num(self, "depth", h * 0.1)?.abs().max(1e-5);
+                let font = match opts.get("font").map(|(v, _)| v.clone()).filter(|f| f != "sans") {
+                    Some(f) => {
+                        let path = Path::new(&*l.file).parent().unwrap_or(Path::new(".")).join(&f);
+                        Some(std::fs::read(&path).map_err(|e| {
+                            self.err(
+                                l,
+                                &first,
+                                format!("font {}: {e}", path.display()),
+                                "font=sans or font=\"fonts/x.ttf\" (next to the .forge file)",
+                            )
+                        })?)
+                    }
+                    None => None,
+                };
+                let mut shapes = crate::text::glyphs(&arg, h, font.as_deref())
+                    .map_err(|e| self.err(l, &q, e, "text \"OPEN 24/7\" h=0.15"))?
+                    .into_iter()
+                    .map(|shape| Prim::Ext { shape, h: depth });
+                let first_p = shapes.next().expect("one glyph");
+                self.more_prims = shapes.collect();
+                first_p
+            }
+            _ => {
+                let path = Path::new(&*l.file).parent().unwrap_or(Path::new(".")).join(&arg);
+                let f = crate::import::read_file(&path).map_err(|e| {
+                    self.err(l, &q, e, "mesh \"props/crate.glb\" (path next to the .forge file, .glb or .obj)")
+                })?;
+                let pick = opts.get("pick").map(|(v, _)| v.clone());
+                let mut raw = crate::mesh::Raw::default();
+                for m in f.meshes.iter().filter(|m| pick.as_ref().is_none_or(|p| &m.name == p)) {
+                    raw.append(&crate::import::clean(&m.raw).0);
+                }
+                if raw.tri.is_empty() {
+                    let names: Vec<&str> = f.meshes.iter().map(|m| m.name.as_str()).collect();
+                    return Err(self.err(
+                        l,
+                        &q,
+                        "no triangles to use",
+                        format!("meshes in the file: {}", names.join(" ")),
+                    ));
+                }
+                let b = raw.bounds();
+                // centred on its own origin like every shape, standing on y = -h/2
+                let mut shift = -b.center();
+                let fit = num(self, "fit", 0.0)?;
+                let k = if fit > 0.0 { fit / b.size().max_elem().max(1e-9) } else { 1.0 };
+                shift = shift * k;
+                for p in raw.pos.iter_mut() {
+                    *p = *p * k + shift;
+                }
+                Prim::Mesh(crate::scene::MeshData(Arc::new(raw)))
+            }
+        };
+        Ok((prim, i))
     }
 
     /// 2D profile: `rect w h - circle r at x y + poly x,y x,y ...`
@@ -1996,6 +2164,14 @@ impl Interp<'_> {
                         3 => v3(self.num(l, &toks[i + 1])?, self.num(l, &toks[i + 2])?, self.num(l, &toks[i + 3])?),
                         _ => return Err(self.err(l, t, "scale needs a value", "scale 2  or  scale 1 2 1")),
                     });
+                    if let Some(sc) = m.scale.filter(|v| v.arr().iter().any(|x| !(1e-4..=1000.0).contains(&x.abs()))) {
+                        return Err(self.err(
+                            l,
+                            t,
+                            format!("scale {} {} {} is not usable (each value 0.0001..1000, not 0)", sc.x, sc.y, sc.z),
+                            "scale multiplies the finished size: sphere 0.2 scale 1 0.5 1 is 0.4 wide, 0.2 tall",
+                        ));
+                    }
                     i += 1 + c;
                 }
                 "round" | "bevel" | "seg" | "taper" | "subd" => {
@@ -2050,7 +2226,7 @@ impl Interp<'_> {
                             "rep 5 0.1 0 0  (5 copies, 0.1 apart in x)",
                         ));
                     }
-                    let n = self.num(l, &toks[i + 1])?.round().clamp(1.0, 1000.0) as u32;
+                    let n = self.copies(l, &toks[i + 1], "rep")?;
                     let d = v3(self.num(l, &toks[i + 2])?, self.num(l, &toks[i + 3])?, self.num(l, &toks[i + 4])?);
                     m.rep = Some((n, d));
                     i += 5;
@@ -2065,7 +2241,7 @@ impl Interp<'_> {
                             "ring 6 0.3  (6 copies on a circle of radius 0.3 around Y)",
                         ));
                     }
-                    let n = self.num(l, &toks[i + 1])?.round().clamp(1.0, 1000.0) as u32;
+                    let n = self.copies(l, &toks[i + 1], "ring")?;
                     let r = self.num(l, &toks[i + 2])?;
                     m.ring = Some((n, r));
                     i += 3;
@@ -2216,6 +2392,7 @@ impl Interp<'_> {
     }
 
     fn finish(&mut self) {
+        self.flush_room();
         // parents must exist
         let names: Vec<String> = self.scene.parts.iter().map(|p| p.name.clone()).collect();
         for i in 0..self.scene.parts.len() {

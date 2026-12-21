@@ -28,9 +28,15 @@ box w h d          sphere r          cyl r h           cone r1 r2 h      capsule
 torus R r          wedge w h d       tube r wall h     plane w d
 ext "PROFILE" depth                  # extrude 2D profile (x,y) along z, centred in z only
 lathe "PROFILE"                      # revolve profile (x = radius, y = height) around Y
+sweep "PROFILE" path "x,y,z x,y,z .." [smooth] [closed]  # profile along a path (rails, pipes, frames)
+cable "x,y,z x,y,z" r=0.006 sag=0.15  # hanging wire/rope between points (world points, no `at`)
+text "OPEN 24/7" h=0.2 depth=0.02 [font="x.ttf"]  # 3D letters, h = letter height, centred, facing +Z
+mesh "crate.glb" [fit=0.5] [pick=name]  # a .glb/.obj next to the .forge file, fit = biggest size
 ```
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
 `at` then shifts it (use `at 0 0 0` when the profile is already in place).
+**Sizes:** `w h d` are full sizes, `r` is a RADIUS (`sphere 0.2` and `cyl 0.2 0.5` are 0.4 wide); `scale`
+multiplies the finished size (`sphere 0.2 scale 2 1 1` is 0.8 wide). Flat things (screens, doors, boards) are `box`.
 cyl/cone/capsule/tube run along Y (upright). `torus` stands in the XY plane like a wheel or a mug
 handle; `rot 90 0 0` lays it flat (a barrel hoop, a plate rim); `- box` over half of it leaves an arc (a lamp arm).
 PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
@@ -92,10 +98,17 @@ tree h r   rock r   table w d h   chair h w   shelf w h d n   cabinet w h d
 ```
 Example: `part desk mat=walnut` / `  table 1.4 0.7 0.75` / `  drawer 0.4 0.12 0.5 at 0.4 0.55 0.35`.
 
+## Rooms and scatter
+`room shop 5 4 2.6 thick=0.15 wall=plaster floormat=tiles_white trim=0.1 [ceiling]` (inner w d h; floor top
+y=0) then `door s 1.0 2.1 at=-1.2`, `window e 1.2 1.0 sill=0.9`, `opening w 2 2.4` (wall n s e w, width, height,
+at = offset from the wall centre): parts shop_floor, shop_wall_n.. with exact holes. `scatter cup 6 on table top
+spacing=0.15 scale=0.8..1.2 rot=y|any [align]` places a `def` (no parameters) on the surface of a part above.
+
 ## Export extras (command line)
 `--lod 3` adds `part_LOD1`, `part_LOD2` (half the detail each). `--collider [hull|box]` adds a convex
 `UCX_part` collision mesh per part. `--variants 5` builds seed 1..5 as `name_01.glb`.. plus a contact sheet
 `name_variants.png`: write `sphere 0.3*(0.8+0.4*rnd(seed))` for shape changes (without rnd only colours vary).
+`wisply-forge doctor x.glb [--fix -o out.glb]` checks a foreign mesh (scale, holes, NaN, doubled faces, normals, UVs).
 
 ## Photo (`photo "img.jpg" az=0 el=10`, one line per photo)
 Projects a real photo onto the model: the object is cut out of the background, the camera (az = angle
@@ -146,6 +159,7 @@ part handle mat=ceramic(#2a6ab0)
 ```
 
 ## Tips
+- First write the asked total size as a comment (`# 0.5 w x 0.45 h x 0.45 d`) and keep every part inside it.
 - Think in real sizes (a chair seat is 0.45 m high). Stack parts from the ground up: a part of height h
   on top of y0 gets `at 0 y0+h/2 0`; its top is y0+h. The last top must equal the total height asked for.
 - Height is always Y. "Standing upright" / "point up" means the long side goes along Y (a sword: `box 0.05 0.8 0.008`).

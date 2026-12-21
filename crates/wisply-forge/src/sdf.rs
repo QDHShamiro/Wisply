@@ -94,6 +94,8 @@ enum Shp {
     Ext(Region, f32, f32),
     Lathe(Region, f32),
     Tube(f32, f32, f32, f32),
+    /// sweep or read mesh: a round tube along a polyline (the SDF stand-in)
+    Chain(Vec<V3>, f32),
 }
 
 /// One placed primitive.
@@ -153,6 +155,7 @@ impl Shp {
                 w[0].max(w[1]).min(0.0) + len2(w[0].max(0.0), w[1].max(0.0)) - r
             }
             Shp::Lathe(reg, r) => reg.dist([len2(p.x, p.z), p.y]) - r,
+            Shp::Chain(path, r) => crate::sweep::polyline_dist(p, path) - r,
             Shp::Tube(ro, t, hh, rr) => {
                 let q = len2(p.x, p.z) - (ro - t / 2.0);
                 sd_rect2(q, p.y, t / 2.0, *hh, *rr)
@@ -185,6 +188,13 @@ pub fn leaf(prim: &Prim, round: f32, xf: &Xf, op: Op, body: usize) -> Leaf {
         Prim::Ext { shape, h } => Shp::Ext(Region::new(shape, 48), h / 2.0, r.min(h / 2.0)),
         Prim::Lathe { shape } => Shp::Lathe(Region::new(shape, 32), 0.0),
         Prim::Tube { r: ro, t, h } => Shp::Tube(*ro, *t, h / 2.0, r.min(t / 2.0).min(h / 2.0)),
+        Prim::Sweep { shape, path, .. } => Shp::Chain(path.clone(), crate::scene::sweep_radius(shape)),
+        Prim::Mesh(m) => {
+            // a read mesh in a cut/blended part counts as its box, shrunk to a rounded block
+            let b = m.0.bounds();
+            let hv = b.size() * 0.5;
+            Shp::Chain(vec![b.center()], hv.min_elem())
+        }
     };
     let (smin, _) = xf.scale_range();
     Leaf { shp, inv: xf.inverse(), s: smin.max(1e-6), op, body, bounds: lb.transform(xf) }
