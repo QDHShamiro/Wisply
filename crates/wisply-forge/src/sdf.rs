@@ -977,6 +977,12 @@ pub fn decimate(raw: &mut Raw, eps: f32) {
     decimate_core(raw, eps, &lock);
 }
 
+/// [`decimate`] of one piece with `locked` vertices kept in place; returns, for every output
+/// vertex, its index in the input.
+pub fn decimate_locked(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
+    decimate_core(raw, eps, locked)
+}
+
 /// Returns, for every output vertex, its index in the input.
 fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
     let nv = raw.pos.len();

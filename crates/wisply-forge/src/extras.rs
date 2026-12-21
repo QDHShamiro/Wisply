@@ -86,7 +86,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
             count += 1;
             let pos = model.nodes[i].pos;
             let prims = vec![Prim3 { mat: mi, mesh }];
-            model.nodes.push(Node { name: format!("UCX_{name}"), parent: Some(i), pos, prims, closed: true, sdf: false });
+            model.nodes.push(Node { name: format!("UCX_{name}"), parent: Some(i), pos, prims, closed: true, sdf: false, skin: None });
         }
         notes.push(format!("collider {:?} parts={count} tris={tris}", kind).to_lowercase());
     }

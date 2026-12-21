@@ -31,7 +31,7 @@ struct Def {
 
 const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot",
-    "part", "model", "let", "def", "end", "use", "origin", "photo",
+    "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph",
 ];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
@@ -47,7 +47,7 @@ fn strip_comment(line: &str) -> &str {
         match b[i] {
             b'"' => in_str = !in_str,
             b'#' if !in_str => {
-                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',');
+                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b':');
                 let hex = b[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
                 let after = b.get(i + 1 + hex).copied();
                 let ends = after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != b'_');
@@ -332,7 +332,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
             && let Some(prev) = out.last_mut()
             && !matches!(
                 prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo"
+                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo" | "human" | "morph"
             )
         {
             prev.toks.extend(toks);
@@ -520,6 +520,7 @@ pub fn parse_seeded(
             style: Default::default(),
             seed,
             photos: Vec::new(),
+            humans: Vec::new(),
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -723,6 +724,8 @@ impl Interp<'_> {
             "origin" => self.origin(l),
             "style" if !self.defs.contains_key("style") && !self.words.contains_key("style") => self.style_stmt(l),
             "photo" if !self.defs.contains_key("photo") => self.photo_stmt(l),
+            "human" | "person" if !self.defs.contains_key(t0.s.as_str()) => self.human_stmt(l),
+            "morph" if !self.defs.contains_key("morph") => self.morph_stmt(l),
             "part" => self.part(l),
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
@@ -857,6 +860,115 @@ impl Interp<'_> {
             }
         }
         self.scene.photos.push(p);
+        Ok(())
+    }
+
+    /// `human [name] height=1.75 sex=male age=30 muscle=0.5 weight=0.5 skin=#c99 hair=short:#321
+    /// top=tshirt:#246 bottom=pants:#333 shoes=#222 eyes=#543 arms=0 at=x,y,z turn=0`
+    fn human_stmt(&mut self, l: &Line) -> Res<()> {
+        use crate::human::{BOTTOMS, HAIRS, TOPS};
+        let mut h = crate::human::HumanSpec { line: l.no as usize, ..Default::default() };
+        let mut rest = &l.toks[1..];
+        if let Some(t) = rest.first()
+            && !t.s.contains('=')
+        {
+            h.name = t.s.trim_matches('"').to_string();
+            rest = &rest[1..];
+        } else {
+            h.name = format!("person{}", self.scene.humans.len() + 1);
+        }
+        for t in rest.iter().cloned() {
+            let (k, v) = match t.s.split_once('=') {
+                Some((k, v)) => (k.to_ascii_lowercase(), v.to_string()),
+                None => (t.s.to_ascii_lowercase(), String::new()),
+            };
+            let num = |me: &mut Self, v: &str| me.num(l, &Tok { s: v.to_string(), col: t.col });
+            let col = |me: &mut Self, v: &str, d: [f32; 3]| match parse_color(v) {
+                Some(c) => c,
+                None => {
+                    me.warn(l, format!("colour '{v}' unknown, kept the default"));
+                    d
+                }
+            };
+            // `kind:colour` or just one of them
+            let kind_col = |me: &mut Self, v: &str, kinds: &[&str], kind: &mut String, c: &mut [f32; 3]| {
+                for part in v.split(':').filter(|x| !x.is_empty()) {
+                    let low = part.to_ascii_lowercase();
+                    if kinds.contains(&low.as_str()) {
+                        *kind = low;
+                    } else if let Some(x) = parse_color(part) {
+                        *c = x;
+                    } else {
+                        let near = nearest(&low, kinds.iter().copied()).unwrap_or(kinds[0]);
+                        me.warn(l, format!("'{part}' unknown, using '{near}' (kinds: {})", kinds.join("|")));
+                        *kind = near.to_string();
+                    }
+                }
+            };
+            match k.as_str() {
+                "height" | "h" => h.height = num(self, &v)?,
+                "sex" | "gender" => {
+                    h.male = match v.to_ascii_lowercase().as_str() {
+                        "male" | "man" | "m" | "boy" => 1.0,
+                        "female" | "woman" | "f" | "w" | "girl" => 0.0,
+                        _ => num(self, &v)?.clamp(0.0, 1.0),
+                    }
+                }
+                "male" | "man" => h.male = 1.0,
+                "female" | "woman" => h.male = 0.0,
+                "age" => h.age = num(self, &v)?,
+                "muscle" => h.muscle = num(self, &v)?,
+                "weight" | "fat" => h.weight = num(self, &v)?,
+                "prop" | "proportions" => h.prop = num(self, &v)?,
+                "african" => h.mix[0] = num(self, &v)?,
+                "asian" => h.mix[1] = num(self, &v)?,
+                "caucasian" | "european" => h.mix[2] = num(self, &v)?,
+                "skin" => h.skin = col(self, &v, h.skin),
+                "eyes" => h.eyes_col = col(self, &v, h.eyes_col),
+                "shoes" => h.shoes_col = col(self, &v, h.shoes_col),
+                "hair" => kind_col(self, &v, HAIRS, &mut h.hair, &mut h.hair_col),
+                "top" => kind_col(self, &v, TOPS, &mut h.top, &mut h.top_col),
+                "bottom" => kind_col(self, &v, BOTTOMS, &mut h.bottom, &mut h.bottom_col),
+                "arms" => h.arms = num(self, &v)?,
+                "legs" => h.legs = num(self, &v)?,
+                "turn" | "roty" => h.turn = num(self, &v)?,
+                "at" => {
+                    let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if n.len() != 3 {
+                        return Err(self.err(l, &t, "at needs x,y,z", "at=0,0,0"));
+                    }
+                    h.at = crate::math::v3(n[0], n[1], n[2]);
+                }
+                "tpose" => h.arms = 0.0,
+                "apose" => h.arms = 45.0,
+                "relaxed" => h.arms = 75.0,
+                _ => self.warn(
+                    l,
+                    format!(
+                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= arms= at= turn=)",
+                        t.s
+                    ),
+                ),
+            }
+        }
+        self.scene.humans.push(h);
+        Ok(())
+    }
+
+    /// `morph nose-scale-vert 0.4`: a regional shape change of the last `human`.
+    fn morph_stmt(&mut self, l: &Line) -> Res<()> {
+        let usage = "morph nose-scale-vert 0.4";
+        let Some(n) = l.toks.get(1) else {
+            return Err(self.err(l, &l.toks[0], "morph needs a name and a value", usage));
+        };
+        let v = match l.toks.get(2) {
+            Some(t) => self.num(l, t)?,
+            None => 1.0,
+        };
+        match self.scene.humans.last_mut() {
+            Some(h) => h.morphs.push((n.s.to_ascii_lowercase(), v)),
+            None => self.warn(l, "morph before any human line, ignored".to_string()),
+        }
         Ok(())
     }
 
@@ -1929,7 +2041,7 @@ impl Interp<'_> {
                 self.diags.push(d);
             }
         }
-        if self.scene.parts.is_empty() && !self.diags.iter().any(|d| d.is_error()) {
+        if self.scene.parts.is_empty() && self.scene.humans.is_empty() && !self.diags.iter().any(|d| d.is_error()) {
             let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
             self.diags.push(d);
         }

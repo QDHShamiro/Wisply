@@ -25,6 +25,8 @@ pub struct Node {
     pub prims: Vec<Prim3>,
     pub closed: bool,
     pub sdf: bool,
+    /// bones and weights (`human` lines)
+    pub skin: Option<std::sync::Arc<crate::human::Skin>>,
 }
 
 #[derive(Clone, Debug)]
@@ -403,7 +405,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             })
             .collect();
         nodes
-            .push((Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf }, jobs));
+            .push((Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf, skin: None }, jobs));
     }
     if prof {
         eprintln!("grouped {:?}", t0.elapsed());
@@ -437,6 +439,48 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     for (i, part) in scene.parts.iter().enumerate() {
         if let Some(pn) = &part.parent {
             nodes[i].parent = scene.parts.iter().position(|q| &q.name == pn);
+        }
+    }
+    // people
+    for h in &scene.humans {
+        let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
+        let mut warns = Vec::new();
+        match crate::human::build(h, budget, &mut warns) {
+            Ok(p) => {
+                let mut prims = Vec::new();
+                for pc in p.pieces {
+                    let spec = crate::scene::MatSpec {
+                        base: crate::scene::MatBase::Color(pc.color),
+                        rough: Some(pc.rough),
+                        ..Default::default()
+                    };
+                    let key = format!("{}_{}", pc.what, spec.key());
+                    let mi = match mats.iter().position(|m| m.key == key) {
+                        Some(i) => i,
+                        None => {
+                            let mut m = material::resolve(&spec);
+                            m.key = key;
+                            m.double_sided = pc.double_sided;
+                            mats.push(m);
+                            mats.len() - 1
+                        }
+                    };
+                    prims.push(Prim3 { mat: mi, mesh: pc.mesh });
+                }
+                nodes.push(Node {
+                    name: h.name.clone(),
+                    parent: None,
+                    pos: h.at,
+                    prims,
+                    closed: false,
+                    sdf: false,
+                    skin: Some(std::sync::Arc::new(p.skin)),
+                });
+            }
+            Err(e) => warns.push(e),
+        }
+        for w in warns {
+            diags.push(Diag::warn(&scene.file, h.line as u32, w));
         }
     }
     // bounds and origin

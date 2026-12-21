@@ -358,4 +358,6 @@ pub struct Scene {
     pub seed: u32,
     /// `photo "file.jpg" az= el=` lines: photos projected onto the model
     pub photos: Vec<crate::photo::PhotoSpec>,
+    /// `human` lines: parametric people
+    pub humans: Vec<crate::human::HumanSpec>,
 }

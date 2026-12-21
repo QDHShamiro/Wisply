@@ -13,6 +13,7 @@ pub mod exact;
 pub mod export;
 pub mod expr;
 pub mod extras;
+pub mod human;
 pub mod lang;
 pub mod material;
 pub mod math;
