@@ -236,11 +236,13 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             t.h = ridge * 0.9 + z.n(u, v, 32, 2, 3) * 0.1;
         }
         Kind::Brushed => {
-            let s = z.fbm(u, v, 2, 256, 1, 1);
+            // fine streaks along u, low contrast: brushing shows in roughness more than colour
+            let s = z.fbm(u, v, 1, 256, 1, 1);
+            let s2 = z.fbm(u, v, 2, 64, 2, 3);
             let lo = z.n(u, v, 4, 3, 2);
-            t.col = mul3(c1, 0.9 + 0.14 * s + 0.06 * (lo - 0.5));
-            t.rough = p.rough + (s - 0.5) * 0.12 + (lo - 0.5) * 0.08;
-            t.h = 0.5 + (s - 0.5) * 0.3;
+            t.col = mul3(c1, 0.97 + 0.05 * (s - 0.5) + 0.04 * (s2 - 0.5) + 0.06 * (lo - 0.5));
+            t.rough = p.rough + (s - 0.5) * 0.06 + (lo - 0.5) * 0.08;
+            t.h = 0.5 + (s - 0.5) * 0.05;
         }
         Kind::Metal => {
             let lo = z.n(u, v, 4, 4, 2);
@@ -515,7 +517,14 @@ fn kind_bump(k: Kind) -> f32 {
         | Kind::Wool
         | Kind::Linen
         | Kind::Moss => 3.5,
-        Kind::Glass | Kind::Screen | Kind::ScreenOn | Kind::Neon | Kind::Glow | Kind::Flat | Kind::Flakes => 0.5,
+        Kind::Glass
+        | Kind::Screen
+        | Kind::ScreenOn
+        | Kind::Neon
+        | Kind::Glow
+        | Kind::Flat
+        | Kind::Flakes
+        | Kind::Brushed => 0.5,
         _ => 2.0,
     }
 }

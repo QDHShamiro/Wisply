@@ -111,29 +111,48 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             if rr > 0.0 {
                 return None;
             }
-            extrude(shape, *h, seg.unwrap_or(32))
+            let cs = seg.unwrap_or_else(|| {
+                let (mn, mx) = shape.bounds();
+                auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.25, detail).max(16)
+            });
+            if crate::region::simple(shape, cs as usize, false) {
+                extrude(shape, *h, cs)
+            } else {
+                let loops = crate::region::contour(shape, cs as usize, grid2(detail), false);
+                let mut out = Raw::default();
+                for o in loops.iter().filter(|l| signed_area(l) > 0.0) {
+                    let holes: Vec<Vec<[f32; 2]>> = loops
+                        .iter()
+                        .filter(|l| signed_area(l) < 0.0 && point_in_poly(l[0], o))
+                        .cloned()
+                        .collect();
+                    out.append(&extrude_poly(o, &holes, *h));
+                }
+                out
+            }
         }
         Prim::Lathe { shape } => {
-            if shape.items.iter().any(|i| i.op != Op::Add) {
-                return None;
-            }
             let n = seg.unwrap_or_else(|| {
                 let (_, mx) = shape.bounds();
                 auto_seg(mx[0].abs(), detail)
             });
+            let loops: Vec<Vec<[f32; 2]>> = if crate::region::simple(shape, 24, true) {
+                shape.items.iter().map(|it| it.polygon(24)).collect()
+            } else {
+                crate::region::contour(shape, 24, grid2(detail), true)
+            };
             let mut out = Raw::default();
-            for it in &shape.items {
-                if it.op != Op::Add {
-                    continue;
-                }
-                let mut p = it.polygon(24);
-                for q in p.iter_mut() {
-                    q[0] = q[0].abs();
-                }
-                let p = if rr > 0.0 { fillet(&p, rr, steps, |q| q[0] > 1e-7) } else { p };
-                out.append(&lathe(&p, n));
+            for p in &loops {
+                let p = if rr > 0.0 { fillet(p, rr, steps, |q| q[0] > 1e-7) } else { p.clone() };
+                out.append(&lathe_open(&p, n));
             }
-            out
+            if out.volume() < 0.0 {
+                for t in out.tri.iter_mut() {
+                    t.swap(1, 2);
+                }
+            }
+            out.weld();
+            return Some(out);
         }
     };
     raw.weld();
@@ -190,7 +209,19 @@ pub fn rounded_box(h: V3, r: f32, steps: u32) -> Raw {
 }
 
 /// Revolve a closed 2D loop (x = radius, y = height) around Y.
+/// 2D-boolean grid resolution (cells on the longer side) for a detail level.
+fn grid2(detail: f32) -> usize {
+    (128.0 * detail.clamp(0.5, 2.5)) as usize
+}
+
 pub fn lathe(prof: &[[f32; 2]], seg: u32) -> Raw {
+    let mut raw = lathe_open(prof, seg);
+    raw.orient_outward();
+    raw
+}
+
+/// Revolve a closed profile around Y; winding follows the profile orientation.
+pub fn lathe_open(prof: &[[f32; 2]], seg: u32) -> Raw {
     let n = seg.max(3);
     let m = prof.len() as u32;
     let mut pos = Vec::with_capacity((m * n) as usize);
@@ -213,7 +244,6 @@ pub fn lathe(prof: &[[f32; 2]], seg: u32) -> Raw {
     }
     let mut raw = Raw { pos, tri };
     raw.weld();
-    raw.orient_outward();
     raw
 }
 
@@ -483,7 +513,7 @@ fn in_tri(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
     s(a, b, p) >= 0.0 && s(b, c, p) >= 0.0 && s(c, a, p) >= 0.0
 }
 
-fn seg_cross(p1: [f32; 2], p2: [f32; 2], q1: [f32; 2], q2: [f32; 2]) -> bool {
+pub(crate) fn seg_cross(p1: [f32; 2], p2: [f32; 2], q1: [f32; 2], q2: [f32; 2]) -> bool {
     let s = |p: [f32; 2], q: [f32; 2], r: [f32; 2]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     let d1 = s(q1, q2, p1);
     let d2 = s(q1, q2, p2);
@@ -533,10 +563,8 @@ mod tests {
         let e = check(Prim::Ext { shape: sh.clone(), h: 0.1 }, 0.0);
         let hole = std::f32::consts::PI * 0.04 * 0.1;
         assert!((e.volume() - (0.1 - hole)).abs() < 0.003, "{}", e.volume());
-        assert!(
-            shell(&Prim::Lathe { shape: sh }, 0.0, 0.0, None, 1.0).is_none(),
-            "lathe with a hole goes to the SDF path"
-        );
+        let l = check(Prim::Lathe { shape: sh }, 0.0);
+        assert!(l.volume() > 0.0, "lathe with a hole is traced in 2D");
         let ring = Shape2 {
             items: vec![Shape2Item { op: Op::Add, item: Item2::Rect { w: 0.2, h: 0.5 }, at: [0.4, 0.0], rot: 0.0 }],
         };

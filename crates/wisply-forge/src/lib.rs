@@ -15,6 +15,7 @@ pub mod material;
 pub mod math;
 pub mod mesh;
 pub mod pipeline;
+pub mod region;
 pub mod render;
 pub mod scene;
 pub mod sdf;

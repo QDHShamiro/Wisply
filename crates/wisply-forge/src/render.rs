@@ -156,11 +156,87 @@ struct Surf {
     n: V3,
 }
 
+/// One box-filtered level of a baked texture.
+struct Level {
+    n: usize,
+    base: Vec<u8>,
+    orm: Vec<u8>,
+    nrm: Vec<u8>,
+    emit: Option<Vec<u8>>,
+}
+
+/// Mip chain for the preview: level 0 borrows the texture, coarser levels are 2×2 box filtered.
+/// Averaged normal maps get shorter; that lost detail is moved into roughness (Toksvig).
+pub(crate) struct Mips<'a> {
+    t: &'a Tex,
+    lv: Vec<Level>,
+}
+
+fn down(src: &[u8], n: usize, ch: usize) -> Vec<u8> {
+    let m = n / 2;
+    let mut out = vec![0u8; m * m * ch];
+    for y in 0..m {
+        for x in 0..m {
+            for c in 0..ch {
+                let at = |xx: usize, yy: usize| src[(yy * n + xx) * ch + c] as u32;
+                let s = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                out[(y * m + x) * ch + c] = ((s + 2) / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
+impl<'a> Mips<'a> {
+    fn new(t: &'a Tex) -> Mips<'a> {
+        let mut lv: Vec<Level> = vec![];
+        let mut n = t.size;
+        while n > 8 && lv.len() < 7 {
+            let (b, o, nr, e) = match lv.last() {
+                Some(l) => (&l.base, &l.orm, &l.nrm, l.emit.as_ref()),
+                None => (&t.base, &t.orm, &t.nrm, t.emit.as_ref()),
+            };
+            let mut l = Level {
+                n: n / 2,
+                base: down(b, n, 4),
+                orm: down(o, n, 3),
+                nrm: down(nr, n, 3),
+                emit: e.map(|e| down(e, n, 3)),
+            };
+            for i in 0..l.n * l.n {
+                let q = &l.nrm[i * 3..i * 3 + 3];
+                let v = v3(q[0] as f32 / 127.5 - 1.0, q[1] as f32 / 127.5 - 1.0, q[2] as f32 / 127.5 - 1.0);
+                let len = v.len().clamp(0.05, 1.0);
+                let var = (1.0 - len) / len;
+                let r = l.orm[i * 3 + 1] as f32 / 255.0;
+                l.orm[i * 3 + 1] = ((r * r + var * 0.5).sqrt().min(1.0) * 255.0) as u8;
+            }
+            n /= 2;
+            lv.push(l);
+        }
+        Mips { t, lv }
+    }
+    fn level(&self, k: usize) -> (usize, &[u8], &[u8], &[u8], Option<&[u8]>) {
+        match k.checked_sub(1).and_then(|k| self.lv.get(k).or(self.lv.last())) {
+            Some(l) if k > 0 => (l.n, &l.base, &l.orm, &l.nrm, l.emit.as_deref()),
+            _ => (self.t.size, &self.t.base, &self.t.orm, &self.t.nrm, self.t.emit.as_deref()),
+        }
+    }
+}
+
+/// Mip level for a triangle: texels per screen pixel.
+fn tri_lod(t: &Tri, q: &[(f32, f32, f32)], n: usize) -> f32 {
+    let (a, b, c) = (t.v[0].uv, t.v[1].uv, t.v[2].uv);
+    let uva = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5 * (n * n) as f32;
+    let pxa = ((q[1].0 - q[0].0) * (q[2].1 - q[0].1) - (q[1].1 - q[0].1) * (q[2].0 - q[0].0)).abs() * 0.5;
+    (0.5 * (uva / pxa.max(1e-6)).log2()).max(0.0)
+}
+
 fn lin3(c: [f32; 3]) -> V3 {
     v3(srgb_to_lin(c[0]), srgb_to_lin(c[1]), srgb_to_lin(c[2]))
 }
 
-fn surface(m: &Material, tex: Option<&Tex>, uv: [f32; 2], n: V3, t: [f32; 4]) -> Surf {
+fn surface(m: &Material, tex: Option<(&Mips, f32)>, uv: [f32; 2], n: V3, t: [f32; 4]) -> Surf {
     let mut s = Surf {
         albedo: v3(m.base[0], m.base[1], m.base[2]),
         rough: m.rough.clamp(0.03, 1.0),
@@ -170,25 +246,25 @@ fn surface(m: &Material, tex: Option<&Tex>, uv: [f32; 2], n: V3, t: [f32; 4]) ->
         alpha: m.base[3],
         n,
     };
-    if let Some(tx) = tex {
+    if let Some((mp, lod)) = tex {
+        let (nn, tb, to, tnr, te) = mp.level(lod.round() as usize);
         let (u, v) = (uv[0], -uv[1]);
-        let nn = tx.size;
         let x = ((u - u.floor()) * nn as f32) as usize % nn;
         let y = ((v - v.floor()) * nn as f32) as usize % nn;
         let i = y * nn + x;
-        let b = &tx.base[i * 4..i * 4 + 4];
+        let b = &tb[i * 4..i * 4 + 4];
         s.albedo = lin3([b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0]).mul(s.albedo);
         s.alpha *= b[3] as f32 / 255.0;
-        let o = &tx.orm[i * 3..i * 3 + 3];
+        let o = &to[i * 3..i * 3 + 3];
         s.ao = o[0] as f32 / 255.0;
         s.rough = (o[1] as f32 / 255.0 * m.rough).clamp(0.03, 1.0);
         s.metal = (o[2] as f32 / 255.0 * m.metal).clamp(0.0, 1.0);
-        if let Some(e) = &tx.emit {
+        if let Some(e) = te {
             let ec = lin3([e[i * 3] as f32 / 255.0, e[i * 3 + 1] as f32 / 255.0, e[i * 3 + 2] as f32 / 255.0]);
             let k = if s.emit.max_elem() > 0.0 { s.emit.max_elem().max(1.0) } else { 1.0 };
             s.emit = ec * k;
         }
-        let nm = &tx.nrm[i * 3..i * 3 + 3];
+        let nm = &tnr[i * 3..i * 3 + 3];
         let tn = v3(nm[0] as f32 / 127.5 - 1.0, nm[1] as f32 / 127.5 - 1.0, nm[2] as f32 / 127.5 - 1.0);
         let tt = v3(t[0], t[1], t[2]);
         if tt.len() > 0.5 {
@@ -265,7 +341,7 @@ struct G {
 fn render_view(
     tris: &[Tri],
     mats: &[Material],
-    texs: &[Option<Tex>],
+    texs: &[Option<Mips>],
     cam: &Cam,
     sh: &Shadow,
     l: V3,
@@ -282,7 +358,7 @@ fn render_view(
         ((x * 0.5 + 0.5) * w as f32, (0.5 - y * 0.5) * w as f32, z)
     };
     for (ti, t) in tris.iter().enumerate() {
-        if mats[t.mat].base[3] < 0.999 || texs.get(t.mat).and_then(|x| x.as_ref()).is_some_and(|x| x.alpha) {
+        if mats[t.mat].base[3] < 0.999 || texs.get(t.mat).and_then(|x| x.as_ref()).is_some_and(|x| x.t.alpha) {
             glass.push(ti);
             continue;
         }
@@ -294,6 +370,10 @@ fn render_view(
             }
         });
     }
+    let lod_of = |t: &Tri, x: &Mips| {
+        let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
+        tri_lod(t, &q, x.t.size)
+    };
     // perspective-correct barycentrics
     let persp_b = |t: &Tri, b: [f32; 3]| -> [f32; 3] {
         if !cam.persp {
@@ -351,7 +431,7 @@ fn render_view(
             let t = &tris[g[i].tri as usize];
             let vx = interp(t, persp_b(t, g[i].b));
             let m = &mats[t.mat];
-            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()), vx.uv, vx.n, vx.t);
+            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()).map(|x| (x, lod_of(t, x))), vx.uv, vx.n, vx.t);
             let v = cam.ray_dir(vx.p) * -1.0;
             let bias = radius * 0.004 + radius * 0.01 * (1.0 - vx.n.dot(l).abs());
             let lit = if vx.n.dot(l) > 0.0 { sh.lit(vx.p + vx.n * (radius * 0.002), bias) } else { 0.0 };
@@ -394,7 +474,7 @@ fn render_view(
             }
             let vx = interp(t, persp_b(t, b));
             let m = &mats[t.mat];
-            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()), vx.uv, vx.n, vx.t);
+            let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()).map(|x| (x, lod_of(t, x))), vx.uv, vx.n, vx.t);
             let v = cam.ray_dir(vx.p) * -1.0;
             let c = shade(&s, vx.p, v, l, 1.0, 1.0);
             let fres = 0.04 + 0.96 * (1.0 - vx.n.dot(v).abs()).powi(5);
@@ -503,6 +583,11 @@ pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
         },
     ];
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
+    let mips: Vec<Option<Mips>> = std::thread::scope(|s| {
+        let hs: Vec<_> = texs.iter().map(|t| s.spawn(move || t.as_ref().map(Mips::new))).collect();
+        hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
+    let texs = &mips[..];
     let views: Vec<Vec<V3>> = std::thread::scope(|s| {
         let hs: Vec<_> = cams
             .iter()

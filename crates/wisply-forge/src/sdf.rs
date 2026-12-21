@@ -9,17 +9,38 @@ use std::collections::BinaryHeap;
 
 /// 2D region: polygons with + / - and their winding.
 #[derive(Clone, Debug)]
-struct Region {
-    polys: Vec<(Op, Vec<[f32; 2]>)>,
+pub(crate) struct Region {
+    polys: Vec<(Op, Vec<[f32; 2]>, [f32; 4])>,
 }
 
 impl Region {
-    fn new(s: &Shape2, seg: usize) -> Region {
-        Region { polys: s.items.iter().map(|it| (it.op, it.polygon(seg))).collect() }
+    pub(crate) fn new(s: &Shape2, seg: usize) -> Region {
+        let polys = s
+            .items
+            .iter()
+            .map(|it| {
+                let p = it.polygon(seg);
+                let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                for q in &p {
+                    b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
+                }
+                (it.op, p, b)
+            })
+            .collect();
+        Region { polys }
     }
-    fn dist(&self, p: [f32; 2]) -> f32 {
+    pub(crate) fn dist(&self, p: [f32; 2]) -> f32 {
         let mut d = f32::MAX;
-        for (op, poly) in &self.polys {
+        for (op, poly, b) in &self.polys {
+            // distance to the bounding box is a lower bound: skip polygons that cannot change d
+            let bx = (b[0] - p[0]).max(p[0] - b[2]).max(0.0);
+            let by = (b[1] - p[1]).max(p[1] - b[3]).max(0.0);
+            let bd = (bx * bx + by * by).sqrt();
+            match op {
+                Op::Add if d != f32::MAX && bd >= d => continue,
+                Op::Sub if bd > 0.0 && -bd <= d => continue,
+                _ => {}
+            }
             let e = poly_dist(poly, p);
             d = match op {
                 Op::Add => {
