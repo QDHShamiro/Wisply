@@ -1,3 +1,5 @@
+mod grep;
+mod html;
 mod json;
 mod log;
 #[cfg(test)]
@@ -18,6 +20,8 @@ const WEB_CHARS: usize = 1500;
 const MID_CHARS: usize = 2000;
 const MID_GAIN: usize = 25;
 const MIN_GAIN: usize = 20;
+/// A page read as text keeps this much; the rest is in the full file.
+const PAGE_CHARS: usize = 8000;
 
 pub struct Squeezed {
     pub plain: String,
@@ -113,6 +117,14 @@ fn run(text: &str, data: bool) -> Option<Squeezed> {
     let stripped = pat::strip_ansi(text);
     let lines = log::lines(&stripped);
     let chars = size(&lines);
+    if chars >= SHORT_CHARS && html::page(&stripped) {
+        return finish(&lines, html::fit(html::text(&stripped), PAGE_CHARS), false);
+    }
+    if chars >= SHORT_CHARS
+        && let Some(kept) = grep::context(&lines)
+    {
+        return finish(&lines, kept, false);
+    }
     if lines.len() <= MIN_LINES && chars <= MIN_CHARS {
         if chars < SHORT_CHARS && lines.iter().all(|l| text::len(l) <= short::WIDE_CHARS) {
             return None;
