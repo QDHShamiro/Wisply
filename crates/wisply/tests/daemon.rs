@@ -480,6 +480,18 @@ fn more_reads_kept_outputs_without_a_daemon() {
 }
 
 #[test]
+fn a_fresh_home_of_its_own_starts_the_daemon_instead_of_asking_for_lighting_2() {
+    let home = Home::new("fresh", false);
+    let (code, out) = home.run(&["remember", "fresh home note"]);
+    assert!(code == 0 && out.starts_with("remembered #"), "{code} {out}");
+    assert!(home.0.join("v3").is_file());
+    let old = Home::new("fresh-v2", false);
+    fs::write(old.0.join("client-root"), old.0.join("gone").display().to_string()).unwrap();
+    let (code, _) = old.run(&["remember", "x"]);
+    assert_eq!(code, 127);
+}
+
+#[test]
 fn do_runs_steps_in_order_waits_and_stops_at_the_first_error() {
     let home = Home::new("do", true);
     assert_eq!(home.run(&["do", "version; ping"]), (0, format!("1 {}\n2 pong", env!("CARGO_PKG_VERSION"))));
@@ -500,18 +512,24 @@ fn do_runs_steps_in_order_waits_and_stops_at_the_first_error() {
 #[test]
 fn quick_single_calls_bring_the_code_mode_tip_every_time() {
     let home = Home::new("tip", true);
-    let tip = "! tip: code mode is the default here";
+    let tip = "! tip: several steps go in one call";
+    // Separate agent calls come a moment apart; commands chained in one shell call (`a; b`) do not.
+    let apart = |sid: &str, args: &[&str]| {
+        std::thread::sleep(Duration::from_millis(900));
+        home.run_as(sid, args).1.contains(tip)
+    };
     assert!(!(1..=6).any(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)));
-    let said: Vec<bool> = (1..=6).map(|_| home.run(&["wait", "1"]).1.contains(tip)).collect();
+    assert!(!(1..=6).any(|_| home.run(&["wait", "1"]).1.contains(tip)), "one chain is one step");
+    let said: Vec<bool> = (1..=6).map(|_| apart("s", &["wait", "1"])).collect();
     assert_eq!(said, vec![false, false, true, false, false, true]);
     let Some(token) = wisply_proto::key_token(&home.0) else { panic!("no key") };
     let mark = json!({"token": token, "argv": ["codemode", "mark"], "sid": "cm"}).to_string();
-    assert!(!(1..=2).any(|_| home.run_as("cm", &["wait", "1"]).1.contains(tip)));
+    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1"])));
     let Ok(reply) = wisply_proto::exchange_once(&home.0, mark.as_bytes()) else { panic!("no daemon") };
     let reply: Value = serde_json::from_slice(&reply).unwrap();
     assert_eq!(reply["out"], "ok");
-    assert!(!(1..=2).any(|_| home.run_as("cm", &["wait", "1"]).1.contains(tip)));
-    let ui: Vec<bool> = (0..3).map(|_| home.run_as("ui", &["wait", "1"]).1.contains(tip)).collect();
+    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1"])));
+    let ui: Vec<bool> = (0..3).map(|_| apart("ui", &["wait", "1"])).collect();
     assert_eq!(ui, vec![false, false, true]);
     assert_eq!(home.run(&["config", "codemode", "off"]).0, 0);
     assert!(!(1..=8).any(|_| home.run_as("off", &["wait", "1"]).1.contains(tip)));

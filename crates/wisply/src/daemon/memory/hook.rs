@@ -59,7 +59,7 @@ const SCOUT_START: &str = "Code search: to find where or how something is done i
                             \"<question>\" before any grep, glob or read (MCP: scout \"<question>\"). One cheap call \
                             returns the file:line places and key lines, checked against the files; then read only \
                             those. Grep or read directly only for an exact name or a file you already have open.";
-const CODEMODE_START: &str = "Code mode is the default: every task with more than one step (browser, apps, chats, uploads, shell, files, recall) runs as ONE wisply codemode script (MCP: the code argument), never as a chain of single calls; a single call only when the task is exactly one command. Scripts are kept: first wisply routines -f <word> and wisply run <name> k=v; a new one gets --name <what-it-does> (MCP: name), changing values --arg k=v.";
+const CODEMODE_START: &str = "Several steps go in one call: plain commands that need no answer from each other in ONE shell call joined by ; (wisply fill ...; wisply click ...), steps that look, decide or loop as ONE wisply codemode script (MCP: the code argument). Write a longer script with your file tool into the working folder and run wisply codemode --file x.js; a heredoc or a /tmp file is blocked by the shell check. Scripts are kept: first wisply routines -f <word> and wisply run <name> k=v; a new one gets --name <what-it-does> (MCP: name), changing values --arg k=v.";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
@@ -147,9 +147,11 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         if data_text(&data, "source") == "clear" { super::handoff::take_cleared(&d.home, &cwd) } else { None };
     let coach = super::coach::line(&d.home, &here);
     let lean = crate::daemon::lean::start_line(&d.home);
+    let folder = config::on(&config::load(&d.home), "folder_hint").then(|| super::folder::line(&cwd)).flatten();
     let parts: Vec<String> = [
         cleared,
         Some(text),
+        folder,
         coach,
         lean,
         codemode_line(d),

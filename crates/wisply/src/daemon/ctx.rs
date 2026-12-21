@@ -22,6 +22,8 @@ const DESK: [&str; 4] = ["windows", "hwnd", "info", "launched"];
 const TIP_AFTER: usize = 3;
 const TIP_WINDOW_S: f64 = 120.0;
 const CODED_QUIET_S: f64 = 900.0;
+/// A command that starts this soon after the last one ended came from the same shell call (`a; b; c`).
+const CHAINED_S: f64 = 0.8;
 
 pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
@@ -106,6 +108,7 @@ pub struct Ctx {
     pub brain_miss: Option<Miss>,
     pub retried: Option<Vec<String>>,
     pub singles: Vec<f64>,
+    pub last_end: f64,
     pub coded: Option<f64>,
     pub broken_script: Option<(String, f64)>,
     pub last_script: Option<(String, f64, String)>,
@@ -148,6 +151,7 @@ impl Ctx {
             brain_miss: None,
             retried: None,
             singles: Vec::new(),
+            last_end: 0.0,
             coded: None,
             broken_script: None,
             last_script: None,
@@ -182,8 +186,11 @@ impl Ctx {
         self.singles.clear();
     }
 
-    pub fn tip_due(&mut self, at: f64) -> bool {
-        if self.side || self.coded.is_some_and(|c| at - c <= CODED_QUIET_S) {
+    /// Several commands in one shell call count as one step: only separate calls earn the tip.
+    pub fn tip_due(&mut self, start: f64, at: f64) -> bool {
+        let chained = start - self.last_end < CHAINED_S;
+        self.last_end = at;
+        if chained || self.side || self.coded.is_some_and(|c| at - c <= CODED_QUIET_S) {
             return false;
         }
         self.singles.retain(|t| at - t <= TIP_WINDOW_S);
@@ -539,17 +546,20 @@ mod tests {
 
     #[test]
     fn the_code_mode_tip_comes_once_after_six_quick_calls() {
+        let tip = |c: &mut Ctx, at: f64| c.tip_due(at, at);
         let mut ctx = Ctx::scratch("s", "Wisply");
-        let tips: Vec<bool> = (0..5).map(|i| ctx.tip_due(f64::from(i) * 200.0)).collect();
+        let tips: Vec<bool> = (0..5).map(|i| tip(&mut ctx, f64::from(i) * 200.0)).collect();
         assert_eq!(tips, vec![false; 5]);
-        let quick: Vec<bool> = (0..6).map(|i| ctx.tip_due(2000.0 + f64::from(i))).collect();
+        let quick: Vec<bool> = (0..6).map(|i| tip(&mut ctx, 2000.0 + f64::from(i))).collect();
         assert_eq!(quick, vec![false, false, true, false, false, true]);
         let mut side = Contexts::side();
-        assert!(!(0..10).any(|i| side.get("s").tip_due(f64::from(i))));
+        assert!(!(0..10).any(|i| tip(side.get("s"), f64::from(i))));
         ctx.code_mode_at(3000.0);
-        assert!(!(0..10).any(|i| ctx.tip_due(3001.0 + f64::from(i))));
-        let late: Vec<bool> = (0..3).map(|i| ctx.tip_due(4000.0 + f64::from(i))).collect();
+        assert!(!(0..10).any(|i| tip(&mut ctx, 3001.0 + f64::from(i))));
+        let late: Vec<bool> = (0..3).map(|i| tip(&mut ctx, 4000.0 + f64::from(i))).collect();
         assert_eq!(late, vec![false, false, true]);
+        let chain: Vec<bool> = (0..9).map(|i| ctx.tip_due(5000.0 + f64::from(i), 5000.5 + f64::from(i))).collect();
+        assert_eq!(chain, vec![false; 9], "a; b; c in one shell call is one step");
     }
 
     #[test]

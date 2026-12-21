@@ -7,6 +7,24 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+- Fewer round trips: on 10 everyday tasks with Haiku (2 runs each) the same work takes 32 % fewer tokens and 29 %
+  fewer calls than 5.5.0, all 20 runs pass. The session start names what lies in the working folder
+  in one line (project kind, files grouped by folder, big files with their size, the test command), so the first calls
+  are not spent on `ls`, `find` and `cat Cargo.toml` (`wisply config folder_hint off`). `recall` shows its best hit
+  whole when it is short, so a second `recall <id>` is not needed for the answer.
+- Code mode guidance fits how agents really call it: plain commands that need no answer from each other go in one
+  shell call joined by `;`, a script that looks and decides is written with the agent's file tool and run with
+  `wisply codemode --file x.js` (a heredoc or a `/tmp` file is blocked by Claude Code's shell check, which cost Haiku
+  4 of 11 calls on a form task). Commands chained in one shell call no longer count as separate calls for the tip.
+
+### Fixed
+- `snap -f` and `text -f` without words show everything with a note instead of failing; an action with a bare `-f`
+  still stops before it runs.
+- A new Wisply folder of its own (`WISPLY_HOME` set to an empty folder) no longer says it "belongs to Lighting 2.x"
+  on the first command: the daemon starts there as usual. The default folder before `wisply setup` now says to run
+  `wisply setup`.
+
 ## [5.5.0] - 2026-12-21
 
 ### Added
