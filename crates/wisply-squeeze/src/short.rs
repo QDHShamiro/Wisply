@@ -5,6 +5,8 @@ pub(crate) const LINE_CHARS: usize = 300;
 pub(crate) const WIDE_CHARS: usize = 340;
 const GREP_TEXT: usize = 200;
 const GREP_PER_FILE: usize = 6;
+/// Up to this many matches all stay: a cut match sends the agent back to grep or read again.
+const GREP_ALL: usize = 60;
 const GREP_MIN_LINES: usize = 6;
 const GREP_SHARE: usize = 80;
 
@@ -41,7 +43,7 @@ fn parse(line: &str) -> Option<Hit<'_>> {
     Some(Hit { path, num: &rest[..end], text: &rest[end + 1..] })
 }
 
-fn flush(group: &mut Vec<(&str, &str, bool)>, path: &str, out: &mut Vec<String>) {
+fn flush(group: &mut Vec<(&str, &str, bool)>, path: &str, out: &mut Vec<String>, cap: usize) {
     if group.is_empty() {
         return;
     }
@@ -55,7 +57,7 @@ fn flush(group: &mut Vec<(&str, &str, bool)>, path: &str, out: &mut Vec<String>)
     out.push(format!("{path} ({})", group.len()));
     let (mut shown, mut dropped) = (0, 0);
     for &(num, text, hot) in group.iter() {
-        if !hot && shown >= GREP_PER_FILE {
+        if !hot && shown >= cap {
             dropped += 1;
             continue;
         }
@@ -81,6 +83,7 @@ pub(crate) fn grep<S: AsRef<str>>(lines: &[S]) -> Option<Vec<String>> {
     if shaped * 100 < real * GREP_SHARE {
         return None;
     }
+    let cap = if shaped <= GREP_ALL { usize::MAX } else { GREP_PER_FILE };
     let mut out = Vec::new();
     let mut group: Vec<(&str, &str, bool)> = Vec::new();
     let mut path = "";
@@ -88,19 +91,19 @@ pub(crate) fn grep<S: AsRef<str>>(lines: &[S]) -> Option<Vec<String>> {
         match hit {
             Some(h) => {
                 if h.path != path {
-                    flush(&mut group, path, &mut out);
+                    flush(&mut group, path, &mut out, cap);
                     path = h.path;
                 }
                 group.push((h.num, h.text, pat::kind(h.text).hot));
             }
             None => {
-                flush(&mut group, path, &mut out);
+                flush(&mut group, path, &mut out, cap);
                 path = "";
                 out.push(line.as_ref().to_string());
             }
         }
     }
-    flush(&mut group, path, &mut out);
+    flush(&mut group, path, &mut out, cap);
     Some(out)
 }
 
@@ -143,17 +146,25 @@ mod tests {
 
     #[test]
     fn matches_group_under_one_path_and_cap_with_a_count() {
-        let mut raw: Vec<String> = (1..=10).map(|i| format!("src/long/path/a.rs:{i}:let v{i} = {i};")).collect();
+        let mut raw: Vec<String> = (1..=60).map(|i| format!("src/long/path/a.rs:{i}:let v{i} = {i};")).collect();
         raw.push("src/long/path/b.rs:4:only one".into());
         raw.push("src/long/path/c.rs:1:x".into());
         raw.push("src/long/path/c.rs:2:y".into());
         let out = grep(&raw).expect("grouped");
-        assert_eq!(out[0], "src/long/path/a.rs (10)");
+        assert_eq!(out[0], "src/long/path/a.rs (60)");
         assert_eq!(out[1], "  1:let v1 = 1;");
         assert_eq!(out[6], "  6:let v6 = 6;");
-        assert_eq!(out[7], "  +4 more");
+        assert_eq!(out[7], "  +54 more");
         assert_eq!(out[8], "src/long/path/b.rs:4:only one");
         assert_eq!(&out[9..], ["src/long/path/c.rs (2)", "  1:x", "  2:y"]);
+    }
+
+    #[test]
+    fn a_few_matches_all_stay_so_the_answer_is_never_cut() {
+        let raw: Vec<String> = (1..=20).map(|i| format!("README.md:{i}:line {i} about setup")).collect();
+        let out = grep(&raw).expect("grouped");
+        assert_eq!(out.len(), 21, "{out:?}");
+        assert!(!out.iter().any(|l| l.contains("more")), "{out:?}");
     }
 
     #[test]
