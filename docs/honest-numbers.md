@@ -43,7 +43,7 @@ do. If you measure something different on your computer, please open an issue wi
 
 - Firefox has no `debugger` extension API: clicks and keys there are page events, not real input, and pdf, net,
   console, viewport, dialog, drag and proof video need a Chromium browser. No Safari, no iPhone.
-- macOS and Linux have had less real-world use than Windows. The selftest has 162 checks on Windows and 133 on macOS
+- macOS and Linux have had less real-world use than Windows. The selftest has 163 checks on Windows and 134 on macOS
   and Linux.
 - On macOS keys go to the app in front. Clicks and typing that reach an app in the background work on Windows.
 - Under Wayland the basics work, but filming a window needs X11. OCR on Linux needs tesseract.

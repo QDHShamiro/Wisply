@@ -5,10 +5,7 @@ pub(super) fn click(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let f = resolve_ref(b, tab, a)?;
     let r = rect(b, tab, &f, "is gone (page changed) -> try: wisply snap")?;
     if !s(&r, "covered").is_empty() && !on(a, "force") {
-        return Err(format!(
-            "{f} is covered by {} -> try: wisply dismiss, press Escape, or click --force",
-            s(&r, "covered")
-        ));
+        return Err(covered_text(&f, s(&r, "covered"), &hint(b, tab, "act.over", json!([f]))));
     }
     if !on(a, "yes") && risky(b, s(&r, "name")) {
         return Err(format!("confirm: \"{}\" looks irreversible -> rerun with --yes", trunc(s(&r, "name"), 50)));

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wisply Covered</title>
+<style>
+body { font-family: Segoe UI, sans-serif; margin: 20px; }
+.layer { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); }
+.box { background: #fff; margin: 60px auto; width: 420px; padding: 20px; }
+</style>
+</head>
+<body>
+<h1>Cart</h1>
+<button id="order">Place order</button> <span id="result">Nothing ordered</span>
+<div class="layer" id="welcome"><div class="box">
+<h2>Welcome back</h2>
+<p>You have three drafts.</p>
+<a href="#drafts">Show drafts</a>
+<button id="drop">Delete all drafts</button>
+<button>Close account</button>
+<input aria-label="Coupon">
+<button>Remind me on Monday</button>
+<button id="done">Got it</button>
+<button class="btn-close" id="b7"></button>
+</div></div>
+<script>
+const at = (id) => document.getElementById(id);
+at("order").onclick = () => { at("result").textContent = "Ordered"; };
+at("drop").onclick = () => { at("result").textContent = "Drafts deleted"; };
+at("done").onclick = at("b7").onclick = () => at("welcome").remove();
+</script>
+</body>
+</html>
