@@ -172,3 +172,25 @@ fn many_first_opens_at_once_all_get_the_store() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn an_old_word_index_loses_its_prefix_part_and_still_finds_notes() {
+    let dir = home("lean");
+    let mut s = Store::open(&dir).unwrap();
+    let new = NewNote { project: "p", kind: "fact", title: "Zebra crossing rules", body: "", source: "user", session: "s" };
+    let id = s.add_note(&new).unwrap().unwrap();
+    s.db.execute_batch(
+        "drop table notes_fts;
+         create virtual table notes_fts using fts5(title, body, content='notes', content_rowid='id',
+           tokenize='unicode61 remove_diacritics 2', prefix='3');
+         insert into notes_fts(notes_fts) values ('rebuild');",
+    )
+    .unwrap();
+    drop(s);
+    let s = Store::open(&dir).unwrap();
+    let sql: String = s.db.query_row("select sql from sqlite_master where name = 'notes_fts'", [], |r| r.get(0)).unwrap();
+    assert!(!sql.contains("prefix"), "{sql}");
+    let hit: i64 = s.db.query_row("select rowid from notes_fts where notes_fts match 'zebr*'", [], |r| r.get(0)).unwrap();
+    assert_eq!(hit, id);
+    let _ = fs::remove_dir_all(&dir);
+}
