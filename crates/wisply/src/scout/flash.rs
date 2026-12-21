@@ -6,14 +6,15 @@ use std::fs;
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::check::{Key, Place, Said};
 
 const WORDS_MAX: usize = 8;
 const NAMES_MAX: usize = 3;
 pub const HINTS_MAX: usize = 10;
-const MAP_WAIT: Duration = Duration::from_secs(4);
+/// For all look-ups of one step together; a map that is still being built goes on without the asker.
+const MAP_WAIT: Duration = Duration::from_millis(1500);
 const WHERE: [&str; 12] = [
     "where",
     "wo",
@@ -137,7 +138,17 @@ pub fn defs(text: &str, exact: bool) -> Vec<Def> {
     out
 }
 
-fn ask_map(home: &Path, root: &Path, words: &str) -> Option<String> {
+/// When a step that starts now stops waiting for the map.
+pub fn until() -> Instant {
+    Instant::now() + MAP_WAIT
+}
+
+/// What `wisply code <words>` says, if it comes before `until`.
+pub fn ask_map(home: &Path, root: &Path, words: &str, until: Instant) -> Option<String> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return None;
+    }
     let root_text = root.display().to_string();
     let argv = vec!["code".to_string(), words.to_string(), "--project".into(), root_text];
     let (home, root) = (home.to_path_buf(), root.to_path_buf());
@@ -145,17 +156,17 @@ fn ask_map(home: &Path, root: &Path, words: &str) -> Option<String> {
     thread::spawn(move || {
         let _ = tx.send(crate::client::ask_as(&home, &argv, "", None, &root));
     });
-    match rx.recv_timeout(MAP_WAIT) {
+    match rx.recv_timeout(left) {
         Ok(Ok((0, text))) => Some(text),
         _ => None,
     }
 }
 
 /// The definitions of each name, from the code map (through the daemon, which keeps it fresh).
-pub fn exact(home: &Path, root: &Path, names: &[(String, String)]) -> Map {
+pub fn exact(home: &Path, root: &Path, names: &[(String, String)], until: Instant) -> Map {
     let mut map = Map::default();
     for (_, name) in names.iter().take(NAMES_MAX) {
-        if let Some(text) = ask_map(home, root, name) {
+        if let Some(text) = ask_map(home, root, name, until) {
             map.exact.push((name.clone(), defs(&text, true)));
         }
     }
@@ -163,12 +174,12 @@ pub fn exact(home: &Path, root: &Path, names: &[(String, String)]) -> Map {
 }
 
 /// The map's closest names for the whole question, as hints for the helper.
-pub fn near(home: &Path, root: &Path, question: &str) -> Vec<Def> {
+pub fn near(home: &Path, root: &Path, question: &str, until: Instant) -> Vec<Def> {
     let words: Vec<&str> = question.split_whitespace().collect();
     if words.len() < 2 {
         return Vec::new();
     }
-    ask_map(home, root, &words.join(" ")).map(|text| defs(&text, false)).unwrap_or_default()
+    ask_map(home, root, &words.join(" "), until).map(|text| defs(&text, false)).unwrap_or_default()
 }
 
 /// Up to `HINTS_MAX` map lines for the helper, exact definitions first.
@@ -184,13 +195,17 @@ pub fn hints(map: &Map) -> Vec<String> {
     out
 }
 
-/// The answer straight from the map: a question of at most `WORDS_MAX` words that only asks where exactly
-/// one name is, which the map defines exactly once (within the named type, if any), at a line that still
-/// holds the name.
+/// A question of at most `WORDS_MAX` words that only asks where exactly one name is.
+pub fn plain(question: &str, names: &[(String, String)]) -> bool {
+    let [(parent, name)] = names else { return false };
+    question.split_whitespace().count() <= WORDS_MAX && asks_where(question) && only_where(question, parent, name)
+}
+
+/// The answer straight from the map to a `plain` question, when the map defines the name exactly once
+/// (within the named type, if any), at a line that still holds it.
 pub fn answer(question: &str, names: &[(String, String)], map: &Map, root: &Path) -> Option<Said> {
     let [(parent, name)] = names else { return None };
-    let plain = asks_where(question) && only_where(question, parent, name);
-    if question.split_whitespace().count() > WORDS_MAX || !plain {
+    if !plain(question, names) {
         return None;
     }
     let (_, found) = map.exact.iter().find(|(n, _)| n == name)?;
@@ -213,7 +228,6 @@ pub fn answer(question: &str, names: &[(String, String)], map: &Map, root: &Path
             what: format!("{} {}{within}", def.kind, def.name),
         }],
         keys: vec![Key { path, line: def.line, code: code.chars().take(180).collect() }],
-        missing: String::new(),
-        dropped: 0,
+        ..Said::default()
     })
 }

@@ -1,9 +1,12 @@
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use super::check::{self, Key, Place, Said};
 use super::flash::{self, Def, Map};
-use super::{TIMEOUT, memory, parse, stats};
+use super::{TIMEOUT, around, ask, memory, parse, stats};
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_string()).collect()
@@ -97,8 +100,7 @@ fn render_keeps_the_shape_and_the_size_limit() {
         answer: "a".repeat(800),
         places: (1..=6).map(place).collect(),
         keys: (1..=8).map(key).collect(),
-        missing: String::new(),
-        dropped: 0,
+        ..Said::default()
     };
     let text = check::render(&said, "(scout: test)");
     assert!(text.chars().count() <= check::OUT_CHARS, "{}", text.chars().count());
@@ -218,5 +220,184 @@ fn stats_count_answers_by_source_and_estimate_the_saving() {
         "{line}"
     );
     assert!(line.contains("~14 look-up round trips saved"), "{line}");
+    fs::remove_dir_all(&home).unwrap();
+}
+
+/// `reply` in `src/gate.rs` calls `shorten` in `src/cut.rs` only for texts over a limit.
+fn gated(tag: &str) -> PathBuf {
+    let root = scratch(tag);
+    let cut =
+        "/// Cuts.\npub fn shorten(text: &str) -> String {\n    text.chars().take(9).collect()\n}\n\nfn other() {}\n";
+    let gate = "use crate::cut::shorten;\n\nconst SIZE_MIN: usize = 900;\n\npub fn reply(text: &str, on: bool) -> String {\n    \
+                let text = text.trim();\n    if !on || text.len() < SIZE_MIN {\n        return text.to_string();\n    }\n    \
+                shorten(text)\n}\n";
+    fs::write(root.join("src/cut.rs"), cut).unwrap();
+    fs::write(root.join("src/gate.rs"), gate).unwrap();
+    root
+}
+
+fn gated_map(name: &str) -> Option<String> {
+    let calls =
+        "called from (3):\n  src/cut.rs:3 in shorten\n  src/gate.rs:10 in reply\n  src/gate.rs:40 in it_cuts [test]";
+    (name == "shorten").then(|| format!("defined:\n  src/cut.rs:2-4 fn shorten\n{calls}"))
+}
+
+#[test]
+fn the_first_place_comes_with_its_code_and_callers() {
+    let root = gated("code");
+    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root);
+    around::add(&mut said, "where is a text cut", &root, gated_map);
+    assert_eq!(
+        check::render(&said, "(scout: test)"),
+        "ANSWER: a\nPLACES:\nsrc/cut.rs:2\nCODE src/cut.rs:2-4:\npub fn shorten(text: &str) -> String {\n    \
+         text.chars().take(9).collect()\n}\nCALLED FROM: src/gate.rs:10 in reply\n(scout: test)"
+    );
+    assert_eq!(said.files(), ["src/cut.rs", "src/gate.rs"], "a changed caller asks again");
+    let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root);
+    around::add(&mut alone, "where is a text cut", &root, |_| None);
+    assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no map, still the code");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_question_for_a_condition_gets_the_check_before_the_call_and_its_limit() {
+    let root = gated("when");
+    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root);
+    around::add(&mut said, "from what size is a text cut", &root, gated_map);
+    let text = check::render(&said, "");
+    let conditions =
+        "CONDITIONS THERE:\nsrc/gate.rs:7: if !on || text.len() < SIZE_MIN {\nsrc/gate.rs:10: shorten(text)\n";
+    assert!(text.contains(conditions), "{text}");
+    assert!(text.ends_with("KEY LINES:\nsrc/gate.rs:3: const SIZE_MIN: usize = 900;"), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_long_first_place_shows_no_code() {
+    let root = scratch("long");
+    let long = |lines: usize| format!("fn long() {{\n{}}}\n", "    step();\n".repeat(lines));
+    fs::write(root.join("src/a.rs"), long(39)).unwrap();
+    fs::write(root.join("src/b.rs"), long(38)).unwrap();
+    let code = |answer: &str| {
+        let mut said = check::verify(answer, &root);
+        around::add(&mut said, "where is it", &root, |_| None);
+        said.around.code.map(|b| (b.start, b.end))
+    };
+    assert_eq!(code("PLACES:\nsrc/a.rs:1"), Some((1, 1)));
+    assert_eq!(code("PLACES:\nsrc/a.rs:1-41"), None);
+    assert_eq!(code("PLACES:\nsrc/b.rs:1"), Some((1, 40)));
+    assert_eq!(code("PLACES:\nsrc/a.rs:2-4"), Some((2, 4)), "a part of it still shows");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn checks_are_the_blocks_around_a_call_and_the_exits_before_it() {
+    let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+    let rust = lines(
+        "fn other() {\n    if a {\n        return;\n    }\n}\nfn run() {\n    if early {\n        return;\n    }\n    if logs {\n        \
+         print();\n    }\n    for x in xs {\n        if x.ok() {\n            skip();\n        } else {\n            work(x);\n        }\n    }\n}",
+    );
+    let found: Vec<usize> = around::checks(&rust, 16).into_iter().map(|(line, _)| line).collect();
+    assert_eq!(found, [7, 14, 16], "not `logs`, which leaves nothing, and nothing from the function above");
+    let python = lines("def run(xs):\n    if not xs:\n        return\n    while True:\n        work(xs)");
+    let found: Vec<String> = around::checks(&python, 4).into_iter().map(|(_, code)| code).collect();
+    assert_eq!(found, ["if not xs:", "while True:"]);
+}
+
+#[test]
+fn functions_are_read_in_several_languages() {
+    for (line, name) in [
+        ("pub(crate) async fn read_event<T>(x: T) {", "read_event"),
+        ("    def read_event(self):", "read_event"),
+        ("export async function readEvent(x) {", "readEvent"),
+        ("func (s *Server) ReadEvent(w io.Writer) {", "ReadEvent"),
+        ("    public static List<String> readEvent(int x) {", "readEvent"),
+        ("    override fun readEvent(x: Int) {", "readEvent"),
+    ] {
+        assert_eq!(around::function(line), Some(name), "{line}");
+    }
+    for line in ["    return read_event(x);", "    let f = read_event(x);", "// the fn that reads"] {
+        assert_eq!(around::function(line), None, "{line}");
+    }
+}
+
+#[test]
+fn values_are_the_lines_that_set_a_constant() {
+    let lines: Vec<String> = ["if n > MAX_N {", "MAX_N == 4", "OTHER_MAX_N = 1", "    pub const MAX_N: usize = 4;"]
+        .map(String::from)
+        .to_vec();
+    assert_eq!(around::value_line(&lines, "MAX_N"), Some(3));
+    assert_eq!(around::value_line(&lines, "MIN_N"), None);
+}
+
+#[test]
+fn questions_for_a_condition_are_told_from_the_others() {
+    for q in ["when is a todo stale?", "from what limit is it cut", "Ab wann wird gekürzt", "how often does it ask"] {
+        assert!(around::asks_when(q), "{q}");
+    }
+    for q in ["where is the retry", "how does the proxy pick a model", "wo steht die Liste"] {
+        assert!(!around::asks_when(q), "{q}");
+    }
+}
+
+#[test]
+fn places_that_are_not_listed_are_named_in_one_line() {
+    let root = project("more");
+    let rows: String = (1..=7).map(|i| format!("src/proxy.rs:{i}\n")).collect();
+    let said = check::verify(&format!("ANSWER: a\nPLACES:\n{rows}src/proxy.rs:2-4\nsrc/proxy.rs:1\n"), &root);
+    assert_eq!((said.places.len(), said.dropped), (6, 0));
+    let text = check::render(&said, "");
+    assert!(text.ends_with("src/proxy.rs:6\n+2 more places: src/proxy.rs:7, src/proxy.rs:2-4"), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_shortened_path_counts_when_only_one_file_ends_with_it() {
+    let root = scratch("short");
+    for dir in ["src/a/deep", "src/b/deep"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("mod.rs"), "fn x() {}\n").unwrap();
+    }
+    fs::write(root.join("src/a/deep/only.rs"), "fn only() {}\n").unwrap();
+    let answer = "ANSWER: a\nPLACES:\ndeep/only.rs:1\ndeep/mod.rs:1\nly.rs:1\nKEY LINES:\nonly.rs:1: fn only() {}";
+    assert_eq!(check::verify(answer, &root).dropped, 4, "no project, no search for files");
+    fs::write(root.join("Cargo.toml"), "").unwrap();
+    let said = check::verify(answer, &root);
+    let paths: Vec<&str> = said.places.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, ["src/a/deep/only.rs"]);
+    assert_eq!((said.keys.len(), said.dropped), (1, 2), "two files end with deep/mod.rs, none with /ly.rs");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+struct Pipe(mpsc::Sender<String>);
+
+impl Write for Pipe {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.send(String::from_utf8_lossy(bytes).into_owned());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_helper_gets_the_question_before_the_map_has_answered() {
+    let (tx, got) = mpsc::channel();
+    let wait = Duration::from_secs(10);
+    let input = ask::feed(Pipe(tx), "Question: q".into());
+    assert_eq!(got.recv_timeout(wait).as_deref(), Ok("Question: q"));
+    input.send("\n\nCode map hints:\nsrc/a.rs:1 fn q".into()).unwrap();
+    assert_eq!(got.recv_timeout(wait).as_deref(), Ok("\n\nCode map hints:\nsrc/a.rs:1 fn q"));
+    drop(input);
+    assert_eq!(got.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Disconnected), "the input ends with the hints");
+}
+
+#[test]
+fn the_map_gets_two_seconds_at_most() {
+    assert!(flash::until() <= Instant::now() + Duration::from_secs(2));
+    let home = scratch("map-home");
+    assert_eq!(flash::ask_map(&home, &home, "retry", Instant::now()), None, "no look-up once the time is over");
     fs::remove_dir_all(&home).unwrap();
 }
