@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- A cut search result keeps what was searched for: grep output with context lines keeps every match line (and the
+  line after it) and only drops the other context, and up to 60 matches all stay. Before, the matching line could
+  fold away, and the AI searched and read the file again.
+- A whole HTML page in command output (`curl` of a page) is cut to its text instead of its first and last lines:
+  scripts, styles and tags go, every table row, link address, form field and hidden part stays. Before, the table
+  in the middle of the page folded away and the AI fetched the page a second time.
+
 ## [5.6.0] - 2026-12-21
 
 ### Changed
