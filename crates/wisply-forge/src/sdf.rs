@@ -381,9 +381,43 @@ pub fn mesh_part(part: &Part) -> (Raw, Field) {
 pub fn mesh_part_in(part: &Part, unit: f32) -> (Raw, Field) {
     let field = Field::from_part(part);
     let size = field.bounds.size();
-    let h = cell_size(size, part_features(part), part.detail);
-    let raw = mesh_field_in(&field, h, size.max_elem(), unit);
+    let feat = part_features(part);
+    let h = cell_size(size, feat, part.detail);
+    let mut raw = mesh_field_in(&field, h, size.max_elem(), unit);
+    // A wall thinner than the capped grid can fall between the samples and vanish (a 6 mm blade
+    // with a cut in it). Only then mesh again with cells from the thin axis, capped by that
+    // axis's own length, and keep it when it covers more of the part.
+    let reach = |r: &Raw| {
+        used_bounds(r).map_or(0.0, |(lo, hi)| {
+            let e = hi - lo;
+            let k = |a: f32, s: f32| if s > 1e-6 { (a / s).min(1.0) } else { 1.0 };
+            k(e.x, size.x).min(k(e.y, size.y)).min(k(e.z, size.z))
+        })
+    };
+    let got = reach(&raw);
+    if got < 0.6 {
+        let cap = match part.detail {
+            Detail::Low => 64.0,
+            Detail::Mid => 112.0,
+            Detail::High => 176.0,
+        };
+        let fine = |f: f32, h: f32, s: f32| (f.max(1e-4) / 3.0).min(h).max(s / cap).max(1e-4);
+        let hf = v3(fine(feat.x, h.x, size.x), fine(feat.y, h.y, size.y), fine(feat.z, h.z, size.z));
+        if hf.x < h.x * 0.67 || hf.y < h.y * 0.67 || hf.z < h.z * 0.67 {
+            let again = mesh_field_in(&field, hf, size.max_elem(), unit);
+            if reach(&again) > got + 0.1 {
+                raw = again;
+            }
+        }
+    }
     (raw, field)
+}
+
+/// Bounds of the vertices the triangles use (None for an empty shell).
+pub fn used_bounds(r: &Raw) -> Option<(V3, V3)> {
+    let mut it = r.tri.iter().flatten().map(|&i| r.pos[i as usize]);
+    let first = it.next()?;
+    Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
 }
 
 /// Dual Contouring of `field` with cell size `h` per axis, then decimation.
@@ -1341,6 +1375,22 @@ mod tests {
             let plain = smax(f.leaves[0].dist(q), -f.leaves[1].dist(q), f.k);
             assert!((f.dist(q) - plain).abs() < 1e-5, "x={x}: {} vs {plain}", f.dist(q));
         }
+    }
+
+    #[test]
+    fn a_thin_blade_with_a_cut_does_not_vanish() {
+        // a 6 mm sword blade with a fuller cut: one capped grid cell across, the shell used to be empty
+        let blade = part(
+            vec![
+                (Op::Add, Prim::Box { w: 0.05, h: 0.8, d: 0.006 }, Xf::translate(v3(0.0, 0.5, 0.0)), 0.0),
+                (Op::Sub, Prim::Box { w: 0.012, h: 0.6, d: 0.01 }, Xf::translate(v3(0.0, 0.5, 0.0)), 0.0),
+            ],
+            0.0,
+        );
+        let (raw, _) = mesh_part(&blade);
+        let (lo, hi) = used_bounds(&raw).expect("blade vanished");
+        assert!(hi.y - lo.y > 0.7, "height {}", hi.y - lo.y);
+        assert!(hi.x - lo.x > 0.04, "width {}", hi.x - lo.x);
     }
 
     #[test]
