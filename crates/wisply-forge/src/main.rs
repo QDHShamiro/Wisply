@@ -7,12 +7,13 @@ use std::time::Instant;
 
 const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf ...] [--png out.png] [--check] [--json]
-                          [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo]
+                          [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
          --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
          --fit out.png  per `photo` line: photo | model seen from the fitted photo camera | overlap
          --quality      game (few triangles, rigged people) or photo (fine detail, 2048 photo textures)
+         --bake [res]   lightmap UV2 + baked ambient occlusion (res x res, default 1024; GLB uv2 AO, FBX + _ao.png)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb
@@ -172,6 +173,17 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            "--bake" => {
+                opts.bake = 1024;
+                if let Some(n) = args.get(i + 1).and_then(|s| s.parse::<u32>().ok()) {
+                    if !(64..=8192).contains(&n) {
+                        eprintln!("--bake needs a size 64..8192, e.g. --bake 2048\n{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                    opts.bake = n;
+                    i += 1;
+                }
+            }
             "--check" => check = true,
             "--json" => json = true,
             _ if a.starts_with('-') => {

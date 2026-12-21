@@ -34,6 +34,7 @@ fn fnum(x: f32) -> String {
 fn mat_json(
     m: &Material,
     tex: Option<&Tex>,
+    ao: Option<usize>,
     tex_base: &mut Vec<(usize, Vec<u8>)>,
     img_views: &mut Vec<usize>,
     bin: &mut Bin,
@@ -64,11 +65,17 @@ fn mat_json(
         pbr.push(format!("\"baseColorTexture\":{{\"index\":{b}}}"));
         pbr.push(format!("\"metallicRoughnessTexture\":{{\"index\":{o}}}"));
         extra.push(format!("\"normalTexture\":{{\"index\":{n}}}"));
-        extra.push(format!("\"occlusionTexture\":{{\"index\":{o}}}"));
+        if ao.is_none() {
+            extra.push(format!("\"occlusionTexture\":{{\"index\":{o}}}"));
+        }
         if let Some(e) = &png.emit {
             let ei = add_img(e, bin, img_views);
             extra.push(format!("\"emissiveTexture\":{{\"index\":{ei}}}"));
         }
+    }
+    if let Some(a) = ao {
+        // baked object AO on the lightmap UVs replaces the tiling material AO
+        extra.push(format!("\"occlusionTexture\":{{\"index\":{a},\"texCoord\":1}}"));
     }
     let e = m.emissive;
     let emax = e[0].max(e[1]).max(e[2]);
@@ -119,8 +126,15 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     let mut img_views: Vec<usize> = Vec::new();
     let mut mats = Vec::new();
     let mut ext_used: Vec<&'static str> = Vec::new();
+    let ao = model.lightmap.as_ref().map(|lm| {
+        let v = bin.push(&crate::tex::png_grey(&lm.ao, lm.res, lm.res), None);
+        img_views.push(v);
+        textures.push((img_views.len() - 1, Vec::new()));
+        textures.len() - 1
+    });
     for (i, m) in model.mats.iter().enumerate() {
-        let (s, e) = mat_json(m, texs.get(i).and_then(|t| t.as_ref()), &mut textures, &mut img_views, &mut bin);
+        let t = texs.get(i).and_then(|t| t.as_ref());
+        let (s, e) = mat_json(m, t, ao, &mut textures, &mut img_views, &mut bin);
         mats.push(s);
         for x in e {
             if !ext_used.contains(&x) {
@@ -133,7 +147,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     let mut mesh_of_node = vec![None; model.nodes.len()];
     for (ni, n) in model.nodes.iter().enumerate() {
         let mut prims = Vec::new();
-        for p in &n.prims {
+        for (pi, p) in n.prims.iter().enumerate() {
             let m = &p.mesh;
             if m.idx.is_empty() {
                 continue;
@@ -177,6 +191,16 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             ));
             let a_uv = accessors.len() - 1;
             let mut attrs = format!("\"POSITION\":{a_pos},\"NORMAL\":{a_nrm},\"TEXCOORD_0\":{a_uv}");
+            if let Some(uv2) =
+                model.lightmap.as_ref().and_then(|lm| lm.uv2.get(ni)?.get(pi)).filter(|u| u.len() == m.pos.len())
+            {
+                let v2 = bin.push(&f32s(uv2.iter().flat_map(|u| *u)), Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{v2},\"componentType\":5126,\"count\":{},\"type\":\"VEC2\"}}",
+                    uv2.len()
+                ));
+                attrs += &format!(",\"TEXCOORD_1\":{}", accessors.len() - 1);
+            }
             if let Some(sk) = &n.skin {
                 let w = sk.weights_for(&m.pos);
                 let jb: Vec<u8> = w.iter().flat_map(|q| q.iter().flat_map(|x| x.0.to_le_bytes())).collect();

@@ -76,7 +76,11 @@ fn encode_png(data: &[u8], w: u32, h: u32, chan: usize, from_rgba: bool) -> Vec<
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, w, h);
-        e.set_color(if chan == 4 { png::ColorType::Rgba } else { png::ColorType::Rgb });
+        e.set_color(match chan {
+            4 => png::ColorType::Rgba,
+            1 => png::ColorType::Grayscale,
+            _ => png::ColorType::Rgb,
+        });
         e.set_depth(png::BitDepth::Eight);
         e.set_compression(png::Compression::Fast);
         if let Ok(mut wr) = e.write_header() {
@@ -86,7 +90,12 @@ fn encode_png(data: &[u8], w: u32, h: u32, chan: usize, from_rgba: bool) -> Vec<
     out
 }
 
-/// Write an RGB (chan 3) or RGBA (chan 4) image as PNG.
+/// Encode a grey image (one byte per pixel) as PNG.
+pub fn png_grey(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+    encode_png(data, w as u32, h as u32, 1, false)
+}
+
+/// Write a grey (chan 1), RGB (chan 3) or RGBA (chan 4) image as PNG.
 pub fn write_png(p: &Path, data: &[u8], w: usize, h: usize, chan: usize) -> std::io::Result<()> {
     let bytes = encode_png(data, w as u32, h as u32, chan, false);
     std::fs::write(p, bytes)

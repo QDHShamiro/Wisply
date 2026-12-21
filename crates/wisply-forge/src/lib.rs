@@ -7,6 +7,7 @@
     clippy::type_complexity
 )]
 
+pub mod bake;
 pub mod collider;
 pub mod diag;
 pub mod env;

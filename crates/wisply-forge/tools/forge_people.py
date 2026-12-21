@@ -259,8 +259,9 @@ def unity(unity_exe, dirs):
         ok = valid == "True" and hum == "True" and tris <= 15000 and h_ok
         ok_all &= ok
         seen += 1
-        print("%-22s valid=%s human=%s tris=%d height=%.3f spec=%s %s" % (f, valid, hum, tris, h, spec,
-                                                                         "ok" if ok else "FAIL"))
+        uv2 = re.search(r"uv2=(\d+)", line)
+        print("%-22s valid=%s human=%s tris=%d height=%.3f spec=%s%s %s" % (
+            f, valid, hum, tris, h, spec, " uv2=" + uv2.group(1) if uv2 else "", "ok" if ok else "FAIL"))
     if seen != len(fbx):
         ok_all = False
         print("only %d of %d files reported; raw output tail:\n%s" % (seen, len(fbx), (p.stdout + p.stderr)[-1500:]))

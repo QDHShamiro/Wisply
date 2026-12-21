@@ -37,6 +37,8 @@ pub struct Model {
     pub bounds: Aabb,
     /// added to scene coordinates by the `origin` rule (scene point + shift = model point)
     pub shift: V3,
+    /// `--bake`: lightmap UVs and baked ambient occlusion
+    pub lightmap: Option<std::sync::Arc<crate::bake::Lightmap>>,
 }
 
 impl Model {
@@ -79,6 +81,8 @@ pub struct BuildOpts {
     pub fit: Option<PathBuf>,
     /// `--quality game|photo`
     pub quality: Quality,
+    /// `--bake [res]`: lightmap UV2 + ambient occlusion atlas of `res` texels (0 = off)
+    pub bake: u32,
 }
 
 /// Quality level: `game` = few triangles, 1024 photo textures; `photo` = fine meshes, 2048 textures.
@@ -247,7 +251,26 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
             texs[f.mat] = Some(crate::photo::texture(f));
         }
     }
-    write_outs(file, &b.model, &texs, &opts.outs, &mut r);
+    let mut baked = None;
+    if opts.bake > 0 && !opts.outs.is_empty() {
+        let mut m = b.model.clone();
+        match crate::bake::bake(&mut m, opts.bake as usize) {
+            Ok(()) => {
+                for o in opts.outs.iter().filter(|o| ext_of(o) == "fbx") {
+                    let lm = m.lightmap.as_ref().map(|l| (l.res, &l.ao));
+                    if let Some((n, ao)) = lm {
+                        let p = o.with_file_name(format!("{}_ao.png", crate::export::stem(o)));
+                        if crate::tex::write_png(&p, ao, n, n, 1).is_ok() {
+                            r.written.push(p.to_string_lossy().replace('\\', "/"));
+                        }
+                    }
+                }
+                baked = Some(m);
+            }
+            Err(e) => r.diags.push(format!("{file}:1:1: warn: bake: {e} | hint: --bake 2048 or fewer parts")),
+        }
+    }
+    write_outs(file, baked.as_ref().unwrap_or(&b.model), &texs, &opts.outs, &mut r);
     if let Some(p) = &opts.png {
         let size = if opts.quality == Quality::Photo { 1024 } else { 512 };
         let env = b.env.as_ref().and_then(|s| {
@@ -542,7 +565,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    Model { name: scene.name.clone(), nodes, mats, bounds, shift }
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None }
 }
 
 /// Bodies of a part as raw shells with their body index (for the material). SDF output gets

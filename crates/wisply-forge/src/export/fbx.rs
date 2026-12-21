@@ -349,8 +349,16 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         let (mut verts, mut pvi, mut nrm, mut uv, mut mats) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut slots: Vec<usize> = Vec::new();
-        for p in &n.prims {
+        let lm_node = model.lightmap.as_ref().and_then(|lm| lm.uv2.get(ni));
+        let mut uv2: Vec<f64> = Vec::new();
+        for (pi, p) in n.prims.iter().enumerate() {
             let base = (verts.len() / 3) as i32;
+            if let Some(u2) = lm_node.and_then(|l| l.get(pi)).filter(|u| u.len() == p.mesh.pos.len()) {
+                // FBX UVs start at the bottom row
+                uv2.extend(u2.iter().flat_map(|u| [u[0] as f64, 1.0 - u[1] as f64]));
+            } else {
+                uv2.extend(std::iter::repeat_n(0.0, p.mesh.pos.len() * 2));
+            }
             let slot = match slots.iter().position(|&m| m == p.mat) {
                 Some(k) => k,
                 None => {
@@ -376,50 +384,67 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         }
         let uv_index: Vec<i32> = pvi.iter().map(|&v| if v < 0 { !v } else { v }).collect();
         let all_same = slots.len() == 1;
-        objects.kids.push(
-            Node::new("Geometry")
-                .p(Prop::I64(gid))
-                .p(oname(&n.name, "Geometry"))
-                .p(s("Mesh"))
-                .k(Node::new("Properties70"))
-                .k(simple("GeometryVersion", Prop::I32(124)))
-                .k(simple("Vertices", Prop::AF64(verts)))
-                .k(simple("PolygonVertexIndex", Prop::AI32(pvi)))
-                .k(Node::new("LayerElementNormal")
-                    .p(Prop::I32(0))
+        let mut geo = Node::new("Geometry")
+            .p(Prop::I64(gid))
+            .p(oname(&n.name, "Geometry"))
+            .p(s("Mesh"))
+            .k(Node::new("Properties70"))
+            .k(simple("GeometryVersion", Prop::I32(124)))
+            .k(simple("Vertices", Prop::AF64(verts)))
+            .k(simple("PolygonVertexIndex", Prop::AI32(pvi)))
+            .k(Node::new("LayerElementNormal")
+                .p(Prop::I32(0))
+                .k(simple("Version", Prop::I32(101)))
+                .k(simple("Name", s("")))
+                .k(simple("MappingInformationType", s("ByPolygonVertex")))
+                .k(simple("ReferenceInformationType", s("Direct")))
+                .k(simple("Normals", Prop::AF64(nrm))))
+            .k(Node::new("LayerElementUV")
+                .p(Prop::I32(0))
+                .k(simple("Version", Prop::I32(101)))
+                .k(simple("Name", s("UVMap")))
+                .k(simple("MappingInformationType", s("ByPolygonVertex")))
+                .k(simple("ReferenceInformationType", s("IndexToDirect")))
+                .k(simple("UV", Prop::AF64(uv)))
+                .k(simple("UVIndex", Prop::AI32(uv_index.clone()))))
+            .k(Node::new("LayerElementMaterial")
+                .p(Prop::I32(0))
+                .k(simple("Version", Prop::I32(101)))
+                .k(simple("Name", s("")))
+                .k(simple("MappingInformationType", s(if all_same { "AllSame" } else { "ByPolygon" })))
+                .k(simple("ReferenceInformationType", s("IndexToDirect")))
+                .k(simple("Materials", Prop::AI32(if all_same { vec![0] } else { mats }))))
+            .k(Node::new("Layer")
+                .p(Prop::I32(0))
+                .k(simple("Version", Prop::I32(100)))
+                .k(Node::new("LayerElement")
+                    .k(simple("Type", s("LayerElementNormal")))
+                    .k(simple("TypedIndex", Prop::I32(0))))
+                .k(Node::new("LayerElement")
+                    .k(simple("Type", s("LayerElementMaterial")))
+                    .k(simple("TypedIndex", Prop::I32(0))))
+                .k(Node::new("LayerElement")
+                    .k(simple("Type", s("LayerElementUV")))
+                    .k(simple("TypedIndex", Prop::I32(0)))));
+        if lm_node.is_some() {
+            // a second UV set: Unity reads it as the lightmap UV (uv2)
+            let at = geo.kids.iter().position(|k| k.name == "Layer").unwrap_or(geo.kids.len());
+            geo.kids.insert(
+                at,
+                Node::new("LayerElementUV")
+                    .p(Prop::I32(1))
                     .k(simple("Version", Prop::I32(101)))
-                    .k(simple("Name", s("")))
-                    .k(simple("MappingInformationType", s("ByPolygonVertex")))
-                    .k(simple("ReferenceInformationType", s("Direct")))
-                    .k(simple("Normals", Prop::AF64(nrm))))
-                .k(Node::new("LayerElementUV")
-                    .p(Prop::I32(0))
-                    .k(simple("Version", Prop::I32(101)))
-                    .k(simple("Name", s("UVMap")))
+                    .k(simple("Name", s("UVMap2")))
                     .k(simple("MappingInformationType", s("ByPolygonVertex")))
                     .k(simple("ReferenceInformationType", s("IndexToDirect")))
-                    .k(simple("UV", Prop::AF64(uv)))
-                    .k(simple("UVIndex", Prop::AI32(uv_index))))
-                .k(Node::new("LayerElementMaterial")
-                    .p(Prop::I32(0))
-                    .k(simple("Version", Prop::I32(101)))
-                    .k(simple("Name", s("")))
-                    .k(simple("MappingInformationType", s(if all_same { "AllSame" } else { "ByPolygon" })))
-                    .k(simple("ReferenceInformationType", s("IndexToDirect")))
-                    .k(simple("Materials", Prop::AI32(if all_same { vec![0] } else { mats }))))
-                .k(Node::new("Layer")
-                    .p(Prop::I32(0))
-                    .k(simple("Version", Prop::I32(100)))
-                    .k(Node::new("LayerElement")
-                        .k(simple("Type", s("LayerElementNormal")))
-                        .k(simple("TypedIndex", Prop::I32(0))))
-                    .k(Node::new("LayerElement")
-                        .k(simple("Type", s("LayerElementMaterial")))
-                        .k(simple("TypedIndex", Prop::I32(0))))
-                    .k(Node::new("LayerElement")
-                        .k(simple("Type", s("LayerElementUV")))
-                        .k(simple("TypedIndex", Prop::I32(0))))),
-        );
+                    .k(simple("UV", Prop::AF64(uv2)))
+                    .k(simple("UVIndex", Prop::AI32(uv_index))),
+            );
+            geo.kids.push(Node::new("Layer").p(Prop::I32(1)).k(simple("Version", Prop::I32(100))).k(
+                Node::new("LayerElement").k(simple("Type", s("LayerElementUV"))).k(simple("TypedIndex", Prop::I32(1))),
+            ));
+        }
+        objects.kids.push(geo);
         n_geo += 1;
         conns.kids.push(c_oo(gid, mid));
         if let Some(sk) = &n.skin {
