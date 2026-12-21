@@ -94,7 +94,38 @@ pub fn state_file(state: &Path, sid: &str) -> PathBuf {
 pub fn load(file: &Path) -> Table {
     let mut table = Table::default();
     fs::read_to_string(file).unwrap_or_default().lines().for_each(|line| table.apply(line));
+    for part in parts(file) {
+        fs::read_to_string(part).unwrap_or_default().lines().for_each(|line| table.apply(line));
+    }
     table
+}
+
+/// Entries a hook wrote beside the table because another hook held it too long (`<table>.<pid>-<ns>.part`).
+pub(crate) fn parts(file: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(stem)) = (file.parent(), file.file_stem().and_then(|s| s.to_str())) else { return Vec::new() };
+    let prefix = format!("{stem}.");
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "part")
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Writes the entries beside the table in one step (temp file, then rename), so a reader never sees half of them.
+fn spill(file: &Path, text: &str) {
+    let ns = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let part = file.with_extension(format!("{}-{ns}.part", std::process::id()));
+    let temp = part.with_extension("tmp");
+    if fs::write(&temp, text).is_ok() && fs::rename(&temp, &part).is_err() {
+        let _ = fs::remove_file(&temp);
+    }
 }
 
 fn open_state(file: &Path) -> Option<File> {
@@ -114,11 +145,25 @@ fn open_state(file: &Path) -> Option<File> {
 }
 
 pub fn append(file: &Path, lines: &[String]) {
-    let Some(mut f) = open_state(file) else { return };
     let mut text = lines.join("\n");
     text.push('\n');
+    let Some(mut f) = open_state(file) else {
+        // Another hook held the table past the wait (a slow disk, a busy PC): keep the entries beside it.
+        spill(file, &text);
+        return;
+    };
+    let waiting = parts(file);
+    let mut earlier: String = waiting.iter().filter_map(|p| fs::read_to_string(p).ok()).collect();
+    earlier.push_str(&text);
+    let text = earlier;
     let Ok(size) = f.seek(SeekFrom::End(0)) else { return };
-    if f.write_all(text.as_bytes()).is_err() || size + (text.len() as u64) < SHRINK_MIN_BYTES {
+    if f.write_all(text.as_bytes()).is_err() {
+        return;
+    }
+    for p in &waiting {
+        let _ = fs::remove_file(p);
+    }
+    if size + (text.len() as u64) < SHRINK_MIN_BYTES {
         return;
     }
     let mut all = String::new();
