@@ -1,6 +1,6 @@
 ---
 name: feature-god
-description: Builds a feature right the first time in any project. Reads the code and the user's notes, compares 2 to 3 ways with speed first, asks only what is open with a predicted answer, gets a numbered plan approved, builds, proves it with an agreed pass/fail check and ships through a pull request. Use for "add", "build", "new feature", "make it so that" requests; not for bug fixes, questions or explanations.
+description: Builds a feature right the first time (ways compared, plan approved, result proven, pull request). Use for "add", "build", "new feature", "make it so that"; not for bug fixes or questions.
 ---
 
 # Feature god
