@@ -7,6 +7,7 @@ Units: metres. Angles: degrees. Y is up, the front of a model faces **+Z**. The 
 ```
 model name                      # optional, names the model
 let w = 0.45                    # variable; math: + - * / ^ ( ) sin cos tan sqrt min max abs pi (degrees)
+let wood = oak tint=#a06030     # a material/colour variable: mat=wood
 part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node (own object in the export)
   SHAPE values [modifiers]      # body lines of the part (indented)
   - SHAPE ...                   # subtract from the part (SDF mesh)
@@ -18,13 +19,17 @@ use "lib.forge"                 # include another file (relative path)
 origin bottom|center|keep|x y z # default bottom
 ```
 
-## Shapes (all centred on their own origin)
+## Shapes (centred on their own origin, except ext/lathe)
 ```
 box w h d          sphere r          cyl r h           cone r1 r2 h      capsule r h
 torus R r          wedge w h d       tube r wall h     plane w d
-ext "PROFILE" depth                  # extrude 2D profile (x,y) along z
+ext "PROFILE" depth                  # extrude 2D profile (x,y) along z, centred in z only
 lathe "PROFILE"                      # revolve profile (x = radius, y = height) around Y
 ```
+ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
+`at` then shifts it (use `at 0 0 0` when the profile is already in place).
+Upright by default: cyl/cone/capsule/tube run along Y. `torus` lies FLAT (ring around Y, like a barrel
+hoop or a plate rim); add `rot 90 0 0` only to stand it up (a mug handle, a wheel).
 PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
 each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
 
@@ -52,7 +57,7 @@ On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bod
 `mat=NAME` on a part, `mat NAME` on a body. Options (on the same line): `tint=#rrggbb scale=2 wear=0.3
 dirt=0.3 age=0.5 rough=0.6 metal=0 emit=2 tex=1024`. Coloured presets: `mat paint(#3060a0)`, `mat neon(#ff2a6a)`.
 Plain colour: `mat #c83a2a` or `mat red rough=0.6`. Own texture: `mat "albedo.png" normal="n.png"`.
-Presets (`wisply-forge mats` lists all 80):
+Presets (`wisply-forge mats` lists all 87):
 - wood: oak oak_old pine walnut birch cherry mahogany plywood driftwood
 - metal: steel_brushed steel_rusty rust iron gunmetal chrome aluminum copper brass bronze gold silver
 - stone: concrete brick marble marble_black stone granite sandstone asphalt plaster
@@ -60,7 +65,7 @@ Presets (`wisply-forge mats` lists all 80):
 - fabric: fabric_wool fabric_linen denim velvet canvas leather leather_black
 - ceramic: tiles_white tiles_blue ceramic porcelain terracotta
 - glass/liquid: glass glass_green glass_frosted water juice ice
-- organic/food: skin skin_dark leaf moss grass bark dough cheese tomato_sauce salami mushroom bone
+- organic/food: skin skin_dark hair leaf moss grass bark dough cheese tomato_sauce salami mushroom bone
 - paper: cardboard paper paper_old
 - paint: paint paint_chipped paint_matte lacquer_black car_paint enamel
 - light: neon screen screen_on lamp led
@@ -92,11 +97,12 @@ part body mat=ceramic(#2a6ab0) round 0.003
   tube 0.045 0.005 0.1 at 0 0.05 0
   cyl 0.045 0.006 at 0 0.003 0
 part handle mat=ceramic(#2a6ab0)
-  torus 0.03 0.007 rot 90 0 0 at 0.05 0.05 0
+  torus 0.03 0.007 rot 90 0 0 at 0.05 0.05 0     # handle: ring stood up
 ```
 
 ## Tips
 - Think in real sizes (a chair seat is 0.45 m high). Put parts on top of each other by their half heights.
+- Height is always Y. "Standing upright" / "point up" means the long side goes along Y (a sword: `box 0.05 0.8 0.008`).
 - Use `round` on almost everything (0.002-0.02): real objects have soft edges.
-- Prefer `mirror`, `rep`, `ring` over copied lines. Keep parts few and named (seat, legs, back).
+- Prefer `mirror`, `rep`, `ring` over copied lines (`box ... rep 4 0.1 0 0`). Keep parts few and named (seat, legs, back).
 - Output: `ok NAME tris=.. parts=.. mats=.. size=WxHxD 9ms` or `file:line:col: error: ... | hint: ...`.

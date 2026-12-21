@@ -167,6 +167,10 @@ pub fn synonym(w: &str) -> Option<&'static str> {
     })
 }
 
+/// Modifiers that may stand before the shape on a body line.
+const MOD_FIRST: &[&str] =
+    &["at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat"];
+
 /// Words after which `name(a, b, c)` is split into separate values.
 const SPLIT_CALLS: &[&str] = &[
     "at",
@@ -426,6 +430,8 @@ struct Interp<'a> {
     check_only: bool,
     /// round / bevel / seg written on the part line: defaults for its bodies
     part_defaults: (f32, f32, Option<u32>),
+    /// `let skin = skin(#f2c49b)`: word variables, replaced token by token
+    words: HashMap<String, String>,
 }
 
 struct ScopeView<'a>(&'a [HashMap<String, f64>]);
@@ -464,6 +470,7 @@ pub fn parse(file: &str, text: &str, loader: &dyn Fn(&Path) -> std::io::Result<S
         frames: Vec::new(),
         used: HashSet::new(),
         depth: 0,
+        words: HashMap::new(),
         loader,
         check_only,
         part_defaults: (0.0, 0.0, None),
@@ -609,6 +616,13 @@ impl Interp<'_> {
     }
 
     fn stmt(&mut self, l: &Line) -> Res<()> {
+        let subst;
+        let l = if self.words.is_empty() || l.toks[0].s.eq_ignore_ascii_case("let") {
+            l
+        } else {
+            subst = self.subst_words(l);
+            &subst
+        };
         let t0 = &l.toks[0];
         let head = t0.s.to_ascii_lowercase();
         match head.as_str() {
@@ -675,8 +689,35 @@ impl Interp<'_> {
             return Err(self.err(l, name_tok, format!("let {name} has no value"), format!("let {name} = 0.45")));
         }
         let src: String = expr_toks.iter().map(|t| t.s.as_str()).collect::<Vec<_>>().join(" ");
+        // a material or colour value (`let skin = skin(#f2c49b)`, `let red = #c03020`): a word variable
+        if expr::eval(&src, &ScopeView(&self.scopes)).is_err()
+            && (src.contains('#')
+                || expr_toks.iter().any(|t| crate::material::lookup(t.s.split('(').next().unwrap_or("")).is_some()))
+        {
+            self.words.insert(name, src);
+            return Ok(());
+        }
         let val = self.num_str(l, expr_toks[0].col, &src)?;
         self.assign(l, name_tok, &name, val)
+    }
+
+    /// Replace word variables: `mat=skin` / `mat skin` / `tint=c` take the text of `let skin = ...`.
+    fn subst_words(&self, l: &Line) -> Line {
+        let mut out = l.clone();
+        out.toks.clear();
+        for t in &l.toks {
+            if let Some(v) = self.words.get(&t.s) {
+                out.toks.extend(v.split_whitespace().map(|w| Tok { s: w.to_string(), col: t.col }));
+            } else if let Some(p) = t.s.find('=')
+                && let Some(v) = self.words.get(&t.s[p + 1..])
+                && !v.contains(' ')
+            {
+                out.toks.push(Tok { s: format!("{}{v}", &t.s[..=p]), col: t.col });
+            } else {
+                out.toks.push(t.clone());
+            }
+        }
+        out
     }
 
     fn assign(&mut self, l: &Line, t: &Tok, name: &str, val: f32) -> Res<()> {
@@ -792,6 +833,21 @@ impl Interp<'_> {
                 k = 1
             }
             _ => {}
+        }
+        // `rep 7 0.12 0 0 box ...`: modifiers written before the shape move behind it
+        if let Some(t0) = l.toks.get(k)
+            && MOD_FIRST.contains(&t0.s.to_ascii_lowercase().as_str())
+        {
+            let shape_at = (k + 1..l.toks.len()).find(|&j| {
+                let w = l.toks[j].s.split('(').next().unwrap_or("").to_ascii_lowercase();
+                PRIM_NAMES.contains(&w.as_str()) || self.defs.contains_key(&l.toks[j].s)
+            });
+            if let Some(j) = shape_at {
+                let mut l2 = l.clone();
+                let pre: Vec<_> = l2.toks.drain(k..j).collect();
+                l2.toks.extend(pre);
+                return self.body(&l2);
+            }
         }
         let t = l
             .toks
@@ -1773,6 +1829,29 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
         let w: Vec<String> = p.diags.iter().map(|d| d.to_string()).collect();
         assert!(w[0].contains("t.forge:1: warn material 'oak_odl' -> 'oak_old'"), "{w:?}");
         assert!(matches!(&p.scene.parts[0].mat.base, MatBase::Preset { name, .. } if name == "oak_old"));
+    }
+
+    #[test]
+    fn word_variables() {
+        let p =
+            run("let skin = skin(#f2c49b)\nlet c = #203040\npart a mat=skin\n  sphere 0.1\npart b mat c\n  box 0.1\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert!(
+            matches!(&p.scene.parts[0].mat.base, crate::scene::MatBase::Preset { name, color: Some(_) } if name == "skin")
+        );
+        assert!(matches!(&p.scene.parts[1].mat.base, crate::scene::MatBase::Color(_)));
+    }
+
+    #[test]
+    fn modifiers_before_the_shape() {
+        let p =
+            run("part a mat=cast_iron\n  rep 3 0.1 0 0 box 0.05 0.05 0.05 at 0 0.5 0\n  at 0 1 0 cylinder 0.1 0.2\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert!(matches!(&p.scene.parts[0].mat.base, crate::scene::MatBase::Preset { name, .. } if name == "iron"));
+        let b = &p.scene.parts[0].bodies;
+        assert_eq!(b[0].copies.len(), 3);
+        assert!((b[0].copies[2].t.x - 0.2).abs() < 1e-6 && (b[0].copies[0].t.y - 0.5).abs() < 1e-6);
+        assert!((b[1].copies[0].t.y - 1.0).abs() < 1e-6);
     }
 
     #[test]

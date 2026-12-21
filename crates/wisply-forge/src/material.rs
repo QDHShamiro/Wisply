@@ -447,6 +447,14 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
     {
         return Some((b, None, true));
     }
+    // cast_iron -> iron, brushed_aluminum -> aluminum: the last known word wins
+    let words: Vec<&str> = n.split('_').filter(|w| !w.is_empty()).collect();
+    if words.len() > 1 {
+        let col = words.iter().find_map(|w| if COLOR_WORDS.contains(w) { named_color(w) } else { None });
+        if let Some(bp) = words.iter().rev().find_map(|w| preset(w).map(|p| p.name).or_else(|| mat_synonym(w))) {
+            return Some((bp, col, true));
+        }
+    }
     None
 }
 
