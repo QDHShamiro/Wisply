@@ -34,7 +34,7 @@ pub fn start_mb(kind: Kind, file_bytes: u64) -> u64 {
     let buffer = match kind {
         Kind::Llm => LLM_BUFFER_MB,
         Kind::Asr => ASR_BUFFER_MB,
-        Kind::Embed => EMBED_BUFFER_MB,
+        Kind::Embed | Kind::Rerank => EMBED_BUFFER_MB,
     };
     file_bytes.div_ceil(MB) + buffer
 }
@@ -55,6 +55,10 @@ pub fn budget(limit_mb: u64, running: &[Live], want: Kind, expect_mb: u64) -> Bu
     let held: u64 = others.iter().map(|l| l.mb).sum();
     if others.is_empty() || held + expect_mb <= limit_mb {
         return Budget::Fits;
+    }
+    // The re-sorting model is extra: it never stops another program, a search just keeps its own order then.
+    if want == Kind::Rerank {
+        return Budget::Refuse;
     }
     if others.iter().any(|l| l.busy) {
         return Budget::Refuse;
@@ -115,6 +119,10 @@ mod tests {
         assert_eq!(due(&run, 1801.0, 120, false), vec![Kind::Llm, Kind::Embed]);
         assert_eq!(due(&run, 1.0, 120, true), vec![Kind::Llm, Kind::Embed]);
         assert_eq!(start_mb(Kind::Embed, 639_150_592), 760);
+        let search = [live(Kind::Embed, 900, 0.0)];
+        assert_eq!(budget(2000, &search, Kind::Rerank, 900), Budget::Fits);
+        assert_eq!(budget(1500, &search, Kind::Rerank, 900), Budget::Refuse, "re-sorting never stops the search model");
+        assert_eq!(budget(1500, &[live(Kind::Rerank, 900, 0.0)], Kind::Embed, 900), Budget::Kill(vec![Kind::Rerank]));
     }
 
     #[test]

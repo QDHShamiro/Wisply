@@ -7,6 +7,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply local get --only rerank` loads a second small model (Qwen3-Reranker 0.6B, 640 MB) that re-sorts the first
+  six hits of every recall. On the held-out bench questions the right note is first in 57 of 74 instead of 55 (on
+  the tuning questions 96 of 111 instead of 93); a search then takes about 0.6 s instead of a few ms on a 6 GB
+  graphics card. It is never loaded without asking for it, never stops the search model, and a search that waits
+  longer than 10 s for it keeps its own order. `wisply memory bench run --rerank` measures it.
+
 ## [5.4.0] - 2026-12-21
 
 ### Added
