@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match first {
-        "mcp" => mcp::serve(),
+        "mcp" => mcp::serve(args.iter().any(|a| a == "--plugin")),
         "host" => host::serve(args.get(1).map(String::as_str).unwrap_or("")),
         "hook" if args.get(1).is_some_and(|a| a == "post") => hook::post(),
         origin if origin.starts_with("chrome-extension://") => host::serve(origin),
