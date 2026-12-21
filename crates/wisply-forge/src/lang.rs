@@ -179,7 +179,7 @@ const PROFILE_WORDS: &[&str] = &["rect", "circle", "rounded", "ngon", "star", "p
 
 /// Modifiers that may stand before the shape on a body line.
 const MOD_FIRST: &[&str] =
-    &["at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat"];
+    &["at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring", "mat"];
 
 /// Words after which `name(a, b, c)` is split into separate values.
 const SPLIT_CALLS: &[&str] = &[
@@ -302,7 +302,8 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let body = strip_comment(raw);
-        if body.trim().is_empty() {
+        // a markdown code fence around pasted model text is not part of the model
+        if body.trim().is_empty() || body.trim_start().starts_with("```") {
             continue;
         }
         let indent = body.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
@@ -2193,6 +2194,12 @@ mod tests {
     }
     fn errs(p: &Parsed) -> Vec<String> {
         p.diags.iter().filter(|d| d.is_error()).map(|d| d.to_string()).collect()
+    }
+
+    #[test]
+    fn fences_and_leading_taper_subd_are_accepted() {
+        let p = run("```forge\npart a\n  taper 0.6 cyl 0.02 0.1\n  subd 2 box 1 1 1 at 2 0 0\n```\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
     }
 
     #[test]
