@@ -366,3 +366,89 @@ fn room_openings_are_exact_and_scatter_spreads_copies() {
     let pieces: std::collections::HashSet<usize> = (0..pts.len()).map(|i| root(&mut up, i)).collect();
     assert_eq!(pieces.len(), 30, "pebbles");
 }
+
+/// `--quality game` on a person: LOD0-2 under one skeleton, AO baked, Idle/Walk/Run in GLB and FBX.
+#[test]
+fn game_person_has_lods_one_rig_and_clips() {
+    let dir = std::env::temp_dir().join(format!("forge_game_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("hiker.forge");
+    std::fs::write(
+        &src,
+        "model hiker\nhuman hiker height=1.75 sex=female top=tshirt:#3a6 bottom=jeans shoes=boot hair=ponytail\n",
+    )
+    .unwrap();
+    let exe = env!("CARGO_BIN_EXE_wisply-forge");
+    let (glb, fbx_path) = (dir.join("hiker.glb"), dir.join("hiker.fbx"));
+    let o = std::process::Command::new(exe)
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "-o",
+            glb.to_str().unwrap(),
+            fbx_path.to_str().unwrap(),
+            "--quality",
+            "game",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.starts_with("ok hiker") && out.contains("lod tris="), "{out}");
+    let lods: Vec<usize> = out
+        .split("lod tris=")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .split('/')
+        .map(|x| x.parse().unwrap())
+        .collect();
+    assert_eq!(lods.len(), 3);
+    assert!(lods[0] <= 15000 && lods[1] < lods[0] && lods[2] < lods[1], "{lods:?}");
+    let b = std::fs::read(&glb).unwrap();
+    let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+    let j = String::from_utf8_lossy(&b[20..20 + n]).to_string();
+    assert_eq!(j.matches("\"inverseBindMatrices\"").count(), 1, "one skeleton for all LODs");
+    assert_eq!(j.matches("\"name\":\"Hips\"").count(), 1);
+    for c in ["Idle", "Walk", "Run"] {
+        assert!(j.contains(&format!("\"name\":\"{c}\",\"samplers\"")), "glb clip {c}");
+    }
+    assert!(j.contains("TEXCOORD_1") && j.contains("occlusionTexture"), "game bakes AO by default");
+    let doc = fbx::read(&std::fs::read(&fbx_path).unwrap()).unwrap();
+    let objects = doc.iter().find(|x| x.name == "Objects").unwrap();
+    let stacks: Vec<String> = objects
+        .children("AnimationStack")
+        .map(|s| match &s.props[1] {
+            fbx::Prop::Str(v) => String::from_utf8_lossy(v).split('\0').next().unwrap().to_string(),
+            _ => String::new(),
+        })
+        .collect();
+    assert_eq!(stacks, ["Idle", "Walk", "Run"]);
+    assert!(objects.children("AnimationCurve").count() >= 3 * 15 * 3);
+    let limbs =
+        objects.children("Model").filter(|m| matches!(&m.props[2], fbx::Prop::Str(v) if v == b"LimbNode")).count();
+    let bones = j.matches("\"translation\"").count();
+    assert!(limbs > 20 && limbs < bones, "one LimbNode set: {limbs}");
+    // --bake 0 / --lod 1 turn the game defaults off
+    let o = std::process::Command::new(exe)
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "-o",
+            glb.to_str().unwrap(),
+            "--quality",
+            "game",
+            "--bake",
+            "0",
+            "--lod",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.starts_with("ok hiker") && !out.contains("lod tris="), "{out}");
+    let b = std::fs::read(&glb).unwrap();
+    assert!(!String::from_utf8_lossy(&b).contains("occlusionTexture"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

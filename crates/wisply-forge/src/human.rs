@@ -470,6 +470,15 @@ pub struct SkinBone {
     pub head: V3,
 }
 
+/// Same bones (names, parents, joint positions): LOD meshes of one person share a skeleton.
+pub fn same_rig(a: &Skin, b: &Skin) -> bool {
+    a.bones.len() == b.bones.len()
+        && a.bones
+            .iter()
+            .zip(&b.bones)
+            .all(|(x, y)| x.name == y.name && x.parent == y.parent && (x.head - y.head).len() < 1e-4)
+}
+
 impl Skin {
     /// Up to 4 normalised bone weights for each point (node space), by the nearest reference vertex.
     pub fn weights_for(&self, pts: &[V3]) -> Vec<[(u16, f32); 4]> {
@@ -1501,13 +1510,19 @@ pub fn build_at(
     }
     // 10. game budget
     if let Some(budget) = budget {
-        let total: usize = pieces.iter().map(|p| p.mesh.tri_count()).sum();
-        if total > budget {
-            let keep = budget as f32 / total as f32;
+        // small parts stay as they are; the big ones share what is left (a few passes, because
+        // the decimator stops early on thin parts)
+        for _ in 0..4 {
+            let total: usize = pieces.iter().map(|p| p.mesh.tri_count()).sum();
+            if total <= budget {
+                break;
+            }
+            let small: usize = pieces.iter().map(|p| p.mesh.tri_count()).filter(|&n| n <= 200).sum();
+            let keep = (budget.saturating_sub(small) as f32 / (total - small).max(1) as f32).clamp(0.05, 1.0);
             for p in pieces.iter_mut() {
                 let n = p.mesh.tri_count();
                 if n > 200 {
-                    p.mesh = decimate_mesh(&p.mesh, ((n as f32 * keep) as usize).max(60));
+                    p.mesh = decimate_mesh(&p.mesh, ((n as f32 * keep * 0.97) as usize).max(60));
                 }
             }
         }

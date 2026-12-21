@@ -115,7 +115,8 @@ Projects a real photo onto the model: the object is cut out of the background, t
 around Y, 0 = looking at the +Z front; el = height angle) is fitted to the silhouette, seen faces get the
 photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `nofit`, `noback`, `notint`,
 `nowarp` (no outline warp), `norefit` (lathe radii are not fitted to the photo outline).
-`--fit sheet.png` shows photo | model | overlap; `--quality game|photo` (photo: 2x detail, 2K texture).
+`--fit sheet.png` shows photo | model | overlap; `--quality game|photo` (game: <=15k tris, people get
+Idle/Walk/Run clips, `--lod 3` and `--bake 1024` on, `--bake 0` = off; photo: 2x detail, 2K texture).
 
 ## Human (`human anna height=1.68 sex=female age=30`)
 A rigged, clothed person (Unity Humanoid skeleton). Options: `muscle= weight= prop=` (0..1), `african=

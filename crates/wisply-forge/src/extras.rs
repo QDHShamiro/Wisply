@@ -133,11 +133,31 @@ fn mat_index(model: &mut Model, spec: &MatSpec) -> usize {
     model.mats.len() - 1
 }
 
-/// Append the nodes of `m` (materials shared by key, parents re-indexed).
+/// Append the nodes of `m` (materials shared by key, parents re-indexed). A rigged LOD node takes
+/// the bones of the matching first-level node, so all levels move with one skeleton.
 fn append(model: &mut Model, m: Model, rename: impl Fn(&str) -> String) {
     let off = model.nodes.len();
-    let remap: Vec<usize> = m.mats.iter().map(|x| mat_index(model, &x.spec)).collect();
-    for mut n in m.nodes {
+    let remap: Vec<usize> = m
+        .mats
+        .iter()
+        .map(|x| match model.mats.iter().position(|y| y.key == x.key) {
+            Some(i) => i,
+            None => {
+                model.mats.push(x.clone());
+                model.mats.len() - 1
+            }
+        })
+        .collect();
+    for (k, mut n) in m.nodes.into_iter().enumerate() {
+        if let (Some(sk), Some(first)) = (&n.skin, model.nodes.get(k).and_then(|f| f.skin.clone())) {
+            let same = sk.bones.len() == first.bones.len()
+                && sk.bones.iter().zip(&first.bones).all(|(a, b)| a.name == b.name && a.parent == b.parent);
+            if same {
+                let mut s = (**sk).clone();
+                s.bones = first.bones.clone();
+                n.skin = Some(std::sync::Arc::new(s));
+            }
+        }
         n.name = rename(&n.name);
         n.parent = n.parent.map(|p| p + off);
         for p in n.prims.iter_mut() {

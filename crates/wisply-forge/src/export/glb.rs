@@ -251,10 +251,17 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     let mut skins: Vec<String> = Vec::new();
     let mut joint_nodes: Vec<String> = Vec::new();
     let mut skin_of_node = vec![None; model.nodes.len()];
+    let mut anims: Vec<(&str, Vec<String>, Vec<String>)> = Vec::new();
+    let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, usize)> = Vec::new();
     let mut joint_roots: Vec<Vec<String>> = vec![Vec::new(); model.nodes.len()];
     for (ni, n) in model.nodes.iter().enumerate() {
         let Some(sk) = &n.skin else { continue };
         if mesh_of_node[ni].is_none() {
+            continue;
+        }
+        // LOD meshes of the same rig share the first skin (one skeleton for Unity)
+        if let Some(r) = rigs.iter().find(|r| crate::human::same_rig(r.0, sk) && (r.1 - n.pos).len() < 1e-4) {
+            skin_of_node[ni] = Some(r.2);
             continue;
         }
         let base = model.nodes.len() + joint_nodes.len();
@@ -300,6 +307,47 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             joints.join(",")
         ));
         skin_of_node[ni] = Some(skins.len() - 1);
+        rigs.push((sk, n.pos, skins.len() - 1));
+        // built-in clips (Idle/Walk/Run) on the joints, merged by clip name over all rigs
+        for c in crate::anim::human_clips(sk) {
+            let tv = bin.push(&f32s(c.times.iter().copied()), None);
+            accessors.push(format!(
+                "{{\"bufferView\":{tv},\"componentType\":5126,\"count\":{},\"type\":\"SCALAR\",\"min\":[0],\"max\":[{}]}}",
+                c.times.len(),
+                fnum(c.duration())
+            ));
+            let ta = accessors.len() - 1;
+            let k = match anims.iter().position(|(n, _, _)| *n == c.name) {
+                Some(k) => k,
+                None => {
+                    anims.push((c.name, Vec::new(), Vec::new()));
+                    anims.len() - 1
+                }
+            };
+            for t in &c.tracks {
+                let Some(bi) = sk.bones.iter().position(|b| b.name == t.bone) else { continue };
+                let mut out = vec![(bin.push(&f32s(t.rot.iter().flat_map(|q| *q)), None), "VEC4", "rotation")];
+                if let Some(pos) = &t.pos {
+                    out.push((bin.push(&f32s(pos.iter().flat_map(|p| [p.x, p.y, p.z])), None), "VEC3", "translation"));
+                }
+                for (view, ty, path) in out {
+                    accessors.push(format!(
+                        "{{\"bufferView\":{view},\"componentType\":5126,\"count\":{},\"type\":\"{ty}\"}}",
+                        t.rot.len()
+                    ));
+                    let (_, samplers, channels) = &mut anims[k];
+                    samplers.push(format!(
+                        "{{\"input\":{ta},\"output\":{},\"interpolation\":\"LINEAR\"}}",
+                        accessors.len() - 1
+                    ));
+                    channels.push(format!(
+                        "{{\"sampler\":{},\"target\":{{\"node\":{},\"path\":\"{path}\"}}}}",
+                        samplers.len() - 1,
+                        base + bi
+                    ));
+                }
+            }
+        }
     }
     // nodes with hierarchy
     let mut roots = Vec::new();
@@ -346,6 +394,15 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     }
     if !skins.is_empty() {
         j += &format!(",\"skins\":[{}]", skins.join(","));
+    }
+    if !anims.is_empty() {
+        let list: Vec<String> = anims
+            .iter()
+            .map(|(n, s, c)| {
+                format!("{{\"name\":\"{n}\",\"samplers\":[{}],\"channels\":[{}]}}", s.join(","), c.join(","))
+            })
+            .collect();
+        j += &format!(",\"animations\":[{}]", list.join(","));
     }
     if !mats.is_empty() {
         j += &format!(",\"materials\":[{}]", mats.join(","));

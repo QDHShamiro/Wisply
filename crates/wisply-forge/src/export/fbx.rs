@@ -145,7 +145,9 @@ fn enc_node(out: &mut Vec<u8>, n: &Node) {
     for k in &n.kids {
         enc_node(out, k);
     }
-    if !n.kids.is_empty() || n.props.is_empty() {
+    // object blocks (`Name: id, "..", "" {}`) need the null record even when empty:
+    // without it the FBX SDK drops an empty AnimationLayer and with it every take
+    if !n.kids.is_empty() || n.props.is_empty() || n.name == "AnimationLayer" {
         out.extend_from_slice(&[0u8; 13]);
     }
     let end = out.len() as u32;
@@ -226,7 +228,18 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         .p(Prop::I64(doc_id))
         .p(s("Scene"))
         .p(s("Scene"))
-        .k(Node::new("Properties70"))
+        .k(Node::new("Properties70").k(pp("SourceObject", "object", "", "", vec![])).k(pp(
+            "ActiveAnimStackName",
+            "KString",
+            "",
+            "",
+            vec![s(model
+                .nodes
+                .iter()
+                .find_map(|n| n.skin.as_ref())
+                .and_then(|sk| crate::anim::human_clips(sk).first().map(|c| c.name))
+                .unwrap_or(""))],
+        )))
         .k(simple("RootNode", Prop::I64(0))));
     let mut objects = Node::new("Objects");
     let mut conns = Node::new("Connections");
@@ -319,6 +332,8 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
     let mut n_geo = 0;
     let (mut n_bones, mut n_attr, mut n_deform, mut n_pose) = (0usize, 0usize, 0usize, 0usize);
     let mut bone_hier: Vec<Node> = Vec::new();
+    let mut anim_tracks: Vec<(&str, Vec<f32>, i64, crate::anim::Track)> = Vec::new();
+    let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, Vec<i64>)> = Vec::new();
     for (ni, n) in model.nodes.iter().enumerate() {
         let mid = id();
         model_ids.push(mid);
@@ -488,53 +503,74 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 .k(Node::new("PoseNode")
                     .k(simple("Node", Prop::I64(mid)))
                     .k(simple("Matrix", Prop::AF64(mat_t(wp.x as f64, wp.y as f64, wp.z as f64)))));
-            let mut bone_ids = Vec::new();
+            // LOD meshes of the same rig bind to the first skeleton (one set of bone names for Unity)
+            let reuse =
+                rigs.iter().find(|r| crate::human::same_rig(r.0, sk) && (r.1 - wp).len() < 1e-4).map(|r| r.2.clone());
+            let fresh = reuse.is_none();
+            let mut bone_ids = reuse.unwrap_or_default();
             for (bi, b) in sk.bones.iter().enumerate() {
-                let (bid, aid) = (id(), id());
-                bone_ids.push(bid);
-                let t = match b.parent {
-                    Some(p) => b.head - sk.bones[p].head,
-                    None => b.head,
-                };
-                objects.kids.push(
-                    Node::new("NodeAttribute")
-                        .p(Prop::I64(aid))
-                        .p(oname(&b.name, "NodeAttribute"))
-                        .p(s("LimbNode"))
-                        .k(Node::new("Properties70").k(pp("Size", "double", "Number", "", vec![Prop::F64(10.0)])))
-                        .k(simple("TypeFlags", s("Skeleton"))),
-                );
-                objects.kids.push(
-                    Node::new("Model")
-                        .p(Prop::I64(bid))
-                        .p(oname(&b.name, "Model"))
-                        .p(s("LimbNode"))
-                        .k(simple("Version", Prop::I32(232)))
-                        .k(Node::new("Properties70")
-                            .k(pp(
-                                "Lcl Translation",
-                                "Lcl Translation",
-                                "",
-                                "A",
-                                vec![
-                                    Prop::F64(t.x as f64 * CM),
-                                    Prop::F64(t.y as f64 * CM),
-                                    Prop::F64(t.z as f64 * CM),
-                                ],
-                            ))
-                            .k(pp("InheritType", "enum", "", "", vec![Prop::I32(1)])))
-                        .k(simple("Shading", Prop::Bool(true)))
-                        .k(simple("Culling", s("CullingOff"))),
-                );
-                conns.kids.push(c_oo(aid, bid));
-                let parent = b.parent.map(|p| bone_ids[p]).unwrap_or(mid);
-                bone_hier.push(c_oo(bid, parent));
                 let g = wp + b.head;
-                pose = pose.k(Node::new("PoseNode")
-                    .k(simple("Node", Prop::I64(bid)))
-                    .k(simple("Matrix", Prop::AF64(mat_t(g.x as f64, g.y as f64, g.z as f64)))));
-                n_bones += 1;
-                n_attr += 1;
+                if fresh {
+                    let (bid, aid) = (id(), id());
+                    bone_ids.push(bid);
+                    let t = match b.parent {
+                        Some(p) => b.head - sk.bones[p].head,
+                        None => b.head,
+                    };
+                    objects.kids.push(
+                        Node::new("NodeAttribute")
+                            .p(Prop::I64(aid))
+                            .p(oname(&b.name, "NodeAttribute"))
+                            .p(s("LimbNode"))
+                            .k(Node::new("Properties70").k(pp("Size", "double", "Number", "", vec![Prop::F64(10.0)])))
+                            .k(simple("TypeFlags", s("Skeleton"))),
+                    );
+                    objects.kids.push(
+                        Node::new("Model")
+                            .p(Prop::I64(bid))
+                            .p(oname(&b.name, "Model"))
+                            .p(s("LimbNode"))
+                            .k(simple("Version", Prop::I32(232)))
+                            .k(Node::new("Properties70")
+                                .k(pp(
+                                    "Lcl Translation",
+                                    "Lcl Translation",
+                                    "",
+                                    "A",
+                                    vec![
+                                        Prop::F64(t.x as f64 * CM),
+                                        Prop::F64(t.y as f64 * CM),
+                                        Prop::F64(t.z as f64 * CM),
+                                    ],
+                                ))
+                                .k(pp(
+                                    "Lcl Rotation",
+                                    "Lcl Rotation",
+                                    "",
+                                    "A",
+                                    vec![Prop::F64(0.0), Prop::F64(0.0), Prop::F64(0.0)],
+                                ))
+                                .k(pp(
+                                    "Lcl Scaling",
+                                    "Lcl Scaling",
+                                    "",
+                                    "A",
+                                    vec![Prop::F64(1.0), Prop::F64(1.0), Prop::F64(1.0)],
+                                ))
+                                .k(pp("InheritType", "enum", "", "", vec![Prop::I32(1)])))
+                            .k(simple("Shading", Prop::Bool(true)))
+                            .k(simple("Culling", s("CullingOff"))),
+                    );
+                    conns.kids.push(c_oo(aid, bid));
+                    let parent = b.parent.map(|p| bone_ids[p]).unwrap_or(mid);
+                    bone_hier.push(c_oo(bid, parent));
+                    pose = pose.k(Node::new("PoseNode")
+                        .k(simple("Node", Prop::I64(bid)))
+                        .k(simple("Matrix", Prop::AF64(mat_t(g.x as f64, g.y as f64, g.z as f64)))));
+                    n_bones += 1;
+                    n_attr += 1;
+                }
+                let bid = bone_ids[bi];
                 let (idx, w) = std::mem::take(&mut bw[bi]);
                 if idx.is_empty() {
                     continue;
@@ -556,12 +592,112 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 conns.kids.push(c_oo(bid, cid));
                 n_deform += 1;
             }
-            objects.kids.push(pose);
-            n_pose += 1;
+            if fresh {
+                objects.kids.push(pose);
+                n_pose += 1;
+                for c in crate::anim::human_clips(sk) {
+                    for t in &c.tracks {
+                        if let Some(bi) = sk.bones.iter().position(|b| b.name == t.bone) {
+                            anim_tracks.push((c.name, c.times.clone(), bone_ids[bi], t.clone()));
+                        }
+                    }
+                }
+                rigs.push((sk, wp, bone_ids));
+            }
         }
         for m in slots {
             conns.kids.push(c_oo(mat_ids[m], mid));
         }
+    }
+    // animation stacks: one per clip, Euler curves (XYZ order) per animated bone
+    const KT: f64 = 46_186_158_000.0;
+    let (mut n_stack, mut n_cnode, mut n_curve) = (0usize, 0usize, 0usize);
+    let mut clip_names: Vec<&str> = Vec::new();
+    for (name, ..) in &anim_tracks {
+        if !clip_names.contains(name) {
+            clip_names.push(name);
+        }
+    }
+    let mut takes = Node::new("Takes").k(simple("Current", s(clip_names.first().copied().unwrap_or(""))));
+    for name in clip_names {
+        let (stack_id, layer_id) = (id(), id());
+        let dur = anim_tracks.iter().filter(|a| a.0 == name).filter_map(|a| a.1.last().copied()).fold(0.0f32, f32::max);
+        let stop = (dur as f64 * KT) as i64;
+        let ktime = |n: &str, v: i64| pp(n, "KTime", "Time", "", vec![Prop::I64(v)]);
+        objects.kids.push(
+            Node::new("AnimationStack").p(Prop::I64(stack_id)).p(oname(name, "AnimStack")).p(s("")).k(Node::new(
+                "Properties70",
+            )
+            .k(ktime("LocalStart", 0))
+            .k(ktime("LocalStop", stop))
+            .k(ktime("ReferenceStart", 0))
+            .k(ktime("ReferenceStop", stop))),
+        );
+        objects
+            .kids
+            .push(Node::new("AnimationLayer").p(Prop::I64(layer_id)).p(oname("BaseLayer", "AnimLayer")).p(s("")));
+        conns.kids.push(c_oo(layer_id, stack_id));
+        n_stack += 1;
+        for (_, times, bid, t) in anim_tracks.iter().filter(|a| a.0 == name) {
+            let key_time: Vec<i64> = times.iter().map(|&x| (x as f64 * KT) as i64).collect();
+            let mut chans: Vec<(&str, &str, Vec<[f32; 3]>)> = Vec::new();
+            let mut prev = [0.0f32; 3];
+            let eul: Vec<[f32; 3]> = t
+                .rot
+                .iter()
+                .map(|q| {
+                    let e = crate::anim::to_euler_xyz(*q);
+                    let mut v = [e.x, e.y, e.z];
+                    for k in 0..3 {
+                        v[k] -= 360.0 * ((v[k] - prev[k]) / 360.0).round();
+                    }
+                    prev = v;
+                    v
+                })
+                .collect();
+            chans.push(("Lcl Rotation", "R", eul));
+            if let Some(pos) = &t.pos {
+                let cm = CM as f32;
+                chans.push(("Lcl Translation", "T", pos.iter().map(|p| [p.x * cm, p.y * cm, p.z * cm]).collect()));
+            }
+            for (prop, short, vals) in chans {
+                let cn = id();
+                let mut props = Node::new("Properties70");
+                for (k, ax) in ["d|X", "d|Y", "d|Z"].iter().enumerate() {
+                    props = props.k(pp(ax, "Number", "", "A", vec![Prop::F64(vals[0][k] as f64)]));
+                }
+                objects.kids.push(
+                    Node::new("AnimationCurveNode").p(Prop::I64(cn)).p(oname(short, "AnimCurveNode")).p(s("")).k(props),
+                );
+                conns.kids.push(c_oo(cn, layer_id));
+                conns.kids.push(c_op(cn, *bid, prop));
+                n_cnode += 1;
+                for (k, ax) in ["d|X", "d|Y", "d|Z"].iter().enumerate() {
+                    let cv = id();
+                    objects.kids.push(
+                        Node::new("AnimationCurve")
+                            .p(Prop::I64(cv))
+                            .p(oname("", "AnimCurve"))
+                            .p(s(""))
+                            .k(simple("Default", Prop::F64(vals[0][k] as f64)))
+                            .k(simple("KeyVer", Prop::I32(4009)))
+                            .k(simple("KeyTime", Prop::AI64(key_time.clone())))
+                            .k(simple("KeyValueFloat", Prop::AF32(vals.iter().map(|v| v[k]).collect())))
+                            // linear keys, auto tangents (the flags Blender writes)
+                            .k(simple("KeyAttrFlags", Prop::AI32(vec![1 << 2 | 1 << 8 | 1 << 13 | 1 << 14])))
+                            .k(simple("KeyAttrDataFloat", Prop::AF32(vec![0.0, 0.0, 9.419_963e-30, 0.0])))
+                            .k(simple("KeyAttrRefCount", Prop::AI32(vec![key_time.len() as i32]))),
+                    );
+                    conns.kids.push(c_op(cv, cn, ax));
+                    n_curve += 1;
+                }
+            }
+        }
+        takes = takes.k(Node::new("Take")
+            .p(s(name))
+            .k(simple("FileName", s(&format!("{name}.tak"))))
+            .k(Node::new("LocalTime").p(Prop::I64(0)).p(Prop::I64(stop)))
+            .k(Node::new("ReferenceTime").p(Prop::I64(0)).p(Prop::I64(stop))));
     }
     // hierarchy (children after their parent in Connections is fine for importers)
     let mut hier = Vec::new();
@@ -573,7 +709,19 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
     conns.kids.splice(0..0, hier);
     let defs =
         |name: &str, count: usize| Node::new("ObjectType").p(s(name)).k(simple("Count", Prop::I32(count as i32)));
-    let total = 1 + model.nodes.len() + n_bones + n_attr + n_deform + n_pose + n_geo + model.mats.len() + n_tex + n_vid;
+    let total = 1
+        + model.nodes.len()
+        + n_bones
+        + n_attr
+        + n_deform
+        + n_pose
+        + n_geo
+        + model.mats.len()
+        + n_tex
+        + n_vid
+        + 2 * n_stack
+        + n_cnode
+        + n_curve;
     let definitions = Node::new("Definitions")
         .k(simple("Version", Prop::I32(100)))
         .k(simple("Count", Prop::I32(total as i32)))
@@ -585,7 +733,11 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         .k(defs("Geometry", n_geo))
         .k(defs("Material", model.mats.len()))
         .k(defs("Texture", n_tex))
-        .k(defs("Video", n_vid));
+        .k(defs("Video", n_vid))
+        .k(defs("AnimationStack", n_stack))
+        .k(defs("AnimationLayer", n_stack))
+        .k(defs("AnimationCurveNode", n_cnode))
+        .k(defs("AnimationCurve", n_curve));
     vec![
         header,
         simple("FileId", Prop::Raw(FILE_ID.to_vec())),
@@ -597,6 +749,7 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         definitions,
         objects,
         conns,
+        takes,
     ]
 }
 
@@ -803,4 +956,22 @@ pub fn stats(roots: &[Node]) -> (usize, usize, usize, f64, [f64; 3]) {
     let f = unit / 100.0;
     let size = if tris > 0 { [(mx[0] - mn[0]) * f, (mx[1] - mn[1]) * f, (mx[2] - mn[2]) * f] } else { [0.0; 3] };
     (tris, obj.children("Model").count(), obj.children("Material").count(), unit, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_anim_layer_is_a_closed_block() {
+        // the FBX SDK (Unity) drops every take when the layer has no null record
+        let layer = Node::new("AnimationLayer").p(Prop::I64(7)).p(oname("BaseLayer", "AnimLayer")).p(s(""));
+        let mut out = Vec::new();
+        enc_node(&mut out, &layer);
+        assert_eq!(&out[out.len() - 13..], &[0u8; 13]);
+        let plain = Node::new("Count").p(Prop::I32(1));
+        let mut out2 = Vec::new();
+        enc_node(&mut out2, &plain);
+        assert_eq!(out2.len(), 12 + 1 + 5 + 5);
+    }
 }
