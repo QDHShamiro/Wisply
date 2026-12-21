@@ -32,7 +32,7 @@ lathe "PROFILE"                      # revolve profile (x = radius, y = height) 
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
 `at` then shifts it (use `at 0 0 0` when the profile is already in place).
 cyl/cone/capsule/tube run along Y (upright). `torus` stands in the XY plane like a wheel or a mug
-handle; `rot 90 0 0` lays it flat (a barrel hoop, a plate rim).
+handle; `rot 90 0 0` lays it flat (a barrel hoop, a plate rim); `- box` over half of it leaves an arc (a lamp arm).
 PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
 each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
 

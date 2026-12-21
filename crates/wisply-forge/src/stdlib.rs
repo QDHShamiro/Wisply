@@ -41,6 +41,14 @@ mod tests {
     }
 
     #[test]
+    fn slats_with_a_count_below_two_stay_inside_their_width() {
+        // an AI once wrote `slats 1.5 0.05 0.5` (as if w h d): n = 0.5 made a 24 m bench
+        let (m, _) = crate::pipeline::build_model("t.forge", "use \"std\"\npart p\n  slats 1.5 0.05 0.5\n");
+        let w = m.unwrap().bounds.size().x;
+        assert!(w > 1.0 && w <= 1.5, "width {w}");
+    }
+
+    #[test]
     fn own_def_wins_over_std_and_defaults_fill_in() {
         let src = "def leg(h)\n  box 0.1 h 0.1 at 0 h/2 0\nuse \"std\"\npart p\n  leg 0.3\n  knob at 0 0.1 0.05\n  handle 0.2 at 0 0.1 0\n";
         let (m, d) = crate::pipeline::build_model("t.forge", src);

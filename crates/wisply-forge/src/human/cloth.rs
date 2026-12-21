@@ -206,7 +206,8 @@ pub(super) fn lathe(pos: &[V3], fit: &[usize], y0: f32, y1: f32, flare: f32, pw:
     for j in 0..rows as u32 {
         for i in 0..n as u32 {
             let a = j * w + i;
-            m.idx.extend_from_slice(&[a, a + w, a + 1, a + 1, a + w, a + w + 1]);
+            // counter-clockwise seen from outside: the face normal points out like the vertex normals
+            m.idx.extend_from_slice(&[a, a + 1, a + w, a + 1, a + w + 1, a + w]);
         }
     }
     m
@@ -323,4 +324,29 @@ pub(super) fn bun(_pos: &[V3], head: &[V3], bi: &dyn Fn(&str) -> Option<usize>, 
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lathe_faces_point_out_like_their_normals() {
+        // a skirt seen from outside must be front-facing, or Unity's backface culling hides it
+        let mut pos = Vec::new();
+        for k in 0..64 {
+            let a = std::f32::consts::TAU * k as f32 / 64.0;
+            for y in [1.0f32, 0.9, 0.8, 0.7] {
+                pos.push(v3(a.cos() * 0.15, y, a.sin() * 0.1));
+            }
+        }
+        let fit: Vec<usize> = (0..pos.len()).collect();
+        let m = lathe(&pos, &fit, 1.0, 0.4, 0.1, 2.0, v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0));
+        assert!(!m.idx.is_empty());
+        for t in m.idx.chunks(3) {
+            let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+            let face = (m.pos[b] - m.pos[a]).cross(m.pos[c] - m.pos[a]);
+            assert!(face.dot(m.nrm[a] + m.nrm[b] + m.nrm[c]) > 0.0, "inward face {t:?}");
+        }
+    }
 }

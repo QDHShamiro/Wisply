@@ -61,7 +61,7 @@ def frame(w=0.5, h=0.4, b=0.03, t=0.02)
   box b h-2*b t at w/2-b/2 h/2 0 mirror x round 0.002
 
 def slats(w=0.4, h=0.3, n=5, t=0.015)
-  box w/n*0.6 h t at -w/2+w/n/2 h/2 0 rep n w/n 0 0 round 0.002
+  box w/max(n,2)*0.6 h t at -w/2+w/max(n,2)/2 h/2 0 rep max(n,2) w/max(n,2) 0 0 round 0.002
 
 def wheel(r=0.3, w=0.08)
   cyl r w rot 0 0 90 at 0 r 0 round w*0.25 mat rubber
