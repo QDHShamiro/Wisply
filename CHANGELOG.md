@@ -14,6 +14,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   request to Ember instead of the error. Switching between Claude and Ember in the middle of a chat keeps the history.
   Ember gets Claude Code's coding tools only (the full tool list is often over 100k tokens), shortened descriptions,
   the effort of Claude Code and a short work checklist. `wisply fallback stop-ember` stops it.
+- Ember thinks like Claude: its reasoning shows in Claude Code as thinking, goes back to the model during a tool loop
+  (so the model keeps its plan and its cache fits), and is taken out before the chat goes to Claude. Thinking off now
+  turns it off on Qwen3 models too, medium effort thinks fully, and the checklist adds a second look before the end.
 - `wisply ember setup` (or `wisply setup ember`) sets Ember up on any PC: it finds the RAM and the graphics card, picks
   the model that fits (Qwen4 35B, Qwen3.6 35B, Gemma 4 26B, Qwen3.5 9B or 4B), loads the pinned llama.cpp build for
   CUDA, Vulkan, Metal or the CPU and the model, each checked by sha256, going on after a break and waiting while a game

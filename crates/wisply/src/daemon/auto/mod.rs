@@ -377,6 +377,7 @@ fn retry(
         pick::rest_haiku(if busy { HAIKU_REST_BUSY } else { HAIKU_REST_REFUSED });
     }
     let mut body: Value = serde_json::from_slice(&req.body).ok()?;
+    super::relay::strip_own_thinking(&mut body);
     let mut again = chosen.decision.clone();
     again.model = pick::SONNET;
     again.effort = Some(if busy && from == pick::OPUS {
@@ -403,11 +404,15 @@ fn route(ctx: &Ctx, req: &Request) -> (Vec<u8>, Option<record::Chosen>) {
         return plain();
     }
     let Ok(mut body) = serde_json::from_slice::<Value>(&req.body) else { return plain() };
+    // Ember's thinking has no Anthropic signature: Anthropic would refuse the whole chat, so it stays on this PC.
+    let stripped = super::relay::strip_own_thinking(&mut body);
     let counting = req.path().ends_with("/count_tokens");
     let key = pick::session_key(&body, req);
     if body.get("model").and_then(Value::as_str) != Some(MODEL) {
         let seen = (!counting).then(|| record::Chosen::passed(&key, &body));
-        return (req.body.clone(), seen);
+        let out =
+            if stripped { serde_json::to_vec(&body).unwrap_or_else(|_| req.body.clone()) } else { req.body.clone() };
+        return (out, seen);
     }
     let decision = {
         let mut sessions = ctx.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -492,6 +497,36 @@ mod tests {
         let normal = std::path::PathBuf::from(user).join(".wisply");
         assert!(is_default_home(&normal));
         assert!(!is_default_home(&std::env::temp_dir().join("lt-other-home")));
+    }
+
+    #[test]
+    fn embers_thinking_never_goes_to_anthropic() {
+        let ctx = Ctx {
+            home: std::env::temp_dir().join("lt-auto-strip"),
+            upstream: String::new(),
+            record: record::Mode::Off,
+            sessions: Mutex::new(HashMap::new()),
+        };
+        let ember = serde_json::json!({"type": "thinking", "thinking": "t", "signature": "wisply-relay"});
+        let claude = serde_json::json!({"type": "thinking", "thinking": "", "signature": "EqQBCgIYAh"});
+        let body = serde_json::json!({"model": "claude-opus-5-5", "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [ember, {"type": "text", "text": "a"}]},
+            {"role": "user", "content": "go on"},
+            {"role": "assistant", "content": [claude.clone(), {"type": "text", "text": "b"}]}
+        ]});
+        let req = http::Request {
+            method: "POST".into(),
+            target: "/v1/messages".into(),
+            headers: Vec::new(),
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+        let (out, _) = route(&ctx, &req);
+        let sent: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(sent["messages"][1]["content"], serde_json::json!([{"type": "text", "text": "a"}]));
+        assert_eq!(sent["messages"][3]["content"][0], claude, "Claude's own thinking stays");
+        let plain = http::Request { body: br#"{"model":"claude-opus-5-5","messages":[]}"#.to_vec(), ..req };
+        assert_eq!(route(&ctx, &plain).0, plain.body, "nothing to take out: the bytes go on as they came");
     }
 
     /// `AUTO_TEST_PORT=47852 cargo test serve_here -- --ignored`: runs the Weiche in the foreground for a manual try.

@@ -12,6 +12,7 @@ use super::ember;
 use super::fallback;
 use super::pick::{self, Game, Need};
 use super::providers::{self, DEFAULT_BIG_CHAIN, DEFAULT_SMALL_CHAIN};
+use super::reply;
 use super::server::Request;
 use super::state;
 use super::upstream::{self, ANTHROPIC};
@@ -67,7 +68,8 @@ fn relay(out: &mut impl Write, resp: upstream::Reply) -> io::Result<()> {
 
 fn try_upstream(home: &Path, req: &Request, path: &str, out: &mut impl Write) -> Tried {
     let guarded = state::enabled();
-    match upstream::send(&upstream_base(home), &req.method, path, &req.headers, &req.body) {
+    // Thinking the relay wrote has no Anthropic signature: Anthropic would refuse the whole chat.
+    match upstream::send(&upstream_base(home), &req.method, path, &req.headers, &reply::for_anthropic(&req.body)) {
         Ok(resp) => {
             let status = resp.status().as_u16();
             if guarded && (status == RATE_LIMITED || status == OVERLOADED) {
@@ -166,7 +168,7 @@ fn answer_with_fallback(home: &Path, body: &Value, out: &mut impl Write) {
     let mut all = providers::all(&cfg);
     if let Some(effort) = ember::effort(&cfg, body).filter(|_| ember_on) {
         for p in all.iter_mut().filter(|p| p.local) {
-            p.extra["chat_template_kwargs"] = serde_json::json!({"reasoning_effort": effort});
+            p.extra["chat_template_kwargs"] = ember::template_kwargs(&effort);
         }
     }
     let model = body["model"].as_str().unwrap_or("");

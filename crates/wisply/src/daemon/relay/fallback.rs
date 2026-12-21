@@ -26,7 +26,8 @@ fn seed() -> u64 {
 }
 
 fn request_body(req: &Value, p: &Provider) -> Value {
-    let opts = Opts { vision: p.vision, max_tokens: p.max_output, strip: &p.strip };
+    // Only the model on this PC gets its own reasoning back: some cloud APIs refuse the field.
+    let opts = Opts { vision: p.vision, max_tokens: p.max_output, strip: &p.strip, reasoning: p.local };
     let mut body = wire::to_openai(req, &p.model, &opts);
     if let (Some(add), Some(out)) = (p.extra.as_object(), body.as_object_mut()) {
         out.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -50,9 +51,15 @@ pub fn head(out: &mut impl Write, status: u16, kind: &str, extra: &[(&str, Strin
     write!(out, "\r\n")
 }
 
-fn stream_reply(out: &mut impl Write, body: impl Read, model: &str, chars: usize) -> std::io::Result<()> {
+fn stream_reply(
+    out: &mut impl Write,
+    body: impl Read,
+    model: &str,
+    chars: usize,
+    thinking: bool,
+) -> std::io::Result<()> {
     head(out, 200, "text/event-stream", &[])?;
-    let mut streamer = Streamer::new(model, seed(), chars);
+    let mut streamer = Streamer::new(model, seed(), chars).with_thinking(thinking);
     let mut lines = BufReader::new(body);
     let mut line = String::new();
     loop {
@@ -80,11 +87,11 @@ fn stream_reply(out: &mut impl Write, body: impl Read, model: &str, chars: usize
     out.flush()
 }
 
-fn plain_reply(out: &mut impl Write, mut body: impl Read, model: &str) -> std::io::Result<()> {
+fn plain_reply(out: &mut impl Write, mut body: impl Read, model: &str, thinking: bool) -> std::io::Result<()> {
     let mut text = String::new();
     body.read_to_string(&mut text)?;
     let resp: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    let answer = reply::to_anthropic(&resp, model, seed()).to_string();
+    let answer = reply::to_anthropic(&resp, model, seed(), thinking).to_string();
     head(out, 200, "application/json", &[("content-length", answer.len().to_string())])?;
     out.write_all(answer.as_bytes())?;
     out.flush()
@@ -107,6 +114,7 @@ fn cool_for(p: &Provider, status: u16, retry: Option<&str>, text: &str) -> u64 {
 pub fn run(req: &Value, order: &[&Provider], out: &mut impl Write) -> Result<String, String> {
     let model = req["model"].as_str().unwrap_or("claude").to_string();
     let stream = req["stream"] == true;
+    let thinking = reply::wants_thinking(req);
     let chars = wire::prompt_chars(req);
     let mut failures = Vec::new();
     for p in order {
@@ -142,7 +150,11 @@ pub fn run(req: &Value, order: &[&Provider], out: &mut impl Write) -> Result<Str
         }
         state::count(&p.name, true);
         let reader = resp.into_body().into_reader();
-        let _ = if stream { stream_reply(out, reader, &model, chars) } else { plain_reply(out, reader, &model) };
+        let _ = if stream {
+            stream_reply(out, reader, &model, chars, thinking)
+        } else {
+            plain_reply(out, reader, &model, thinking)
+        };
         return Ok(p.name.clone());
     }
     Err(failures.join("; "))

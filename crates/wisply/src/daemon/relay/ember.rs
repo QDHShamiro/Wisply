@@ -36,11 +36,12 @@ pub const DEFAULT_TOOLS: &str =
 
 /// The "Plus" checklist on top of Claude Code's system prompt: the habits that keep a small model from guessing.
 pub const PLUS: &str = "Work like a careful senior engineer:\n\
-1. Read the code that matters before you change it, then say your plan in two or three short lines.\n\
+1. Think first: read the code that matters before you change it, then say your plan in two or three short lines.\n\
 2. Fix the cause, not the symptom. Make the smallest change that does it. Never change a test to make it pass.\n\
 3. After every change, check it for real: build, run the tests, or look at the result. Never say it works without that proof.\n\
-4. When the same check fails twice, stop and find the cause before the next try.\n\
-5. Answer short, result first.";
+4. When the same check fails twice, stop: list what you know, find the cause, then make the next try.\n\
+5. Before you finish, take a second look: reread the request and your change, and fix what is missing or wrong.\n\
+6. Answer short, result first.";
 
 struct Server {
     pid: u32,
@@ -193,7 +194,7 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 /// The reasoning effort for the model's chat template (`reasoning_effort`, as Qwen's templates take it).
-/// `ember_effort` "auto" follows Claude Code: thinking off -> off, low and medium -> low, high -> high, more -> xhigh.
+/// `ember_effort` "auto" follows Claude Code: thinking off -> off, low -> low, medium and high -> high, more -> xhigh.
 /// Empty sends nothing, any other value is sent as it is.
 pub fn effort(cfg: &Map<String, Value>, req: &Value) -> Option<String> {
     let set = config::text(cfg, "ember_effort").trim().to_ascii_lowercase();
@@ -204,13 +205,19 @@ pub fn effort(cfg: &Map<String, Value>, req: &Value) -> Option<String> {
     }
 }
 
+/// What the chat template gets: Qwen4 reads `reasoning_effort`, Qwen3.x only `enable_thinking`. Both are sent and
+/// always agree, so thinking off is off on every model (Qwen4 refuses the two when they disagree).
+pub fn template_kwargs(effort: &str) -> Value {
+    serde_json::json!({"reasoning_effort": effort, "enable_thinking": effort != "off"})
+}
+
 fn follow(req: &Value) -> &'static str {
     if matches!(req["thinking"]["type"].as_str(), None | Some("disabled")) {
         return "off";
     }
     match req["output_config"]["effort"].as_str().unwrap_or("medium") {
-        "low" | "medium" => "low",
-        "high" => "high",
+        "low" => "low",
+        "medium" | "high" => "high",
         _ => "xhigh",
     }
 }
@@ -507,12 +514,19 @@ mod tests {
         let cfg = |v: &str| -> Map<String, Value> { [("ember_effort".to_string(), json!(v))].into_iter().collect() };
         let req =
             |thinking: &str, effort: &str| json!({"thinking": {"type": thinking}, "output_config": {"effort": effort}});
-        assert_eq!(effort(&cfg("auto"), &req("adaptive", "medium")).as_deref(), Some("low"));
+        assert_eq!(effort(&cfg("auto"), &req("adaptive", "medium")).as_deref(), Some("high"));
+        assert_eq!(effort(&cfg("auto"), &req("adaptive", "low")).as_deref(), Some("low"));
         assert_eq!(effort(&cfg("auto"), &req("enabled", "high")).as_deref(), Some("high"));
         assert_eq!(effort(&cfg("auto"), &req("adaptive", "max")).as_deref(), Some("xhigh"));
         assert_eq!(effort(&cfg("auto"), &json!({})).as_deref(), Some("off"), "no thinking asked");
         assert_eq!(effort(&cfg("HIGH"), &json!({})).as_deref(), Some("high"));
         assert_eq!(effort(&cfg(""), &req("adaptive", "high")), None);
+    }
+
+    #[test]
+    fn thinking_off_reaches_qwen3_templates_too() {
+        assert_eq!(template_kwargs("off"), json!({"reasoning_effort": "off", "enable_thinking": false}));
+        assert_eq!(template_kwargs("high"), json!({"reasoning_effort": "high", "enable_thinking": true}));
     }
 
     #[test]

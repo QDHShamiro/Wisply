@@ -1,8 +1,53 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
 const CHARS_PER_TOKEN: usize = 4;
+
+/// The signature on thinking the relay writes (Ember or a free lane). Anthropic refuses it, so these blocks are taken
+/// out before a chat goes back to Claude.
+pub const SIGNATURE: &str = "wisply-relay";
+
+/// Whether the request asked for thinking: only then the model's reasoning comes back, as thinking blocks.
+pub fn wants_thinking(req: &Value) -> bool {
+    matches!(req["thinking"]["type"].as_str(), Some("enabled" | "adaptive"))
+}
+
+/// The model's reasoning in an OpenAI-style message or delta: `reasoning_content` (llama.cpp), `reasoning` (others).
+fn reasoning(part: &Value) -> Option<&str> {
+    part["reasoning_content"].as_str().or_else(|| part["reasoning"].as_str()).filter(|t| !t.is_empty())
+}
+
+/// Takes the relay's own thinking blocks out of the chat. True when one was taken.
+pub fn strip_own_thinking(req: &mut Value) -> bool {
+    let mut taken = false;
+    for m in req.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(blocks) = m.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        let before = blocks.len();
+        blocks.retain(|b| !(b["type"] == "thinking" && b["signature"] == SIGNATURE));
+        if blocks.len() < before {
+            taken = true;
+            if blocks.is_empty() {
+                blocks.push(json!({"type": "text", "text": "(no answer)"}));
+            }
+        }
+    }
+    taken
+}
+
+/// The body as Anthropic takes it: unchanged unless it holds thinking the relay wrote.
+pub fn for_anthropic(raw: &[u8]) -> Cow<'_, [u8]> {
+    let mark = SIGNATURE.as_bytes();
+    if !raw.windows(mark.len()).any(|w| w == mark) {
+        return Cow::Borrowed(raw);
+    }
+    let Ok(mut body) = serde_json::from_slice::<Value>(raw) else { return Cow::Borrowed(raw) };
+    if !strip_own_thinking(&mut body) {
+        return Cow::Borrowed(raw);
+    }
+    serde_json::to_vec(&body).map_or(Cow::Borrowed(raw), Cow::Owned)
+}
 
 pub fn stop_reason(finish: &str, has_tools: bool) -> &'static str {
     if has_tools {
@@ -19,10 +64,13 @@ pub fn message_id(seed: u64) -> String {
     format!("msg_relay{seed:016x}")
 }
 
-pub fn to_anthropic(resp: &Value, model: &str, seed: u64) -> Value {
+pub fn to_anthropic(resp: &Value, model: &str, seed: u64, thinking: bool) -> Value {
     let choice = &resp["choices"][0];
     let message = &choice["message"];
     let mut content = Vec::new();
+    if let Some(thought) = reasoning(message).filter(|t| thinking && !t.trim().is_empty()) {
+        content.push(json!({"type": "thinking", "thinking": thought, "signature": SIGNATURE}));
+    }
     if let Some(text) = message["content"].as_str().filter(|t| !t.is_empty()) {
         content.push(json!({"type": "text", "text": text}));
     }
@@ -66,6 +114,8 @@ pub struct Streamer {
     finished: bool,
     open: Option<usize>,
     text_block: Option<usize>,
+    thinking: bool,
+    think_block: Option<usize>,
     tools: BTreeMap<u64, usize>,
     next: usize,
     finish: String,
@@ -84,6 +134,8 @@ impl Streamer {
             finished: false,
             open: None,
             text_block: None,
+            thinking: false,
+            think_block: None,
             tools: BTreeMap::new(),
             next: 0,
             finish: String::new(),
@@ -92,6 +144,12 @@ impl Streamer {
             out_chars: 0,
             estimate: (prompt_chars / CHARS_PER_TOKEN) as u64,
         }
+    }
+
+    /// Passes the model's reasoning on as thinking blocks (when the request asked for thinking).
+    pub fn with_thinking(mut self, on: bool) -> Streamer {
+        self.thinking = on;
+        self
     }
 
     fn start(&mut self, out: &mut Vec<String>) {
@@ -111,8 +169,30 @@ impl Streamer {
 
     fn close(&mut self, out: &mut Vec<String>) {
         if let Some(i) = self.open.take() {
+            if self.think_block == Some(i) {
+                out.push(event(
+                    "content_block_delta",
+                    &json!({"type": "content_block_delta", "index": i, "delta": {"type": "signature_delta", "signature": SIGNATURE}}),
+                ));
+            }
             out.push(event("content_block_stop", &json!({"type": "content_block_stop", "index": i})));
         }
+    }
+
+    fn think(&mut self, text: &str, out: &mut Vec<String>) {
+        let i = match self.think_block.filter(|i| self.open == Some(*i)) {
+            Some(i) => i,
+            None => {
+                let i = self.open_block(json!({"type": "thinking", "thinking": "", "signature": ""}), out);
+                self.think_block = Some(i);
+                i
+            }
+        };
+        self.out_chars += text.len();
+        out.push(event(
+            "content_block_delta",
+            &json!({"type": "content_block_delta", "index": i, "delta": {"type": "thinking_delta", "thinking": text}}),
+        ));
     }
 
     fn open_block(&mut self, block: Value, out: &mut Vec<String>) -> usize {
@@ -175,6 +255,9 @@ impl Streamer {
             self.completion_tokens = n;
         }
         let choice = &chunk["choices"][0];
+        if let Some(thought) = reasoning(&choice["delta"]).filter(|_| self.thinking) {
+            self.think(thought, &mut out);
+        }
         if let Some(text) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
             self.text(text, &mut out);
         }
@@ -226,7 +309,7 @@ mod tests {
     fn a_plain_answer_maps_text_usage_and_end_turn() {
         let resp = json!({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 3}});
-        let out = to_anthropic(&resp, "claude-sonnet-5-5", 1);
+        let out = to_anthropic(&resp, "claude-sonnet-5-5", 1, false);
         assert_eq!(out["content"][0]["text"], "hi");
         assert_eq!(out["stop_reason"], "end_turn");
         assert_eq!(out["usage"]["input_tokens"], 12);
@@ -239,7 +322,7 @@ mod tests {
             {"id": "c1", "function": {"name": "Bash", "arguments": "{\"command\":\"ls\"}"}},
             {"id": "c2", "function": {"name": "Read", "arguments": "{broken"}}
         ]}, "finish_reason": "stop"}]});
-        let out = to_anthropic(&resp, "m", 1);
+        let out = to_anthropic(&resp, "m", 1, false);
         assert_eq!(out["stop_reason"], "tool_use");
         assert_eq!(out["content"][0]["input"]["command"], "ls");
         assert_eq!(out["content"][1]["input"], json!({}));
@@ -248,7 +331,7 @@ mod tests {
     #[test]
     fn length_maps_to_max_tokens() {
         let resp = json!({"choices": [{"message": {"content": "x"}, "finish_reason": "length"}]});
-        assert_eq!(to_anthropic(&resp, "m", 1)["stop_reason"], "max_tokens");
+        assert_eq!(to_anthropic(&resp, "m", 1, false)["stop_reason"], "max_tokens");
     }
 
     #[test]
@@ -291,5 +374,68 @@ mod tests {
             kinds(&s.end()),
             ["message_start", "content_block_start", "content_block_stop", "message_delta", "message_stop"]
         );
+    }
+
+    #[test]
+    fn reasoning_becomes_a_signed_thinking_block_first_but_only_when_asked() {
+        let resp = json!({"choices": [{"message": {"reasoning_content": "check a", "content": "a"}, "finish_reason": "stop"}]});
+        let out = to_anthropic(&resp, "m", 1, true);
+        assert_eq!(out["content"][0], json!({"type": "thinking", "thinking": "check a", "signature": SIGNATURE}));
+        assert_eq!(out["content"][1]["text"], "a");
+        let off = to_anthropic(&resp, "m", 1, false);
+        assert_eq!(off["content"].as_array().unwrap().len(), 1, "thinking off: no thinking block");
+        assert!(wants_thinking(&json!({"thinking": {"type": "adaptive"}})));
+        assert!(!wants_thinking(&json!({"thinking": {"type": "disabled"}})) && !wants_thinking(&json!({})));
+    }
+
+    #[test]
+    fn streamed_reasoning_opens_a_thinking_block_that_closes_with_a_signature() {
+        let mut s = Streamer::new("m", 1, 0).with_thinking(true);
+        let mut all = s.feed(r#"{"choices":[{"delta":{"reasoning_content":"look "}}]}"#);
+        all.extend(s.feed(r#"{"choices":[{"delta":{"reasoning_content":"first"}}]}"#));
+        all.extend(s.feed(r#"{"choices":[{"delta":{"content":"done"}}]}"#));
+        all.extend(s.end());
+        assert_eq!(
+            kinds(&all),
+            [
+                "message_start",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_delta",
+                "content_block_delta",
+                "content_block_stop",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_stop",
+                "message_delta",
+                "message_stop"
+            ]
+        );
+        assert!(all[1].contains(r#""type":"thinking""#) && all[2].contains("thinking_delta"));
+        assert!(all[4].contains("signature_delta") && all[4].contains(SIGNATURE));
+        let mut quiet = Streamer::new("m", 1, 0);
+        let events = quiet.feed(r#"{"choices":[{"delta":{"reasoning_content":"x"}}]}"#);
+        assert!(!events.concat().contains("thinking"), "not asked: the reasoning stays out");
+    }
+
+    #[test]
+    fn only_the_relays_own_thinking_is_taken_out_before_anthropic() {
+        let ours = json!({"type": "thinking", "thinking": "t", "signature": SIGNATURE});
+        let claude = json!({"type": "thinking", "thinking": "", "signature": "EqQBCgIYAh"});
+        let mut req = json!({"messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [ours.clone(), {"type": "text", "text": "a"}]},
+            {"role": "assistant", "content": [claude.clone(), {"type": "text", "text": "b"}]},
+            {"role": "assistant", "content": [ours]}
+        ]});
+        let raw = serde_json::to_vec(&req).unwrap();
+        assert!(strip_own_thinking(&mut req));
+        assert_eq!(req["messages"][1]["content"], json!([{"type": "text", "text": "a"}]));
+        assert_eq!(req["messages"][2]["content"][0], claude);
+        assert_eq!(req["messages"][3]["content"], json!([{"type": "text", "text": "(no answer)"}]), "never empty");
+        assert_eq!(serde_json::from_slice::<Value>(&for_anthropic(&raw)).unwrap(), req);
+        let plain = br#"{"messages":[{"role":"user","content":"hi"}]}"#;
+        assert!(matches!(for_anthropic(plain), Cow::Borrowed(_)));
+        assert!(!strip_own_thinking(&mut json!({"model": "m"})));
     }
 }

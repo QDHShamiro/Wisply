@@ -8,6 +8,8 @@ pub struct Opts<'a> {
     pub vision: bool,
     pub max_tokens: u64,
     pub strip: &'a [String],
+    /// Thinking blocks go back as `reasoning_content`: the model keeps its reasoning in a tool loop and its cache fits.
+    pub reasoning: bool,
 }
 
 fn blocks_text(content: &Value) -> String {
@@ -57,7 +59,7 @@ fn tool_text(block: &Value) -> String {
     if block["is_error"] == true { format!("{ERROR_PREFIX}{body}") } else { body }
 }
 
-fn assistant_message(blocks: &[Value]) -> Option<Value> {
+fn assistant_message(blocks: &[Value], reasoning: bool) -> Option<Value> {
     let text = blocks_text(&Value::Array(blocks.to_vec()));
     let calls: Vec<Value> = blocks
         .iter()
@@ -76,6 +78,11 @@ fn assistant_message(blocks: &[Value]) -> Option<Value> {
     let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
     if !calls.is_empty() {
         msg["tool_calls"] = Value::Array(calls);
+    }
+    let thought: Vec<&str> =
+        blocks.iter().filter(|b| b["type"] == "thinking").filter_map(|b| b["thinking"].as_str()).collect();
+    if reasoning && thought.iter().any(|t| !t.trim().is_empty()) {
+        msg["reasoning_content"] = json!(thought.join("\n"));
     }
     Some(msg)
 }
@@ -103,7 +110,7 @@ fn user_messages(blocks: &[Value], vision: bool, out: &mut Vec<Value>) {
     }
 }
 
-fn messages(req: &Value, vision: bool) -> Vec<Value> {
+fn messages(req: &Value, opts: &Opts) -> Vec<Value> {
     let mut out = Vec::new();
     let system = blocks_text(&req["system"]);
     if !system.is_empty() {
@@ -113,8 +120,8 @@ fn messages(req: &Value, vision: bool) -> Vec<Value> {
         let role = m["role"].as_str().unwrap_or("user");
         match (&m["content"], role) {
             (Value::String(s), _) => out.push(json!({"role": role, "content": s})),
-            (Value::Array(blocks), "assistant") => out.extend(assistant_message(blocks)),
-            (Value::Array(blocks), _) => user_messages(blocks, vision, &mut out),
+            (Value::Array(blocks), "assistant") => out.extend(assistant_message(blocks, opts.reasoning)),
+            (Value::Array(blocks), _) => user_messages(blocks, opts.vision, &mut out),
             _ => {}
         }
     }
@@ -151,7 +158,7 @@ fn tool_choice(req: &Value) -> Option<Value> {
 }
 
 pub fn to_openai(req: &Value, model: &str, opts: &Opts) -> Value {
-    let mut body = json!({"model": model, "messages": messages(req, opts.vision)});
+    let mut body = json!({"model": model, "messages": messages(req, opts)});
     if let Some(t) = tools(req, opts.strip) {
         body["tools"] = t;
         if let Some(choice) = tool_choice(req) {
@@ -193,7 +200,7 @@ mod tests {
     use super::*;
 
     fn opts() -> Opts<'static> {
-        Opts { vision: false, max_tokens: 0, strip: &[] }
+        Opts { vision: false, max_tokens: 0, strip: &[], reasoning: false }
     }
 
     #[test]
@@ -228,7 +235,7 @@ mod tests {
             "properties": {"a": {"type": "string", "additionalProperties": false}}
         }}]});
         let strip = vec!["additionalProperties".to_string()];
-        let out = to_openai(&req, "m", &Opts { vision: false, max_tokens: 0, strip: &strip });
+        let out = to_openai(&req, "m", &Opts { vision: false, max_tokens: 0, strip: &strip, reasoning: false });
         let p = &out["tools"][0]["function"]["parameters"];
         assert!(p.get("$schema").is_none() && p.get("additionalProperties").is_none());
         assert!(p["properties"]["a"].get("additionalProperties").is_none());
@@ -240,7 +247,7 @@ mod tests {
         let req = json!({"max_tokens": 64000, "stream": true, "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA"}}
         ]}]});
-        let out = to_openai(&req, "m", &Opts { vision: false, max_tokens: 8192, strip: &[] });
+        let out = to_openai(&req, "m", &Opts { vision: false, max_tokens: 8192, strip: &[], reasoning: false });
         assert_eq!(out["max_tokens"], 8192);
         assert_eq!(out["stream_options"]["include_usage"], true);
         assert_eq!(out["messages"][0]["content"], IMAGE_OMITTED);
@@ -250,5 +257,19 @@ mod tests {
     fn tool_choice_any_means_required() {
         let req = json!({"messages": [], "tools": [{"name": "t", "input_schema": {}}], "tool_choice": {"type": "any"}});
         assert_eq!(to_openai(&req, "m", &opts())["tool_choice"], "required");
+    }
+
+    #[test]
+    fn thinking_goes_back_as_reasoning_content_only_to_the_local_model() {
+        let req = json!({"messages": [
+            {"role": "user", "content": "fix it"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "read main first", "signature": "wisply-relay"},
+                {"type": "tool_use", "id": "c1", "name": "Read", "input": {"path": "main.rs"}}
+            ]}
+        ]});
+        let local = Opts { reasoning: true, ..opts() };
+        assert_eq!(to_openai(&req, "m", &local)["messages"][1]["reasoning_content"], "read main first");
+        assert!(to_openai(&req, "m", &opts())["messages"][1].get("reasoning_content").is_none(), "cloud lane");
     }
 }

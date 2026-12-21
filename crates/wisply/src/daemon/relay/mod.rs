@@ -27,6 +27,7 @@ pub fn run(d: &Daemon, c: &Call) -> Result<Out, Fail> {
 }
 
 pub use ember::{DEFAULT_TOOLS as EMBER_TOOLS, MODEL as EMBER_MODEL, loading_mark as ember_loading_mark};
+pub use reply::strip_own_thinking;
 
 /// The relay's free lane, where a `ember` request goes: the relay is started for it when it is not up yet.
 pub fn ember_lane(home: &std::path::Path) -> Result<String, String> {

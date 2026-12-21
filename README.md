@@ -367,8 +367,11 @@ Wisply starts the server on the first request (only with `ember_ram_mb`, 20 GB b
 it. Claude Code sends every tool it has, often more than 100k tokens with MCP servers, so Ember keeps only the tools in
 `ember_tools` plus the ones the chat already used and shortens long descriptions (`ember_tool_chars`); the prompt start
 then stays the same, so the next turn answers fast. What you send to Ember never goes to a provider on the internet,
-and the status line shows `Ember` or `Auto→Ember`, with "loading…" while the model starts. `ember_effort auto` follows Claude Code's effort (medium becomes
-low), `ember_plus off` drops the short work checklist Ember gets on top of the system prompt. Claude Code compacts the
+and the status line shows `Ember` or `Auto→Ember`, with "loading…" while the model starts. Ember thinks like Claude: its reasoning shows in
+Claude Code as thinking (Ctrl+O shows it in full), goes back to the model during a tool loop, and is taken out before a
+chat goes back to Claude, since Anthropic only takes its own thinking. `ember_effort auto` follows Claude Code (thinking
+off turns it off, low stays low, medium and high become high), `ember_plus off` drops the short work checklist Ember
+gets on top of the system prompt (plan first, check every change for real, a second look before the end). Claude Code compacts the
 chat before it outgrows `fallback_local_ctx` (64k by default).
 
 Claude Code allows Remote Control only in a session that talks to api.anthropic.com itself, so `/remote-control`
