@@ -41,6 +41,10 @@ Rules:
   an open casual jacket without a tie = jacket; a knit cap = hat=beanie. Hair: big curly or afro
   hair = curly; open hair to the chin or shoulders = shoulder; open hair below the shoulders = long;
   hair tied back in a tail = ponytail; a single plait = braid; a knot on top = bun.
+  Shoes: shoes=sneaker|dress|boot|flat|shoe:#hex (sneaker = trainers with a white sole; dress = smooth
+  leather; boot = up the calf; flat = ballet flats). Worn things that show: a chain or pendant =
+  necklace=#hex (add :long if it reaches the chest), a ribbon bow = bow=#hex (in the hair) or
+  bow=neck:#hex (at the collar), a shoulder or crossbody bag = bag=#hex.
   Visible trims: a high or white collar = collar=#hex, white sleeve cuffs = cuffs=#hex, a belt or
   waistband = belt=#hex.
   A visible fabric pattern goes after the colour: top=coat:#2a2a30:pinstripe (also plaid, denim, knit,

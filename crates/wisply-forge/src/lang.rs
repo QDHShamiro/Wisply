@@ -913,7 +913,7 @@ impl Interp<'_> {
     /// `human [name] height=1.75 sex=male age=30 muscle=0.5 weight=0.5 skin=#c99 hair=short:#321
     /// top=tshirt:#246 bottom=pants:#333 shoes=#222 eyes=#543 arms=0 at=x,y,z turn=0`
     fn human_stmt(&mut self, l: &Line) -> Res<()> {
-        use crate::human::{BEARDS, BOTTOMS, GLASSES, HAIRS, HATS, PATTERNS, TOPS};
+        use crate::human::{BEARDS, BOTTOMS, GLASSES, HAIRS, HATS, PATTERNS, SHOES, TOPS};
         let mut h = crate::human::HumanSpec { line: l.no as usize, ..Default::default() };
         let mut rest = &l.toks[1..];
         if let Some(t) = rest.first()
@@ -978,7 +978,18 @@ impl Interp<'_> {
                 "caucasian" | "european" => h.mix[2] = num(self, &v)?,
                 "skin" => h.skin = col(self, &v, h.skin),
                 "eyes" => h.eyes_col = col(self, &v, h.eyes_col),
-                "shoes" => h.shoes_col = col(self, &v, h.shoes_col),
+                "shoes" | "shoe" => kind_col(self, &v, SHOES, &mut h.shoes, &mut h.shoes_col),
+                "necklace" | "chain" => {
+                    let long = v.split(':').any(|x| x.eq_ignore_ascii_case("long"));
+                    let c: String = v.split(':').filter(|x| !x.eq_ignore_ascii_case("long")).collect::<Vec<_>>().join(":");
+                    h.necklace = Some((if c.is_empty() { [0.83, 0.68, 0.3] } else { col(self, &c, [0.83, 0.68, 0.3]) }, long));
+                }
+                "bow" => {
+                    let neck = v.split(':').any(|x| x.eq_ignore_ascii_case("neck"));
+                    let c: String = v.split(':').filter(|x| !x.eq_ignore_ascii_case("neck") && !x.eq_ignore_ascii_case("hair")).collect::<Vec<_>>().join(":");
+                    h.bow = Some((if c.is_empty() { [0.7, 0.1, 0.12] } else { col(self, &c, [0.7, 0.1, 0.12]) }, neck));
+                }
+                "bag" => h.bag = Some(col(self, &v, [0.35, 0.22, 0.14])),
                 "hair" => kind_col(self, &v, HAIRS, &mut h.hair, &mut h.hair_col),
                 "top" => {
                     let (v, p) = pat_of(&v);
@@ -1024,7 +1035,7 @@ impl Interp<'_> {
                 _ => self.warn(
                     l,
                     format!(
-                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= arms= at= turn= face=)",
+                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= necklace= bow= bag= arms= at= turn= face=)",
                         t.s
                     ),
                 ),

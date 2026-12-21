@@ -14,6 +14,8 @@ mod cloth;
 mod decimate;
 pub mod face;
 mod hair;
+mod wear;
+pub use wear::SHOES;
 use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
 pub use decimate::decimate_mesh;
 
@@ -240,6 +242,14 @@ pub struct HumanSpec {
     pub bottom: String,
     pub bottom_col: [f32; 3],
     pub shoes_col: [f32; 3],
+    /// shoe|sneaker|dress|boot|flat
+    pub shoes: String,
+    /// a chain around the neck (colour, long)
+    pub necklace: Option<([f32; 3], bool)>,
+    /// a bow in the hair or at the neck (colour, at the neck)
+    pub bow: Option<([f32; 3], bool)>,
+    /// a crossbody bag
+    pub bag: Option<[f32; 3]>,
     pub eyes_col: [f32; 3],
     /// none|stubble|short|full
     pub beard: String,
@@ -292,6 +302,10 @@ impl Default for HumanSpec {
             bottom: "pants".into(),
             bottom_col: [0.18, 0.2, 0.25],
             shoes_col: [0.13, 0.13, 0.13],
+            shoes: "shoe".into(),
+            necklace: None,
+            bow: None,
+            bag: None,
             eyes_col: [0.35, 0.27, 0.19],
             beard: "none".into(),
             beard_col: [0.23, 0.16, 0.11],
@@ -825,18 +839,20 @@ pub fn build_at(
             _ => torso || (c == "upperarm" && t < 0.5),
         }
     };
+    // a boot shaft reaches half up the calf (trousers are tucked in), a shoe covers the ankle
+    let shaft = if spec.shoes == "boot" { 0.5 } else { 0.9 };
     let in_bottom = |v: usize| -> bool {
         let (c, t) = (&class[v].0, class[v].1);
         let hips = is(v, &["pelvis", "spine_01", "spine_02"]) && pos[v].y < waist + 0.03;
         match bottom {
             "shorts" => hips || (c == "thigh" && t < 0.6),
             "skirt" | "longskirt" | "gown" => hips || (c == "thigh" && t < 0.25),
-            _ => hips || c == "thigh" || (c == "calf" && t < 0.9),
+            _ => hips || c == "thigh" || (c == "calf" && t < shaft),
         }
     };
     let in_shoe = |v: usize| -> bool {
         let (c, t) = (&class[v].0, class[v].1);
-        c == "foot" || c == "ball" || (c == "calf" && t >= 0.9)
+        c == "foot" || c == "ball" || (c == "calf" && t >= shaft)
     };
     // 8. pieces
     let mut pieces: Vec<Piece> = Vec::new();
@@ -1109,16 +1125,51 @@ pub fn build_at(
             mesh: make_mesh(a, &pos, &sn, &sk, 0.006),
         });
     }
-    let sf = pick(&si);
-    let (cp, cn) = cloth(&pos, &sf, 20);
-    pieces.push(Piece {
-        pattern: None,
-        what: "shoes",
-        color: spec.shoes_col,
-        rough: 0.6,
-        double_sided: true,
-        mesh: make_mesh(a, &cp, &cn, &sf, 0.016),
-    });
+    // shoes: one lofted shoe per foot over the points the shoe faces cover
+    {
+        let mut on = vec![false; nv];
+        for &i in &si {
+            for x in corners(bodyf[i]) {
+                on[x.0 as usize] = true;
+            }
+        }
+        let kind = spec.shoes.as_str();
+        let sc = spec.shoes_col;
+        let lum = 0.3 * sc[0] + 0.59 * sc[1] + 0.11 * sc[2];
+        let sole_col = match kind {
+            "sneaker" if lum > 0.8 => [0.82, 0.82, 0.8],
+            "sneaker" => [0.93, 0.93, 0.91],
+            "dress" | "flat" => sc.map(|x| x * 0.55),
+            _ => [0.09, 0.08, 0.075],
+        };
+        let lace_col = if kind == "sneaker" { if lum > 0.8 { [0.95; 3] } else { [0.92, 0.92, 0.9] } } else { sc.map(|x| x * 0.6) };
+        let (mut up, mut so, mut la) = (Mesh::default(), Mesh::default(), Mesh::default());
+        for sd in ["_l", "_r"] {
+            let (Some(fb), Some(bb)) = (bi(&format!("foot{sd}")), bi(&format!("ball{sd}"))) else { continue };
+            let other = bi(&format!("foot{}", if sd == "_l" { "_r" } else { "_l" })).map(|o| head[o]).unwrap_or(head[fb]);
+            let mine = |v: usize| on[v] && (pos[v] - head[fb]).len() <= (pos[v] - other).len();
+            // a boot shaft is a tube of its own around the calf, the shoe is lofted over the foot
+            let leg = |v: usize| class[v].0 == "calf" && class[v].1 < 0.9;
+            let pts: Vec<V3> = (0..nv).filter(|&v| mine(v) && !leg(v)).map(|v| pos[v]).collect();
+            if pts.len() < 8 {
+                continue;
+            }
+            let calf: Vec<V3> = (0..nv).filter(|&v| mine(v) && leg(v)).map(|v| pos[v]).collect();
+            if calf.len() > 8 {
+                up.append(&wear::shaft(&calf));
+            }
+            let shoe = wear::shoe(&pts, head[bb] - head[fb], kind);
+            up.append(&shoe.upper);
+            so.append(&shoe.sole);
+            la.append(&shoe.laces);
+        }
+        let rough = if kind == "dress" { 0.32 } else { 0.62 };
+        pieces.push(Piece { pattern: None, what: "shoes", color: sc, rough, double_sided: false, mesh: up });
+        pieces.push(Piece { pattern: None, what: "sole", color: sole_col, rough: 0.8, double_sided: false, mesh: so });
+        if !la.pos.is_empty() {
+            pieces.push(Piece { pattern: None, what: "laces", color: lace_col, rough: 0.85, double_sided: false, mesh: la });
+        }
+    }
     // hair
     let rel = |v: usize| {
         let d = pos[v] - eye_c;
@@ -1285,6 +1336,50 @@ pub fn build_at(
             mesh: m,
         });
     }
+    // worn on top: a necklace, a bow, a bag; they lie on the body and the clothes
+    if spec.necklace.is_some() || spec.bow.is_some() || spec.bag.is_some() {
+        let limb = |v: usize| {
+            let c = &class[v].0;
+            ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
+        };
+        let mut cloth_pts: Vec<V3> = body_verts.iter().copied().filter(|&v| !limb(v)).map(|v| pos[v]).collect();
+        let mut hair_pts: Vec<V3> = body_verts.iter().copied().filter(|&v| class[v].0 == "head").map(|v| pos[v]).collect();
+        for p in &pieces {
+            match p.what {
+                "hair" => hair_pts.extend_from_slice(&p.mesh.pos),
+                "skin" | "face" | "eye" | "iris" | "pupil" | "glasses" | "beard" => {}
+                _ => cloth_pts.extend_from_slice(&p.mesh.pos),
+            }
+        }
+        let on_body = wear::Surface { pts: &cloth_pts };
+        if let Some((col, long)) = spec.necklace {
+            let m = wear::necklace(&on_body, neck, fwd, side, long);
+            pieces.push(Piece { pattern: None, what: "necklace", color: col, rough: 0.3, double_sided: false, mesh: m });
+        }
+        if let Some((col, at_neck)) = spec.bow {
+            let m = if at_neck {
+                let c = on_body.project(v3(neck.x, neck.y + 0.015, neck.z), fwd, 0.004);
+                wear::bow(c + fwd * 0.009, fwd, side, 0.75)
+            } else {
+                let on_head = wear::Surface { pts: &hair_pts };
+                let c = on_head.project(v3(eye_c.x, eye_c.y + 0.04, eye_c.z) - fwd * 0.03, fwd * -1.0, 0.004);
+                wear::bow(c - fwd * 0.009, fwd * -1.0, side, 1.0)
+            };
+            pieces.push(Piece { pattern: None, what: "bow", color: col, rough: 0.7, double_sided: false, mesh: m });
+        }
+        if let Some(col) = spec.bag {
+            let hip = bi("pelvis").map(|b| head[b]).unwrap_or(v3(neck.x, waist - 0.1, neck.z));
+            let axis = |y: f32| {
+                let t = ((y - hip.y) / (neck.y - hip.y).max(0.1)).clamp(0.0, 1.0);
+                let c = hip.lerp(neck, t);
+                v3(c.x, y, c.z)
+            };
+            let f = wear::BagFrame { fwd, side, hip: hip.y, waist, chest: chest.y, neck };
+            let (body, strap) = wear::bag(&on_body, &f, &axis);
+            pieces.push(Piece { pattern: None, what: "bag", color: col, rough: 0.55, double_sided: false, mesh: body });
+            pieces.push(Piece { pattern: None, what: "strap", color: col.map(|x| x * 0.8), rough: 0.6, double_sided: false, mesh: strap });
+        }
+    }
     // eyes: sclera, iris, pupil by the angle from the view direction
     let mut eye = [Vec::new(), Vec::new(), Vec::new()];
     for g in [G_EYE_L, G_EYE_R] {
@@ -1376,6 +1471,16 @@ pub fn build_at(
                 }
             }
         }
+    }
+    // the soles stand on the floor
+    let floor = pieces.iter().flat_map(|p| p.mesh.pos.iter().map(|q| q.y)).fold(0f32, f32::min);
+    if floor < -1e-4 {
+        let dy = v3(0.0, -floor, 0.0);
+        for p in pieces.iter_mut() {
+            p.mesh.pos.iter_mut().for_each(|q| *q += dy);
+        }
+        skin.ref_pos.iter_mut().for_each(|q| *q += dy);
+        skin.bones.iter_mut().filter(|b| b.name != "Root").for_each(|b| b.head += dy);
     }
     let height = (hi - lo) * s;
     // patterned fabric: the texture preset and UVs in metres, wrapped around the body
@@ -1558,6 +1663,35 @@ mod tests {
     }
 
     #[test]
+    fn boots_a_necklace_a_bow_and_a_bag_are_built() {
+        if asset().is_err() {
+            return;
+        }
+        let spec = HumanSpec {
+            shoes: "boot".into(),
+            necklace: Some(([0.8, 0.7, 0.3], true)),
+            bow: Some(([0.7, 0.1, 0.1], false)),
+            bag: Some([0.4, 0.25, 0.15]),
+            hair: "ponytail".into(),
+            ..Default::default()
+        };
+        let mut w = Vec::new();
+        let p = build(&spec, Some(GAME_TRIS), &mut w).expect("build");
+        for need in ["shoes", "sole", "necklace", "bow", "bag", "strap"] {
+            assert!(p.pieces.iter().any(|x| x.what == need), "missing {need}");
+        }
+        // the boot shaft reaches up the calf
+        let top = p.pieces.iter().filter(|x| x.what == "shoes").flat_map(|x| x.mesh.pos.iter().map(|q| q.y)).fold(0f32, f32::max);
+        assert!(top > 0.2, "boot top {top}");
+        // the hair bow sits behind the head
+        let bow = &p.pieces.iter().find(|x| x.what == "bow").expect("bow").mesh;
+        let by = bow.pos.iter().map(|q| q.y).sum::<f32>() / bow.pos.len() as f32;
+        assert!(by > 1.5, "bow at {by}");
+        let tris: usize = p.pieces.iter().map(|x| x.mesh.tri_count()).sum();
+        assert!(tris <= GAME_TRIS, "game tris {tris}");
+    }
+
+    #[test]
     fn person_has_height_bones_and_clothes() {
         if asset().is_err() {
             eprintln!("human.bin missing - skipped");
@@ -1570,8 +1704,11 @@ mod tests {
             assert!((p.height - h).abs() < 0.005, "height {} vs {h}", p.height);
             let skin = p.pieces.iter().find(|x| x.what == "skin").unwrap();
             let (lo, hi) = skin.mesh.pos.iter().fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q.y), a.1.max(q.y)));
-            assert!(lo > -0.01 && hi < h + 0.01);
-            for need in ["top", "bottom", "shoes", "hair"] {
+            // the person stands on the shoe soles: lifted by about a sole
+            assert!(lo > 0.005 && hi < h + 0.035, "skin {lo}..{hi}");
+            let floor = p.pieces.iter().flat_map(|x| x.mesh.pos.iter().map(|q| q.y)).fold(f32::MAX, f32::min);
+            assert!(floor.abs() < 1e-3, "floor {floor}");
+            for need in ["top", "bottom", "shoes", "sole", "laces", "hair"] {
                 assert!(p.pieces.iter().any(|x| x.what == need), "missing {need}");
             }
             assert_eq!(p.skin.bones.len(), 53);

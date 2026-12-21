@@ -91,13 +91,13 @@ impl Radial {
     }
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
+pub(super) fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// Flip triangles whose face normal points towards `inner(centroid)`.
-fn orient(m: &mut Mesh, inner: &dyn Fn(V3) -> V3) {
+pub(super) fn orient(m: &mut Mesh, inner: &dyn Fn(V3) -> V3) {
     for t in m.idx.chunks_exact_mut(3) {
         let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
         let n = (b - a).cross(c - a);
@@ -108,7 +108,7 @@ fn orient(m: &mut Mesh, inner: &dyn Fn(V3) -> V3) {
     }
 }
 
-fn normals(m: &mut Mesh) {
+pub(super) fn normals(m: &mut Mesh) {
     let mut n = vec![V3::ZERO; m.pos.len()];
     for t in m.idx.chunks_exact(3) {
         let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
