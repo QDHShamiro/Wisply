@@ -13,7 +13,7 @@ pub struct Settings {
     pub idle_s: u64,
     pub threads: usize,
     pub game_mode: String,
-    pub start_mb: [u64; 3],
+    pub start_mb: [u64; 4],
 }
 
 fn num(cfg: &Map<String, Value>, key: &str, fallback: i64) -> i64 {
@@ -36,6 +36,7 @@ pub fn index(kind: Kind) -> usize {
         Kind::Llm => 0,
         Kind::Asr => 1,
         Kind::Embed => 2,
+        Kind::Rerank => 3,
     }
 }
 
@@ -61,6 +62,7 @@ pub fn settings(home: &Path) -> Settings {
             start_of(&own, "local_llm_start_mb", Kind::Llm),
             start_of(&own, "local_asr_start_mb", Kind::Asr),
             start_of(&own, "local_embed_start_mb", Kind::Embed),
+            start_of(&own, "local_rerank_start_mb", Kind::Rerank),
         ],
     }
 }

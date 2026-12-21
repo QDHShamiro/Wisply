@@ -28,7 +28,8 @@ pub struct State {
     pub llm: Option<Slot>,
     pub asr: Option<Slot>,
     pub embed: Option<Slot>,
-    pub seen: [u64; 3],
+    pub rerank: Option<Slot>,
+    pub seen: [u64; 4],
 }
 
 pub fn now() -> f64 {
@@ -70,7 +71,8 @@ impl State {
             llm: v.get("llm").and_then(slot_from),
             asr: v.get("asr").and_then(slot_from),
             embed: v.get("embed").and_then(slot_from),
-            seen: [seen("llm"), seen("asr"), seen("embed")],
+            rerank: v.get("rerank").and_then(slot_from),
+            seen: [seen("llm"), seen("asr"), seen("embed"), seen("rerank")],
         }
     }
 
@@ -79,7 +81,8 @@ impl State {
             "llm": self.llm.as_ref().map(slot_json),
             "asr": self.asr.as_ref().map(slot_json),
             "embed": self.embed.as_ref().map(slot_json),
-            "seen": {"llm": self.seen[0], "asr": self.seen[1], "embed": self.seen[2]},
+            "rerank": self.rerank.as_ref().map(slot_json),
+            "seen": {"llm": self.seen[0], "asr": self.seen[1], "embed": self.seen[2], "rerank": self.seen[3]},
         })
         .to_string()
     }
@@ -89,6 +92,7 @@ impl State {
             Kind::Llm => self.llm.as_ref(),
             Kind::Asr => self.asr.as_ref(),
             Kind::Embed => self.embed.as_ref(),
+            Kind::Rerank => self.rerank.as_ref(),
         }
     }
 
@@ -97,6 +101,7 @@ impl State {
             Kind::Llm => self.llm.as_mut(),
             Kind::Asr => self.asr.as_mut(),
             Kind::Embed => self.embed.as_mut(),
+            Kind::Rerank => self.rerank.as_mut(),
         }
     }
 
@@ -105,6 +110,7 @@ impl State {
             Kind::Llm => self.llm = slot,
             Kind::Asr => self.asr = slot,
             Kind::Embed => self.embed = slot,
+            Kind::Rerank => self.rerank = slot,
         }
     }
 
@@ -137,7 +143,7 @@ mod tests {
             Kind::Embed,
             Some(Slot { pid: 13, port: 4001, used: 6.5, mb: 700, started: 2.0, flight: 0, flight_at: 0.0 }),
         );
-        s.seen = [640, 0, 700];
+        s.seen = [640, 0, 700, 0];
         let back = State::parse(&s.render());
         assert_eq!(back, s);
         assert_eq!(back.running().len(), 2);
