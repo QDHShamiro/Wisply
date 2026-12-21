@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-21
+
 ### Added
 - Spark learns from picks. When a missed click, hover or type names the three closest controls and you then pick one
   by its ref, or Spark's own pick works, Wisply keeps the words and the control for that site
