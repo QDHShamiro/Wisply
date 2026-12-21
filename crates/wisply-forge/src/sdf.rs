@@ -245,7 +245,8 @@ impl Field {
                 l.dist(p)
             } else if l.op == Op::Sub {
                 let bd = l.bounds.dist(p);
-                if bd > self.k + 1e-4 && bd > -d {
+                // smax(d, -e, k) == d once -e <= d - k, and e >= bd
+                if bd > self.k - d + 1e-4 {
                     continue;
                 }
                 l.dist(p)
@@ -306,38 +307,68 @@ fn cell_size(size: V3, feat: V3, detail: Detail) -> V3 {
 /// axis aligned only constrains the axes it is thin along (a flat disc needs fine cells in its
 /// thickness only); anything else constrains all three axes with its smallest feature.
 fn part_features(part: &Part) -> V3 {
+    part.bodies.iter().fold(V3::splat(f32::MAX), |f, b| f.min(body_features(b)))
+}
+
+/// Thinnest extent of one body along each world axis (over all its copies).
+fn body_features(b: &crate::scene::Body) -> V3 {
     let mut feat = V3::splat(f32::MAX);
-    for b in &part.bodies {
-        let local = match b.prim {
-            Prim::Box { w, h, d } => Some([w, h, d]),
-            Prim::Sphere { r } => Some([2.0 * r; 3]),
-            Prim::Cyl { r, h } => Some([2.0 * r, h, 2.0 * r]),
-            Prim::Cone { r1, r2, h } => Some([2.0 * r1.max(r2), h, 2.0 * r1.max(r2)]),
-            _ => None,
-        };
-        for c in &b.copies {
-            let (s, _) = c.scale_range();
-            let iso = b.prim.min_feature() * s;
-            let mut f = V3::splat(iso);
-            if let Some(l) = local {
-                // every world axis gets the smallest local extent that leans into it
-                // (a permutation keeps the exact widths, a turn about Y keeps the thin Y)
-                let mut w = [f32::MAX; 3];
-                for j in 0..3 {
-                    let col = [c.m[0][j], c.m[1][j], c.m[2][j]];
-                    let len = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt();
-                    for r in 0..3 {
-                        if col[r].abs() > len * 0.02 {
-                            w[r] = w[r].min(l[j] * len);
-                        }
+    let local = match b.prim {
+        Prim::Box { w, h, d } => Some([w, h, d]),
+        Prim::Sphere { r } => Some([2.0 * r; 3]),
+        Prim::Cyl { r, h } => Some([2.0 * r, h, 2.0 * r]),
+        Prim::Cone { r1, r2, h } => Some([2.0 * r1.max(r2), h, 2.0 * r1.max(r2)]),
+        _ => None,
+    };
+    for c in &b.copies {
+        let (s, _) = c.scale_range();
+        let iso = b.prim.min_feature() * s;
+        let mut f = V3::splat(iso);
+        if let Some(l) = local {
+            // every world axis gets the smallest local extent that leans into it
+            // (a permutation keeps the exact widths, a turn about Y keeps the thin Y)
+            let mut w = [f32::MAX; 3];
+            for j in 0..3 {
+                let col = [c.m[0][j], c.m[1][j], c.m[2][j]];
+                let len = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt();
+                for r in 0..3 {
+                    if col[r].abs() > len * 0.02 {
+                        w[r] = w[r].min(l[j] * len);
                     }
                 }
-                f = v3(w[0], w[1], w[2]).max(V3::splat(iso));
             }
-            feat = feat.min(f);
+            f = v3(w[0], w[1], w[2]).max(V3::splat(iso));
         }
+        feat = feat.min(f);
     }
     feat
+}
+
+/// Warnings for add-bodies thinner than ~1.5 cells of the grid the part gets (the grid is capped,
+/// so a thin wall in a big blended part can tear or vanish).
+pub fn thin_warnings(part: &Part) -> Vec<crate::diag::Diag> {
+    let field = Field::from_part(part);
+    let h = cell_size(field.bounds.size(), part_features(part), part.detail);
+    let mut out = Vec::new();
+    for b in part.bodies.iter().filter(|b| b.op == Op::Add) {
+        let f = body_features(b);
+        let r = [f.x / h.x, f.y / h.y, f.z / h.z];
+        let ax = (0..3).min_by(|&x, &y| r[x].total_cmp(&r[y])).unwrap_or(0);
+        if r[ax] < 1.5 {
+            let mm = |x: f32| (x * 1000.0 * 10.0).round() / 10.0;
+            out.push(crate::diag::Diag::warn(
+                &b.file,
+                b.line,
+                format!(
+                    "{} mm thin, under the {} mm smooth grid of part '{}': may tear - thicken it, own part or no ~blend",
+                    mm([f.x, f.y, f.z][ax]),
+                    mm([h.x, h.y, h.z][ax]),
+                    part.name
+                ),
+            ));
+        }
+    }
+    out
 }
 
 /// Mesh a part on the SDF path. Returns a closed shell.
@@ -1264,6 +1295,42 @@ mod tests {
         assert!(raw.is_closed());
         let b = raw.bounds();
         assert!((b.max.x - 0.4).abs() < 0.005, "{b:?}");
+    }
+
+    #[test]
+    fn smooth_subtract_cull_is_exact() {
+        // a big box minus a small box with a wide blend: inside the material near the hole
+        // the culled field must equal the plain fold over all leaves
+        let p = part(
+            vec![
+                (Op::Add, Prim::Box { w: 1.0, h: 1.0, d: 1.0 }, Xf::IDENTITY, 0.0),
+                (Op::Sub, Prim::Box { w: 0.2, h: 0.2, d: 0.2 }, Xf::translate(v3(0.3, 0.0, 0.0)), 0.0),
+            ],
+            0.1,
+        );
+        let f = Field::from_part(&p);
+        for i in 0..200 {
+            let x = -0.5 + i as f32 * 0.005;
+            let q = v3(x, 0.02, 0.0);
+            let plain = smax(f.leaves[0].dist(q), -f.leaves[1].dist(q), f.k);
+            assert!((f.dist(q) - plain).abs() < 1e-5, "x={x}: {} vs {plain}", f.dist(q));
+        }
+    }
+
+    #[test]
+    fn thin_wall_in_smooth_part_warns() {
+        let thin = part(
+            vec![
+                (Op::Add, Prim::Sphere { r: 0.5 }, Xf::IDENTITY, 0.0),
+                (Op::Add, Prim::Box { w: 0.002, h: 0.5, d: 0.5 }, Xf::translate(v3(0.5, 0.0, 0.0)), 0.0),
+            ],
+            0.02,
+        );
+        let w = thin_warnings(&thin);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].msg.contains("2 mm thin"), "{}", w[0].msg);
+        let ok = part(vec![(Op::Add, Prim::Sphere { r: 0.5 }, Xf::IDENTITY, 0.0)], 0.02);
+        assert!(thin_warnings(&ok).is_empty());
     }
 
     #[test]

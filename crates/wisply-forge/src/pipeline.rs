@@ -254,12 +254,19 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
     let t0 = std::time::Instant::now();
     let prof = std::env::var_os("FORGE_PROF").is_some();
     // mesh parts in parallel (each part independent)
-    let raws: Vec<Vec<(usize, Raw, bool)>> = {
+    let raws: Vec<(Vec<(usize, Raw, bool)>, Vec<Diag>)> = {
         let parts = &scene.parts;
         use rayon::prelude::*;
         let unit = scene_size(scene);
         parts.par_iter().map(|p| mesh_part_groups(p, unit)).collect()
     };
+    let raws: Vec<Vec<(usize, Raw, bool)>> = raws
+        .into_iter()
+        .map(|(g, w)| {
+            diags.extend(w);
+            g
+        })
+        .collect();
     if prof {
         eprintln!("parts meshed {:?}", t0.elapsed());
     }
@@ -376,7 +383,8 @@ fn scene_size(scene: &Scene) -> f32 {
 }
 
 /// Mesh one part. `unit` is the longest side of the whole model.
-pub fn mesh_part_groups(part: &Part, unit: f32) -> Vec<(usize, Raw, bool)> {
+pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec<Diag>) {
+    let mut warns = Vec::new();
     let det = detail_f(part.detail);
     let mut out: Vec<(usize, Raw, bool)> = Vec::new();
     let mut sdf_bodies = vec![false; part.bodies.len()];
@@ -454,6 +462,7 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> Vec<(usize, Raw, bool)> {
         sub.bodies = part.bodies.iter().enumerate().filter(|(i, _)| sdf_bodies[*i]).map(|(_, b)| b.clone()).collect();
         let idx: Vec<usize> = (0..part.bodies.len()).filter(|i| sdf_bodies[*i]).collect();
         if sub.bodies.iter().any(|b| b.op == Op::Add) {
+            warns = sdf::thin_warnings(&sub);
             let (raw, field) = sdf::mesh_part(&sub);
             // split triangles by nearest body when bodies carry their own materials
             let has_mats = sub.bodies.iter().any(|b| b.mat.is_some());
@@ -480,7 +489,7 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> Vec<(usize, Raw, bool)> {
             }
         }
     }
-    out
+    (out, warns)
 }
 
 fn overlaps(a: &Aabb, b: &Aabb) -> bool {
