@@ -10,3 +10,4 @@ graphify-out/
 bin/
 mcpb/stage/
 mcpb/*.mcpb
+__pycache__/
