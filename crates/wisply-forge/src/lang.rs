@@ -1008,13 +1008,23 @@ impl Interp<'_> {
                     }
                     h.at = crate::math::v3(n[0], n[1], n[2]);
                 }
+                "face" => {
+                    let Some((path, pts)) = v.rsplit_once('@') else {
+                        return Err(self.err(l, &t, "face needs photo@lx,ly,rx,ry,mx,my", "face=photo1.png@0.45,0.12,0.52,0.12,0.485,0.17"));
+                    };
+                    let n: Vec<f32> = pts.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    let Ok(n6) = <[f32; 6]>::try_from(n.as_slice()) else {
+                        return Err(self.err(l, &t, "face needs 6 numbers after @ (eye, eye, mouth as x,y fractions)", "face=photo1.png@0.45,0.12,0.52,0.12,0.485,0.17"));
+                    };
+                    h.face = Some((path.trim_matches('"').to_string(), n6));
+                }
                 "tpose" => h.arms = 0.0,
                 "apose" => h.arms = 45.0,
                 "relaxed" => h.arms = 75.0,
                 _ => self.warn(
                     l,
                     format!(
-                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= arms= at= turn=)",
+                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= arms= at= turn= face=)",
                         t.s
                     ),
                 ),

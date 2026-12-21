@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 mod cloth;
 mod decimate;
+pub mod face;
 use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
 pub use decimate::decimate_mesh;
 
@@ -265,6 +266,8 @@ pub struct HumanSpec {
     pub morphs: Vec<(String, f32)>,
     pub at: V3,
     pub turn: f32,
+    /// `face=photo.png@lx,ly,rx,ry,mx,my`: photo path (beside the .forge) and the eye/mouth points
+    pub face: Option<(String, [f32; 6])>,
 }
 
 impl Default for HumanSpec {
@@ -306,6 +309,7 @@ impl Default for HumanSpec {
             morphs: Vec::new(),
             at: V3::ZERO,
             turn: 0.0,
+            face: None,
         }
     }
 }
@@ -544,6 +548,8 @@ pub struct Piece {
 
 pub struct Person {
     pub pieces: Vec<Piece>,
+    /// the texture of the `face` piece (size, RGBA8 sRGB)
+    pub face_tex: Option<(usize, Vec<u8>)>,
     pub skin: Skin,
     /// body height sole to crown after scaling (metres)
     pub height: f32,
@@ -584,6 +590,16 @@ fn mean(pos: &[V3], idx: &[u16]) -> V3 {
 
 /// Build one person. `budget` = max triangles (None = full detail).
 pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -> Result<Person, String> {
+    build_at(spec, std::path::Path::new("."), budget, warns)
+}
+
+/// `build` with the folder that relative photo paths start from.
+pub fn build_at(
+    spec: &HumanSpec,
+    dir: &std::path::Path,
+    budget: Option<usize>,
+    warns: &mut Vec<String>,
+) -> Result<Person, String> {
     let a = asset()?;
     let nv = a.pos.len();
     // 1. shape: macro targets, then morphs
@@ -841,7 +857,31 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
     for &i in ti.iter().chain(&bi_).chain(&si) {
         used[i] = true;
     }
-    let body: Vec<&[(u16, u16); 4]> = (0..bodyf.len()).filter(|&i| !used[i]).map(|i| bodyf[i]).collect();
+    let mut body: Vec<&[(u16, u16); 4]> = (0..bodyf.len()).filter(|&i| !used[i]).map(|i| bodyf[i]).collect();
+    // the face of a photo on the front of the head: its own piece with the photo texture
+    let mut face_tex = None;
+    let mut face_f: Vec<&[(u16, u16); 4]> = Vec::new();
+    let mut face_fr = None;
+    if let Some((path, pts)) = &spec.face {
+        match face::FacePhoto::load(&dir.join(path), *pts) {
+            Ok(ph) => {
+                let ecs: Vec<V3> = [G_EYE_L, G_EYE_R]
+                    .iter()
+                    .map(|&g| {
+                        let vs: Vec<u16> = face_list(g).flat_map(&corners).map(|x| x.0).collect();
+                        mean(&pos, &vs)
+                    })
+                    .collect();
+                let up = v3(0.0, 1.0, 0.0);
+                let fr = face::Frame { c: eye_c, right: up.cross(fwd), up, fwd, ipd: (ecs[0] - ecs[1]).len().max(0.01) };
+                let on_face = |v: usize| (class[v].0 == "head" || class[v].0.contains("jaw")) && fr.inside(pos[v]);
+                (face_f, body) = body.into_iter().partition(|c| all(c, &on_face));
+                face_tex = Some((256, face::texture(&ph, spec.skin, 256)));
+                face_fr = Some(fr);
+            }
+            Err(e) => warns.push(format!("face photo \"{path}\": {e} - face ignored")),
+        }
+    }
     pieces.push(Piece {
         pattern: None,
         what: "skin",
@@ -850,6 +890,11 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
         double_sided: false,
         mesh: make_mesh(a, &pos, &nrm, &body, 0.0),
     });
+    if let Some(fr) = face_fr {
+        let mut m = make_mesh(a, &pos, &nrm, &face_f, 0.0);
+        m.uv = m.pos.iter().map(|&p| fr.uv(p)).collect();
+        pieces.push(Piece { pattern: None, what: "face", color: [1.0; 3], rough: 0.55, double_sided: false, mesh: m });
+    }
     let pick = |ix: &[usize]| -> Vec<&[(u16, u16); 4]> { ix.iter().map(|&i| bodyf[i]).collect() };
     let top_col = spec.top_col;
     let tf = pick(&ti);
@@ -1340,7 +1385,7 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
             return Err(format!("human: {} has broken vertices", p.what));
         }
     }
-    Ok(Person { pieces, skin, height })
+    Ok(Person { pieces, face_tex, skin, height })
 }
 
 /// Parent-first order of a bone forest.
@@ -1466,6 +1511,29 @@ mod tests {
         assert_eq!(unity_name("upperarm_l"), "LeftArm");
         assert_eq!(unity_name("index_02_r"), "RightHandIndex2");
         assert_eq!(unity_name("pelvis"), "Hips");
+    }
+
+    #[test]
+    fn a_face_photo_becomes_a_textured_face_piece() {
+        if asset().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join("forge_face_piece");
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([120, 100, 90, 255])).save(dir.join("p.png")).unwrap();
+        let spec = HumanSpec { face: Some(("p.png".into(), [0.4, 0.4, 0.6, 0.4, 0.5, 0.65])), ..Default::default() };
+        let mut w = Vec::new();
+        let p = build_at(&spec, &dir, None, &mut w).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let face = p.pieces.iter().find(|x| x.what == "face").expect("face piece");
+        assert!(face.mesh.tri_count() > 300, "face tris {}", face.mesh.tri_count());
+        assert!(face.mesh.uv.iter().all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
+        assert_eq!(p.face_tex.as_ref().map(|t| t.1.len()), Some(256 * 256 * 4));
+        // without the photo there is no face piece and the skin keeps every face
+        let mut w2 = Vec::new();
+        let q = build_at(&HumanSpec { face: Some(("missing.png".into(), [0.4, 0.4, 0.6, 0.4, 0.5, 0.65])), ..Default::default() }, &dir, None, &mut w2).unwrap();
+        assert!(q.pieces.iter().all(|x| x.what != "face") && w2.iter().any(|m| m.contains("face ignored")));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

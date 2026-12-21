@@ -737,6 +737,9 @@ pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>
             if !m.textured {
                 return (None, None);
             }
+            if let Some(img) = &m.image {
+                return (Some(Tex::flat(img.0, img.1.clone(), m.rough, m.metal)), None);
+            }
             match (&m.spec.base, m.preset) {
                 (MatBase::Custom { albedo, normal }, _) => {
                     let (t, w) = bake_custom(m, dir, albedo, normal.as_deref());

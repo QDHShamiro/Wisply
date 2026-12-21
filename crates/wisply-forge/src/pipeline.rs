@@ -484,7 +484,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     for h in &scene.humans {
         let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
         let mut warns = Vec::new();
-        match crate::human::build(h, budget, &mut warns) {
+        let dir = Path::new(&*scene.file).parent().map(Path::to_path_buf).unwrap_or_default();
+        match crate::human::build_at(h, &dir, budget, &mut warns) {
             Ok(p) => {
                 let mut prims = Vec::new();
                 for pc in p.pieces {
@@ -493,13 +494,22 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                         None => crate::scene::MatBase::Color(pc.color),
                     };
                     let spec = crate::scene::MatSpec { base, rough: Some(pc.rough), ..Default::default() };
-                    let key = format!("{}_{}", pc.what, spec.key());
+                    let face = if pc.what == "face" { p.face_tex.clone() } else { None };
+                    let key = match &face {
+                        Some(_) => format!("face_{}", h.name),
+                        None => format!("{}_{}", pc.what, spec.key()),
+                    };
                     let mi = match mats.iter().position(|m| m.key == key) {
                         Some(i) => i,
                         None => {
                             let mut m = material::resolve(&spec);
                             m.key = key;
                             m.double_sided = pc.double_sided;
+                            if let Some(img) = face.clone() {
+                                m.base = [1.0, 1.0, 1.0, 1.0];
+                                m.textured = true;
+                                m.image = Some(std::sync::Arc::new(img));
+                            }
                             mats.push(m);
                             mats.len() - 1
                         }

@@ -5,6 +5,7 @@
   python forge_people.py make --text "a tall old man in a grey suit" --name bob --out DIR
   python forge_people.py judge DIR [DIR ...] [--out judge.json]
   python forge_people.py unity UNITY_EXE DIR [DIR ...]
+  python forge_people.py face DIR [DIR ...]
 
 make: Claude Sonnet looks at the photo (and/or reads the text) and writes one `human` line plus
 `morph` lines. wisply-forge builds it twice: `--quality game` (<= 15k tris, Humanoid rig) and
@@ -136,6 +137,76 @@ def score(api, photo, text, png, calls=3):
     return ask_score(api, TJUDGE, c, calls)
 
 
+FACEBOX = """IMAGE is a photo of a person. Give the box of the face (hairline to chin, ear to ear) as
+fractions of the image width and height. Answer ONLY with JSON: {"box": [x0, y0, x1, y1]}"""
+
+POINTS = """IMAGE is a close-up of a face, %d x %d pixels, with a grid line every 32 pixels (numbers are
+pixel positions). Give the pixel position of the centre of the left pupil (the one on the image left),
+the right pupil, and the middle of the mouth (where the lips meet). Answer ONLY with JSON:
+{"left": [x, y], "right": [x, y], "mouth": [x, y]}"""
+
+
+def jget(t):
+    m = re.search(r"\{.*\}", t, re.S)
+    try:
+        return json.loads(m.group(0)) if m else {}
+    except Exception:
+        return {}
+
+
+def landmarks(api, photo):
+    """Eye and mouth points of the face in `photo` as fractions (lx, ly, rx, ry, mx, my), or None:
+    the vision model finds the face box, then marks the points on a zoomed crop with a pixel grid."""
+    from PIL import Image, ImageDraw
+    im = Image.open(photo).convert("RGB")
+    W, H = im.size
+    b = jget(api.ask(FACEBOX, [png_block(photo_view(photo))], max_tokens=100)).get("box")
+    if not b or len(b) != 4:
+        return None
+    cx, cy = (b[0] + b[2]) / 2 * W, (b[1] + b[3]) / 2 * H
+    half = max((b[2] - b[0]) * W, (b[3] - b[1]) * H) * 0.75
+    x0, y0 = cx - half, cy - half
+    n = 512
+    crop = im.crop((int(x0), int(y0), int(x0 + 2 * half), int(y0 + 2 * half))).resize((n, n), Image.LANCZOS)
+    d = ImageDraw.Draw(crop)
+    for k in range(32, n, 32):
+        c = (255, 0, 0) if k % 128 == 0 else (150, 40, 40)
+        d.line([(k, 0), (k, n)], fill=c)
+        d.line([(0, k), (n, k)], fill=c)
+        if k % 128 == 0:
+            d.text((k + 2, 2), str(k), fill=(255, 255, 0))
+            d.text((2, k + 2), str(k), fill=(255, 255, 0))
+    p = jget(api.ask(POINTS % (n, n), [png_block(crop)], max_tokens=150))
+    try:
+        pts = [p["left"], p["right"], p["mouth"]]
+        f = []
+        for x, y in pts:
+            f += [(x0 + float(x) / n * 2 * half) / W, (y0 + float(y) / n * 2 * half) / H]
+    except Exception:
+        return None
+    (lx, ly, rx, ry, mx, my) = f
+    ipd = ((rx - lx) * W) ** 2 + ((ry - ly) * H) ** 2
+    em = ((mx - (lx + rx) / 2) * W) ** 2 + ((my - (ly + ry) / 2) * H) ** 2
+    if ipd <= 4 or not (0.8 <= (em / ipd) ** 0.5 <= 1.8) or my < (ly + ry) / 2 or not all(0 <= v <= 1 for v in f):
+        return None
+    return [round(v, 4) for v in f]
+
+
+def with_face(src, face):
+    """Put `face=photo1.png@...` on the human line (replacing an old one)."""
+    if not face:
+        return src
+    opt = "face=photo1.png@" + ",".join("%g" % v for v in face)
+    out = []
+    for l in src.splitlines():
+        if re.match(r"\s*human\b", l):
+            l = re.sub(r"\s+face=\S+", "", l)
+            parts = l.split(None, 2)
+            l = " ".join(parts[:2] + [opt] + parts[2:])
+        out.append(l)
+    return "\n".join(out) + "\n"
+
+
 def clean(src, name):
     keep = [l for l in src.splitlines() if re.match(r"\s*(model|human|morph)\b", l)]
     # a colour split by a space ("#e2bf a5") would start a comment and cut the line
@@ -168,7 +239,9 @@ def make(api, a):
     if a.text:
         content.append({"type": "text", "text": ("Description: " if not photo else "Hint: ") + a.text})
     content.append({"type": "text", "text": "Name: %s. Write the .forge source." % a.name})
-    src = clean(strip_fences(api.ask(sys_p, content, max_tokens=2000)), a.name)
+    face = landmarks(api, photo) if photo else None
+    print("  %s face points: %s" % (a.name, face), flush=True)
+    src = with_face(clean(strip_fences(api.ask(sys_p, content, max_tokens=2000)), a.name), face)
     best, log = None, []
     for k in range(a.rounds + 1):
         base = "r%d" % k
@@ -193,8 +266,8 @@ def make(api, a):
         msg = REVISE.format(what=what, score=best[0] if best else 0, why=best[3] if best else out[:300])
         t = api.ask(sys_p, content + [{"type": "text", "text": "Current source:\n" + cur}] + img +
                     [{"type": "text", "text": msg}], max_tokens=3000)
-        src = clean(strip_fences(t.split("=== FORGE ===")[-1]), a.name)
-    res = {"name": a.name, "photo": bool(photo), "text": a.text, "rounds": log}
+        src = with_face(clean(strip_fences(t.split("=== FORGE ===")[-1]), a.name), face)
+    res = {"name": a.name, "photo": bool(photo), "text": a.text, "rounds": log, "face": face}
     if best:
         sc, k, src, why = best
         open(os.path.join(a.out, a.name + ".forge"), "w", encoding="utf-8").write(src)
@@ -207,6 +280,27 @@ def make(api, a):
     json.dump(res, open(os.path.join(a.out, "result.json"), "w", encoding="utf-8"), indent=1)
     print("%s score=%s game=%s photo=%s cost=$%.3f" % (a.name, res.get("score"), res.get("game"), res.get("photo"),
                                                         api.cost), flush=True)
+
+
+def face_only(api, dirs):
+    """Add the photo face to finished people (DIR/photo1.png + DIR/NAME.forge) and rebuild them."""
+    for d in dirs:
+        r = json.load(open(os.path.join(d, "result.json"), encoding="utf-8"))
+        photo = os.path.join(d, "photo1.png")
+        if not os.path.exists(photo):
+            continue
+        face = landmarks(api, photo)
+        print("%s face points: %s" % (r["name"], face), flush=True)
+        if not face:
+            continue
+        f = os.path.join(d, r["name"] + ".forge")
+        src = with_face(open(f, encoding="utf-8").read(), face)
+        open(f, "w", encoding="utf-8").write(src)
+        for q in ("game", "photo"):
+            ok, tris, out = build(d, r["name"], q)
+            r[q] = {"ok": ok, "tris": tris}
+        r["face"] = face
+        json.dump(r, open(os.path.join(d, "result.json"), "w", encoding="utf-8"), indent=1)
 
 
 def judge(api, dirs, out):
@@ -271,7 +365,7 @@ def unity(unity_exe, dirs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["make", "judge", "unity"])
+    ap.add_argument("cmd", choices=["make", "judge", "unity", "face"])
     ap.add_argument("rest", nargs="*")
     ap.add_argument("--photo", default="")
     ap.add_argument("--text", default="")
@@ -285,6 +379,8 @@ def main():
     api = Api()
     if a.cmd == "make":
         make(api, a)
+    elif a.cmd == "face":
+        face_only(api, a.rest)
     else:
         judge(api, a.rest, a.out)
 
