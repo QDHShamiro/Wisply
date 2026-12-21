@@ -18,6 +18,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Wisply's own browser on Windows: `open file:///...html` no longer hangs for 35 s ("browser did not answer"); a
   local page answers like any other (0.4 to 1.6 s). The browser library dropped every message from a page without a
   host in its address, so local pages now get their own receiver.
+- A read-tracking entry is no longer lost when another hook of the same session holds the file for more than a
+  second; it waits in a `.part` file beside it and the next writer folds it in. This also made a test fail now
+  and then.
 
 ## [5.4.0] - 2026-12-21
 
