@@ -359,7 +359,13 @@ impl Eval<'_> {
             "rnd" => {
                 // deterministic pseudo random in [0,1) from a seed
                 need(1)?;
-                let h = crate::math::hash32((a(0) * 1000.0).round() as i64 as u32);
+                let mut x = (a(0) * 1000.0).round() as i64 as u32;
+                // `--variants`: every variant gets other numbers (a normal build keeps the old ones)
+                let seed = self.scope.get("__seed").unwrap_or(0.0) as u32;
+                if seed != 0 {
+                    x ^= crate::math::hash32(seed.wrapping_mul(0x9e37_79b9));
+                }
+                let h = crate::math::hash32(x);
                 (h as f64) / 4_294_967_296.0
             }
             _ => {

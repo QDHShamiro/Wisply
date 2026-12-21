@@ -352,4 +352,8 @@ pub struct Scene {
     pub parts: Vec<Part>,
     pub origin: Origin,
     pub file: Arc<str>,
+    /// `style ...` line (model-wide defaults)
+    pub style: crate::style::Style,
+    /// variant number of `--variants` (0 = a normal build)
+    pub seed: u32,
 }

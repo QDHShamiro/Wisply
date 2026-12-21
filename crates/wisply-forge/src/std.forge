@@ -1,0 +1,137 @@
+# Wisply Forge standard parts: `use "std"` (or just call one, it loads by itself).
+# Every part stands on y=0, centred in x and z, front = +Z. Fittings (knob handle button hinge)
+# sit on a surface at z=0 and stick out along +Z. All values have defaults: `knob` = `knob 0.015`.
+
+def plank(l=1, w=0.1, t=0.02)
+  box l t w at 0 t/2 0 round min(t, w)*0.12
+
+def board(w=0.6, d=0.3, t=0.02)
+  box w t d at 0 t/2 0 round t*0.25
+
+def leg(h=0.45, r=0.02)
+  cone r r*0.8 h at 0 h/2 0 round r*0.15
+
+def leg_square(h=0.45, s=0.04)
+  box s h s at 0 h/2 0 round s*0.12
+
+def leg_turned(h=0.45, r=0.022)
+  cyl r*0.75 h at 0 h/2 0
+  sphere r*1.15 at 0 h*0.62 0 scale 1 0.7 1
+  cyl r*1.05 h*0.12 at 0 h*0.9 0 round r*0.2
+  cone r*0.9 r*0.6 h*0.1 at 0 h*0.05 0
+
+def post(h=1, s=0.08)
+  box s h s at 0 h/2 0 round s*0.08
+  box s*1.3 s*0.25 s*1.3 at 0 h+s*0.125 0 round s*0.06
+
+def knob(r=0.015)
+  cyl r*0.45 r*0.8 rot 90 0 0 at 0 0 r*0.4
+  sphere r at 0 0 r*1.4 scale 1 1 0.75
+
+def handle(l=0.12, r=0.006)
+  cyl r r*3 rot 90 0 0 at l/2-r 0 r*1.5 mirror x
+  cyl r l rot 0 0 90 at 0 0 r*3.5 round r*0.4
+
+def button(r=0.01)
+  cyl r r*0.5 rot 90 0 0 at 0 0 r*0.25 round r*0.2
+
+def hinge(h=0.08, r=0.007)
+  cyl r h at 0 0 r round r*0.3
+
+def bolt(r=0.006, l=0.03)
+  cyl r l at 0 l/2 0
+  cyl r*1.8 r*1.2 at 0 l+r*0.6 0 seg 6
+
+def nut(r=0.006)
+  tube r*1.8 r*0.8 r*1.6 at 0 r*0.8 0 seg 6
+
+def drawer(w=0.4, h=0.15, d=0.4)
+  box w h 0.02 at 0 h/2 -0.01 round 0.003
+  box w-0.02 h-0.02 d-0.02 at 0 h/2 -d/2-0.01
+  handle w*0.35 0.005 at 0 h/2 0
+
+def door_panel(w=0.8, h=2, t=0.04)
+  box w h t at 0 h/2 0 round 0.004
+  box w*0.7 h*0.35 t*0.3 at 0 h*0.72 t/2 round 0.006
+  box w*0.7 h*0.35 t*0.3 at 0 h*0.3 t/2 round 0.006
+
+def frame(w=0.5, h=0.4, b=0.03, t=0.02)
+  box w b t at 0 b/2 0 round 0.002
+  box w b t at 0 h-b/2 0 round 0.002
+  box b h-2*b t at w/2-b/2 h/2 0 mirror x round 0.002
+
+def slats(w=0.4, h=0.3, n=5, t=0.015)
+  box w/n*0.6 h t at -w/2+w/n/2 h/2 0 rep n w/n 0 0 round 0.002
+
+def wheel(r=0.3, w=0.08)
+  cyl r w rot 0 0 90 at 0 r 0 round w*0.25 mat rubber
+  cyl r*0.6 w*1.06 rot 0 0 90 at 0 r 0 round w*0.1 mat steel_brushed
+  cyl r*0.15 w*1.3 rot 0 0 90 at 0 r 0 mat steel_brushed
+
+def cushion(w=0.5, h=0.12, d=0.5)
+  box w h d at 0 h/2 0 round h*0.4
+
+def pillow(w=0.45, h=0.12, d=0.3)
+  sphere 0.5 scale w h d at 0 h/2 0
+
+def screen(w=0.5, h=0.3, t=0.02)
+  box w h t at 0 h/2 0 round t*0.2 mat plastic_black
+  box w*0.92 h*0.88 0.002 at 0 h/2 t/2 mat screen
+
+def bottle(r=0.035, h=0.25)
+  lathe "poly 0,0 r,0 r,h*0.62 r*0.36,h*0.82 r*0.36,h 0,h" round r*0.15
+
+def jar(r=0.05, h=0.12)
+  cyl r h*0.85 at 0 h*0.425 0 round r*0.2 mat glass
+  cyl r*1.03 h*0.15 at 0 h*0.925 0 round r*0.05 mat steel_brushed
+
+def can(r=0.033, h=0.12)
+  cyl r h at 0 h/2 0 round r*0.08 mat aluminum
+
+def hoop(rr=0.1, r=0.01)
+  torus rr r rot 90 0 0 at 0 r 0
+
+def pipe_run(l=1, r=0.03)
+  tube r r*0.15 l rot 0 0 90 at 0 r 0
+
+def bulb(r=0.03)
+  sphere r at 0 r*1.6 0 mat lamp
+  cyl r*0.55 r*0.8 at 0 r*0.4 0 mat brass
+
+def trunk(h=1.5, r=0.12)
+  cone r r*0.6 h at 0 h/2 0 mat bark
+
+def bush(r=0.3)
+  sphere r at 0 r*0.8 0 scale 1 0.8 1 mat leaf
+  sphere r*0.6 at r*0.55 r*0.75 0 mat leaf
+  sphere r*0.55 at -r*0.5 r*0.7 r*0.2 mat leaf
+  sphere r*0.5 at 0 r*0.7 -r*0.5 mat leaf
+
+def tree(h=3, r=0.9)
+  trunk h-r*1.2 r*0.13
+  sphere r at 0 h-r 0 scale 1 0.9 1 mat leaf
+  sphere r*0.7 at r*0.55 h-r*1.35 0 mat leaf
+  sphere r*0.65 at -r*0.5 h-r*1.25 r*0.3 mat leaf
+
+def rock(r=0.3)
+  sphere r scale 1.2 0.7 1 at 0 r*0.7 0 rot 0 20 0 mat stone
+  sphere r*0.7 scale 1 0.8 1.1 at r*0.5 r*0.5 r*0.2 mat stone
+
+def table(w=1.2, d=0.7, h=0.75)
+  board w d 0.04 at 0 h-0.04 0
+  leg_square h-0.04 0.05 at w/2-0.05 0 d/2-0.05 mirror xz
+
+def chair(h=0.45, w=0.42)
+  board w w 0.04 at 0 h-0.04 0
+  leg_square h-0.04 0.035 at w/2-0.03 0 w/2-0.03 mirror x
+  leg_square h*1.95 0.035 at w/2-0.03 0 0.03-w/2 mirror x
+  box w-0.06 h*0.3 0.02 at 0 h*1.65 0.03-w/2 round 0.004
+
+def shelf(w=0.8, h=1.6, d=0.3, n=4)
+  box 0.02 h d at w/2-0.01 h/2 0 mirror x round 0.003
+  board w-0.04 d 0.02 at 0 0 0 rep n 0 (h-0.02)/(n-1) 0
+
+def cabinet(w=0.6, h=0.8, d=0.5)
+  box w h d at 0 h/2 0 round 0.004
+  door_panel w-0.04 h-0.04 0.02 at 0 0.02 d/2+0.01
+  knob 0.015 at w/2-0.07 h*0.55 d/2+0.02

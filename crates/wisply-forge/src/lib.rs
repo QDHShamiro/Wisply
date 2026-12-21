@@ -7,10 +7,12 @@
     clippy::type_complexity
 )]
 
+pub mod collider;
 pub mod diag;
 pub mod exact;
 pub mod export;
 pub mod expr;
+pub mod extras;
 pub mod lang;
 pub mod material;
 pub mod math;
@@ -20,6 +22,8 @@ pub mod region;
 pub mod render;
 pub mod scene;
 pub mod sdf;
+pub mod stdlib;
+pub mod style;
 pub mod tex;
 
 pub use pipeline::{BuildOpts, BuildResult, build, check, info};

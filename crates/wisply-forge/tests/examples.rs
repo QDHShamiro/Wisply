@@ -94,7 +94,7 @@ fn full_build_writes_textured_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/barrel.forge")).unwrap();
     let outs: Vec<_> = ["glb", "fbx", "obj", "stl", "3mf"].iter().map(|e| dir.join(format!("barrel.{e}"))).collect();
-    let opts = pipeline::BuildOpts { outs: outs.clone(), png: Some(dir.join("barrel.png")) };
+    let opts = pipeline::BuildOpts { outs: outs.clone(), png: Some(dir.join("barrel.png")), ..Default::default() };
     let r = pipeline::build("barrel.forge", &src, &opts);
     assert!(r.ok, "{:?}", r.diags);
     let g = glb::read(&std::fs::read(&outs[0]).unwrap()).unwrap();
@@ -132,4 +132,49 @@ fn eval_set_watertight_and_lean() {
     }
     let avg = total / files.len();
     assert!(avg < 1592, "eval set: {avg} triangles on average");
+}
+
+/// The command line flags of the ideas list, end to end through the exe.
+#[test]
+fn cli_lod_collider_variants() {
+    let dir = std::env::temp_dir().join(format!("forge_cli_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("stool.forge");
+    std::fs::write(&src, "style cartoon\npart seat mat=oak\n  cyl 0.17 0.04 at 0 0.45 0\npart legs mat=steel_brushed\n  leg 0.43 0.015*(1+rnd(seed)) at 0.11 0 0 ring 3 0.11\n").unwrap();
+    let exe = env!("CARGO_BIN_EXE_wisply-forge");
+    let run = |args: &[&str]| {
+        let o = std::process::Command::new(exe).args(args).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    let s = src.to_str().unwrap();
+    let glb = dir.join("stool.glb");
+    let out = run(&["build", s, "-o", glb.to_str().unwrap(), "--lod", "3", "--collider", "hull"]);
+    assert!(out.starts_with("ok stool"), "{out}");
+    assert!(out.contains("lod tris=") && out.contains("collider hull parts=2"), "{out}");
+    let info = run(&["info", glb.to_str().unwrap()]);
+    assert!(info.contains("nodes=8"), "{info}");
+    let bytes = String::from_utf8_lossy(&std::fs::read(&glb).unwrap()).to_string();
+    for n in ["\"seat_LOD0\"", "\"legs_LOD2\"", "\"UCX_seat\"", "\"UCX_legs\""] {
+        assert!(bytes.contains(n), "{n} missing in the glb");
+    }
+    let out = run(&["build", s, "-o", glb.to_str().unwrap(), "--variants", "3", "--json"]);
+    assert!(out.contains("\"ok\":true") && out.contains("variants 3"), "{out}");
+    for k in 1..=3 {
+        assert!(dir.join(format!("stool_{k:02}.glb")).exists());
+    }
+    assert!(dir.join("stool_variants.png").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// grammar.md (the prompt for AIs) stays short and documents every feature.
+#[test]
+fn grammar_is_short_and_complete() {
+    let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
+    assert!(g.lines().count() <= 150, "{} lines", g.lines().count());
+    for w in ["style realistic", "use \"std\"", "--lod", "--collider", "--variants", "rnd(seed)", "b=0.1"] {
+        assert!(g.contains(w), "{w}");
+    }
+    for n in wisply_forge::stdlib::names() {
+        assert!(g.contains(&format!(" {n} ")) || g.contains(&format!("{n} ")), "std part {n} not in grammar.md");
+    }
 }

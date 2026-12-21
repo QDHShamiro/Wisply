@@ -12,12 +12,15 @@ part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node
   SHAPE values [modifiers]      # body lines of the part (indented)
   - SHAPE ...                   # subtract from the part (SDF mesh)
   & SHAPE ...                   # intersect with the part
-def name(a, b)                  # macro; body indented (or close with `end`)
+def name(a, b=0.1)              # macro; body indented (or close with `end`); b has a default
   box a b 0.1 at 0 a/2 0
-name 0.4 0.2 at 1 0 0           # call it like a shape, modifiers apply to the whole call
-use "lib.forge"                 # include another file (relative path)
+name 0.4 0.2 at 1 0 0           # call it like a shape, modifiers apply to the whole call (`name 0.4`: b=0.1)
+use "lib.forge"                 # include another file (relative path); "lib:x" = ~/.wisply/forge/lib/x.forge
+use "std"                       # the built-in part library (below)
 origin bottom|center|keep|x y z # default bottom
+style realistic|cartoon|horror|lowpoly   # one line for the whole model (see Style)
 ```
+`rnd(x)` gives 0..1 (same x, same number). `seed` is 0, or 1..N with `--variants N`.
 
 ## Shapes (centred on their own origin, except ext/lathe)
 ```
@@ -70,6 +73,28 @@ Presets (`wisply-forge mats` lists all 87):
 - paint: paint paint_chipped paint_matte lacquer_black car_paint enamel
 - light: neon screen screen_on lamp led
 Words like `wood`, `metal`, `white_plastic`, `red_paint` are understood.
+
+## Style (one line, anywhere)
+- `realistic`: wear 0.25 and dirt 0.2 on everything. `horror`: grey, dark, aged, dirty.
+- `cartoon`: brighter colours, no grime, soft rounded edges. `lowpoly`: few polygons, flat shading.
+Values you write yourself (`wear=0.1`, `round 0.02`) always win.
+
+## Part library (`use "std"`; calling a name also loads it)
+Each stands on y=0, centred, front +Z; every value is optional (`table` = 1.2 x 0.7 x 0.75 m).
+Fittings (knob handle button hinge) sit on z=0 and stick out along +Z. Your own def of the same name wins.
+```
+plank l w t   board w d t   leg h r   leg_square h s   leg_turned h r   post h s
+knob r   handle l r   button r   hinge h r   bolt r l   nut r   hoop R r   pipe_run l r
+drawer w h d   door_panel w h t   frame w h b t   slats w h n t   cushion w h d   pillow w h d
+wheel r w   screen w h t   bottle r h   jar r h   can r h   bulb r   trunk h r   bush r
+tree h r   rock r   table w d h   chair h w   shelf w h d n   cabinet w h d
+```
+Example: `part desk mat=walnut` / `  table 1.4 0.7 0.75` / `  drawer 0.4 0.12 0.5 at 0.4 0.55 0.35`.
+
+## Export extras (command line)
+`--lod 3` adds `part_LOD1`, `part_LOD2` (half the detail each). `--collider [hull|box]` adds a convex
+`UCX_part` collision mesh per part. `--variants 5` builds seed 1..5 as `name_01.glb`.. plus a contact sheet
+`name_variants.png`: write `sphere 0.3*(0.8+0.4*rnd(seed))` for shape changes (without rnd only colours vary).
 
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and

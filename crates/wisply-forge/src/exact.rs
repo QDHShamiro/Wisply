@@ -29,6 +29,10 @@ pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
     let e = CHORD * unit.max(1e-6) / detail.max(0.1);
     let x = (1.0 - e / r.max(1e-9)).clamp(-1.0, 1.0);
     let n = std::f32::consts::PI / x.acos().max(1e-3);
+    // very coarse levels (`--lod` 2+, lowpoly) may go down to a hexagon
+    if detail < 0.45 {
+        return ((n / 2.0).round() as u32 * 2).clamp(6, 96);
+    }
     ((n / 4.0).round() as u32 * 4).clamp(8, 96)
 }
 

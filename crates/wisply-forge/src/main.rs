@@ -7,6 +7,10 @@ use std::time::Instant;
 
 const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf ...] [--png out.png] [--check] [--json]
+                          [--lod N] [--collider [hull|box]] [--variants N]
+         --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
+         --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
+         --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb
@@ -88,6 +92,26 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                 }
                 _ => png_auto = true,
             },
+            "--lod" | "--variants" => {
+                let n = args.get(i + 1).and_then(|s| s.parse::<u32>().ok()).filter(|n| (1..=50).contains(n));
+                let Some(n) = n else {
+                    eprintln!("{a} needs a number 1..50, e.g. {a} 3\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                if a == "--lod" {
+                    opts.lod = n;
+                } else {
+                    opts.variants = n;
+                }
+                i += 1;
+            }
+            "--collider" => {
+                let kind = args.get(i + 1).and_then(|s| wisply_forge::collider::Collider::parse(s));
+                if kind.is_some() {
+                    i += 1;
+                }
+                opts.collider = Some(kind.unwrap_or_default());
+            }
             "--check" => check = true,
             "--json" => json = true,
             _ if a.starts_with('-') => {

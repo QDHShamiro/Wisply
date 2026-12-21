@@ -65,6 +65,12 @@ impl Model {
 pub struct BuildOpts {
     pub outs: Vec<PathBuf>,
     pub png: Option<PathBuf>,
+    /// `--lod N`: N detail levels as `part_LOD0..` nodes (0 or 1 = none)
+    pub lod: u32,
+    /// `--collider box|hull`: a `UCX_<part>` collision mesh per part
+    pub collider: Option<crate::collider::Collider>,
+    /// `--variants N`: N seeded builds (`name_01..`) and a contact sheet
+    pub variants: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,6 +84,8 @@ pub struct BuildResult {
     pub diags: Vec<String>,
     pub written: Vec<String>,
     pub checked_only: bool,
+    /// extra result lines (`lod tris=..`, `variants ..`)
+    pub notes: Vec<String>,
 }
 
 impl BuildResult {
@@ -99,6 +107,10 @@ impl BuildResult {
                     fmt_ms(ms)
                 );
             }
+            for n in &self.notes {
+                s += n;
+                s.push('\n');
+            }
         }
         for d in &self.diags {
             s += d;
@@ -109,8 +121,9 @@ impl BuildResult {
     pub fn json(&self, ms: f64) -> String {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let list = |v: &[String]| v.iter().map(|d| format!("\"{}\"", esc(d))).collect::<Vec<_>>().join(",");
+        let notes = if self.notes.is_empty() { String::new() } else { format!(",\"notes\":[{}]", list(&self.notes)) };
         format!(
-            "{{\"ok\":{},\"name\":\"{}\",\"tris\":{},\"parts\":{},\"mats\":{},\"size\":[{},{},{}],\"ms\":{},\"messages\":[{}],\"files\":[{}]}}",
+            "{{\"ok\":{},\"name\":\"{}\",\"tris\":{},\"parts\":{},\"mats\":{},\"size\":[{},{},{}],\"ms\":{},\"messages\":[{}],\"files\":[{}]{}}}",
             self.ok,
             esc(&self.name),
             self.tris,
@@ -121,7 +134,8 @@ impl BuildResult {
             fmt_num(self.size[2]),
             fmt_ms(ms),
             list(&self.diags),
-            list(&self.written)
+            list(&self.written),
+            notes
         )
     }
 }
@@ -136,7 +150,7 @@ fn fmt_num2(v: f32) -> String {
     if s.is_empty() { "0".into() } else { s.to_string() }
 }
 
-fn loader(p: &Path) -> std::io::Result<String> {
+pub(crate) fn loader(p: &Path) -> std::io::Result<String> {
     crate::disk_loader(p)
 }
 
@@ -154,7 +168,7 @@ pub fn check(file: &str, text: &str) -> BuildResult {
     r
 }
 
-fn sorted(d: &[Diag]) -> Vec<String> {
+pub(crate) fn sorted(d: &[Diag]) -> Vec<String> {
     // errors first, then warnings, each in source order
     let mut v: Vec<&Diag> = d.iter().collect();
     v.sort_by_key(|d| !d.is_error());
@@ -174,31 +188,47 @@ pub fn build_model(file: &str, text: &str) -> (Option<Model>, Vec<Diag>) {
 
 /// Full build with exports and the preview.
 pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
-    let (model, diags) = build_model(file, text);
+    if opts.variants > 1 {
+        return crate::extras::build_variants(file, text, opts);
+    }
+    let (built, diags) = crate::extras::build_seeded(file, text, opts, 0);
     let mut r = BuildResult { diags: sorted(&diags), ..Default::default() };
-    let Some(model) = model else {
+    let Some(b) = built else {
         return r;
     };
-    r.name = model.name.clone();
-    r.tris = model.tri_count();
-    r.parts = model.nodes.len();
-    r.mats = model.mats.len();
-    r.size = model.bounds.size().arr();
+    let shown = b.shown();
+    r.name = shown.name.clone();
+    r.tris = shown.tri_count();
+    r.parts = shown.nodes.len();
+    r.mats = shown.mats.len();
+    r.size = shown.bounds.size().arr();
     r.ok = true;
+    r.notes = b.notes.clone();
     let needs_tex = opts.outs.iter().any(|o| {
         let e = ext_of(o);
         e == "glb" || e == "fbx" || e == "obj"
     }) || opts.png.is_some();
-    let texs = if needs_tex {
-        let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
-        let (t, warns) = crate::tex::bake_all(&model.mats, &dir);
-        r.diags.extend(warns);
-        t
-    } else {
-        Vec::new()
-    };
-    for o in &opts.outs {
-        let res = crate::export::write(&model, &texs, o);
+    let texs = if needs_tex { bake(file, &b.model, &mut r) } else { Vec::new() };
+    write_outs(file, &b.model, &texs, &opts.outs, &mut r);
+    if let Some(p) = &opts.png {
+        let img = crate::render::preview(&shown, &texs, 512);
+        write_img(file, p, &img, &mut r);
+    }
+    r
+}
+
+/// Bake the textures of a model (warnings go to `r`).
+pub fn bake(file: &str, model: &Model, r: &mut BuildResult) -> Vec<Option<crate::tex::Tex>> {
+    let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+    let (t, warns) = crate::tex::bake_all(&model.mats, &dir);
+    r.diags.extend(warns);
+    t
+}
+
+/// Export to every path of `outs`.
+pub fn write_outs(file: &str, model: &Model, texs: &[Option<crate::tex::Tex>], outs: &[PathBuf], r: &mut BuildResult) {
+    for o in outs {
+        let res = crate::export::write(model, texs, o);
         match res {
             Ok(()) => r.written.push(o.to_string_lossy().replace('\\', "/")),
             Err(e) => {
@@ -211,21 +241,17 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
             }
         }
     }
-    if let Some(p) = &opts.png {
-        let img = crate::render::preview(&model, &texs, 512);
-        match crate::tex::write_png(p, &img.rgb, img.w, img.h, 3) {
-            Ok(()) => r.written.push(p.to_string_lossy().replace('\\', "/")),
-            Err(e) => {
-                r.ok = false;
-                r.diags.push(format!(
-                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder",
-                    file,
-                    p.display()
-                ));
-            }
+}
+
+/// Write a PNG.
+pub fn write_img(file: &str, p: &Path, img: &crate::render::Img, r: &mut BuildResult) {
+    match crate::tex::write_png(p, &img.rgb, img.w, img.h, 3) {
+        Ok(()) => r.written.push(p.to_string_lossy().replace('\\', "/")),
+        Err(e) => {
+            r.ok = false;
+            r.diags.push(format!("{}:1:1: error: cannot write {}: {e} | hint: check the folder", file, p.display()));
         }
     }
-    r
 }
 
 pub fn ext_of(p: &Path) -> String {
@@ -240,8 +266,41 @@ fn detail_f(d: Detail) -> f32 {
     }
 }
 
+/// How finely a scene is meshed (from its `style` and the LOD level).
+#[derive(Clone, Copy, Debug)]
+pub struct MeshOpts {
+    /// multiplier on segments, arc steps and the decimation tolerance (1 = normal)
+    pub detail: f32,
+    /// automatic micro-bevel on sharp boxes
+    pub micro_bevel: bool,
+    /// flat shading (lowpoly)
+    pub flat: bool,
+}
+
+impl Default for MeshOpts {
+    fn default() -> Self {
+        MeshOpts { detail: 1.0, micro_bevel: true, flat: false }
+    }
+}
+
 /// Mesh every part, share materials, apply the origin rule.
 pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
+    mesh_scene_lod(scene, diags, 1.0)
+}
+
+/// [`mesh_scene`] with a detail multiplier (`--lod`: 1, 0.5, 0.25 ...).
+pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
+    let st = scene.style;
+    let styled;
+    let scene = if st == crate::style::Style::Plain {
+        scene
+    } else {
+        let mut s = scene.clone();
+        crate::style::apply(&mut s);
+        styled = s;
+        &styled
+    };
+    let mo = MeshOpts { detail: st.detail() * lod, micro_bevel: st.micro_bevel() && lod >= 1.0, flat: st.flat() };
     let mut mats: Vec<Material> = Vec::new();
     let mat_index = |spec: &crate::scene::MatSpec, mats: &mut Vec<Material>| -> usize {
         let key = spec.key();
@@ -258,7 +317,7 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         let parts = &scene.parts;
         use rayon::prelude::*;
         let unit = scene_size(scene);
-        parts.par_iter().map(|p| mesh_part_groups(p, unit)).collect()
+        parts.par_iter().map(|p| mesh_part_groups_with(p, unit, mo)).collect()
     };
     let raws: Vec<Vec<(usize, Raw, bool)>> = raws
         .into_iter()
@@ -310,7 +369,13 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         nodes
             .into_par_iter()
             .map(|(mut n, jobs)| {
-                let crease = if n.sdf { 50.0 } else { 60.0 };
+                let crease = if mo.flat {
+                    0.0
+                } else if n.sdf {
+                    50.0
+                } else {
+                    60.0
+                };
                 n.prims = jobs
                     .into_par_iter()
                     .map(|(mi, r)| Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, mats[mi].tile) })
@@ -384,8 +449,13 @@ fn scene_size(scene: &Scene) -> f32 {
 
 /// Mesh one part. `unit` is the longest side of the whole model.
 pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec<Diag>) {
+    mesh_part_groups_with(part, unit, MeshOpts::default())
+}
+
+/// [`mesh_part_groups`] with style/LOD options.
+pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usize, Raw, bool)>, Vec<Diag>) {
     let mut warns = Vec::new();
-    let det = detail_f(part.detail);
+    let det = detail_f(part.detail) * mo.detail;
     let mut out: Vec<(usize, Raw, bool)> = Vec::new();
     let mut sdf_bodies = vec![false; part.bodies.len()];
     if part.is_sdf() {
@@ -433,6 +503,7 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec
         // automatic micro-bevel on sharp boxes: edge highlights for free
         if round == 0.0
             && bevel == 0.0
+            && mo.micro_bevel
             && let Prim::Box { w, h, d } = b.prim
         {
             bevel = (w.min(h).min(d) * 0.04).min(0.003);
@@ -463,7 +534,7 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec
         let idx: Vec<usize> = (0..part.bodies.len()).filter(|i| sdf_bodies[*i]).collect();
         if sub.bodies.iter().any(|b| b.op == Op::Add) {
             warns = sdf::thin_warnings(&sub);
-            let (raw, field) = sdf::mesh_part_in(&sub, unit);
+            let (raw, field) = sdf::mesh_part_in(&sub, unit / mo.detail.max(0.05));
             // split triangles by nearest body when bodies carry their own materials
             let has_mats = sub.bodies.iter().any(|b| b.mat.is_some());
             if has_mats {

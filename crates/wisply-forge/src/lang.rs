@@ -24,6 +24,8 @@ struct Line {
 
 struct Def {
     params: Vec<String>,
+    /// `def knob(r=0.02)`: value used when the call leaves the parameter out
+    defaults: Vec<Option<f64>>,
     lines: Vec<Line>,
 }
 
@@ -330,7 +332,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
             && let Some(prev) = out.last_mut()
             && !matches!(
                 prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let" | "set" | "def" | "use" | "model" | "origin" | "end"
+                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style"
             )
         {
             prev.toks.extend(toks);
@@ -491,6 +493,17 @@ pub struct Parsed {
 
 /// Parse and evaluate a `.forge` source. `file` is used in messages and to resolve `use`.
 pub fn parse(file: &str, text: &str, loader: &dyn Fn(&Path) -> std::io::Result<String>, check_only: bool) -> Parsed {
+    parse_seeded(file, text, loader, check_only, 0)
+}
+
+/// Like [`parse`] for variant `seed` of `--variants` (`seed` is a variable, `rnd()` changes with it).
+pub fn parse_seeded(
+    file: &str,
+    text: &str,
+    loader: &dyn Fn(&Path) -> std::io::Result<String>,
+    check_only: bool,
+    seed: u32,
+) -> Parsed {
     let file_rc: Arc<str> = file.into();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace(['\u{a0}', '\r'], " ");
     let text = text.as_str();
@@ -499,7 +512,14 @@ pub fn parse(file: &str, text: &str, loader: &dyn Fn(&Path) -> std::io::Result<S
         diags: Vec::new(),
         scopes: vec![HashMap::new()],
         defs: HashMap::new(),
-        scene: Scene { name: stem, parts: Vec::new(), origin: Origin::Bottom, file: file_rc.clone() },
+        scene: Scene {
+            name: stem,
+            parts: Vec::new(),
+            origin: Origin::Bottom,
+            file: file_rc.clone(),
+            style: Default::default(),
+            seed,
+        },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
         frames: Vec::new(),
@@ -513,6 +533,8 @@ pub fn parse(file: &str, text: &str, loader: &dyn Fn(&Path) -> std::io::Result<S
     if let Ok(p) = std::fs::canonicalize(file) {
         it.used.insert(p);
     }
+    it.scopes[0].insert("seed".into(), seed as f64);
+    it.scopes[0].insert("__seed".into(), seed as f64);
     let lines = lines_of(&file_rc, text);
     it.run(&lines);
     it.finish();
@@ -618,13 +640,40 @@ impl Interp<'_> {
             return (j, Err(self.err(l, &l.toks[0], "def needs a name", "def leg(h)")));
         }
         let joined: String = rest.iter().map(|t| t.s.as_str()).collect::<Vec<_>>().join(" ");
-        let (name, params): (String, Vec<String>) = if let Some(p) = joined.find('(') {
+        let (name, raw_params): (String, Vec<String>) = if let Some(p) = joined.find('(') {
             let name = joined[..p].trim().to_string();
             let inner = joined[p + 1..].trim_end().trim_end_matches(')');
-            (name, inner.split([',', ' ']).filter(|s| !s.is_empty()).map(|s| s.to_string()).collect())
+            let mut v = Vec::new();
+            for piece in inner.split(',') {
+                if piece.contains('=') {
+                    v.push(piece.replace(' ', ""));
+                } else {
+                    v.extend(piece.split(' ').filter(|s| !s.is_empty()).map(|s| s.to_string()));
+                }
+            }
+            (name, v)
         } else {
             (rest[0].s.clone(), rest[1..].iter().map(|t| t.s.clone()).collect())
         };
+        // `r=0.02`: a parameter with a default value
+        let mut params = Vec::new();
+        let mut defaults = Vec::new();
+        for p in raw_params {
+            match p.split_once('=') {
+                Some((n, v)) => {
+                    let d = match expr::eval(v, &ScopeView(&self.scopes)) {
+                        Ok((d, _)) => d,
+                        Err(e) => return (j, Err(self.err(l, rest[0], format!("default of '{n}': {}", e.msg), e.hint))),
+                    };
+                    params.push(n.to_string());
+                    defaults.push(Some(d));
+                }
+                None => {
+                    params.push(p);
+                    defaults.push(None);
+                }
+            }
+        }
         let valid = |s: &str| {
             !s.is_empty()
                 && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -646,7 +695,7 @@ impl Interp<'_> {
                 );
             }
         }
-        self.defs.insert(name, Arc::new(Def { params, lines: body }));
+        self.defs.insert(name, Arc::new(Def { params, defaults, lines: body }));
         (j, Ok(()))
     }
 
@@ -671,6 +720,7 @@ impl Interp<'_> {
             "end" => Err(self.err(l, t0, "'end' without 'def'", "remove this line")),
             "use" => self.use_stmt(l),
             "origin" => self.origin(l),
+            "style" if !self.defs.contains_key("style") && !self.words.contains_key("style") => self.style_stmt(l),
             "part" => self.part(l),
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
@@ -778,9 +828,54 @@ impl Interp<'_> {
         Ok(())
     }
 
+    fn style_stmt(&mut self, l: &Line) -> Res<()> {
+        let names = crate::style::NAMES.join("|");
+        let Some(t) = l.toks.get(1) else {
+            return Err(self.err(l, &l.toks[0], "style needs a name", format!("style {names}")));
+        };
+        if let Some(s) = crate::style::Style::parse(&t.s) {
+            self.scene.style = s;
+            return Ok(());
+        }
+        let near = nearest(&t.s.to_ascii_lowercase(), crate::style::NAMES.iter().copied());
+        match near.and_then(crate::style::Style::parse) {
+            Some(s) => {
+                self.warn(l, format!("style '{}' unknown, using '{}'", t.s, near.unwrap_or("")));
+                self.scene.style = s;
+            }
+            None => self.warn(l, format!("style '{}' unknown, ignored (styles: {names})", t.s)),
+        }
+        Ok(())
+    }
+
+    /// Load the built-in part library (`use "std"`) once.
+    fn use_std(&mut self) {
+        if self.used.insert(PathBuf::from("<std>")) {
+            let lines = lines_of(&Arc::from("std"), crate::stdlib::SOURCE);
+            self.depth += 1;
+            self.run(&lines);
+            self.depth -= 1;
+        }
+    }
+
     fn use_stmt(&mut self, l: &Line) -> Res<()> {
         let t = l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "use needs a file", "use \"lib.forge\""))?;
         let rel = t.s.trim_matches('"');
+        if matches!(rel, "std" | "std.forge" | "lib:std") {
+            self.use_std();
+            return Ok(());
+        }
+        let user_lib;
+        let rel = match rel.strip_prefix("lib:") {
+            // own library: ~/.wisply/forge/lib/NAME.forge
+            Some(n) => {
+                let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+                let name = format!("{}.forge", n.trim_end_matches(".forge"));
+                user_lib = Path::new(&home).join(".wisply/forge/lib").join(name);
+                user_lib.to_str().unwrap_or(rel)
+            }
+            None => rel,
+        };
         let base = Path::new(&*l.file).parent().unwrap_or(Path::new("."));
         let path = base.join(rel);
         let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
@@ -946,6 +1041,13 @@ impl Interp<'_> {
         if let Some(def) = self.defs.get(&word).cloned() {
             return self.call(l, &t, def, call_args, k + 1, op);
         }
+        // a part of the built-in library used without `use "std"`: load it on the fly
+        if !PRIM_NAMES.contains(&word.to_ascii_lowercase().as_str()) && crate::stdlib::has(&word) {
+            self.use_std();
+            if let Some(def) = self.defs.get(&word).cloned() {
+                return self.call(l, &t, def, call_args, k + 1, op);
+            }
+        }
         let mut prim_name = word.to_ascii_lowercase();
         if !PRIM_NAMES.contains(&prim_name.as_str()) {
             let mut cands: Vec<&str> = PRIM_NAMES.to_vec();
@@ -1081,6 +1183,13 @@ impl Interp<'_> {
                 }
                 vals.push(self.num(l, &a)?);
                 k += 1;
+            }
+        }
+        // left-out trailing parameters take their defaults
+        while vals.len() < def.params.len() {
+            match def.defaults[vals.len()] {
+                Some(d) => vals.push(d as f32),
+                None => break,
             }
         }
         if vals.len() != def.params.len() {

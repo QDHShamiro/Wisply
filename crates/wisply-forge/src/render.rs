@@ -514,6 +514,15 @@ fn glyph(c: char) -> [u8; 5] {
         '3' => [7, 1, 3, 1, 7],
         '4' => [5, 5, 7, 1, 1],
         '/' => [1, 1, 2, 4, 4],
+        'V' => [5, 5, 5, 5, 2],
+        '0' => [7, 5, 5, 5, 7],
+        '1' => [2, 6, 2, 2, 7],
+        '2' => [7, 1, 7, 4, 7],
+        '5' => [7, 4, 7, 1, 7],
+        '6' => [7, 4, 7, 5, 7],
+        '7' => [7, 1, 1, 2, 2],
+        '8' => [7, 5, 7, 5, 7],
+        '9' => [7, 5, 7, 1, 7],
         _ => [0; 5],
     }
 }
@@ -560,6 +569,51 @@ fn collect(model: &Model) -> Vec<Tri> {
     tris
 }
 
+fn three_quarter(c: V3, radius: f32) -> Cam {
+    let dir = v3(0.62, 0.45, 0.78).norm();
+    let fov = (17.0f32).to_radians().tan();
+    look(c + dir * (radius * 1.1 / fov), c, true, fov)
+}
+
+/// Only the 3/4 view, `size`×`size` pixels (tiles of the `--variants` contact sheet).
+pub fn hero(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
+    let tris = collect(model);
+    let b = model.bounds;
+    let c = if b.is_empty() { V3::ZERO } else { b.center() };
+    let ext = if b.is_empty() { V3::splat(1.0) } else { b.size() };
+    let radius = (ext.len() * 0.5).max(1e-3);
+    let l = v3(-0.45, 0.85, 0.6).norm();
+    let sh = Shadow::build(&tris, c, radius, l);
+    let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
+    let mips: Vec<Option<Mips>> = texs.iter().map(|t| t.as_ref().map(Mips::new)).collect();
+    let v = render_view(&tris, &model.mats, &mips, &three_quarter(c, radius), &sh, l, size, radius, ground_y);
+    let mut rgb = vec![0u8; size * size * 3];
+    for (i, px) in v.iter().enumerate().take(size * size) {
+        rgb[i * 3..i * 3 + 3].copy_from_slice(&to_srgb8(*px));
+    }
+    Img { w: size, h: size, rgb }
+}
+
+/// Tiles in a grid of up to `cols` columns with white gaps and a "V1".. label each.
+pub fn sheet(tiles: &[Img], cols: usize) -> Img {
+    let t = tiles.first().map(|i| i.w).unwrap_or(1);
+    let cols = cols.clamp(1, tiles.len().max(1));
+    let rows = tiles.len().div_ceil(cols).max(1);
+    let gap = 4;
+    let (w, h) = (cols * t + (cols + 1) * gap, rows * t + (rows + 1) * gap);
+    let mut rgb = vec![250u8; w * h * 3];
+    for (k, tile) in tiles.iter().enumerate() {
+        let (ox, oy) = (gap + (k % cols) * (t + gap), gap + (k / cols) * (t + gap));
+        for y in 0..tile.h.min(t) {
+            let src = &tile.rgb[y * tile.w * 3..(y * tile.w + tile.w.min(t)) * 3];
+            let d = ((oy + y) * w + ox) * 3;
+            rgb[d..d + src.len()].copy_from_slice(src);
+        }
+        label(&mut rgb, w, ox + 6, oy + 6, &format!("V{}", k + 1));
+    }
+    Img { w, h, rgb }
+}
+
 /// Render the 2×2 preview, `size`×`size` pixels in total.
 pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
     let tris = collect(model);
@@ -576,11 +630,7 @@ pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
         look(c + v3(0.0, 0.0, d), c, false, fit(ext.x, ext.y)),
         look(c + v3(d, 0.0, 0.0), c, false, fit(ext.z, ext.y)),
         look(c + v3(0.0, d, 0.0), c, false, fit(ext.x, ext.z)),
-        {
-            let dir = v3(0.62, 0.45, 0.78).norm();
-            let fov = (17.0f32).to_radians().tan();
-            look(c + dir * (radius * 1.1 / fov), c, true, fov)
-        },
+        three_quarter(c, radius),
     ];
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
     use rayon::prelude::*;
