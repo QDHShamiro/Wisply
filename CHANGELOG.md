@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- `wisply local get` stops a search model already running on the CPU once the graphics card build is in, so
+  the next search runs on the card. Before, the CPU model kept going until its next idle stop, and catching up on
+  notes without vectors ran at about a third of the speed (26 instead of 69 notes a minute).
+
 ## [5.3.0] - 2026-12-21
 
 ### Fixed
