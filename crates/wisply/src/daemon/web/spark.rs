@@ -2,8 +2,14 @@
 //! control means the same ("herunterladen" -> link "Download"). Spark acts only when one control clearly means it
 //! and neither the words nor the control send, delete, pay or post; otherwise the miss names the three closest by
 //! meaning. A click never waits for the model longer than two seconds.
+//!
+//! Spark learns: when the caller then picks one of the three by its ref, or Spark's own pick works, the words and
+//! the control are kept per site (`spark-learned.tsv` in Wisply's home). The next miss with the same words on that
+//! site acts on the control at once, without the model. The same rules hold: nothing that sends, deletes, pays or
+//! posts is learned or acted on.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -83,6 +89,13 @@ static CONTROL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)^\s*((?:f\d+\.)?e\d+) ([a-z][\w-]*) "((?:[^"\\]|\\.)*)""#).expect("control"));
 static SEEN: LazyLock<Mutex<HashMap<String, Vec<f32>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static FILLING: Mutex<bool> = Mutex::new(false);
+static LEARNED: LazyLock<Mutex<Option<Learned>>> = LazyLock::new(|| Mutex::new(None));
+static OFFERED: LazyLock<Mutex<HashMap<String, Offer>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+// A pick of one of the closest three counts as the answer this long after the miss.
+const PICK_WINDOW: Duration = Duration::from_secs(180);
+// Learned words kept in all; the oldest go first.
+const LEARN_MOST: usize = 2000;
+const LEARN_FILE: &str = "spark-learned.tsv";
 static DONE: Condvar = Condvar::new();
 
 #[derive(Debug, PartialEq)]
@@ -143,6 +156,112 @@ fn sure(said: &str, top: &[(f32, &Control)]) -> bool {
     let near = &top[..top.len().min(NEAR)];
     let mean = near.iter().map(|(s, _)| s).sum::<f32>() / near.len() as f32;
     best - next >= GAP && *best >= FLOOR && best - mean >= LIFT && !careful(said) && !careful(&c.name)
+}
+
+// The closest three Spark named for a miss, waiting for the caller to pick one by its ref.
+struct Offer {
+    cmd: String,
+    site: String,
+    said: String,
+    refs: Vec<(String, String)>,
+    at: Instant,
+}
+
+// Words to control label per site, in the order they were learned (newest last).
+#[derive(Default)]
+struct Learned {
+    rows: Vec<(String, String, String)>,
+}
+
+impl Learned {
+    fn key(said: &str) -> String {
+        said.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    }
+
+    fn get(&self, site: &str, said: &str) -> Option<&str> {
+        let words = Self::key(said);
+        self.rows.iter().rev().find(|(s, w, _)| s == site && *w == words).map(|(_, _, l)| l.as_str())
+    }
+
+    fn put(&mut self, site: &str, said: &str, label: &str) -> bool {
+        let words = Self::key(said);
+        if self.get(site, said) == Some(label) {
+            return false;
+        }
+        self.rows.retain(|(s, w, _)| !(s == site && *w == words));
+        self.rows.push((site.to_string(), words, label.to_string()));
+        if self.rows.len() > LEARN_MOST {
+            let cut = self.rows.len() - LEARN_MOST;
+            self.rows.drain(..cut);
+        }
+        true
+    }
+
+    fn parse(text: &str) -> Learned {
+        let rows = text
+            .lines()
+            .filter_map(|l| {
+                let mut it = l.splitn(3, '\t');
+                Some((it.next()?.to_string(), it.next()?.to_string(), it.next()?.to_string()))
+            })
+            .filter(|(s, w, l)| !s.is_empty() && !w.is_empty() && !l.is_empty())
+            .collect();
+        Learned { rows }
+    }
+
+    fn text(&self) -> String {
+        self.rows.iter().map(|(s, w, l)| format!("{s}\t{w}\t{l}\n")).collect()
+    }
+}
+
+fn learn_file(home: &Path) -> PathBuf {
+    home.join(LEARN_FILE)
+}
+
+fn clean(text: &str) -> String {
+    text.replace(['\t', '\n', '\r'], " ")
+}
+
+// Runs `f` on the learned words, read from disk on first use.
+fn with_learned<T>(home: &Path, f: impl FnOnce(&mut Learned) -> T) -> T {
+    let mut slot = LEARNED.lock().unwrap_or_else(PoisonError::into_inner);
+    let learned =
+        slot.get_or_insert_with(|| Learned::parse(&std::fs::read_to_string(learn_file(home)).unwrap_or_default()));
+    f(learned)
+}
+
+fn learn(home: &Path, site: &str, said: &str, label: &str) {
+    if site.is_empty() || careful(said) || careful(label) {
+        return;
+    }
+    let (site, said, label) = (clean(site), clean(said), clean(label));
+    with_learned(home, |l| {
+        if l.put(&site, &said, &label) {
+            // Written next to the file and renamed over it, so a crash never leaves half a list.
+            let (file, tmp) = (learn_file(home), learn_file(home).with_extension("tmp"));
+            if std::fs::write(&tmp, l.text()).is_ok() {
+                let _ = std::fs::rename(&tmp, &file);
+            }
+        }
+    });
+}
+
+// The site of a snap, from its header line `[t1] title - https://host/path`.
+fn site(snap: &str) -> String {
+    let head = snap.lines().next().unwrap_or("");
+    let Some((_, url)) = head.rsplit_once(" - ") else { return String::new() };
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let host = rest.split(['/', '?', '#', ' ']).next().unwrap_or("");
+    if host.contains('.') || host.starts_with("localhost") { host.to_lowercase() } else { String::new() }
+}
+
+// The label of the control the caller picked by ref from Spark's last offer, if it is one of them.
+fn picked_from(offer: &Offer, cmd: &str, args: &Map<String, Value>) -> Option<String> {
+    let at = args.get("ref").and_then(Value::as_str)?;
+    if offer.cmd != cmd || offer.at.elapsed() > PICK_WINDOW {
+        return None;
+    }
+    offer.refs.iter().find(|(r, _)| r == at).map(|(_, label)| label.clone())
 }
 
 pub fn missed(fail: &Fail) -> bool {
@@ -231,6 +350,19 @@ pub fn retry(
 ) -> Result<String, Fail> {
     let fail = match tried {
         Err(fail) if missed(&fail) => fail,
+        Ok(out) => {
+            let offer = OFFERED.lock().unwrap_or_else(PoisonError::into_inner).remove(&ctx.sid);
+            if let Some(offer) = offer {
+                match picked_from(&offer, cmd, args) {
+                    Some(label) => learn(&d.home, &offer.site, &offer.said, &label),
+                    None if args.get("ref").is_none() => {
+                        OFFERED.lock().unwrap_or_else(PoisonError::into_inner).insert(ctx.sid.clone(), offer);
+                    }
+                    None => {}
+                }
+            }
+            return Ok(out);
+        }
         other => return other,
     };
     let Some(said) = args.get("text").and_then(Value::as_str).map(str::to_string) else { return Err(fail) };
@@ -238,7 +370,20 @@ pub fn retry(
     // A forced snap of the whole page: "all" keeps it apart from the snap the caller saw, so the caller's next snap
     // still shows the page instead of "unchanged since last snap".
     let Ok(msg) = call(d, ctx, "snap", obj(json!({"all": true, "force": true})), 5.0) else { return Err(fail) };
-    let list = controls(text_of(&msg, "out"), cmd);
+    let snap = text_of(&msg, "out");
+    let site = site(snap);
+    let list = controls(snap, cmd);
+    if list.is_empty() {
+        return Err(fail);
+    }
+    let known = with_learned(&d.home, |l| l.get(&site, &said).map(str::to_string));
+    if let Some(c) = known.and_then(|label| list.iter().find(|c| c.label() == label))
+        && !careful(&said)
+        && !careful(&c.name)
+    {
+        let note = format!("spark: \"{said}\" = {} (learned from an earlier pick on this site)", c.line());
+        return act(ctx, args, c, note, again);
+    }
     if list.len() < 2 {
         return Err(fail);
     }
@@ -249,6 +394,9 @@ pub fn retry(
     }
     if !sure(&said, &top) {
         let closest: Vec<String> = top.iter().take(3).map(|(_, c)| c.line()).collect();
+        let refs = top.iter().take(3).map(|(_, c)| (c.at.clone(), c.label())).collect();
+        let offer = Offer { cmd: cmd.to_string(), site, said: said.clone(), refs, at: Instant::now() };
+        OFFERED.lock().unwrap_or_else(PoisonError::into_inner).insert(ctx.sid.clone(), offer);
         let hint = if careful(&said) || careful(&top[0].1.name) {
             "the ref of the right one (Spark does not guess where something is sent, deleted, paid or posted)"
         } else {
@@ -260,13 +408,26 @@ pub fn retry(
         ));
     }
     let picked = top[0].1;
+    let note = format!("spark: \"{said}\" = {} (no such words on the page, picked by meaning)", picked.line());
+    let out = act(ctx, args, picked, note, again)?;
+    learn(&d.home, &site, &said, &picked.label());
+    Ok(out)
+}
+
+// Runs the command on the control's ref and puts Spark's note under the first line of the result.
+fn act(
+    ctx: &mut Ctx,
+    args: &Map<String, Value>,
+    picked: &Control,
+    note: String,
+    again: impl FnOnce(&mut Ctx, Map<String, Value>) -> Result<String, Fail>,
+) -> Result<String, Fail> {
     let mut on = args.clone();
     for key in ["text", "first", "role"] {
         on.remove(key);
     }
     on.insert("ref".into(), json!(picked.at));
     let out = again(ctx, on)?;
-    let note = format!("spark: \"{said}\" = {} (no such words on the page, picked by meaning)", picked.line());
     Ok(match out.split_once('\n') {
         Some((head, rest)) => format!("{head}\n{note}\n{rest}"),
         None => format!("{out}\n{note}"),
@@ -315,6 +476,66 @@ mod tests {
         }
         let top = ranked(&[1.0, 0.0], &list, &vecs);
         assert_eq!(top.iter().map(|(_, c)| c.at.as_str()).collect::<Vec<_>>(), ["e1", "f2.e7", "e9", "e2"]);
+    }
+
+    #[test]
+    fn the_site_comes_from_the_snap_header() {
+        assert_eq!(site("[t3] Downloads - PHP - https://www.php.net/downloads.php\n  e1 link"), "www.php.net");
+        assert_eq!(site("[t1] Local - http://localhost:8080/x"), "localhost:8080");
+        assert_eq!(
+            site("[t2] PHP - php.net/downloads.php (scroll 40%)\n"),
+            "php.net",
+            "the header drops scheme and www."
+        );
+        assert_eq!(site("[t2] X - x.com (still loading)"), "x.com");
+        assert_eq!(site("Page: PHP\n  e1 link"), "");
+    }
+
+    #[test]
+    fn learned_words_are_kept_per_site_and_survive_a_restart() {
+        let mut l = Learned::default();
+        assert!(l.put("php.net", "Herunter  Laden", "link \"Download\""));
+        assert!(!l.put("php.net", "herunter laden", "link \"Download\""), "the same pick twice is kept once");
+        assert_eq!(l.get("php.net", "HERUNTER laden"), Some("link \"Download\""));
+        assert_eq!(l.get("rust-lang.org", "herunter laden"), None, "another site learns on its own");
+        l.put("php.net", "herunter laden", "button \"Get PHP\"");
+        assert_eq!(l.rows.len(), 1, "a newer pick replaces the old one");
+        let back = Learned::parse(&l.text());
+        assert_eq!(back.get("php.net", "herunter laden"), Some("button \"Get PHP\""));
+        assert!(Learned::parse("broken line\n\t\t\n").rows.is_empty());
+        for i in 0..LEARN_MOST + 5 {
+            l.put("s.io", &format!("w{i}"), "link \"x\"");
+        }
+        assert_eq!(l.rows.len(), LEARN_MOST);
+        assert_eq!(l.get("php.net", "herunter laden"), None, "the oldest go first");
+    }
+
+    #[test]
+    fn a_pick_counts_only_from_the_offer_and_in_time() {
+        let offer = Offer {
+            cmd: "click".into(),
+            site: "php.net".into(),
+            said: "herunterladen".into(),
+            refs: vec![("e1".into(), "link \"Download\"".into()), ("e4".into(), "link \"Docs\"".into())],
+            at: Instant::now(),
+        };
+        let by = |r: &str| obj(json!({"ref": r}));
+        assert_eq!(picked_from(&offer, "click", &by("e4")).as_deref(), Some("link \"Docs\""));
+        assert_eq!(picked_from(&offer, "click", &by("e9")), None, "a ref Spark did not name teaches nothing");
+        assert_eq!(picked_from(&offer, "hover", &by("e1")), None, "another command teaches nothing");
+        assert_eq!(picked_from(&offer, "click", &obj(json!({"text": "Download"}))), None);
+        let old = Offer { at: Instant::now() - PICK_WINDOW - Duration::from_secs(1), ..offer };
+        assert_eq!(picked_from(&old, "click", &by("e1")), None, "too late to count");
+    }
+
+    #[test]
+    fn send_words_are_never_learned() {
+        let home = std::env::temp_dir().join(format!("spark-learn-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&home);
+        learn(&home, "mail.example.com", "abschicken", "button \"Senden\"");
+        learn(&home, "", "herunterladen", "link \"Download\"");
+        assert!(!learn_file(&home).exists(), "neither a send button nor a page without a site is learned");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

@@ -7,6 +7,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- Spark learns from picks. When a missed click, hover or type names the three closest controls and you then pick one
+  by its ref, or Spark's own pick works, Wisply keeps the words and the control for that site
+  (`spark-learned.tsv`, at most 2,000). The next miss with the same words on that site acts at once, without the
+  search model. Nothing that sends, deletes, pays or posts is learned or acted on.
+
 ### Fixed
 - `wisply local get` stops a search model already running on the CPU once the graphics card build is in, so
   the next search runs on the card. Before, the CPU model kept going until its next idle stop, and catching up on
