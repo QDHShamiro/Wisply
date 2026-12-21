@@ -20,6 +20,8 @@ const THINK_OFF: &str = "{\"enable_thinking\":false}";
 const ASR_PATH: &str = "/v1/audio/transcriptions";
 const LOCALHOST: &str = "127.0.0.1";
 const MB: u64 = 1 << 20;
+/// All layers of the search model on the graphics card (it needs ~0.7 GB there).
+const GPU_LAYERS: &[&str] = &["-ngl", "99"];
 
 static GATE: Mutex<()> = Mutex::new(());
 static STATE: Mutex<()> = Mutex::new(());
@@ -181,14 +183,30 @@ fn make_room(home: &Path, kind: Kind, set: &Settings) -> Result<(), Why> {
 }
 
 fn launch(home: &Path, kind: Kind, set: &Settings, playing: &str) -> Result<Slot, Why> {
+    if kind == Kind::Embed
+        && !get::gpu_off(home).exists()
+        && let Some(gpu) = get::gpu_exe(home)
+    {
+        match spawn_on(home, kind, set, playing, &gpu, GPU_LAYERS) {
+            Ok(slot) => return Ok(slot),
+            Err(why) => {
+                let _ = fs::write(get::gpu_off(home), format!("{why:?}\n"));
+            }
+        }
+    }
     let exe = get::server_exe(home, kind).ok_or(Why::NotInstalled)?;
+    spawn_on(home, kind, set, playing, &exe, &[])
+}
+
+fn spawn_on(home: &Path, kind: Kind, set: &Settings, playing: &str, exe: &Path, more: &[&str]) -> Result<Slot, Why> {
     let port = sys::free_port().ok_or_else(|| Why::Failed("no free port".into()))?;
     let model = get::model_path(home, kind);
-    let list = args(kind, &model, port, set.threads);
+    let mut list = args(kind, &model, port, set.threads);
+    list.extend(more.iter().map(|a| (*a).to_string()));
     let dir = exe.parent().map_or_else(|| state::dir(home), Path::to_path_buf);
     let _ = fs::create_dir_all(state::dir(home));
     let prio = plan::priority(kind, &set.game_mode, playing);
-    let pid = sys::spawn(&exe, &list, &dir, &log_file(home, kind), prio)
+    let pid = sys::spawn(exe, &list, &dir, &log_file(home, kind), prio)
         .ok_or_else(|| Why::Failed(format!("could not start {}", get::server_name(kind))))?;
     let began = state::now();
     let mut waited = Duration::ZERO;
