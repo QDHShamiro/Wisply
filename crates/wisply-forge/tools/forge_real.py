@@ -360,10 +360,88 @@ def finish(a, out_dir, best, log, api):
     return res
 
 
+POLISH = """Your model of the real object in the photo was built: {out}
+Image 1 has three panels: LEFT = the photo, MIDDLE = your model seen from the fitted photo camera
+(photo projected onto it), RIGHT = silhouette overlap (GREY both, RED only photo, BLUE only model).
+Image 2 shows your model from four sides (front, side, top, 3/4).
+A strict judge will compare the photo with your model and score how faithful it is. Find what the
+judge would criticise: wrong proportions or curvature, missing, detached or floating parts, gaps at
+joints, lumpy or segmented shapes where the real one is smooth (a handle is ONE smooth bent tube:
+use `tube`/`torus` arcs or a `sweep`, not a chain of capsules), wrong colours or materials (the
+hidden faces use your materials, so they must match the photo), wrong part placement.
+Write first a short list of the 3-6 most important differences, then a line `=== FORGE ===`, then
+the full corrected .forge source (keep the photo line first; keep what is already right).
+Current source:
+{src}"""
+
+def polish(api, a):
+    """Judge-style repair rounds on an existing <out>/<name>.forge; a candidate is kept only when a
+    blind judge (photo vs render, median of 3 scores) rates it higher and the silhouette IoU does not
+    drop by more than 0.03 (0.08 for a gain of a full point)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from real_check import score_sheet
+    out_dir = os.path.abspath(a.out)
+    system = grammar() + PHOTO_GUIDE
+    name = a.name
+    src = open(os.path.join(out_dir, name + ".forge"), encoding="utf-8").read()
+    q = ["--quality", a.quality] if a.quality else []
+    code, out = run(["build", name + ".forge", "--fit", "p_cur_fit.png", "--png", "p_cur.png"] + q, out_dir)
+    if code != 0:
+        sys.exit("current model does not build: " + out[:500])
+    cur_iou = parse_iou(out)
+    cur_score, sc, why = score_sheet(api, os.path.join(out_dir, "p_cur_fit.png"))
+    log = [{"round": "start", "iou": cur_iou, "score": cur_score, "why": why[:1]}]
+    print("  %s start iou=%.3f score=%.1f %s" % (name, cur_iou, cur_score, why[0] if why else ""), flush=True)
+    for k in range(a.rounds):
+        content = [image_block(os.path.join(out_dir, "p_cur_fit.png")), image_block(os.path.join(out_dir, "p_cur.png")),
+                   {"type": "text", "text": POLISH.format(out=out.splitlines()[0][:200], src=src)}]
+        ans = api.ask(system, content, max_tokens=8000)
+        notes, _, cand = ans.partition("=== FORGE ===")
+        cand = strip_fences(cand if cand.strip() else ans)
+        f = "p%d.forge" % k
+        open(os.path.join(out_dir, f), "w", encoding="utf-8").write(cand)
+        c2, o2 = run(["build", f, "--fit", "p%d_fit.png" % k, "--png", "p%d.png" % k] + q, out_dir)
+        if c2 != 0:
+            msg = "Your model did not build:\n%s\nSource:\n%s\nFix it and answer with the full .forge source only." % (o2[:1500], cand)
+            cand = strip_fences(api.ask(system, [{"type": "text", "text": msg}]))
+            open(os.path.join(out_dir, f), "w", encoding="utf-8").write(cand)
+            c2, o2 = run(["build", f, "--fit", "p%d_fit.png" % k, "--png", "p%d.png" % k] + q, out_dir)
+        if c2 != 0:
+            log.append({"round": k, "ok": False, "notes": notes.strip()[:600]})
+            print("  %s p%d does not build" % (name, k), flush=True)
+            continue
+        iou = parse_iou(o2)
+        if not os.path.isfile(os.path.join(out_dir, "p%d_fit.png" % k)):
+            log.append({"round": k, "ok": False, "notes": "no fit image (photo line lost?)"})
+            print("  %s p%d has no fit image" % (name, k), flush=True)
+            continue
+        score, sc, why = score_sheet(api, os.path.join(out_dir, "p%d_fit.png" % k))
+        # a clearly better judge score may cost a little silhouette (a better camera angle or a
+        # truer shape can lower the IoU of a wrong fit)
+        keep = (score > cur_score and iou >= cur_iou - 0.03) or (score >= cur_score + 1 and iou >= cur_iou - 0.08)
+        log.append({"round": k, "iou": iou, "score": score, "scores": sc, "kept": keep, "notes": notes.strip()[:600]})
+        print("  %s p%d iou=%.3f score=%.1f (cur %.3f / %.1f) kept=%s" % (name, k, iou, score, cur_iou, cur_score, keep), flush=True)
+        if keep:
+            src, cur_iou, cur_score, out = cand, iou, score, o2
+            shutil.copyfile(os.path.join(out_dir, "p%d_fit.png" % k), os.path.join(out_dir, "p_cur_fit.png"))
+            shutil.copyfile(os.path.join(out_dir, "p%d.png" % k), os.path.join(out_dir, "p_cur.png"))
+    open(os.path.join(out_dir, name + ".forge"), "w", encoding="utf-8").write(src)
+    args = ["build", name + ".forge", "-o", name + ".glb", name + ".fbx", "--png", name + "_preview.png", "--fit", name + "_fit.png"] + q
+    code, out = run(args, out_dir)
+    res_p = os.path.join(out_dir, "result.json")
+    res = json.load(open(res_p, encoding="utf-8")) if os.path.isfile(res_p) else {"name": name}
+    res["polish"] = log
+    res["cost"] = round(res.get("cost", 0) + api.cost, 4)
+    res["iou"] = cur_iou
+    res["score"] = cur_score
+    json.dump(res, open(res_p, "w", encoding="utf-8"), indent=1)
+    print("%s polished iou=%.3f score=%.1f cost=$%.3f" % (name, cur_iou, cur_score, api.cost), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["photo", "text"])
-    ap.add_argument("inputs", nargs="+")
+    ap.add_argument("cmd", choices=["photo", "text", "polish"])
+    ap.add_argument("inputs", nargs="*")
     ap.add_argument("--name", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--text", default="")
@@ -373,7 +451,9 @@ def main():
     ap.add_argument("--stop", type=float, default=0.93, help="stop early at this IoU")
     a = ap.parse_args()
     api = Api()
-    if a.cmd == "photo":
+    if a.cmd == "polish":
+        polish(api, a)
+    elif a.cmd == "photo":
         a.images = a.inputs
         photo_loop(api, a)
     else:

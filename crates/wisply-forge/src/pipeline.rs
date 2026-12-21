@@ -35,6 +35,8 @@ pub struct Model {
     pub nodes: Vec<Node>,
     pub mats: Vec<Material>,
     pub bounds: Aabb,
+    /// added to scene coordinates by the `origin` rule (scene point + shift = model point)
+    pub shift: V3,
 }
 
 impl Model {
@@ -518,7 +520,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    Model { name: scene.name.clone(), nodes, mats, bounds }
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift }
 }
 
 /// Bodies of a part as raw shells with their body index (for the material). SDF output gets
@@ -605,7 +607,17 @@ pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usiz
             round = 0.0;
         }
         let smax = b.copies.iter().map(|c| c.scale_range().1).fold(1e-6f32, f32::max);
-        match crate::exact::shell(&b.prim, round, bevel, b.seg, det, unit / smax) {
+        let mut got = crate::exact::shell(&b.prim, round, bevel, b.seg, det, unit / smax);
+        if got.is_none() && b.taper != 1.0 {
+            // a taper needs the exact mesh: it wins over the round
+            got = crate::exact::shell(&b.prim, 0.0, 0.0, b.seg, det, unit / smax);
+        }
+        if let Some(s) = got.as_mut()
+            && b.taper != 1.0
+        {
+            crate::exact::taper(s, &b.prim, b.taper);
+        }
+        match got {
             Some(shell) => {
                 let mut raw = Raw::default();
                 for c in &b.copies {

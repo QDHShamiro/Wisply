@@ -37,13 +37,23 @@ def block(data):
 
 
 def load_pair(d):
-    from PIL import Image
     name = os.path.basename(os.path.normpath(d))
-    sheet = Image.open(os.path.join(d, name + "_fit.png")).convert("RGB")
+    return (name,) + sheet_pair(os.path.join(d, name + "_fit.png"))
+
+
+def sheet_pair(path):
+    """(photo png, render png) out of a --fit sheet."""
+    from PIL import Image
+    sheet = Image.open(path).convert("RGB")
     s = sheet.height if sheet.width >= 3 * sheet.height else sheet.width // 3
     render = sheet.crop((s, 0, 2 * s, s))
     photo = sheet.crop((0, 0, s, s))  # the square object frame of the photo (same crop as the render)
-    return name, png_bytes(photo), png_bytes(render)
+    return png_bytes(photo), png_bytes(render)
+
+
+def score_sheet(api, path, calls=3):
+    """Median judge score (1-10) of a --fit sheet."""
+    return ask(api, *sheet_pair(path), calls)
 
 
 def ask(api, photo, render, calls):

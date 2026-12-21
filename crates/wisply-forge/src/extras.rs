@@ -42,9 +42,23 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     }
     let detail = if opts.quality == crate::pipeline::Quality::Photo { 2.0 } else { 1.0 };
     let mut model = pipeline::mesh_scene_lod(&scene, &mut diags, detail);
+    let mut notes = Vec::new();
+    let mut still: Vec<bool> = Vec::new();
+    if !scene.photos.is_empty() {
+        // round parts take their profile from the photo outline
+        let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut refit = 0;
+        let k = crate::photo::refit_lathes(&mut scene, &model, &dir, opts.quality.photo_res(), &mut still);
+        if k > 0 {
+            refit += k;
+            model = pipeline::mesh_scene_lod(&scene, &mut Vec::new(), detail);
+        }
+        if refit > 0 {
+            notes.push(format!("lathe refit {refit} points"));
+        }
+    }
     let base = model.nodes.len();
     let names: Vec<String> = model.nodes.iter().map(|n| n.name.clone()).collect();
-    let mut notes = Vec::new();
     if opts.lod > 1 {
         let mut tris = vec![model.tri_count().to_string()];
         for n in model.nodes.iter_mut() {
@@ -62,7 +76,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     if !scene.photos.is_empty() {
         let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut warns = Vec::new();
-        photo = crate::photo::apply(&mut model, base, &scene.photos, &dir, opts.quality.photo_res(), &mut warns);
+        photo = crate::photo::apply(&mut model, base, &scene.photos, &dir, opts.quality.photo_res(), &still, &mut warns);
         for w in warns {
             let (line, text) = w.split_once(": ").unwrap_or(("1", w.as_str()));
             diags.push(Diag::warn(&scene.file, line.parse().unwrap_or(1), text.to_string()));

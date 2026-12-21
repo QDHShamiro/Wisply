@@ -33,7 +33,52 @@ pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
     if detail < 0.45 {
         return ((n / 2.0).round() as u32 * 2).clamp(6, 96);
     }
-    ((n / 4.0).round() as u32 * 4).clamp(8, 96)
+    let top = if detail >= 2.0 { 160 } else { 96 };
+    ((n / 4.0).round() as u32 * 4).clamp(8, top)
+}
+
+/// Smooth a closed profile with Catmull-Rom spans (photo detail): spans between two corners that
+/// turn less than 35° get up to `k` extra points (one per 1/48 of the profile height); sharp
+/// corners and spans on the axis stay as they are.
+pub fn smooth_profile(p: &[[f32; 2]], k: usize) -> Vec<[f32; 2]> {
+    let n = p.len();
+    if n < 4 {
+        return p.to_vec();
+    }
+    let at = |i: isize| p[i.rem_euclid(n as isize) as usize];
+    let smooth = |i: isize| {
+        let (a, b, c) = (at(i - 1), at(i), at(i + 1));
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+        lu > 1e-9 && lv > 1e-9 && (u[0] * v[0] + u[1] * v[1]) / (lu * lv) > 35f32.to_radians().cos()
+    };
+    let (y0, y1) = p.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q[1]), b.max(q[1])));
+    let (x1, _) = p.iter().fold((f32::MIN, 0.0), |(a, b), q| (a.max(q[0]), b));
+    let target = ((y1 - y0).max(x1) / 48.0).max(1e-6);
+    let mut out = Vec::with_capacity(n * (k + 1));
+    for i in 0..n as isize {
+        let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        out.push(p1);
+        let on_axis = p1[0].abs() < 1e-7 && p2[0].abs() < 1e-7;
+        if on_axis || !(smooth(i) || smooth(i + 1)) {
+            continue;
+        }
+        // a sharp end keeps its tangent along the span
+        let q0 = if smooth(i) { p0 } else { [2.0 * p1[0] - p2[0], 2.0 * p1[1] - p2[1]] };
+        let q3 = if smooth(i + 1) { p3 } else { [2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1]] };
+        let span = (p2[0] - p1[0]).hypot(p2[1] - p1[1]);
+        let kk = ((span / target).ceil() as usize).saturating_sub(1).min(k);
+        for s in 1..=kk {
+            let t = s as f32 / (kk + 1) as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let c = |a: f32, b: f32, cc: f32, d: f32| {
+                0.5 * (2.0 * b + (-a + cc) * t + (2.0 * a - 5.0 * b + 4.0 * cc - d) * t2 + (-a + 3.0 * b - 3.0 * cc + d) * t3)
+            };
+            let x = c(q0[0], p1[0], p2[0], q3[0]).max(0.0);
+            out.push([x, c(q0[1], p1[1], p2[1], q3[1])]);
+        }
+    }
+    out
 }
 
 /// Allowed chord error of circles as a share of the model size (see `auto_seg`).
@@ -134,8 +179,14 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
             wedge(*w, *h, *d)
         }
         Prim::Ext { shape, h } => {
+            // a rounded extrusion goes the SDF way; a curved plate thinner than a few grid cells
+            // would tear there, so it keeps sharp edges instead
             if rr > 0.0 {
-                return None;
+                let (mn, mx) = shape.bounds();
+                let big = (mx[0] - mn[0]).max(mx[1] - mn[1]).max(*h);
+                if wall(shape) >= big / 40.0 {
+                    return None;
+                }
             }
             let cs = seg.unwrap_or_else(|| {
                 let (mn, mx) = shape.bounds();
@@ -167,6 +218,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
             let mut out = Raw::default();
             for p in &loops {
                 let p = if rr > 0.0 { fillet(p, rr, steps, |q| q[0] > 1e-7) } else { p.clone() };
+                let p = if detail >= 2.0 { smooth_profile(&p, 3) } else { p };
                 out.append(&lathe_open(&p, n));
             }
             if out.volume() < 0.0 {
@@ -271,6 +323,41 @@ pub fn lathe_open(prof: &[[f32; 2]], seg: u32) -> Raw {
 }
 
 /// Round the corners of a closed polyline (only where `ok(corner)`).
+/// Narrow a body along its local Y: at the top it is `k` times as wide as at the bottom. An `ext`
+/// keeps its profile and only its extrusion depth (Z) narrows; other shapes narrow in X and Z.
+pub fn taper(raw: &mut Raw, prim: &Prim, k: f32) {
+    let (y0, y1) = raw.pos.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+    if y1 - y0 < 1e-9 {
+        return;
+    }
+    let ext = matches!(prim, Prim::Ext { .. });
+    for p in raw.pos.iter_mut() {
+        let s = 1.0 + (k - 1.0) * (p.y - y0) / (y1 - y0);
+        p.z *= s;
+        if !ext {
+            p.x *= s;
+        }
+    }
+}
+
+/// Typical wall thickness of a 2D shape: 2 * area / perimeter of its thinnest added item
+/// (exact for a long strip, half the side for a square).
+pub fn wall(shape: &Shape2) -> f32 {
+    shape
+        .items
+        .iter()
+        .filter(|it| it.op == crate::scene::Op::Add)
+        .map(|it| {
+            let p = it.polygon(24);
+            let per: f32 = (0..p.len()).map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                (b[0] - a[0]).hypot(b[1] - a[1])
+            }).sum();
+            2.0 * crate::scene::signed_area(&p).abs() / per.max(1e-9)
+        })
+        .fold(f32::MAX, f32::min)
+}
+
 pub fn fillet(p: &[[f32; 2]], r: f32, steps: u32, ok: impl Fn(&[f32; 2]) -> bool) -> Vec<[f32; 2]> {
     if r <= 1e-6 || p.len() < 3 {
         return p.to_vec();
@@ -297,7 +384,8 @@ pub fn fillet(p: &[[f32; 2]], r: f32, steps: u32, ok: impl Fn(&[f32; 2]) -> bool
         let w = [e2[0] / l2, e2[1] / l2];
         let cosa = (u[0] * w[0] + u[1] * w[1]).clamp(-1.0, 1.0);
         let alpha = cosa.acos();
-        if alpha > 3.1 || alpha < 0.05 {
+        // nearly straight (turn < 20°): a round adds nothing but tiny steps
+        if alpha > 2.8 || alpha < 0.05 {
             out.push(pc);
             continue;
         }
@@ -592,6 +680,67 @@ mod tests {
             items: vec![Shape2Item { op: Op::Add, item: Item2::Rect { w: 0.2, h: 0.5 }, at: [0.4, 0.0], rot: 0.0 }],
         };
         check(Prim::Lathe { shape: ring }, 0.02);
+    }
+
+    #[test]
+    fn rounded_thin_plate_stays_whole() {
+        // a 1.4 cm curved strip, 0.6 m long, rounded: must stay one exact closed shell
+        let mut up = Vec::new();
+        let mut dn = Vec::new();
+        for i in 0..=20 {
+            let a = std::f32::consts::PI * (1.0 + i as f32 / 20.0);
+            let (s, c) = a.sin_cos();
+            up.push([0.307 * c, 0.3 + 0.307 * s]);
+            dn.push([0.293 * c, 0.3 + 0.293 * s]);
+        }
+        dn.reverse();
+        up.extend(dn);
+        let sh = Shape2 {
+            items: vec![crate::scene::Shape2Item { op: crate::scene::Op::Add, item: crate::scene::Item2::Poly(up), at: [0.0, 0.0], rot: 0.0 }],
+        };
+        assert!((wall(&sh) - 0.014).abs() < 0.003, "wall {}", wall(&sh));
+        let r = shell(&Prim::Ext { shape: sh, h: 0.6 }, 0.004, 0.0, None, 2.0, 0.6).expect("exact path");
+        assert!(r.is_closed(), "closed");
+        // a chunky block keeps the SDF round
+        let sq = Shape2 {
+            items: vec![crate::scene::Shape2Item { op: crate::scene::Op::Add, item: crate::scene::Item2::Poly(vec![[0.0, 0.0], [0.2, 0.0], [0.2, 0.2], [0.0, 0.2]]), at: [0.0, 0.0], rot: 0.0 }],
+        };
+        assert!(shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).is_none());
+    }
+
+    #[test]
+    fn taper_narrows_the_top() {
+        let mut r = rounded_box(v3(0.5, 0.5, 0.5), 0.0, 1);
+        taper(&mut r, &Prim::Box { w: 1.0, h: 1.0, d: 1.0 }, 0.5);
+        let top: Vec<_> = r.pos.iter().filter(|p| p.y > 0.49).collect();
+        assert!(top.iter().all(|p| p.x.abs() <= 0.2501 && p.z.abs() <= 0.2501), "top narrowed");
+        assert!(r.pos.iter().filter(|p| p.y < -0.49).any(|p| p.x.abs() > 0.49), "bottom kept");
+        assert!(r.is_closed());
+        // in a scene: `taper` parses and the part stays closed
+        let src = "part a\n  ext \"poly 0,0 0.4,0 0.4,0.6 0,0.6\" 0.5 taper 0.6\n  box 0.2 taper=2 at 1 0 0\n";
+        let r = crate::lang::parse("t.forge", src, &|_| Err(std::io::Error::other("no")), false);
+        assert!(r.diags.iter().all(|d| !d.is_error()), "{:?}", r.diags.iter().map(|d| &d.msg).collect::<Vec<_>>());
+        let b = &r.scene.parts[0].bodies;
+        assert!((b[0].taper - 0.6).abs() < 1e-6 && (b[1].taper - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn smooth_profile_keeps_corners() {
+        // a square stays a square, a soft polygon gets points between its corners
+        let sq = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert_eq!(smooth_profile(&sq, 3), sq);
+        let soft: Vec<[f32; 2]> = (0..12)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 12.0;
+                [1.0 + 0.5 * a.cos(), 0.5 * a.sin()]
+            })
+            .collect();
+        let s = smooth_profile(&soft, 3);
+        assert_eq!(s.len(), 48);
+        for q in &s {
+            let r = (q[0] - 1.0).hypot(q[1]);
+            assert!((r - 0.5).abs() < 0.01, "on the circle: {r}");
+        }
     }
 
     #[test]

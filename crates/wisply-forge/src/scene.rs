@@ -306,6 +306,8 @@ pub struct Body {
     pub round: f32,
     pub bevel: f32,
     pub seg: Option<u32>,
+    /// width at the top of the body (local +Y) relative to the bottom; 1 = none
+    pub taper: f32,
     pub mat: Option<MatSpec>,
     pub line: u32,
     pub file: Arc<str>,

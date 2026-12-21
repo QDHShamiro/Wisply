@@ -154,6 +154,8 @@ struct Surf {
     emit: V3,
     alpha: f32,
     n: V3,
+    /// photo texture: its light is already in the pixels
+    baked: bool,
 }
 
 /// One box-filtered level of a baked texture.
@@ -245,6 +247,7 @@ fn surface(m: &Material, tex: Option<(&Mips, f32)>, uv: [f32; 2], n: V3, t: [f32
         emit: v3(m.emissive[0], m.emissive[1], m.emissive[2]),
         alpha: m.base[3],
         n,
+        baked: m.key.starts_with("photo"),
     };
     if let Some((mp, lod)) = tex {
         let (nn, tb, to, tnr, te) = mp.level(lod.round() as usize);
@@ -293,6 +296,13 @@ fn env(r: V3, rough: f32) -> V3 {
 fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
     let n = if s.n.dot(v) < 0.0 { s.n * -1.0 } else { s.n };
     let nl = n.dot(l).max(0.0);
+    if s.baked {
+        // show the photo as it was taken: only a soft shape cue and the shadow, then undo the
+        // tone curve so a photo pixel comes out as itself
+        let k = (0.78 + 0.3 * nl * lit) * (0.6 + 0.4 * s.ao * ssao);
+        let c = s.albedo * k;
+        return v3(untone(c.x), untone(c.y), untone(c.z));
+    }
     let nv = n.dot(v).max(1e-3);
     let h = (l + v).norm();
     let nh = n.dot(h).max(0.0);
@@ -322,6 +332,14 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
 fn aces(x: f32) -> f32 {
     let (a, b, c, d, e) = (2.51, 0.03, 2.43, 0.59, 0.14);
     ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
+}
+
+/// Inverse of `aces(x * 0.9)`: the linear value that the tone curve maps to `y`.
+fn untone(y: f32) -> f32 {
+    let y = y.clamp(0.0, 0.98);
+    let (a, b) = (2.51 - 2.43 * y, 0.03 - 0.59 * y);
+    let z = (-b + (b * b + 4.0 * a * 0.14 * y).sqrt()) / (2.0 * a);
+    z / 0.9
 }
 
 fn to_srgb8(c: V3) -> [u8; 3] {
@@ -718,4 +736,14 @@ pub fn stats(img: &Img) -> (f32, f32, usize) {
     let sd = (sum2 / n as f64 - mean * mean).max(0.0).sqrt();
     let distinct = hues.iter().filter(|c| **c > n / 400).count();
     (obj as f32 / n as f32, sd as f32, distinct)
+}
+
+#[cfg(test)]
+mod tone_tests {
+    #[test]
+    fn untone_inverts_the_tone_curve() {
+        for y in [0.0f32, 0.01, 0.1, 0.4, 0.8, 0.95] {
+            assert!((super::aces(super::untone(y) * 0.9) - y).abs() < 1e-3, "y {y}");
+        }
+    }
 }

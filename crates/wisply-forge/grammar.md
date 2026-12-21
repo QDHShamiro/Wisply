@@ -43,6 +43,7 @@ rot x y z         rotation in degrees, applied X then Y then Z
 scale s | sx sy sz
 round r           rounded edges (radius in metres), e.g. round 0.01
 bevel r           flat chamfer
+taper k           top (local +Y) is k times as wide as the bottom; ext narrows only its depth
 seg n             circle segments (default: automatic)
 mirror x|y|z|xz   adds mirrored copies (x = copy at -x)
 rep n dx dy dz    n copies, each shifted by dx dy dz
@@ -99,8 +100,15 @@ Example: `part desk mat=walnut` / `  table 1.4 0.7 0.75` / `  drawer 0.4 0.12 0.
 ## Photo (`photo "img.jpg" az=0 el=10`, one line per photo)
 Projects a real photo onto the model: the object is cut out of the background, the camera (az = angle
 around Y, 0 = looking at the +Z front; el = height angle) is fitted to the silhouette, seen faces get the
-photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `nofit`, `noback`, `notint`.
+photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `nofit`, `noback`, `notint`,
+`nowarp` (no outline warp), `norefit` (lathe radii are not fitted to the photo outline).
 `--fit sheet.png` shows photo | model | overlap; `--quality game|photo` (photo: 2x detail, 2K texture).
+
+## Human (`human anna height=1.68 sex=female age=30`)
+A rigged, clothed person (Unity Humanoid skeleton). Options: `muscle= weight= prop=` (0..1), `african=
+asian= caucasian=` (mix), `skin=#c99 eyes=#543 shoes=#222`, `hair=short|long|bun|bald:#321`,
+`top=tshirt|longsleeve|tank|dress|shirt|jacket:#246`, `bottom=pants|shorts|skirt:#333`, `arms=45` (0 = T-pose),
+`at=x,y,z turn=deg`. `morph nose-scale-vert 0.4` after it shapes one region (face, body, limbs).
 
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and

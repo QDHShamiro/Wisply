@@ -29,12 +29,16 @@ pub struct PhotoSpec {
     pub back: bool,
     /// re-tint faces the photo cannot see
     pub tint: bool,
+    /// bend the model in the photo plane so its outline follows the photo outline (first photo only)
+    pub warp: bool,
+    /// `lathe` profiles follow the photo outline (`norefit` = off)
+    pub refit: bool,
     pub line: u32,
 }
 
 impl Default for PhotoSpec {
     fn default() -> Self {
-        PhotoSpec { path: String::new(), az: 0.0, el: 10.0, crop: None, fit: true, back: true, tint: true, line: 0 }
+        PhotoSpec { path: String::new(), az: 0.0, el: 10.0, crop: None, fit: true, back: true, tint: true, warp: true, refit: true, line: 0 }
     }
 }
 
@@ -473,6 +477,182 @@ pub fn frame(path: &Path, crop: Option<[f32; 4]>, n: usize) -> Result<Frame, Str
     Ok(Frame { n, rgb, orig, mask })
 }
 
+/// Fit the radii of upright `lathe` profiles to the first photo: per profile point, the outline
+/// width of the photo and of the model are measured on the image row of that height, and the
+/// radius is scaled by their ratio (median over 5 neighbours, 0.75..1.33). Returns the number of
+/// changed points (0 = nothing to do; then the model need not be meshed again); parts with a
+/// fitted profile are marked in `done` (the outline warp leaves them alone).
+pub fn refit_lathes(scene: &mut crate::scene::Scene, model: &Model, dir: &Path, res: usize, done: &mut Vec<bool>) -> usize {
+    use crate::scene::{Item2, Op};
+    let Some(spec) = scene.photos.first() else { return 0 };
+    if !spec.refit {
+        return 0;
+    }
+    let tris = world_tris(model, model.nodes.len());
+    if tris.is_empty() {
+        return 0;
+    }
+    let Ok(f) = frame(&dir.join(&spec.path), spec.crop, res.min(1024)) else { return 0 };
+    let (cam, iou) = fit(&tris, &f, spec);
+    if iou < 0.7 {
+        return 0;
+    }
+    let n = f.n;
+    let sil = silhouette(&tris, &cam, n);
+    let b = cam.basis();
+    // holes in the cut-out (white on a light backdrop) must not shrink the model: deep inside its
+    // own outline the photo counts as object, so only the outer band is decided by the photo
+    let mut out_m: Vec<bool> = sil.iter().map(|b| !b).collect();
+    close_dilate(n, n, &mut out_m, (n / 30).max(1));
+    let want_m: Vec<bool> = f.mask.iter().zip(&out_m).map(|(m, o)| *m || !o).collect();
+    // outline half-width from the axis point (u, v) towards `dir` in mask `m`: the last object
+    // pixel before a gap wider than n/40 (labels and highlights leave holes in a cut-out).
+    // None = not inside or running into the frame border.
+    let gap = (n / 40).max(2) as isize;
+    let run = |m: &[bool], u: f32, v: f32, dir: isize| -> Option<f32> {
+        let (x, y) = ((u * n as f32) as isize, (v * n as f32) as isize);
+        if x < 0 || y < 0 || x >= n as isize || y >= n as isize || !m[y as usize * n + x as usize] {
+            return None;
+        }
+        let (mut k, mut last) = (0isize, 0isize);
+        loop {
+            k += 1;
+            let xx = x + dir * k;
+            if xx < 0 || xx >= n as isize {
+                return None;
+            }
+            if m[y as usize * n + xx as usize] {
+                last = k;
+            } else if k - last > gap {
+                break;
+            }
+        }
+        let edge = if dir > 0 { (x + last + 1) as f32 } else { (x - last) as f32 };
+        Some((edge - u * n as f32).abs())
+    };
+    let mut changed = 0;
+    done.resize(scene.parts.len(), false);
+    for (pi, part) in scene.parts.iter_mut().enumerate() {
+        for body in part.bodies.iter_mut() {
+            if body.op != Op::Add || body.copies.len() != 1 {
+                continue;
+            }
+            let xf = body.copies[0];
+            let upright = (0..3).all(|i| (0..3).all(|j| (xf.m[i][j] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-3));
+            let crate::scene::Prim::Lathe { shape } = &mut body.prim else { continue };
+            if !upright || shape.items.len() != 1 {
+                continue;
+            }
+            let it = &mut shape.items[0];
+            if it.op != Op::Add || it.at != [0.0, 0.0] || it.rot != 0.0 {
+                continue;
+            }
+            let Item2::Poly(pts) = &mut it.item else { continue };
+            if pts.len() < 3 {
+                continue;
+            }
+            // more points on long outer edges, so the outline can be followed between the given ones
+            let (y0, y1) = pts.iter().fold((f32::MAX, f32::MIN), |(a, c), p| (a.min(p[1]), c.max(p[1])));
+            let step = ((y1 - y0) / 32.0).max(1e-4);
+            let mut dense = Vec::with_capacity(pts.len() * 2);
+            for i in 0..pts.len() {
+                let (a, c) = (pts[i], pts[(i + 1) % pts.len()]);
+                dense.push(a);
+                if a[0] > 1e-4 && c[0] > 1e-4 {
+                    let k = ((a[1] - c[1]).abs() / step).floor() as usize;
+                    for j in 1..k {
+                        let t = j as f32 / k as f32;
+                        dense.push([a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])]);
+                    }
+                }
+            }
+            let old = std::mem::replace(pts, dense);
+            let np = pts.len();
+            // only points on the outer side of the profile shape the outline
+            let max_x = |y: f32| -> f32 {
+                let mut mx = f32::MIN;
+                for i in 0..np {
+                    let (a, c) = (pts[i], pts[(i + 1) % np]);
+                    if (a[1] - y) * (c[1] - y) <= 0.0 && (a[1] - c[1]).abs() > 1e-9 {
+                        let t = (y - a[1]) / (c[1] - a[1]);
+                        mx = mx.max(a[0] + t * (c[0] - a[0]));
+                    } else if (a[1] - y).abs() < 1e-9 {
+                        mx = mx.max(a[0]);
+                    }
+                }
+                mx
+            };
+            let axis = xf.t + model.shift;
+            done[pi] = true;
+            let mut ratio: Vec<Option<f32>> = vec![None; np];
+            for (i, r) in ratio.iter_mut().enumerate() {
+                let [rx, y] = pts[i];
+                if rx < 1e-4 || rx < max_x(y) - 1e-5 {
+                    continue;
+                }
+                let (u, v, _) = cam.uvz(axis + v3(0.0, y, 0.0), &b);
+                let side = |m: &[bool]| -> Option<f32> { Some(run(m, u, v, 1)?.min(run(m, u, v, -1)?)) };
+                if let (Some(want), Some(have)) = (side(&want_m), side(&sil))
+                    && have > 1.0
+                {
+                    *r = Some((want / have).clamp(0.75, 1.33));
+                }
+            }
+            let at = |i: isize| (i.rem_euclid(np as isize)) as usize;
+            let med: Vec<Option<f32>> = (0..np as isize)
+                .map(|i| {
+                    ratio[i as usize]?;
+                    let mut near: Vec<f32> = (-2..=2).filter_map(|d| ratio[at(i + d)]).collect();
+                    near.sort_by(|a, c| a.total_cmp(c));
+                    Some(near[near.len() / 2])
+                })
+                .collect();
+            // 1-2-1 average over measured neighbours, four times, keeps the new outline smooth
+            let mut med = med;
+            for _ in 0..4 {
+                med = (0..np as isize)
+                    .map(|i| {
+                        let q = med[i as usize]?;
+                        let (a, c) = (med[at(i - 1)].unwrap_or(q), med[at(i + 1)].unwrap_or(q));
+                        Some(0.25 * a + 0.5 * q + 0.25 * c)
+                    })
+                    .collect();
+            }
+            let mut moved = 0;
+            for i in 0..np as isize {
+                let Some(q) = med[i as usize] else { continue };
+                if (q - 1.0).abs() > 0.01 {
+                    pts[i as usize][0] *= q;
+                    moved += 1;
+                }
+            }
+            if moved == 0 {
+                *pts = old;
+            }
+            changed += moved;
+        }
+    }
+    changed
+}
+
+/// Add the pixels deep inside the fitted model outline `sil` to the mask and refill the colours.
+fn trust_inside(f: &mut Frame, sil: &[bool]) {
+    let n = f.n;
+    let mut out: Vec<bool> = sil.iter().map(|b| !b).collect();
+    close_dilate(n, n, &mut out, (n / 60).max(1));
+    let deep: Vec<bool> = out.iter().map(|b| !b).collect();
+    if !deep.iter().zip(&f.mask).any(|(d, m)| *d && !m) {
+        return;
+    }
+    let mut inner: Vec<bool> = f.mask.iter().map(|b| !b).collect();
+    close_dilate(n, n, &mut inner, (n / 400).max(1));
+    let inner: Vec<bool> = inner.iter().zip(&deep).map(|(e, d)| !e || *d).collect();
+    for (m, d) in f.mask.iter_mut().zip(&deep) {
+        *m |= *d;
+    }
+    f.rgb = push_pull(n, &f.orig, &inner);
+}
+
 /// Fill the background with the colours of the nearest object pixels (push-pull pyramid).
 fn push_pull(n: usize, rgb: &[u8], mask: &[bool]) -> Vec<u8> {
     let mut levels: Vec<(usize, Vec<[f32; 4]>)> = Vec::new();
@@ -858,7 +1038,16 @@ fn split_long(p: &Prim3, max: f32) -> Prim3 {
 
 /// Load, fit and project every photo onto `model` (nodes `0..upto` are used for the fit;
 /// every node gets projected). New materials are appended; their textures come from `textures`.
-pub fn apply(model: &mut Model, upto: usize, specs: &[PhotoSpec], dir: &Path, res: usize, warns: &mut Vec<String>) -> Applied {
+/// `still[i]` = node i keeps its shape (no outline warp).
+pub fn apply(
+    model: &mut Model,
+    upto: usize,
+    specs: &[PhotoSpec],
+    dir: &Path,
+    res: usize,
+    still: &[bool],
+    warns: &mut Vec<String>,
+) -> Applied {
     let mut out = Applied::default();
     let tris = world_tris(model, upto);
     if tris.is_empty() {
@@ -885,6 +1074,20 @@ pub fn apply(model: &mut Model, upto: usize, specs: &[PhotoSpec], dir: &Path, re
     }
     if out.fits.is_empty() {
         return out;
+    }
+    if specs.first().is_some_and(|s| s.warp) {
+        let f0 = &out.fits[0];
+        let iou = warp(model, upto, &f0.cam, &f0.frame, still);
+        out.fits[0].iou = iou;
+    }
+    // white objects on light backdrops leave holes in the cut-out; well inside a good fit the
+    // photo shows the object, so those pixels are trusted
+    let fit_tris = world_tris(model, upto);
+    for fd in out.fits.iter_mut() {
+        if fd.iou >= 0.8 {
+            let sil = silhouette(&fit_tris, &fd.cam, fd.frame.n);
+            trust_inside(&mut fd.frame, &sil);
+        }
     }
     let all = world_tris(model, model.nodes.len());
     let rad = model.bounds.size().len().max(1e-3);
@@ -970,6 +1173,11 @@ pub fn apply(model: &mut Model, upto: usize, specs: &[PhotoSpec], dir: &Path, re
             }
             rest.push((p.mat, keep, sum));
         }
+        // smooth shading across the node: corners at one position share the normals of faces within 40°
+        {
+            let mut all: Vec<&mut Mesh> = rest.iter_mut().map(|r| &mut r.1).chain(photo_m.iter_mut()).collect();
+            auto_smooth(&mut all, 40f32.to_radians().cos());
+        }
         let mut new_prims = Vec::new();
         for (mi, mesh, sum) in rest {
             if mesh.idx.is_empty() {
@@ -1001,6 +1209,293 @@ pub fn apply(model: &mut Model, upto: usize, specs: &[PhotoSpec], dir: &Path, re
         model.nodes[ni].prims = new_prims;
     }
     out
+}
+
+// ---------------------------------------------------------------- outline warp
+
+/// Nearest seed for every pixel (jump flooding); `None` where there is no seed at all.
+fn nearest_seed(r: usize, seed: &[bool]) -> Vec<Option<(u16, u16)>> {
+    let mut near: Vec<Option<(u16, u16)>> =
+        (0..r * r).map(|i| if seed[i] { Some(((i % r) as u16, (i / r) as u16)) } else { None }).collect();
+    let d2 = |x: usize, y: usize, s: (u16, u16)| {
+        let (dx, dy) = (x as i32 - s.0 as i32, y as i32 - s.1 as i32);
+        dx * dx + dy * dy
+    };
+    let mut k = r.next_power_of_two() / 2;
+    while k >= 1 {
+        let prev = near.clone();
+        for y in 0..r {
+            for x in 0..r {
+                let mut best = near[y * r + x];
+                for dy in [-1i32, 0, 1] {
+                    for dx in [-1i32, 0, 1] {
+                        let (sx, sy) = (x as i32 + dx * k as i32, y as i32 + dy * k as i32);
+                        if sx < 0 || sy < 0 || sx >= r as i32 || sy >= r as i32 {
+                            continue;
+                        }
+                        if let Some(s) = prev[sy as usize * r + sx as usize]
+                            && best.is_none_or(|b| d2(x, y, s) < d2(x, y, b))
+                        {
+                            best = Some(s);
+                        }
+                    }
+                }
+                near[y * r + x] = best;
+            }
+        }
+        k /= 2;
+    }
+    near
+}
+
+fn edge_of(r: usize, m: &[bool]) -> Vec<bool> {
+    (0..r * r)
+        .map(|i| {
+            let (x, y) = (i % r, i / r);
+            m[i] && (x == 0 || y == 0 || x + 1 == r || y + 1 == r || !m[i - 1] || !m[i + 1] || !m[i - r] || !m[i + r])
+        })
+        .collect()
+}
+
+/// Smooth fill of sparse 2D vectors over the whole grid (weighted push-pull, then a box blur).
+fn diffuse(r: usize, val: &[[f32; 2]], w: &[f32]) -> Vec<[f32; 2]> {
+    let mut levels: Vec<(usize, Vec<[f32; 3]>)> =
+        vec![(r, val.iter().zip(w).map(|(v, &w)| [v[0] * w, v[1] * w, w]).collect())];
+    while levels.last().unwrap().0 > 1 {
+        let (n, cur) = levels.last().unwrap();
+        let m = n.div_ceil(2);
+        let mut nx = vec![[0f32; 3]; m * m];
+        for y in 0..*n {
+            for x in 0..*n {
+                let c = cur[y * n + x];
+                let o = &mut nx[(y / 2) * m + x / 2];
+                for k in 0..3 {
+                    o[k] += c[k];
+                }
+            }
+        }
+        levels.push((m, nx));
+    }
+    let mut up: Vec<[f32; 2]> = vec![[0.0, 0.0]];
+    for (n, cur) in levels.iter().rev() {
+        let m = (up.len() as f32).sqrt() as usize;
+        let mut out = vec![[0f32; 2]; n * n];
+        for y in 0..*n {
+            for x in 0..*n {
+                let c = cur[y * n + x];
+                let coarse = up[((y / 2).min(m - 1)) * m + (x / 2).min(m - 1)];
+                let a = (c[2] / 1.0).min(1.0);
+                let own = if c[2] > 0.0 { [c[0] / c[2], c[1] / c[2]] } else { coarse };
+                out[y * n + x] = [own[0] * a + coarse[0] * (1.0 - a), own[1] * a + coarse[1] * (1.0 - a)];
+            }
+        }
+        up = out;
+    }
+    // box blur, radius 5, three times (a smooth field keeps the surface free of folds)
+    const BR: usize = 5;
+    for _ in 0..3 {
+        let src = up.clone();
+        for y in 0..r {
+            for x in 0..r {
+                let mut s = [0f32; 2];
+                let mut c = 0.0;
+                for yy in y.saturating_sub(BR)..(y + BR + 1).min(r) {
+                    for xx in x.saturating_sub(BR)..(x + BR + 1).min(r) {
+                        s[0] += src[yy * r + xx][0];
+                        s[1] += src[yy * r + xx][1];
+                        c += 1.0;
+                    }
+                }
+                up[y * r + x] = [s[0] / c, s[1] / c];
+            }
+        }
+    }
+    up
+}
+
+/// Bend the model (not skinned nodes) in the plane of the photo camera so its outline follows the
+/// photo outline; depth stays as it is, so the 3D structure is kept. Returns the new IoU.
+fn warp(model: &mut Model, upto: usize, cam: &PCam, f: &Frame, still: &[bool]) -> f32 {
+    let r = 192;
+    let m = mask_small(f, r);
+    let me = edge_of(r, &m);
+    let near_m = nearest_seed(r, &me);
+    let b = cam.basis();
+    let maxd = 0.06 * r as f32;
+    let px = 2.0 * cam.half / r as f32;
+    let mut last = -1.0;
+    let mut saved: Vec<Vec<Vec<V3>>> = Vec::new();
+    for it in 0..6 {
+        let tris = world_tris(model, upto);
+        let s = silhouette(&tris, cam, r);
+        let now = iou(&s, &m);
+        if now < last + 0.002 {
+            // no real gain: go back to the previous shape and stop
+            if now < last {
+                for (n, ps) in model.nodes.iter_mut().zip(&saved) {
+                    for (p, q) in n.prims.iter_mut().zip(ps) {
+                        p.mesh.pos.clone_from(q);
+                    }
+                }
+            } else {
+                last = now;
+            }
+            break;
+        }
+        last = now;
+        if it == 5 {
+            break;
+        }
+        saved = model.nodes.iter().map(|n| n.prims.iter().map(|p| p.mesh.pos.clone()).collect()).collect();
+        let se = edge_of(r, &s);
+        let near_s = nearest_seed(r, &se);
+        let mut val = vec![[0f32; 2]; r * r];
+        let mut w = vec![0f32; r * r];
+        // model edge -> nearest photo edge
+        for i in 0..r * r {
+            if !se[i] {
+                continue;
+            }
+            let Some(q) = near_m[i] else { continue };
+            let d = [q.0 as f32 - (i % r) as f32, q.1 as f32 - (i / r) as f32];
+            if d[0].hypot(d[1]) <= maxd {
+                val[i][0] += d[0];
+                val[i][1] += d[1];
+                w[i] += 1.0;
+            }
+        }
+        // photo edge -> nearest model edge (pulls the model over parts it misses)
+        for i in 0..r * r {
+            if !me[i] || s[i] {
+                continue;
+            }
+            let Some(p) = near_s[i] else { continue };
+            let d = [(i % r) as f32 - p.0 as f32, (i / r) as f32 - p.1 as f32];
+            if d[0].hypot(d[1]) <= maxd {
+                let j = p.1 as usize * r + p.0 as usize;
+                val[j][0] += d[0];
+                val[j][1] += d[1];
+                w[j] += 1.0;
+            }
+        }
+        for i in 0..r * r {
+            if w[i] > 0.0 {
+                val[i] = [val[i][0] / w[i], val[i][1] / w[i]];
+                w[i] = 1.0;
+            }
+        }
+        let field = diffuse(r, &val, &w);
+        let sample = |u: f32, v: f32| -> [f32; 2] {
+            let (x, y) = ((u * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001), (v * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001));
+            let (x0, y0) = (x as usize, y as usize);
+            let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+            let g = |xx: usize, yy: usize| field[yy.min(r - 1) * r + xx.min(r - 1)];
+            let (a, bb, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
+            [0, 1].map(|k| (a[k] * (1.0 - fx) + bb[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy)
+        };
+        let step = 0.8;
+        for (ni, n) in model.nodes.iter_mut().enumerate() {
+            if n.skin.is_some() || still.get(ni).copied().unwrap_or(false) {
+                continue;
+            }
+            let np = n.pos;
+            for p in n.prims.iter_mut() {
+                for q in p.mesh.pos.iter_mut() {
+                    let (u, v, _) = cam.uvz(*q + np, &b);
+                    let d = sample(u, v);
+                    *q += b.0 * (d[0] * px * step) - b.1 * (d[1] * px * step);
+                }
+            }
+        }
+    }
+    // normals follow the new shape
+    for n in model.nodes.iter_mut() {
+        if n.skin.is_some() {
+            continue;
+        }
+        for p in n.prims.iter_mut() {
+            renormal(&mut p.mesh);
+        }
+    }
+    last
+}
+
+/// Recompute normals after a shape change: face normals are summed over all vertices at the same
+/// position whose old normals agreed (so hard edges stay hard and smooth seams stay smooth).
+fn renormal(m: &mut Mesh) {
+    let key = |p: V3| ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64);
+    let mut fsum = vec![V3::ZERO; m.pos.len()];
+    for c in m.idx.chunks_exact(3) {
+        let (a, b, d) = (m.pos[c[0] as usize], m.pos[c[1] as usize], m.pos[c[2] as usize]);
+        let fnrm = (b - a).cross(d - a);
+        for &i in c {
+            fsum[i as usize] += fnrm;
+        }
+    }
+    let mut groups: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = Default::default();
+    for (i, p) in m.pos.iter().enumerate() {
+        groups.entry(key(*p)).or_default().push(i);
+    }
+    let old = m.nrm.clone();
+    for g in groups.values() {
+        for &i in g {
+            let mut a = V3::ZERO;
+            for &k in g {
+                if old[k].dot(old[i]) > 0.7 {
+                    a += fsum[k];
+                }
+            }
+            let l = a.len();
+            if l > 1e-12 {
+                m.nrm[i] = a / l;
+            }
+        }
+    }
+}
+
+/// Per-corner normals for triangle soups: each corner gets the area-weighted sum of the face
+/// normals at its position that are within the crease angle of its own face.
+fn auto_smooth(ms: &mut [&mut Mesh], cos_lim: f32) {
+    let key = |p: V3| ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64);
+    let mut groups: std::collections::HashMap<(i64, i64, i64), Vec<(usize, usize)>> = Default::default();
+    let mut fnrm: Vec<Vec<V3>> = Vec::new();
+    for (mi, m) in ms.iter().enumerate() {
+        let mut f = Vec::with_capacity(m.idx.len() / 3);
+        for (t, c) in m.idx.chunks_exact(3).enumerate() {
+            let (a, b, d) = (m.pos[c[0] as usize], m.pos[c[1] as usize], m.pos[c[2] as usize]);
+            f.push((b - a).cross(d - a));
+            for &i in c {
+                groups.entry(key(m.pos[i as usize])).or_default().push((mi, t));
+            }
+        }
+        fnrm.push(f);
+    }
+    for (mi, m) in ms.iter_mut().enumerate() {
+        let mut nn = m.nrm.clone();
+        for (t, c) in m.idx.chunks_exact(3).enumerate() {
+            let own = fnrm[mi][t];
+            let ol = own.len();
+            if ol < 1e-20 {
+                continue;
+            }
+            let o = own / ol;
+            for &i in c {
+                let mut a = V3::ZERO;
+                for &(mj, tj) in &groups[&key(m.pos[i as usize])] {
+                    let f = fnrm[mj][tj];
+                    let l = f.len();
+                    if l > 1e-20 && (f / l).dot(o) >= cos_lim {
+                        a += f;
+                    }
+                }
+                let l = a.len();
+                if l > 1e-20 {
+                    nn[i as usize] = a / l;
+                }
+            }
+        }
+        m.nrm = nn;
+    }
 }
 
 fn specs_back(specs: &[PhotoSpec], k: usize) -> bool {
