@@ -23,22 +23,38 @@ pub fn sincos_deg(a: f32) -> (f32, f32) {
 }
 
 /// Automatic segment count for a circle of radius r in a model whose longest side is `unit`.
-/// Relative, like screen size: a mug gets as many sides as a water tower.
+/// Chord error relative to the model (like screen size): the flat between two segments may deviate
+/// from the true circle by at most ~0.35 % of the model, so small knobs get few sides, big drums more.
 pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
-    let rel = (r.max(0.0) / unit.max(1e-6)).min(1.0);
-    let s = (10.0 + 36.0 * rel.sqrt()) * detail;
-    ((s / 4.0).round() as u32 * 4).clamp(8, 96)
+    let e = CHORD * unit.max(1e-6) / detail.max(0.1);
+    let x = (1.0 - e / r.max(1e-9)).clamp(-1.0, 1.0);
+    let n = std::f32::consts::PI / x.acos().max(1e-3);
+    ((n / 4.0).round() as u32 * 4).clamp(8, 96)
 }
 
-/// Arc steps per 90 degrees for a rounding radius.
-pub fn round_steps(r: f32, detail: f32) -> u32 {
-    ((2.0 + r * 50.0) * detail).round().clamp(2.0, 8.0) as u32
+/// Allowed chord error of circles as a share of the model size (see `auto_seg`).
+pub const CHORD: f32 = 0.0035;
+
+/// Arc steps per 90 degrees for a rounding radius, from the same chord error as `auto_seg`
+/// (a bit tighter: edge highlights show facets earlier than silhouettes). 1 step = a chamfer,
+/// which the weighted normals shade like a small round.
+pub fn round_steps(r: f32, detail: f32, unit: f32) -> u32 {
+    if r <= 0.0 {
+        return 1;
+    }
+    let e = 0.6 * CHORD * unit.max(1e-6) / detail.max(0.1);
+    let half = (1.0 - e / r).clamp(-1.0, 1.0).acos().max(1e-3);
+    (std::f32::consts::FRAC_PI_2 / (2.0 * half)).ceil().clamp(1.0, 8.0) as u32
 }
 
 /// Mesh a primitive in local space. `None` = needs the SDF mesher (e.g. rounded wedge).
 /// `unit` is the model's longest side in this body's local units (sets the circle segments).
 pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32, unit: f32) -> Option<Raw> {
-    let (rr, steps) = if bevel > 0.0 { (bevel, 1) } else { (round, round_steps(round, detail)) };
+    let (mut rr, steps) = if bevel > 0.0 { (bevel, 1) } else { (round, round_steps(round, detail, unit)) };
+    // a round below the chord tolerance is invisible; on wedges and extrusions it would cost the SDF path
+    if matches!(prim, Prim::Wedge { .. } | Prim::Ext { .. }) && rr <= CHORD * unit / detail.max(0.1) {
+        rr = 0.0;
+    }
     let mut raw = match prim {
         Prim::Box { w, h, d } => rounded_box(v3(w / 2.0, h / 2.0, d / 2.0), rr, steps),
         Prim::Plane { w, d } => cube(v3(w / 2.0, 0.001, d / 2.0)),

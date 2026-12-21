@@ -463,7 +463,7 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec
         let idx: Vec<usize> = (0..part.bodies.len()).filter(|i| sdf_bodies[*i]).collect();
         if sub.bodies.iter().any(|b| b.op == Op::Add) {
             warns = sdf::thin_warnings(&sub);
-            let (raw, field) = sdf::mesh_part(&sub);
+            let (raw, field) = sdf::mesh_part_in(&sub, unit);
             // split triangles by nearest body when bodies carry their own materials
             let has_mats = sub.bodies.iter().any(|b| b.mat.is_some());
             if has_mats {

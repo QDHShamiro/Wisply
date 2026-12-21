@@ -373,20 +373,38 @@ pub fn thin_warnings(part: &Part) -> Vec<crate::diag::Diag> {
 
 /// Mesh a part on the SDF path. Returns a closed shell.
 pub fn mesh_part(part: &Part) -> (Raw, Field) {
+    mesh_part_in(part, 0.0)
+}
+
+/// Like `mesh_part`; `unit` is the longest side of the whole model. A small part in a big model
+/// may then be decimated to the model's tolerance instead of its own (fewer triangles, same look).
+pub fn mesh_part_in(part: &Part, unit: f32) -> (Raw, Field) {
     let field = Field::from_part(part);
     let size = field.bounds.size();
     let h = cell_size(size, part_features(part), part.detail);
-    let raw = mesh_field(&field, h, size.max_elem());
+    let raw = mesh_field_in(&field, h, size.max_elem(), unit);
     (raw, field)
 }
 
 /// Dual Contouring of `field` with cell size `h` per axis, then decimation.
 pub fn mesh_field(field: &Field, h: V3, part_size: f32) -> Raw {
+    mesh_field_in(field, h, part_size, 0.0)
+}
+
+/// Decimation tolerance: a share of the part, or of the model when that is coarser
+/// (never more than 1.5 % of the part, so a small part keeps its shape).
+pub fn decimate_eps(part_size: f32, unit: f32) -> f32 {
+    (part_size * DECIM_PART).max((unit * DECIM_MODEL).min(part_size * 0.015)).max(1e-5)
+}
+pub const DECIM_PART: f32 = 0.004;
+pub const DECIM_MODEL: f32 = 0.002;
+
+pub fn mesh_field_in(field: &Field, h: V3, part_size: f32, unit: f32) -> Raw {
     let t = std::time::Instant::now();
     let mut raw = dual_contour(field, h);
     let t1 = t.elapsed();
     let tr = raw.tri_count();
-    let eps = (part_size * 0.0025).max(1e-5);
+    let eps = decimate_eps(part_size, unit);
     decimate(&mut raw, eps);
     if std::env::var_os("FORGE_PROF").is_some() {
         eprintln!("dc h={:.4} {:.4} {:.4} {tr} tris", h.x, h.y, h.z);

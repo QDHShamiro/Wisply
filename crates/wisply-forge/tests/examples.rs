@@ -111,3 +111,25 @@ fn full_build_writes_textured_files() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The 20 sources a cheap model wrote in the first eval run (forge-eval, 21.12.): every part stays
+/// watertight and the average stays under Sculta's 1592 triangles (same set, same prompts).
+#[test]
+fn eval_set_watertight_and_lean() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eval");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
+    files.sort();
+    assert_eq!(files.len(), 20);
+    let mut total = 0;
+    for f in &files {
+        let src = std::fs::read_to_string(f).unwrap();
+        let (m, diags) = pipeline::build_model(&f.to_string_lossy(), &src);
+        let m = m.unwrap_or_else(|| panic!("{f:?}: {diags:?}"));
+        for n in &m.nodes {
+            assert!(n.closed, "{f:?}: part '{}' is not watertight", n.name);
+        }
+        total += m.tri_count();
+    }
+    let avg = total / files.len();
+    assert!(avg < 1592, "eval set: {avg} triangles on average");
+}
