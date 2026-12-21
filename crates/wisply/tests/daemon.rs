@@ -336,7 +336,10 @@ fn memory_keeps_notes_and_todos_in_memory_db() {
     let said = home.run(&["remember", "Brave is the only browser.", "Never Chrome."]).1;
     assert_eq!(said, "remembered #1 (wisply forget 1 undoes it)");
     let (code, found) = home.run(&["recall", "which", "browser"]);
-    assert!(code == 0 && found.starts_with("#1 ") && found.contains(" fact: Brave is the only browser. | "), "{found}");
+    assert!(
+        code == 0 && found.starts_with("#1 ") && found.contains(" fact: Brave is the only browser. Never Chrome.\n"),
+        "{found}"
+    );
     assert!(found.ends_with("~Nt = size; words only, the model is not running)"), "{found}");
     let (code, full) = home.run(&["recall", "#1"]);
     let body = "\nBrave is the only browser.\nBrave is the only browser. Never Chrome.";
