@@ -23,6 +23,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and then.
 - A routine is no longer offered as "can finish this in one call" when everything it has left is blank (`click
   {item}`, `click {item2}`): it saved nothing and pulled the agent off its task.
+- macOS: every Mac program gets its own ad-hoc signature after its two chip halves are joined, and the release
+  build checks that it starts after a browser download once the README line `xattr -dr com.apple.quarantine .`
+  has run (issue #245).
 
 ## [5.4.0] - 2026-12-21
 

@@ -818,6 +818,10 @@ wisply install cursor     # only for an app setup did not find: codex | antigrav
                           #     windsurf | claude-desktop | lmstudio | bionic | cline | roo | zed
 ```
 
+**macOS:** Wisply is signed ad-hoc, not with a paid Apple ID, so macOS stops a copy downloaded with a browser
+(`zsh: killed`). Remove the download mark once in the unpacked folder, then run setup:
+`xattr -dr com.apple.quarantine . && ./wisply setup`. A copy fetched with `curl` in Terminal has no mark.
+
 For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply`, then install `wisply` from
 `/plugins`.
 
