@@ -37,8 +37,8 @@ fn the_exe_is_found_by_override_then_by_folder_order() {
     assert_eq!(find(None, &[a.clone(), b.clone()]), Some(a.join(&name)));
     let own = b.join("mine.exe");
     fs::write(&own, "x").unwrap();
-    assert_eq!(find(Some(own.clone().into_os_string()), &[a.clone()]), Some(own));
-    assert_eq!(find(Some(a.join("nope.exe").into_os_string()), &[b.clone()]), Some(b.join(&name)));
+    assert_eq!(find(Some(own.clone().into_os_string()), std::slice::from_ref(&a)), Some(own));
+    assert_eq!(find(Some(a.join("nope.exe").into_os_string()), std::slice::from_ref(&b)), Some(b.join(&name)));
     let _ = fs::remove_dir_all(a);
     let _ = fs::remove_dir_all(b);
 }
