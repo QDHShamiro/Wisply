@@ -9,6 +9,7 @@ mod code;
 mod cold;
 mod early;
 pub mod embed;
+mod folder;
 mod group;
 mod growth;
 pub(in crate::daemon) mod handoff;
@@ -55,6 +56,8 @@ const LINE: usize = 100;
 const BODY_LINE: usize = 56;
 const TODO_HITS: usize = 2;
 const RECALL_COST: usize = 150;
+/// The best hit is shown whole up to this many characters, so a short answer needs no second `recall <id>`.
+const TOP_WHOLE: usize = 480;
 const SESSION_CHARS: usize = 8;
 const FILES_SHOWN: usize = 8;
 const TASK_SHORT: usize = 80;
@@ -123,11 +126,17 @@ fn ident(text: &str) -> Result<i64, Fail> {
     text.trim().trim_start_matches('#').parse().map_err(|_| fail())
 }
 
-fn line(n: &Note, other: bool, want: &[String], groups: &[String]) -> String {
-    let body = if !n.body.is_empty() && n.kind != "session" {
-        snippet(&n.body, &n.title, want, BODY_LINE)
-    } else {
+fn whole(n: &Note) -> bool {
+    n.kind != "session" && n.title.chars().count() + n.body.chars().count() <= TOP_WHOLE
+}
+
+fn line(n: &Note, other: bool, want: &[String], groups: &[String], all: bool) -> String {
+    let body = if n.body.is_empty() || n.kind == "session" {
         String::new()
+    } else if all {
+        oneline(&n.body, TOP_WHOLE)
+    } else {
+        snippet(&n.body, &n.title, want, BODY_LINE)
     };
     let tag = match n.source.as_str() {
         "vault" => " (vault)",
@@ -136,12 +145,16 @@ fn line(n: &Note, other: bool, want: &[String], groups: &[String]) -> String {
     };
     let place = if other && !n.project.is_empty() { format!(" [{}]", n.project) } else { String::new() };
     let sets = if groups.is_empty() { String::new() } else { format!(" {{{}}}", groups.join(",")) };
-    let mut out = format!("#{} {} {}{place}{sets}{tag}: {}", n.id, day(n.updated), n.kind, oneline(&n.title, LINE));
-    if !body.is_empty() && !out.to_lowercase().contains(&body.to_lowercase()) {
+    let title = oneline(&n.title, if all { TOP_WHOLE } else { LINE });
+    let lower = body.to_lowercase();
+    let stem = title.trim_end_matches('…').to_lowercase();
+    let title = if all && !body.is_empty() && lower.starts_with(&stem) { body.clone() } else { title };
+    let mut out = format!("#{} {} {}{place}{sets}{tag}: {title}", n.id, day(n.updated), n.kind);
+    if !body.is_empty() && !out.to_lowercase().contains(&lower) {
         out.push_str(&format!(" | {body}"));
     }
     let full = (n.title.chars().count() + n.body.chars().count()) / 4;
-    if full >= RECALL_COST {
+    if !all && full >= RECALL_COST {
         out.push_str(&format!(" ~{}t", short(full)));
     }
     out
@@ -272,11 +285,11 @@ fn shown(f: &Found, text: &str, note: &str) -> String {
     }
     let want = terms(text);
     let mut lines: Vec<String> = f.todos.iter().map(|t| format!("to-do {}", todo_line(t, true))).collect();
-    for h in &f.hits {
+    for (i, h) in f.hits.iter().enumerate() {
         let other = !f.here.is_empty() && h.note.project != f.here;
         let sets: Vec<String> =
             f.groups.get(&h.note.id).into_iter().flatten().filter(|g| f.inside.as_ref() != Some(*g)).cloned().collect();
-        lines.push(line(&h.note, other, &want, &sets));
+        lines.push(line(&h.note, other, &want, &sets, i == 0 && whole(&h.note)));
     }
     let tail = if note.is_empty() { String::new() } else { format!("; {note}") };
     format!("{}\n(recall <id> = full note, ~Nt = size{tail})", lines.join("\n"))
@@ -359,6 +372,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_best_short_hit_is_shown_whole_so_no_second_recall_is_needed() {
+        let text = "CraftShop: SQLite statt MySQL, weil der Server klein ist und kein eigener DB-Dienst laufen soll. \
+                    MySQL erst ab 200 gleichzeitigen Spielern.";
+        let n = Note { id: 1, kind: "decision".into(), title: oneline(text, 90), body: text.into(), ..Note::default() };
+        assert!(whole(&n));
+        let all = line(&n, false, &[], &[], true);
+        assert!(
+            all.ends_with("ab 200 gleichzeitigen Spielern.") && !all.contains('…') && !all.contains(" | "),
+            "{all}"
+        );
+        assert!(line(&n, false, &[], &[], false).contains('…'));
+        let long = Note { body: "x ".repeat(400), ..n.clone() };
+        assert!(!whole(&long));
+        let session = Note { kind: "session".into(), ..n };
+        assert!(!whole(&session));
+    }
+
+    #[test]
     fn numbers_sentences_and_lines_read_like_2x() {
         assert_eq!(ident("#42").ok(), Some(42));
         assert_eq!(ident(" 7 ").ok(), Some(7));
@@ -375,9 +406,10 @@ mod tests {
             updated: 0.0,
             ..Note::default()
         };
-        let shown = line(&n, true, &[], &[]);
+        let shown = line(&n, true, &[], &[], false);
         assert!(shown.starts_with("#3 ") && shown.contains(" fact [web] (vault): Deploy with ship.sh"), "{shown}");
         assert!(shown.ends_with(" | ship.sh does it all"), "{shown}");
+        assert!(line(&n, true, &[], &[], true).ends_with(" | ship.sh does it all second line"));
         let t = Todo {
             id: 5,
             task: "ship it".into(),

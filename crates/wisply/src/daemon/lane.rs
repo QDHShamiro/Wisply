@@ -14,7 +14,7 @@ const UNTIPPED: &[&str] = &[
     "codemode", "help", "ping", "version", "status", "stop", "abort", "keep", "config", "log", "do", "run", "routine",
     "routines", "learn", "selftest",
 ];
-const TIP: &str = "tip: code mode is the default here: a task with more than one step runs as ONE wisply codemode --file x.js (MCP: the code argument) that looks, decides and acts inside the script and returns only the result; single calls only for a one-command task (wisply codemode help)";
+const TIP: &str = "tip: several steps go in one call: plain commands joined by ; in ONE shell call (wisply fill ...; wisply click ...), or ONE wisply codemode --file x.js when a step depends on what an earlier one showed (write x.js with your file tool, a heredoc is blocked by the shell check); single calls only for a one-command task (wisply codemode help)";
 
 fn logged(name: &str, sid: &str, code: i32) -> bool {
     !(name == "board" && sid == wisply_proto::WINDOW_SID && code == 0)
@@ -182,7 +182,12 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
     if json {
         ctx.notes.clear();
     } else {
-        if code == 0 && !QUIET.contains(&name) && !UNTIPPED.contains(&name) && ctx.tip_due(now()) && codemode_on(d) {
+        if code == 0
+            && !QUIET.contains(&name)
+            && !UNTIPPED.contains(&name)
+            && ctx.tip_due(now() - req.recv.elapsed().as_secs_f64(), now())
+            && codemode_on(d)
+        {
             ctx.note(TIP);
         }
         add_notes(d, ctx, &mut out);

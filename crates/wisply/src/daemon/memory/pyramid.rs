@@ -125,7 +125,7 @@ fn research(d: &Daemon, ctx: &Ctx, c: &Call, goal: &str) -> Result<String, Fail>
         Ok((notes, said, liked))
     })?;
     let want = terms(goal);
-    let shown = |n: &Note| line(n, !here.is_empty() && !n.project.is_empty() && n.project != here, &want, &[]);
+    let shown = |n: &Note| line(n, !here.is_empty() && !n.project.is_empty() && n.project != here, &want, &[], false);
     let mut out = vec![format!("prompt pyramid research for \"{}\":", oneline(goal, LINE))];
     section(&mut out, "notes", notes.iter().map(shown).collect(), "nothing remembered about it");
     let answers_head = "known answers of the user (decide these yourself, don't ask again)";
@@ -249,7 +249,7 @@ fn list(d: &Daemon, ctx: &Ctx, c: &Call, words: &str) -> Result<String, Fail> {
     let want = terms(words);
     let rows: Vec<String> = notes
         .iter()
-        .map(|n| line(n, !here.is_empty() && !n.project.is_empty() && n.project != here, &want, &[]))
+        .map(|n| line(n, !here.is_empty() && !n.project.is_empty() && n.project != here, &want, &[], false))
         .collect();
     Ok(format!(
         "examples the user liked:\n{}\n(recall <id> = full note | wisply example add <file|url|\"text\"> [\"why\"] | wisply example rm <id>)",
