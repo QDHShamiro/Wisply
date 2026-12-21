@@ -1176,20 +1176,39 @@ mod tests {
 }
 
 #[cfg(test)]
-mod dbg {
+mod export_tests {
+    use crate::export::json;
+
     #[test]
-    #[ignore]
-    fn dump_macro_weights() {
-        let a = super::asset().unwrap();
-        let s = super::HumanSpec::default();
-        let tw = super::token_weights(&s);
-        println!("{tw:?}");
-        for t in &a.targets {
-            if let Some(w) = super::macro_weight(&t.name, &tw)
-                && w > 0.001
-            {
-                println!("{} w={w:.3} n={}", t.name, t.idx.len());
+    fn human_exports_a_skin_in_glb_and_fbx() {
+        if super::asset().is_err() {
+            return;
+        }
+        let (m, d) = crate::pipeline::build_model("h.forge", "model h\nhuman a height=1.7 female\n");
+        let m = m.unwrap_or_else(|| panic!("{d:?}"));
+        // GLB: one skin with 53 joints, every vertex weighted to 1
+        let b = crate::export::glb::write(&m, &[]);
+        let jl = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+        let j = json::parse(std::str::from_utf8(&b[20..20 + jl]).unwrap()).unwrap();
+        let skins = j.get("skins").map(|s| s.arr().len()).unwrap_or(0);
+        assert_eq!(skins, 1);
+        let joints = j.get("skins").unwrap().arr()[0].get("joints").unwrap().arr().len();
+        assert_eq!(joints, 53);
+        let prim = &j.get("meshes").unwrap().arr()[0].get("primitives").unwrap().arr()[0];
+        assert!(prim.get("attributes").unwrap().get("JOINTS_0").is_some());
+        let sk = m.nodes[0].skin.as_ref().unwrap();
+        for p in &m.nodes[0].prims {
+            for w in sk.weights_for(&p.mesh.pos) {
+                let t: f32 = w.iter().map(|x| x.1).sum();
+                assert!((t - 1.0).abs() < 1e-3, "weights sum {t}");
             }
         }
+        // FBX: LimbNodes, a skin, clusters and a bind pose
+        let doc = crate::export::fbx::document(&m, &[]);
+        let obj = doc.iter().find(|n| n.name == "Objects").unwrap();
+        let limbs = obj.children("Model").filter(|n| matches!(n.props.get(2), Some(crate::export::fbx::Prop::Str(s)) if s == b"LimbNode")).count();
+        assert_eq!(limbs, 53);
+        assert!(obj.children("Deformer").count() > 40);
+        assert_eq!(obj.children("Pose").count(), 1);
     }
 }

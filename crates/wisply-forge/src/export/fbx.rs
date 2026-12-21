@@ -317,6 +317,8 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
     // models and geometry
     let mut model_ids = Vec::new();
     let mut n_geo = 0;
+    let (mut n_bones, mut n_attr, mut n_deform, mut n_pose) = (0usize, 0usize, 0usize, 0usize);
+    let mut bone_hier: Vec<Node> = Vec::new();
     for (ni, n) in model.nodes.iter().enumerate() {
         let mid = id();
         model_ids.push(mid);
@@ -420,6 +422,114 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         );
         n_geo += 1;
         conns.kids.push(c_oo(gid, mid));
+        if let Some(sk) = &n.skin {
+            // skeleton: LimbNode models under the mesh model, one cluster per weighted bone
+            let mut bw: Vec<(Vec<i32>, Vec<f64>)> = vec![(Vec::new(), Vec::new()); sk.bones.len()];
+            let mut base = 0i32;
+            for p in &n.prims {
+                for (vi, w) in sk.weights_for(&p.mesh.pos).iter().enumerate() {
+                    for &(b, x) in w {
+                        if x > 0.0 && (b as usize) < bw.len() {
+                            bw[b as usize].0.push(base + vi as i32);
+                            bw[b as usize].1.push(x as f64);
+                        }
+                    }
+                }
+                base += p.mesh.pos.len() as i32;
+            }
+            let wp = n.pos;
+            let mat_t = |x: f64, y: f64, z: f64| -> Vec<f64> {
+                vec![1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., x * CM, y * CM, z * CM, 1.]
+            };
+            let skin_id = id();
+            objects.kids.push(
+                Node::new("Deformer")
+                    .p(Prop::I64(skin_id))
+                    .p(oname(&n.name, "Deformer"))
+                    .p(s("Skin"))
+                    .k(simple("Version", Prop::I32(101)))
+                    .k(simple("Link_DeformAcuracy", Prop::F64(50.0))),
+            );
+            conns.kids.push(c_oo(skin_id, gid));
+            n_deform += 1;
+            let pose_id = id();
+            let mut pose = Node::new("Pose")
+                .p(Prop::I64(pose_id))
+                .p(oname(&format!("{}_bind", n.name), "Pose"))
+                .p(s("BindPose"))
+                .k(simple("Type", s("BindPose")))
+                .k(simple("Version", Prop::I32(100)))
+                .k(simple("NbPoseNodes", Prop::I32(sk.bones.len() as i32 + 1)))
+                .k(Node::new("PoseNode")
+                    .k(simple("Node", Prop::I64(mid)))
+                    .k(simple("Matrix", Prop::AF64(mat_t(wp.x as f64, wp.y as f64, wp.z as f64)))));
+            let mut bone_ids = Vec::new();
+            for (bi, b) in sk.bones.iter().enumerate() {
+                let (bid, aid) = (id(), id());
+                bone_ids.push(bid);
+                let t = match b.parent {
+                    Some(p) => b.head - sk.bones[p].head,
+                    None => b.head,
+                };
+                objects.kids.push(
+                    Node::new("NodeAttribute")
+                        .p(Prop::I64(aid))
+                        .p(oname(&b.name, "NodeAttribute"))
+                        .p(s("LimbNode"))
+                        .k(Node::new("Properties70").k(pp("Size", "double", "Number", "", vec![Prop::F64(10.0)])))
+                        .k(simple("TypeFlags", s("Skeleton"))),
+                );
+                objects.kids.push(
+                    Node::new("Model")
+                        .p(Prop::I64(bid))
+                        .p(oname(&b.name, "Model"))
+                        .p(s("LimbNode"))
+                        .k(simple("Version", Prop::I32(232)))
+                        .k(Node::new("Properties70")
+                            .k(pp(
+                                "Lcl Translation",
+                                "Lcl Translation",
+                                "",
+                                "A",
+                                vec![Prop::F64(t.x as f64 * CM), Prop::F64(t.y as f64 * CM), Prop::F64(t.z as f64 * CM)],
+                            ))
+                            .k(pp("InheritType", "enum", "", "", vec![Prop::I32(1)])))
+                        .k(simple("Shading", Prop::Bool(true)))
+                        .k(simple("Culling", s("CullingOff"))),
+                );
+                conns.kids.push(c_oo(aid, bid));
+                let parent = b.parent.map(|p| bone_ids[p]).unwrap_or(mid);
+                bone_hier.push(c_oo(bid, parent));
+                let g = wp + b.head;
+                pose = pose.k(Node::new("PoseNode")
+                    .k(simple("Node", Prop::I64(bid)))
+                    .k(simple("Matrix", Prop::AF64(mat_t(g.x as f64, g.y as f64, g.z as f64)))));
+                n_bones += 1;
+                n_attr += 1;
+                let (idx, w) = std::mem::take(&mut bw[bi]);
+                if idx.is_empty() {
+                    continue;
+                }
+                let cid = id();
+                objects.kids.push(
+                    Node::new("Deformer")
+                        .p(Prop::I64(cid))
+                        .p(oname(&b.name, "SubDeformer"))
+                        .p(s("Cluster"))
+                        .k(simple("Version", Prop::I32(100)))
+                        .k(Node::new("UserData").p(s("")).p(s("")))
+                        .k(simple("Indexes", Prop::AI32(idx)))
+                        .k(simple("Weights", Prop::AF64(w)))
+                        .k(simple("Transform", Prop::AF64(mat_t(-b.head.x as f64, -b.head.y as f64, -b.head.z as f64))))
+                        .k(simple("TransformLink", Prop::AF64(mat_t(g.x as f64, g.y as f64, g.z as f64)))),
+                );
+                conns.kids.push(c_oo(cid, skin_id));
+                conns.kids.push(c_oo(bid, cid));
+                n_deform += 1;
+            }
+            objects.kids.push(pose);
+            n_pose += 1;
+        }
         for m in slots {
             conns.kids.push(c_oo(mat_ids[m], mid));
         }
@@ -430,15 +540,19 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         let parent = n.parent.map(|p| model_ids[p]).unwrap_or(0);
         hier.push(c_oo(model_ids[i], parent));
     }
+    hier.extend(bone_hier);
     conns.kids.splice(0..0, hier);
     let defs =
         |name: &str, count: usize| Node::new("ObjectType").p(s(name)).k(simple("Count", Prop::I32(count as i32)));
-    let total = 1 + model.nodes.len() + n_geo + model.mats.len() + n_tex + n_vid;
+    let total = 1 + model.nodes.len() + n_bones + n_attr + n_deform + n_pose + n_geo + model.mats.len() + n_tex + n_vid;
     let definitions = Node::new("Definitions")
         .k(simple("Version", Prop::I32(100)))
         .k(simple("Count", Prop::I32(total as i32)))
         .k(defs("GlobalSettings", 1))
-        .k(defs("Model", model.nodes.len()))
+        .k(defs("Model", model.nodes.len() + n_bones))
+        .k(defs("NodeAttribute", n_attr))
+        .k(defs("Deformer", n_deform))
+        .k(defs("Pose", n_pose))
         .k(defs("Geometry", n_geo))
         .k(defs("Material", model.mats.len()))
         .k(defs("Texture", n_tex))

@@ -177,6 +177,22 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             ));
             let a_uv = accessors.len() - 1;
             let mut attrs = format!("\"POSITION\":{a_pos},\"NORMAL\":{a_nrm},\"TEXCOORD_0\":{a_uv}");
+            if let Some(sk) = &n.skin {
+                let w = sk.weights_for(&m.pos);
+                let jb: Vec<u8> = w.iter().flat_map(|q| q.iter().flat_map(|x| x.0.to_le_bytes())).collect();
+                let jv = bin.push(&jb, Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{jv},\"componentType\":5123,\"count\":{},\"type\":\"VEC4\"}}",
+                    w.len()
+                ));
+                attrs += &format!(",\"JOINTS_0\":{}", accessors.len() - 1);
+                let wv = bin.push(&f32s(w.iter().flat_map(|q| q.map(|x| x.1))), Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{wv},\"componentType\":5126,\"count\":{},\"type\":\"VEC4\"}}",
+                    w.len()
+                ));
+                attrs += &format!(",\"WEIGHTS_0\":{}", accessors.len() - 1);
+            }
             if has_nrm_map.get(p.mat).copied().unwrap_or(false) {
                 let t = super::tangents(m, true);
                 let tv = bin.push(&f32s(t.iter().flat_map(|t| *t)), Some(34962));
@@ -207,6 +223,65 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             mesh_of_node[ni] = Some(meshes.len() - 1);
         }
     }
+    // skeletons: joint nodes after the model nodes, children of their skinned node
+    let mut skins: Vec<String> = Vec::new();
+    let mut joint_nodes: Vec<String> = Vec::new();
+    let mut skin_of_node = vec![None; model.nodes.len()];
+    let mut joint_roots: Vec<Vec<String>> = vec![Vec::new(); model.nodes.len()];
+    for (ni, n) in model.nodes.iter().enumerate() {
+        let Some(sk) = &n.skin else { continue };
+        if mesh_of_node[ni].is_none() {
+            continue;
+        }
+        let base = model.nodes.len() + joint_nodes.len();
+        for (bi, b) in sk.bones.iter().enumerate() {
+            let t = match b.parent {
+                Some(p) => b.head - sk.bones[p].head,
+                None => b.head,
+            };
+            let kids: Vec<String> = sk
+                .bones
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.parent == Some(bi))
+                .map(|(k, _)| (base + k).to_string())
+                .collect();
+            let mut s = format!(
+                "{{\"name\":\"{}\",\"translation\":[{},{},{}]",
+                esc(&b.name),
+                fnum(t.x),
+                fnum(t.y),
+                fnum(t.z)
+            );
+            if !kids.is_empty() {
+                s += &format!(",\"children\":[{}]", kids.join(","));
+            }
+            s.push('}');
+            joint_nodes.push(s);
+            if b.parent.is_none() {
+                joint_roots[ni].push((base + bi).to_string());
+            }
+        }
+        let ibm: Vec<f32> = sk
+            .bones
+            .iter()
+            .flat_map(|b| [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -b.head.x, -b.head.y, -b.head.z, 1.])
+            .collect();
+        let iv = bin.push(&f32s(ibm.into_iter()), None);
+        accessors.push(format!(
+            "{{\"bufferView\":{iv},\"componentType\":5126,\"count\":{},\"type\":\"MAT4\"}}",
+            sk.bones.len()
+        ));
+        let joints: Vec<String> = (0..sk.bones.len()).map(|k| (base + k).to_string()).collect();
+        skins.push(format!(
+            "{{\"name\":\"{}\",\"inverseBindMatrices\":{},\"skeleton\":{},\"joints\":[{}]}}",
+            esc(&n.name),
+            accessors.len() - 1,
+            joint_roots[ni].first().cloned().unwrap_or_else(|| base.to_string()),
+            joints.join(",")
+        ));
+        skin_of_node[ni] = Some(skins.len() - 1);
+    }
     // nodes with hierarchy
     let mut roots = Vec::new();
     for (i, n) in model.nodes.iter().enumerate() {
@@ -218,8 +293,12 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
         if let Some(m) = mesh_of_node[i] {
             s += &format!(",\"mesh\":{m}");
         }
-        let kids: Vec<String> =
+        if let Some(k) = skin_of_node[i] {
+            s += &format!(",\"skin\":{k}");
+        }
+        let mut kids: Vec<String> =
             model.nodes.iter().enumerate().filter(|(_, c)| c.parent == Some(i)).map(|(k, _)| k.to_string()).collect();
+        kids.extend(joint_roots[i].iter().cloned());
         if !kids.is_empty() {
             s += &format!(",\"children\":[{}]", kids.join(","));
         }
@@ -229,6 +308,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             roots.push(i.to_string());
         }
     }
+    nodes.extend(joint_nodes);
     while !bin.data.len().is_multiple_of(4) {
         bin.data.push(0);
     }
@@ -244,6 +324,9 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     j += &format!(",\"nodes\":[{}]", nodes.join(","));
     if !meshes.is_empty() {
         j += &format!(",\"meshes\":[{}]", meshes.join(","));
+    }
+    if !skins.is_empty() {
+        j += &format!(",\"skins\":[{}]", skins.join(","));
     }
     if !mats.is_empty() {
         j += &format!(",\"materials\":[{}]", mats.join(","));
