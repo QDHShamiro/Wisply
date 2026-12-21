@@ -24,6 +24,7 @@ mod listview;
 mod pins;
 mod projects;
 mod pyramid;
+pub mod rerank;
 pub(super) mod room;
 mod seen;
 mod stale;
@@ -240,6 +241,8 @@ fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &Hash
         s.used(&ids, &ctx.sid, "search")?;
         Ok((hits, s.groups_of(&ids)?, todo_hits(s, text)?))
     })?;
+    let mut hits = hits;
+    rerank::resort(&d.home, text, &mut hits);
     let inside = only.map(|(name, _)| name.to_string());
     if let Some(name) = &inside {
         todos.retain(|t| wisply_memory::group_name(&t.project) == *name);
