@@ -852,6 +852,16 @@ impl Interp<'_> {
                 && let Some(j) = (k + 1..l.toks.len()).find(|&j| matches!(l.toks[j].s.as_str(), "ext" | "lathe"))
             {
                 let mut prof: Vec<String> = l.toks[k..j].iter().map(|t| t.s.clone()).collect();
+                // `at x y z` / `rot x y z` (3 values) or any other modifier belong to the body, not the profile
+                let nums_after = |m: usize| prof[m + 1..].iter().take_while(|t| expr::looks_numeric(t)).count();
+                let cut = (1..prof.len()).find(|&m| {
+                    let w = prof[m].to_ascii_lowercase();
+                    match w.as_str() {
+                        "at" | "rot" => nums_after(m) >= 3,
+                        _ => MOD_FIRST.contains(&w.as_str()),
+                    }
+                });
+                let moved: Vec<String> = cut.map(|c| prof.split_off(c)).unwrap_or_default();
                 if w0 == "poly" {
                     // the comma split made `x,y` two tokens: pair the numbers again
                     let nums: Vec<String> = prof[1..]
@@ -873,6 +883,7 @@ impl Interp<'_> {
                 l2.toks.push(shape);
                 l2.toks.push(Tok { s: format!("\"{}\"", prof.join(" ")), col: t0.col });
                 l2.toks.extend(rest);
+                l2.toks.extend(moved.into_iter().map(|s| Tok { s, col: t0.col }));
                 return self.body(&l2);
             }
         }
@@ -960,7 +971,14 @@ impl Interp<'_> {
         } else {
             l
         };
-        let (prim, next) = self.prim(l, &prim_name, k + 1)?;
+        let (prim, next) = match self.prim(l, &prim_name, k + 1) {
+            // a zero-size placeholder (`- box 0 0 0`) adds nothing: skip it instead of failing the model
+            Err(e) if e.msg.contains("must be > 0") => {
+                self.warn(l, format!("{}, line skipped", e.msg));
+                return Ok(());
+            }
+            r => r?,
+        };
         let mods = self.mods(l, next, false)?;
         if self.cur.is_none() {
             let name = self.scene.name.clone();
@@ -1875,11 +1893,15 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
 
     #[test]
     fn profile_before_its_shape() {
-        let p = run("part a\n  poly -0.02,0 0.02,0 0,0.7 ext \"\" 0.008 at 0 0 0\n  \"rect 0.1 0.2\" 0.05\n");
+        let p = run(
+            "part a\n  poly -0.02,0 0.02,0 0,0.7 ext \"\" 0.008 at 0 0 0\n  \"rect 0.1 0.2\" 0.05\n  poly 0,0 1,0 0,1 at 0 2 0 ext 0.1\n  - box 0 0 0\n",
+        );
         assert!(errs(&p).is_empty(), "{:?}", errs(&p));
         let b = &p.scene.parts[0].bodies;
         assert!(matches!(&b[0].prim, Prim::Ext { h, .. } if (*h - 0.008).abs() < 1e-6));
         assert!(matches!(&b[1].prim, Prim::Ext { h, .. } if (*h - 0.05).abs() < 1e-6));
+        assert!((b[2].copies[0].t.y - 2.0).abs() < 1e-6, "at 0 2 0 moved to the body");
+        assert_eq!(b.len(), 3, "zero box skipped");
     }
 
     #[test]

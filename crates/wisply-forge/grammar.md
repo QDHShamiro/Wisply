@@ -101,7 +101,8 @@ part handle mat=ceramic(#2a6ab0)
 ```
 
 ## Tips
-- Think in real sizes (a chair seat is 0.45 m high). Put parts on top of each other by their half heights.
+- Think in real sizes (a chair seat is 0.45 m high). Stack parts from the ground up: a part of height h
+  on top of y0 gets `at 0 y0+h/2 0`; its top is y0+h. The last top must equal the total height asked for.
 - Height is always Y. "Standing upright" / "point up" means the long side goes along Y (a sword: `box 0.05 0.8 0.008`).
 - Use `round` on almost everything (0.002-0.02): real objects have soft edges.
 - Prefer `mirror`, `rep`, `ring` over copied lines (`box ... rep 4 0.1 0 0`). Keep parts few and named (seat, legs, back).
