@@ -71,6 +71,37 @@ fn llama_archive() -> Option<Item> {
     Some(item(Kind::Llm, Form::Archive, "llama.cpp b12676", format!("{LLAMA}/{file}"), sha256, size, "bin/llama"))
 }
 
+/// The Vulkan build of the same llama.cpp release runs the search model on the graphics card, about 12 times faster
+/// than the CPU on a GTX 1060. It is optional: without it, or when it fails to start, the CPU build runs.
+pub fn gpu_archive() -> Option<Item> {
+    if !cfg!(windows) || !vulkan_loader() {
+        return None;
+    }
+    Some(item(
+        Kind::Embed,
+        Form::Archive,
+        "llama.cpp b12676 Vulkan",
+        format!("{LLAMA}/llama-b12676-bin-win-vulkan-x64.zip"),
+        "4a0732dd3b68ea1d7346fde885253a315c0c5eb7279da897d936892e0f709108",
+        39_065_358,
+        "bin/llama-gpu",
+    ))
+}
+
+/// A graphics driver with Vulkan puts its loader into System32.
+fn vulkan_loader() -> bool {
+    std::env::var_os("SystemRoot").is_some_and(|r| Path::new(&r).join("System32").join("vulkan-1.dll").is_file())
+}
+
+/// The server of the graphics card build, when it is there in full (its pin matches).
+pub fn gpu_exe(home: &Path) -> Option<PathBuf> {
+    gpu_archive().and_then(|it| pinned_exe(&state::dir(home).join(it.dest), it.sha256))
+}
+
+fn pinned_exe(root: &Path, sha: &str) -> Option<PathBuf> {
+    if pinned(root, sha) { find(root, server_name(Kind::Embed), 2) } else { None }
+}
+
 fn whisper_archive() -> Option<Item> {
     let (file, sha256, size) = if cfg!(windows) {
         ("whisper-bin-x64.zip", "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b", 9_168_428)
@@ -359,6 +390,27 @@ fn verified(home: &Path, it: &Item) -> bool {
     }
 }
 
+/// Loads the graphics card build; a failure only means the search model stays on the CPU.
+fn gpu(home: &Path, say: &mut dyn FnMut(String)) {
+    let Some(it) = gpu_archive() else { return };
+    let _ = fs::remove_file(gpu_off(home));
+    if verified(home, &it) {
+        say(format!("local: {} is there", it.name));
+        return;
+    }
+    say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
+    match install(home, &it, say) {
+        Ok(()) => say(format!("local: {} ok, the search model runs on the graphics card", it.name)),
+        Err(e) => say(format!("local: {} skipped ({e}), the search model runs on the CPU", it.name)),
+    }
+}
+
+/// Written when the graphics card build failed to start, so later starts go straight to the CPU build;
+/// `wisply local get` removes it and tries again.
+pub fn gpu_off(home: &Path) -> PathBuf {
+    state::dir(home).join("gpu-off.txt")
+}
+
 fn wanted_by(kind: Kind, it: &Item) -> bool {
     it.part == kind || (kind == Kind::Embed && it.part == Kind::Llm && it.form == Form::Archive)
 }
@@ -377,6 +429,9 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
         install(home, it, say)?;
         say(format!("local: {} ok", it.name));
     }
+    if only.is_none_or(|k| k == Kind::Embed) {
+        gpu(home, say);
+    }
     let missing: Vec<&str> = super::KINDS
         .into_iter()
         .filter(|k| only.is_none_or(|o| o == *k) && server_exe(home, *k).is_none())
@@ -392,6 +447,19 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_graphics_card_build_counts_only_with_its_pin() {
+        let root = temp("gpu");
+        let exe = root.join("llama-b12676").join(server_name(Kind::Embed));
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"x").unwrap();
+        assert_eq!(pinned_exe(&root, "abc"), None, "a half unpacked build must not run");
+        fs::write(root.join(".pin"), "abc").unwrap();
+        assert_eq!(pinned_exe(&root, "abc"), Some(exe));
+        assert_eq!(pinned_exe(&root, "other"), None, "an older pin means an older build");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("wisply-local-get-{name}-{}", std::process::id()));
