@@ -292,7 +292,7 @@ fn canon_toks(toks: &mut [Tok]) {
 }
 
 fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
-    let mut out = Vec::new();
+    let mut out: Vec<Line> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let body = strip_comment(raw);
         if body.trim().is_empty() {
@@ -302,6 +302,23 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         let mut toks = split_commas(tokenize(body));
         canon_toks(&mut toks);
         if toks.is_empty() {
+            continue;
+        }
+        // a line of modifiers only (`rep 2 0 -0.18 0`) continues the line above it
+        let lead = toks[0].s.to_ascii_lowercase();
+        let has_shape = toks.iter().any(|t| {
+            let w = t.s.split('(').next().unwrap_or("").to_ascii_lowercase();
+            PRIM_NAMES.contains(&w.as_str()) || PROFILE_WORDS.contains(&w.as_str()) || t.s.starts_with('"')
+        });
+        if MOD_FIRST.contains(&lead.as_str())
+            && !has_shape
+            && let Some(prev) = out.last_mut()
+            && !matches!(
+                prev.toks[0].s.to_ascii_lowercase().as_str(),
+                "let" | "set" | "def" | "use" | "model" | "origin" | "end"
+            )
+        {
+            prev.toks.extend(toks);
             continue;
         }
         out.push(Line { no: n as u32 + 1, indent, toks, file: file.clone() });
@@ -1889,6 +1906,13 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
         let w: Vec<String> = p.diags.iter().map(|d| d.to_string()).collect();
         assert!(w[0].contains("t.forge:1: warn material 'oak_odl' -> 'oak_old'"), "{w:?}");
         assert!(matches!(&p.scene.parts[0].mat.base, MatBase::Preset { name, .. } if name == "oak_old"));
+    }
+
+    #[test]
+    fn modifier_line_continues_the_body() {
+        let p = run("part a\n  cyl 0.02 0.03 at 0.2 0.3 0.1\n  rep 2 0 -0.18 0\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        assert_eq!(p.scene.parts[0].bodies[0].copies.len(), 2);
     }
 
     #[test]
