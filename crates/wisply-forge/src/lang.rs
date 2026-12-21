@@ -121,7 +121,11 @@ fn tokenize(text: &str) -> Vec<Tok> {
             && !prev.contains('=')
             && !prev.starts_with('"')
             && !(i == 1 && matches!(prev.as_str(), "+" | "-" | "&"));
-        let ok_next = |t: &Tok| !is_keyword(&t.s) && !t.s.contains('=');
+        let ok_next = |t: &Tok| {
+            let w = t.s.to_ascii_lowercase();
+            let shape = crate::scene::PRIM_NAMES.contains(&synonym(&w).unwrap_or(&w));
+            !is_keyword(&t.s) && !t.s.contains('=') && !shape
+        };
         if i + 1 < toks.len() && matches!(op.as_str(), "+" | "-" | "*" | "/" | "^") && prev_ok && ok_next(&toks[i + 1])
         {
             let next = toks.remove(i + 1);
@@ -303,6 +307,18 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         canon_toks(&mut toks);
         if toks.is_empty() {
             continue;
+        }
+        // `sphere 0.5 & box 0.3 0.2 0.1`: a boolean written on the same line starts its own body line
+        let is_shape =
+            |t: &Tok| PRIM_NAMES.contains(&t.s.split('(').next().unwrap_or("").to_ascii_lowercase().as_str());
+        let mut toks = toks;
+        while let Some(j) = (2..toks.len().saturating_sub(1))
+            .rev()
+            .find(|&j| matches!(toks[j].s.as_str(), "-" | "&" | "+") && is_shape(&toks[j + 1]) && is_shape(&toks[0]))
+        {
+            let tail = toks.split_off(j);
+            out.push(Line { no: n as u32 + 1, indent, toks: std::mem::take(&mut toks), file: file.clone() });
+            toks = tail;
         }
         // a line of modifiers only (`rep 2 0 -0.18 0`) continues the line above it
         let lead = toks[0].s.to_ascii_lowercase();
@@ -1906,6 +1922,14 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
         let w: Vec<String> = p.diags.iter().map(|d| d.to_string()).collect();
         assert!(w[0].contains("t.forge:1: warn material 'oak_odl' -> 'oak_old'"), "{w:?}");
         assert!(matches!(&p.scene.parts[0].mat.base, MatBase::Preset { name, .. } if name == "oak_old"));
+    }
+
+    #[test]
+    fn boolean_on_the_same_line() {
+        let p = run("part a\n  sphere 0.5 scale 1 1 0.2 & box 0.36 0.28 0.06 at 0 0 0.05\n  box 1 1 1 - cyl 0.1 2\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let ops: Vec<_> = p.scene.parts[0].bodies.iter().map(|b| b.op).collect();
+        assert_eq!(ops, [Op::Add, Op::Int, Op::Add, Op::Sub]);
     }
 
     #[test]
