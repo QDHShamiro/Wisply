@@ -77,7 +77,7 @@ mod tests {
         r#"L="${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}"; "#,
         r#"[ -f "$L" ] || L="${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}"; "#
     );
-    const RUN: &str = r#"[ ! -f "$L" ] || "$L" "#;
+    const RUN: &str = r#"[ -f "$L" ] || exit 0; "$L" "#;
 
     fn entries(text: &str) -> Vec<(String, Value)> {
         let all: Value = serde_json::from_str(text).unwrap();

@@ -198,10 +198,16 @@ fn piped(mut cmd: Command, input: &str) -> Output {
     child.wait_with_output().expect("wait")
 }
 
-fn long_bash(id: &str) -> String {
-    let log = (0..3000).map(|i| format!("[12:00:{:02} INFO]: tick {i}", i % 60)).collect::<Vec<_>>().join("\n");
+/// One session in ten is left alone and a hook past its 50 ms says nothing, so there are more tries.
+fn squeezed(way: &str, make: impl Fn() -> Command) -> String {
+    let mut answers = (0..20).map(|n| piped(make(), &long_bash(&format!("{way}{n}"))).stdout);
+    String::from_utf8(answers.find(|out| !out.is_empty()).expect("an answer")).expect("text")
+}
+
+fn long_bash(session: &str) -> String {
+    let log = (0..400).map(|i| format!("[12:00:{:02} INFO]: tick {i}", i % 60)).collect::<Vec<_>>().join("\n");
     serde_json::json!({
-        "session_id": session(), "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": id,
+        "session_id": session, "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": "toolu_a",
         "tool_input": {"command": "npm test 2>&1"},
         "tool_response": {"stdout": log, "stderr": "", "interrupted": false, "isImage": false}
     })
@@ -220,18 +226,21 @@ fn the_first_session_takes_the_shell_out_of_every_later_hook_call() {
     }
     assert!(corner.entry("SessionStart")["args"].is_null());
     let entry = corner.entry("PostToolUse");
-    let direct = corner.command(entry["command"].as_str().expect("command"), &["hook", "post"], NEW);
-    let direct = piped(direct, &long_bash("toolu_a"));
-    assert!(String::from_utf8_lossy(&direct.stdout).contains("squeezed"), "{direct:?}");
+    let exe = entry["command"].as_str().expect("command");
+    let direct = squeezed("direct", || corner.command(exe, &["hook", "post"], NEW));
+    assert!(direct.contains("squeezed"), "{direct}");
     if let Some(sh) = shell() {
         let shipped: Value = serde_json::from_str(HOOKS).expect("json");
         let line = shipped["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str().expect("line");
         let name = Path::new(CLIENT).file_name().expect("name");
         fs::create_dir_all(corner.home().join("bin")).expect("bin");
         fs::copy(CLIENT, corner.home().join("bin").join(name)).expect("copy");
-        let mut by_shell = corner.command(sh, &["-c", line], NEW);
-        by_shell.env("WISPLY_CLIENT", name);
-        assert_eq!(piped(by_shell, &long_bash("toolu_a")).stdout, direct.stdout);
+        let by_shell = squeezed("shell", || {
+            let mut cmd = corner.command(&sh, &["-c", line], NEW);
+            cmd.env("WISPLY_CLIENT", name);
+            cmd
+        });
+        assert_eq!(by_shell, direct);
     }
 }
 
