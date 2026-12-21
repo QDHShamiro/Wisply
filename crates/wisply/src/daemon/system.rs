@@ -99,6 +99,7 @@ Tabs Wisply opened close on done (Claude Code runs it after every reply); keep h
 Safety: risky clicks and long URL data to new sites need --yes, wisply abort stops everything."
 );
 const STATS_LINES: usize = 40;
+const LOOKS: [&str; 2] = ["snap", "text"];
 const KEYS_LINES: usize = 60;
 
 pub fn watch(d: &Daemon, ctx: &mut Ctx, argv: &[String], out: &str, ok: bool) {
@@ -108,6 +109,22 @@ pub fn watch(d: &Daemon, ctx: &mut Ctx, argv: &[String], out: &str, ok: bool) {
 
 pub fn used(ctx: &mut Ctx, argv: &[String]) -> Vec<String> {
     ctx.retried.take().unwrap_or_else(|| argv.to_vec())
+}
+
+/// `-f` without words: a look command shows everything with a note, an action stops before it runs.
+fn bare_filter(ctx: &mut Ctx, call: &mut Call) -> Result<(), Fail> {
+    if call.flags.get("f") != Some(&Flag::On) {
+        return Ok(());
+    }
+    if LOOKS.contains(&call.name.as_str()) {
+        call.flags.remove("f");
+        ctx.note("-f had no words to look for, so this shows everything (-f \"save|draft\" keeps only those)");
+        return Ok(());
+    }
+    Err(Fail::hint(
+        "-f needs the words to look for, like -f \"save|draft\"; nothing was done",
+        format!("wisply {} ... -f \"<words>\"", call.name),
+    ))
 }
 
 pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, String), Fail> {
@@ -123,12 +140,7 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
     if !asks_help && wants_help(argv).is_some() {
         return Ok((Out::Text(help(Some(&call.name))?), "help".into()));
     }
-    if call.flags.get("f") == Some(&Flag::On) {
-        return Err(Fail::hint(
-            "-f needs the words to look for, like -f \"save|draft\"; nothing was done",
-            format!("wisply {} ... -f \"<words>\"", call.name),
-        ));
-    }
+    bare_filter(ctx, &mut call)?;
     ctx.last_target = None;
     ctx.retried = None;
     let text = match call.name.as_str() {
@@ -389,6 +401,21 @@ fn lines_of(word: &str) -> Result<usize, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_filter_shows_everything_on_a_look_but_stops_an_action() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        let mut ctx = Ctx::scratch("s", "g");
+        let mut snap = parse(&args(&["snap", "-f"]));
+        bare_filter(&mut ctx, &mut snap).unwrap();
+        assert!(!snap.flags.contains_key("f"));
+        assert!(ctx.notes.iter().any(|n| n.contains("shows everything")), "{:?}", ctx.notes);
+        let mut click = parse(&args(&["click", "Save", "-f"]));
+        assert!(bare_filter(&mut ctx, &mut click).unwrap_err().msg.contains("nothing was done"));
+        let mut words = parse(&args(&["snap", "-f", "save|draft"]));
+        bare_filter(&mut ctx, &mut words).unwrap();
+        assert!(words.flags.contains_key("f"));
+    }
 
     #[test]
     fn bare_help_is_a_short_list_of_topics() {

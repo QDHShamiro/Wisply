@@ -36,7 +36,13 @@ pub fn run(raw: &[String]) -> ExitCode {
         return crate::codemode::run(&home, &args[1..]);
     }
     if !home.join(MARKER).is_file() {
-        return v2(&home, raw);
+        if home.join("client-root").is_file() {
+            return v2(&home, raw);
+        }
+        if wisply_proto::is_default_home(&home) {
+            println!("err: Wisply is not set up in {} yet -> try: wisply setup", home.display());
+            return ExitCode::from(1);
+        }
     }
     if first == "headless" {
         return crate::headless::run(&home, &args[1..]);
