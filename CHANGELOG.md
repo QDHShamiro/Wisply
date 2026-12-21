@@ -39,6 +39,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   (`spark: "herunterladen" = e7 link "Download" (no such words on the page, picked by meaning)`); otherwise the miss
   names the three closest by meaning with their refs, so the next call takes a ref instead of a `snap`. A miss waits
   at most 2 s for the model; the page's controls are kept, so the next miss on the same page takes about 0.4 s. Spark
+  uses only Wisply's own model (`wisply local get --only embed`) and rests while a game runs.
+- `read <url> -q "question"`: a long page comes as its top and the parts with the question's words, about an eighth
+  of the text, and the whole page goes to a file named on the first line. Words count by their first six letters, a
+  question word not on the page matches near spellings (`Maskottchen` finds `mascot`) and the best part lends its
+  rare words to a second round (`file extension` finds `with_suffix`). On 42 questions over 14 pages no fact was
+  lost. No model, a fraction of a second, works offline and during a game.
   uses only Wisply's own model (`wisply local get --only embed`) and rests while a game runs. `open` starts the model
   in the background, so the first miss on a page does not wait out its load.
 
