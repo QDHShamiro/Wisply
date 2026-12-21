@@ -15,6 +15,8 @@ const WHISPER: &str = "https://github.com/ggml-org/whisper.cpp/releases/download
 const QWEN: &str = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0";
 const EMBED: &str =
     "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728";
+const RERANK: &str =
+    "https://huggingface.co/mradermacher/Qwen3-Reranker-0.6B-GGUF/resolve/6727da811d2cc45b078b744bffaaab122a0691da";
 const SMALL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 /// Limit for one request's whole body, not for a pause in it: a slow line hits it on a big model, and the download
 /// then goes on where it broke off.
@@ -145,7 +147,19 @@ pub fn table() -> Vec<Item> {
         639_150_592,
         "models",
     );
-    [llama_archive(), Some(qwen), whisper_archive(), Some(small), Some(embed)].into_iter().flatten().collect()
+    let rerank = item(
+        Kind::Rerank,
+        Form::File,
+        "Qwen3-Reranker-0.6B Q8_0",
+        format!("{RERANK}/{}", model_file(Kind::Rerank)),
+        "c525a7449243f690a7062e6377d6cf5adbb289354bd4316312367cd20e187ab7",
+        639_150_752,
+        "models",
+    );
+    [llama_archive(), Some(qwen), whisper_archive(), Some(small), Some(embed), Some(rerank)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 pub fn model_file(kind: Kind) -> &'static str {
@@ -153,13 +167,14 @@ pub fn model_file(kind: Kind) -> &'static str {
         Kind::Llm => "Qwen3.5-0.8B-Q4_K_M.gguf",
         Kind::Asr => "ggml-small-q5_1.bin",
         Kind::Embed => "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        Kind::Rerank => "Qwen3-Reranker-0.6B.Q8_0.gguf",
     }
 }
 
 pub fn server_name(kind: Kind) -> &'static str {
     match (kind, cfg!(windows)) {
-        (Kind::Llm | Kind::Embed, true) => "llama-server.exe",
-        (Kind::Llm | Kind::Embed, false) => "llama-server",
+        (Kind::Llm | Kind::Embed | Kind::Rerank, true) => "llama-server.exe",
+        (Kind::Llm | Kind::Embed | Kind::Rerank, false) => "llama-server",
         (Kind::Asr, true) => "whisper-server.exe",
         (Kind::Asr, false) => "whisper-server",
     }
@@ -167,7 +182,7 @@ pub fn server_name(kind: Kind) -> &'static str {
 
 pub fn bin_dir(home: &Path, kind: Kind) -> PathBuf {
     state::dir(home).join(match kind {
-        Kind::Llm | Kind::Embed => "bin/llama",
+        Kind::Llm | Kind::Embed | Kind::Rerank => "bin/llama",
         Kind::Asr => "bin/whisper",
     })
 }
@@ -417,11 +432,21 @@ pub fn gpu_off(home: &Path) -> PathBuf {
 }
 
 fn wanted_by(kind: Kind, it: &Item) -> bool {
-    it.part == kind || (kind == Kind::Embed && it.part == Kind::Llm && it.form == Form::Archive)
+    let llama = matches!(kind, Kind::Embed | Kind::Rerank) && it.part == Kind::Llm && it.form == Form::Archive;
+    it.part == kind || llama
+}
+
+/// What `wisply local get` loads without a name: everything but the re-sorting model, which makes every search
+/// seconds slower and is only loaded by name.
+fn wanted(only: Option<Kind>, it: &Item) -> bool {
+    match only {
+        Some(kind) => wanted_by(kind, it),
+        None => it.part != Kind::Rerank,
+    }
 }
 
 pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Result<(), String> {
-    let items: Vec<Item> = table().into_iter().filter(|i| only.is_none_or(|k| wanted_by(k, i))).collect();
+    let items: Vec<Item> = table().into_iter().filter(|i| wanted(only, i)).collect();
     if items.is_empty() {
         return Err("no local programs for this system, install llama-server and whisper-server yourself".into());
     }
@@ -434,12 +459,12 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
         install(home, it, say)?;
         say(format!("local: {} ok", it.name));
     }
-    if only.is_none_or(|k| k == Kind::Embed) {
+    if only.is_none_or(|k| matches!(k, Kind::Embed | Kind::Rerank)) {
         gpu(home, say);
     }
     let missing: Vec<&str> = super::KINDS
         .into_iter()
-        .filter(|k| only.is_none_or(|o| o == *k) && server_exe(home, *k).is_none())
+        .filter(|k| only.map_or(*k != Kind::Rerank, |o| o == *k) && server_exe(home, *k).is_none())
         .map(Kind::label)
         .collect();
     if missing.is_empty() {

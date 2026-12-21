@@ -14,9 +14,10 @@ pub enum Kind {
     Llm,
     Asr,
     Embed,
+    Rerank,
 }
 
-pub const KINDS: [Kind; 3] = [Kind::Llm, Kind::Asr, Kind::Embed];
+pub const KINDS: [Kind; 4] = [Kind::Llm, Kind::Asr, Kind::Embed, Kind::Rerank];
 
 impl Kind {
     pub fn label(self) -> &'static str {
@@ -24,6 +25,7 @@ impl Kind {
             Kind::Llm => "llm",
             Kind::Asr => "asr",
             Kind::Embed => "embed",
+            Kind::Rerank => "rerank",
         }
     }
 
@@ -32,6 +34,7 @@ impl Kind {
             "llm" => Some(Kind::Llm),
             "asr" => Some(Kind::Asr),
             "embed" => Some(Kind::Embed),
+            "rerank" => Some(Kind::Rerank),
             _ => None,
         }
     }
@@ -72,7 +75,7 @@ impl Why {
 
 pub fn url_line(home: &Path, args: &[String]) -> (i32, String) {
     let Some(kind) = args.first().and_then(|a| Kind::parse(a)) else {
-        return (1, "local: say asr, llm or embed".to_string());
+        return (1, "local: say asr, llm, embed or rerank".to_string());
     };
     match args.get(1).map(String::as_str) {
         Some("stop") => release(home, kind),

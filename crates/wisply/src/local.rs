@@ -10,9 +10,10 @@ use wisply_core::Fail;
 use crate::daemon::local::{self, Kind, Why, get};
 
 const HELP: &str = "wisply local [status] (what is installed and running)
-wisply local get [--only llm|asr|embed] (loads the small models, about 1.4 GB, checked by sha256)
+wisply local get [--only llm|asr|embed|rerank] (loads the small models, about 1.4 GB, checked by sha256)
 wisply local stop (ends the programs) | rm [--yes] (deletes everything loaded)
 embed gives recall its search by meaning when no other model is set or reachable
+rerank (only with --only rerank, 640 MB) re-sorts the first six hits of every recall: a little better, seconds slower
 RAM for all together: wisply config local_ram_mb <MB> (0 = automatic, RAM/16 between 1 and 3 GB)
 used by wisply call for answers the word rules cannot place (call set understand=auto|off, default auto)";
 const MODEL_NAME: &str = "local";
@@ -40,7 +41,7 @@ fn only(args: &[String]) -> Result<Option<Kind>, Fail> {
     args.get(at + 1)
         .and_then(|w| Kind::parse(w))
         .map(Some)
-        .ok_or_else(|| Fail::hint("--only takes llm, asr or embed", "wisply local get --only llm"))
+        .ok_or_else(|| Fail::hint("--only takes llm, asr, embed or rerank", "wisply local get --only llm"))
 }
 
 fn dispatch(home: &Path, args: &[String]) -> Result<String, Fail> {
@@ -169,7 +170,9 @@ mod tests {
         let home = std::env::temp_dir().join(format!("wisply-local-cli-{}", std::process::id()));
         let args = |w: &[&str]| w.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
         assert!(dispatch(&home, &args(&["nope"])).unwrap_err().text().contains("unknown local command"));
-        assert!(dispatch(&home, &args(&["get", "--only", "x"])).unwrap_err().text().contains("llm, asr or embed"));
+        assert!(
+            dispatch(&home, &args(&["get", "--only", "x"])).unwrap_err().text().contains("llm, asr, embed or rerank")
+        );
         assert!(dispatch(&home, &args(&["help"])).unwrap().contains("wisply local get"));
         assert!(dispatch(&home, &args(&["rm"])).unwrap().contains("nothing to delete"));
     }

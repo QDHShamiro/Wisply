@@ -84,6 +84,8 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
         // Eight slots on one shared cache: a question does not wait behind the background index (a note takes
         // ~2.5 s on a CPU), and the short control labels of a page go through together (32 in 0.9 s, not 1.4 s).
         Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "8", "-kvu", "--no-webui"],
+        // Six slots: the first six hits of a search are judged at once.
+        Kind::Rerank => &["-c", EMBED_CONTEXT, "-np", "6", "-kvu", "--no-webui"],
     };
     list.extend(extra.iter().map(|a| (*a).to_string()));
     list
@@ -170,7 +172,10 @@ fn make_room(home: &Path, kind: Kind, set: &Settings) -> Result<(), Why> {
                 s.mb = mb;
             }
         }
-        let expect = plan::expect(st.seen[index(kind)], set.start_mb[index(kind)]);
+        // The re-sorting model on the graphics card was seen with several GB of working set for a moment while
+        // judging (the driver's buffers), though it holds about 900 MB; its file size is the fairer guess.
+        let seen = if kind == Kind::Rerank { 0 } else { st.seen[index(kind)] };
+        let expect = plan::expect(seen, set.start_mb[index(kind)]);
         match plan::budget(set.ram_mb, &live(st), kind, expect) {
             Budget::Fits => Ok(()),
             Budget::Kill(kinds) => {
@@ -183,7 +188,7 @@ fn make_room(home: &Path, kind: Kind, set: &Settings) -> Result<(), Why> {
 }
 
 fn launch(home: &Path, kind: Kind, set: &Settings, playing: &str) -> Result<Slot, Why> {
-    if kind == Kind::Embed
+    if matches!(kind, Kind::Embed | Kind::Rerank)
         && !get::gpu_off(home).exists()
         && let Some(gpu) = get::gpu_exe(home)
     {

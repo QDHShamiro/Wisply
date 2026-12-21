@@ -15,7 +15,7 @@ use super::{Found, hook, shown, todo_hits};
 
 mod label;
 
-const USAGE: &str = "wisply memory bench [freeze [--again] | run [--hold] [--vectors] [--tag name] [--misses] | \
+const USAGE: &str = "wisply memory bench [freeze [--again] | run [--hold] [--vectors] [--rerank] [--tag name] [--misses] | \
                      compare <old> <new> | open | judge <question> good|bad|old <note> ...]";
 const QUESTIONS: &str = "questions.jsonl";
 const VECTORS: &str = "vectors.jsonl";
@@ -238,12 +238,22 @@ fn tag_of(args: &[String]) -> String {
         .unwrap_or_else(|| "run".into())
 }
 
-fn answers(s: &mut Store, asked: &[&Question], cache: &HashMap<String, Vec<f32>>) -> Result<Vec<Row>, DbError> {
+fn answers(
+    s: &mut Store,
+    asked: &[&Question],
+    cache: &HashMap<String, Vec<f32>>,
+    rr: Option<&str>,
+) -> Result<Vec<Row>, DbError> {
     s.ask(asked[0], None)?;
     let mut rows = Vec::with_capacity(asked.len());
     for q in asked {
         let vec = cache.get(&q.query).map(Vec::as_slice);
-        let (hits, ms) = s.ask(q, vec)?;
+        let (mut hits, mut ms) = s.ask(q, vec)?;
+        if let Some(base) = rr {
+            let t0 = std::time::Instant::now();
+            super::rerank::resort_on(base, &q.query, &mut hits, super::rerank::BUDGET);
+            ms += t0.elapsed().as_secs_f64() * 1000.0;
+        }
         let mut row = judge(q, &hits.iter().map(|h| h.note.id).collect::<Vec<_>>());
         row.ms = ms;
         let todos = todo_hits(s, &q.query)?;
@@ -331,7 +341,15 @@ fn measure(base: &Path, dir: &Path, args: &[String]) -> Result<String, Fail> {
     }
     let mut s = Store::open(base).map_err(db_fail)?;
     s.set_clock(f["at"].as_f64().unwrap_or(0.0));
-    let rows = answers(&mut s, &asked, &cache).map_err(db_fail)?;
+    let rr = if on("--rerank") {
+        let home = base.parent().unwrap_or(base);
+        let url = crate::local::ensure(home, crate::daemon::local::Kind::Rerank)
+            .map_err(|w| Fail::hint(format!("rerank: {}", w.line()), "wisply local get rerank"))?;
+        Some(url)
+    } else {
+        None
+    };
+    let rows = answers(&mut s, &asked, &cache, rr.as_deref()).map_err(db_fail)?;
     let start = start_info(&mut s, &asked).map_err(db_fail)?;
     let (total, parts) = (sums(&rows), by_class(&rows));
     let game = game::running();
