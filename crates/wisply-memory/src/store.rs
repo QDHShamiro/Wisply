@@ -20,6 +20,12 @@ const POOL: usize = 60;
 const PROJECT_BOOST: f64 = 1.3;
 const USER_BOOST: f64 = 1.2;
 const FRESH_BOOST: f64 = 0.5;
+/// A note from the day a question names counts this much more.
+const DATE_BOOST: f64 = 3.0;
+/// Days after the named day that still count: a session is often saved a day or two after it ran.
+const DAY_SPAN: i64 = 2;
+/// Vector hits checked for a standing rule.
+const RULE_TOP: usize = 1;
 const HALF_LIFE_S: f64 = 45.0 * 86_400.0;
 const FOLD_POOL: usize = 3;
 const BUSY: Duration = Duration::from_secs(15);
@@ -402,6 +408,17 @@ impl Store {
         Ok(ids.into_iter().filter(|id| only.is_none_or(|set| set.contains(id))).take(POOL).collect())
     }
 
+    fn ids_of_kind(&self, ids: &[i64], kind: &str) -> rusqlite::Result<HashSet<i64>> {
+        let mut out = HashSet::new();
+        let mut stmt = self.db.prepare_cached("select kind from notes where id = ?1")?;
+        for id in ids {
+            if stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().as_deref() == Some(kind) {
+                out.insert(*id);
+            }
+        }
+        Ok(out)
+    }
+
     fn notes_by_id(&self, ids: &[i64]) -> rusqlite::Result<HashMap<i64, Note>> {
         if ids.is_empty() {
             return Ok(HashMap::new());
@@ -509,16 +526,23 @@ impl Store {
         if let Some(q) = vec.filter(|q| q.len() == VEC_DIM) {
             let covered = cands.values().filter_map(|c| c.lex.as_ref().map(|h| h.cover)).fold(0.0, f64::max);
             let share = 1.0 - WORDS_FIRST * covered;
+            let hits = self.vector_hits(q, min_sim, only)?;
+            // A standing rule that is the closest note by meaning keeps its full vector share: word hits from old
+            // logs that name the same server or tool must not bury the rule that says how to treat it.
+            let top: Vec<i64> = hits.iter().take(RULE_TOP).map(|h| h.1).collect();
+            let rules = self.ids_of_kind(&top, "rule")?;
             // A word hit whose meaning is at noise level gets no vector points: its place in the pool says nothing.
-            for (rank, (sim, id)) in self.vector_hits(q, min_sim, only)?.into_iter().enumerate() {
+            for (rank, (sim, id)) in hits.into_iter().enumerate() {
                 let word_hit = cands.contains_key(&id);
                 let c = cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None });
-                if !word_hit || super::rank::semantic(Some(sim)) > 0.0 {
-                    c.score += share / (RRF_K + rank as f64 + 1.0);
+                let part = if rules.contains(&id) { 1.0 } else { share };
+                if !word_hit || super::rank::semantic(Some(sim)) > 0.0 || rules.contains(&id) {
+                    c.score += part / (RRF_K + rank as f64 + 1.0);
                 }
                 c.sim = Some(sim);
             }
         }
+        let days = super::rank::dates(query);
         if cands.is_empty() {
             return Ok(Vec::new());
         }
@@ -530,6 +554,13 @@ impl Store {
             }
             if user {
                 s *= USER_BOOST;
+            }
+            if !days.is_empty() && {
+                let [_, nm, nd, ..] = local_parts(updated);
+                let at = i64::from(nm * 31 + nd);
+                days.iter().any(|&(m, d)| (0..=DAY_SPAN).contains(&(at - i64::from(m * 31 + d))))
+            } {
+                s *= DATE_BOOST;
             }
             s * (1.0 + FRESH_BOOST * 0.5f64.powf((t - updated).max(0.0) / HALF_LIFE_S))
         };
