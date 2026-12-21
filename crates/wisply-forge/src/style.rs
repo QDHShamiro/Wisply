@@ -82,10 +82,8 @@ fn grade(m: &mut MatSpec, st: Style) {
         _ => None,
     };
     // glass, lights and liquids stay clean
-    let clean = matches!(
-        kind,
-        Some(Kind::Glass | Kind::Neon | Kind::Screen | Kind::ScreenOn | Kind::Glow | Kind::Liquid)
-    );
+    let clean =
+        matches!(kind, Some(Kind::Glass | Kind::Neon | Kind::Screen | Kind::ScreenOn | Kind::Glow | Kind::Liquid));
     let (sat, val, wear, dirt, age) = match st {
         Style::Realistic => (1.0, 1.0, 0.25, 0.2, 0.0),
         Style::Cartoon => (1.3, 1.08, 0.0, 0.0, 0.0),
@@ -209,7 +207,8 @@ mod tests {
 
     #[test]
     fn style_line_changes_the_whole_model() {
-        let body = "part a mat=oak\n  box 0.4 0.4 0.4 at 0 0.2 0\npart b mat=paint(#c03020)\n  cyl 0.1 0.3 at 0.5 0.15 0\n";
+        let body =
+            "part a mat=oak\n  box 0.4 0.4 0.4 at 0 0.2 0\npart b mat=paint(#c03020)\n  cyl 0.1 0.3 at 0.5 0.15 0\n";
         let plain = build(body);
         let low = build(&format!("style lowpoly\n{body}"));
         let toon = build(&format!("style cartoon\n{body}"));

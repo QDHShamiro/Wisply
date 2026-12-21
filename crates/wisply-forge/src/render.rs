@@ -293,7 +293,7 @@ fn env(r: V3, rough: f32) -> V3 {
     sharp.lerp(v3(0.5, 0.52, 0.55), rough * rough)
 }
 
-fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
+fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
     let n = if s.n.dot(v) < 0.0 { s.n * -1.0 } else { s.n };
     let nl = n.dot(l).max(0.0);
     if s.baked {
@@ -316,8 +316,7 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
     let f = fr(h.dot(v).max(0.0));
     let spec = f * (d * g / (4.0 * nv * nl.max(1e-3))).min(40.0);
     let diff = s.albedo * (1.0 - s.metal);
-    let light = 3.0;
-    let direct = (diff.mul(V3::splat(1.0) - f) + spec) * (nl * lit * light);
+    let direct = (diff.mul(V3::splat(1.0) - f) + spec) * (nl * lit * lt.key);
     let ao = s.ao * ssao;
     let sky = v3(0.5, 0.56, 0.68).lerp(v3(0.28, 0.25, 0.22), (0.5 - n.y * 0.5).clamp(0.0, 1.0));
     let fill = (n.dot(v3(0.6, 0.3, -0.4).norm()).max(0.0)) * 0.35;
@@ -326,7 +325,27 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32) -> V3 {
     let fe = f0 + (V3::splat(1.0 - s.rough).max(f0) - f0) * (1.0 - nv).powi(5);
     let spec_amb = env(r, s.rough).mul(fe) * (ao * (0.35 + 0.65 * lit.max(0.4)));
     let _ = p;
-    direct + amb + spec_amb + s.emit
+    (direct + amb + spec_amb) * lt.expo + s.emit
+}
+
+#[derive(Clone, Copy)]
+struct Light {
+    /// key light strength
+    key: f32,
+    /// scales key and ambient light together
+    expo: f32,
+}
+
+/// Objects get a bright product-shot light that makes metal, lacquer and wood read like a studio
+/// photo. A scene with people gets a softer, darker portrait light, so a garment's lit front shows
+/// about its own colour (the product light washed tan out to yellow). Exported colours are the
+/// same either way.
+fn key_light(model: &Model) -> Light {
+    if model.nodes.iter().any(|n| n.skin.is_some()) {
+        Light { key: 2.0, expo: 0.85 }
+    } else {
+        Light { key: 3.0, expo: 1.0 }
+    }
 }
 
 fn aces(x: f32) -> f32 {
@@ -366,6 +385,7 @@ fn render_view(
     n: usize,
     radius: f32,
     ground_y: f32,
+    lt: Light,
 ) -> Vec<V3> {
     let ss = 2;
     let w = n * ss;
@@ -478,7 +498,7 @@ fn render_view(
                 }
             }
             let ssao = (1.0 - occ / cnt.max(1.0) * 2.2).clamp(0.35, 1.0);
-            out[i] = shade(&s, vx.p, v, l, lit, ssao);
+            out[i] = shade(&s, vx.p, v, l, lit, ssao, lt);
         }
     }
     // glass: forward blend over the opaque result
@@ -494,7 +514,7 @@ fn render_view(
             let m = &mats[t.mat];
             let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()).map(|x| (x, lod_of(t, x))), vx.uv, vx.n, vx.t);
             let v = cam.ray_dir(vx.p) * -1.0;
-            let c = shade(&s, vx.p, v, l, 1.0, 1.0);
+            let c = shade(&s, vx.p, v, l, 1.0, 1.0, lt);
             let fres = 0.04 + 0.96 * (1.0 - vx.n.dot(v).abs()).powi(5);
             let a = (s.alpha + fres).clamp(0.0, 1.0);
             out[i] = out[i].mul(s.albedo.lerp(V3::splat(1.0), 0.3)).lerp(c, a);
@@ -604,7 +624,18 @@ pub fn hero(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
     let sh = Shadow::build(&tris, c, radius, l);
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
     let mips: Vec<Option<Mips>> = texs.iter().map(|t| t.as_ref().map(Mips::new)).collect();
-    let v = render_view(&tris, &model.mats, &mips, &three_quarter(c, radius), &sh, l, size, radius, ground_y);
+    let v = render_view(
+        &tris,
+        &model.mats,
+        &mips,
+        &three_quarter(c, radius),
+        &sh,
+        l,
+        size,
+        radius,
+        ground_y,
+        key_light(model),
+    );
     let mut rgb = vec![0u8; size * size * 3];
     for (i, px) in v.iter().enumerate().take(size * size) {
         rgb[i * 3..i * 3 + 3].copy_from_slice(&to_srgb8(*px));
@@ -623,7 +654,7 @@ pub fn ortho(model: &Model, texs: &[Option<Tex>], to_eye: V3, c: V3, half: f32, 
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
     let mips: Vec<Option<Mips>> = texs.iter().map(|t| t.as_ref().map(Mips::new)).collect();
     let cam = look(c + to_eye.norm() * (radius * 4.0 + (c - mc).len()), c, false, half);
-    let v = render_view(&tris, &model.mats, &mips, &cam, &sh, l, size, radius, ground_y);
+    let v = render_view(&tris, &model.mats, &mips, &cam, &sh, l, size, radius, ground_y, key_light(model));
     let mut rgb = vec![0u8; size * size * 3];
     for (i, px) in v.iter().enumerate().take(size * size) {
         rgb[i * 3..i * 3 + 3].copy_from_slice(&to_srgb8(*px));
@@ -673,8 +704,10 @@ pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
     use rayon::prelude::*;
     let mips: Vec<Option<Mips>> = texs.par_iter().map(|t| t.as_ref().map(Mips::new)).collect();
     let texs = &mips[..];
-    let views: Vec<Vec<V3>> =
-        cams.par_iter().map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y)).collect();
+    let views: Vec<Vec<V3>> = cams
+        .par_iter()
+        .map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y, key_light(model)))
+        .collect();
     let mut img = vec![0u8; size * size * 3];
     for (vi, v) in views.iter().enumerate() {
         let (ox, oy) = ((vi % 2) * half, (vi / 2) * half);

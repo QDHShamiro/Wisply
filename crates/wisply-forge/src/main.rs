@@ -16,7 +16,7 @@ const USAGE: &str =
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb
-       wisply-forge mats";
+       wisply-forge mats | morphs";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -49,6 +49,11 @@ fn main() -> ExitCode {
             }
             println!("plain: mat #rrggbb | mat red rough=0.6 metal=0 | custom: mat \"albedo.png\" normal=\"n.png\"");
             println!("params: tint=#hex scale=2 wear=0.3 rough= metal= emit= tex=1024");
+            ExitCode::SUCCESS
+        }
+        "morphs" => {
+            // the `morph <name> <-1..1>` names a `human` takes
+            println!("{}", wisply_forge::human::morph_names().join(" "));
             ExitCode::SUCCESS
         }
         "-h" | "--help" | "help" => {

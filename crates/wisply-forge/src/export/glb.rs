@@ -246,13 +246,8 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
                 .filter(|(_, c)| c.parent == Some(bi))
                 .map(|(k, _)| (base + k).to_string())
                 .collect();
-            let mut s = format!(
-                "{{\"name\":\"{}\",\"translation\":[{},{},{}]",
-                esc(&b.name),
-                fnum(t.x),
-                fnum(t.y),
-                fnum(t.z)
-            );
+            let mut s =
+                format!("{{\"name\":\"{}\",\"translation\":[{},{},{}]", esc(&b.name), fnum(t.x), fnum(t.y), fnum(t.z));
             if !kids.is_empty() {
                 s += &format!(",\"children\":[{}]", kids.join(","));
             }

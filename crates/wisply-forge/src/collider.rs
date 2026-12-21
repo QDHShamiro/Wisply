@@ -126,10 +126,8 @@ pub fn hull(pts: &[V3]) -> Option<Raw> {
         for (f, _) in faces.iter().zip(&visible).filter(|(_, v)| **v) {
             for e in 0..3 {
                 let (u, w) = (f[e], f[(e + 1) % 3]);
-                let twin_visible = faces
-                    .iter()
-                    .zip(&visible)
-                    .any(|(g, v)| *v && (0..3).any(|k| g[k] == w && g[(k + 1) % 3] == u));
+                let twin_visible =
+                    faces.iter().zip(&visible).any(|(g, v)| *v && (0..3).any(|k| g[k] == w && g[(k + 1) % 3] == u));
                 if !twin_visible {
                     horizon.push((u, w));
                 }

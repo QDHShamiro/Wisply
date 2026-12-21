@@ -323,6 +323,29 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             t.col = mul3(t.col, 0.93 + 0.12 * lo);
             t.h = 0.5 + (checker - 0.5) * 0.35 + (fuzz - 0.5) * 0.3;
         }
+        Kind::Pinstripe | Kind::Plaid => {
+            // woven ground (fine twill and fuzz) under the pattern
+            let twill = 0.5 + 0.5 * (tau * (u + v) * 96.0).sin();
+            let fuzz = z.n(u, v, 64, 3, 1);
+            let ground = mul3(c1, 0.94 + 0.08 * twill + 0.1 * (fuzz - 0.5));
+            let band =
+                |x: f32, c: f32, w: f32| 1.0 - smoothstep(w * 0.6, w, ((x - c + 0.5).rem_euclid(1.0) - 0.5).abs());
+            if k == Kind::Pinstripe {
+                // ten thin light stripes per repeat, running along v
+                let s = band(u * 10.0, 0.5, 0.07);
+                let light = mix3(c1, [0.85, 0.85, 0.85], 0.45);
+                t.col = mix3(ground, light, s * 0.85);
+                t.h = 0.5 + 0.1 * twill + 0.15 * s;
+            } else {
+                // two crossing sets of bands in the second colour, plus a thin light line
+                let bu = band(u * 2.0, 0.25, 0.18);
+                let bv = band(v * 2.0, 0.25, 0.18);
+                let line = band(u * 2.0, 0.75, 0.02).max(band(v * 2.0, 0.75, 0.02));
+                let dark = mix3(c1, c2, 0.55 * (bu + bv).min(1.6));
+                t.col = mix3(mix3(ground, dark, 0.9), [0.9, 0.85, 0.7], line * 0.6);
+                t.h = 0.5 + 0.1 * twill;
+            }
+        }
         Kind::Leather => {
             let a = z.n(u, v, 32, 4, 1);
             let crease = 1.0 - smoothstep(0.0, 0.08, (a - 0.5).abs());
@@ -533,6 +556,8 @@ fn kind_bump(k: Kind) -> f32 {
         | Kind::Dough
         | Kind::Wool
         | Kind::Linen
+        | Kind::Pinstripe
+        | Kind::Plaid
         | Kind::Moss => 3.5,
         Kind::Glass
         | Kind::Screen

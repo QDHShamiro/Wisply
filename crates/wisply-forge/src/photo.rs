@@ -38,7 +38,18 @@ pub struct PhotoSpec {
 
 impl Default for PhotoSpec {
     fn default() -> Self {
-        PhotoSpec { path: String::new(), az: 0.0, el: 10.0, crop: None, fit: true, back: true, tint: true, warp: true, refit: true, line: 0 }
+        PhotoSpec {
+            path: String::new(),
+            az: 0.0,
+            el: 10.0,
+            crop: None,
+            fit: true,
+            back: true,
+            tint: true,
+            warp: true,
+            refit: true,
+            line: 0,
+        }
     }
 }
 
@@ -210,7 +221,9 @@ fn background(w: usize, h: usize, px: &[u8]) -> Vec<[f32; 3]> {
 
 /// Pixels near the threshold follow the colour statistics of sure object / sure background pixels.
 fn refine(px: &[u8], dist: &[f32], t: f32, m: &mut [bool]) {
-    let bin = |i: usize| ((px[i * 4] as usize >> 4) << 8) | ((px[i * 4 + 1] as usize >> 4) << 4) | (px[i * 4 + 2] as usize >> 4);
+    let bin = |i: usize| {
+        ((px[i * 4] as usize >> 4) << 8) | ((px[i * 4 + 1] as usize >> 4) << 4) | (px[i * 4 + 2] as usize >> 4)
+    };
     let (mut fg, mut bg) = (vec![0f32; 4096], vec![0f32; 4096]);
     let (mut nf, mut nb) = (0f32, 0f32);
     for i in 0..dist.len() {
@@ -402,7 +415,9 @@ fn bilinear(w: usize, h: usize, px: &[u8], x: f32, y: f32) -> [f32; 4] {
     let (x0, y0) = (x as usize, y as usize);
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
     let mut o = [0f32; 4];
-    for (dx, dy, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+    for (dx, dy, wt) in
+        [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)]
+    {
         let i = ((y0 + dy) * w + x0 + dx) * 4;
         for c in 0..4 {
             o[c] += px[i + c] as f32 * wt;
@@ -457,7 +472,8 @@ pub fn frame(path: &Path, crop: Option<[f32; 4]>, n: usize) -> Result<Frame, Str
                 orig[i * 3 + k] = c[k].round() as u8;
             }
             let (mx, my) = ((fx / f) as isize, (fy / f) as isize);
-            mask[i] = mx >= 0 && my >= 0 && (mx as usize) < sw && (my as usize) < sh && m[my as usize * sw + mx as usize];
+            mask[i] =
+                mx >= 0 && my >= 0 && (mx as usize) < sw && (my as usize) < sh && m[my as usize * sw + mx as usize];
             if fx < 0.0 || fy < 0.0 || fx >= w as f32 || fy >= h as f32 {
                 orig[i * 3..i * 3 + 3].copy_from_slice(&[255, 255, 255]);
             }
@@ -482,7 +498,13 @@ pub fn frame(path: &Path, crop: Option<[f32; 4]>, n: usize) -> Result<Frame, Str
 /// radius is scaled by their ratio (median over 5 neighbours, 0.75..1.33). Returns the number of
 /// changed points (0 = nothing to do; then the model need not be meshed again); parts with a
 /// fitted profile are marked in `done` (the outline warp leaves them alone).
-pub fn refit_lathes(scene: &mut crate::scene::Scene, model: &Model, dir: &Path, res: usize, done: &mut Vec<bool>) -> usize {
+pub fn refit_lathes(
+    scene: &mut crate::scene::Scene,
+    model: &Model,
+    dir: &Path,
+    res: usize,
+    done: &mut Vec<bool>,
+) -> usize {
     use crate::scene::{Item2, Op};
     let Some(spec) = scene.photos.first() else { return 0 };
     if !spec.refit {
@@ -656,15 +678,12 @@ fn trust_inside(f: &mut Frame, sil: &[bool]) {
 /// Fill the background with the colours of the nearest object pixels (push-pull pyramid).
 fn push_pull(n: usize, rgb: &[u8], mask: &[bool]) -> Vec<u8> {
     let mut levels: Vec<(usize, Vec<[f32; 4]>)> = Vec::new();
-    let mut cur: Vec<[f32; 4]> = (0..n * n)
-        .map(|i| {
-            if mask[i] {
-                [rgb[i * 3] as f32, rgb[i * 3 + 1] as f32, rgb[i * 3 + 2] as f32, 1.0]
-            } else {
-                [0.0; 4]
-            }
-        })
-        .collect();
+    let mut cur: Vec<[f32; 4]> =
+        (0..n * n)
+            .map(|i| {
+                if mask[i] { [rgb[i * 3] as f32, rgb[i * 3 + 1] as f32, rgb[i * 3 + 2] as f32, 1.0] } else { [0.0; 4] }
+            })
+            .collect();
     let mut s = n;
     while s > 1 {
         let ns = s.div_ceil(2);
@@ -702,7 +721,12 @@ fn push_pull(n: usize, rgb: &[u8], mask: &[bool]) -> Vec<u8> {
                     let (x1, y1) = ((x0 + 1).min(ps - 1), (y0 + 1).min(ps - 1));
                     let (ax, ay) = (fx - x0 as f32, fy - y0 as f32);
                     let mut p = [0f32; 4];
-                    for (xx, yy, wt) in [(x0, y0, (1.0 - ax) * (1.0 - ay)), (x1, y0, ax * (1.0 - ay)), (x0, y1, (1.0 - ax) * ay), (x1, y1, ax * ay)] {
+                    for (xx, yy, wt) in [
+                        (x0, y0, (1.0 - ax) * (1.0 - ay)),
+                        (x1, y0, ax * (1.0 - ay)),
+                        (x0, y1, (1.0 - ax) * ay),
+                        (x1, y1, ax * ay),
+                    ] {
                         let q = cur[yy * ps + xx];
                         for k in 0..3 {
                             p[k] += q[k] * wt;
@@ -1186,7 +1210,8 @@ pub fn apply(
             let mut mat = mi;
             if sum[3] > 0.0 && mi < old_mats && specs.iter().all(|s| s.tint) {
                 let col = [0, 1, 2].map(|q| (sum[q] / sum[3] / 255.0) as f32);
-                let key = (mi, ((col[0] * 31.0) as usize) << 10 | ((col[1] * 31.0) as usize) << 5 | (col[2] * 31.0) as usize);
+                let key =
+                    (mi, ((col[0] * 31.0) as usize) << 10 | ((col[1] * 31.0) as usize) << 5 | (col[2] * 31.0) as usize);
                 mat = *tint_of.entry(key).or_insert_with(|| {
                     let mut sp = model.mats[mi].spec.clone();
                     sp.tint = Some(col);
@@ -1386,7 +1411,8 @@ fn warp(model: &mut Model, upto: usize, cam: &PCam, f: &Frame, still: &[bool]) -
         }
         let field = diffuse(r, &val, &w);
         let sample = |u: f32, v: f32| -> [f32; 2] {
-            let (x, y) = ((u * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001), (v * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001));
+            let (x, y) =
+                ((u * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001), (v * r as f32 - 0.5).clamp(0.0, r as f32 - 1.001));
             let (x0, y0) = (x as usize, y as usize);
             let (fx, fy) = (x - x0 as f32, y - y0 as f32);
             let g = |xx: usize, yy: usize| field[yy.min(r - 1) * r + xx.min(r - 1)];

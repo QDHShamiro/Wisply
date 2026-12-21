@@ -249,7 +249,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     }
     write_outs(file, &b.model, &texs, &opts.outs, &mut r);
     if let Some(p) = &opts.png {
-        let img = crate::render::preview(&shown, &texs, 512);
+        let img = crate::render::preview(&shown, &texs, if opts.quality == Quality::Photo { 1024 } else { 512 });
         write_img(file, p, &img, &mut r);
     }
     if let Some(p) = &opts.fit {
@@ -406,8 +406,10 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                 (mi, r)
             })
             .collect();
-        nodes
-            .push((Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf, skin: None }, jobs));
+        nodes.push((
+            Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf, skin: None },
+            jobs,
+        ));
     }
     if prof {
         eprintln!("grouped {:?}", t0.elapsed());
@@ -451,11 +453,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             Ok(p) => {
                 let mut prims = Vec::new();
                 for pc in p.pieces {
-                    let spec = crate::scene::MatSpec {
-                        base: crate::scene::MatBase::Color(pc.color),
-                        rough: Some(pc.rough),
-                        ..Default::default()
+                    let base = match pc.pattern {
+                        Some(n) => crate::scene::MatBase::Preset { name: n.to_string(), color: Some(pc.color) },
+                        None => crate::scene::MatBase::Color(pc.color),
                     };
+                    let spec = crate::scene::MatSpec { base, rough: Some(pc.rough), ..Default::default() };
                     let key = format!("{}_{}", pc.what, spec.key());
                     let mi = match mats.iter().position(|m| m.key == key) {
                         Some(i) => i,
@@ -467,7 +469,15 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                             mats.len() - 1
                         }
                     };
-                    prims.push(Prim3 { mat: mi, mesh: pc.mesh });
+                    let mut mesh = pc.mesh;
+                    if pc.pattern.is_some() {
+                        // UVs come in metres; one texture repeat spans `tile` metres
+                        let k = 1.0 / mats[mi].tile.max(1e-3);
+                        for uv in &mut mesh.uv {
+                            *uv = [uv[0] * k, uv[1] * k];
+                        }
+                    }
+                    prims.push(Prim3 { mat: mi, mesh });
                 }
                 nodes.push(Node {
                     name: h.name.clone(),

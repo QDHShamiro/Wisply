@@ -5,10 +5,15 @@
 //! from the body by bone region (a person is never built bare) and the bones get Unity-Humanoid
 //! names. `game` quality is decimated to a triangle budget.
 
-use crate::math::{v3, V3};
-use crate::mesh::{Mesh, Raw};
+use crate::math::{V3, v3};
+use crate::mesh::Mesh;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+
+mod cloth;
+mod decimate;
+use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
+pub use decimate::decimate_mesh;
 
 /// Game triangle budget of one person at `--lod` detail 1.
 pub const GAME_TRIS: usize = 14000;
@@ -229,10 +234,30 @@ pub struct HumanSpec {
     pub hair_col: [f32; 3],
     pub top: String,
     pub top_col: [f32; 3],
+    pub top_pat: String,
+    pub bottom_pat: String,
     pub bottom: String,
     pub bottom_col: [f32; 3],
     pub shoes_col: [f32; 3],
     pub eyes_col: [f32; 3],
+    /// none|stubble|short|full
+    pub beard: String,
+    pub beard_col: [f32; 3],
+    /// none|beanie
+    pub hat: String,
+    pub hat_col: [f32; 3],
+    /// none|sun|clear
+    pub glasses: String,
+    pub glasses_col: [f32; 3],
+    /// the shirt that shows in the open front of a jacket or coat
+    pub inner_col: [f32; 3],
+    pub tie: Option<[f32; 3]>,
+    /// a high stand collar around the neck (the top closes up to it)
+    pub collar: Option<[f32; 3]>,
+    /// bands at the ends of long sleeves
+    pub cuffs: Option<[f32; 3]>,
+    /// a band around the waist
+    pub belt: Option<[f32; 3]>,
     /// arm angle below horizontal in degrees (0 = T-pose, 80 = hanging)
     pub arms: f32,
     /// leg spread in degrees per leg (0 = as modelled)
@@ -259,10 +284,23 @@ impl Default for HumanSpec {
             hair_col: [0.23, 0.16, 0.11],
             top: "tshirt".into(),
             top_col: [0.23, 0.37, 0.56],
+            top_pat: String::new(),
+            bottom_pat: String::new(),
             bottom: "pants".into(),
             bottom_col: [0.18, 0.2, 0.25],
             shoes_col: [0.13, 0.13, 0.13],
             eyes_col: [0.35, 0.27, 0.19],
+            beard: "none".into(),
+            beard_col: [0.23, 0.16, 0.11],
+            hat: "none".into(),
+            hat_col: [0.25, 0.28, 0.22],
+            glasses: "none".into(),
+            glasses_col: [0.06, 0.06, 0.07],
+            inner_col: [0.92, 0.92, 0.9],
+            tie: None,
+            collar: None,
+            cuffs: None,
+            belt: None,
             arms: 0.0,
             legs: 0.0,
             morphs: Vec::new(),
@@ -272,9 +310,14 @@ impl Default for HumanSpec {
     }
 }
 
-pub const HAIRS: &[&str] = &["short", "long", "bun", "bald"];
-pub const TOPS: &[&str] = &["tshirt", "longsleeve", "tank", "dress", "shirt", "jacket"];
-pub const BOTTOMS: &[&str] = &["pants", "shorts", "skirt"];
+pub const HAIRS: &[&str] = &["short", "long", "bun", "curly", "bald"];
+pub const TOPS: &[&str] = &["tshirt", "longsleeve", "tank", "crop", "dress", "shirt", "jacket", "coat", "frock"];
+pub const BOTTOMS: &[&str] = &["pants", "jeans", "skinny", "shorts", "skirt", "longskirt", "gown"];
+/// fabric patterns for `top=` and `bottom=` (`top=coat:#222:pinstripe`)
+pub const PATTERNS: &[&str] = &["plain", "pinstripe", "plaid", "denim", "knit", "linen", "leather"];
+pub const BEARDS: &[&str] = &["none", "stubble", "short", "full"];
+pub const HATS: &[&str] = &["none", "beanie"];
+pub const GLASSES: &[&str] = &["none", "sun", "clear"];
 
 /// Piecewise-linear interpolation weights of `x` over increasing `anchors` (clamped).
 fn interp(x: f32, anchors: &[f32]) -> Vec<f32> {
@@ -378,6 +421,11 @@ pub fn morph_names() -> Vec<String> {
                 Some((h, e)) if POS_ENDS.contains(&e) || NEG_ENDS.contains(&e) => h.to_string(),
                 _ => n.to_string(),
             }
+        })
+        .filter(|n: &String| {
+            // the age/sex/build/ethnic blend targets are set by the human options, not by `morph`
+            let mac = ["african-", "asian-", "caucasian-", "female-", "male-", "universal-"];
+            !mac.iter().any(|p| n.starts_with(p)) && !n.contains("muscle-") && !n.contains("weight-")
         })
         .collect();
     v.sort();
@@ -486,6 +534,8 @@ fn unity_name(n: &str) -> String {
 /// One output surface of a person.
 pub struct Piece {
     pub what: &'static str,
+    /// texture preset of a patterned fabric; the mesh then has UVs in metres
+    pub pattern: Option<&'static str>,
     pub color: [f32; 3],
     pub rough: f32,
     pub double_sided: bool,
@@ -717,21 +767,45 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
     let is = |v: usize, names: &[&str]| names.contains(&class[v].0.as_str());
     // a clean round neckline, lower at the front
     let neck = bi("neck_01").map(|n| head[n]).unwrap_or(v3(0.0, 0.82 * spec.height, 0.0));
+    // a frock coat is a coat whose tails end at mid-thigh
+    let frock = spec.top == "frock";
+    let top = if frock { "coat" } else { spec.top.as_str() };
+    // a tank has a wide neckline and shoulder straps; sleeved tops a closer one
+    let neck_r = if matches!(top, "tank" | "crop" | "dress") { 0.11 } else { 0.085 };
     let collar = |v: usize| {
         let d = pos[v] - neck;
         let zf = (d.dot(fwd) / 0.08).clamp(0.0, 1.0);
-        d.y > -0.015 - 0.045 * zf && v3(d.x, 0.0, d.z).len() < 0.11
+        d.y > -0.015 - 0.045 * zf && v3(d.x, 0.0, d.z).len() < neck_r
     };
-    let top = spec.top.as_str();
+    let strap = |v: usize| {
+        let d = pos[v] - neck;
+        collar(v) && (d.dot(side).abs() - 0.07).abs() < 0.018 && d.y < 0.06
+    };
     let bottom = spec.bottom.as_str();
     let in_top = |v: usize| -> bool {
         let (c, t) = (&class[v].0, class[v].1);
-        let limb = c.contains("arm") || c == "hand" || c.contains("thumb") || c.contains("index") || c.contains("middle")
-            || c.contains("ring") || c.contains("pinky") || c == "head" || c.contains("eye") || c.contains("jaw");
-        let torso = !limb && pos[v].y > waist - 0.05 && !collar(v);
+        let limb = c.contains("arm")
+            || c == "hand"
+            || c.contains("thumb")
+            || c.contains("index")
+            || c.contains("middle")
+            || c.contains("ring")
+            || c.contains("pinky")
+            || c == "head"
+            || c.contains("eye")
+            || c.contains("jaw");
+        // a jacket or coat reaches over the hips (not around the thighs)
+        let hem = if (top == "jacket" || top == "coat") && !c.contains("thigh") { waist - 0.11 } else { waist - 0.05 };
+        // an open jacket or coat shows a shirt up to a collar around the neck
+        let open_neck = (top == "jacket" || top == "coat") && pos[v].y - neck.y < 0.03;
+        // a high collar closes the neckline
+        let high = spec.collar.is_some() && pos[v].y - neck.y < 0.03;
+        let torso = !limb && pos[v].y > hem && (!collar(v) || open_neck || high);
         match top {
-            "tank" => torso,
-            "longsleeve" | "shirt" | "jacket" => torso || c == "upperarm" || (c == "lowerarm" && t < 0.93),
+            "tank" => torso || (!limb && pos[v].y > waist && strap(v)),
+            // a crop top ends under the ribs and leaves the midriff bare
+            "crop" => (torso && pos[v].y > waist + 0.09) || (!limb && pos[v].y > waist && strap(v)),
+            "longsleeve" | "shirt" | "jacket" | "coat" => torso || c == "upperarm" || (c == "lowerarm" && t < 0.93),
             _ => torso || (c == "upperarm" && t < 0.5),
         }
     };
@@ -740,7 +814,7 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
         let hips = is(v, &["pelvis", "spine_01", "spine_02"]) && pos[v].y < waist + 0.03;
         match bottom {
             "shorts" => hips || (c == "thigh" && t < 0.6),
-            "skirt" => hips || (c == "thigh" && t < 0.25),
+            "skirt" | "longskirt" | "gown" => hips || (c == "thigh" && t < 0.25),
             _ => hips || c == "thigh" || (c == "calf" && t < 0.9),
         }
     };
@@ -768,42 +842,281 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
         used[i] = true;
     }
     let body: Vec<&[(u16, u16); 4]> = (0..bodyf.len()).filter(|&i| !used[i]).map(|i| bodyf[i]).collect();
-    pieces.push(Piece { what: "skin", color: spec.skin, rough: 0.55, double_sided: false, mesh: make_mesh(a, &pos, &nrm, &body, 0.0) });
+    pieces.push(Piece {
+        pattern: None,
+        what: "skin",
+        color: spec.skin,
+        rough: 0.55,
+        double_sided: false,
+        mesh: make_mesh(a, &pos, &nrm, &body, 0.0),
+    });
     let pick = |ix: &[usize]| -> Vec<&[(u16, u16); 4]> { ix.iter().map(|&i| bodyf[i]).collect() };
     let top_col = spec.top_col;
     let tf = pick(&ti);
-    let off_top = if top == "jacket" { 0.016 } else { 0.007 };
-    pieces.push(Piece { what: "top", color: top_col, rough: 0.85, double_sided: true, mesh: make_mesh(a, &pos, &nrm, &tf, off_top) });
+    // tailored cloth stands off the body; a coat is heavier still
+    let off_top = match top {
+        "jacket" => 0.018,
+        "coat" => 0.022,
+        _ => 0.007,
+    };
+    let (mut cp, _) = cloth(&pos, &tf, 12);
+    let chest = bi("spine_03").map(|b| head[b]).unwrap_or(v3(0.0, 0.72 * spec.height, 0.0));
+    drape(&mut cp, &tf, chest, fwd, side);
+    let cn = vertex_normals(&cp, tf.iter().copied());
+    // a jacket or coat is open in a V down the chest: the shirt (and a tie) show there
+    if top == "jacket" || top == "coat" {
+        // a suit jacket (with a tie) is open in a V down the chest, a casual one stays open to the
+        // hem; the shirt shows there, cut along clean lines
+        let suit = spec.tie.is_some();
+        let vline = |q: V3| {
+            let d = q - neck;
+            if d.dot(fwd) <= 0.0 {
+                return 1.0;
+            }
+            if suit {
+                let w = 0.10 * ((d.y + 0.28) / 0.28).clamp(0.0, 1.0);
+                if d.y > -0.28 { d.dot(side).abs() - w } else { 1.0 }
+            } else {
+                // zipped up from the hem, open at the collar
+                d.dot(side).abs() - (0.012 + 0.07 * ((d.y + 0.16) / 0.16).clamp(0.0, 1.0))
+            }
+        };
+        let (jacket, _) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, off_top), &vline);
+        pieces.push(Piece {
+            pattern: None,
+            what: "top",
+            color: top_col,
+            rough: 0.85,
+            double_sided: true,
+            mesh: jacket,
+        });
+        if suit {
+            // lapels: a raised band along the V, a shade darker so the fold reads
+            let band = |q: V3| {
+                let d = q - neck;
+                if d.y < -0.25 { -1.0 } else { vline(q) * (0.035 - vline(q)) }
+            };
+            let (lapel, _) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, off_top + 0.006), &band);
+            let lc = [top_col[0] * 0.7, top_col[1] * 0.7, top_col[2] * 0.7];
+            pieces.push(Piece { pattern: None, what: "lapel", color: lc, rough: 0.7, double_sided: true, mesh: lapel });
+        }
+        let (_, shirt) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, 0.006), &vline);
+        let tline = |q: V3| {
+            let d = q - neck;
+            let w = if d.y > -0.05 { 0.016 + (d.y + 0.05) * 0.1 } else { 0.011 + 0.008 * ((-0.05 - d.y) / 0.25) };
+            d.dot(side).abs() - w
+        };
+        match spec.tie {
+            Some(tc) => {
+                let (shirt, _) = clip_mesh(&shirt, &tline);
+                pieces.push(Piece {
+                    pattern: None,
+                    what: "inner",
+                    color: spec.inner_col,
+                    rough: 0.8,
+                    double_sided: true,
+                    mesh: shirt,
+                });
+                let (_, tie) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, 0.009), &|q| vline(q).max(tline(q)));
+                pieces.push(Piece { pattern: None, what: "tie", color: tc, rough: 0.6, double_sided: true, mesh: tie });
+            }
+            None => pieces.push(Piece {
+                pattern: None,
+                what: "inner",
+                color: spec.inner_col,
+                rough: 0.8,
+                double_sided: true,
+                mesh: shirt,
+            }),
+        }
+    } else {
+        pieces.push(Piece {
+            pattern: None,
+            what: "top",
+            color: top_col,
+            rough: 0.85,
+            double_sided: true,
+            mesh: make_mesh(a, &cp, &cn, &tf, off_top),
+        });
+    }
     let bf = pick(&bi_);
     let bottom_col = if top == "dress" { top_col } else { spec.bottom_col };
-    pieces.push(Piece { what: "bottom", color: bottom_col, rough: 0.85, double_sided: true, mesh: make_mesh(a, &pos, &nrm, &bf, 0.004) });
-    if bottom == "skirt" || top == "dress" {
+    let (mut cp, _) = cloth(&pos, &bf, 16);
+    // trousers hang straight from the hips instead of hugging the legs
+    let legs: Vec<(V3, V3)> = ["l", "r"]
+        .iter()
+        .filter_map(|sd| Some((head[bi(&format!("thigh_{sd}"))?], tail[bi(&format!("calf_{sd}"))?])))
+        .collect();
+    let (k0, k1) = match bottom {
+        "jeans" => (0.95, 0.35),
+        "shorts" => (1.05, 0.3),
+        // tailored suit trousers fall straighter and narrower
+        _ if spec.tie.is_some() => (0.95, 0.42),
+        _ => (1.0, 0.3),
+    };
+    if legs.len() == 2 && bottom != "skinny" {
+        let mut bv: Vec<usize> = bf.iter().flat_map(|c| corners(c)).map(|x| x.0 as usize).collect();
+        bv.sort_unstable();
+        bv.dedup();
+        let mid = (legs[0].0 + legs[1].0) * 0.5;
+        loosen(&mut cp, &bv, &legs, mid, side, k0, k1);
+    }
+    let (cp, cn) = cloth(&cp, &bf, 3);
+    pieces.push(Piece {
+        pattern: None,
+        what: "bottom",
+        color: bottom_col,
+        rough: 0.85,
+        double_sided: true,
+        mesh: make_mesh(a, &cp, &cn, &bf, 0.005),
+    });
+    // long skirts and coat tails: surfaces of revolution around the trunk and legs
+    let armish = |v: usize| {
+        let c = &class[v].0;
+        c.contains("arm")
+            || c == "hand"
+            || c.contains("thumb")
+            || c.contains("index")
+            || c.contains("middle")
+            || c.contains("ring")
+            || c.contains("pinky")
+            || c == "head"
+            || c.contains("eye")
+            || c.contains("jaw")
+    };
+    let trunk: Vec<usize> = body_verts.iter().copied().filter(|&v| !armish(v)).collect();
+    let long = match bottom {
+        "gown" => Some(("gown", bottom_col, waist - 0.02, 0.015, 0.30, 2.2)),
+        "longskirt" => Some(("skirt", bottom_col, waist - 0.02, 0.09, 0.08, 1.2)),
+        _ => None,
+    };
+    for (what, col, y0, y1, flare, pw) in long.into_iter().chain((top == "coat").then_some((
+        "coat",
+        top_col,
+        waist + 0.03,
+        if frock { knee + 0.16 } else { knee - 0.04 },
+        0.03,
+        1.0,
+    ))) {
+        let mut m = lathe(&pos, &trunk, y0, y1, flare, pw, fwd, side);
+        if what == "coat" {
+            // buttoned over the hips, the tails part below in a widening gap
+            let y_open = waist - 0.2;
+            m = clip_mesh(&m, &|q: V3| {
+                let d = v3(q.x, 0.0, q.z);
+                let ang = d.dot(fwd).atan2(d.dot(side).abs());
+                let thr = 1.62 - 0.4 * ((y_open - q.y) / 0.3).clamp(0.0, 1.0);
+                (thr - ang) * 0.1
+            })
+            .0;
+        }
+        pieces.push(Piece { pattern: None, what, color: col, rough: 0.85, double_sided: true, mesh: m });
+    }
+    // trims: a stand collar, sleeve cuffs, a belt
+    let widen = |mut m: Mesh, by: f32| {
+        let c = m.pos.iter().fold(V3::ZERO, |s, q| s + *q) / m.pos.len().max(1) as f32;
+        for q in m.pos.iter_mut() {
+            let d = v3(q.x - c.x, 0.0, q.z - c.z);
+            *q += d.norm() * by;
+        }
+        m
+    };
+    if let Some(cc) = spec.collar {
+        let nv: Vec<usize> = body_verts.iter().copied().filter(|&v| class[v].0 == "neck_01").collect();
+        let m = lathe(&pos, &nv, neck.y + 0.055, neck.y - 0.01, 0.0, 1.0, fwd, side);
+        pieces.push(Piece { pattern: None, what: "collar", color: cc, rough: 0.7, double_sided: true, mesh: widen(m, -0.004) });
+    }
+    if let Some(bc) = spec.belt {
+        let m = lathe(&pos, &trunk, waist + 0.025, waist - 0.015, 0.0, 1.0, fwd, side);
+        pieces.push(Piece { pattern: None, what: "belt", color: bc, rough: 0.6, double_sided: true, mesh: widen(m, 0.007) });
+    }
+    if let Some(kc) = spec.cuffs.filter(|_| matches!(top, "longsleeve" | "shirt" | "jacket" | "coat")) {
+        let arms: Vec<(V3, V3)> =
+            ["lowerarm_l", "lowerarm_r"].iter().filter_map(|n| bi(n)).map(|b| (head[b], tail[b])).collect();
+        // the last part of each forearm sleeve
+        let zone = |q: V3| {
+            arms.iter()
+                .map(|&(h, t)| {
+                    let d = t - h;
+                    let u = ((q - h).dot(d) / d.dot(d).max(1e-9)).clamp(0.0, 1.0);
+                    if (q - (h + d * u)).len() < 0.09 { u - 0.8 } else { -1.0 }
+                })
+                .fold(-1.0f32, f32::max)
+        };
+        let mut cuffs = Mesh::default();
+        for p in pieces.iter_mut().filter(|p| p.what == "top") {
+            let (k, rest) = clip_mesh(&p.mesh, &zone);
+            p.mesh = rest;
+            cuffs.append(&k);
+        }
+        pieces.push(Piece { pattern: None, what: "cuff", color: kc, rough: 0.7, double_sided: true, mesh: cuffs });
+    }
+    if (bottom == "skirt" || top == "dress") && long.is_none() {
         let sk: Vec<&[(u16, u16); 4]> =
             face_list(G_SKIRT).filter(|c| corners(c).iter().all(|x| pos[x.0 as usize].y > knee + 0.03)).collect();
         let sn = vertex_normals(&pos, sk.iter().copied());
-        pieces.push(Piece { what: "skirt", color: bottom_col, rough: 0.85, double_sided: true, mesh: make_mesh(a, &pos, &sn, &sk, 0.006) });
+        pieces.push(Piece {
+            pattern: None,
+            what: "skirt",
+            color: bottom_col,
+            rough: 0.85,
+            double_sided: true,
+            mesh: make_mesh(a, &pos, &sn, &sk, 0.006),
+        });
     }
     let sf = pick(&si);
-    pieces.push(Piece { what: "shoes", color: spec.shoes_col, rough: 0.6, double_sided: true, mesh: make_mesh(a, &pos, &nrm, &sf, 0.009) });
+    let (cp, cn) = cloth(&pos, &sf, 20);
+    pieces.push(Piece {
+        pattern: None,
+        what: "shoes",
+        color: spec.shoes_col,
+        rough: 0.6,
+        double_sided: true,
+        mesh: make_mesh(a, &cp, &cn, &sf, 0.016),
+    });
     // hair
+    let rel = |v: usize| {
+        let d = pos[v] - eye_c;
+        (d.y, d.dot(fwd), d.dot(side))
+    };
+    // the hairline arches up over the middle of the forehead (a flat line reads as a fringe)
+    let line = |x: f32| 0.05 + 0.028 * (1.0 - (x / 0.06).powi(2)).max(0.0);
+    let headish = |v: usize| class[v].0 == "head" || class[v].0.contains("jaw") || class[v].0 == "neck_01";
     if spec.hair != "bald" {
         // a cap cut from the scalp: above the brows at the front, lower at the sides and back
-        let rel = |v: usize| {
-            let d = pos[v] - eye_c;
-            (d.y, d.dot(fwd), d.dot(side))
-        };
         let scalp = |v: usize| {
-            let (y, z, _) = rel(v);
-            class[v].0 == "head" && (y > 0.05 || (y > 0.015 && z < 0.0) || (y > -0.04 && z < -0.035))
+            let (y, z, x) = rel(v);
+            // the low back stays clear of the ears (it read as headphones)
+            let ear = x.abs() > 0.062 && y < 0.03 && z > -0.075;
+            class[v].0 == "head" && (y > line(x) || (y > 0.015 && z < 0.0) || (y > -0.04 && z < -0.035 && !ear))
         };
         let cap: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &scalp)).collect();
-        let mut m = make_mesh(a, &pos, &nrm, &cap, 0.007);
+        let mut m = if spec.hair == "curly" {
+            // a big soft volume of curls
+            let (cp, _) = cloth(&pos, &cap, 6);
+            let cn = vertex_normals(&cp, cap.iter().copied());
+            make_mesh(a, &cp, &cn, &cap, 0.03)
+        } else if spec.hair == "short" {
+            // volume on top, close at the nape and over the ears
+            let mut hp = pos.clone();
+            for c in &cap {
+                for &(v, _) in c.iter().filter(|x| x.0 != 0xFFFF) {
+                    let v = v as usize;
+                    let t = 0.005 + 0.018 * ((rel(v).0 - 0.02) / 0.09).clamp(0.0, 1.0);
+                    hp[v] = pos[v] + nrm[v] * t;
+                }
+            }
+            let (hp, hn) = cloth(&hp, &cap, 3);
+            make_mesh(a, &hp, &hn, &cap, 0.0)
+        } else {
+            make_mesh(a, &pos, &nrm, &cap, 0.007)
+        };
         match spec.hair.as_str() {
             "long" => {
                 // the long-hair helper without the strands that hang over the face and chest
                 let keep = |v: usize| {
                     let (y, z, x) = rel(v);
-                    !(z > -0.02 && x.abs() < 0.075 && y < 0.04) && !(z > 0.0 && y < -0.08)
+                    !(z > -0.02 && x.abs() < 0.075 && y < 0.04) && !(z > 0.0 && y < -0.08) && !(z > 0.02 && y < line(x))
                 };
                 let hf: Vec<&[(u16, u16); 4]> = face_list(G_HAIR).filter(|c| all(c, &keep)).collect();
                 let hn = vertex_normals(&pos, hf.iter().copied());
@@ -812,7 +1125,99 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
             "bun" => m.append(&bun(&pos, &head, &bi, s, fwd)),
             _ => {}
         }
-        pieces.push(Piece { what: "hair", color: spec.hair_col, rough: 0.7, double_sided: true, mesh: m });
+        pieces.push(Piece {
+            pattern: None,
+            what: "hair",
+            color: spec.hair_col,
+            rough: 0.7,
+            double_sided: true,
+            mesh: m,
+        });
+    }
+    // beard: cheeks below the cheekbones, moustache and chin; the lips stay free
+    if spec.beard != "none" {
+        let low = if spec.beard == "full" { -0.165 } else { -0.13 };
+        let zone = |v: usize| {
+            let (y, z, x) = rel(v);
+            headish(v) && z > -0.06 && x.abs() < 0.09 && y < -0.02 && y > low - 0.03
+        };
+        let bf: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &zone)).collect();
+        let (off, it) = match spec.beard.as_str() {
+            "stubble" => (0.0015, 0),
+            "short" => (0.005, 2),
+            _ => (0.011, 5),
+        };
+        let (bp, _) = cloth(&pos, &bf, it);
+        let bn = vertex_normals(&bp, bf.iter().copied());
+        // inside > 0: below a line that dips under the nose, above the neck line, off the lips
+        let edge = |q: V3| {
+            let d = q - eye_c;
+            let (y, z, x) = (d.y, d.dot(fwd), d.dot(side));
+            // sideburns at the ears, down to the mouth corners, a moustache over the lip
+            let top = (-0.06 + 1.5 * (x.abs() - 0.03)).clamp(-0.05, 0.0);
+            let lips = if z > 0.0 {
+                (((x / 0.025).powi(2) + ((y + 0.072) / 0.011).powi(2)).sqrt() - 1.0) * 0.011
+            } else {
+                1.0
+            };
+            (top - y).min(y - low).min(lips).min(z + 0.045).min(0.085 - x.abs())
+        };
+        let (beard, _) = clip_mesh(&make_mesh(a, &bp, &bn, &bf, off), &edge);
+        pieces.push(Piece {
+            pattern: None,
+            what: "beard",
+            color: spec.beard_col,
+            rough: 0.8,
+            double_sided: true,
+            mesh: beard,
+        });
+    }
+    // a knitted beanie over the crown, down to the brows and over the tops of the ears
+    if spec.hat == "beanie" {
+        let crown = |v: usize| {
+            let (y, z, _) = rel(v);
+            class[v].0 == "head" && (y > 0.032 || (y > -0.01 && z < -0.03))
+        };
+        let hf: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &crown)).collect();
+        let (hp, _) = cloth(&pos, &hf, 8);
+        let hn = vertex_normals(&hp, hf.iter().copied());
+        let off = if spec.hair == "curly" { 0.036 } else { 0.02 };
+        pieces.push(Piece {
+            pattern: None,
+            what: "hat",
+            color: spec.hat_col,
+            rough: 0.9,
+            double_sided: true,
+            mesh: make_mesh(a, &hp, &hn, &hf, off),
+        });
+    }
+    if spec.glasses != "none" {
+        let up = v3(0.0, 1.0, 0.0);
+        let ecs: Vec<V3> = [G_EYE_L, G_EYE_R]
+            .iter()
+            .map(|&g| {
+                let vs: Vec<u16> = face_list(g).flat_map(&corners).map(|x| x.0).collect();
+                mean(&pos, &vs)
+            })
+            .collect();
+        let hole = if spec.glasses == "sun" { 0.0 } else { 0.8 };
+        let mut m = Mesh::default();
+        let mid = (ecs[0] + ecs[1]) * 0.5 + fwd * 0.022 + up * 0.004;
+        for &c in &ecs {
+            let lc = c + fwd * 0.022;
+            m.append(&lens(lc, 0.025, 0.019, hole, side, up, fwd));
+            let out = if (c - mid).dot(side) > 0.0 { side } else { side * -1.0 };
+            m.append(&strip(lc + out * 0.025, c + out * 0.035 - fwd * 0.07, up, 0.004, out));
+        }
+        m.append(&strip(mid - side * 0.012, mid + side * 0.012, up, 0.004, fwd));
+        pieces.push(Piece {
+            pattern: None,
+            what: "glasses",
+            color: spec.glasses_col,
+            rough: 0.2,
+            double_sided: true,
+            mesh: m,
+        });
     }
     // eyes: sclera, iris, pupil by the angle from the view direction
     let mut eye = [Vec::new(), Vec::new(), Vec::new()];
@@ -824,12 +1229,28 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
             let cs = corners(f);
             let m = cs.iter().fold(V3::ZERO, |s, x| s + pos[x.0 as usize]) / cs.len() as f32;
             let k = (m - c).norm().dot(fwd);
-            eye[if k > 0.975 { 2 } else if k > 0.86 { 1 } else { 0 }].push(f);
+            eye[if k > 0.975 {
+                2
+            } else if k > 0.86 {
+                1
+            } else {
+                0
+            }]
+            .push(f);
         }
     }
     let en = vertex_normals(&pos, a.faces.iter().filter(|(g, _)| *g == G_EYE_L || *g == G_EYE_R).map(|(_, c)| c));
-    for (k, (what, col)) in [("eye", [0.92, 0.9, 0.86]), ("iris", spec.eyes_col), ("pupil", [0.02, 0.02, 0.02])].into_iter().enumerate() {
-        pieces.push(Piece { what, color: col, rough: 0.15, double_sided: false, mesh: make_mesh(a, &pos, &en, &eye[k], 0.0) });
+    for (k, (what, col)) in
+        [("eye", [0.92, 0.9, 0.86]), ("iris", spec.eyes_col), ("pupil", [0.02, 0.02, 0.02])].into_iter().enumerate()
+    {
+        pieces.push(Piece {
+            pattern: None,
+            what,
+            color: col,
+            rough: 0.15,
+            double_sided: false,
+            mesh: make_mesh(a, &pos, &en, &eye[k], 0.0),
+        });
     }
     pieces.retain(|p| !p.mesh.idx.is_empty());
     // 9. skin reference: every built vertex keeps the weights of its source vertex
@@ -861,8 +1282,17 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
     // eyes ride on the head bone
     let mut skin = Skin { bones, ref_pos, ref_w };
     if let Some(hb) = skin.bones.iter().position(|b| b.name == "Head") {
-        for p in pieces.iter().filter(|p| matches!(p.what, "eye" | "iris" | "pupil")) {
+        for p in pieces.iter().filter(|p| matches!(p.what, "eye" | "iris" | "pupil" | "glasses")) {
             for q in &p.mesh.pos {
+                skin.ref_pos.push(*q);
+                skin.ref_w.push([(hb as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+            }
+        }
+    }
+    // the lower part of a gown sways with the hips (it is too far from the legs to borrow theirs)
+    if let Some(hb) = skin.bones.iter().position(|b| b.name == "Hips") {
+        for p in pieces.iter().filter(|p| p.what == "gown") {
+            for q in p.mesh.pos.iter().filter(|q| q.y < waist - 0.2) {
                 skin.ref_pos.push(*q);
                 skin.ref_w.push([(hb as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
             }
@@ -882,6 +1312,29 @@ pub fn build(spec: &HumanSpec, budget: Option<usize>, warns: &mut Vec<String>) -
         }
     }
     let height = (hi - lo) * s;
+    // patterned fabric: the texture preset and UVs in metres, wrapped around the body
+    let preset = |p: &str| -> Option<&'static str> {
+        Some(match p {
+            "pinstripe" => "pinstripe",
+            "plaid" => "plaid",
+            "denim" => "denim",
+            "knit" => "fabric_wool",
+            "linen" => "fabric_linen",
+            "leather" => "leather",
+            _ => return None,
+        })
+    };
+    let (top_p, bottom_p) = (preset(&spec.top_pat), preset(&spec.bottom_pat));
+    for p in pieces.iter_mut() {
+        p.pattern = match p.what {
+            "top" | "coat" => top_p,
+            "bottom" | "skirt" | "gown" => bottom_p,
+            _ => None,
+        };
+        if p.pattern.is_some() {
+            metric_uv(&mut p.mesh);
+        }
+    }
     for p in &pieces {
         if p.mesh.pos.iter().any(|q| !q.x.is_finite() || !q.y.is_finite() || !q.z.is_finite()) {
             return Err(format!("human: {} has broken vertices", p.what));
@@ -936,21 +1389,6 @@ fn nearest_index(refs: &[V3], pts: &[V3]) -> Vec<usize> {
     s.weights_for(pts).iter().map(|w| w[0].0 as usize).collect()
 }
 
-fn vertex_normals<'a>(pos: &[V3], faces: impl Iterator<Item = &'a [(u16, u16); 4]>) -> Vec<V3> {
-    let mut n = vec![V3::ZERO; pos.len()];
-    for c in faces {
-        let vs: Vec<usize> = c.iter().filter(|x| x.0 != 0xFFFF).map(|x| x.0 as usize).collect();
-        for k in 1..vs.len() - 1 {
-            let f = (pos[vs[k]] - pos[vs[0]]).cross(pos[vs[k + 1]] - pos[vs[0]]);
-            for &v in &[vs[0], vs[k], vs[k + 1]] {
-                n[v] += f;
-            }
-        }
-    }
-    n.iter().map(|x| if x.len() > 1e-12 { x.norm() } else { v3(0.0, 1.0, 0.0) }).collect()
-}
-
-/// Triangulated mesh of the faces, vertices split by uv, pushed out by `off` along the normals.
 fn make_mesh(a: &Asset, pos: &[V3], nrm: &[V3], faces: &[&[(u16, u16); 4]], off: f32) -> Mesh {
     let mut m = Mesh::default();
     let mut map: std::collections::HashMap<(u16, u16), u32> = std::collections::HashMap::new();
@@ -972,6 +1410,22 @@ fn make_mesh(a: &Asset, pos: &[V3], nrm: &[V3], faces: &[&[(u16, u16); 4]], off:
         }
     }
     m
+}
+
+/// UVs in metres for a fabric texture, v up: on the front half u is plain x, so stripes hang
+/// straight seen from the front (also over shoulders and sleeves); from the sides on the depth is
+/// added, and the seam sits at the back centre.
+fn metric_uv(m: &mut Mesh) {
+    let n = m.pos.len().max(1) as f32;
+    let c = m.pos.iter().fold(V3::ZERO, |s, &q| s + q) / n;
+    m.uv = m
+        .pos
+        .iter()
+        .map(|q| {
+            let x = q.x - c.x;
+            [x.signum() * (x.abs() + (c.z - q.z).max(0.0)), -q.y]
+        })
+        .collect();
 }
 
 /// Keep only the connected parts of a face selection that hold at least `frac` of its faces.
@@ -998,136 +1452,6 @@ fn drop_islands(sel: &[usize], faces: &[&[(u16, u16); 4]], nv: usize, frac: f32)
     }
     let min = (sel.len() as f32 * frac) as usize;
     sel.iter().zip(&root).filter(|(_, r)| count[r] >= min).map(|(i, _)| *i).collect()
-}
-
-/// A bun on the back of the head.
-fn bun(_pos: &[V3], head: &[V3], bi: &dyn Fn(&str) -> Option<usize>, _s: f32, fwd: V3) -> Mesh {
-    let Some(h) = bi("head") else { return Mesh::default() };
-    let c = head[h] + v3(0.0, 0.12, 0.0) - fwd * 0.09;
-    let r = 0.045;
-    let (nu, nv) = (12, 8);
-    let mut m = Mesh::default();
-    for j in 0..=nv {
-        let th = std::f32::consts::PI * j as f32 / nv as f32;
-        for i in 0..=nu {
-            let ph = std::f32::consts::TAU * i as f32 / nu as f32;
-            let d = v3(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
-            m.pos.push(c + d * r);
-            m.nrm.push(d);
-            m.uv.push([i as f32 / nu as f32, j as f32 / nv as f32]);
-        }
-    }
-    let w = (nu + 1) as u32;
-    for j in 0..nv as u32 {
-        for i in 0..nu as u32 {
-            let a = j * w + i;
-            m.idx.extend_from_slice(&[a, a + 1, a + w, a + 1, a + w + 1, a + w]);
-        }
-    }
-    m
-}
-
-/// Quadric decimation of a uv-mapped mesh to about `target` triangles. Open borders and uv seams
-/// stay where they are; seam corners pick the uv of their own side.
-pub fn decimate_mesh(m: &Mesh, target: usize) -> Mesh {
-    if m.tri_count() <= target {
-        return m.clone();
-    }
-    // weld by position
-    let mut wid = Vec::with_capacity(m.pos.len());
-    let mut welded: Vec<V3> = Vec::new();
-    let mut corners: Vec<Vec<u32>> = Vec::new();
-    let mut seen: std::collections::HashMap<(i64, i64, i64), u32> = std::collections::HashMap::new();
-    for (i, p) in m.pos.iter().enumerate() {
-        let k = ((p.x as f64 * 1e6) as i64, (p.y as f64 * 1e6) as i64, (p.z as f64 * 1e6) as i64);
-        let w = *seen.entry(k).or_insert_with(|| {
-            welded.push(*p);
-            corners.push(Vec::new());
-            welded.len() as u32 - 1
-        });
-        corners[w as usize].push(i as u32);
-        wid.push(w);
-    }
-    let tri: Vec<[u32; 3]> = m.idx.chunks_exact(3).map(|c| [wid[c[0] as usize], wid[c[1] as usize], wid[c[2] as usize]]).collect();
-    // lock borders and seams
-    let mut locked: Vec<bool> = corners.iter().map(|c| c.len() > 1).collect();
-    let mut edges: std::collections::HashMap<(u32, u32), i32> = std::collections::HashMap::new();
-    for t in &tri {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
-        }
-    }
-    for ((a, b), n) in edges {
-        if n != 2 {
-            locked[a as usize] = true;
-            locked[b as usize] = true;
-        }
-    }
-    let raw = Raw { pos: welded, tri };
-    let run = |eps: f32| {
-        let mut r = raw.clone();
-        let keep = crate::sdf::decimate_locked(&mut r, eps, &locked);
-        (r, keep)
-    };
-    let (mut lo, mut hi) = (1e-5f32, 0.05f32);
-    let mut best = run(hi);
-    for _ in 0..14 {
-        let mid = (lo * hi).sqrt();
-        let r = run(mid);
-        if r.0.tri.len() > target {
-            lo = mid;
-        } else {
-            hi = mid;
-            best = r;
-        }
-        if hi / lo < 1.08 {
-            break;
-        }
-    }
-    let (r, keep) = best;
-    // rebuild with uvs: a seam corner takes the source vertex whose uv is nearest the face's others
-    let mut out = Mesh::default();
-    let mut map: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
-    let mut fn_acc = vec![V3::ZERO; r.pos.len()];
-    for t in &r.tri {
-        let f = (r.pos[t[1] as usize] - r.pos[t[0] as usize]).cross(r.pos[t[2] as usize] - r.pos[t[0] as usize]);
-        for &v in t {
-            fn_acc[v as usize] += f;
-        }
-    }
-    for t in &r.tri {
-        let srcs: Vec<&Vec<u32>> = t.iter().map(|&v| &corners[keep[v as usize] as usize]).collect();
-        let single: Vec<[f32; 2]> = srcs.iter().filter(|c| c.len() == 1).map(|c| m.uv[c[0] as usize]).collect();
-        let refuv = if single.is_empty() {
-            m.uv[srcs[0][0] as usize]
-        } else {
-            let n = single.len() as f32;
-            [single.iter().map(|u| u[0]).sum::<f32>() / n, single.iter().map(|u| u[1]).sum::<f32>() / n]
-        };
-        for (k, &v) in t.iter().enumerate() {
-            let c = srcs[k];
-            let src = *c
-                .iter()
-                .min_by(|&&x, &&y| {
-                    let d = |i: u32| {
-                        let u = m.uv[i as usize];
-                        (u[0] - refuv[0]).powi(2) + (u[1] - refuv[1]).powi(2)
-                    };
-                    d(x).total_cmp(&d(y))
-                })
-                .unwrap_or(&c[0]);
-            let id = *map.entry(src).or_insert_with(|| {
-                out.pos.push(r.pos[v as usize]);
-                let n = fn_acc[v as usize];
-                out.nrm.push(if n.len() > 1e-12 { n.norm() } else { m.nrm[src as usize] });
-                out.uv.push(m.uv[src as usize]);
-                out.pos.len() as u32 - 1
-            });
-            out.idx.push(id);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1173,6 +1497,111 @@ mod tests {
             assert!(tris <= 15000, "game tris {tris}");
         }
     }
+
+    #[test]
+    fn clip_follows_the_line() {
+        let m = Mesh {
+            pos: vec![v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)],
+            nrm: vec![v3(0.0, 0.0, 1.0); 3],
+            uv: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            idx: vec![0, 1, 2],
+        };
+        let (a, b) = clip_mesh(&m, &|q| q.x - 0.5);
+        let area = |m: &Mesh| {
+            m.idx
+                .chunks(3)
+                .map(|t| {
+                    (m.pos[t[1] as usize] - m.pos[t[0] as usize])
+                        .cross(m.pos[t[2] as usize] - m.pos[t[0] as usize])
+                        .len()
+                        * 0.5
+                })
+                .sum::<f32>()
+        };
+        assert!((area(&a) - 0.125).abs() < 1e-5 && (area(&b) - 0.375).abs() < 1e-5);
+        assert!(a.pos.iter().all(|q| q.x >= 0.5 - 1e-6) && b.pos.iter().all(|q| q.x <= 0.5 + 1e-6));
+    }
+
+    #[test]
+    fn suit_gown_and_face_extras() {
+        if asset().is_err() {
+            return;
+        }
+        let has = |p: &Person, w: &str| p.pieces.iter().any(|x| x.what == w && !x.mesh.idx.is_empty());
+        let mut w = Vec::new();
+        // a suit: open jacket over a shirt and a tie, loose trousers, a beard, glasses, a beanie
+        let suit = HumanSpec {
+            top: "jacket".into(),
+            tie: Some([0.1, 0.1, 0.1]),
+            beard: "full".into(),
+            glasses: "clear".into(),
+            hat: "beanie".into(),
+            ..Default::default()
+        };
+        let p = build(&suit, None, &mut w).unwrap();
+        for need in ["top", "lapel", "inner", "tie", "bottom", "beard", "glasses", "hat"] {
+            assert!(has(&p, need), "missing {need}");
+        }
+        // a pinstriped coat: the texture preset, and UVs in metres where the front's u is plain x
+        let pin =
+            HumanSpec { top: "coat".into(), top_pat: "pinstripe".into(), tie: Some([0.1; 3]), ..Default::default() };
+        let q = build(&pin, None, &mut w).unwrap();
+        for what in ["top", "coat"] {
+            let pc = q.pieces.iter().find(|x| x.what == what).unwrap();
+            assert_eq!(pc.pattern, Some("pinstripe"), "{what}");
+            let (lo, hi) = pc.mesh.uv.iter().fold((f32::MAX, f32::MIN), |(a, b), t| (a.min(t[0]), b.max(t[0])));
+            assert!(hi - lo > 0.5 && hi - lo < 3.0, "{what} u span {}", hi - lo);
+        }
+        assert!(q.pieces.iter().filter(|x| x.what == "bottom" || x.what == "inner").all(|x| x.pattern.is_none()));
+        // trims: a collar at the neck, a belt at the waist, cuffs at the ends of the sleeves; a frock
+        // coat ends above a coat's hem
+        let trims = HumanSpec {
+            top: "frock".into(),
+            collar: Some([1.0; 3]),
+            cuffs: Some([1.0; 3]),
+            belt: Some([0.1; 3]),
+            arms: 80.0,
+            ..Default::default()
+        };
+        let t = build(&trims, None, &mut w).unwrap();
+        let ys = |pp: &Person, what: &str| {
+            let m = &pp.pieces.iter().find(|x| x.what == what).unwrap_or_else(|| panic!("no {what}")).mesh;
+            assert!(!m.idx.is_empty(), "{what} empty");
+            m.pos.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q.y), b.max(q.y)))
+        };
+        let (h, (c0, _), (b0, b1), (k0, k1)) = (trims.height, ys(&t, "collar"), ys(&t, "belt"), ys(&t, "cuff"));
+        assert!(c0 > 0.78 * h, "collar at {c0}");
+        assert!(b0 > 0.5 * h && b1 < 0.7 * h, "belt {b0}..{b1}");
+        assert!(k1 < 0.75 * h && k0 > 0.35 * h, "cuffs {k0}..{k1}");
+        assert!(ys(&t, "coat").0 > ys(&q, "coat").0 + 0.1, "frock shorter than coat");
+        // trousers hang loose: at the shin clearly wider than the leg inside
+        let width = |what: &str, y: f32| {
+            let m = &p.pieces.iter().find(|x| x.what == what).unwrap().mesh;
+            m.pos.iter().filter(|q| (q.y - y).abs() < 0.02).fold(0f32, |m, q| m.max(q.x.abs()))
+        };
+        assert!(
+            width("bottom", 0.3) > width("skin", 0.3) + 0.012,
+            "pants {} legs {}",
+            width("bottom", 0.3),
+            width("skin", 0.3)
+        );
+        // a gown reaches the floor and is far wider than the hips
+        let gown = HumanSpec {
+            male: 0.0,
+            height: 1.64,
+            top: "longsleeve".into(),
+            bottom: "gown".into(),
+            ..Default::default()
+        };
+        let g = build(&gown, Some(GAME_TRIS), &mut w).unwrap();
+        let gm = &g.pieces.iter().find(|x| x.what == "gown").expect("gown").mesh;
+        let lo = gm.pos.iter().fold(f32::MAX, |m, q| m.min(q.y));
+        let wide = gm.pos.iter().fold(0f32, |m, q| m.max(q.x.abs()));
+        assert!(lo < 0.03 && wide > 0.35, "gown lo {lo} wide {wide}");
+        let tris: usize = g.pieces.iter().map(|x| x.mesh.tri_count()).sum();
+        assert!(tris <= 15000, "game tris {tris}");
+        assert!(w.is_empty(), "{w:?}");
+    }
 }
 
 #[cfg(test)]
@@ -1206,7 +1635,10 @@ mod export_tests {
         // FBX: LimbNodes, a skin, clusters and a bind pose
         let doc = crate::export::fbx::document(&m, &[]);
         let obj = doc.iter().find(|n| n.name == "Objects").unwrap();
-        let limbs = obj.children("Model").filter(|n| matches!(n.props.get(2), Some(crate::export::fbx::Prop::Str(s)) if s == b"LimbNode")).count();
+        let limbs = obj
+            .children("Model")
+            .filter(|n| matches!(n.props.get(2), Some(crate::export::fbx::Prop::Str(s)) if s == b"LimbNode"))
+            .count();
         assert_eq!(limbs, 53);
         assert!(obj.children("Deformer").count() > 40);
         assert_eq!(obj.children("Pose").count(), 1);

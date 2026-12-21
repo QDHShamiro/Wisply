@@ -72,7 +72,10 @@ pub fn smooth_profile(p: &[[f32; 2]], k: usize) -> Vec<[f32; 2]> {
             let t = s as f32 / (kk + 1) as f32;
             let (t2, t3) = (t * t, t * t * t);
             let c = |a: f32, b: f32, cc: f32, d: f32| {
-                0.5 * (2.0 * b + (-a + cc) * t + (2.0 * a - 5.0 * b + 4.0 * cc - d) * t2 + (-a + 3.0 * b - 3.0 * cc + d) * t3)
+                0.5 * (2.0 * b
+                    + (-a + cc) * t
+                    + (2.0 * a - 5.0 * b + 4.0 * cc - d) * t2
+                    + (-a + 3.0 * b - 3.0 * cc + d) * t3)
             };
             let x = c(q0[0], p1[0], p2[0], q3[0]).max(0.0);
             out.push([x, c(q0[1], p1[1], p2[1], q3[1])]);
@@ -349,10 +352,12 @@ pub fn wall(shape: &Shape2) -> f32 {
         .filter(|it| it.op == crate::scene::Op::Add)
         .map(|it| {
             let p = it.polygon(24);
-            let per: f32 = (0..p.len()).map(|i| {
-                let (a, b) = (p[i], p[(i + 1) % p.len()]);
-                (b[0] - a[0]).hypot(b[1] - a[1])
-            }).sum();
+            let per: f32 = (0..p.len())
+                .map(|i| {
+                    let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                    (b[0] - a[0]).hypot(b[1] - a[1])
+                })
+                .sum();
             2.0 * crate::scene::signed_area(&p).abs() / per.max(1e-9)
         })
         .fold(f32::MAX, f32::min)
@@ -696,14 +701,24 @@ mod tests {
         dn.reverse();
         up.extend(dn);
         let sh = Shape2 {
-            items: vec![crate::scene::Shape2Item { op: crate::scene::Op::Add, item: crate::scene::Item2::Poly(up), at: [0.0, 0.0], rot: 0.0 }],
+            items: vec![crate::scene::Shape2Item {
+                op: crate::scene::Op::Add,
+                item: crate::scene::Item2::Poly(up),
+                at: [0.0, 0.0],
+                rot: 0.0,
+            }],
         };
         assert!((wall(&sh) - 0.014).abs() < 0.003, "wall {}", wall(&sh));
         let r = shell(&Prim::Ext { shape: sh, h: 0.6 }, 0.004, 0.0, None, 2.0, 0.6).expect("exact path");
         assert!(r.is_closed(), "closed");
         // a chunky block keeps the SDF round
         let sq = Shape2 {
-            items: vec![crate::scene::Shape2Item { op: crate::scene::Op::Add, item: crate::scene::Item2::Poly(vec![[0.0, 0.0], [0.2, 0.0], [0.2, 0.2], [0.0, 0.2]]), at: [0.0, 0.0], rot: 0.0 }],
+            items: vec![crate::scene::Shape2Item {
+                op: crate::scene::Op::Add,
+                item: crate::scene::Item2::Poly(vec![[0.0, 0.0], [0.2, 0.0], [0.2, 0.2], [0.0, 0.2]]),
+                at: [0.0, 0.0],
+                rot: 0.0,
+            }],
         };
         assert!(shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).is_none());
     }

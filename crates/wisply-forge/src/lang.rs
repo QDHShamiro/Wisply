@@ -30,8 +30,8 @@ struct Def {
 }
 
 const KEYWORDS: &[&str] = &[
-    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot",
-    "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph",
+    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "mirror", "rep", "ring",
+    "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph",
 ];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
@@ -667,7 +667,9 @@ impl Interp<'_> {
                 Some((n, v)) => {
                     let d = match expr::eval(v, &ScopeView(&self.scopes)) {
                         Ok((d, _)) => d,
-                        Err(e) => return (j, Err(self.err(l, rest[0], format!("default of '{n}': {}", e.msg), e.hint))),
+                        Err(e) => {
+                            return (j, Err(self.err(l, rest[0], format!("default of '{n}': {}", e.msg), e.hint)));
+                        }
                     };
                     params.push(n.to_string());
                     defaults.push(Some(d));
@@ -841,7 +843,8 @@ impl Interp<'_> {
         let Some(t) = l.toks.get(1).filter(|t| t.s.starts_with('"')) else {
             return Err(self.err(l, &l.toks[0], "photo needs a file name in quotes", usage));
         };
-        let mut p = crate::photo::PhotoSpec { path: t.s.trim_matches('"').to_string(), line: l.no, ..Default::default() };
+        let mut p =
+            crate::photo::PhotoSpec { path: t.s.trim_matches('"').to_string(), line: l.no, ..Default::default() };
         for t in l.toks[2..].iter().cloned() {
             let low = t.s.to_ascii_lowercase();
             let (k, v) = low.split_once('=').unwrap_or((low.as_str(), ""));
@@ -860,7 +863,13 @@ impl Interp<'_> {
                 "notint" => p.tint = false,
                 "nowarp" => p.warp = false,
                 "norefit" => p.refit = false,
-                _ => self.warn(l, format!("photo option '{}' unknown, ignored (az= el= crop= nofit noback notint nowarp norefit)", t.s)),
+                _ => self.warn(
+                    l,
+                    format!(
+                        "photo option '{}' unknown, ignored (az= el= crop= nofit noback notint nowarp norefit)",
+                        t.s
+                    ),
+                ),
             }
         }
         self.scene.photos.push(p);
@@ -870,7 +879,7 @@ impl Interp<'_> {
     /// `human [name] height=1.75 sex=male age=30 muscle=0.5 weight=0.5 skin=#c99 hair=short:#321
     /// top=tshirt:#246 bottom=pants:#333 shoes=#222 eyes=#543 arms=0 at=x,y,z turn=0`
     fn human_stmt(&mut self, l: &Line) -> Res<()> {
-        use crate::human::{BOTTOMS, HAIRS, TOPS};
+        use crate::human::{BEARDS, BOTTOMS, GLASSES, HAIRS, HATS, PATTERNS, TOPS};
         let mut h = crate::human::HumanSpec { line: l.no as usize, ..Default::default() };
         let mut rest = &l.toks[1..];
         if let Some(t) = rest.first()
@@ -909,6 +918,12 @@ impl Interp<'_> {
                     }
                 }
             };
+            // a fabric pattern part (`top=coat:#222:pinstripe`) is taken out first
+            let pat_of = |v: &str| -> (String, Option<String>) {
+                let (p, rest): (Vec<&str>, Vec<&str>) =
+                    v.split(':').partition(|x| PATTERNS.contains(&x.to_ascii_lowercase().as_str()));
+                (rest.join(":"), p.last().map(|x| x.to_ascii_lowercase()))
+            };
             match k.as_str() {
                 "height" | "h" => h.height = num(self, &v)?,
                 "sex" | "gender" => {
@@ -931,8 +946,24 @@ impl Interp<'_> {
                 "eyes" => h.eyes_col = col(self, &v, h.eyes_col),
                 "shoes" => h.shoes_col = col(self, &v, h.shoes_col),
                 "hair" => kind_col(self, &v, HAIRS, &mut h.hair, &mut h.hair_col),
-                "top" => kind_col(self, &v, TOPS, &mut h.top, &mut h.top_col),
-                "bottom" => kind_col(self, &v, BOTTOMS, &mut h.bottom, &mut h.bottom_col),
+                "top" => {
+                    let (v, p) = pat_of(&v);
+                    h.top_pat = p.unwrap_or_default();
+                    kind_col(self, &v, TOPS, &mut h.top, &mut h.top_col)
+                }
+                "bottom" => {
+                    let (v, p) = pat_of(&v);
+                    h.bottom_pat = p.unwrap_or_default();
+                    kind_col(self, &v, BOTTOMS, &mut h.bottom, &mut h.bottom_col)
+                }
+                "beard" => kind_col(self, &v, BEARDS, &mut h.beard, &mut h.beard_col),
+                "hat" => kind_col(self, &v, HATS, &mut h.hat, &mut h.hat_col),
+                "glasses" => kind_col(self, &v, GLASSES, &mut h.glasses, &mut h.glasses_col),
+                "inner" | "undershirt" => h.inner_col = col(self, &v, h.inner_col),
+                "tie" => h.tie = Some(col(self, &v, [0.1, 0.1, 0.12])),
+                "collar" => h.collar = Some(col(self, &v, [0.93, 0.92, 0.9])),
+                "cuffs" => h.cuffs = Some(col(self, &v, [0.93, 0.92, 0.9])),
+                "belt" => h.belt = Some(col(self, &v, [0.1, 0.08, 0.07])),
                 "arms" => h.arms = num(self, &v)?,
                 "legs" => h.legs = num(self, &v)?,
                 "turn" | "roty" => h.turn = num(self, &v)?,
@@ -949,7 +980,7 @@ impl Interp<'_> {
                 _ => self.warn(
                     l,
                     format!(
-                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= arms= at= turn=)",
+                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= arms= at= turn=)",
                         t.s
                     ),
                 ),
@@ -1680,8 +1711,8 @@ impl Interp<'_> {
                     | "color" => m.mat_params.push((key, val)),
                     _ => {
                         let keys = [
-                            "mat", "parent", "detail", "seg", "taper", "round", "bevel", "blend", "tint", "scale", "wear",
-                            "dirt", "age", "rough", "metal", "emit", "tex", "normal", "color",
+                            "mat", "parent", "detail", "seg", "taper", "round", "bevel", "blend", "tint",
+                            "scale", "wear", "dirt", "age", "rough", "metal", "emit", "tex", "normal", "color",
                         ];
                         match nearest(&key, keys) {
                             Some(k2) => {
@@ -1872,8 +1903,8 @@ impl Interp<'_> {
                         continue;
                     }
                     let cands = [
-                        "at", "rot", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot", "rotx",
-                        "roty", "rotz",
+                        "at", "rot", "scale", "round", "bevel", "seg", "taper", "mirror", "rep", "ring", "mat",
+                        "pivot", "rotx", "roty", "rotz",
                     ];
                     if expr::looks_numeric(w) {
                         self.warn(l, format!("extra value '{w}' ignored (modifiers: at rot scale round bevel seg mirror rep ring mat)"));
@@ -2126,6 +2157,21 @@ mod tests {
     }
     fn errs(p: &Parsed) -> Vec<String> {
         p.diags.iter().filter(|d| d.is_error()).map(|d| d.to_string()).collect()
+    }
+
+    #[test]
+    fn human_fabric_pattern() {
+        let p = run("human a top=coat:#222:pinstripe bottom=jeans:denim:#68a hair=short\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let h = &p.scene.humans[0];
+        assert_eq!((h.top.as_str(), h.top_pat.as_str()), ("coat", "pinstripe"));
+        let src2 = "human w top=longsleeve:#333 bottom=gown:#333 collar=#fff cuffs=#eee belt=#222\n";
+        let r2 = parse("t.forge", src2, &|_| Err(std::io::Error::other("no")), false);
+        assert!(r2.diags.iter().all(|d| !d.is_error() && !d.msg.contains("unknown")));
+        let t = &r2.scene.humans[0];
+        assert!(t.collar == Some([1.0; 3]) && t.cuffs.is_some() && t.belt.is_some(), "{:?}", (t.collar, t.cuffs, t.belt));
+        assert_eq!((h.bottom.as_str(), h.bottom_pat.as_str()), ("jeans", "denim"));
+        assert!((h.bottom_col[2] - 0xaa as f32 / 255.0).abs() < 1e-3);
     }
 
     const CHAIR: &str = "# kitchen chair

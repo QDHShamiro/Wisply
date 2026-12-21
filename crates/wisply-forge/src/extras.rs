@@ -76,7 +76,8 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     if !scene.photos.is_empty() {
         let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut warns = Vec::new();
-        photo = crate::photo::apply(&mut model, base, &scene.photos, &dir, opts.quality.photo_res(), &still, &mut warns);
+        photo =
+            crate::photo::apply(&mut model, base, &scene.photos, &dir, opts.quality.photo_res(), &still, &mut warns);
         for w in warns {
             let (line, text) = w.split_once(": ").unwrap_or(("1", w.as_str()));
             diags.push(Diag::warn(&scene.file, line.parse().unwrap_or(1), text.to_string()));
@@ -100,7 +101,15 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
             count += 1;
             let pos = model.nodes[i].pos;
             let prims = vec![Prim3 { mat: mi, mesh }];
-            model.nodes.push(Node { name: format!("UCX_{name}"), parent: Some(i), pos, prims, closed: true, sdf: false, skin: None });
+            model.nodes.push(Node {
+                name: format!("UCX_{name}"),
+                parent: Some(i),
+                pos,
+                prims,
+                closed: true,
+                sdf: false,
+                skin: None,
+            });
         }
         notes.push(format!("collider {:?} parts={count} tris={tris}", kind).to_lowercase());
     }
@@ -239,8 +248,9 @@ mod tests {
         }
         let sheet = dir.join("rock_variants.png");
         assert!(sheet.exists());
-        let sizes: Vec<_> =
-            (1..=4).map(|k| build_seeded("t.forge", src, &BuildOpts::default(), k).0.unwrap().model.bounds.size()).collect();
+        let sizes: Vec<_> = (1..=4)
+            .map(|k| build_seeded("t.forge", src, &BuildOpts::default(), k).0.unwrap().model.bounds.size())
+            .collect();
         assert!(sizes.windows(2).any(|w| (w[0] - w[1]).len() > 0.01));
         // a normal build stays as it was (seed 0)
         let (a, _) = pipeline::build_model("t.forge", src);

@@ -41,8 +41,7 @@ each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0
 at x y z          position (centre of the shape)
 rot x y z         rotation in degrees, applied X then Y then Z
 scale s | sx sy sz
-round r           rounded edges (radius in metres), e.g. round 0.01
-bevel r           flat chamfer
+round r | bevel r rounded edges | flat chamfer (radius in metres), e.g. round 0.01
 taper k           top (local +Y) is k times as wide as the bottom; ext narrows only its depth
 seg n             circle segments (default: automatic)
 mirror x|y|z|xz   adds mirrored copies (x = copy at -x)
@@ -106,9 +105,11 @@ photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `
 
 ## Human (`human anna height=1.68 sex=female age=30`)
 A rigged, clothed person (Unity Humanoid skeleton). Options: `muscle= weight= prop=` (0..1), `african=
-asian= caucasian=` (mix), `skin=#c99 eyes=#543 shoes=#222`, `hair=short|long|bun|bald:#321`,
-`top=tshirt|longsleeve|tank|dress|shirt|jacket:#246`, `bottom=pants|shorts|skirt:#333`, `arms=45` (0 = T-pose),
-`at=x,y,z turn=deg`. `morph nose-scale-vert 0.4` after it shapes one region (face, body, limbs).
+asian= caucasian=` (mix), `skin=#c99 eyes=#543 shoes=#222`, `hair=short|long|bun|curly|bald:#321`,
+`top=tshirt|longsleeve|tank|crop|dress|shirt|jacket|coat|frock:#246` (frock = mid-thigh coat; jacket/coat open over `inner=#eee`; `tie=#222`
+makes it a suit; fabric `:pinstripe|plaid|denim|knit|linen|leather`), `bottom=pants|jeans|skinny|shorts|skirt|longskirt|gown:#333`,
+`beard=stubble|short|full:#321`, `collar=#fff cuffs=#fff belt=#222` (trims), `hat=beanie:#454`, `glasses=sun|clear:#111`, `arms=45` (0 = T-pose), `at=x,y,z
+turn=deg`. `morph nose-scale-vert 0.4` after it shapes one region (list: `wisply-forge morphs`).
 
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and

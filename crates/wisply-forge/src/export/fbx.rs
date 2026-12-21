@@ -491,7 +491,11 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                                 "Lcl Translation",
                                 "",
                                 "A",
-                                vec![Prop::F64(t.x as f64 * CM), Prop::F64(t.y as f64 * CM), Prop::F64(t.z as f64 * CM)],
+                                vec![
+                                    Prop::F64(t.x as f64 * CM),
+                                    Prop::F64(t.y as f64 * CM),
+                                    Prop::F64(t.z as f64 * CM),
+                                ],
                             ))
                             .k(pp("InheritType", "enum", "", "", vec![Prop::I32(1)])))
                         .k(simple("Shading", Prop::Bool(true)))
