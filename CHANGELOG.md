@@ -7,6 +7,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.6.1] - 2026-12-21
+
+### Changed
+- On the same 10 everyday tasks with Haiku (2 runs each) the work now takes 43 % fewer tokens and 38 % fewer calls
+  than 5.5.0 (5.6.0: 32 %), all 20 runs pass. The two fixes below did it: a docs question that took 8 calls takes 4.
+
 ### Fixed
 - A cut search result keeps what was searched for: grep output with context lines keeps every match line (and the
   line after it) and only drops the other context, and up to 60 matches all stay. Before, the matching line could
