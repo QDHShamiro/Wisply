@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-21
+
 ### Changed
 - Fewer round trips: on 10 everyday tasks with Haiku (2 runs each) the same work takes 32 % fewer tokens and 29 %
   fewer calls than 5.5.0, all 20 runs pass. The session start names what lies in the working folder
