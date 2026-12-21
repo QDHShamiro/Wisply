@@ -7,7 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-21
+
 ### Fixed
+- Recall finds version numbers, named days and standing rules. A version such as `2.0.0` is one word in the index and
+  the question (its parts were too short to count). A question that names a day (`03.11.`, `2026-11-03`) lifts notes
+  from that day and the two after it, since sessions are often saved a day later. A rule that is the closest note by
+  meaning keeps its full share instead of losing to old logs that name the same server. On the bench questions never
+  used for tuning (74) the right note is first for 55 instead of 53 and in the top 3 for 67 instead of 65.
 - Recall by meaning ranks the right note higher. The thresholds were set for unrelated texts (0.35 to 0.55), but inside one
   person's notes almost every hit sits above 0.55, so meaning lifted them all alike; they are now 0.7 to 0.9. A word
   hit that covers the whole question also keeps most of its lead over notes found by meaning alone, because rare exact
@@ -25,6 +32,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The yt-dlp hint names `python -m pip install -U yt-dlp` for pip installs; an old yt-dlp is what makes TikTok fail with "Unexpected response from webpage request".
 
 ### Added
+- The search model runs on the graphics card on Windows: `wisply local get` adds the official llama.cpp Vulkan build
+  (checked by its SHA-256) when the Vulkan loader is present. When it fails to start, Wisply notes why in
+  `gpu-off.txt` and keeps the CPU build, which still pauses while a game runs. `wisply local get` tries again.
 - The status line shows what Wisply kept out of the session (`saved 42.2k tokens + 3 steps`): the tokens of tool
   output it cut, stubbed or dropped, and the steps Spark saved by placing a missed click by meaning, counted from the
   squeeze log. Only new rows are read, about 0.3 ms per look. Off with `wisply statusline set saved off`.
