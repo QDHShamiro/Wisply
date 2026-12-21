@@ -583,18 +583,11 @@ pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
         },
     ];
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
-    let mips: Vec<Option<Mips>> = std::thread::scope(|s| {
-        let hs: Vec<_> = texs.iter().map(|t| s.spawn(move || t.as_ref().map(Mips::new))).collect();
-        hs.into_iter().map(|h| h.join().ok().flatten()).collect()
-    });
+    use rayon::prelude::*;
+    let mips: Vec<Option<Mips>> = texs.par_iter().map(|t| t.as_ref().map(Mips::new)).collect();
     let texs = &mips[..];
-    let views: Vec<Vec<V3>> = std::thread::scope(|s| {
-        let hs: Vec<_> = cams
-            .iter()
-            .map(|cam| s.spawn(|| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y)))
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-    });
+    let views: Vec<Vec<V3>> =
+        cams.par_iter().map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y)).collect();
     let mut img = vec![0u8; size * size * 3];
     for (vi, v) in views.iter().enumerate() {
         let (ox, oy) = ((vi % 2) * half, (vi / 2) * half);

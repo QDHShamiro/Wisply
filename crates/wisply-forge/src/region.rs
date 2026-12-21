@@ -231,7 +231,14 @@ pub fn contour(shape: &Shape2, seg: usize, n: usize, clip_x: bool) -> Vec<Vec<P2
 }
 
 /// Distance at every grid corner; blocks of BxB cells far from the outline only get a sign.
-fn sample(f: &impl Fn(P2) -> f32, nx: usize, ny: usize, b: usize, h: f32, at: &impl Fn(usize, usize) -> P2) -> Vec<f32> {
+fn sample(
+    f: &impl Fn(P2) -> f32,
+    nx: usize,
+    ny: usize,
+    b: usize,
+    h: f32,
+    at: &impl Fn(usize, usize) -> P2,
+) -> Vec<f32> {
     let w = nx + 1;
     let mut d = vec![f32::NAN; w * (ny + 1)];
     let (cx, cy) = (nx / b, ny / b);
@@ -247,7 +254,12 @@ fn sample(f: &impl Fn(P2) -> f32, nx: usize, ny: usize, b: usize, h: f32, at: &i
     let mut fill = vec![];
     for j in 0..cy {
         for i in 0..cx {
-            let c = [coarse[j * (cx + 1) + i], coarse[j * (cx + 1) + i + 1], coarse[(j + 1) * (cx + 1) + i], coarse[(j + 1) * (cx + 1) + i + 1]];
+            let c = [
+                coarse[j * (cx + 1) + i],
+                coarse[j * (cx + 1) + i + 1],
+                coarse[(j + 1) * (cx + 1) + i],
+                coarse[(j + 1) * (cx + 1) + i + 1],
+            ];
             if c.iter().all(|v| *v > far) || c.iter().all(|v| *v < -far) {
                 fill.push((i, j, c[0].signum() * far));
                 continue;
@@ -376,7 +388,12 @@ mod bench {
         let t = std::time::Instant::now();
         let l = contour(&s, 32, 160, false);
         let t1 = t.elapsed();
-        let r = crate::exact::shell(&crate::scene::Prim::Ext { shape: s, h: 0.1 }, 0.0, 0.0, None, 1.0).unwrap();
-        eprintln!("contour {t1:?} loops {:?} shell {:?} tris {}", l.iter().map(|l| l.len()).collect::<Vec<_>>(), t.elapsed(), r.tri.len());
+        let r = crate::exact::shell(&crate::scene::Prim::Ext { shape: s, h: 0.1 }, 0.0, 0.0, None, 1.0, 1.0).unwrap();
+        eprintln!(
+            "contour {t1:?} loops {:?} shell {:?} tris {}",
+            l.iter().map(|l| l.len()).collect::<Vec<_>>(),
+            t.elapsed(),
+            r.tri.len()
+        );
     }
 }

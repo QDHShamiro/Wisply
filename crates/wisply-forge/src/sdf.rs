@@ -4,6 +4,7 @@
 use crate::math::{Aabb, V3, Xf, v3};
 use crate::mesh::Raw;
 use crate::scene::{Detail, Op, Part, Prim, Shape2};
+use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -288,52 +289,90 @@ impl Field {
     }
 }
 
-/// Grid resolution (cells along the longest axis) for a part.
-fn cells_for(size: V3, min_feat: f32, detail: Detail) -> usize {
+/// Cell size per world axis for a part. `feat` is the thinnest feature seen along each axis.
+/// At least ~3 cells across it, never coarser than `longest / base`, never finer than `longest / cap`.
+fn cell_size(size: V3, feat: V3, detail: Detail) -> V3 {
     let (base, cap) = match detail {
         Detail::Low => (32.0, 64.0),
         Detail::Mid => (48.0, 112.0),
         Detail::High => (80.0, 176.0),
     };
     let longest = size.max_elem().max(1e-4);
-    // at least ~3 cells across the thinnest feature
-    let want = (longest / (min_feat.max(1e-4) / 3.0)).max(base);
-    want.min(cap) as usize
+    let one = |f: f32| (f.max(1e-4) / 3.0).min(longest / base).max(longest / cap);
+    v3(one(feat.x), one(feat.y), one(feat.z))
+}
+
+/// Thinnest feature of a part along each world axis. A box, sphere, cylinder or cone whose copy is
+/// axis aligned only constrains the axes it is thin along (a flat disc needs fine cells in its
+/// thickness only); anything else constrains all three axes with its smallest feature.
+fn part_features(part: &Part) -> V3 {
+    let mut feat = V3::splat(f32::MAX);
+    for b in &part.bodies {
+        let local = match b.prim {
+            Prim::Box { w, h, d } => Some([w, h, d]),
+            Prim::Sphere { r } => Some([2.0 * r; 3]),
+            Prim::Cyl { r, h } => Some([2.0 * r, h, 2.0 * r]),
+            Prim::Cone { r1, r2, h } => Some([2.0 * r1.max(r2), h, 2.0 * r1.max(r2)]),
+            _ => None,
+        };
+        for c in &b.copies {
+            let (s, _) = c.scale_range();
+            let iso = b.prim.min_feature() * s;
+            let mut f = V3::splat(iso);
+            if let Some(l) = local {
+                // world axis of every local axis, if the copy is a (scaled) axis permutation
+                let mut map = [usize::MAX; 3];
+                let mut sc = [0.0f32; 3];
+                for j in 0..3 {
+                    let col = [c.m[0][j], c.m[1][j], c.m[2][j]];
+                    let len = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt();
+                    if let Some(r) = (0..3).find(|&r| col[r].abs() >= len * 0.9995) {
+                        map[j] = r;
+                        sc[j] = len;
+                    }
+                }
+                if map.iter().all(|&r| r < 3) && map[0] != map[1] && map[1] != map[2] && map[0] != map[2] {
+                    let mut w = [0.0f32; 3];
+                    for j in 0..3 {
+                        w[map[j]] = l[j] * sc[j];
+                    }
+                    // a cylinder is round: its two radial axes need the smaller of the two widths
+                    f = v3(w[0], w[1], w[2]).max(V3::splat(iso));
+                }
+            }
+            feat = feat.min(f);
+        }
+    }
+    feat
 }
 
 /// Mesh a part on the SDF path. Returns a closed shell.
 pub fn mesh_part(part: &Part) -> (Raw, Field) {
     let field = Field::from_part(part);
-    let mut min_feat = f32::MAX;
-    for b in &part.bodies {
-        for c in &b.copies {
-            let (s, _) = c.scale_range();
-            min_feat = min_feat.min(b.prim.min_feature() * s);
-        }
-    }
     let size = field.bounds.size();
-    let n = cells_for(size, min_feat, part.detail);
-    let raw = mesh_field(&field, n, size.max_elem());
+    let h = cell_size(size, part_features(part), part.detail);
+    let raw = mesh_field(&field, h, size.max_elem());
     (raw, field)
 }
 
-/// Dual Contouring of `field` with `n` cells along the longest axis, then decimation.
-pub fn mesh_field(field: &Field, n: usize, part_size: f32) -> Raw {
+/// Dual Contouring of `field` with cell size `h` per axis, then decimation.
+pub fn mesh_field(field: &Field, h: V3, part_size: f32) -> Raw {
     let t = std::time::Instant::now();
-    let mut raw = dual_contour(field, n);
+    let mut raw = dual_contour(field, h);
     let t1 = t.elapsed();
     let tr = raw.tri_count();
     let eps = (part_size * 0.0025).max(1e-5);
     decimate(&mut raw, eps);
     if std::env::var_os("FORGE_PROF").is_some() {
-        eprintln!("dc n={n} {tr} tris {t1:?} -> {} tris {:?}", raw.tri_count(), t.elapsed());
+        eprintln!("dc h={:.4} {:.4} {:.4} {tr} tris", h.x, h.y, h.z);
+        eprintln!("dc {tr} tris {t1:?} -> {} tris {:?}", raw.tri_count(), t.elapsed());
     }
     raw
 }
 
-const BLOCK: usize = 8;
+const BLOCK: usize = 4;
 
-pub fn dual_contour(field: &Field, n: usize) -> Raw {
+pub fn dual_contour(field: &Field, hv: V3) -> Raw {
     let prof = std::env::var_os("FORGE_PROF").is_some();
     let t0 = std::time::Instant::now();
     let lap = |what: &str| {
@@ -343,13 +382,15 @@ pub fn dual_contour(field: &Field, n: usize) -> Raw {
     };
     let b = field.bounds;
     let size = b.size();
-    let h = size.max_elem().max(1e-4) / n as f32;
+    // smallest and largest cell edge
+    let h = hv.min_elem();
+    let hmax = hv.max_elem();
     // pad by 2 cells so the surface never touches the border
-    let org = b.min - V3::splat(2.0 * h);
+    let org = b.min - hv * 2.0;
     let dims = [
-        ((size.x / h).ceil() as usize + 4).max(2),
-        ((size.y / h).ceil() as usize + 4).max(2),
-        ((size.z / h).ceil() as usize + 4).max(2),
+        ((size.x / hv.x).ceil() as usize + 4).max(2),
+        ((size.y / hv.y).ceil() as usize + 4).max(2),
+        ((size.z / hv.z).ceil() as usize + 4).max(2),
     ];
     // corners
     let cx = dims[0] + 1;
@@ -357,55 +398,56 @@ pub fn dual_contour(field: &Field, n: usize) -> Raw {
     let cz = dims[2] + 1;
     let idx = |i: usize, j: usize, k: usize| (k * cy + j) * cx + i;
     let mut val = vec![f32::NAN; cx * cy * cz];
-    let corner = |i: usize, j: usize, k: usize| org + v3(i as f32 * h, j as f32 * h, k as f32 * h);
+    let corner = |i: usize, j: usize, k: usize| org + v3(i as f32 * hv.x, j as f32 * hv.y, k as f32 * hv.z);
     // sparse: decide per block whether the surface can pass through it
     let nb = [dims[0].div_ceil(BLOCK), dims[1].div_ceil(BLOCK), dims[2].div_ceil(BLOCK)];
     let mut active_blocks = Vec::new();
-    let half_diag = (BLOCK as f32 * h) * 0.5 * 3f32.sqrt();
+    let half_diag = (hv * BLOCK as f32).len() * 0.5;
     let mut block_sign = vec![1.0f32; nb[0] * nb[1] * nb[2]];
     for bk in 0..nb[2] {
         for bj in 0..nb[1] {
             for bi in 0..nb[0] {
-                let c = org
-                    + v3((bi * BLOCK) as f32 * h, (bj * BLOCK) as f32 * h, (bk * BLOCK) as f32 * h)
-                    + V3::splat(BLOCK as f32 * h * 0.5);
+                let c = corner(bi * BLOCK, bj * BLOCK, bk * BLOCK) + hv * (BLOCK as f32 * 0.5);
                 let d = field.dist(c);
                 let bid = (bk * nb[1] + bj) * nb[0] + bi;
                 block_sign[bid] = if d < 0.0 { -1.0 } else { 1.0 };
-                if d.abs() <= half_diag * 1.05 + h {
+                if d.abs() <= half_diag * 1.05 + hmax {
                     active_blocks.push((bi, bj, bk));
                 }
             }
         }
     }
+    lap("scan");
     // evaluate corners of active blocks (multi-threaded over blocks)
     let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(16);
-    let chunk = active_blocks.len().div_ceil(threads).max(1);
-    let results: Vec<Vec<(usize, f32)>> = std::thread::scope(|s| {
-        let hs: Vec<_> = active_blocks
-            .chunks(chunk)
-            .map(|blocks| {
-                s.spawn(move || {
-                    let mut out = Vec::new();
-                    for &(bi, bj, bk) in blocks {
-                        for k in bk * BLOCK..=((bk + 1) * BLOCK).min(dims[2]) {
-                            for j in bj * BLOCK..=((bj + 1) * BLOCK).min(dims[1]) {
-                                for i in bi * BLOCK..=((bi + 1) * BLOCK).min(dims[0]) {
-                                    out.push((idx(i, j, k), field.dist(corner(i, j, k))));
-                                }
-                            }
+    let chunk = active_blocks.len().div_ceil(threads * 4).max(1);
+    let results: Vec<Vec<(usize, f32)>> = active_blocks
+        .par_chunks(chunk)
+        .map(|blocks| {
+            let mut out = Vec::new();
+            for &(bi, bj, bk) in blocks {
+                // each block owns its low corners; the shared high face belongs to the next block.
+                // If that block is inactive no grid edge near it crosses the surface, so its sign is enough.
+                let end = |b: usize, a: usize| if b + 1 == nb[a] { dims[a] + 1 } else { (b + 1) * BLOCK };
+                for k in bk * BLOCK..end(bk, 2) {
+                    for j in bj * BLOCK..end(bj, 1) {
+                        for i in bi * BLOCK..end(bi, 0) {
+                            out.push((idx(i, j, k), field.dist(corner(i, j, k))));
                         }
                     }
-                    out
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-    });
+                }
+            }
+            out
+        })
+        .collect();
+    lap("eval");
     for r in results {
         for (i, v) in r {
             val[i] = v;
         }
+    }
+    if prof {
+        eprintln!("  blocks {}/{} dims {:?}", active_blocks.len(), nb[0] * nb[1] * nb[2], dims);
     }
     lap("corners");
     // fill unevaluated corners with their block sign (far from the surface)
@@ -427,117 +469,112 @@ pub fn dual_contour(field: &Field, n: usize) -> Raw {
     let cell_id = |i: usize, j: usize, k: usize| (k * dims[1] + j) * dims[0] + i;
     const EDGES: [(usize, usize); 12] =
         [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
-    let mut cells = Vec::new();
-    for &(bi, bj, bk) in &active_blocks {
-        for k in bk * BLOCK..((bk + 1) * BLOCK).min(dims[2]) {
-            for j in bj * BLOCK..((bj + 1) * BLOCK).min(dims[1]) {
-                for i in bi * BLOCK..((bi + 1) * BLOCK).min(dims[0]) {
-                    let mut neg = 0;
-                    for c in 0..8 {
-                        if get(&val, i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1)) < 0.0 {
-                            neg += 1;
+    let cells: Vec<(usize, usize, usize)> = active_blocks
+        .par_iter()
+        .with_min_len(16)
+        .flat_map_iter(|&(bi, bj, bk)| {
+            let val = &val;
+            let mut cells = Vec::new();
+            for k in bk * BLOCK..((bk + 1) * BLOCK).min(dims[2]) {
+                for j in bj * BLOCK..((bj + 1) * BLOCK).min(dims[1]) {
+                    for i in bi * BLOCK..((bi + 1) * BLOCK).min(dims[0]) {
+                        let mut neg = 0;
+                        for c in 0..8 {
+                            if get(val, i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1)) < 0.0 {
+                                neg += 1;
+                            }
                         }
-                    }
-                    if neg > 0 && neg < 8 {
-                        cells.push((i, j, k));
+                        if neg > 0 && neg < 8 {
+                            cells.push((i, j, k));
+                        }
                     }
                 }
             }
-        }
-    }
+            cells
+        })
+        .collect();
     lap("cells");
-    // unique crossing edges (owned by their min corner + axis)
+    // crossing edges: every cell owns the 3 edges leaving its min corner. A crossing edge always
+    // lies in a cell with a sign change, so walking `cells` finds each one exactly once.
     let corner_of = |c: usize, i: usize, j: usize, k: usize| (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
-    let mut edge_ix: Vec<u32> = vec![0; cx * cy * cz * 3];
-    let mut edges: Vec<(usize, usize, usize, usize)> = Vec::new();
-    for &(i, j, k) in &cells {
-        for (a, b2) in EDGES {
-            let (ai, aj, ak) = corner_of(a, i, j, k);
-            let (bi2, bj2, bk2) = corner_of(b2, i, j, k);
-            if (get(&val, ai, aj, ak) < 0.0) == (get(&val, bi2, bj2, bk2) < 0.0) {
-                continue;
-            }
-            let axis = if bi2 != ai {
-                0
-            } else if bj2 != aj {
-                1
-            } else {
-                2
-            };
-            let id = idx(ai, aj, ak) * 3 + axis;
-            if edge_ix[id] == 0 {
-                edges.push((ai, aj, ak, axis));
-                edge_ix[id] = edges.len() as u32;
-            }
-        }
-    }
-    let chunk = edges.len().div_ceil(threads).max(1);
-    let hits: Vec<(V3, V3)> = std::thread::scope(|s| {
-        let hs: Vec<_> = edges
-            .chunks(chunk)
-            .map(|es| {
-                let val = &val;
-                s.spawn(move || {
-                    let mut out = Vec::with_capacity(es.len());
-                    for &(i, j, k, axis) in es {
-                        let (i2, j2, k2) = match axis {
-                            0 => (i + 1, j, k),
-                            1 => (i, j + 1, k),
-                            _ => (i, j, k + 1),
-                        };
-                        let (pa, pb) = (corner(i, j, k), corner(i2, j2, k2));
-                        let (mut da, mut db) = (get(val, i, j, k), get(val, i2, j2, k2));
-                        let (mut ta, mut tb) = (0.0f32, 1.0f32);
-                        let mut t = (da / (da - db)).clamp(0.0, 1.0);
-                        // regula falsi (Illinois) refinement on the true field
-                        for _ in 0..4 {
-                            let d = field.dist(pa.lerp(pb, t));
-                            if d.abs() < h * 1e-4 {
-                                break;
-                            }
-                            if (d < 0.0) == (da < 0.0) {
-                                ta = t;
-                                da = d;
-                                db *= 0.5;
-                            } else {
-                                tb = t;
-                                db = d;
-                                da *= 0.5;
-                            }
-                            t = (ta + (tb - ta) * (da / (da - db))).clamp(ta, tb);
-                        }
-                        let p = pa.lerp(pb, t);
-                        out.push((p, field.grad(p, h * 0.1)));
+    let val = &val;
+    let found: Vec<(usize, V3, V3)> = cells
+        .par_iter()
+        .with_min_len(64)
+        .flat_map_iter(|&(i, j, k)| {
+            let mut out = Vec::new();
+            let v0 = get(val, i, j, k);
+            for axis in 0..3 {
+                let (i2, j2, k2) = match axis {
+                    0 => (i + 1, j, k),
+                    1 => (i, j + 1, k),
+                    _ => (i, j, k + 1),
+                };
+                let v1 = get(val, i2, j2, k2);
+                if (v0 < 0.0) == (v1 < 0.0) {
+                    continue;
+                }
+                let (pa, pb) = (corner(i, j, k), corner(i2, j2, k2));
+                let (mut da, mut db) = (v0, v1);
+                let (mut ta, mut tb) = (0.0f32, 1.0f32);
+                let mut t = (da / (da - db)).clamp(0.0, 1.0);
+                // regula falsi (Illinois) refinement on the true field
+                for _ in 0..4 {
+                    let d = field.dist(pa.lerp(pb, t));
+                    if d.abs() < h * 1e-4 {
+                        break;
                     }
-                    out
-                })
-            })
-            .collect();
-        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
+                    if (d < 0.0) == (da < 0.0) {
+                        ta = t;
+                        da = d;
+                        db *= 0.5;
+                    } else {
+                        tb = t;
+                        db = d;
+                        da *= 0.5;
+                    }
+                    t = (ta + (tb - ta) * (da / (da - db))).clamp(ta, tb);
+                }
+                let p = pa.lerp(pb, t);
+                out.push((idx(i, j, k) * 3 + axis, p, field.grad(p, h * 0.1)));
+            }
+            out
+        })
+        .collect();
+    let mut edge_ix: Vec<u32> = vec![0; cx * cy * cz * 3];
+    let mut hits: Vec<(V3, V3)> = Vec::with_capacity(found.len());
+    for (id, p, n) in found {
+        hits.push((p, n));
+        edge_ix[id] = hits.len() as u32;
+    }
     lap("edges+hits");
     // solve QEFs
-    let mut verts: Vec<V3> = Vec::with_capacity(cells.len());
-    for &(i, j, k) in &cells {
-        let mut q = Qef::default();
-        for (a, b2) in EDGES {
-            let (ai, aj, ak) = corner_of(a, i, j, k);
-            let (bi2, bj2, _) = corner_of(b2, i, j, k);
-            let axis = if bi2 != ai {
-                0
-            } else if bj2 != aj {
-                1
-            } else {
-                2
-            };
-            let e = edge_ix[idx(ai, aj, ak) * 3 + axis];
-            if e > 0 {
-                let (p, n) = hits[e as usize - 1];
-                q.add(p, n);
+    let edge_ix = &edge_ix;
+    let hits = &hits;
+    let verts: Vec<V3> = cells
+        .par_iter()
+        .with_min_len(256)
+        .map(|&(i, j, k)| {
+            let mut q = Qef::default();
+            for (a, b2) in EDGES {
+                let (ai, aj, ak) = corner_of(a, i, j, k);
+                let (bi2, bj2, _) = corner_of(b2, i, j, k);
+                let axis = if bi2 != ai {
+                    0
+                } else if bj2 != aj {
+                    1
+                } else {
+                    2
+                };
+                let e = edge_ix[idx(ai, aj, ak) * 3 + axis];
+                if e > 0 {
+                    let (p, n) = hits[e as usize - 1];
+                    q.add(p, n);
+                }
             }
-        }
-        verts.push(q.solve(corner(i, j, k), corner(i + 1, j + 1, k + 1), h));
-    }
+            q.solve(corner(i, j, k), corner(i + 1, j + 1, k + 1), h)
+        })
+        .collect();
     for (ci, v) in cells.iter().zip(verts) {
         pos.push(v);
         cell_vert[cell_id(ci.0, ci.1, ci.2)] = pos.len() as u32;
@@ -562,14 +599,14 @@ pub fn dual_contour(field: &Field, n: usize) -> Raw {
     };
     for &(i, j, k) in &cells {
         // each cell owns the 3 edges starting at its min corner along +x, +y, +z
-        let v0 = get(&val, i, j, k);
+        let v0 = get(val, i, j, k);
         for axis in 0..3 {
             let (a, b2, d) = match axis {
                 0 => (i + 1, j, k),
                 1 => (i, j + 1, k),
                 _ => (i, j, k + 1),
             };
-            let v1 = get(&val, a, b2, d);
+            let v1 = get(val, a, b2, d);
             if (v0 < 0.0) == (v1 < 0.0) {
                 continue;
             }
@@ -806,7 +843,13 @@ impl Ord for Cand {
 /// then one pass over the whole mesh removes the borders.
 pub fn decimate(raw: &mut Raw, eps: f32) {
     let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4);
-    let k = if std::env::var_os("FORGE_NOSLAB").is_some() { 0 } else { (raw.tri.len() / 2500).min(threads).min(12) };
+    let k = if std::env::var_os("FORGE_NOSLAB").is_some() {
+        0
+    } else {
+        (raw.tri.len() / std::env::var("FORGE_SLAB").ok().and_then(|v| v.parse().ok()).unwrap_or(2500))
+            .min(threads)
+            .min(12)
+    };
     let t0 = std::time::Instant::now();
     if k >= 2 {
         let b = Aabb::from_points(&raw.pos);
@@ -838,35 +881,30 @@ pub fn decimate(raw: &mut Raw, eps: f32) {
         }
         let src = &*raw;
         let shared = &shared;
-        let parts: Vec<(Raw, Vec<u32>)> = std::thread::scope(|s| {
-            let hs: Vec<_> = order
-                .chunks(per)
-                .map(|ch| {
-                    s.spawn(move || {
-                        let mut local = vec![u32::MAX; src.pos.len()];
-                        let mut sub = Raw::default();
-                        let mut orig = Vec::new();
-                        let mut lock = Vec::new();
-                        for &t in ch {
-                            let tt = src.tri[t as usize].map(|v| {
-                                if local[v as usize] == u32::MAX {
-                                    local[v as usize] = sub.pos.len() as u32;
-                                    sub.pos.push(src.pos[v as usize]);
-                                    orig.push(v);
-                                    lock.push(shared[v as usize]);
-                                }
-                                local[v as usize]
-                            });
-                            sub.tri.push(tt);
+        let parts: Vec<(Raw, Vec<u32>)> = order
+            .par_chunks(per)
+            .map(|ch| {
+                let mut local = vec![u32::MAX; src.pos.len()];
+                let mut sub = Raw::default();
+                let mut orig = Vec::new();
+                let mut lock = Vec::new();
+                for &t in ch {
+                    let tt = src.tri[t as usize].map(|v| {
+                        if local[v as usize] == u32::MAX {
+                            local[v as usize] = sub.pos.len() as u32;
+                            sub.pos.push(src.pos[v as usize]);
+                            orig.push(v);
+                            lock.push(shared[v as usize]);
                         }
-                        let kept = decimate_core(&mut sub, eps, &lock);
-                        let o = kept.iter().map(|&i| orig[i as usize]).collect();
-                        (sub, o)
-                    })
-                })
-                .collect();
-            hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-        });
+                        local[v as usize]
+                    });
+                    sub.tri.push(tt);
+                }
+                let kept = decimate_core(&mut sub, eps, &lock);
+                let o = kept.iter().map(|&i| orig[i as usize]).collect();
+                (sub, o)
+            })
+            .collect();
         let mut merged = Raw::default();
         let mut gmap = vec![u32::MAX; raw.pos.len()];
         for (sub, o) in parts {
@@ -1241,7 +1279,7 @@ mod bench {
             file: f.clone(),
         };
         let field = Field::from_part(&p);
-        let raw = dual_contour(&field, 72);
+        let raw = dual_contour(&field, V3::splat(field.bounds.size().max_elem() / 72.0));
         for _ in 0..3 {
             let mut r = raw.clone();
             let t = std::time::Instant::now();
@@ -1252,6 +1290,31 @@ mod bench {
             let t = std::time::Instant::now();
             decimate(&mut r, 0.5 * 0.0025);
             eprintln!("par {} -> {} {:?} closed={}", raw.tri.len(), r.tri.len(), t.elapsed(), r.is_closed());
+        }
+    }
+}
+
+#[cfg(test)]
+mod bench_eval {
+    #[test]
+    #[ignore]
+    fn bench_decimate() {
+        let src = std::fs::read_to_string("examples/head.forge").unwrap();
+        let m = crate::lang::parse("head.forge", &src, &|p| std::fs::read_to_string(p), false);
+        let f = super::Field::from_part(&m.scene.parts[0]);
+        let size = f.bounds.size();
+        let raw = super::dual_contour(&f, crate::math::V3::splat(0.0069));
+        let eps = size.max_elem() * 0.0025;
+        for _ in 0..3 {
+            let mut r = raw.clone();
+            let t = std::time::Instant::now();
+            let lock = vec![false; r.pos.len()];
+            super::decimate_core(&mut r, eps, &lock);
+            eprintln!("serial {} -> {} {:?}", raw.tri.len(), r.tri.len(), t.elapsed());
+            let mut r = raw.clone();
+            let t = std::time::Instant::now();
+            super::decimate(&mut r, eps);
+            eprintln!("decimate {} -> {} {:?}", raw.tri.len(), r.tri.len(), t.elapsed());
         }
     }
 }

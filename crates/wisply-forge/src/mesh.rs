@@ -210,10 +210,35 @@ fn proj(axis: usize, long: usize, p: V3) -> [f32; 2] {
 }
 
 /// Turn a raw shell into a render mesh: crease-split normals and box-projected UVs.
-/// `tile` = metres per texture repeat; `long` = grain axis (0..2).
-pub fn finalize(raw: &Raw, crease_deg: f32, tile: f32, long: usize) -> Mesh {
+/// `tile` = metres per texture repeat. Grain (texture u) follows the long axis of each connected shell,
+/// so table legs get vertical grain and the top runs lengthwise.
+pub fn finalize(raw: &Raw, crease_deg: f32, tile: f32) -> Mesh {
     let nv = raw.pos.len();
     let nt = raw.tri.len();
+    // connected shells (union-find over triangle corners) and their long axis
+    let mut up: Vec<u32> = (0..nv as u32).collect();
+    fn root(up: &mut [u32], mut x: u32) -> u32 {
+        while up[x as usize] != x {
+            up[x as usize] = up[up[x as usize] as usize];
+            x = up[x as usize];
+        }
+        x
+    }
+    for t in &raw.tri {
+        let a = root(&mut up, t[0]);
+        for &v in &t[1..] {
+            let b = root(&mut up, v);
+            if a != b {
+                up[b as usize] = a;
+            }
+        }
+    }
+    let mut cb = vec![Aabb::EMPTY; nv];
+    let comp: Vec<u32> = (0..nv as u32).map(|v| root(&mut up, v)).collect();
+    for v in 0..nv as u32 {
+        let r = comp[v as usize] as usize;
+        cb[r] = cb[r].union(&Aabb { min: raw.pos[v as usize], max: raw.pos[v as usize] });
+    }
     let mut fnrm = Vec::with_capacity(nt);
     for t in &raw.tri {
         let (a, b, c) = (raw.pos[t[0] as usize], raw.pos[t[1] as usize], raw.pos[t[2] as usize]);
@@ -244,6 +269,7 @@ pub fn finalize(raw: &Raw, crease_deg: f32, tile: f32, long: usize) -> Mesh {
     let mut map: FastMap<(u32, i32, i32, i32, u8), u32> = FastMap::with_capacity_and_hasher(nv * 2, Default::default());
     out.idx.reserve(nt * 3);
     for (fi, t) in raw.tri.iter().enumerate() {
+        let long = long_axis(cb[comp[t[0] as usize] as usize].size());
         let fu = funit[fi];
         let a = fu.abs();
         let axis = if a.x >= a.y && a.x >= a.z {
@@ -336,7 +362,7 @@ mod tests {
         let c = cube(v3(0.5, 0.5, 0.5));
         assert!(c.is_closed());
         assert!((c.volume() - 1.0).abs() < 1e-5);
-        let m = finalize(&c, 40.0, 1.0, 0);
+        let m = finalize(&c, 40.0, 1.0);
         assert_eq!(m.tri_count(), 12);
         assert_eq!(m.pos.len(), 24);
         assert!(m.is_closed());

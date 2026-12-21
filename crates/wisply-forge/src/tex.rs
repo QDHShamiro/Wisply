@@ -217,15 +217,18 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
     let tau = std::f32::consts::TAU;
     match k {
         Kind::Wood => {
-            // grain runs along u: rings across v, warped
-            let warp = z.fbm(u, v, 2, 4, 3, 1);
-            let w = v * 9.0 + warp * 2.2;
-            let ring = (0.5 + 0.5 * (tau * w).sin()).powf(2.5);
-            let fine = z.fbm(u, v, 4, 128, 2, 2);
-            let g = clamp01(ring * 0.65 + fine * 0.45 - 0.1);
+            // flat-sawn grain along u: thin dark latewood lines that fade into light earlywood,
+            // gently wandering, plus fine pores and a slow tone change along the board
+            let warp = z.fbm(u, v, 1, 2, 3, 1) * 1.6 + z.fbm(u, v, 2, 8, 2, 4) * 0.35;
+            let w = v * 18.0 + warp * 2.0;
+            let f = w - w.floor();
+            let late = (1.0 - smoothstep(0.0, 0.35, f)) * smoothstep(0.0, 0.04, f) + smoothstep(0.93, 1.0, f);
+            let pores = z.fbm(u, v, 2, 256, 2, 2);
+            let tone = z.fbm(u, v, 1, 4, 3, 5);
+            let g = clamp01(late * 0.6 + (pores - 0.5) * 0.35 + (tone - 0.5) * 0.5 + 0.15);
             t.col = mix3(c1, c2, g);
-            t.h = 1.0 - ring * 0.6 - fine * 0.3;
-            t.rough = p.rough + g * 0.1;
+            t.h = 0.6 - late * 0.25 - (pores - 0.5) * 0.3;
+            t.rough = p.rough + late * 0.06;
         }
         Kind::Bark => {
             let r = z.fbm(u, v, 4, 32, 3, 1);
@@ -279,9 +282,15 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             let peel = z.n(u, v, 64, 2, 1);
             let lo = z.n(u, v, 4, 3, 2);
             let amt = if k == Kind::Flat { 0.0 } else { 1.0 };
+            // glaze and lacquer are smooth: a faint orange-peel only
+            let bump = match k {
+                Kind::Ceramic => 0.015,
+                Kind::Paint => 0.03,
+                _ => 0.05,
+            };
             t.col = mul3(c1, 1.0 + amt * ((lo - 0.5) * 0.06 + (peel - 0.5) * 0.03));
             t.rough = p.rough + amt * (lo - 0.5) * 0.06;
-            t.h = 0.5 + amt * (peel - 0.5) * 0.12;
+            t.h = 0.5 + amt * (peel - 0.5) * bump;
         }
         Kind::Flakes => {
             let sp = z.cell((u * 512.0) as i64, (v * 512.0) as i64, 9);
@@ -296,15 +305,16 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             t.h = 0.4 + n * 0.3;
         }
         Kind::Wool | Kind::Linen => {
-            let f = if k == Kind::Wool { 32.0 } else { 64.0 };
+            let f = if k == Kind::Wool { 64.0 } else { 128.0 };
             let wu = (0.5 + 0.5 * (tau * u * f).sin()).powf(0.7);
             let wv = (0.5 + 0.5 * (tau * v * f).sin()).powf(0.7);
             let checker = if ((u * f * 2.0) as i64 + (v * f * 2.0) as i64) % 2 == 0 { wu } else { wv };
             let fuzz = z.n(u, v, 64, 3, 1);
             let lo = z.n(u, v, 4, 3, 2);
-            t.col = mix3(mul3(c2, 0.95), c1, clamp01(checker * 0.6 + fuzz * 0.4));
-            t.col = mul3(t.col, 0.94 + 0.1 * lo);
-            t.h = checker * 0.7 + fuzz * 0.3;
+            // threads read as a fine texture, not a grid: low contrast, mostly fuzz and slow tone
+            t.col = mix3(mul3(c2, 0.95), c1, clamp01(0.55 + (checker - 0.5) * 0.3 + (fuzz - 0.5) * 0.5));
+            t.col = mul3(t.col, 0.93 + 0.12 * lo);
+            t.h = 0.5 + (checker - 0.5) * 0.35 + (fuzz - 0.5) * 0.3;
         }
         Kind::Leather => {
             let a = z.n(u, v, 32, 4, 1);
@@ -320,8 +330,8 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             match k {
                 Kind::Skin => {
                     t.col = mix3(c1, c2, smoothstep(0.4, 0.8, blot) * 0.5);
-                    t.col = mul3(t.col, 0.97 + pores * 0.05);
-                    t.h = 0.5 + (pores - 0.5) * 0.3;
+                    t.col = mul3(t.col, 0.985 + pores * 0.025);
+                    t.h = 0.5 + (pores - 0.5) * 0.08;
                 }
                 Kind::Dough => {
                     let burn = smoothstep(0.5, 0.8, blot + (z.n(u, v, 16, 3, 3) - 0.5) * 0.4);
@@ -332,9 +342,9 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
                 }
                 _ => {
                     let oil = smoothstep(0.55, 0.75, blot);
-                    let brown = smoothstep(0.7, 0.85, z.n(u, v, 16, 3, 5));
+                    let brown = smoothstep(0.62, 0.82, z.n(u, v, 16, 3, 5));
                     t.col = mix3(c1, c2, oil * 0.6);
-                    t.col = mix3(t.col, [0.7, 0.42, 0.15], brown * 0.6);
+                    t.col = mix3(t.col, [0.66, 0.4, 0.16], brown * 0.75);
                     t.rough = p.rough - oil * 0.15;
                     t.h = 0.5 + blot * 0.3;
                 }
@@ -571,7 +581,7 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
     let glow = matches!(p.kind, Kind::Neon | Kind::Glow | Kind::ScreenOn);
     let mut emit = if glow { vec![0u8; n * n * 3] } else { Vec::new() };
     let rows_per = n.div_ceil(threads.max(1));
-    std::thread::scope(|s| {
+    rayon::scope(|s| {
         let mut b_rest = base.as_mut_slice();
         let mut o_rest = orm.as_mut_slice();
         let mut h_rest = hgt.as_mut_slice();
@@ -589,7 +599,7 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
             h_rest = hr;
             e_rest = er;
             let (par, z) = (&par, &z);
-            s.spawn(move || {
+            s.spawn(move |_| {
                 let inv = 1.0 / n as f32;
                 for ry in 0..rows {
                     let v = (y0 + ry) as f32 * inv;
@@ -679,27 +689,23 @@ pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>
     let todo = mats.iter().filter(|m| m.textured).count().max(1);
     let per = (cores / todo).max(2);
     let mut warns = Vec::new();
-    let out: Vec<(Option<Tex>, Option<String>)> = std::thread::scope(|s| {
-        let hs: Vec<_> = mats
-            .iter()
-            .map(|m| {
-                s.spawn(move || {
-                    if !m.textured {
-                        return (None, None);
-                    }
-                    match (&m.spec.base, m.preset) {
-                        (MatBase::Custom { albedo, normal }, _) => {
-                            let (t, w) = bake_custom(m, dir, albedo, normal.as_deref());
-                            (Some(t), w)
-                        }
-                        (_, Some(p)) => (Some(bake_preset(p, m, per)), None),
-                        _ => (None, None),
-                    }
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or((None, None))).collect()
-    });
+    use rayon::prelude::*;
+    let out: Vec<(Option<Tex>, Option<String>)> = mats
+        .par_iter()
+        .map(|m| {
+            if !m.textured {
+                return (None, None);
+            }
+            match (&m.spec.base, m.preset) {
+                (MatBase::Custom { albedo, normal }, _) => {
+                    let (t, w) = bake_custom(m, dir, albedo, normal.as_deref());
+                    (Some(t), w)
+                }
+                (_, Some(p)) => (Some(bake_preset(p, m, per)), None),
+                _ => (None, None),
+            }
+        })
+        .collect();
     let mut texs = Vec::with_capacity(out.len());
     for (t, w) in out {
         texs.push(t);

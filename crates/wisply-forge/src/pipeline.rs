@@ -254,11 +254,9 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
     // mesh parts in parallel (each part independent)
     let raws: Vec<Vec<(usize, Raw, bool)>> = {
         let parts = &scene.parts;
-        let results: Vec<Vec<(usize, Raw, bool)>> = std::thread::scope(|s| {
-            let hs: Vec<_> = parts.iter().map(|p| s.spawn(move || mesh_part_groups(p))).collect();
-            hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
-        });
-        results
+        use rayon::prelude::*;
+        let unit = scene_size(scene);
+        parts.par_iter().map(|p| mesh_part_groups(p, unit)).collect()
     };
     let mut nodes = Vec::new();
     for (pi, part) in scene.parts.iter().enumerate() {
@@ -284,9 +282,8 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         for (mi, mut r) in by_mat {
             r.transform(&Xf::translate(-pos));
             let tile = mats[mi].tile;
-            let long = mesh::long_axis(r.bounds().size());
             let crease = if any_sdf { 50.0 } else { 60.0 };
-            prims.push(Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, tile, long) });
+            prims.push(Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, tile) });
         }
         nodes.push(Node { name: part.name.clone(), parent: None, pos, prims, closed, sdf: any_sdf });
     }
@@ -336,7 +333,22 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
 
 /// Bodies of a part as raw shells with their body index (for the material). SDF output gets
 /// its triangles assigned to the nearest add-body.
-pub fn mesh_part_groups(part: &Part) -> Vec<(usize, Raw, bool)> {
+/// Longest side of the whole scene (from the primitive bounds of all add-bodies).
+fn scene_size(scene: &Scene) -> f32 {
+    let mut b = Aabb::EMPTY;
+    for p in &scene.parts {
+        for body in p.bodies.iter().filter(|b| b.op == Op::Add) {
+            let lb = body.prim.local_bounds();
+            for c in &body.copies {
+                b = b.union(&lb.transform(c));
+            }
+        }
+    }
+    if b.is_empty() { 1.0 } else { b.size().max_elem().max(1e-3) }
+}
+
+/// Mesh one part. `unit` is the longest side of the whole model.
+pub fn mesh_part_groups(part: &Part, unit: f32) -> Vec<(usize, Raw, bool)> {
     let det = detail_f(part.detail);
     let mut out: Vec<(usize, Raw, bool)> = Vec::new();
     let mut sdf_bodies = vec![false; part.bodies.len()];
@@ -395,7 +407,8 @@ pub fn mesh_part_groups(part: &Part) -> Vec<(usize, Raw, bool)> {
         if round > 0.0 && bevel > 0.0 {
             round = 0.0;
         }
-        match crate::exact::shell(&b.prim, round, bevel, b.seg, det) {
+        let smax = b.copies.iter().map(|c| c.scale_range().1).fold(1e-6f32, f32::max);
+        match crate::exact::shell(&b.prim, round, bevel, b.seg, det, unit / smax) {
             Some(shell) => {
                 let mut raw = Raw::default();
                 for c in &b.copies {

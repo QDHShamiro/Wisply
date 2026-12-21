@@ -22,9 +22,11 @@ pub fn sincos_deg(a: f32) -> (f32, f32) {
     a.to_radians().sin_cos()
 }
 
-/// Automatic segment count for a circle of radius r.
-pub fn auto_seg(r: f32, detail: f32) -> u32 {
-    let s = (8.0 + 46.0 * r.max(0.0).sqrt()) * detail;
+/// Automatic segment count for a circle of radius r in a model whose longest side is `unit`.
+/// Relative, like screen size: a mug gets as many sides as a water tower.
+pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
+    let rel = (r.max(0.0) / unit.max(1e-6)).min(1.0);
+    let s = (10.0 + 36.0 * rel.sqrt()) * detail;
     ((s / 4.0).round() as u32 * 4).clamp(8, 96)
 }
 
@@ -34,13 +36,14 @@ pub fn round_steps(r: f32, detail: f32) -> u32 {
 }
 
 /// Mesh a primitive in local space. `None` = needs the SDF mesher (e.g. rounded wedge).
-pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32) -> Option<Raw> {
+/// `unit` is the model's longest side in this body's local units (sets the circle segments).
+pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32, unit: f32) -> Option<Raw> {
     let (rr, steps) = if bevel > 0.0 { (bevel, 1) } else { (round, round_steps(round, detail)) };
     let mut raw = match prim {
         Prim::Box { w, h, d } => rounded_box(v3(w / 2.0, h / 2.0, d / 2.0), rr, steps),
         Prim::Plane { w, d } => cube(v3(w / 2.0, 0.001, d / 2.0)),
         Prim::Sphere { r } => {
-            let n = seg.unwrap_or_else(|| auto_seg(*r, detail));
+            let n = seg.unwrap_or_else(|| auto_seg(*r, detail, unit));
             let half = (n / 2).max(4);
             let mut prof = vec![[0.0, -r]];
             for i in 1..half {
@@ -51,12 +54,12 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             lathe(&prof, n)
         }
         Prim::Cyl { r, h } => {
-            let n = seg.unwrap_or_else(|| auto_seg(*r, detail));
+            let n = seg.unwrap_or_else(|| auto_seg(*r, detail, unit));
             let prof = vec![[0.0, -h / 2.0], [*r, -h / 2.0], [*r, h / 2.0], [0.0, h / 2.0]];
             lathe(&fillet(&prof, rr.min(*r * 0.999).min(h * 0.499), steps, |p| p[0] > 1e-7), n)
         }
         Prim::Cone { r1, r2, h } => {
-            let n = seg.unwrap_or_else(|| auto_seg(r1.max(*r2), detail));
+            let n = seg.unwrap_or_else(|| auto_seg(r1.max(*r2), detail, unit));
             let mut prof = vec![[0.0, -h / 2.0]];
             if *r1 > 0.0 {
                 prof.push([*r1, -h / 2.0]);
@@ -69,7 +72,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             lathe(&fillet(&prof, rr.min(lim), steps, |p| p[0] > 1e-7), n)
         }
         Prim::Capsule { r, h } => {
-            let n = seg.unwrap_or_else(|| auto_seg(*r, detail));
+            let n = seg.unwrap_or_else(|| auto_seg(*r, detail, unit));
             let c = (h / 2.0 - r).max(0.0);
             let q = (n / 4).max(2);
             let mut prof = vec![[0.0, -c - r]];
@@ -85,8 +88,8 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             lathe(&prof, n)
         }
         Prim::Torus { big, r } => {
-            let n = seg.unwrap_or_else(|| auto_seg(*big + r, detail));
-            let m = ((auto_seg(*r, detail) as f32 * 0.75) as u32).max(8);
+            let n = seg.unwrap_or_else(|| auto_seg(*big + r, detail, unit));
+            let m = ((auto_seg(*r, detail, unit) as f32 * 0.75) as u32).max(8);
             let prof: Vec<[f32; 2]> = (0..m)
                 .map(|i| {
                     let (s, c) = sincos_deg(360.0 * i as f32 / m as f32);
@@ -96,7 +99,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             lathe(&prof, n)
         }
         Prim::Tube { r, t, h } => {
-            let n = seg.unwrap_or_else(|| auto_seg(*r, detail));
+            let n = seg.unwrap_or_else(|| auto_seg(*r, detail, unit));
             let ri = r - t;
             let prof = vec![[ri, -h / 2.0], [*r, -h / 2.0], [*r, h / 2.0], [ri, h / 2.0]];
             lathe(&fillet(&prof, rr.min(t * 0.499).min(h * 0.499), steps, |_| true), n)
@@ -113,7 +116,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
             }
             let cs = seg.unwrap_or_else(|| {
                 let (mn, mx) = shape.bounds();
-                auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.25, detail).max(16)
+                auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.25, detail, unit).max(16)
             });
             if crate::region::simple(shape, cs as usize, false) {
                 extrude(shape, *h, cs)
@@ -121,11 +124,8 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
                 let loops = crate::region::contour(shape, cs as usize, grid2(detail), false);
                 let mut out = Raw::default();
                 for o in loops.iter().filter(|l| signed_area(l) > 0.0) {
-                    let holes: Vec<Vec<[f32; 2]>> = loops
-                        .iter()
-                        .filter(|l| signed_area(l) < 0.0 && point_in_poly(l[0], o))
-                        .cloned()
-                        .collect();
+                    let holes: Vec<Vec<[f32; 2]>> =
+                        loops.iter().filter(|l| signed_area(l) < 0.0 && point_in_poly(l[0], o)).cloned().collect();
                     out.append(&extrude_poly(o, &holes, *h));
                 }
                 out
@@ -134,7 +134,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32)
         Prim::Lathe { shape } => {
             let n = seg.unwrap_or_else(|| {
                 let (_, mx) = shape.bounds();
-                auto_seg(mx[0].abs(), detail)
+                auto_seg(mx[0].abs(), detail, unit)
             });
             let loops: Vec<Vec<[f32; 2]>> = if crate::region::simple(shape, 24, true) {
                 shape.items.iter().map(|it| it.polygon(24)).collect()
@@ -528,7 +528,7 @@ mod tests {
     use crate::scene::{Item2, Shape2, Shape2Item};
 
     fn check(p: Prim, round: f32) -> Raw {
-        let r = shell(&p, round, 0.0, None, 1.0).expect("exact");
+        let r = shell(&p, round, 0.0, None, 1.0, 1.0).expect("exact");
         assert!(r.is_closed(), "{p:?} not closed");
         assert!(r.volume() > 0.0, "{p:?}");
         r
@@ -540,7 +540,7 @@ mod tests {
         let rb = check(Prim::Box { w: 1.0, h: 0.5, d: 0.3 }, 0.05);
         let v = rb.volume();
         assert!(v < 0.15 && v > 0.14, "{v}");
-        let bev = shell(&Prim::Box { w: 1.0, h: 1.0, d: 1.0 }, 0.0, 0.1, None, 1.0).expect("b");
+        let bev = shell(&Prim::Box { w: 1.0, h: 1.0, d: 1.0 }, 0.0, 0.1, None, 1.0, 1.0).expect("b");
         assert!(bev.is_closed());
         assert_eq!(bev.tri_count(), 44, "bevelled box tris");
         let s = check(Prim::Sphere { r: 1.0 }, 0.0);

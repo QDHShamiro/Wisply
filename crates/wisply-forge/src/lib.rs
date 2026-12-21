@@ -3,7 +3,8 @@
     clippy::too_many_arguments,
     clippy::needless_range_loop,
     clippy::chunks_exact_to_as_chunks,
-    clippy::should_implement_trait
+    clippy::should_implement_trait,
+    clippy::type_complexity
 )]
 
 pub mod diag;

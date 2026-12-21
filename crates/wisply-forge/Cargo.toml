@@ -10,6 +10,7 @@ description = "Wisply Forge: text to game-ready 3D models (GLB, FBX, OBJ, STL, 3
 [dependencies]
 flate2.workspace = true
 png = "0.18"
+rayon = "1"
 
 [build-dependencies]
 winresource.workspace = true
