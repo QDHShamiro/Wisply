@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 mod cloth;
 mod decimate;
 pub mod face;
+mod hair;
 use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
 pub use decimate::decimate_mesh;
 
@@ -47,7 +48,6 @@ pub struct Asset {
 const G_BODY: u8 = 0;
 const G_EYE_L: u8 = 1;
 const G_EYE_R: u8 = 2;
-const G_HAIR: u8 = 3;
 const G_SKIRT: u8 = 5;
 const TARGET_SCALE: f32 = 1.0 / 2000.0;
 
@@ -314,7 +314,7 @@ impl Default for HumanSpec {
     }
 }
 
-pub const HAIRS: &[&str] = &["short", "long", "bun", "curly", "bald"];
+pub const HAIRS: &[&str] = &["short", "long", "shoulder", "ponytail", "braid", "bun", "curly", "bald"];
 pub const TOPS: &[&str] = &["tshirt", "longsleeve", "tank", "crop", "dress", "shirt", "jacket", "coat", "frock"];
 pub const BOTTOMS: &[&str] = &["pants", "jeans", "skinny", "shorts", "skirt", "longskirt", "gown"];
 /// fabric patterns for `top=` and `bottom=` (`top=coat:#222:pinstripe`)
@@ -1137,10 +1137,16 @@ pub fn build_at(
         };
         let cap: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &scalp)).collect();
         let mut m = if spec.hair == "curly" {
-            // a big soft volume of curls
+            // a soft volume covered with curls
             let (cp, _) = cloth(&pos, &cap, 6);
             let cn = vertex_normals(&cp, cap.iter().copied());
-            make_mesh(a, &cp, &cn, &cap, 0.03)
+            let mut shell = make_mesh(a, &cp, &cn, &cap, 0.024);
+            let c = hair::curls(&shell, 0.017);
+            shell.append(&c);
+            shell
+        } else if matches!(spec.hair.as_str(), "ponytail" | "braid") {
+            // pulled back tight
+            make_mesh(a, &pos, &nrm, &cap, 0.004)
         } else if spec.hair == "short" {
             // volume on top, close at the nape and over the ears
             let mut hp = pos.clone();
@@ -1156,19 +1162,34 @@ pub fn build_at(
         } else {
             make_mesh(a, &pos, &nrm, &cap, 0.007)
         };
-        match spec.hair.as_str() {
-            "long" => {
-                // the long-hair helper without the strands that hang over the face and chest
-                let keep = |v: usize| {
-                    let (y, z, x) = rel(v);
-                    !(z > -0.02 && x.abs() < 0.075 && y < 0.04) && !(z > 0.0 && y < -0.08) && !(z > 0.02 && y < line(x))
-                };
-                let hf: Vec<&[(u16, u16); 4]> = face_list(G_HAIR).filter(|c| all(c, &keep)).collect();
-                let hn = vertex_normals(&pos, hf.iter().copied());
-                m.append(&make_mesh(a, &pos, &hn, &hf, 0.004));
+        if matches!(spec.hair.as_str(), "long" | "shoulder" | "ponytail" | "braid") {
+            // hair that hangs rests on the head, the neck, the back and the clothes on them
+            let hv: Vec<usize> = body_verts.iter().copied().filter(|&v| class[v].0 == "head").collect();
+            let hc = hv.iter().fold(V3::ZERO, |s, &v| s + pos[v]) / hv.len().max(1) as f32;
+            let crown = hv.iter().map(|&v| pos[v].y).fold(eye_c.y, f32::max);
+            let hf = hair::HeadFrame { c: v3(hc.x, eye_c.y, hc.z), fwd, side, crown, neck: neck.y };
+            let near = |p: V3| {
+                let d = p - hf.c;
+                let h = d - v3(0.0, d.y, 0.0);
+                h.len() < 0.17 && p.y < crown + 0.01
+            };
+            let arm = |v: usize| {
+                let c = &class[v].0;
+                ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
+            };
+            let mut pts: Vec<V3> = body_verts.iter().copied().filter(|&v| !arm(v) && near(pos[v])).map(|v| pos[v]).collect();
+            for p in pieces.iter().filter(|p| !matches!(p.what, "skin" | "face" | "eye" | "iris" | "pupil")) {
+                pts.extend(p.mesh.pos.iter().copied().filter(|&q| near(q)));
             }
-            "bun" => m.append(&bun(&pos, &head, &bi, s, fwd)),
-            _ => {}
+            let rad = hair::Radial::new(&pts, &hf, neck.y - 0.5);
+            match spec.hair.as_str() {
+                "long" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.3)),
+                "shoulder" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.07)),
+                h => m.append(&hair::tail(&rad, &hf, h == "braid")),
+            }
+        }
+        if spec.hair == "bun" {
+            m.append(&bun(&pos, &head, &bi, s, fwd));
         }
         pieces.push(Piece {
             pattern: None,

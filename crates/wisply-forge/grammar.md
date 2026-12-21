@@ -106,7 +106,7 @@ photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `
 
 ## Human (`human anna height=1.68 sex=female age=30`)
 A rigged, clothed person (Unity Humanoid skeleton). Options: `muscle= weight= prop=` (0..1), `african=
-asian= caucasian=` (mix), `skin=#c99 eyes=#543 shoes=#222`, `hair=short|long|bun|curly|bald:#321`,
+asian= caucasian=` (mix), `skin=#c99 eyes=#543 shoes=#222`, `hair=short|shoulder|long|ponytail|braid|bun|curly|bald:#321`,
 `top=tshirt|longsleeve|tank|crop|dress|shirt|jacket|coat|frock:#246` (frock = mid-thigh coat; jacket/coat open over `inner=#eee`; `tie=#222`
 makes it a suit; fabric `:pinstripe|plaid|denim|knit|linen|leather`), `bottom=pants|jeans|skinny|shorts|skirt|longskirt|gown:#333`,
 `beard=stubble|short|full:#321`, `collar=#fff cuffs=#fff belt=#222` (trims), `hat=beanie:#454`, `glasses=sun|clear:#111`, `arms=45` (0 = T-pose), `at=x,y,z

@@ -38,7 +38,9 @@ Rules:
   suit = top=jacket (top=frock for a coat ending at mid-thigh, e.g. 19th century suits; top=coat for a knee-long overcoat) + bottom=pants, with inner= shirt colour and
   tie= if one shows; a floor-long full skirt or crinoline = bottom=gown (top=longsleeve); an ankle-long
   skirt = longskirt; denim = jeans (tight denim or leggings = skinny); a top that bares the midriff = crop;
-  an open casual jacket without a tie = jacket; a knit cap = hat=beanie; big curly hair = curly.
+  an open casual jacket without a tie = jacket; a knit cap = hat=beanie. Hair: big curly or afro
+  hair = curly; open hair to the chin or shoulders = shoulder; open hair below the shoulders = long;
+  hair tied back in a tail = ponytail; a single plait = braid; a knot on top = bun.
   Visible trims: a high or white collar = collar=#hex, white sleeve cuffs = cuffs=#hex, a belt or
   waistband = belt=#hex.
   A visible fabric pattern goes after the colour: top=coat:#2a2a30:pinstripe (also plaid, denim, knit,
