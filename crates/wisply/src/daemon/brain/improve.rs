@@ -104,8 +104,9 @@ fn read_log(home: &Path, since: &str) -> Vec<Run> {
     rows
 }
 
+/// The first line says what went wrong; the lines below it list what this one page had.
 fn shape(err: &str) -> String {
-    let s = QUOTED.replace_all(err, "\"x\"");
+    let s = QUOTED.replace_all(err.lines().next().unwrap_or(""), "\"x\"");
     let s = REF.replace_all(&s, "ref");
     NUM.replace_all(&s, "n").trim().to_string()
 }
@@ -224,6 +225,8 @@ mod tests {
     #[test]
     fn errors_are_grouped_by_shape_with_advice() {
         assert_eq!(shape("nothing matches \"Save 2\" on e12 after 300 ms"), "nothing matches \"x\" on ref after n ms");
+        let null = "js: TypeError: Cannot read properties of null (reading 'click')";
+        assert_eq!(shape(&format!("{null}\nfinds nothing now: #a | .b")), null);
         let home = std::env::temp_dir().join(format!("lt-improve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
