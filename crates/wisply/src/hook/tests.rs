@@ -105,10 +105,10 @@ fn exact_reads_listings_and_own_commands_stay_whole() {
         "grep -rl foo src",
         "echo hi\ncat notes.md",
     ] {
-        assert_eq!(untouchable(cmd), Some("exact"), "{cmd}");
+        assert_eq!(untouchable(cmd).map(|u| u.0), Some("exact"), "{cmd}");
     }
     for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Lighting/bin/lighting.exe\" recall x", "lighting snap"] {
-        assert_eq!(untouchable(cmd), Some("own"), "{cmd}");
+        assert_eq!(untouchable(cmd).map(|u| u.0), Some("own"), "{cmd}");
     }
     for cmd in
         ["npm test", "tail -100 server.log", "cargo build 2>&1 | tail -80", "cat a.log && grep x b.log", "python x.py"]
@@ -119,6 +119,12 @@ fn exact_reads_listings_and_own_commands_stay_whole() {
     let (reply, _) = run(&bash_event(&session(false), "cat big.rs", &big_log()), &paths, Instant::now(), SLOW_CI);
     assert!(reply.is_none());
     assert_eq!(logged(&paths)[0]["act"], "exact");
+    assert_eq!(
+        (logged(&paths)[0]["cmd"].as_str(), logged(&paths)[0]["why"].as_str()),
+        (Some("cat"), Some("file read"))
+    );
+    assert_eq!(untouchable("rtk git diff").map(|u| u.1), Some("diff"));
+    assert_eq!(untouchable("ls -la").map(|u| u.1), Some("listing"));
 }
 
 #[test]

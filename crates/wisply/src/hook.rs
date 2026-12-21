@@ -247,6 +247,9 @@ fn bash(
     let Some(stdout) = response.get("stdout").and_then(Value::as_str) else { return act(entry, "shape") };
     let chars = stdout.chars().count();
     entry.insert("in".into(), json!(chars));
+    if chars > MIN_CHARS {
+        entry.insert("cmd".into(), json!(head::head(cmd)));
+    }
     if response.get("isImage").and_then(Value::as_bool) == Some(true) {
         return act(entry, "image");
     }
@@ -254,8 +257,11 @@ fn bash(
         entry.insert("ref".into(), json!(name));
         return act(entry, "reload");
     }
-    if let Some(why) = untouchable(cmd) {
-        return act(entry, why);
+    if let Some((kept, why)) = untouchable(cmd) {
+        if chars > MIN_CHARS {
+            entry.insert("why".into(), json!(why));
+        }
+        return act(entry, kept);
     }
     if chars <= MIN_CHARS {
         return act(entry, "small");
@@ -356,14 +362,16 @@ fn keep(dir: &Path, file: &Path, text: &str) -> io::Result<()> {
     }
 }
 
-fn untouchable(cmd: &str) -> Option<&'static str> {
+/// The act of a command whose output stays whole, with the reason `wisply insight` shows for it.
+fn untouchable(cmd: &str) -> Option<(&'static str, &'static str)> {
     if OWN.is_match(cmd) {
-        Some("own")
-    } else if DIFF.is_match(cmd)
-        || LISTING.is_match(cmd)
-        || FILE_READ.captures_iter(cmd).any(|c| !LOGISH.is_match(&c[1]))
-    {
-        Some("exact")
+        Some(("own", "Wisply's own answer"))
+    } else if DIFF.is_match(cmd) {
+        Some(("exact", "diff"))
+    } else if LISTING.is_match(cmd) {
+        Some(("exact", "listing"))
+    } else if FILE_READ.captures_iter(cmd).any(|c| !LOGISH.is_match(&c[1])) {
+        Some(("exact", "file read"))
     } else {
         None
     }
@@ -485,6 +493,9 @@ fn unix_ms() -> u64 {
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
+
+#[path = "hook/head.rs"]
+mod head;
 
 #[cfg(test)]
 #[path = "hook/tools.rs"]
