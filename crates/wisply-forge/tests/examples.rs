@@ -94,7 +94,7 @@ fn full_build_writes_textured_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/barrel.forge")).unwrap();
     let outs: Vec<_> = ["glb", "fbx", "obj", "stl", "3mf"].iter().map(|e| dir.join(format!("barrel.{e}"))).collect();
-    let opts = pipeline::BuildOpts { outs: outs.clone(), png: Some(dir.join("barrel.png")), ..Default::default() };
+    let opts = pipeline::BuildOpts { outs: outs.clone(), png: Some(dir.join("barrel.png")) };
     let r = pipeline::build("barrel.forge", &src, &opts);
     assert!(r.ok, "{:?}", r.diags);
     let g = glb::read(&std::fs::read(&outs[0]).unwrap()).unwrap();

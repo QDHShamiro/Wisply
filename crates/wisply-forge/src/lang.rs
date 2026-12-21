@@ -311,7 +311,6 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         // `sphere 0.5 & box 0.3 0.2 0.1`: a boolean written on the same line starts its own body line
         let is_shape =
             |t: &Tok| PRIM_NAMES.contains(&t.s.split('(').next().unwrap_or("").to_ascii_lowercase().as_str());
-        let mut toks = toks;
         while let Some(j) = (2..toks.len().saturating_sub(1))
             .rev()
             .find(|&j| matches!(toks[j].s.as_str(), "-" | "&" | "+") && is_shape(&toks[j + 1]) && is_shape(&toks[0]))
