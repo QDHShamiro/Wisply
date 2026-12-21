@@ -197,3 +197,38 @@ fn an_old_word_index_loses_its_prefix_part_and_still_finds_notes() {
     assert_eq!(hit, id);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_version_number_finds_its_note() {
+    let dir = home("version");
+    let mut s = Store::open(&dir).unwrap();
+    let new =
+        |title: &'static str| NewNote { project: "", kind: "fact", title, body: "", source: "user", session: "s1" };
+    let want = s.add_note(&new("Lighting v2.0.0 compatibility with old configs")).unwrap().unwrap();
+    s.add_note(&new("Lighting release notes for the next build")).unwrap().unwrap();
+    let hits = s.search("Lighting 2.0.0", "", 5, None, 0.0).unwrap();
+    assert_eq!(hits.first().map(|h| h.note.id), Some(want), "the version must pick the note that names it");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_named_day_lifts_the_notes_of_that_day_and_the_two_after() {
+    let dir = home("dated");
+    let mut s = Store::open(&dir).unwrap();
+    let new =
+        |title: &'static str| NewNote { project: "", kind: "fact", title, body: "", source: "user", session: "s1" };
+    let early = s.add_note(&new("AsyncRust structures ported")).unwrap().unwrap();
+    let late = s.add_note(&new("AsyncRust structures ported again")).unwrap().unwrap();
+    let day = |m: u32, d: u32| -> f64 {
+        let now = now();
+        let [_, nm, nd, ..] = local_parts(now);
+        now - f64::from(nm * 31 + nd - (m * 31 + d)) * 86_400.0
+    };
+    let [_, m, d, ..] = local_parts(now());
+    let (qm, qd) = if d > 10 { (m, d - 8) } else { (m, d) };
+    s.db.execute("update notes set updated = ?1 where id = ?2", params![day(qm, qd) + 86_400.0, early]).unwrap();
+    s.db.execute("update notes set updated = ?1 where id = ?2", params![day(qm, qd) + 5.0 * 86_400.0, late]).unwrap();
+    let hits = s.search(&format!("was wurde am {qd:02}.{qm:02}. bei AsyncRust gemacht"), "", 5, None, 0.0).unwrap();
+    assert_eq!(hits.first().map(|h| h.note.id), Some(early), "a note saved a day after the named day comes first");
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -54,13 +54,67 @@ pub fn terms(query: &str) -> Vec<String> {
         .filter(|t| t.chars().count() >= MIN_TERM && seen.insert(t.to_string()))
         .map(String::from)
         .collect();
-    let kept: Vec<String> =
+    let days = dates(query);
+    let mut kept: Vec<String> =
         all.iter().filter(|t| !stop_word(t) && !EXTRA_STOP.contains(&t.as_str())).cloned().collect();
+    for v in versions(&lower) {
+        let day = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+        let is_day = matches!(day[..], [d, m] | [d, m, _] if days.contains(&(m, d)));
+        if !is_day && !kept.contains(&v) {
+            kept.push(v);
+        }
+    }
     if kept.is_empty() { all } else { kept }
 }
 
 fn has(hay: &str, term: &str) -> bool {
+    if term.contains('.') {
+        return versions(hay).iter().any(|v| v.starts_with(term));
+    }
     hay.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(term))
+}
+
+/// Version numbers such as `2.0.0` or `v1.21.11`, as one word without the `v`: split at the dots their parts are
+/// too short to count, so a question about a version found nothing by its number.
+pub fn versions(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let free = |i: usize| i == 0 || !c[i - 1].is_alphanumeric();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        let starts = c[i].is_ascii_digit() && (free(i) || (i >= 1 && matches!(c[i - 1], 'v' | 'V') && free(i - 1)));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        let mut dots = 0;
+        while i < c.len() && (c[i].is_ascii_digit() || (c[i] == '.' && c.get(i + 1).is_some_and(char::is_ascii_digit)))
+        {
+            dots += usize::from(c[i] == '.');
+            i += 1;
+        }
+        if dots > 0 && c.get(i).is_none_or(|n| !n.is_alphanumeric()) {
+            let v: String = c[from..i].iter().collect();
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// Days a question names (`03.11.`, `3.11.2026`, `2026-11-03`) as (month, day).
+pub fn dates(query: &str) -> Vec<(u32, u32)> {
+    static DMY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|[^\d.])(\d{1,2})\.(\d{1,2})\.(?:\d{4})?").expect("date regex"));
+    static ISO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{4}-(\d{2})-(\d{2})\b").expect("iso regex"));
+    let num = |s: &str| s.parse::<u32>().unwrap_or(0);
+    let mut out: Vec<(u32, u32)> = DMY.captures_iter(query).map(|m| (num(&m[2]), num(&m[1]))).collect();
+    out.extend(ISO.captures_iter(query).map(|m| (num(&m[1]), num(&m[2]))));
+    out.retain(|&(m, d)| (1..=12).contains(&m) && (1..=31).contains(&d));
+    out.dedup();
+    out
 }
 
 pub fn groups(terms: &[String]) -> Vec<Group> {
@@ -441,5 +495,14 @@ mod tests {
         ];
         let kept: Vec<i64> = fold(hits, 8).iter().map(|h| h.note.id).collect();
         assert_eq!(kept, [1, 3]);
+    }
+
+    #[test]
+    fn versions_and_days_are_read_whole() {
+        assert_eq!(versions("Lighting v2.0.0 and 1.21.11, not ab1.2 or 3"), ["2.0.0", "1.21.11"]);
+        assert_eq!(dates("was wurde am 03.11. gemacht, und 2026-10-28?"), [(11, 3), (10, 28)]);
+        assert!(dates("version 1.21.11 und 0.8").is_empty(), "a version is no day");
+        let t = terms("wann wurde Lighting 2.0.0 am 03.11. veröffentlicht");
+        assert!(t.contains(&"2.0.0".to_string()) && !t.iter().any(|w| w == "03.11"), "{t:?}");
     }
 }

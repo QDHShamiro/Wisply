@@ -104,6 +104,9 @@ fn words(text: &str, mut each: impl FnMut(String)) {
         }
     }
     flush(&mut word, &mut each);
+    for v in super::rank::versions(text) {
+        each(stem_word(&v));
+    }
 }
 
 impl NoteIndex {
