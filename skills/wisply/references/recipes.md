@@ -39,6 +39,7 @@ Only when the user asked for it. Afterwards `wisply open <url>` goes back to Wis
 - Direct URLs beat typing into search boxes: `wisply open "github.com/search?q=wisply&type=repositories"`.
 - `wisply scroll --until "Next page"` scrolls in one call.
 - `wisply snap -f "price"` instead of reading the whole page.
+- `wisply read <url> -q "question"` on a long page keeps the top and the parts with the question's words (about a tenth of the text, a few ms, no model) and names the file with the whole page.
 
 ## Desktop app flow
 ```
