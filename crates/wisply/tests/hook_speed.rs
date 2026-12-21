@@ -1,8 +1,13 @@
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::time::Instant;
+
+use serde_json::Value;
+
+const CLIENT: &str = env!("CARGO_BIN_EXE_wisply");
+const HOOKS: &str = include_str!("../../../hooks/hooks.json");
 
 const REPS: usize = 25;
 const SMALLEST_REAL: u64 = 3000;
@@ -83,7 +88,7 @@ fn hook_process_time() {
             })
             .to_string();
             let t = Instant::now();
-            let mut child = Command::new(env!("CARGO_BIN_EXE_wisply"))
+            let mut child = Command::new(CLIENT)
                 .args(["hook", "post"])
                 .env("WISPLY_HOME", &home)
                 .stdin(Stdio::piped())
@@ -113,4 +118,206 @@ fn hook_process_time() {
         all[((all.len() - 1) as f64 * 0.95).round() as usize]
     );
     let _ = fs::remove_dir_all(&home);
+}
+
+/// A Claude folder with the plugin installed in it, next to an empty Wisply home.
+struct Corner(PathBuf);
+
+impl Corner {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("wisply-hooks-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let corner = Corner(dir);
+        fs::create_dir_all(corner.root().join("hooks")).expect("plugin");
+        fs::create_dir_all(corner.home()).expect("home");
+        fs::write(corner.home().join("v3"), "").expect("marker");
+        fs::write(corner.hooks(), HOOKS).expect("hooks");
+        corner
+    }
+
+    fn root(&self) -> PathBuf {
+        self.0.join("claude").join("plugins").join("wisply")
+    }
+
+    fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+
+    fn hooks(&self) -> PathBuf {
+        self.root().join("hooks").join("hooks.json")
+    }
+
+    fn entry(&self, event: &str) -> Value {
+        let all: Value = serde_json::from_str(&fs::read_to_string(self.hooks()).expect("hooks")).expect("json");
+        all["hooks"][event][0]["hooks"][0].clone()
+    }
+
+    fn command(&self, exe: impl AsRef<std::ffi::OsStr>, args: &[&str], claude: &str) -> Command {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
+            .env("CLAUDE_PLUGIN_ROOT", self.root())
+            .env("AI_AGENT", claude)
+            .env("WISPLY_HOME", self.home())
+            .env("WISPLY_BIN", Path::new(CLIENT).parent().expect("bin"))
+            .env_remove("WISPLY_CLIENT")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .stdin(Stdio::null());
+        cmd
+    }
+
+    fn run(&self, args: &[&str], claude: &str) -> Output {
+        self.command(CLIENT, args, claude).output().expect("client")
+    }
+}
+
+impl Drop for Corner {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const NEW: &str = "claude-code_2-1-354_harness";
+const OLD: &str = "claude-code_2-1-138_harness";
+
+fn quiet(out: &Output) -> bool {
+    out.status.success() && out.stdout.is_empty() && out.stderr.is_empty()
+}
+
+fn shell() -> Option<PathBuf> {
+    if cfg!(windows) {
+        let git = PathBuf::from(std::env::var_os("ProgramFiles")?).join("Git").join("bin").join("bash.exe");
+        return git.is_file().then_some(git);
+    }
+    Some("sh".into())
+}
+
+fn piped(mut cmd: Command, input: &str) -> Output {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn");
+    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    child.wait_with_output().expect("wait")
+}
+
+fn long_bash(id: &str) -> String {
+    let log = (0..3000).map(|i| format!("[12:00:{:02} INFO]: tick {i}", i % 60)).collect::<Vec<_>>().join("\n");
+    serde_json::json!({
+        "session_id": session(), "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": id,
+        "tool_input": {"command": "npm test 2>&1"},
+        "tool_response": {"stdout": log, "stderr": "", "interrupted": false, "isImage": false}
+    })
+    .to_string()
+}
+
+#[test]
+fn the_first_session_takes_the_shell_out_of_every_later_hook_call() {
+    let corner = Corner::new("direct");
+    assert!(quiet(&corner.run(&["hook", "start"], NEW)));
+    for event in ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"] {
+        let entry = corner.entry(event);
+        let exe = PathBuf::from(entry["command"].as_str().expect("command"));
+        assert_eq!(exe.canonicalize().expect("exe"), Path::new(CLIENT).canonicalize().expect("client"), "{event}");
+        assert!(entry["args"].as_array().is_some_and(|a| !a.is_empty()), "{event}");
+    }
+    assert!(corner.entry("SessionStart")["args"].is_null());
+    let entry = corner.entry("PostToolUse");
+    let direct = corner.command(entry["command"].as_str().expect("command"), &["hook", "post"], NEW);
+    let direct = piped(direct, &long_bash("toolu_a"));
+    assert!(String::from_utf8_lossy(&direct.stdout).contains("squeezed"), "{direct:?}");
+    if let Some(sh) = shell() {
+        let shipped: Value = serde_json::from_str(HOOKS).expect("json");
+        let line = shipped["hooks"]["PostToolUse"][0]["hooks"][0]["command"].as_str().expect("line");
+        let name = Path::new(CLIENT).file_name().expect("name");
+        fs::create_dir_all(corner.home().join("bin")).expect("bin");
+        fs::copy(CLIENT, corner.home().join("bin").join(name)).expect("copy");
+        let mut by_shell = corner.command(sh, &["-c", line], NEW);
+        by_shell.env("WISPLY_CLIENT", name);
+        assert_eq!(piped(by_shell, &long_bash("toolu_a")).stdout, direct.stdout);
+    }
+}
+
+#[test]
+fn a_claude_code_without_args_gets_the_shipped_hooks_back() {
+    let corner = Corner::new("old");
+    corner.run(&["hook", "start"], NEW);
+    assert!(corner.entry("PreToolUse")["args"].is_array());
+    assert!(quiet(&corner.run(&[], OLD)), "it starts the bare program");
+    corner.run(&["hook", "start"], OLD);
+    assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
+    corner.run(&["hook", "start"], NEW);
+    assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
+}
+
+#[test]
+fn a_client_outside_of_wisply_bin_leaves_the_hooks_alone() {
+    let corner = Corner::new("other");
+    let mut start = corner.command(CLIENT, &["hook", "start"], NEW);
+    assert!(quiet(&start.env("WISPLY_BIN", corner.home()).output().expect("client")));
+    assert!(quiet(&start.env_remove("WISPLY_BIN").output().expect("client")));
+    assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
+}
+
+#[test]
+fn a_direct_hook_hands_over_to_the_client_of_wisply_home() {
+    let corner = Corner::new("home");
+    fs::remove_file(corner.home().join("v3")).expect("marker");
+    let bin = corner.home().join("bin");
+    let other = bin.join(Path::new(CLIENT).file_name().expect("name"));
+    fs::create_dir_all(&bin).expect("bin");
+    fs::copy(CLIENT, &other).expect("copy");
+    let out = corner.run(&["hook", "stop"], NEW);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains(&format!("is missing next to {}", other.display())), "{said}");
+    assert_eq!(out.status.code(), Some(127));
+}
+
+#[test]
+fn the_shipped_hooks_stay_quiet_without_a_client() {
+    let Some(sh) = shell() else { return };
+    let corner = Corner::new("none");
+    let shipped: Value = serde_json::from_str(HOOKS).expect("json");
+    let kept = corner.hooks().with_file_name("hooks.shell.json");
+    fs::write(corner.hooks(), "{}").expect("live");
+    fs::write(&kept, HOOKS).expect("shipped");
+    for (event, groups) in shipped["hooks"].as_object().expect("events") {
+        for hook in groups.as_array().expect("groups").iter().flat_map(|g| g["hooks"].as_array().expect("hooks")) {
+            let line = hook["command"].as_str().expect("line");
+            let mut cmd = corner.command(&sh, &["-c", line], NEW);
+            assert!(quiet(&cmd.env("WISPLY_BIN", corner.home()).output().expect("shell")), "{event}: {line}");
+        }
+    }
+    assert!(!kept.exists());
+    assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
+}
+
+#[test]
+#[ignore]
+fn hook_chain_time() {
+    let Some(sh) = shell() else { return };
+    let corner = Corner::new("time");
+    let name = Path::new(CLIENT).file_name().expect("name");
+    fs::create_dir_all(corner.home().join("bin")).expect("bin");
+    fs::copy(CLIENT, corner.home().join("bin").join(name)).expect("copy");
+    let line = corner.entry("PreToolUse")["command"].as_str().expect("line").to_string();
+    let exe = corner.home().join("bin").join(name);
+    let event =
+        r#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+    let time = |make: &dyn Fn() -> Command| {
+        let mut ms: Vec<f64> = (0..REPS + 3)
+            .map(|_| {
+                let started = Instant::now();
+                assert!(piped(make(), event).status.success());
+                started.elapsed().as_secs_f64() * 1000.0
+            })
+            .skip(3)
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 2]
+    };
+    let by_shell = time(&|| {
+        let mut cmd = corner.command(&sh, &["-c", &line], NEW);
+        cmd.env("WISPLY_CLIENT", name);
+        cmd
+    });
+    let direct = time(&|| corner.command(&exe, &["hook", "post"], NEW));
+    println!("one hook call, median of {REPS}: shell {by_shell:.1} ms, direct {direct:.1} ms");
 }

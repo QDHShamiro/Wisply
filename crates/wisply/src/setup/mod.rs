@@ -4,6 +4,7 @@ mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
 mod migrate;
 pub(crate) mod models;
@@ -270,6 +271,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
+        if hooks::direct(&exe) {
+            println!("the Wisply hooks of Claude Code start without a shell from the next session on");
+        }
         let _ = installed(home, &exe, &["status"]);
         if let Some(line) = crate::daemon::sync_auto(home) {
             println!("{line}");
@@ -428,6 +432,9 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     }
     if global {
         place::unregister();
+        if hooks::restore() {
+            println!("the Wisply hooks of Claude Code are back to the shipped file");
+        }
         let file = claude_env::settings_file();
         match claude_env::unpoint(&file) {
             Ok(true) => println!("removed WISPLY_BIN from {}", file.display()),

@@ -7,6 +7,7 @@ mod filelock;
 mod goalbrake;
 mod headless;
 mod hook;
+mod hookform;
 mod host;
 mod job;
 mod jobhint;
