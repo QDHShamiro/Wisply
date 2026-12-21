@@ -21,6 +21,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A read-tracking entry is no longer lost when another hook of the same session holds the file for more than a
   second; it waits in a `.part` file beside it and the next writer folds it in. This also made a test fail now
   and then.
+- A routine is no longer offered as "can finish this in one call" when everything it has left is blank (`click
+  {item}`, `click {item2}`): it saved nothing and pulled the agent off its task.
 
 ## [5.4.0] - 2026-12-21
 

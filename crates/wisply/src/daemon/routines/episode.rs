@@ -216,38 +216,58 @@ fn hint(d: &Daemon, ctx: &mut Ctx) {
         if r["flaky"] == true || ctx.ep.hinted.contains(&name) || need.is_empty() {
             continue;
         }
-        for start in (0..steps.len()).rev() {
-            let Some(mut got) = match_step(&need[0], &steps[start]) else { continue };
-            let (mut k, mut ok) = (1, true);
-            for s in &steps[start + 1..] {
-                if k >= need.len() {
-                    ok = false;
-                    break;
-                }
-                let mut m = match_step(&need[k], s);
-                if m.is_none()
-                    && need[k]["optional"] == true
-                    && k + 1 < need.len()
-                    && match_step(&need[k + 1], s).is_some()
-                {
-                    k += 1;
-                    m = match_step(&need[k], s);
-                }
-                let Some(m) = m else {
-                    ok = false;
-                    break;
-                };
-                got.extend(m);
-                k += 1;
-            }
-            let left = need[k..].iter().filter(|s| s["optional"] != true).count();
-            let typed: usize = need[..k].iter().map(literal).sum();
-            if ok && left >= HINT_LEFT && typed >= HINT_LITERAL {
-                d.hosts.event(format!("routine {name} can finish this in one call: {}", usage(&r, &got)));
-                ctx.ep.hinted.insert(name);
-                return;
-            }
-            break;
+        if let Some(got) = offer(&need, steps) {
+            d.hosts.event(format!("routine {name} can finish this in one call: {}", usage(&r, &got)));
+            ctx.ep.hinted.insert(name);
+            return;
         }
+    }
+}
+
+/// The values to offer routine `need` with when the steps done so far are its start, None when it is no help. It must
+/// leave at least two steps, the steps done must have typed something, and what is left must name something: a rest
+/// of bare blanks (click {item}, click {item2}) would only tell the agent to fill in everything itself.
+fn offer(need: &[Value], steps: &[Value]) -> Option<BTreeMap<String, String>> {
+    for start in (0..steps.len()).rev() {
+        let Some(mut got) = match_step(&need[0], &steps[start]) else { continue };
+        let mut k = 1;
+        for s in &steps[start + 1..] {
+            if k >= need.len() {
+                return None;
+            }
+            let mut m = match_step(&need[k], s);
+            if m.is_none() && need[k]["optional"] == true && k + 1 < need.len() && match_step(&need[k + 1], s).is_some()
+            {
+                k += 1;
+                m = match_step(&need[k], s);
+            }
+            got.extend(m?);
+            k += 1;
+        }
+        let left = need[k..].iter().filter(|s| s["optional"] != true).count();
+        let typed: usize = need[..k].iter().map(literal).sum();
+        let named: usize = need[k..].iter().map(literal).sum();
+        return (left >= HINT_LEFT && typed >= HINT_LITERAL && named > 0).then_some(got);
+    }
+    None
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    fn step(cmd: &str, arg: &str) -> Value {
+        json!({"cmd": cmd, "args": [arg], "flags": {}})
+    }
+
+    #[test]
+    fn a_routine_whose_rest_is_only_blanks_is_not_offered() {
+        let blanks = [step("focus", "app:Modrinth App"), step("click", "{item}"), step("click", "{item2}")];
+        assert_eq!(offer(&blanks, &[step("focus", "app:Modrinth App")]), None);
+        let named = [step("focus", "app:Modrinth App"), step("click", "Instances"), step("click", "Restart")];
+        assert!(offer(&named, &[step("focus", "app:Modrinth App")]).is_some(), "a rest that names its clicks still is");
+        let search =
+            [step("open", "https://example.com/produkte/suche"), step("type", "{query}"), step("click", "Suchen")];
+        assert!(offer(&search, &[step("open", "https://example.com/produkte/suche")]).is_some());
     }
 }
