@@ -257,10 +257,16 @@ pub fn finalize(raw: &Raw, crease_deg: f32, tile: f32) -> Mesh {
     }
     let mut fill = cnt.clone();
     let mut adj = vec![0u32; nt * 3];
+    // adj holds corner ids (face * 3 + corner); the corner angles are computed once
+    let mut ang = vec![0.0f32; nt * 3];
     for (fi, t) in raw.tri.iter().enumerate() {
-        for &v in t {
-            adj[fill[v as usize] as usize] = fi as u32;
+        for (ci, &v) in t.iter().enumerate() {
+            adj[fill[v as usize] as usize] = (fi * 3 + ci) as u32;
             fill[v as usize] += 1;
+            let p0 = raw.pos[v as usize];
+            let e1 = (raw.pos[t[(ci + 1) % 3] as usize] - p0).norm();
+            let e2 = (raw.pos[t[(ci + 2) % 3] as usize] - p0).norm();
+            ang[fi * 3 + ci] = e1.dot(e2).clamp(-1.0, 1.0).acos();
         }
     }
     let cos_c = crease_deg.to_radians().cos();
@@ -284,17 +290,11 @@ pub fn finalize(raw: &Raw, crease_deg: f32, tile: f32) -> Mesh {
         for &v in t {
             let mut n = V3::ZERO;
             for k in cnt[v as usize]..cnt[v as usize + 1] {
-                let g = adj[k as usize] as usize;
+                let c = adj[k as usize] as usize;
+                let g = c / 3;
                 if funit[g].dot(fu) >= cos_c {
-                    // angle weighting at this corner
-                    let tg = raw.tri[g];
-                    let ci = tg.iter().position(|&x| x == v).unwrap_or(0);
-                    let p0 = raw.pos[v as usize];
-                    let e1 = (raw.pos[tg[(ci + 1) % 3] as usize] - p0).norm();
-                    let e2 = (raw.pos[tg[(ci + 2) % 3] as usize] - p0).norm();
-                    let ang = e1.dot(e2).clamp(-1.0, 1.0).acos();
                     // area x angle weighting: big flat faces dominate thin fillet/bevel strips
-                    n += fnrm[g] * ang;
+                    n += fnrm[g] * ang[c];
                 }
             }
             let n = if n.len() < 1e-12 { fu } else { n.norm() };

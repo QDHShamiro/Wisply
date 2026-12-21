@@ -251,6 +251,8 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         mats.push(material::resolve(spec));
         mats.len() - 1
     };
+    let t0 = std::time::Instant::now();
+    let prof = std::env::var_os("FORGE_PROF").is_some();
     // mesh parts in parallel (each part independent)
     let raws: Vec<Vec<(usize, Raw, bool)>> = {
         let parts = &scene.parts;
@@ -258,6 +260,9 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         let unit = scene_size(scene);
         parts.par_iter().map(|p| mesh_part_groups(p, unit)).collect()
     };
+    if prof {
+        eprintln!("parts meshed {:?}", t0.elapsed());
+    }
     let mut nodes = Vec::new();
     for (pi, part) in scene.parts.iter().enumerate() {
         let groups = &raws[pi];
@@ -278,14 +283,37 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
         }
         let closed = by_mat.iter().all(|(_, r)| r.is_closed());
         let pos = part.pivot.unwrap_or_else(|| if b.is_empty() { V3::ZERO } else { b.center() });
-        let mut prims = Vec::new();
-        for (mi, mut r) in by_mat {
-            r.transform(&Xf::translate(-pos));
-            let tile = mats[mi].tile;
-            let crease = if any_sdf { 50.0 } else { 60.0 };
-            prims.push(Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, tile) });
-        }
-        nodes.push(Node { name: part.name.clone(), parent: None, pos, prims, closed, sdf: any_sdf });
+        let jobs: Vec<(usize, Raw)> = by_mat
+            .into_iter()
+            .map(|(mi, mut r)| {
+                r.transform(&Xf::translate(-pos));
+                (mi, r)
+            })
+            .collect();
+        nodes
+            .push((Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf }, jobs));
+    }
+    if prof {
+        eprintln!("grouped {:?}", t0.elapsed());
+    }
+    // normals, uvs and tangents of every primitive in parallel
+    let mut nodes: Vec<Node> = {
+        use rayon::prelude::*;
+        let mats = &mats;
+        nodes
+            .into_par_iter()
+            .map(|(mut n, jobs)| {
+                let crease = if n.sdf { 50.0 } else { 60.0 };
+                n.prims = jobs
+                    .into_par_iter()
+                    .map(|(mi, r)| Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, mats[mi].tile) })
+                    .collect();
+                n
+            })
+            .collect()
+    };
+    if prof {
+        eprintln!("finalized {:?}", t0.elapsed());
     }
     // hierarchy
     for (i, part) in scene.parts.iter().enumerate() {

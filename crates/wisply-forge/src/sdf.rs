@@ -320,25 +320,19 @@ fn part_features(part: &Part) -> V3 {
             let iso = b.prim.min_feature() * s;
             let mut f = V3::splat(iso);
             if let Some(l) = local {
-                // world axis of every local axis, if the copy is a (scaled) axis permutation
-                let mut map = [usize::MAX; 3];
-                let mut sc = [0.0f32; 3];
+                // every world axis gets the smallest local extent that leans into it
+                // (a permutation keeps the exact widths, a turn about Y keeps the thin Y)
+                let mut w = [f32::MAX; 3];
                 for j in 0..3 {
                     let col = [c.m[0][j], c.m[1][j], c.m[2][j]];
                     let len = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt();
-                    if let Some(r) = (0..3).find(|&r| col[r].abs() >= len * 0.9995) {
-                        map[j] = r;
-                        sc[j] = len;
+                    for r in 0..3 {
+                        if col[r].abs() > len * 0.02 {
+                            w[r] = w[r].min(l[j] * len);
+                        }
                     }
                 }
-                if map.iter().all(|&r| r < 3) && map[0] != map[1] && map[1] != map[2] && map[0] != map[2] {
-                    let mut w = [0.0f32; 3];
-                    for j in 0..3 {
-                        w[map[j]] = l[j] * sc[j];
-                    }
-                    // a cylinder is round: its two radial axes need the smaller of the two widths
-                    f = v3(w[0], w[1], w[2]).max(V3::splat(iso));
-                }
+                f = v3(w[0], w[1], w[2]).max(V3::splat(iso));
             }
             feat = feat.min(f);
         }
@@ -943,11 +937,29 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
     let mut pos = raw.pos.clone();
     let mut tris = raw.tri.clone();
     let mut alive = vec![true; tris.len()];
-    let mut vt: Vec<Vec<u32>> = vec![Vec::new(); nv];
+    // faces around every vertex in one flat array, `cap` slots per vertex (no small allocations,
+    // so parallel slabs do not fight over the allocator)
+    let mut vn = vec![0u32; nv];
+    for t in &tris {
+        for &v in t {
+            vn[v as usize] += 1;
+        }
+    }
+    let cap = vn.iter().copied().max().unwrap_or(0) as usize + 12;
+    vn.fill(0);
+    let mut vd = vec![0u32; nv * cap];
     for (i, t) in tris.iter().enumerate() {
         for &v in t {
-            vt[v as usize].push(i as u32);
+            let v = v as usize;
+            vd[v * cap + vn[v] as usize] = i as u32;
+            vn[v] += 1;
         }
+    }
+    macro_rules! vt {
+        ($v:expr) => {{
+            let v = $v as usize;
+            &vd[v * cap..v * cap + vn[v] as usize]
+        }};
     }
     let mut q = vec![Quad::default(); nv];
     for t in &tris {
@@ -1017,7 +1029,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         // faces sharing a-b
         let mut shared = [0u32; 2];
         let mut ns = 0;
-        for &t in &vt[a as usize] {
+        for &t in vt!(a) {
             if alive[t as usize] && tris[t as usize].contains(&b) {
                 if ns < 2 {
                     shared[ns] = t;
@@ -1030,7 +1042,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         }
         // link condition: common neighbours == the two opposite vertices
         tick += 2;
-        for &t in &vt[a as usize] {
+        for &t in vt!(a) {
             if alive[t as usize] {
                 for &x in &tris[t as usize] {
                     seen[x as usize] = tick - 1;
@@ -1038,7 +1050,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
             }
         }
         let mut common = 0;
-        for &t in &vt[b as usize] {
+        for &t in vt!(b) {
             if alive[t as usize] {
                 for &x in &tris[t as usize] {
                     if x != a && x != b && seen[x as usize] == tick - 1 {
@@ -1051,11 +1063,15 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         if common != 2 {
             continue;
         }
+        // the merged fan must fit the slots of a
+        if vn[a as usize] as usize + vn[b as usize] as usize > cap + 2 {
+            continue;
+        }
         // no flips, no slivers
         let np = eval(&q, &pos, a, b).1;
         let mut ok = true;
         for (v, other) in [(a, b), (b, a)] {
-            for &t in &vt[v as usize] {
+            for &t in vt!(v) {
                 if !alive[t as usize] || tris[t as usize].contains(&other) {
                     continue;
                 }
@@ -1089,8 +1105,17 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         for &t in &shared {
             alive[t as usize] = false;
         }
-        let bt = std::mem::take(&mut vt[b as usize]);
-        for t in bt {
+        let (au, bu) = (a as usize, b as usize);
+        let mut n = 0;
+        for i in 0..vn[au] as usize {
+            let t = vd[au * cap + i];
+            if alive[t as usize] {
+                vd[au * cap + n] = t;
+                n += 1;
+            }
+        }
+        for i in 0..vn[bu] as usize {
+            let t = vd[bu * cap + i];
             if !alive[t as usize] {
                 continue;
             }
@@ -1099,9 +1124,11 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
                     *x = a;
                 }
             }
-            vt[a as usize].push(t);
+            vd[au * cap + n] = t;
+            n += 1;
         }
-        vt[a as usize].retain(|&t| alive[t as usize]);
+        vn[au] = n as u32;
+        vn[bu] = 0;
         pos[a as usize] = np;
         let qb = q[b as usize];
         q[a as usize].add(&qb);
@@ -1110,7 +1137,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         // refresh neighbour stamps so their old candidates with a are re-evaluated
         tick += 1;
         seen[a as usize] = tick;
-        for &t in &vt[a as usize] {
+        for &t in vt!(a) {
             for w in tris[t as usize] {
                 if seen[w as usize] == tick || locked[w as usize] {
                     continue;
