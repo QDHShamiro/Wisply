@@ -142,7 +142,7 @@ fn watched(apps: &[&str]) -> Vec<PathBuf> {
     files
 }
 
-fn claude_code(settings: &Path) {
+fn claude_code(settings: &Path, home: &Path) {
     if !settings.parent().is_some_and(Path::is_dir) {
         return;
     }
@@ -154,11 +154,11 @@ fn claude_code(settings: &Path) {
         Err(e) => println!("{e}"),
     }
     let codex = claude::agents_file();
-    let mds = std::iter::once(claude::memory_file()).chain(codex.is_file().then_some(codex));
-    for md in mds {
-        match claude::add_block(&md) {
+    let mine = (claude::memory_file(), claude::start_says_it(settings, home));
+    for (md, short) in std::iter::once(mine).chain(codex.is_file().then_some((codex, false))) {
+        match claude::add_block(&md, short) {
             Ok(true) => {
-                println!("added the Wisply rules to {} (browser and desktop work goes to Wisply)", md.display())
+                println!("wrote the Wisply rules to {} (browser and desktop work goes to Wisply)", md.display())
             }
             Ok(false) => {}
             Err(e) => println!("{e}"),
@@ -278,7 +278,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             println!("{line}");
         }
         if full {
-            claude_code(&file);
+            claude_code(&file, home);
             ai_apps(&apps, &exe);
         }
     } else {

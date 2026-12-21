@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::claude_env;
+use crate::daemon::config;
 
 /// What Claude Code needs to run Wisply without a prompt: the CLI, the CLI behind rtk and the plugin's MCP tool.
 pub const RULES: [&str; 3] = ["Bash(wisply *)", "Bash(rtk wisply *)", "mcp__plugin_wisply_wisply__wisply"];
 
-/// The Wisply rules for CLAUDE.md and AGENTS.md (same text as commands/setup.md).
+/// The Wisply rules for CLAUDE.md and AGENTS.md.
 pub const BLOCK: [&str; 6] = [
     "## Wisply",
     "- Browser/PC: the wisply skill (`wisply` command); Claude in Chrome only as a fallback.",
@@ -18,6 +19,9 @@ pub const BLOCK: [&str; 6] = [
     "  a fitting one runs with `wisply run <name> k=v`. A new one gets `--name <what-it-does>`, values `--arg k=v`.",
     "- Read a file before editing it. No polling in short loops; wait for the notification.",
 ];
+
+/// The "Several steps" lines of BLOCK: the plugin's session start says them, see `start_says_it`.
+const STEPS: std::ops::Range<usize> = 3..5;
 
 /// The one line older setups wrote; the block takes its place.
 const OLD_LINE: &str = "- **Browser/PC:** use the wisply skill (`wisply` command) for all browser and desktop UI work; Claude in Chrome only as a fallback.";
@@ -92,10 +96,35 @@ fn eol(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-/// Puts BLOCK at the end of the file, in place of the old one-line rule. A file that already has its own
-/// `## Wisply` part or other lines about Wisply stays as it is. Keeps the file's line endings.
-pub fn add_block(file: &Path) -> Result<bool, String> {
+/// True when each Claude Code session gets the several-steps rule from the plugin's session start hook.
+pub fn start_says_it(settings: &Path, home: &Path) -> bool {
+    let map = claude_env::load(settings).unwrap_or_default();
+    let plugins = map.get("enabledPlugins").and_then(Value::as_object);
+    let plugin = plugins.is_some_and(|p| p.iter().any(|(k, v)| k.starts_with("wisply@") && *v == true));
+    let hooks = map.get("disableAllHooks").and_then(Value::as_bool) != Some(true);
+    let cfg = config::load(home);
+    plugin && hooks && config::on(&cfg, "memory") && config::on(&cfg, "codemode")
+}
+
+fn block(short: bool) -> Vec<&'static str> {
+    BLOCK.iter().enumerate().filter(|(i, _)| !short || !STEPS.contains(i)).map(|(_, l)| *l).collect()
+}
+
+fn find(lines: &[&str], block: &[&str]) -> Option<usize> {
+    lines.windows(block.len()).position(|w| w.iter().map(|l| l.trim_end()).eq(block.iter().copied()))
+}
+
+/// Puts the block at the end of the file, in place of the old one-line rule. A block setup wrote before is changed
+/// to the wanted length; a file with other lines about Wisply stays as it is. Keeps the file's line endings.
+pub fn add_block(file: &Path, short: bool) -> Result<bool, String> {
     let text = read(file)?;
+    let (wanted, other) = (block(short), block(!short));
+    let mut lines: Vec<&str> = text.lines().collect();
+    if let Some(at) = find(&lines, &other) {
+        lines.splice(at..at + other.len(), wanted);
+        write(file, &lines, eol(&text))?;
+        return Ok(true);
+    }
     if text.lines().any(|l| l.trim_end() != OLD_LINE && l.to_lowercase().contains("wisply")) {
         return Ok(false);
     }
@@ -106,18 +135,19 @@ pub fn add_block(file: &Path) -> Result<bool, String> {
     if !lines.is_empty() {
         lines.push("");
     }
-    lines.extend(BLOCK);
+    lines.extend(wanted);
     write(file, &lines, eol(&text))?;
     Ok(true)
 }
 
-/// Takes BLOCK (or the old line) out again (uninstall); lines the user wrote stay.
+/// Takes the block (or the old line) out again (uninstall); lines the user wrote stay.
 pub fn remove_block(file: &Path) -> Result<bool, String> {
     let Ok(text) = fs::read_to_string(file) else { return Ok(false) };
     let mut lines: Vec<&str> = text.lines().collect();
     let before = lines.len();
-    if let Some(at) = lines.windows(BLOCK.len()).position(|w| w.iter().map(|l| l.trim_end()).eq(BLOCK)) {
-        lines.drain(at..at + BLOCK.len());
+    let ours = [block(false), block(true)];
+    if let Some((at, len)) = ours.iter().find_map(|b| Some((find(&lines, b)?, b.len()))) {
+        lines.drain(at..at + len);
         if at > 0 && lines[at - 1].trim().is_empty() {
             lines.remove(at - 1);
         }
@@ -177,16 +207,16 @@ mod tests {
         let file = dir.join("CLAUDE.md");
         let (crlf, lf) = (BLOCK.join("\r\n"), BLOCK.join("\n"));
         fs::write(&file, "# Me\r\n- be short").unwrap();
-        assert!(add_block(&file).unwrap());
+        assert!(add_block(&file, false).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), format!("# Me\r\n- be short\r\n\r\n{crlf}\r\n"));
-        assert!(!add_block(&file).unwrap());
+        assert!(!add_block(&file, false).unwrap());
         fs::write(&file, "- run `Wisply recall` first\n").unwrap();
-        assert!(!add_block(&file).unwrap());
+        assert!(!add_block(&file, false).unwrap());
         fs::write(&file, format!("# Me\n{OLD_LINE}\n- be short\n")).unwrap();
-        assert!(add_block(&file).unwrap());
+        assert!(add_block(&file, false).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), format!("# Me\n- be short\n\n{lf}\n"));
         fs::remove_file(&file).unwrap();
-        assert!(add_block(&file).unwrap());
+        assert!(add_block(&file, false).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), format!("{lf}\n"));
         fs::write(&file, format!("# Me\r\n\r\n{crlf}\r\n- own wisply rule\r\n")).unwrap();
         assert!(remove_block(&file).unwrap() && !remove_block(&file).unwrap());
@@ -194,6 +224,44 @@ mod tests {
         fs::write(&file, format!("# Me\n{OLD_LINE}\n")).unwrap();
         assert!(remove_block(&file).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "# Me\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_steps_rule_is_left_out_only_where_the_session_start_says_it() {
+        let home = temp("start-says");
+        let settings = home.join("settings.json");
+        let says = |json: &str, cfg: &str| {
+            fs::write(&settings, json).unwrap();
+            fs::write(home.join("config.json"), cfg).unwrap();
+            start_says_it(&settings, &home)
+        };
+        let plugin = r#"{"enabledPlugins":{"wisply@wisply":true}}"#;
+        assert!(says(plugin, "{}"));
+        assert!(!says(plugin, r#"{"memory":false}"#));
+        assert!(!says(plugin, r#"{"codemode":false}"#));
+        assert!(!says(r#"{"enabledPlugins":{"wisply@wisply":false,"other@wisply":true}}"#, "{}"));
+        assert!(!says(r#"{"enabledPlugins":{"wisply@wisply":true},"disableAllHooks":true}"#, "{}"));
+        assert!(!says("{}", "{}"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_block_setup_wrote_changes_its_length_and_own_lines_stay() {
+        let dir = temp("short");
+        let file = dir.join("CLAUDE.md");
+        let (full, short) = (block(false).join("\r\n"), block(true).join("\r\n"));
+        assert!(!short.contains("codemode") && short.contains("wisply recall") && full.contains("codemode"));
+        let around = |b: &str| format!("# Me\r\n\r\n{b}\r\n- own wisply rule\r\n");
+        fs::write(&file, around(&full)).unwrap();
+        assert!(!add_block(&file, false).unwrap());
+        assert!(add_block(&file, true).unwrap() && !add_block(&file, true).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), around(&short));
+        assert!(add_block(&file, false).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), around(&full));
+        fs::write(&file, around(&short)).unwrap();
+        assert!(remove_block(&file).unwrap() && !remove_block(&file).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Me\r\n- own wisply rule\r\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }
