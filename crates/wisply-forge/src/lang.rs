@@ -31,7 +31,7 @@ struct Def {
 
 const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
-    "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph",
+    "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph", "creature",
 ];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
@@ -178,8 +178,10 @@ pub fn synonym(w: &str) -> Option<&'static str> {
 const PROFILE_WORDS: &[&str] = &["rect", "circle", "rounded", "ngon", "star", "poly"];
 
 /// Modifiers that may stand before the shape on a body line.
-const MOD_FIRST: &[&str] =
-    &["at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring", "mat"];
+const MOD_FIRST: &[&str] = &[
+    "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
+    "mat",
+];
 
 /// Words after which `name(a, b, c)` is split into separate values.
 const SPLIT_CALLS: &[&str] = &[
@@ -334,7 +336,19 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
             && let Some(prev) = out.last_mut()
             && !matches!(
                 prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo" | "human" | "morph" | "env"
+                "let"
+                    | "set"
+                    | "def"
+                    | "use"
+                    | "model"
+                    | "origin"
+                    | "end"
+                    | "style"
+                    | "photo"
+                    | "human"
+                    | "morph"
+                    | "env"
+                    | "creature"
             )
         {
             prev.toks.extend(toks);
@@ -527,6 +541,7 @@ pub fn parse_seeded(
             seed,
             photos: Vec::new(),
             humans: Vec::new(),
+            creatures: Vec::new(),
             env: None,
         },
         cur: None,
@@ -738,6 +753,7 @@ impl Interp<'_> {
             }
             "human" | "person" if !self.defs.contains_key(t0.s.as_str()) => self.human_stmt(l),
             "morph" if !self.defs.contains_key("morph") => self.morph_stmt(l),
+            "creature" | "animal" | "dino" if !self.defs.contains_key(t0.s.as_str()) => self.creature_stmt(l),
             "part" => self.part(l),
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
@@ -1042,6 +1058,122 @@ impl Interp<'_> {
             }
         }
         self.scene.humans.push(h);
+        Ok(())
+    }
+
+    /// `creature [name] trex|raptor|longneck|horse|dragon length=12 color=#5d5a3c belly=#c8b98f
+    /// pattern=scales|stripes|spots|plain|coat[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
+    /// legs=2|4 neck=1 tail=1 leg=1 bulk=1 snout=1 jaw=1 eyes=#d6a020 hornc=#ddd at=x,y,z turn=0`
+    fn creature_stmt(&mut self, l: &Line) -> Res<()> {
+        use crate::creature::{CreatureSpec, KINDS, PATTERNS, kind_of};
+        let mut c = CreatureSpec { line: l.no as usize, name: String::new(), ..Default::default() };
+        let mut kind_set = false;
+        for t in l.toks[1..].iter().cloned() {
+            let (k, v) = match t.s.split_once('=') {
+                Some((k, v)) => (k.to_ascii_lowercase(), v.to_string()),
+                None => (t.s.to_ascii_lowercase(), String::new()),
+            };
+            let num = |me: &mut Self, v: &str| me.num(l, &Tok { s: v.to_string(), col: t.col });
+            let col = |me: &mut Self, v: &str| match parse_color(v) {
+                Some(c) => Some(c),
+                None => {
+                    me.warn(l, format!("colour '{v}' unknown, kept the default"));
+                    None
+                }
+            };
+            match k.as_str() {
+                _ if v.is_empty() && kind_of(&k).is_some() && !kind_set => {
+                    c.kind = kind_of(&k).unwrap_or("trex").to_string();
+                    kind_set = true;
+                }
+                "kind" | "type" => match kind_of(&v) {
+                    Some(x) => {
+                        c.kind = x.to_string();
+                        kind_set = true;
+                    }
+                    None => {
+                        let near = nearest(&v.to_ascii_lowercase(), KINDS.iter().copied()).unwrap_or("trex");
+                        self.warn(l, format!("creature kind '{v}' unknown, using '{near}' (kinds: {})", KINDS.join("|")));
+                        c.kind = near.to_string();
+                        kind_set = true;
+                    }
+                },
+                "length" | "size" | "len" => {
+                    let x = num(self, &v)?;
+                    if !(0.05..=200.0).contains(&x) {
+                        return Err(self.err(l, &t, "creature length is nose to tail tip in metres (0.05 .. 200)", "length=12"));
+                    }
+                    c.length = x;
+                }
+                "color" | "colour" | "skin" | "base" => c.color = col(self, &v),
+                "belly" => c.belly = col(self, &v),
+                "eyes" => c.eyes = col(self, &v),
+                "mane" | "hair" => c.mane = col(self, &v).or(Some([0.1, 0.08, 0.07])),
+                "hornc" | "horncolor" | "horn_color" => c.horn_col = col(self, &v),
+                "pattern" => {
+                    for part in v.split(':').filter(|x| !x.is_empty()) {
+                        let low = part.to_ascii_lowercase();
+                        if PATTERNS.contains(&low.as_str()) {
+                            c.pattern = Some(low);
+                        } else if let Some(x) = parse_color(part) {
+                            c.mark = Some(x);
+                        } else {
+                            let near = nearest(&low, PATTERNS.iter().copied()).unwrap_or("plain");
+                            self.warn(l, format!("pattern '{part}' unknown, using '{near}' ({})", PATTERNS.join("|")));
+                            c.pattern = Some(near.to_string());
+                        }
+                    }
+                }
+                "mark" => c.mark = col(self, &v),
+                "horns" | "crest" | "wings" => {
+                    let x = if v.is_empty() { 1.0 } else { num(self, &v)?.clamp(0.0, 3.0) };
+                    match k.as_str() {
+                        "horns" => c.horns = Some(x),
+                        "crest" => c.crest = Some(x),
+                        _ => c.wings = Some(x),
+                    }
+                }
+                "nowings" => c.wings = Some(0.0),
+                "legs" => {
+                    let x = num(self, &v)?;
+                    c.legs = Some(if x >= 3.0 { 4 } else { 2 });
+                }
+                "neck" | "tail" | "leg" | "bulk" | "snout" | "jaw" => {
+                    let x = num(self, &v)?;
+                    if !(0.0..=5.0).contains(&x) {
+                        return Err(self.err(l, &t, format!("{k} is a multiplier of the kind's own size (1 = normal)"), format!("{k}=1.3")));
+                    }
+                    match k.as_str() {
+                        "neck" => c.neck = x,
+                        "tail" => c.tail = x,
+                        "leg" => c.leg = x,
+                        "bulk" => c.bulk = x,
+                        "snout" => c.snout = x,
+                        _ => c.jaw = x,
+                    }
+                }
+                "at" => {
+                    let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if n.len() != 3 {
+                        return Err(self.err(l, &t, "at needs x,y,z", "at=0,0,0"));
+                    }
+                    c.at = crate::math::v3(n[0], n[1], n[2]);
+                }
+                "turn" | "rot" | "roty" => c.turn = num(self, &v)?,
+                _ if v.is_empty() && c.name.is_empty() => c.name = t.s.trim_matches('"').to_string(),
+                _ => self.warn(
+                    l,
+                    format!(
+                        "creature option '{}' unknown, ignored (kind length= color= belly= pattern= mark= eyes= mane= horns= crest= wings legs= neck= tail= leg= bulk= snout= jaw= hornc= at= turn=)",
+                        t.s
+                    ),
+                ),
+            }
+        }
+        if c.name.is_empty() {
+            c.name = format!("{}{}", c.kind, self.scene.creatures.len() + 1);
+        }
+        self.scene.creatures.push(c);
         Ok(())
     }
 
@@ -2137,7 +2269,11 @@ impl Interp<'_> {
                 self.diags.push(d);
             }
         }
-        if self.scene.parts.is_empty() && self.scene.humans.is_empty() && !self.diags.iter().any(|d| d.is_error()) {
+        if self.scene.parts.is_empty()
+            && self.scene.humans.is_empty()
+            && self.scene.creatures.is_empty()
+            && !self.diags.iter().any(|d| d.is_error())
+        {
             let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
             self.diags.push(d);
         }
@@ -2233,7 +2369,11 @@ mod tests {
         let r2 = parse("t.forge", src2, &|_| Err(std::io::Error::other("no")), false);
         assert!(r2.diags.iter().all(|d| !d.is_error() && !d.msg.contains("unknown")));
         let t = &r2.scene.humans[0];
-        assert!(t.collar == Some([1.0; 3]) && t.cuffs.is_some() && t.belt.is_some(), "{:?}", (t.collar, t.cuffs, t.belt));
+        assert!(
+            t.collar == Some([1.0; 3]) && t.cuffs.is_some() && t.belt.is_some(),
+            "{:?}",
+            (t.collar, t.cuffs, t.belt)
+        );
         assert_eq!((h.bottom.as_str(), h.bottom_pat.as_str()), ("jeans", "denim"));
         assert!((h.bottom_col[2] - 0xaa as f32 / 255.0).abs() < 1e-3);
     }

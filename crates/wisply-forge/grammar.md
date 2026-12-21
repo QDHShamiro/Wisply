@@ -112,6 +112,10 @@ makes it a suit; fabric `:pinstripe|plaid|denim|knit|linen|leather`), `bottom=pa
 `beard=stubble|short|full:#321`, `collar=#fff cuffs=#fff belt=#222` (trims), `necklace=#db5[:long] bow=#c22[:neck] bag=#643` (crossbody), `hat=beanie:#454`, `glasses=sun|clear:#111`, `arms=45` (0 = T-pose), `at=x,y,z
 turn=deg`, `face=photo.png@lx,ly,rx,ry,mx,my` (photo face on the head; eye, eye, mouth as fractions of the photo). `morph nose-scale-vert 0.4` after it shapes one region (list: `wisply-forge morphs`).
 
+## Creature (`creature rex trex length=12`) - rigged animal, painted bump-mapped skin
+Kinds `trex raptor longneck horse dragon`; `length=` nose to tail (m); `neck= tail= leg= bulk= snout= jaw=` (multipliers); `legs=2|4
+wings[=s] nowings horns[=s] crest[=s]`; `color= belly= eyes= mane= hornc= pattern=scales|stripes|spots|plain|coat[:#mark] at=x,y,z turn=deg`.
+
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and
 commas are fine. Missing values get defaults with a warning (`box 0.3` = cube). Typos are corrected with a warning.
@@ -145,6 +149,6 @@ part handle mat=ceramic(#2a6ab0)
 - Think in real sizes (a chair seat is 0.45 m high). Stack parts from the ground up: a part of height h
   on top of y0 gets `at 0 y0+h/2 0`; its top is y0+h. The last top must equal the total height asked for.
 - Height is always Y. "Standing upright" / "point up" means the long side goes along Y (a sword: `box 0.05 0.8 0.008`).
-- Use `round` on almost everything (0.002-0.02): real objects have soft edges.
-- Prefer `mirror`, `rep`, `ring` over copied lines (`box ... rep 4 0.1 0 0`). Keep parts few and named (seat, legs, back).
+- Use `round` on almost everything (0.002-0.02): real objects have soft edges. Prefer `mirror`, `rep`, `ring` over
+  copied lines (`box ... rep 4 0.1 0 0`). Keep parts few and named (seat, legs, back).
 - Output: `ok NAME tris=.. parts=.. mats=.. size=WxHxD 9ms` or `file:line:col: error: ... | hint: ...`.

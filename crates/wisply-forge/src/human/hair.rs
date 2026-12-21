@@ -130,7 +130,8 @@ pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
     let rows = (((top - y_end) / dy).ceil() as usize + 4).max(4);
     // the ends: long at the back, resting on the shoulders at the sides, a little ragged
     let end_of = |t: f32| {
-        let back = y_end + 0.008 * (t * 7.0).sin() + 0.005 * (t * 13.0 + 1.0).sin() - 0.04 * (1.0 - (t / 0.6).powi(2)).max(0.0);
+        let back = y_end + 0.008 * (t * 7.0).sin() + 0.005 * (t * 13.0 + 1.0).sin()
+            - 0.04 * (1.0 - (t / 0.6).powi(2)).max(0.0);
         let shoulder = (hf.neck - 0.04).max(y_end);
         back + (shoulder - back) * smooth(70f32.to_radians(), 100f32.to_radians(), t.abs())
     };
@@ -302,7 +303,14 @@ pub fn curls(shell: &Mesh, size: f32) -> Mesh {
     }
     // one low ball: an octahedron split once (32 triangles)
     let mut ball = Mesh::default();
-    let base = [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0)];
+    let base = [
+        v3(1.0, 0.0, 0.0),
+        v3(-1.0, 0.0, 0.0),
+        v3(0.0, 1.0, 0.0),
+        v3(0.0, -1.0, 0.0),
+        v3(0.0, 0.0, 1.0),
+        v3(0.0, 0.0, -1.0),
+    ];
     let faces = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
     for f in faces {
         let (a, b, c) = (base[f[0]], base[f[1]], base[f[2]]);
@@ -349,7 +357,13 @@ mod tests {
                 pts.push(v3(b.cos() * 0.18, y, b.sin() * 0.11));
             }
         }
-        let hf = HeadFrame { c: v3(0.0, 1.6, 0.0), fwd: v3(0.0, 0.0, 1.0), side: v3(1.0, 0.0, 0.0), crown: 1.71, neck: 1.45 };
+        let hf = HeadFrame {
+            c: v3(0.0, 1.6, 0.0),
+            fwd: v3(0.0, 0.0, 1.0),
+            side: v3(1.0, 0.0, 0.0),
+            crown: 1.71,
+            neck: 1.45,
+        };
         (pts, hf)
     }
 

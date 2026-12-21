@@ -351,7 +351,9 @@ pub fn read_hdr(b: &[u8]) -> Result<Map, String> {
     let mut scan = vec![[0u8; 4]; w];
     for _ in 0..h {
         let rle = (8..32768).contains(&w)
-            && data.get(pos..pos + 4).is_some_and(|q| q[0] == 2 && q[1] == 2 && ((q[2] as usize) << 8 | q[3] as usize) == w);
+            && data
+                .get(pos..pos + 4)
+                .is_some_and(|q| q[0] == 2 && q[1] == 2 && ((q[2] as usize) << 8 | q[3] as usize) == w);
         if rle {
             pos += 4;
             for c in 0..4 {
@@ -447,7 +449,10 @@ mod tests {
                     let want = if rle && x < 20 { f(0, y) } else { f(x, y) };
                     let got = m.px[y * 40 + x];
                     for k in 0..3 {
-                        assert!((got[k] - want[k]).abs() <= want.max_elem() / 100.0, "{rle} {x},{y}: {got:?} vs {want:?}");
+                        assert!(
+                            (got[k] - want[k]).abs() <= want.max_elem() / 100.0,
+                            "{rle} {x},{y}: {got:?} vs {want:?}"
+                        );
                     }
                 }
             }
@@ -490,7 +495,13 @@ mod tests {
         assert!(d.dot(s) > 0.995, "sun at {d:?}");
         assert!(lum(c) > lum(e.ambient(v3(0.0, 1.0, 0.0))), "sun {c:?}");
         // turned by 90 degrees the sun moves with the sky
-        let t = Env::new(Map::from_fn(256, 128, |d| if d.dot(s) > 0.9995 { V3::splat(5000.0) } else { V3::ZERO }), None, 90.0, 0.0, true);
+        let t = Env::new(
+            Map::from_fn(256, 128, |d| if d.dot(s) > 0.9995 { V3::splat(5000.0) } else { V3::ZERO }),
+            None,
+            90.0,
+            0.0,
+            true,
+        );
         let (d2, _) = t.sun.unwrap();
         assert!((d2.x.abs() < 0.05) && d2.z.abs() > 0.8, "turned sun {d2:?}");
         // a blue sky reflects blue, a rough surface reflects the mean
@@ -516,7 +527,11 @@ mod tests {
     fn an_env_line_lights_the_preview() {
         let src = "env sunset turn=0 ev=0\npart ball mat=#e0e0e0\n  sphere 0.5\n";
         let r = crate::lang::parse("t.forge", src, &|_| Err(std::io::Error::other("no")), false);
-        assert!(r.diags.iter().all(|d| !d.is_error()), "{:?}", r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+        assert!(
+            r.diags.iter().all(|d| !d.is_error()),
+            "{:?}",
+            r.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>()
+        );
         let spec = r.scene.env.clone().expect("env parsed");
         assert_eq!((spec.what.as_str(), spec.file, spec.bg), ("sunset", false, true));
         let (m, _) = crate::pipeline::build_model("t.forge", src);
@@ -530,7 +545,8 @@ mod tests {
         // front view (top-left tile, 128 px): the sun stands low on the right (+X)
         let (right, left) = (px(&lit, 64 + 35, 64), px(&lit, 64 - 35, 64));
         assert!(lum(right) > lum(left) + 20.0, "right {right:?} left {left:?}");
-        crate::tex::write_png(Path::new(&std::env::temp_dir().join("forge_env_test.png")), &lit.rgb, 256, 256, 3).unwrap();
+        crate::tex::write_png(Path::new(&std::env::temp_dir().join("forge_env_test.png")), &lit.rgb, 256, 256, 3)
+            .unwrap();
         assert!(right.x > right.z + 30.0, "warm light {right:?}");
         assert!(px(&lit, 120, 12) != px(&plain, 120, 12), "sky behind the model");
         // nobg keeps the default backdrop; unknown presets are an error with a hint

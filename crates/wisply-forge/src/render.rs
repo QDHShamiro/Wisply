@@ -464,7 +464,11 @@ fn render_view(
                 let mut bg = v3(0.62, 0.66, 0.72).lerp(v3(0.86, 0.87, 0.88), ndc.y * -0.5 + 0.5);
                 if let Some(e) = lt.env.filter(|e| e.bg) {
                     // orthographic views look at the sky through a wide virtual lens
-                    let d = if cam.persp { rd } else { (cam.fwd + cam.right * (ndc.x * 0.6) + cam.up * (ndc.y * 0.6)).norm() };
+                    let d = if cam.persp {
+                        rd
+                    } else {
+                        (cam.fwd + cam.right * (ndc.x * 0.6) + cam.up * (ndc.y * 0.6)).norm()
+                    };
                     bg = e.background(d);
                 }
                 let mut c = bg;
@@ -713,7 +717,8 @@ pub fn preview_env(model: &Model, texs: &[Option<Tex>], size: usize, env: Option
     let c = if b.is_empty() { V3::ZERO } else { b.center() };
     let ext = if b.is_empty() { V3::splat(1.0) } else { b.size() };
     let radius = (ext.len() * 0.5).max(1e-3);
-    let l = env.and_then(|e| e.sun).map(|(d, _)| v3(d.x, d.y.max(0.08), d.z).norm()).unwrap_or(v3(-0.45, 0.85, 0.6).norm());
+    let l =
+        env.and_then(|e| e.sun).map(|(d, _)| v3(d.x, d.y.max(0.08), d.z).norm()).unwrap_or(v3(-0.45, 0.85, 0.6).norm());
     let lt = match env {
         Some(e) => Light { key: 1.0, expo: 1.0, env: Some(e) },
         None => key_light(model),

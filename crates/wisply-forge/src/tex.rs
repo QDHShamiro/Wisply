@@ -738,7 +738,11 @@ pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>
                 return (None, None);
             }
             if let Some(img) = &m.image {
-                return (Some(Tex::flat(img.0, img.1.clone(), m.rough, m.metal)), None);
+                let mut t = Tex::flat(img.0, img.1.clone(), m.rough, m.metal);
+                if let Some(n) = m.image_nrm.as_deref().filter(|n| n.len() == img.0 * img.0 * 3) {
+                    t.nrm = n.clone();
+                }
+                return (Some(t), None);
             }
             match (&m.spec.base, m.preset) {
                 (MatBase::Custom { albedo, normal }, _) => {

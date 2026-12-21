@@ -540,6 +540,58 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             diags.push(Diag::warn(&scene.file, h.line as u32, w));
         }
     }
+    // creatures
+    for c in &scene.creatures {
+        let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
+        let mut warns = Vec::new();
+        match crate::creature::build(c, budget, &mut warns) {
+            Ok(cr) => {
+                let mut prims = Vec::new();
+                for pc in cr.pieces {
+                    let spec = crate::scene::MatSpec {
+                        base: crate::scene::MatBase::Color(pc.color),
+                        rough: Some(pc.rough),
+                        ..Default::default()
+                    };
+                    let tex = if pc.what == "body" { cr.tex.clone() } else { None };
+                    let nrm = if pc.what == "body" { cr.nrm.clone() } else { None };
+                    let key = match &tex {
+                        Some(_) => format!("creature_{}", c.name),
+                        None => format!("{}_{}", pc.what, spec.key()),
+                    };
+                    let mi = match mats.iter().position(|m| m.key == key) {
+                        Some(i) => i,
+                        None => {
+                            let mut m = material::resolve(&spec);
+                            m.key = key;
+                            if let Some(img) = tex {
+                                m.base = [1.0, 1.0, 1.0, 1.0];
+                                m.textured = true;
+                                m.image = Some(std::sync::Arc::new(img));
+                                m.image_nrm = nrm.map(std::sync::Arc::new);
+                            }
+                            mats.push(m);
+                            mats.len() - 1
+                        }
+                    };
+                    prims.push(Prim3 { mat: mi, mesh: pc.mesh });
+                }
+                nodes.push(Node {
+                    name: c.name.clone(),
+                    parent: None,
+                    pos: c.at,
+                    prims,
+                    closed: false,
+                    sdf: false,
+                    skin: Some(std::sync::Arc::new(cr.skin)),
+                });
+            }
+            Err(e) => warns.push(e),
+        }
+        for w in warns {
+            diags.push(Diag::warn(&scene.file, c.line as u32, w));
+        }
+    }
     // bounds and origin
     let mut bounds = Aabb::EMPTY;
     for n in &nodes {
@@ -562,7 +614,9 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     bounds.min += shift;
     bounds.max += shift;
     let size = bounds.size().max_elem();
-    if size > 20.0 {
+    // a creature has its real length on purpose (a sauropod is 20+ m)
+    let creature_len = scene.creatures.iter().map(crate::creature::real_length).fold(0.0f32, f32::max);
+    if size > 20.0 && size > creature_len * 1.4 {
         diags.push(Diag::warn(
             &scene.file,
             1,

@@ -9,6 +9,7 @@
 
 pub mod bake;
 pub mod collider;
+pub mod creature;
 pub mod diag;
 pub mod env;
 pub mod exact;

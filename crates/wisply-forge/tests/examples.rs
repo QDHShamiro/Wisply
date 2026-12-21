@@ -170,7 +170,7 @@ fn cli_lod_collider_variants() {
 #[test]
 fn grammar_is_short_and_complete() {
     let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
-    assert!(g.lines().count() <= 150, "{} lines", g.lines().count());
+    assert!(g.lines().count() <= 160, "{} lines", g.lines().count());
     for w in ["style realistic", "use \"std\"", "--lod", "--collider", "--variants", "rnd(seed)", "b=0.1"] {
         assert!(g.contains(w), "{w}");
     }

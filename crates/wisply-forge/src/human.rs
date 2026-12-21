@@ -15,9 +15,9 @@ mod decimate;
 pub mod face;
 mod hair;
 mod wear;
-pub use wear::SHOES;
 use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
 pub use decimate::decimate_mesh;
+pub use wear::SHOES;
 
 /// Game triangle budget of one person at `--lod` detail 1.
 pub const GAME_TRIS: usize = 14000;
@@ -889,7 +889,8 @@ pub fn build_at(
                     })
                     .collect();
                 let up = v3(0.0, 1.0, 0.0);
-                let fr = face::Frame { c: eye_c, right: up.cross(fwd), up, fwd, ipd: (ecs[0] - ecs[1]).len().max(0.01) };
+                let fr =
+                    face::Frame { c: eye_c, right: up.cross(fwd), up, fwd, ipd: (ecs[0] - ecs[1]).len().max(0.01) };
                 let on_face = |v: usize| (class[v].0 == "head" || class[v].0.contains("jaw")) && fr.inside(pos[v]);
                 (face_f, body) = body.into_iter().partition(|c| all(c, &on_face));
                 face_tex = Some((256, face::texture(&ph, spec.skin, 256)));
@@ -1085,11 +1086,25 @@ pub fn build_at(
     if let Some(cc) = spec.collar {
         let nv: Vec<usize> = body_verts.iter().copied().filter(|&v| class[v].0 == "neck_01").collect();
         let m = lathe(&pos, &nv, neck.y + 0.055, neck.y - 0.01, 0.0, 1.0, fwd, side);
-        pieces.push(Piece { pattern: None, what: "collar", color: cc, rough: 0.7, double_sided: true, mesh: widen(m, -0.004) });
+        pieces.push(Piece {
+            pattern: None,
+            what: "collar",
+            color: cc,
+            rough: 0.7,
+            double_sided: true,
+            mesh: widen(m, -0.004),
+        });
     }
     if let Some(bc) = spec.belt {
         let m = lathe(&pos, &trunk, waist + 0.025, waist - 0.015, 0.0, 1.0, fwd, side);
-        pieces.push(Piece { pattern: None, what: "belt", color: bc, rough: 0.6, double_sided: true, mesh: widen(m, 0.007) });
+        pieces.push(Piece {
+            pattern: None,
+            what: "belt",
+            color: bc,
+            rough: 0.6,
+            double_sided: true,
+            mesh: widen(m, 0.007),
+        });
     }
     if let Some(kc) = spec.cuffs.filter(|_| matches!(top, "longsleeve" | "shirt" | "jacket" | "coat")) {
         let arms: Vec<(V3, V3)> =
@@ -1142,11 +1157,13 @@ pub fn build_at(
             "dress" | "flat" => sc.map(|x| x * 0.55),
             _ => [0.09, 0.08, 0.075],
         };
-        let lace_col = if kind == "sneaker" { if lum > 0.8 { [0.95; 3] } else { [0.92, 0.92, 0.9] } } else { sc.map(|x| x * 0.6) };
+        let lace_col =
+            if kind == "sneaker" { if lum > 0.8 { [0.95; 3] } else { [0.92, 0.92, 0.9] } } else { sc.map(|x| x * 0.6) };
         let (mut up, mut so, mut la) = (Mesh::default(), Mesh::default(), Mesh::default());
         for sd in ["_l", "_r"] {
             let (Some(fb), Some(bb)) = (bi(&format!("foot{sd}")), bi(&format!("ball{sd}"))) else { continue };
-            let other = bi(&format!("foot{}", if sd == "_l" { "_r" } else { "_l" })).map(|o| head[o]).unwrap_or(head[fb]);
+            let other =
+                bi(&format!("foot{}", if sd == "_l" { "_r" } else { "_l" })).map(|o| head[o]).unwrap_or(head[fb]);
             let mine = |v: usize| on[v] && (pos[v] - head[fb]).len() <= (pos[v] - other).len();
             // a boot shaft is a tube of its own around the calf, the shoe is lofted over the foot
             let leg = |v: usize| class[v].0 == "calf" && class[v].1 < 0.9;
@@ -1167,7 +1184,14 @@ pub fn build_at(
         pieces.push(Piece { pattern: None, what: "shoes", color: sc, rough, double_sided: false, mesh: up });
         pieces.push(Piece { pattern: None, what: "sole", color: sole_col, rough: 0.8, double_sided: false, mesh: so });
         if !la.pos.is_empty() {
-            pieces.push(Piece { pattern: None, what: "laces", color: lace_col, rough: 0.85, double_sided: false, mesh: la });
+            pieces.push(Piece {
+                pattern: None,
+                what: "laces",
+                color: lace_col,
+                rough: 0.85,
+                double_sided: false,
+                mesh: la,
+            });
         }
     }
     // hair
@@ -1228,13 +1252,14 @@ pub fn build_at(
                 let c = &class[v].0;
                 ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
             };
-            let mut pts: Vec<V3> = body_verts.iter().copied().filter(|&v| !arm(v) && near(pos[v])).map(|v| pos[v]).collect();
+            let mut pts: Vec<V3> =
+                body_verts.iter().copied().filter(|&v| !arm(v) && near(pos[v])).map(|v| pos[v]).collect();
             for p in pieces.iter().filter(|p| !matches!(p.what, "skin" | "face" | "eye" | "iris" | "pupil")) {
                 pts.extend(p.mesh.pos.iter().copied().filter(|&q| near(q)));
             }
             let rad = hair::Radial::new(&pts, &hf, neck.y - 0.5);
             match spec.hair.as_str() {
-                "long" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.3)),
+                "long" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.46)),
                 "shoulder" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.07)),
                 h => m.append(&hair::tail(&rad, &hf, h == "braid")),
             }
@@ -1343,7 +1368,8 @@ pub fn build_at(
             ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
         };
         let mut cloth_pts: Vec<V3> = body_verts.iter().copied().filter(|&v| !limb(v)).map(|v| pos[v]).collect();
-        let mut hair_pts: Vec<V3> = body_verts.iter().copied().filter(|&v| class[v].0 == "head").map(|v| pos[v]).collect();
+        let mut hair_pts: Vec<V3> =
+            body_verts.iter().copied().filter(|&v| class[v].0 == "head").map(|v| pos[v]).collect();
         for p in &pieces {
             match p.what {
                 "hair" => hair_pts.extend_from_slice(&p.mesh.pos),
@@ -1354,7 +1380,14 @@ pub fn build_at(
         let on_body = wear::Surface { pts: &cloth_pts };
         if let Some((col, long)) = spec.necklace {
             let m = wear::necklace(&on_body, neck, fwd, side, long);
-            pieces.push(Piece { pattern: None, what: "necklace", color: col, rough: 0.3, double_sided: false, mesh: m });
+            pieces.push(Piece {
+                pattern: None,
+                what: "necklace",
+                color: col,
+                rough: 0.3,
+                double_sided: false,
+                mesh: m,
+            });
         }
         if let Some((col, at_neck)) = spec.bow {
             let m = if at_neck {
@@ -1377,7 +1410,14 @@ pub fn build_at(
             let f = wear::BagFrame { fwd, side, hip: hip.y, waist, chest: chest.y, neck };
             let (body, strap) = wear::bag(&on_body, &f, &axis);
             pieces.push(Piece { pattern: None, what: "bag", color: col, rough: 0.55, double_sided: false, mesh: body });
-            pieces.push(Piece { pattern: None, what: "strap", color: col.map(|x| x * 0.8), rough: 0.6, double_sided: false, mesh: strap });
+            pieces.push(Piece {
+                pattern: None,
+                what: "strap",
+                color: col.map(|x| x * 0.8),
+                rough: 0.6,
+                double_sided: false,
+                mesh: strap,
+            });
         }
     }
     // eyes: sclera, iris, pupil by the angle from the view direction
@@ -1657,7 +1697,13 @@ mod tests {
         assert_eq!(p.face_tex.as_ref().map(|t| t.1.len()), Some(256 * 256 * 4));
         // without the photo there is no face piece and the skin keeps every face
         let mut w2 = Vec::new();
-        let q = build_at(&HumanSpec { face: Some(("missing.png".into(), [0.4, 0.4, 0.6, 0.4, 0.5, 0.65])), ..Default::default() }, &dir, None, &mut w2).unwrap();
+        let q = build_at(
+            &HumanSpec { face: Some(("missing.png".into(), [0.4, 0.4, 0.6, 0.4, 0.5, 0.65])), ..Default::default() },
+            &dir,
+            None,
+            &mut w2,
+        )
+        .unwrap();
         assert!(q.pieces.iter().all(|x| x.what != "face") && w2.iter().any(|m| m.contains("face ignored")));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1681,7 +1727,12 @@ mod tests {
             assert!(p.pieces.iter().any(|x| x.what == need), "missing {need}");
         }
         // the boot shaft reaches up the calf
-        let top = p.pieces.iter().filter(|x| x.what == "shoes").flat_map(|x| x.mesh.pos.iter().map(|q| q.y)).fold(0f32, f32::max);
+        let top = p
+            .pieces
+            .iter()
+            .filter(|x| x.what == "shoes")
+            .flat_map(|x| x.mesh.pos.iter().map(|q| q.y))
+            .fold(0f32, f32::max);
         assert!(top > 0.2, "boot top {top}");
         // the hair bow sits behind the head
         let bow = &p.pieces.iter().find(|x| x.what == "bow").expect("bow").mesh;

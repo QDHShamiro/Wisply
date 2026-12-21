@@ -208,7 +208,11 @@ pub fn shoe(pts: &[V3], fwd: V3, kind: &str) -> Shoe {
             let ring = &rings[k];
             // the top of the outline: the highest point near the middle
             let (x, y) = ring.iter().copied().fold((0.0, f32::MIN), |m, p| if p.1 > m.1 { p } else { m });
-            let wide = ring.iter().filter(|p| p.1 > y - 0.012).map(|p| p.0).fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)));
+            let wide = ring
+                .iter()
+                .filter(|p| p.1 > y - 0.012)
+                .map(|p| p.0)
+                .fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)));
             let half = (0.3 * (wide.1 - wide.0)).clamp(0.008, 0.016);
             let c = at(secs[k].0, x, y + 0.0015);
             lace_bar(&mut laces, c, s * half, UP * 0.0016, d * 0.0028);
@@ -479,7 +483,12 @@ pub fn bow(c: V3, out: V3, side: V3, k: f32) -> Mesh {
     for sg in [-1.0f32, 1.0] {
         let dir = (side * sg * 0.95 + up * 0.3).norm();
         let tip = dir.cross(out).norm();
-        m.append(&ellipsoid(c + dir * (0.03 * k) - out * (0.002 * k), dir * (0.03 * k), tip * (0.018 * k), out * (0.007 * k)));
+        m.append(&ellipsoid(
+            c + dir * (0.03 * k) - out * (0.002 * k),
+            dir * (0.03 * k),
+            tip * (0.018 * k),
+            out * (0.007 * k),
+        ));
         let tail = (side * sg * 0.35 - up).norm();
         m.append(&ellipsoid(
             c + tail * (0.028 * k) - out * (0.003 * k),
@@ -517,7 +526,8 @@ pub fn bag(surf: &Surface, f: &BagFrame, axis: &dyn Fn(f32) -> V3) -> (Mesh, Mes
     // the strap: from one end of the bag up across the chest, over the other shoulder, down the back
     let other = -f.side;
     let ends = [c + t * (w * 0.47) + UP * (h * 0.5), c - t * (w * 0.47) + UP * (h * 0.5)];
-    let (front_end, back_end) = if ends[0].dot(f.fwd) > ends[1].dot(f.fwd) { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
+    let (front_end, back_end) =
+        if ends[0].dot(f.fwd) > ends[1].dot(f.fwd) { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
     let shoulder = f.neck + other * 0.1;
     let way: Vec<(V3, f32)> = vec![
         (front_end, -1.0),
@@ -538,7 +548,11 @@ pub fn bag(surf: &Surface, f: &BagFrame, axis: &dyn Fn(f32) -> V3) -> (Mesh, Mes
             let (p1, p2) = (way[i].0, way[i + 1].0);
             let p3 = way[(i + 2).min(way.len() - 1)].0;
             // Catmull-Rom
-            let q = (p1 * 2.0 + (p2 - p0) * s + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * (s * s) + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * (s * s * s)) * 0.5;
+            let q = (p1 * 2.0
+                + (p2 - p0) * s
+                + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * (s * s)
+                + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * (s * s * s))
+                * 0.5;
             path.push(q);
         }
     }
@@ -580,7 +594,8 @@ mod tests {
         for i in 0..26 {
             for j in 0..10 {
                 for k in 0..8 {
-                    let (z, x, y) = (i as f32 * 0.01, -0.045 + j as f32 * 0.01, k as f32 * 0.01 * (1.0 - 0.6 * i as f32 / 25.0));
+                    let (z, x, y) =
+                        (i as f32 * 0.01, -0.045 + j as f32 * 0.01, k as f32 * 0.01 * (1.0 - 0.6 * i as f32 / 25.0));
                     if i == 0 || i == 25 || j == 0 || j == 9 || k == 7 || k == 0 {
                         p.push(v3(x, y, z));
                     }

@@ -49,7 +49,9 @@ impl FacePhoto {
         let mid = [(l[0] + r[0]) * 0.5, (l[1] + r[1]) * 0.5];
         let em = ((m[0] - mid[0]).powi(2) + (m[1] - mid[1]).powi(2)).sqrt();
         if ipd < 2.0 || em < 0.5 * ipd || em > 2.5 * ipd || m[1] <= mid[1] {
-            return Err("the eye and mouth points do not form a face (mouth below the eyes, about 1.2 eye distances)".into());
+            return Err(
+                "the eye and mouth points do not form a face (mouth below the eyes, about 1.2 eye distances)".into()
+            );
         }
         Ok(FacePhoto { w, h, px: img.into_raw(), pts: [l, r, m] })
     }
@@ -58,10 +60,7 @@ impl FacePhoto {
     fn at(&self, x: f32, y: f32) -> [f32; 2] {
         let [l, r, m] = self.pts;
         let mid = [(l[0] + r[0]) * 0.5, (l[1] + r[1]) * 0.5];
-        [
-            l[0] + (x + 0.5) * (r[0] - l[0]) + y * (m[0] - mid[0]),
-            l[1] + (x + 0.5) * (r[1] - l[1]) + y * (m[1] - mid[1]),
-        ]
+        [l[0] + (x + 0.5) * (r[0] - l[0]) + y * (m[0] - mid[0]), l[1] + (x + 0.5) * (r[1] - l[1]) + y * (m[1] - mid[1])]
     }
 
     fn sample(&self, p: [f32; 2]) -> [f32; 3] {
@@ -70,7 +69,9 @@ impl FacePhoto {
         let (x0, y0) = (x as usize, y as usize);
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let mut o = [0f32; 3];
-        for (dx, dy, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+        for (dx, dy, wt) in
+            [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)]
+        {
             let i = ((y0 + dy) * self.w + x0 + dx) * 4;
             for (c, oc) in o.iter_mut().enumerate() {
                 *oc += self.px[i + c] as f32 / 255.0 * wt;
@@ -200,7 +201,13 @@ mod tests {
         let skin = [0.8, 0.6, 0.5];
         let n = 128;
         let t = texture(&ph, skin, n);
-        let fr = Frame { c: v3(0.0, 1.6, 0.1), right: v3(1.0, 0.0, 0.0), up: v3(0.0, 1.0, 0.0), fwd: v3(0.0, 0.0, 1.0), ipd: 0.06 };
+        let fr = Frame {
+            c: v3(0.0, 1.6, 0.1),
+            right: v3(1.0, 0.0, 0.0),
+            up: v3(0.0, 1.0, 0.0),
+            fwd: v3(0.0, 0.0, 1.0),
+            ipd: 0.06,
+        };
         let px = |p: V3| {
             let uv = fr.uv(p);
             let (i, j) = ((uv[0] * n as f32) as usize, ((1.0 - uv[1]) * n as f32) as usize);

@@ -9,8 +9,10 @@ use std::collections::HashMap;
 
 mod atlas;
 mod bvh;
+mod paint;
 use atlas::{charts, cross2, pack, proj};
 use bvh::Bvh;
+pub use paint::{paint_atlas, paint_atlas_bump};
 
 #[derive(Debug)]
 pub struct Lightmap {
