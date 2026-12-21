@@ -4,6 +4,7 @@ mod client;
 mod codemode;
 mod daemon;
 mod filelock;
+mod forge;
 mod goalbrake;
 mod headless;
 mod hook;
