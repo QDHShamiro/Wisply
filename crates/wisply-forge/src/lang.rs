@@ -333,7 +333,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
             && let Some(prev) = out.last_mut()
             && !matches!(
                 prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo" | "human" | "morph"
+                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo" | "human" | "morph" | "env"
             )
         {
             prev.toks.extend(toks);
@@ -526,6 +526,7 @@ pub fn parse_seeded(
             seed,
             photos: Vec::new(),
             humans: Vec::new(),
+            env: None,
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -731,6 +732,9 @@ impl Interp<'_> {
             "origin" => self.origin(l),
             "style" if !self.defs.contains_key("style") && !self.words.contains_key("style") => self.style_stmt(l),
             "photo" if !self.defs.contains_key("photo") => self.photo_stmt(l),
+            "env" | "hdri" if !self.defs.contains_key(t0.s.as_str()) && !self.words.contains_key(t0.s.as_str()) => {
+                self.env_stmt(l)
+            }
             "human" | "person" if !self.defs.contains_key(t0.s.as_str()) => self.human_stmt(l),
             "morph" if !self.defs.contains_key("morph") => self.morph_stmt(l),
             "part" => self.part(l),
@@ -876,6 +880,32 @@ impl Interp<'_> {
             }
         }
         self.scene.photos.push(p);
+        Ok(())
+    }
+
+    /// `env sunset` or `env "sky.hdr" turn=90 ev=0.5 nobg`: the light of the preview
+    fn env_stmt(&mut self, l: &Line) -> Res<()> {
+        let usage = "env studio|noon|sunset|overcast|night or env \"sky.hdr\" turn=0 ev=0 nobg";
+        let Some(t) = l.toks.get(1) else {
+            return Err(self.err(l, &l.toks[0], "env needs a preset or an .hdr file", usage));
+        };
+        let file = t.s.starts_with('"');
+        let what = if file { t.s.trim_matches('"').to_string() } else { t.s.to_ascii_lowercase() };
+        if !file && !crate::env::PRESETS.contains(&what.as_str()) {
+            return Err(self.err(l, t, format!("unknown env '{}'", t.s), usage));
+        }
+        let mut e = crate::env::EnvSpec { what, file, turn: 0.0, ev: 0.0, bg: true, line: l.no };
+        for t in l.toks[2..].iter().cloned() {
+            let low = t.s.to_ascii_lowercase();
+            let (k, v) = low.split_once('=').unwrap_or((low.as_str(), ""));
+            match k {
+                "turn" | "rot" | "az" => e.turn = self.num(l, &Tok { s: v.to_string(), col: t.col })?,
+                "ev" | "exposure" => e.ev = self.num(l, &Tok { s: v.to_string(), col: t.col })?,
+                "nobg" => e.bg = false,
+                _ => self.warn(l, format!("env option '{}' unknown, ignored (turn= ev= nobg)", t.s)),
+            }
+        }
+        self.scene.env = Some(e);
         Ok(())
     }
 

@@ -364,4 +364,6 @@ pub struct Scene {
     pub photos: Vec<crate::photo::PhotoSpec>,
     /// `human` lines: parametric people
     pub humans: Vec<crate::human::HumanSpec>,
+    /// `env` line: the light of the preview
+    pub env: Option<crate::env::EnvSpec>,
 }

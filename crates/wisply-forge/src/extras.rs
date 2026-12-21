@@ -17,6 +17,8 @@ pub struct Built {
     pub notes: Vec<String>,
     /// fitted photos (`photo` lines)
     pub photo: crate::photo::Applied,
+    /// `env` line: the light of the preview
+    pub env: Option<crate::env::EnvSpec>,
 }
 
 impl Built {
@@ -113,7 +115,8 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
         }
         notes.push(format!("collider {:?} parts={count} tris={tris}", kind).to_lowercase());
     }
-    (Some(Built { model, base, notes, photo }), diags)
+    let env = scene.env.clone();
+    (Some(Built { model, base, notes, photo, env }), diags)
 }
 
 /// Does the source use `rnd(..)` or `seed`? Without them variants differ by colour only.

@@ -316,6 +316,15 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
     let f = fr(h.dot(v).max(0.0));
     let spec = f * (d * g / (4.0 * nv * nl.max(1e-3))).min(40.0);
     let diff = s.albedo * (1.0 - s.metal);
+    if let Some(e) = lt.env {
+        // image-based light: the sun as key, the sky as ambient light and reflection
+        let ao = s.ao * ssao;
+        let direct = (diff.mul(V3::splat(1.0) - f) + spec).mul(e.sun_col()) * (nl * lit);
+        let r = v * -1.0 + n * (2.0 * n.dot(v));
+        let fe = f0 + (V3::splat(1.0 - s.rough).max(f0) - f0) * (1.0 - nv).powi(5);
+        let spec_amb = e.spec(r, s.rough).mul(fe) * (ao * (0.35 + 0.65 * lit.max(0.4)));
+        return direct + diff.mul(e.ambient(n)) * ao + spec_amb + s.emit;
+    }
     let direct = (diff.mul(V3::splat(1.0) - f) + spec) * (nl * lit * lt.key);
     let ao = s.ao * ssao;
     let sky = v3(0.5, 0.56, 0.68).lerp(v3(0.28, 0.25, 0.22), (0.5 - n.y * 0.5).clamp(0.0, 1.0));
@@ -329,22 +338,24 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
 }
 
 #[derive(Clone, Copy)]
-struct Light {
+struct Light<'a> {
     /// key light strength
     key: f32,
     /// scales key and ambient light together
     expo: f32,
+    /// image-based light of an `env` line (replaces key and ambient light)
+    env: Option<&'a crate::env::Env>,
 }
 
 /// Objects get a bright product-shot light that makes metal, lacquer and wood read like a studio
 /// photo. A scene with people gets a softer, darker portrait light, so a garment's lit front shows
 /// about its own colour (the product light washed tan out to yellow). Exported colours are the
 /// same either way.
-fn key_light(model: &Model) -> Light {
+fn key_light(model: &Model) -> Light<'static> {
     if model.nodes.iter().any(|n| n.skin.is_some()) {
-        Light { key: 2.0, expo: 0.85 }
+        Light { key: 2.0, expo: 0.85, env: None }
     } else {
-        Light { key: 3.0, expo: 1.0 }
+        Light { key: 3.0, expo: 1.0, env: None }
     }
 }
 
@@ -450,7 +461,12 @@ fn render_view(
                 } else {
                     (cam.eye + cam.right * (ndc.x * cam.scale) + cam.up * (ndc.y * cam.scale), cam.fwd)
                 };
-                let bg = v3(0.62, 0.66, 0.72).lerp(v3(0.86, 0.87, 0.88), ndc.y * -0.5 + 0.5);
+                let mut bg = v3(0.62, 0.66, 0.72).lerp(v3(0.86, 0.87, 0.88), ndc.y * -0.5 + 0.5);
+                if let Some(e) = lt.env.filter(|e| e.bg) {
+                    // orthographic views look at the sky through a wide virtual lens
+                    let d = if cam.persp { rd } else { (cam.fwd + cam.right * (ndc.x * 0.6) + cam.up * (ndc.y * 0.6)).norm() };
+                    bg = e.background(d);
+                }
                 let mut c = bg;
                 if rd.y < -1e-3 {
                     let tt = (ground_y - ro.y) / rd.y;
@@ -458,7 +474,10 @@ fn render_view(
                         let p = ro + rd * tt;
                         let d = (v3(p.x, 0.0, p.z)).len() / (radius * 3.0);
                         let lit = sh.lit(p, radius * 0.004);
-                        let gcol = v3(0.55, 0.54, 0.52) * (0.55 + 0.45 * lit);
+                        let gcol = match lt.env {
+                            Some(e) => e.ground(lit),
+                            None => v3(0.55, 0.54, 0.52) * (0.55 + 0.45 * lit),
+                        };
                         // contact AO: darker close to the model footprint
                         c = gcol.lerp(bg, d.clamp(0.0, 1.0).powf(1.5));
                     }
@@ -684,12 +703,21 @@ pub fn sheet(tiles: &[Img], cols: usize) -> Img {
 
 /// Render the 2×2 preview, `size`×`size` pixels in total.
 pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
+    preview_env(model, texs, size, None)
+}
+
+/// The 2×2 preview lit by an `env` sky (None = the default studio light).
+pub fn preview_env(model: &Model, texs: &[Option<Tex>], size: usize, env: Option<&crate::env::Env>) -> Img {
     let tris = collect(model);
     let b = model.bounds;
     let c = if b.is_empty() { V3::ZERO } else { b.center() };
     let ext = if b.is_empty() { V3::splat(1.0) } else { b.size() };
     let radius = (ext.len() * 0.5).max(1e-3);
-    let l = v3(-0.45, 0.85, 0.6).norm();
+    let l = env.and_then(|e| e.sun).map(|(d, _)| v3(d.x, d.y.max(0.08), d.z).norm()).unwrap_or(v3(-0.45, 0.85, 0.6).norm());
+    let lt = match env {
+        Some(e) => Light { key: 1.0, expo: 1.0, env: Some(e) },
+        None => key_light(model),
+    };
     let sh = Shadow::build(&tris, c, radius, l);
     let half = size / 2;
     let fit = |a: f32, bb: f32| a.max(bb) * 0.5 * 1.12;
@@ -706,7 +734,7 @@ pub fn preview(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
     let texs = &mips[..];
     let views: Vec<Vec<V3>> = cams
         .par_iter()
-        .map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y, key_light(model)))
+        .map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y, lt))
         .collect();
     let mut img = vec![0u8; size * size * 3];
     for (vi, v) in views.iter().enumerate() {

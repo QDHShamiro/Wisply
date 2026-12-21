@@ -9,6 +9,7 @@
 
 pub mod collider;
 pub mod diag;
+pub mod env;
 pub mod exact;
 pub mod export;
 pub mod expr;

@@ -249,7 +249,19 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     }
     write_outs(file, &b.model, &texs, &opts.outs, &mut r);
     if let Some(p) = &opts.png {
-        let img = crate::render::preview(&shown, &texs, if opts.quality == Quality::Photo { 1024 } else { 512 });
+        let size = if opts.quality == Quality::Photo { 1024 } else { 512 };
+        let env = b.env.as_ref().and_then(|s| {
+            let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+            crate::env::Env::load(s, &dir)
+                .map_err(|e| {
+                    r.diags.push(format!(
+                        "{file}:{}:1: warn: env: {e}, default light used | hint: env sunset or env \"sky.hdr\"",
+                        s.line
+                    ))
+                })
+                .ok()
+        });
+        let img = crate::render::preview_env(&shown, &texs, size, env.as_ref());
         write_img(file, p, &img, &mut r);
     }
     if let Some(p) = &opts.fit {

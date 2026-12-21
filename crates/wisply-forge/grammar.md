@@ -15,10 +15,10 @@ part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node
 def name(a, b=0.1)              # macro; body indented (or close with `end`); b has a default
   box a b 0.1 at 0 a/2 0
 name 0.4 0.2 at 1 0 0           # call it like a shape, modifiers apply to the whole call (`name 0.4`: b=0.1)
-use "lib.forge"                 # include another file (relative path); "lib:x" = ~/.wisply/forge/lib/x.forge
-use "std"                       # the built-in part library (below)
+use "lib.forge" | use "std"     # include a file (relative; "lib:x" = ~/.wisply/forge/lib/x.forge) | built-in parts (below)
 origin bottom|center|keep|x y z # default bottom
 style realistic|cartoon|horror|lowpoly   # one line for the whole model (see Style)
+env sunset|noon|studio|overcast|night|"sky.hdr" [turn=deg ev=stops nobg]  # preview light only; use it when a mood/time of day is asked
 ```
 `rnd(x)` gives 0..1 (same x, same number). `seed` is 0, or 1..N with `--variants N`.
 
