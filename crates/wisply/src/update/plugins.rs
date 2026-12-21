@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use super::release::{REPO, newer, parse};
 use super::state::{self, VERSION};
 use crate::daemon::{claude_exe, clean_claude_env, run_cmd};
+use crate::hookform::claude_dir;
+use crate::setup::hooks;
 
 const NAME: &str = "wisply";
 const LIMIT: Duration = Duration::from_secs(120);
@@ -26,10 +28,6 @@ pub enum Step {
     Current,
     Update,
     Skip(String),
-}
-
-pub fn claude_dir() -> PathBuf {
-    env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| wisply_proto::user_dir().join(".claude"))
 }
 
 pub fn codex_dir() -> PathBuf {
@@ -210,6 +208,7 @@ pub fn catch_up(home: &Path, manual: bool) -> Vec<String> {
 fn claude(home: &Path, manual: bool) -> Vec<String> {
     let dir = claude_dir().join("plugins");
     let known = read_json(&dir.join("known_marketplaces.json"));
+    let before = hooks::roots(&claude_dir());
     let mut said = Vec::new();
     for install in installed(&read_json(&dir.join("installed_plugins.json"))) {
         let key = format!("{NAME}@{}", install.market);
@@ -217,6 +216,7 @@ fn claude(home: &Path, manual: bool) -> Vec<String> {
             said.push(format!("claude {key} {} is current", install.version));
         } else if manual || !tried_out(home, "claude") {
             said.push(claude_one(home, &dir, &known[&install.market], &install, &key));
+            hooks::carry(&claude_dir(), &before);
         }
     }
     said
