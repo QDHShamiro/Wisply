@@ -102,6 +102,8 @@ struct Gait {
     arm: f32,
     arm_hang: f32,
     elbow: f32,
+    /// finger curl per joint (relaxed hand ~25, half fist ~55)
+    curl: f32,
     lean: f32,
     twist: f32,
     bob: f32,
@@ -124,8 +126,9 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee: 0.0,
             knee_min: 2.0,
             arm: 2.0,
-            arm_hang: 80.0,
+            arm_hang: 83.0,
             elbow: 8.0,
+            curl: 25.0,
             lean: 0.0,
             twist: 0.0,
             bob: 0.0,
@@ -138,8 +141,9 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee: 38.0,
             knee_min: 4.0,
             arm: 20.0,
-            arm_hang: 78.0,
+            arm_hang: 82.0,
             elbow: 14.0,
+            curl: 28.0,
             lean: 3.0,
             twist: 5.0,
             bob: 0.025,
@@ -152,8 +156,9 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee: 85.0,
             knee_min: 18.0,
             arm: 38.0,
-            arm_hang: 72.0,
+            arm_hang: 77.0,
             elbow: 80.0,
+            curl: 55.0,
             lean: 10.0,
             twist: 9.0,
             bob: 0.05,
@@ -238,6 +243,24 @@ fn clip(r: &Rig, g: &Gait) -> Clip {
             },
             None,
         );
+    }
+    // fingers: curled toward the palm (palm down in the rig pose), the thumb half as much
+    for side in ["Left", "Right"] {
+        for f in ["Thumb", "Index", "Middle", "Ring", "Little"] {
+            let k = if f == "Thumb" { 0.5 } else { 1.0 };
+            for i in 1..=3 {
+                let (a, b) = if i < 3 { (i, i + 1) } else { (2, 3) };
+                let Some(d) = r.dir(&format!("{side}Hand{f}{a}"), &format!("{side}Hand{f}{b}")) else {
+                    continue;
+                };
+                let axis = d.cross(v3(0.0, -1.0, 0.0));
+                if axis.len() < 1e-4 {
+                    continue;
+                }
+                let q = axis_angle(axis, g.curl * k * if i == 2 { 1.3 } else { 1.0 });
+                add(&format!("{side}Hand{f}{i}"), &|_| q, None);
+            }
+        }
     }
     Clip { name: g.name, times, tracks }
 }

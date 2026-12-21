@@ -45,7 +45,6 @@ namespace WisplyForge
                 mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 mi.importAnimation = true;
                 mi.SaveAndReimport();
-                mi.SaveAndReimport();
                 var clips = mi.defaultClipAnimations;
                 foreach (var c in clips)
                 {
@@ -187,18 +186,25 @@ namespace WisplyForge
                 {
                     var foot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                     var hand = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+                    var upper = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                    var elbow = animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);
                     Vector3 f0 = Vector3.zero, h0 = Vector3.zero;
-                    float footMax = 0f, handMax = 0f;
+                    float footMax = 0f, handMax = 0f, armOut = 0f;
                     for (int i = 0; i <= 8; i++)
                     {
                         clip.SampleAnimation(animator.gameObject, clip.length * i / 8f);
                         if (i == 0) { f0 = foot.position; h0 = hand.position; }
                         footMax = Mathf.Max(footMax, (foot.position - f0).magnitude);
                         handMax = Mathf.Max(handMax, (hand.position - h0).magnitude);
+                        // how far the upper arm stands out sideways from hanging straight down
+                        var arm = elbow.position - upper.position;
+                        float side = Mathf.Abs(Vector3.Dot(arm, animator.transform.right));
+                        armOut = Mathf.Max(armOut, Mathf.Atan2(side, -Vector3.Dot(arm, Vector3.up)) * Mathf.Rad2Deg);
                         if (clip.name == "Walk" && shot != null && i % 2 == 0 && i < 8)
                             frames.Add(Render(go, b));
                     }
-                    moves.Add("\"" + clip.name + "\":{\"foot_cm\":" + F(footMax * 100) + ",\"hand_cm\":" + F(handMax * 100) + "}");
+                    moves.Add("\"" + clip.name + "\":{\"foot_cm\":" + F(footMax * 100) + ",\"hand_cm\":" + F(handMax * 100) + ",\"arm_out_deg\":" + F(armOut) + "}");
+                    if (armOut > 25f) problems.Add(clip.name + ": the arm stands out " + F(armOut) + " deg from the body");
                     if (clip.name == "Walk" && footMax < 0.15f) problems.Add("Walk moves the foot only " + F(footMax * 100) + " cm");
                     if (clip.name == "Idle" && footMax > 0.05f) problems.Add("Idle moves the foot " + F(footMax * 100) + " cm");
                 }

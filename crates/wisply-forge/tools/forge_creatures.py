@@ -47,8 +47,13 @@ def glb_meshes(path):
         f = {5126: "f", 5123: "H", 5125: "I", 5121: "B"}[a["componentType"]]
         return struct.unpack_from("<%d%s" % (a["count"] * n, f), b, o)
 
+    # LOD1, LOD2 ... are extra copies for distance, the budget is about LOD0
+    lods = {n["mesh"] for n in j.get("nodes", []) if "mesh" in n and "_LOD" in n.get("name", "")
+            and not n["name"].endswith("_LOD0")}
     out = []
-    for me in j["meshes"]:
+    for mi, me in enumerate(j["meshes"]):
+        if mi in lods:
+            continue
         for p in me["primitives"]:
             name = j["materials"][p.get("material", 0)].get("name", "")
             out.append((name, acc(p["attributes"]["POSITION"]), acc(p["indices"])))
