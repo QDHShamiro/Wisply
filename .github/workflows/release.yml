@@ -5,6 +5,8 @@ on:
     tags: ["v*"]
     branches: ["release/dry-run"]
     paths: [".github/workflows/release.yml", "mcpb/**"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
 
 permissions:
   contents: read
@@ -56,6 +58,9 @@ jobs:
             cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin -p wisply -p wisply-ui -p wisply-browser
             for b in wisply wisply-full wisply-ui wisply-browser; do
               lipo -create -output "out/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
+              # The linker signs each chip's half; the joined file gets one ad-hoc signature of its own (issue #245).
+              codesign --force --sign - "out/$b"
+              codesign --verify --strict "out/$b"
             done
           else
             cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
@@ -89,6 +94,19 @@ jobs:
         run: |
           cp signed/*.exe out/
           ls -l out
+      - name: Starts after a browser download (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # A browser marks a download as quarantined; the README line removes the mark, then Wisply must start.
+          mkdir dl && cp out/wisply out/wisply-full dl/
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" dl/wisply dl/wisply-full
+          (cd dl && xattr -dr com.apple.quarantine .)
+          if xattr -p com.apple.quarantine dl/wisply 2>/dev/null; then echo "quarantine mark still there"; exit 1; fi
+          codesign -dv dl/wisply 2>&1 | grep -q "Signature=adhoc"
+          dl/wisply --version
+          dl/wisply-full --version
+          rm -rf dl
       - name: Pack
         shell: bash
         run: |
@@ -118,6 +136,7 @@ jobs:
 
   release:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
