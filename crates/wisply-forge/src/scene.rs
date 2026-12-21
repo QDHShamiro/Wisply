@@ -356,4 +356,6 @@ pub struct Scene {
     pub style: crate::style::Style,
     /// variant number of `--variants` (0 = a normal build)
     pub seed: u32,
+    /// `photo "file.jpg" az= el=` lines: photos projected onto the model
+    pub photos: Vec<crate::photo::PhotoSpec>,
 }

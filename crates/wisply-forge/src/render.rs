@@ -594,6 +594,25 @@ pub fn hero(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
     Img { w: size, h: size, rgb }
 }
 
+/// An orthographic view looking from `c + to_eye` at `c`, `half` metres from centre to edge.
+pub fn ortho(model: &Model, texs: &[Option<Tex>], to_eye: V3, c: V3, half: f32, size: usize) -> Img {
+    let tris = collect(model);
+    let b = model.bounds;
+    let mc = if b.is_empty() { V3::ZERO } else { b.center() };
+    let radius = if b.is_empty() { 1.0 } else { (b.size().len() * 0.5).max(1e-3) };
+    let l = v3(-0.45, 0.85, 0.6).norm();
+    let sh = Shadow::build(&tris, mc, radius, l);
+    let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
+    let mips: Vec<Option<Mips>> = texs.iter().map(|t| t.as_ref().map(Mips::new)).collect();
+    let cam = look(c + to_eye.norm() * (radius * 4.0 + (c - mc).len()), c, false, half);
+    let v = render_view(&tris, &model.mats, &mips, &cam, &sh, l, size, radius, ground_y);
+    let mut rgb = vec![0u8; size * size * 3];
+    for (i, px) in v.iter().enumerate().take(size * size) {
+        rgb[i * 3..i * 3 + 3].copy_from_slice(&to_srgb8(*px));
+    }
+    Img { w: size, h: size, rgb }
+}
+
 /// Tiles in a grid of up to `cols` columns with white gaps and a "V1".. label each.
 pub fn sheet(tiles: &[Img], cols: usize) -> Img {
     let t = tiles.first().map(|i| i.w).unwrap_or(1);

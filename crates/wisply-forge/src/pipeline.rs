@@ -71,6 +71,34 @@ pub struct BuildOpts {
     pub collider: Option<crate::collider::Collider>,
     /// `--variants N`: N seeded builds (`name_01..`) and a contact sheet
     pub variants: u32,
+    /// `--fit out.png`: photo | model from the photo camera | silhouette overlap, per `photo` line
+    pub fit: Option<PathBuf>,
+    /// `--quality game|photo`
+    pub quality: Quality,
+}
+
+/// Quality level: `game` = few triangles, 1024 photo textures; `photo` = fine meshes, 2048 textures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quality {
+    #[default]
+    Normal,
+    Game,
+    Photo,
+}
+
+impl Quality {
+    pub fn parse(s: &str) -> Option<Quality> {
+        match s {
+            "game" => Some(Quality::Game),
+            "photo" | "real" => Some(Quality::Photo),
+            "normal" | "default" => Some(Quality::Normal),
+            _ => None,
+        }
+    }
+    /// pixels of a projected photo texture
+    pub fn photo_res(self) -> usize {
+        if self == Quality::Photo { 2048 } else { 1024 }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -208,11 +236,29 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         let e = ext_of(o);
         e == "glb" || e == "fbx" || e == "obj"
     }) || opts.png.is_some();
-    let texs = if needs_tex { bake(file, &b.model, &mut r) } else { Vec::new() };
+    let needs_tex = needs_tex || opts.fit.is_some();
+    let mut texs = if needs_tex { bake(file, &b.model, &mut r) } else { Vec::new() };
+    if needs_tex {
+        for f in &b.photo.fits {
+            texs[f.mat] = Some(crate::photo::texture(f));
+        }
+    }
     write_outs(file, &b.model, &texs, &opts.outs, &mut r);
     if let Some(p) = &opts.png {
         let img = crate::render::preview(&shown, &texs, 512);
         write_img(file, p, &img, &mut r);
+    }
+    if let Some(p) = &opts.fit {
+        let tiles: Vec<crate::render::Img> =
+            b.photo.fits.iter().map(|f| crate::photo::sheet(&shown, b.base, &texs, f, 384)).collect();
+        if tiles.is_empty() {
+            r.diags.push(format!("{file}:1:1: warn: --fit needs a photo line | hint: photo \"front.jpg\" az=0 el=10"));
+        } else {
+            let w = tiles[0].w;
+            let rgb: Vec<u8> = tiles.iter().flat_map(|t| t.rgb.iter().copied()).collect();
+            let img = crate::render::Img { w, h: rgb.len() / (w * 3), rgb };
+            write_img(file, p, &img, &mut r);
+        }
     }
     r
 }

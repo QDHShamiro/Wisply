@@ -5827,6 +5827,7 @@ name = "wisply-forge"
 version = "5.2.0"
 dependencies = [
  "flate2",
+ "image",
  "png",
  "rayon",
  "winresource",

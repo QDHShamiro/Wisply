@@ -7,10 +7,12 @@ use std::time::Instant;
 
 const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf ...] [--png out.png] [--check] [--json]
-                          [--lod N] [--collider [hull|box]] [--variants N]
+                          [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
          --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
+         --fit out.png  per `photo` line: photo | model seen from the fitted photo camera | overlap
+         --quality      game (few triangles, rigged people) or photo (fine detail, 2048 photo textures)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        "cutout" => cutout(&args[1..]),
         "mats" => {
             for p in wisply_forge::material::PRESETS {
                 println!("{} - {}", p.name, p.desc);
@@ -62,6 +65,38 @@ fn main() -> ExitCode {
             }
             eprintln!("unknown command '{cmd}'\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `cutout photo.jpg out.png [size]`: the square object frame a `photo` line uses (mask as alpha).
+fn cutout(args: &[String]) -> ExitCode {
+    let (Some(src), Some(out)) = (args.first(), args.get(1)) else {
+        eprintln!("usage: wisply-forge cutout photo.jpg out.png [size]");
+        return ExitCode::from(2);
+    };
+    let n = args.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(512).clamp(32, 4096);
+    match wisply_forge::photo::frame(std::path::Path::new(src), None, n) {
+        Ok(f) => {
+            let cover = f.mask.iter().filter(|&&b| b).count() as f32 / (n * n) as f32;
+            let mut rgb = f.orig;
+            if args.iter().any(|a| a == "--mask") {
+                for (i, m) in f.mask.iter().enumerate() {
+                    if !m {
+                        rgb[i * 3..i * 3 + 3].copy_from_slice(&[255, 0, 255]);
+                    }
+                }
+            }
+            if let Err(e) = wisply_forge::tex::write_png(std::path::Path::new(out), &rgb, n, n, 3) {
+                println!("{out}: error: {e}");
+                return ExitCode::from(1);
+            }
+            println!("ok cutout {n}x{n} object={:.0}%", cover * 100.0);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{src}: error: {e}");
+            ExitCode::from(1)
         }
     }
 }
@@ -112,6 +147,26 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                 }
                 opts.collider = Some(kind.unwrap_or_default());
             }
+            "--fit" => match args.get(i + 1) {
+                Some(p) if p.ends_with(".png") => {
+                    opts.fit = Some(PathBuf::from(p));
+                    i += 1;
+                }
+                _ => {
+                    eprintln!("--fit needs an output .png\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--quality" => match args.get(i + 1).and_then(|s| wisply_forge::pipeline::Quality::parse(s)) {
+                Some(q) => {
+                    opts.quality = q;
+                    i += 1;
+                }
+                None => {
+                    eprintln!("--quality needs game or photo\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
             "--check" => check = true,
             "--json" => json = true,
             _ if a.starts_with('-') => {

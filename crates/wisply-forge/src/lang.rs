@@ -31,7 +31,7 @@ struct Def {
 
 const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat", "pivot",
-    "part", "model", "let", "def", "end", "use", "origin",
+    "part", "model", "let", "def", "end", "use", "origin", "photo",
 ];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
@@ -332,7 +332,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
             && let Some(prev) = out.last_mut()
             && !matches!(
                 prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style"
+                "let" | "set" | "def" | "use" | "model" | "origin" | "end" | "style" | "photo"
             )
         {
             prev.toks.extend(toks);
@@ -519,6 +519,7 @@ pub fn parse_seeded(
             file: file_rc.clone(),
             style: Default::default(),
             seed,
+            photos: Vec::new(),
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -721,6 +722,7 @@ impl Interp<'_> {
             "use" => self.use_stmt(l),
             "origin" => self.origin(l),
             "style" if !self.defs.contains_key("style") && !self.words.contains_key("style") => self.style_stmt(l),
+            "photo" if !self.defs.contains_key("photo") => self.photo_stmt(l),
             "part" => self.part(l),
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
@@ -825,6 +827,36 @@ impl Interp<'_> {
         if let Some(s) = self.scopes.last_mut() {
             s.insert(name.to_string(), val as f64);
         }
+        Ok(())
+    }
+
+    /// `photo "file.jpg" [az=0] [el=10] [crop=x0,y0,x1,y1] [nofit] [noback] [notint]`
+    fn photo_stmt(&mut self, l: &Line) -> Res<()> {
+        let usage = "photo \"front.jpg\" az=0 el=10";
+        let Some(t) = l.toks.get(1).filter(|t| t.s.starts_with('"')) else {
+            return Err(self.err(l, &l.toks[0], "photo needs a file name in quotes", usage));
+        };
+        let mut p = crate::photo::PhotoSpec { path: t.s.trim_matches('"').to_string(), line: l.no, ..Default::default() };
+        for t in l.toks[2..].iter().cloned() {
+            let low = t.s.to_ascii_lowercase();
+            let (k, v) = low.split_once('=').unwrap_or((low.as_str(), ""));
+            match k {
+                "az" | "yaw" | "angle" => p.az = self.num(l, &Tok { s: v.to_string(), col: t.col })?,
+                "el" | "pitch" | "elev" => p.el = self.num(l, &Tok { s: v.to_string(), col: t.col })?,
+                "crop" => {
+                    let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    if n.len() != 4 {
+                        return Err(self.err(l, &t, "crop needs 4 fractions", "crop=0.1,0.0,0.9,1.0"));
+                    }
+                    p.crop = Some([n[0], n[1], n[2], n[3]]);
+                }
+                "nofit" => p.fit = false,
+                "noback" => p.back = false,
+                "notint" => p.tint = false,
+                _ => self.warn(l, format!("photo option '{}' unknown, ignored (az= el= crop= nofit noback notint)", t.s)),
+            }
+        }
+        self.scene.photos.push(p);
         Ok(())
     }
 

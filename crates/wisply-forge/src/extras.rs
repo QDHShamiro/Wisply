@@ -15,6 +15,8 @@ pub struct Built {
     pub model: Model,
     pub base: usize,
     pub notes: Vec<String>,
+    /// fitted photos (`photo` lines)
+    pub photo: crate::photo::Applied,
 }
 
 impl Built {
@@ -38,7 +40,8 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     if seed > 0 && !uses_random(text) {
         crate::style::jitter(&mut scene, seed);
     }
-    let mut model = pipeline::mesh_scene(&scene, &mut diags);
+    let detail = if opts.quality == crate::pipeline::Quality::Photo { 2.0 } else { 1.0 };
+    let mut model = pipeline::mesh_scene_lod(&scene, &mut diags, detail);
     let base = model.nodes.len();
     let names: Vec<String> = model.nodes.iter().map(|n| n.name.clone()).collect();
     let mut notes = Vec::new();
@@ -54,6 +57,19 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
             append(&mut model, m, |n| format!("{n}_LOD{k}"));
         }
         notes.push(format!("lod tris={}", tris.join("/")));
+    }
+    let mut photo = crate::photo::Applied::default();
+    if !scene.photos.is_empty() {
+        let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut warns = Vec::new();
+        photo = crate::photo::apply(&mut model, base, &scene.photos, &dir, opts.quality.photo_res(), &mut warns);
+        for w in warns {
+            let (line, text) = w.split_once(": ").unwrap_or(("1", w.as_str()));
+            diags.push(Diag::warn(&scene.file, line.parse().unwrap_or(1), text.to_string()));
+        }
+        for (k, f) in photo.fits.iter().enumerate() {
+            notes.push(format!("fit photo{} iou={:.2} az={:.0} el={:.0}", k + 1, f.iou, f.cam.az, f.cam.el));
+        }
     }
     if let Some(kind) = opts.collider {
         let spec = MatSpec { base: MatBase::Color([0.45, 0.8, 0.45]), rough: Some(0.9), ..Default::default() };
@@ -74,7 +90,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
         }
         notes.push(format!("collider {:?} parts={count} tris={tris}", kind).to_lowercase());
     }
-    (Some(Built { model, base, notes }), diags)
+    (Some(Built { model, base, notes, photo }), diags)
 }
 
 /// Does the source use `rnd(..)` or `seed`? Without them variants differ by colour only.

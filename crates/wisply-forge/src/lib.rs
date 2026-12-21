@@ -17,6 +17,7 @@ pub mod lang;
 pub mod material;
 pub mod math;
 pub mod mesh;
+pub mod photo;
 pub mod pipeline;
 pub mod region;
 pub mod render;

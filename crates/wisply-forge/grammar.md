@@ -96,6 +96,12 @@ Example: `part desk mat=walnut` / `  table 1.4 0.7 0.75` / `  drawer 0.4 0.12 0.
 `UCX_part` collision mesh per part. `--variants 5` builds seed 1..5 as `name_01.glb`.. plus a contact sheet
 `name_variants.png`: write `sphere 0.3*(0.8+0.4*rnd(seed))` for shape changes (without rnd only colours vary).
 
+## Photo (`photo "img.jpg" az=0 el=10`, one line per photo)
+Projects a real photo onto the model: the object is cut out of the background, the camera (az = angle
+around Y, 0 = looking at the +Z front; el = height angle) is fitted to the silhouette, seen faces get the
+photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `nofit`, `noback`, `notint`.
+`--fit sheet.png` shows photo | model | overlap; `--quality game|photo` (photo: 2x detail, 2K texture).
+
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and
 commas are fine. Missing values get defaults with a warning (`box 0.3` = cube). Typos are corrected with a warning.

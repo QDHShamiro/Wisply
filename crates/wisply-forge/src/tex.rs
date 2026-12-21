@@ -45,6 +45,13 @@ impl Tex {
             }
         })
     }
+    /// A texture from an RGBA8 image with constant roughness/metal and a flat normal map.
+    pub fn flat(size: usize, base: Vec<u8>, rough: f32, metal: f32) -> Tex {
+        let to8 = |c: f32| (clamp01(c) * 255.0 + 0.5) as u8;
+        let orm = [255, to8(rough), to8(metal)].repeat(size * size);
+        let nrm = [128u8, 128, 255].repeat(size * size);
+        Tex { size, base, orm, nrm, emit: None, alpha: false, png: OnceLock::new() }
+    }
     /// Nearest sample of base colour (sRGB 0..1) and roughness/metal at uv (wraps).
     pub fn sample(&self, u: f32, v: f32) -> ([f32; 3], f32, f32) {
         let n = self.size;
