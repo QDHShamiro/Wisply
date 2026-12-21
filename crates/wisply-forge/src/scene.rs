@@ -82,7 +82,7 @@ impl Prim {
                 b(r, h / 2.0, r)
             }
             Prim::Capsule { r, h } => b(*r, (h / 2.0).max(*r), *r),
-            Prim::Torus { big, r } => b(big + r, *r, big + r),
+            Prim::Torus { big, r } => b(big + r, big + r, *r),
             Prim::Plane { w, d } => b(w / 2.0, 0.0005, d / 2.0),
             Prim::Ext { shape, h } => {
                 let (mn, mx) = shape.bounds();

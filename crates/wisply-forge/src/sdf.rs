@@ -139,7 +139,7 @@ impl Shp {
                 let y = p.y.clamp(-c, *c);
                 (p - v3(0.0, y, 0.0)).len() - r
             }
-            Shp::Torus(big, r) => len2(len2(p.x, p.z) - big, p.y) - r,
+            Shp::Torus(big, r) => len2(len2(p.x, p.y) - big, p.z) - r,
             Shp::Wedge(h, r) => {
                 let b = sd_box(p, *h, *r);
                 // slope plane through (y=+h, z=-h) and (y=-h, z=+h)

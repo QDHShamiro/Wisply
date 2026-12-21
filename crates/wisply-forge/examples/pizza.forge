@@ -1,7 +1,7 @@
 model pizza
 part base mat=dough
   cyl 0.16 0.01 at 0 0.005 0 round 0.004
-  torus 0.15 0.014 at 0 0.012 0
+  torus 0.15 0.014 rot 90 0 0 at 0 0.012 0
 part sauce mat=tomato_sauce
   cyl 0.148 0.004 at 0 0.012 0
 part cheese mat=cheese ~0.01

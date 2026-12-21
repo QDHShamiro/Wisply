@@ -28,8 +28,8 @@ lathe "PROFILE"                      # revolve profile (x = radius, y = height) 
 ```
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
 `at` then shifts it (use `at 0 0 0` when the profile is already in place).
-Upright by default: cyl/cone/capsule/tube run along Y. `torus` lies FLAT (ring around Y, like a barrel
-hoop or a plate rim); add `rot 90 0 0` only to stand it up (a mug handle, a wheel).
+cyl/cone/capsule/tube run along Y (upright). `torus` stands in the XY plane like a wheel or a mug
+handle; `rot 90 0 0` lays it flat (a barrel hoop, a plate rim).
 PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
 each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
 
@@ -97,7 +97,7 @@ part body mat=ceramic(#2a6ab0) round 0.003
   tube 0.045 0.005 0.1 at 0 0.05 0
   cyl 0.045 0.006 at 0 0.003 0
 part handle mat=ceramic(#2a6ab0)
-  torus 0.03 0.007 rot 90 0 0 at 0.05 0.05 0     # handle: ring stood up
+  torus 0.03 0.007 at 0.05 0.05 0                 # handle
 ```
 
 ## Tips

@@ -167,6 +167,9 @@ pub fn synonym(w: &str) -> Option<&'static str> {
     })
 }
 
+/// Words that start a 2D profile.
+const PROFILE_WORDS: &[&str] = &["rect", "circle", "rounded", "ngon", "star", "poly"];
+
 /// Modifiers that may stand before the shape on a body line.
 const MOD_FIRST: &[&str] =
     &["at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "mirror", "rep", "ring", "mat"];
@@ -710,9 +713,12 @@ impl Interp<'_> {
                 out.toks.extend(v.split_whitespace().map(|w| Tok { s: w.to_string(), col: t.col }));
             } else if let Some(p) = t.s.find('=')
                 && let Some(v) = self.words.get(&t.s[p + 1..])
-                && !v.contains(' ')
             {
-                out.toks.push(Tok { s: format!("{}{v}", &t.s[..=p]), col: t.col });
+                // mat=wood with `let wood = oak tint=#a06030` -> mat=oak tint=#a06030
+                for (i, w) in v.split_whitespace().enumerate() {
+                    let s = if i == 0 { format!("{}{w}", &t.s[..=p]) } else { w.to_string() };
+                    out.toks.push(Tok { s, col: t.col });
+                }
             } else {
                 out.toks.push(t.clone());
             }
@@ -833,6 +839,42 @@ impl Interp<'_> {
                 k = 1
             }
             _ => {}
+        }
+        // `poly 0,0 1,0 0,1 ext "" 0.01` or `"rect 0.4 0.3" 0.02`: a profile without its shape word
+        if let Some(t0) = l.toks.get(k) {
+            let w0 = t0.s.to_ascii_lowercase();
+            if t0.s.starts_with('"') {
+                let mut l2 = l.clone();
+                l2.toks.insert(k, Tok { s: "ext".into(), col: t0.col });
+                return self.body(&l2);
+            }
+            if PROFILE_WORDS.contains(&w0.as_str())
+                && let Some(j) = (k + 1..l.toks.len()).find(|&j| matches!(l.toks[j].s.as_str(), "ext" | "lathe"))
+            {
+                let mut prof: Vec<String> = l.toks[k..j].iter().map(|t| t.s.clone()).collect();
+                if w0 == "poly" {
+                    // the comma split made `x,y` two tokens: pair the numbers again
+                    let nums: Vec<String> = prof[1..]
+                        .iter()
+                        .flat_map(|t| t.split(','))
+                        .filter(|x| !x.is_empty())
+                        .map(String::from)
+                        .collect();
+                    prof.truncate(1);
+                    prof.extend(nums.chunks(2).map(|c| c.join(",")));
+                }
+                let mut l2 = l.clone();
+                let mut rest: Vec<Tok> = l2.toks.drain(j + 1..).collect();
+                if rest.first().is_some_and(|t| t.s.starts_with('"') && t.s.trim_matches('"').trim().is_empty()) {
+                    rest.remove(0);
+                }
+                let shape = l2.toks[j].clone();
+                l2.toks.truncate(k);
+                l2.toks.push(shape);
+                l2.toks.push(Tok { s: format!("\"{}\"", prof.join(" ")), col: t0.col });
+                l2.toks.extend(rest);
+                return self.body(&l2);
+            }
         }
         // `rep 7 0.12 0 0 box ...`: modifiers written before the shape move behind it
         if let Some(t0) = l.toks.get(k)
@@ -1832,14 +1874,28 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
     }
 
     #[test]
+    fn profile_before_its_shape() {
+        let p = run("part a\n  poly -0.02,0 0.02,0 0,0.7 ext \"\" 0.008 at 0 0 0\n  \"rect 0.1 0.2\" 0.05\n");
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let b = &p.scene.parts[0].bodies;
+        assert!(matches!(&b[0].prim, Prim::Ext { h, .. } if (*h - 0.008).abs() < 1e-6));
+        assert!(matches!(&b[1].prim, Prim::Ext { h, .. } if (*h - 0.05).abs() < 1e-6));
+    }
+
+    #[test]
     fn word_variables() {
-        let p =
-            run("let skin = skin(#f2c49b)\nlet c = #203040\npart a mat=skin\n  sphere 0.1\npart b mat c\n  box 0.1\n");
+        let p = run(
+            "let skin = skin(#f2c49b)\nlet c = #203040\nlet st = steel_rusty tint=#8a4a2a\npart a mat=skin\n  sphere 0.1\npart b mat c\n  box 0.1\npart d mat=st\n  box 0.1\n",
+        );
         assert!(errs(&p).is_empty(), "{:?}", errs(&p));
         assert!(
             matches!(&p.scene.parts[0].mat.base, crate::scene::MatBase::Preset { name, color: Some(_) } if name == "skin")
         );
         assert!(matches!(&p.scene.parts[1].mat.base, crate::scene::MatBase::Color(_)));
+        let d = &p.scene.parts[2].mat;
+        assert!(
+            matches!(&d.base, crate::scene::MatBase::Preset { name, .. } if name == "steel_rusty") && d.tint.is_some()
+        );
     }
 
     #[test]

@@ -3,4 +3,4 @@ part body mat=ceramic(#2a6ab0) round 0.003
   tube 0.045 0.005 0.1 at 0 0.05 0
   cyl 0.045 0.006 at 0 0.003 0
 part handle mat=ceramic(#2a6ab0)
-  torus 0.03 0.007 rot 90 0 0 at 0.05 0.05 0
+  torus 0.03 0.007 at 0.05 0.05 0

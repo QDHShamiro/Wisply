@@ -96,7 +96,10 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
                     [big + r * c, r * s]
                 })
                 .collect();
-            lathe(&prof, n)
+            // a torus stands in the XY plane (axis Z), like a wheel or a mug handle
+            let mut t = lathe(&prof, n);
+            t.transform(&crate::math::Xf::rot_x(90.0));
+            t
         }
         Prim::Tube { r, t, h } => {
             let n = seg.unwrap_or_else(|| auto_seg(*r, detail, unit));
