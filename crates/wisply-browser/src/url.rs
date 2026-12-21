@@ -93,6 +93,12 @@ pub fn page_key(url: &str) -> String {
     url.split('#').next().unwrap_or(url).to_string()
 }
 
+/// True for an address wry cannot pass on as a request (no host, like `file:///C:/page.html`): it drops the page's
+/// messages then, so the browser needs its own receiver for them.
+pub fn hostless(url: &str) -> bool {
+    wry::http::Request::builder().uri(url).body(()).is_err()
+}
+
 pub fn with_scheme(url: &str) -> String {
     let u = url.trim();
     let has = u.split_once(':').is_some_and(|(s, rest)| {
@@ -106,6 +112,14 @@ pub fn with_scheme(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_page_needs_its_own_receiver_and_a_web_page_does_not() {
+        assert!(hostless("file:///E:/FeatureGod/live/spark/page.html"));
+        assert!(hostless("file:///home/me/page.html"));
+        assert!(!hostless("https://example.com/a?b=1"));
+        assert!(!hostless("http://127.0.0.1:8765/page.html"));
+    }
 
     #[test]
     fn short_drops_noise_and_hides_secrets() {
