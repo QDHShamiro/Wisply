@@ -95,6 +95,7 @@ pub fn page_key(url: &str) -> String {
 
 /// True for an address wry cannot pass on as a request (no host, like `file:///C:/page.html`): it drops the page's
 /// messages then, so the browser needs its own receiver for them.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn hostless(url: &str) -> bool {
     wry::http::Request::builder().uri(url).body(()).is_err()
 }
