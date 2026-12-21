@@ -14,6 +14,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   graphics card. It is never loaded without asking for it, never stops the search model, and a search that waits
   longer than 10 s for it keeps its own order. `wisply memory bench run --rerank` measures it.
 
+### Fixed
+- Wisply's own browser on Windows: `open file:///...html` no longer hangs for 35 s ("browser did not answer"); a
+  local page answers like any other (0.4 to 1.6 s). The browser library dropped every message from a page without a
+  host in its address, so local pages now get their own receiver.
+
 ## [5.4.0] - 2026-12-21
 
 ### Added

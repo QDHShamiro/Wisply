@@ -322,7 +322,8 @@ mod engine {
     };
     use webview2_com::{
         CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
-        ScriptDialogOpeningEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+        ScriptDialogOpeningEventHandler, TrySuspendCompletedHandler, WebMessageReceivedEventHandler,
+        WebResourceRequestedEventHandler, take_pwstr,
     };
     use windows::Win32::System::Com::IStream;
     use windows::core::{HSTRING, Interface, PWSTR, w};
@@ -387,6 +388,26 @@ mod engine {
             core.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
             core.add_ScriptDialogOpening(&handler, &mut token)
         }
+    }
+
+    /// wry drops every message from a page whose address has no host (`file:///C:/page.html`): it cannot turn the
+    /// address into a request. Those pages get their own receiver, so a local page answers like any other.
+    fn file_pages(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
+        let b = Arc::clone(browser);
+        let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut from = PWSTR::null();
+            unsafe { args.Source(&mut from)? };
+            if !crate::url::hostless(&take_pwstr(from)) {
+                return Ok(());
+            }
+            let mut body = PWSTR::null();
+            unsafe { args.TryGetWebMessageAsString(&mut body)? };
+            b.on_ipc(tab, &take_pwstr(body));
+            Ok(())
+        }));
+        let mut token = 0;
+        unsafe { webview.webview().add_WebMessageReceived(&handler, &mut token) }
     }
 
     fn targets(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
@@ -514,6 +535,7 @@ mod engine {
         mute(webview, muted);
         let _ = dialogs(webview, browser, tab);
         let _ = targets(webview, browser, tab);
+        let _ = file_pages(webview, browser, tab);
         if std::env::var_os("WISPLY_BROWSER_NOBLOCK").is_none() {
             let _ = filter(webview, browser, tab);
         }
