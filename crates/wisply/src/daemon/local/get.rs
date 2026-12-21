@@ -400,7 +400,12 @@ fn gpu(home: &Path, say: &mut dyn FnMut(String)) {
     }
     say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
     match install(home, &it, say) {
-        Ok(()) => say(format!("local: {} ok, the search model runs on the graphics card", it.name)),
+        Ok(()) => {
+            // A search model already running on the CPU keeps going until it is stopped; stop it so the
+            // next search starts it on the graphics card instead of after the next idle stop or reboot.
+            let _ = crate::client::ask(home, &["local-url", Kind::Embed.label(), "stop"]);
+            say(format!("local: {} ok, the search model runs on the graphics card", it.name));
+        }
         Err(e) => say(format!("local: {} skipped ({e}), the search model runs on the CPU", it.name)),
     }
 }
