@@ -1,4 +1,4 @@
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::{Map, Value, json};
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
@@ -33,12 +33,16 @@ pub const SPARK_MARK: &str = "(no such words on the page, picked by meaning)";
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 const SEGMENT: &str = r"(?:^|[;\n(]|&&|\|\|)\s*(?:(?:then|do|else)\s+)?(?:rtk\s+)?";
 const GIT: &str = r"git(?:\s+(?:-C\s+\S+|-c\s+\S+|--no-pager))*\s+";
+/// A real log: its ending says so, or it lies in a log folder without an ending of its own (`/var/log/syslog.1`).
+const LOG: &str = r#"\.(?:log|jsonl|out|output)\b|[/\s"']logs?/(?:[^\s/]+/)*[^\s/."']+(?:\.(?:\d+|txt))?(?:["'\s]|$)"#;
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("hook pattern")
 }
 
-static FILE_READ: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:cat|head|tail|sed\s+-n)\b([^|;&\n]*)")));
+static FILE_READ: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(r"{SEGMENT}(?:(?P<all>cat)|head|tail|sed\s+-n)\b(?P<args>[^|;&\n]*)(?P<cut>\|\s*cut\b)?"))
+});
 static DIFF: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:{GIT}(?:diff|show)|diff)\b")));
 static LISTING: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -46,8 +50,10 @@ static LISTING: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?(?:wisply|lighting)(?:\.exe)?\b")));
-static LOGISH: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)\.(?:log|jsonl|out|output|txt|csv)\b|/logs?/|results\.md|tasks/"));
+/// Folded even when the agent asks for a part of it.
+static LOG_NAME: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?i){LOG}")));
+static SSH: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:timeout\s+\S+\s+)?ssh\s([^\n]*)")));
+static LOGISH: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i){LOG}|\.(?:txt|csv)\b|results\.md")));
 static KEPT: LazyLock<Regex> = LazyLock::new(|| re(r"(?:headroom[/\\]+out[/\\]+|\bmore\s+)(hr-[0-9a-f]{10})"));
 
 struct Paths {
@@ -198,6 +204,8 @@ fn handle(mut event: Value, paths: &Paths, started: Instant, budget: Duration) -
     let picked = spark_picks(tool, &event["tool_response"]);
     let reply = if let Some(done) = crate::reads::post_tool(&paths.state, &mut event, &mut entry) {
         Some(done)
+    } else if entry.contains_key("act") {
+        None
     } else if tool == "Bash" {
         bash(&mut event, paths, started + budget, &mut entry)?
     } else if TEXT_TOOLS.contains(&tool) {
@@ -247,6 +255,9 @@ fn bash(
     let Some(stdout) = response.get("stdout").and_then(Value::as_str) else { return act(entry, "shape") };
     let chars = stdout.chars().count();
     entry.insert("in".into(), json!(chars));
+    if chars > MIN_CHARS {
+        entry.insert("cmd".into(), json!(head::head(cmd)));
+    }
     if response.get("isImage").and_then(Value::as_bool) == Some(true) {
         return act(entry, "image");
     }
@@ -254,14 +265,18 @@ fn bash(
         entry.insert("ref".into(), json!(name));
         return act(entry, "reload");
     }
-    if let Some(why) = untouchable(cmd) {
-        return act(entry, why);
+    if let Some((kept, why)) = untouchable(cmd) {
+        if chars > MIN_CHARS {
+            entry.insert("why".into(), json!(why));
+        }
+        return act(entry, kept);
     }
     if chars <= MIN_CHARS {
         return act(entry, "small");
     }
+    let download = head::head(cmd) == "curl";
     let squeezed = if chars <= INLINE_MAX {
-        let done = squeeze_command(stdout);
+        let done = squeeze_command(stdout, download);
         if Instant::now() > deadline {
             return act(entry, "slow");
         }
@@ -270,7 +285,7 @@ fn bash(
         let text = stdout.to_owned();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(squeeze_command(&text));
+            let _ = tx.send(squeeze_command(&text, download));
         });
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(s) => s,
@@ -278,8 +293,13 @@ fn bash(
             Err(RecvTimeoutError::Disconnected) => return Err("squeeze crashed".into()),
         }
     };
-    let Some(s) = squeezed else { return act(entry, "same") };
-    cut(event, "Bash", paths, entry, s, chars)
+    match squeezed {
+        Ok(s) => cut(event, "Bash", paths, entry, s, chars),
+        Err(why) => {
+            entry.insert("why".into(), json!(why));
+            act(entry, "same")
+        }
+    }
 }
 
 fn text_tool(
@@ -332,7 +352,7 @@ fn cut(
     entry.insert("out".into(), json!(small));
     entry.insert("kind".into(), json!(if s.json { "json" } else { "log" }));
     entry.insert("ref".into(), json!(name));
-    if fnv(&[event["session_id"].as_str().unwrap_or_default()]).is_multiple_of(HOLDOUT_EVERY) {
+    if held(event) {
         return act(entry, "holdout");
     }
     keep(&paths.out, &file, &s.plain).map_err(|e| format!("cannot keep the full output ({e})"))?;
@@ -346,6 +366,11 @@ fn cut(
     Ok(Some(json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}).to_string()))
 }
 
+/// Every tenth session gets its outputs whole, to compare the same work with and without the cuts.
+pub fn held(event: &Value) -> bool {
+    fnv(&[event["session_id"].as_str().unwrap_or_default()]).is_multiple_of(HOLDOUT_EVERY)
+}
+
 fn keep(dir: &Path, file: &Path, text: &str) -> io::Result<()> {
     match fs::write(file, text) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -356,17 +381,43 @@ fn keep(dir: &Path, file: &Path, text: &str) -> io::Result<()> {
     }
 }
 
-fn untouchable(cmd: &str) -> Option<&'static str> {
+/// The act of a command whose output stays whole, with the reason `wisply insight` shows for it.
+fn untouchable(cmd: &str) -> Option<(&'static str, &'static str)> {
     if OWN.is_match(cmd) {
-        Some("own")
-    } else if DIFF.is_match(cmd)
-        || LISTING.is_match(cmd)
-        || FILE_READ.captures_iter(cmd).any(|c| !LOGISH.is_match(&c[1]))
-    {
-        Some("exact")
+        return Some(("own", "Wisply's own answer"));
+    }
+    exact(cmd).or_else(|| remote(cmd)).map(|why| ("exact", why))
+}
+
+fn exact(cmd: &str) -> Option<&'static str> {
+    if DIFF.is_match(cmd) {
+        Some("diff")
+    } else if LISTING.is_match(cmd) {
+        Some("listing")
+    } else if FILE_READ.captures_iter(cmd).any(|c| read_whole(&c)) {
+        Some("file read")
     } else {
         None
     }
+}
+
+/// `ssh host "cat f"`: a quote stands before the command of the other computer, so it is judged from there on.
+fn remote(cmd: &str) -> Option<&'static str> {
+    let mut lines = SSH.captures_iter(cmd).filter_map(|c| c.get(1)).map(|rest| rest.as_str());
+    lines.find_map(|line| line.match_indices(['"', '\'']).find_map(|(at, _)| exact(&line[at + 1..])))
+}
+
+/// A file the agent reads line by line. A part it picks itself (`head`, `tail`, `sed -n`, `| cut`) stays whole
+/// for texts and tables too, only a real log is folded then.
+fn read_whole(read: &Captures) -> bool {
+    let picked = read.name("all").is_none() || read.name("cut").is_some();
+    let args = &read["args"];
+    !LOGISH.is_match(args) || picked && !LOG_NAME.is_match(args)
+}
+
+/// What follows `cat`, `head`, `tail` or `sed -n` in each step of a shell line.
+pub fn file_reads(cmd: &str) -> impl Iterator<Item = &str> {
+    FILE_READ.captures_iter(cmd).filter_map(|c| c.name("args")).map(|args| args.as_str())
 }
 
 fn kept_ref(text: &str) -> Option<String> {
@@ -485,6 +536,9 @@ fn unix_ms() -> u64 {
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
+
+#[path = "hook/head.rs"]
+mod head;
 
 #[cfg(test)]
 #[path = "hook/tools.rs"]

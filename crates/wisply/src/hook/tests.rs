@@ -42,7 +42,7 @@ fn bash_event(sid: &str, cmd: &str, stdout: &str) -> Vec<u8> {
 }
 
 fn big_log() -> String {
-    let mut lines: Vec<String> = (0..400).map(|i| format!("step {i} done in {} ms", i % 17)).collect();
+    let mut lines: Vec<String> = (0..600).map(|i| format!("step {i} done in {} ms", i % 17)).collect();
     lines.insert(200, "ERROR upload failed: connection refused".into());
     lines.join("\n")
 }
@@ -65,7 +65,7 @@ fn a_long_log_is_squeezed_and_the_full_text_kept() {
     assert_eq!(out["hookEventName"], "PostToolUse");
     let updated = &out["updatedToolOutput"];
     let stdout = updated["stdout"].as_str().expect("stdout");
-    assert!(stdout.starts_with("wisply squeezed 401 lines"), "{stdout}");
+    assert!(stdout.starts_with("wisply squeezed 601 lines"), "{stdout}");
     assert!(stdout.contains("ERROR upload failed: connection refused"));
     assert!(stdout.chars().count() < log.chars().count());
     assert_eq!((updated["stderr"].as_str(), updated["interrupted"].as_bool()), (Some("warn: x"), Some(false)));
@@ -104,21 +104,81 @@ fn exact_reads_listings_and_own_commands_stay_whole() {
         "rtk git log --oneline -50",
         "grep -rl foo src",
         "echo hi\ncat notes.md",
+        "sed -n 1,80p findings.txt | cut -c1-900",
+        "sed -n 170,205p results.md",
+        "head -c 4000 notes.txt",
+        "tail -c +4000 plan.txt",
+        "sed -n 1,330p crates/app/src/log/tests.rs",
+        "cat src/logs/view.tsx",
+        "ssh root@10.0.0.1 \"cat /etc/nginx/nginx.conf\"",
+        "ssh -i \"my key\" host 'sed -n 1,80p run.sh'",
+        "cd /e/x && timeout 20 ssh host \"ls -la /srv\"",
+        "ssh a 'uptime'\nssh b 'git diff'",
     ] {
-        assert_eq!(untouchable(cmd), Some("exact"), "{cmd}");
+        assert_eq!(untouchable(cmd).map(|u| u.0), Some("exact"), "{cmd}");
     }
     for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Lighting/bin/lighting.exe\" recall x", "lighting snap"] {
-        assert_eq!(untouchable(cmd), Some("own"), "{cmd}");
+        assert_eq!(untouchable(cmd).map(|u| u.0), Some("own"), "{cmd}");
     }
-    for cmd in
-        ["npm test", "tail -100 server.log", "cargo build 2>&1 | tail -80", "cat a.log && grep x b.log", "python x.py"]
-    {
+    for cmd in [
+        "npm test",
+        "tail -100 server.log",
+        "cargo build 2>&1 | tail -80",
+        "cat a.log && grep x b.log",
+        "python x.py",
+        "python -I show.py | cut -c1-900",
+        "cat server.log | cut -c1-200",
+        "cat notes.txt",
+        "tail -50 /var/log/nginx/error.log.1",
+        "tail -50 logs/2026-12-22.txt",
+        "ssh host \"npm test\"",
+        "ssh host 'tail -200 /var/log/syslog'",
+        "echo \"cat f\"",
+    ] {
         assert_eq!(untouchable(cmd), None, "{cmd}");
     }
     let paths = scratch("exact");
     let (reply, _) = run(&bash_event(&session(false), "cat big.rs", &big_log()), &paths, Instant::now(), SLOW_CI);
     assert!(reply.is_none());
     assert_eq!(logged(&paths)[0]["act"], "exact");
+    assert_eq!(
+        (logged(&paths)[0]["cmd"].as_str(), logged(&paths)[0]["why"].as_str()),
+        (Some("cat"), Some("file read"))
+    );
+    assert_eq!(untouchable("rtk git diff").map(|u| u.1), Some("diff"));
+    assert_eq!(untouchable("ls -la").map(|u| u.1), Some("listing"));
+}
+
+#[test]
+fn a_cut_that_would_not_pay_leaves_the_output_whole_and_says_why() {
+    let paths = scratch("whole");
+    let short: String = big_log().lines().take(150).map(|l| format!("{l}\n")).collect();
+    for (cmd, text) in [("npm test", &short), ("curl -s https://x.example/log", &big_log())] {
+        assert!(run(&bash_event(&session(false), cmd, text), &paths, Instant::now(), SLOW_CI).0.is_none(), "{cmd}");
+    }
+    let rows: Vec<[Value; 3]> = logged(&paths).iter().map(|e| ["act", "why", "cmd"].map(|k| e[k].clone())).collect();
+    let want = [["same", "small gain", "npm test"], ["same", "download", "curl"]].map(|r| r.map(|v| json!(v)));
+    assert_eq!(rows, want);
+}
+
+#[test]
+fn a_look_at_a_file_after_its_cut_is_logged_once_as_a_reload() {
+    let paths = scratch("comeback");
+    let file = paths.1.join("run.log");
+    let body: String = (0..400).map(|i| format!("fn step_{i}() {}\n", "some words of prose ".repeat(3))).collect();
+    fs::create_dir_all(&paths.1).unwrap();
+    fs::write(&file, &body).unwrap();
+    let read = json!({"session_id": session(false), "tool_name": "Read", "tool_input": {"file_path": file},
+        "tool_response": {"type": "text", "file": {"filePath": file, "content": body, "numLines": 400, "startLine": 1, "totalLines": 400}}});
+    assert!(run(read.to_string().as_bytes(), &paths, Instant::now(), SLOW_CI).0.is_some());
+    let look = bash_event(&session(false), &format!("sed -n 40,300p '{}'", slashed(&file)), &body[..6000]);
+    for _ in 0..2 {
+        run(&look, &paths, Instant::now(), SLOW_CI);
+    }
+    let rows = logged(&paths);
+    assert_eq!((rows[0]["act"].as_str(), rows[1]["act"].as_str()), (Some("cut"), Some("reload")), "{rows:?}");
+    assert_eq!(rows[0]["ref"], rows[1]["ref"]);
+    assert_ne!(rows[2]["act"], "reload", "{rows:?}");
 }
 
 #[test]

@@ -239,21 +239,6 @@ pub(crate) fn text(html: &str) -> Vec<String> {
     page.out
 }
 
-/// The text up to `budget` chars, then one line naming what was left out.
-pub(crate) fn fit(lines: Vec<String>, budget: usize) -> Vec<String> {
-    let (mut used, mut out) = (0, Vec::new());
-    let total = lines.len();
-    for line in lines {
-        used += crate::text::len(&line) + 1;
-        if used > budget {
-            out.push(format!("... {} more lines of the page (see the full file)", total - out.len()));
-            break;
-        }
-        out.push(line);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,10 +288,8 @@ mod tests {
             .collect();
         let script = format!("<script>{}</script>", "track(event, {id: 1});\n".repeat(300));
         let page = SHOP.replace("</form>", &format!("</form>\n{filler}{script}"));
-        let s = crate::squeeze_command(&page).expect("worth a cut");
+        let s = crate::squeeze_command(&page, true).expect("worth a cut");
         assert!(s.body.contains("159,90 € / Jahr"), "{}", s.body);
         assert!(!s.body.contains("<tr>") && !s.body.contains("track(event"), "{}", s.body);
-        let long = fit((0..500).map(|i| format!("line {i}")).collect(), 100);
-        assert_eq!(long.last().map(String::as_str), Some("... 487 more lines of the page (see the full file)"));
     }
 }

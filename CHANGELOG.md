@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- `wisply insight` also shows where Wisply did not cut: the commands whose long outputs stayed whole in the last
+  7 days, biggest first, with the reason (a diff, a listing, a file read, no shorter form, out of time). The log keeps
+  only the program and its subcommand (`git diff`, `python report.py`), never arguments or paths.
+
 ## [5.6.1] - 2026-12-21
 
 ### Changed
