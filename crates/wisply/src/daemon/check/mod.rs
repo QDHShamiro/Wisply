@@ -30,6 +30,8 @@ const BLOCKED: &str = "_blocked";
 const LIMIT: Duration = Duration::from_secs(240);
 /// Every row the moment it is there: the last one shows where a run hangs.
 pub const LOG: &str = "selftest.log";
+/// The whole answers of the failed rows. A row itself has room for the start of one.
+const FAILS: &str = "out/selftest-fails.txt";
 
 pub struct Run<'a> {
     pub d: &'a Daemon,
@@ -68,13 +70,22 @@ fn one_line(text: &str, max: usize) -> String {
 impl<'a> Run<'a> {
     pub fn new(d: &'a Daemon, ctx: &'a mut Ctx) -> Run<'a> {
         let _ = fs::remove_file(d.home.join(LOG));
+        let _ = fs::remove_file(d.home.join(FAILS));
         Run { d, ctx, rows: Vec::new(), passed: 0, total: 0, began: Instant::now(), left_out: 0 }
     }
 
-    pub fn row(&mut self, line: String) {
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(self.d.home.join(LOG)) {
-            let _ = writeln!(file, "{line}");
+    fn append(&self, file: &str, text: &str) {
+        let path = self.d.home.join(file);
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
         }
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{text}");
+        }
+    }
+
+    pub fn row(&mut self, line: String) {
+        self.append(LOG, &line);
         self.rows.push(line);
     }
 
@@ -88,6 +99,9 @@ impl<'a> Run<'a> {
         self.total += 1;
         self.passed += usize::from(good);
         let tail = if good { String::new() } else { format!(" | {}", one_line(out, TAIL)) };
+        if !good {
+            self.append(FAILS, &format!("## {name}\n{out}\n"));
+        }
         let mark = if good { "PASS" } else { "FAIL" };
         self.row(format!("{mark} {name:<26} {ms:>5} ms {:>5} ch{tail}", out.chars().count()));
     }

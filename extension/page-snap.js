@@ -1,7 +1,7 @@
 (() => {
   const L = globalThis.__lt;
   if (!L || L.snap) return;
-  const { S, get, ref, roleOf, nameOf, clean, trunc, q, covered, line, ITEM, LANDMARK, where, walk, flushAnimations } = L;
+  const { S, get, ref, roleOf, nameOf, clean, trunc, q, covered, bar, line, ITEM, LANDMARK, where, walk, flushAnimations } = L;
 
   const HIT_BUDGET_MS = 60;
   const WIDE_BUDGET_MS = 500;
@@ -26,13 +26,13 @@
     return out;
   }
 
-  function mayBeCovered(el, x, y, w, h, layers) {
-    for (const o of layers) {
-      if (o.x >= x + w || o.r <= x || o.y >= y + h || o.b <= y) continue;
-      if (o.el === el || o.el.contains(el) || el.contains(o.el)) continue;
-      return true;
-    }
-    return false;
+  // Under something that scrolling does not take away. What only a bar covers can be clicked: `rect` scrolls it free.
+  function hidden(el, x, y, r, layers) {
+    const on = layers.filter((o) => {
+      if (o.x >= x + r.width || o.r <= x || o.y >= y + r.height || o.b <= y) return false;
+      return o.el !== el && !o.el.contains(el) && !el.contains(o.el);
+    });
+    return on.some((o) => !bar(o.el)) && !!covered(el, r);
   }
 
   function modalOf() {
@@ -130,11 +130,11 @@
       }
       if (it.media && el.tagName === "VIDEO" && (r.width < 120 || r.height < 60)) continue;
       if (it.media && el.tagName === "IMG" && (r.width < 48 || r.height < 48)) continue;
-      if (inView && !av && hitMs < HIT_BUDGET_MS && mayBeCovered(el, ax, ay, r.width, r.height, layers)) {
+      if (inView && !av && hitMs < HIT_BUDGET_MS) {
         const t0 = performance.now();
-        const hit = covered(el, r);
+        const under = hidden(el, ax, ay, r, layers);
         hitMs += performance.now() - t0;
-        if (hit) continue;
+        if (under) continue;
       }
       const role = roleOf(el);
       const name = nameOf(el);
@@ -396,5 +396,5 @@
     return { added, removed, total: res.ids.size, text: L.read.fresh() };
   }
 
-  Object.assign(L, { snap, diff, modalOf });
+  Object.assign(L, { snap, diff, modalOf, hidden });
 })();

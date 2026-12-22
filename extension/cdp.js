@@ -182,7 +182,8 @@ if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
-    if (m === "GET" && /json/i.test(mime) && params.response.status < 400) {
+    // Only what the page itself loads: an extension of Vivaldi's own does that inside the page as well.
+    if (m === "GET" && /json/i.test(mime) && params.response.status < 400 && /^https?:/i.test(params.response.url)) {
       const list = nets.get(tabId) || [];
       list.push({ id: params.requestId, url: params.response.url, status: params.response.status, size: 0 });
       if (list.length > 30) list.shift();

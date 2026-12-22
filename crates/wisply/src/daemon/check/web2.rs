@@ -342,6 +342,17 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("proof stop", &["proof", "stop"], |o, e| !e && o.contains("proof saved") && o.contains("1 step,"));
     r.step("proof start again", &["proof", "start"], |o, e| !e && o.contains("proving"));
     r.step("proof cancel", &["proof", "cancel"], |o, e| !e && o.contains("nothing kept"));
+    let tools = r.step("snap shows what lies under a bar", &["open", &at("tools"), "--new"], |o, e| {
+        !e && o.contains("button \"Go there\"")
+    });
+    r.step("click scrolls it out from under the bar", &["click", "Go there"], |o, e| !e && o.contains("Went"));
+    let part = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}""#), &tools, "e0");
+    r.step("drag", &["drag", &part("Card one"), &part("Drop here")], ok);
+    r.step("drag landed", &["expect", "Dropped card one"], ok);
+    r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
+    r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
+    r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));
+    r.step("close tools tab", &["close"], ok);
     r.step("close fixture tab", &["close"], ok);
     r.step("target back to decoy", &["snap"], |o, e| !e && o.contains("Second"));
     r.step("keep hands tab over", &["keep", decoy], |o, e| !e && o.contains("kept 1 tab"));
