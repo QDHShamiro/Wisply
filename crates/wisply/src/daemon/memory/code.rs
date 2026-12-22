@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -11,11 +11,12 @@ use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
 use super::super::{Daemon, game, web};
+use super::maps;
 
 const RECHECK: Duration = Duration::from_secs(3);
 const USED_EVERY: Duration = Duration::from_secs(60);
-const REFRESH: Duration = Duration::from_secs(2);
-const BG_REFRESH: Duration = Duration::from_secs(20);
+/// A map nobody asked for this long leaves the memory: the words of a big one take tens of megabytes.
+const KEEP_OPEN: Duration = Duration::from_secs(600);
 const ACTIVE_DAYS: f64 = 7.0;
 const IMPACT_LINES: usize = 60;
 const CODE_CHARS: usize = 6000;
@@ -27,6 +28,9 @@ const OTHERS: usize = 3;
 const TIDY_EVERY: Duration = Duration::from_secs(3600);
 const TOLD_BYTES: u64 = 10_000_000;
 
+type Open = HashMap<PathBuf, (Instant, Index)>;
+
+static OPEN: LazyLock<Mutex<Open>> = LazyLock::new(Mutex::default);
 static LAST_BG: Mutex<Option<Instant>> = Mutex::new(None);
 static LAST_TIDY: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -37,7 +41,6 @@ struct Seen {
 
 thread_local! {
     static STAMPS: RefCell<HashMap<PathBuf, (Instant, Instant)>> = RefCell::new(HashMap::new());
-    static OPEN: RefCell<HashMap<PathBuf, Index>> = RefCell::new(HashMap::new());
 }
 
 fn throttle(root: &Path) -> Seen {
@@ -100,15 +103,14 @@ fn used(home: &Path, root: &Path) {
 }
 
 fn with_index<T>(home: &Path, root: &Path, f: impl FnOnce(&mut Index) -> Result<T, String>) -> Result<T, Fail> {
-    OPEN.with(|cell| {
-        let mut open = cell.borrow_mut();
-        if !open.contains_key(root) {
-            let index = Index::open(home, root).map_err(|e| Fail::new(format!("cannot open the code map ({e})")))?;
-            open.insert(root.to_path_buf(), index);
-        }
-        let Some(index) = open.get_mut(root) else { return Err(Fail::new("the code map is not open")) };
-        f(index).map_err(|e| Fail::new(format!("code map: {e}")))
-    })
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !open.contains_key(root) {
+        let index = Index::open(home, root).map_err(|e| Fail::new(format!("cannot open the code map ({e})")))?;
+        open.insert(root.to_path_buf(), (Instant::now(), index));
+    }
+    let Some((asked, index)) = open.get_mut(root) else { return Err(Fail::new("the code map is not open")) };
+    *asked = Instant::now();
+    f(index).map_err(|e| Fail::new(format!("code map: {e}")))
 }
 
 fn meaning(index: &mut Index, text: &str) -> Result<String, String> {
@@ -176,17 +178,14 @@ pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if !fresh.used {
         used(&d.home, &root);
     }
-    let (text, left) = with_index(&d.home, &root, |index| {
-        if !fresh.checked || needs_files(c) {
-            index.refresh(Some(REFRESH)).map_err(|e| e.to_string())?;
-        }
-        Ok((answer(index, c)?, index.left))
-    })?;
-    let note = if left > 0 {
-        format!("\n({left} changed files are not read yet, the next wisply code reads on)")
-    } else {
-        String::new()
-    };
+    let state = maps::fresh(&d.home, &root, !fresh.checked || needs_files(c));
+    let note = state.note().unwrap_or_default();
+    // The first map of a project is not even begun: opening it now would keep it from starting as a copy.
+    if state.nothing_yet() || !wisply_code::mapped(&d.home, &root) {
+        return if state.running { Ok(format!("{told}{note}")) } else { Err(Fail::new(format!("no code map {note}"))) };
+    }
+    let text = with_index(&d.home, &root, |index| answer(index, c))?;
+    let note = if note.is_empty() { note } else { format!("\n{note}") };
     let lines = (c.pos.first().map(String::as_str) == Some("impact")).then_some(IMPACT_LINES);
     Ok(web::capped(d, ctx, &format!("{told}{text}{note}"), "code", lines, CODE_CHARS))
 }
@@ -199,13 +198,12 @@ pub fn background(home: &Path) {
         }
         *last = Some(Instant::now());
     }
+    if let Ok(mut open) = OPEN.try_lock() {
+        open.retain(|_, (asked, _)| asked.elapsed() < KEEP_OPEN);
+    }
     let now = wisply_memory::now();
     let recent = active(home).into_iter().filter(|(_, at)| at.as_f64().is_some_and(|t| now - t < BG_RECENT_S));
-    for root in recent.map(|(p, _)| PathBuf::from(p)).filter(|p| p.is_dir()) {
-        if let Ok(mut index) = Index::open(home, &root) {
-            let _ = index.refresh(Some(BG_REFRESH));
-        }
-    }
+    maps::later(home, recent.map(|(p, _)| PathBuf::from(p)).filter(|p| p.is_dir()).collect());
     tidy(home);
 }
 
