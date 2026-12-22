@@ -389,27 +389,34 @@ the same terminal with `claude --resume`, and the session goes on with the inter
 
 ## Less in every request
 
-Every request sends the skill list, the connector tools and your memory files again. `wisply lean` reads your last 14
-days of Claude Code sessions and shows what of that you did not use, with its share of the cost:
+Every request sends the skill list, the text of every tool and your memory files again. `wisply lean` reads your last
+14 days of Claude Code sessions, with the helpers (subagents) they started, and shows what of that you did not use, with
+its share of the cost:
 
 ```
 wisply lean                  # read-only: what could go, and what it costs you now
-wisply lean apply skills     # one group: skills, connectors, effort, compact, texts, or all
+wisply lean apply skills     # one group: skills, connectors, tools, effort, compact, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)
 wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
 wisply lean report           # after a week: start load and cost per request, before and after
 ```
 
 - **skills**: own skills you did not call in 14 days keep their name but lose the description in the list
-  (`skillOverrides: name-only`); you can still call them. Skills from plugins are only reported.
+  (`skillOverrides: name-only`); you can still call them. Skills from plugins are only reported; when a whole plugin
+  is idle, the line has the command that turns it off.
 - **connectors**: if no claude.ai connector was used, `disableClaudeAiConnectors` goes on.
+- **tools**: Claude Code brings tools for workflows, `/loop`, messages between sessions, notebooks and more, and sends
+  their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never
+  called go to `permissions.deny` (PowerShell: its own switch, Bash stays), each named with what stops working without
+  it. Core tools like Read, Edit, Bash or Agent are never on that list.
 - **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
 - **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
 
-It writes only those keys in `~/.claude/settings.json` and remembers the old value of each one. Nothing is sent
-anywhere and no model is asked. Once a week it measures again in the background and tells you in one line at the next
-session start. The numbers are an estimate at API list prices: honest savings here are a few percent, not half.
+It writes only those keys in `~/.claude/settings.json` and remembers the old value of each one; in a list it takes out
+only what it added. Nothing is sent anywhere and no model is asked. Once a week it measures again in the background and
+tells you in one line at the next session start. The numbers are an estimate at API list prices: honest savings here
+are a few percent, not half.
 
 ## Headroom: long logs in short
 

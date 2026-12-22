@@ -18,6 +18,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   for up to 0.7 s, and downloads pushed the Discord ping over 80 ms. AI agents, the game, protected programs and
   everything under the front window are never paused by it. Settings: `brake`, `brake_secs`, `net_busy_mbit`,
   `pausable`.
+- `wisply lean` has the group `tools`. Claude Code sends the text of every built-in tool with every request; the ones
+  for workflows, `/loop`, messages between sessions, worktrees and more take up to 2.3k tokens each, the PowerShell
+  tool on Windows about 4.9k. Tools nobody called in 14 days are named with what stops working without them, and
+  `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
 
 ### Changed
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
@@ -45,6 +49,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `snap -f` with nothing but filler words shows the page with a note instead of an error.
 - `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
   idle one never counted as busy.
+- `wisply lean` counts what helpers (subagents) call. A skill, server or tool that only they used was called idle: here
+  all 23 skills of a plugin, although helpers had used four of them. Scripts (`claude -p`) no longer decide what the
+  usual skill list looks like.
 
 ### Removed
 - Two tips almost nobody followed: "use scout" after the third look-up in a row (shown 68 times in a week, followed
