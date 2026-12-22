@@ -160,6 +160,20 @@ fn line(n: &Note, other: bool, want: &[String], groups: &[String], all: bool) ->
     out
 }
 
+/// A long note takes its title from the start of its text, so the text alone says both.
+fn title_and_body(n: &Note) -> String {
+    let title = n.title.trim_end_matches('…').trim_end();
+    let start = oneline(&n.body, n.title.chars().count() + 2);
+    let rest = start.strip_prefix(title);
+    if n.body.is_empty() {
+        n.title.clone()
+    } else if rest.is_some_and(|r| title != n.title || !r.starts_with(char::is_alphanumeric)) {
+        n.body.clone()
+    } else {
+        format!("{}\n{}", n.title, n.body)
+    }
+}
+
 fn full_note(n: &Note, groups: &[String]) -> String {
     let files = n.path().map(String::from).unwrap_or_else(|| {
         let list: Vec<String> = serde_json::from_str(&n.files).unwrap_or_default();
@@ -167,15 +181,14 @@ fn full_note(n: &Note, groups: &[String]) -> String {
     });
     let session: String = n.session.chars().take(SESSION_CHARS).collect();
     format!(
-        "#{} {} {} [{}, {}, {}]\n{}{}{}{}{}{}",
+        "#{} {} {} [{}, {}, {}]\n{}{}{}{}{}",
         n.id,
         date(n.updated),
         n.kind,
         if n.project.is_empty() { "global" } else { &n.project },
         n.source,
         if session.is_empty() { "-" } else { &session },
-        n.title,
-        if n.body.is_empty() { String::new() } else { format!("\n{}", n.body) },
+        title_and_body(n),
         if files.is_empty() { String::new() } else { format!("\nfiles: {files}") },
         if groups.is_empty() { String::new() } else { format!("\ngroups: {}", groups.join(", ")) },
         if n.pinned { "\npinned" } else { "" },
@@ -384,6 +397,20 @@ mod tests {
         assert!(!whole(&long));
         let session = Note { kind: "session".into(), ..n };
         assert!(!whole(&session));
+    }
+
+    #[test]
+    fn a_full_note_says_its_first_sentence_once() {
+        let note = |title: &str, body: &str| Note { title: title.into(), body: body.into(), ..Note::default() };
+        let long = "Prices are kept in cents as a long, never as a double. ".repeat(6);
+        assert_eq!(title_and_body(&note("Brave only.", "Brave only. Never Chrome.")), "Brave only. Never Chrome.");
+        assert_eq!(title_and_body(&note(&oneline(&long, 90), &long)), long);
+        assert_eq!(title_and_body(&note("one two…", "one\n  two three")), "one\n  two three");
+        assert_eq!(title_and_body(&note("Port", "The server listens on 8787.")), "Port\nThe server listens on 8787.");
+        assert_eq!(title_and_body(&note("Port", "Portland is a city.")), "Port\nPortland is a city.");
+        assert_eq!(title_and_body(&note("Only a title", "")), "Only a title");
+        let full = full_note(&note("Brave only.", "Brave only. Never Chrome."), &["browser".into()]);
+        assert!(full.ends_with("]\nBrave only. Never Chrome.\ngroups: browser"), "{full}");
     }
 
     #[test]
