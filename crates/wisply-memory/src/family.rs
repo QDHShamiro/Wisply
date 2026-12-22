@@ -32,6 +32,22 @@ pub fn root(name: &str, known: &[String]) -> String {
     known.iter().find(|x| x.to_lowercase() == lower).cloned().unwrap_or_else(|| name.to_string())
 }
 
+/// Every known name that `root` would change, with what it becomes. The names are put into lower case once and not
+/// for each pair: with hundreds of projects that was most of the work.
+fn moves(known: &[String]) -> HashMap<&String, String> {
+    let low: Vec<(String, usize)> = known.iter().map(|x| (x.to_lowercase(), x.chars().count())).collect();
+    let parent = |i: usize| {
+        let (lower, cut) = &low[i];
+        let above = |j: &usize| {
+            let (x, n) = &low[*j];
+            *n > 0 && n < cut && lower.starts_with(x.as_str()) && known[i].chars().nth(*n).is_some_and(splits)
+        };
+        let nearest = (0..known.len()).filter(above).min_by_key(|j| low[*j].1);
+        nearest.or_else(|| low.iter().position(|(x, _)| x == lower)).unwrap_or(i)
+    };
+    known.iter().enumerate().map(|(i, p)| (p, known[parent(i)].clone())).filter(|(p, r)| *p != r).collect()
+}
+
 impl Store {
     pub fn known_projects(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.db.prepare(KNOWN)?;
@@ -41,8 +57,7 @@ impl Store {
 
     pub fn fold_projects(&mut self, home: &Path) -> rusqlite::Result<usize> {
         let known = self.known_projects()?;
-        let moves: HashMap<&String, String> =
-            known.iter().map(|p| (p, root(p, &known))).filter(|(p, r)| *p != r).collect();
+        let moves = moves(&known);
         if moves.is_empty() {
             return Ok(0);
         }
@@ -95,6 +110,29 @@ mod tests {
         assert_eq!(root("Wisply", &known), "Wisply");
         assert_eq!(root("AsyncShop2", &names(&["AsyncShop", "AsyncShop2"])), "AsyncShop");
         assert_eq!(root("Shopper", &names(&["Shop", "Shopper"])), "Shopper");
+    }
+
+    #[test]
+    fn all_names_at_once_fold_like_one_by_one() {
+        let known = names(&[
+            "CpvpGens",
+            "CpvpGensStore",
+            "cpvpgens-font",
+            "cpvpgens",
+            "Shop",
+            "Shopper",
+            "shop",
+            "Shop-2-old",
+            "Shop-2",
+            "a",
+            "a1",
+            "Äpfel",
+            "äpfel-Kuchen",
+        ]);
+        let one: HashMap<&String, String> =
+            known.iter().map(|p| (p, root(p, &known))).filter(|(p, r)| *p != r).collect();
+        assert_eq!(moves(&known), one);
+        assert_eq!(one.len(), 8, "{one:?}");
     }
 
     #[test]

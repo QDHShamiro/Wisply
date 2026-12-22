@@ -42,6 +42,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FULL: &str = if cfg!(windows) { "wisply-full.exe" } else { "wisply-full" };
 const HOOK_INPUT_WAIT: Duration = Duration::from_millis(1000);
 const HOOK_INPUT_MAX: u64 = 64 * 1024;
+const LINE_INPUT_MAX: u64 = 256 * 1024;
+/// Past this the status line is drawn here instead, so a stuck daemon never leaves it empty.
+const LINE_WAIT: Duration = Duration::from_millis(1500);
 const BUSY_WAIT: Duration = Duration::from_millis(15);
 const BUSY_LIMIT: Duration = Duration::from_secs(12);
 const CHILD_POLL: Duration = Duration::from_millis(10);
@@ -114,6 +117,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let home = wisply_proto::home();
+    if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
+        return status_line(&home, &raw);
+    }
     if local {
         return full(&raw, None, None);
     }
@@ -272,6 +278,32 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
         return code;
     }
     show(home, &buf, stats, started)
+}
+
+/// Claude Code asks for its status line every few seconds in every session. The running daemon draws it, which spares
+/// a start of wisply-full each time; without an answer from it wisply-full draws as before.
+fn status_line(home: &Path, raw: &[String]) -> ExitCode {
+    let input = read_stdin(LINE_INPUT_MAX);
+    match drawn_by_daemon(home, &input) {
+        Some(line) => {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(line.as_bytes());
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
+        None => full(raw, Some(&input), None),
+    }
+}
+
+fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
+    let token = wisply_proto::key_token(home)?;
+    let direct = if env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) { "direct" } else { "" };
+    let argv = ["statusline".to_string(), input.replace('\0', " "), direct.to_string()];
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
+    let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };
+    let reply = Reply::decode(&buf);
+    (reply.code == 0).then_some(reply.out)
 }
 
 enum Got {

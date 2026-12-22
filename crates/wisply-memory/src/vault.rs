@@ -119,7 +119,22 @@ fn groups_of(meta: &HashMap<String, String>) -> Vec<String> {
     group_names(&raw.join(","))
 }
 
-pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
+/// A file, its path inside the folder and the time it changed.
+pub(crate) type Found = (PathBuf, String, f64);
+
+fn seconds(meta: &fs::Metadata) -> Option<f64> {
+    meta.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
+}
+
+/// The time a file changed as its folder lists it: Windows hands it out with the name, without opening the file.
+fn listed(e: &fs::DirEntry) -> Option<f64> {
+    if e.file_type().ok()?.is_symlink() {
+        return mtime(&e.path());
+    }
+    e.metadata().ok().as_ref().and_then(seconds)
+}
+
+pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<Found>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -130,19 +145,19 @@ pub(crate) fn walk(dir: &Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
                 walk(&e.path(), &sub, out);
             }
         } else if name.to_lowercase().ends_with(".md") {
-            out.push((e.path(), sub));
+            out.extend(listed(&e).map(|t| (e.path(), sub, t)));
         }
     }
 }
 
-fn files(base: &Path, claude: bool) -> Vec<(PathBuf, String)> {
+fn files(base: &Path, claude: bool) -> Vec<Found> {
     let mut out = Vec::new();
     if claude {
         if let Ok(entries) = fs::read_dir(base) {
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 if name.ends_with(".md") && !INDEXES.contains(&name.as_str()) && e.path().is_file() {
-                    out.push((e.path(), name));
+                    out.extend(listed(&e).map(|t| (e.path(), name, t)));
                 }
             }
         }
@@ -153,7 +168,7 @@ fn files(base: &Path, claude: bool) -> Vec<(PathBuf, String)> {
 }
 
 pub(crate) fn mtime(p: &Path) -> Option<f64> {
-    fs::metadata(p).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs_f64())
+    fs::metadata(p).ok().as_ref().and_then(seconds)
 }
 
 /// Writes one file page as a note (new or in place, so its number and groups set by hand stay),
@@ -203,36 +218,37 @@ impl Store {
         }
         let mut seen = HashSet::new();
         let mut scanned = false;
-        let mut changed = 0;
-        let tx = self.db.transaction()?;
+        // Everything is read before the first write: a slow disk must not keep the database locked for a search.
+        let mut fresh = Vec::new();
         for base in bases.iter().filter(|b| b.is_dir()) {
             scanned = true;
-            for (p, rel) in files(base, claude) {
+            for (p, rel, t) in files(base, claude) {
                 let origin = format!("{source}:{}", posix(&p));
                 seen.insert(origin.clone());
-                let Some(t) = mtime(&p) else { continue };
                 let old = have.get(&origin).copied();
                 if old.is_some_and(|(_, u)| (u - t).abs() < 1.0) {
                     continue;
                 }
                 let Ok(raw) = fs::read(&p) else { continue };
                 let page = parse(&String::from_utf8_lossy(&raw), &rel, claude, inbox);
-                put_page(&tx, old.map(|(id, _)| id), &page, (source, &origin), t)?;
-                changed += 1;
+                fresh.push((old.map(|(id, _)| id), page, origin, t));
             }
         }
-        if scanned {
-            for (origin, (id, _)) in &have {
-                if !seen.contains(origin) {
-                    tx.execute("delete from notes where id = ?1", [id])?;
-                    changed += 1;
-                }
-            }
+        let gone: Vec<i64> =
+            have.iter().filter(|(origin, _)| scanned && !seen.contains(*origin)).map(|(_, (id, _))| *id).collect();
+        let changed = fresh.len() + gone.len();
+        if changed == 0 {
+            return Ok(0);
+        }
+        let tx = self.db.transaction()?;
+        for (id, page, origin, t) in &fresh {
+            put_page(&tx, *id, page, (source, origin), *t)?;
+        }
+        for id in gone {
+            tx.execute("delete from notes where id = ?1", [id])?;
         }
         tx.commit()?;
-        if changed > 0 {
-            self.vecs = None;
-        }
+        self.vecs_at = None;
         Ok(changed)
     }
 

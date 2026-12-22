@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use half::f16;
@@ -10,6 +10,7 @@ use wisply_core::local_parts;
 
 use super::nindex::{Lexical, NoteIndex, shared};
 use super::text::{oneline, scrub, stop_word};
+use super::vecs::Vecs;
 
 pub const VEC_DIM: usize = 256;
 const RRF_K: f64 = 60.0;
@@ -28,7 +29,7 @@ const DAY_SPAN: i64 = 2;
 const RULE_TOP: usize = 1;
 const HALF_LIFE_S: f64 = 45.0 * 86_400.0;
 const FOLD_POOL: usize = 3;
-const BUSY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY: Duration = Duration::from_secs(15);
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 const TITLE_CHARS: usize = 200;
 const WAL_KEEP: i64 = 8 << 20;
@@ -145,7 +146,9 @@ pub struct NewNote<'a> {
 
 pub struct Store {
     pub(crate) db: Connection,
-    pub(crate) vecs: Option<(i64, Vec<i64>, Vec<f32>)>,
+    pub(crate) vecs: Arc<RwLock<Vecs>>,
+    /// The state of the database the vectors were last read at, none after a change of our own.
+    pub(crate) vecs_at: Option<i64>,
     lex: Arc<RwLock<NoteIndex>>,
     seen: Option<(i64, u64)>,
     pub(crate) clock: Option<f64>,
@@ -197,10 +200,6 @@ pub fn halves(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|x| f16::from_f32(*x).to_le_bytes()).collect()
 }
 
-fn floats(raw: &[u8]) -> impl Iterator<Item = f32> + '_ {
-    raw.as_chunks::<2>().0.iter().map(|b| f16::from_le_bytes(*b).to_f32())
-}
-
 fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "journal_mode", "wal")?;
     db.pragma_update(None, "synchronous", "normal")?;
@@ -241,7 +240,7 @@ fn lean_words(db: &Connection) {
     }
 }
 
-fn busy(e: &rusqlite::Error) -> bool {
+pub(crate) fn busy(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
 }
 
@@ -262,7 +261,7 @@ impl Store {
         super::tidy::backfill(&db);
         lean_words(&db);
         let key = dir.join("memory.db");
-        Ok(Store { db, vecs: None, lex: shared(&key), seen: None, clock: None })
+        Ok(Store { db, vecs: super::vecs::shared(&key), vecs_at: None, lex: shared(&key), seen: None, clock: None })
     }
 
     pub fn note(&self, id: i64) -> rusqlite::Result<Option<Note>> {
@@ -306,29 +305,12 @@ impl Store {
             return Ok(Err(format!("#{id} is the file {path}: edit or delete the file itself")));
         }
         let gone = self.db.execute("delete from notes where id = ?1", [id])?;
-        self.vecs = None;
+        self.vecs_at = None;
         Ok(Ok(gone))
     }
 
-    pub fn touch(&mut self, ids: &[i64]) -> rusqlite::Result<()> {
-        let mut stmt = self.db.prepare_cached("update notes set hits = hits + 1 where id = ?1")?;
-        for id in ids {
-            stmt.execute([id])?;
-        }
-        drop(stmt);
-        self.keep_stamp();
-        Ok(())
-    }
-
-    /// Counts a note read in full, which ranks it a little higher.
-    pub fn opened(&mut self, id: i64) -> rusqlite::Result<()> {
-        self.db.execute("update notes set used = used + 1 where id = ?1", [id])?;
-        self.keep_stamp();
-        Ok(())
-    }
-
     /// Hits and opens do not change the word index, so it needs no new sync.
-    fn keep_stamp(&mut self) {
+    pub(crate) fn keep_stamp(&mut self) {
         if let Some((version, _)) = self.seen {
             self.seen = Some((version, self.db.total_changes()));
         }
@@ -348,28 +330,8 @@ impl Store {
             tx.execute("insert or replace into vecs(id, v) values (?1, ?2)", params![id, halves(v)])?;
         }
         tx.commit()?;
-        self.vecs = None;
+        self.vecs_at = None;
         Ok(())
-    }
-
-    fn matrix(&mut self) -> rusqlite::Result<(&[i64], &[f32])> {
-        let version: i64 = self.db.query_row("pragma data_version", [], |r| r.get(0))?;
-        let stale = self.vecs.as_ref().is_none_or(|(v, ..)| *v != version);
-        if stale {
-            let mut ids = Vec::new();
-            let mut mat = Vec::new();
-            let mut stmt = self.db.prepare("select id, v from vecs")?;
-            let mut rows = stmt.query([])?;
-            while let Some(row) = rows.next()? {
-                let raw: Vec<u8> = row.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default();
-                if raw.len() >= VEC_DIM * 2 {
-                    ids.push(row.get(0)?);
-                    mat.extend(floats(&raw[..VEC_DIM * 2]));
-                }
-            }
-            self.vecs = Some((version, ids, mat));
-        }
-        Ok(self.vecs.as_ref().map_or((&[][..], &[][..]), |(_, ids, mat)| (ids.as_slice(), mat.as_slice())))
     }
 
     fn lexical(&mut self, want: &[String], only: Option<&HashSet<i64>>) -> Option<Vec<Lexical>> {
@@ -440,17 +402,12 @@ impl Store {
         min_sim: f32,
         only: Option<&HashSet<i64>>,
     ) -> rusqlite::Result<Vec<(f32, i64)>> {
-        let (ids, mat) = self.matrix()?;
-        let mut all: Vec<(f32, i64)> = mat
-            .as_chunks::<VEC_DIM>()
-            .0
-            .iter()
-            .zip(ids)
-            .filter(|(_, id)| only.is_none_or(|set| set.contains(id)))
-            .map(|(row, id)| (row.iter().zip(q).map(|(a, b)| a * b).sum(), *id))
-            .collect();
-        all.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-        all.truncate(POOL);
+        let version: i64 = self.db.query_row("pragma data_version", [], |r| r.get(0))?;
+        if self.vecs_at != Some(version) || !self.vecs.read().unwrap_or_else(PoisonError::into_inner).whole() {
+            self.vecs.write().unwrap_or_else(PoisonError::into_inner).load(&self.db)?;
+            self.vecs_at = Some(version);
+        }
+        let mut all = self.vecs.read().unwrap_or_else(PoisonError::into_inner).nearest(q, POOL, only);
         all.retain(|(sim, _)| *sim >= min_sim);
         Ok(all)
     }
