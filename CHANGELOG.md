@@ -35,6 +35,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply headless` says why the browser quit, mostly the name of a library the computer lacks. After a restart of the
   computer it no longer takes another program with the old number for its browser.
 - On macOS and Linux every start of Wisply's own browser left a dead entry in the process list until the daemon ended.
+- Wisply's own browser on Linux: a hidden page had no size, so nothing on it counted as in view and clicks hit nothing.
+- Wisply's own browser on macOS and Linux: `upload` works, and `dialog accept` can say yes to a page that asks "Really
+  delete?" (it does the click again; before, every such question was answered with cancel). Recorded routines hold the
+  clicks and typing, not only the first page.
+- Typing into an email or number field replaces what is there, also in Firefox. Before, it was added at the end.
+- `js` with `await` and `const` gives back the value of the last line in Firefox and in Wisply's own browser on macOS and
+  Linux, as in Chrome.
 
 ## [5.8.0] - 2026-12-22
 

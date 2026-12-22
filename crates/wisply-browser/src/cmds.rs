@@ -479,12 +479,25 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
 }
 
 fn dialog(b: &Browser, tab: &Tab, a: &Value) -> Out {
-    let Some((kind, said)) = lock(&tab.dialog).clone() else { return Ok(json!("no dialog open")) };
     let accept = on(a, "accept");
-    b.answer_dialog(tab, accept, a.get("text").and_then(Value::as_str).map(str::to_string))?;
+    let text = a.get("text").and_then(Value::as_str);
+    let Some((kind, said)) = lock(&tab.dialog).clone() else {
+        return if accept && !cfg!(windows) { say_yes(b, tab, text) } else { Ok(json!("no dialog open")) };
+    };
+    b.answer_dialog(tab, accept, text.map(str::to_string))?;
     let _ = b.call(tab, "act.settle", json!([60, 600]), 3000);
     let how = if accept { "accepted" } else { "dismissed" };
     Ok(json!(format!("ok ({how} {kind} \"{}\")", trunc(&said, 60))))
+}
+
+/// Outside Windows a page hears "cancel" the moment it asks. What made it ask is done again, now with a yes.
+fn say_yes(b: &Browser, tab: &Tab, text: Option<&str>) -> Out {
+    let r = b.call(tab, "dom.accept", json!([text]), CALL_MS)?;
+    if on(&r, "none") {
+        return Ok(json!("no dialog open"));
+    }
+    let _ = b.call(tab, "act.settle", json!([60, 600]), 3000);
+    Ok(json!(format!("ok (accepted {} \"{}\")", s(&r, "kind"), trunc(s(&r, "message"), 60))))
 }
 
 /// A page asked for a new window: it becomes a tab next to the one that asked.
