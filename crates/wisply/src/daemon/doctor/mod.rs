@@ -62,7 +62,8 @@ fn version_flag(tool: &str) -> &'static str {
 fn browser_row(line: &str) -> Row {
     match line.split_once(" -> ") {
         Some((text, fix)) if line.starts_with("none") => {
-            let then = if fix == "wisply setup" { ", then open your browser" } else { "" };
+            let window = fix == "wisply setup" && !text.contains("no screen");
+            let then = if window { ", then open your browser" } else { "" };
             row(Level::Warn, "browser", text.to_string(), format!("{fix}{then}"))
         }
         Some((text, _)) => row(Level::Ok, "browser", text.to_string(), ""),
