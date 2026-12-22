@@ -7,6 +7,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- Game mode has a brake: when a disk is full busy or more than 15 Mbit/s come in for 10 seconds, the build, script or
+  download behind it is paused until you stop playing or step away for 5 minutes. A full hard drive made Minecraft hang
+  for up to 0.7 s, and downloads pushed the Discord ping over 80 ms. AI agents, the game, protected programs and
+  everything under the front window are never paused by it. Settings: `brake`, `brake_secs`, `net_busy_mbit`,
+  `pausable`.
+
 ### Changed
 - The edit lock of the prompt pyramid holds back real edits of project files and little else. On 20,644 commands of
   one real week it fired 4,301 times before and 3,099 times now: scratch folders named by a variable or reached with
@@ -19,6 +26,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The handoff after a compact is about a third shorter. The summary right above it already has the decisions, errors
   and commands, so the handoff keeps the goal, your requests and answers, the last six changed files, pull requests
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
+
+### Fixed
+- `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
+  idle one never counted as busy.
 
 ### Removed
 - Two tips almost nobody followed: "use scout" after the third look-up in a row (shown 68 times in a week, followed

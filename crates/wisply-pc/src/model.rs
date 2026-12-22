@@ -27,6 +27,8 @@ pub struct Sample {
     pub cpu: Option<(u64, u64)>,
     pub cores: u32,
     pub disk_busy: Option<f32>,
+    /// Bytes per second coming in over the busiest network card.
+    pub net_in: Option<u64>,
     pub idle_secs: Option<u64>,
     pub foreground: Option<u32>,
     pub procs: Vec<Proc>,

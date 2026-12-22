@@ -15,7 +15,11 @@ const DRIVE_FIXED: u32 = 3;
 const PATH_UNITS: usize = 1024;
 const PDH_DOUBLE: u32 = 0x200;
 const PDH_OK: i32 = 0;
-const DISK_COUNTER: &str = "\\PhysicalDisk(_Total)\\% Disk Time";
+const PDH_MORE_DATA: i32 = 0x8000_07D2_u32 as i32;
+/// One value per disk: the total is an average, in which one full disk hides behind an idle one.
+const DISK_COUNTER: &str = "\\PhysicalDisk(*)\\% Idle Time";
+const DISK_TOTAL: &str = "_Total";
+const NET_COUNTER: &str = "\\Network Interface(*)\\Bytes Received/sec";
 const IDLE_CLASS: i32 = 0x40;
 const BELOW_NORMAL: i32 = 0x4000;
 const ABOVE_NORMAL: i32 = 0x8000;
@@ -59,6 +63,12 @@ struct PdhValue {
     value: f64,
 }
 
+#[repr(C)]
+struct PdhItem {
+    name: *const u16,
+    value: PdhValue,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
@@ -95,7 +105,13 @@ unsafe extern "system" {
     fn PdhOpenQueryW(source: *const u16, user: usize, query: *mut Handle) -> i32;
     fn PdhAddEnglishCounterW(query: Handle, path: *const u16, user: usize, counter: *mut Handle) -> i32;
     fn PdhCollectQueryData(query: Handle) -> i32;
-    fn PdhGetFormattedCounterValue(counter: Handle, format: u32, kind: *mut u32, value: *mut PdhValue) -> i32;
+    fn PdhGetFormattedCounterArrayW(
+        counter: Handle,
+        format: u32,
+        bytes: *mut u32,
+        count: *mut u32,
+        items: *mut PdhItem,
+    ) -> i32;
     fn PdhCloseQuery(query: Handle) -> i32;
 }
 
@@ -131,13 +147,13 @@ struct Counter {
 }
 
 impl Counter {
-    fn open() -> Option<Counter> {
+    fn open(name: &str) -> Option<Counter> {
         let mut query = 0;
         if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != PDH_OK {
             return None;
         }
         let mut counter = 0;
-        let path = wide(DISK_COUNTER);
+        let path = wide(name);
         if unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) } != PDH_OK {
             unsafe { PdhCloseQuery(query) };
             return None;
@@ -146,14 +162,36 @@ impl Counter {
         Some(Counter { query, counter })
     }
 
-    fn read(&self) -> Option<f32> {
+    /// The value of every disk or network card, by name.
+    fn read(&self) -> Vec<(String, f64)> {
         if unsafe { PdhCollectQueryData(self.query) } != PDH_OK {
-            return None;
+            return Vec::new();
         }
-        let mut value = PdhValue::default();
-        let got = unsafe { PdhGetFormattedCounterValue(self.counter, PDH_DOUBLE, std::ptr::null_mut(), &mut value) };
-        (got == PDH_OK && value.status == 0).then(|| value.value.clamp(0.0, 100.0) as f32)
+        let (mut bytes, mut count) = (0, 0);
+        let array = |bytes: &mut u32, count: &mut u32, to| unsafe {
+            PdhGetFormattedCounterArrayW(self.counter, PDH_DOUBLE, bytes, count, to)
+        };
+        if array(&mut bytes, &mut count, std::ptr::null_mut()) != PDH_MORE_DATA {
+            return Vec::new();
+        }
+        // In 8-byte steps because the rows are aligned to 8; the names lie behind them in the same buffer.
+        let mut buf = vec![0u64; (bytes as usize).div_ceil(size_of::<u64>())];
+        if array(&mut bytes, &mut count, buf.as_mut_ptr().cast()) != PDH_OK {
+            return Vec::new();
+        }
+        let items = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<PdhItem>(), count as usize) };
+        items.iter().filter(|i| i.value.status <= 1).map(|i| (text(i.name), i.value.value)).collect()
     }
+}
+
+fn text(from: *const u16) -> String {
+    let len = (0..PATH_UNITS).take_while(|&i| unsafe { *from.add(i) } != 0).count();
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(from, len) })
+}
+
+fn busiest_disk(idle: &[(String, f64)]) -> Option<f32> {
+    let disks = idle.iter().filter(|(name, _)| name != DISK_TOTAL);
+    disks.map(|(_, pct)| (100.0 - pct).clamp(0.0, 100.0) as f32).max_by(f32::total_cmp)
 }
 
 impl Drop for Counter {
@@ -165,14 +203,15 @@ impl Drop for Counter {
 pub struct Windows {
     born: Instant,
     disk: Option<Counter>,
-    disk_tried: bool,
+    net: Option<Counter>,
+    counters_tried: bool,
     cores: u32,
 }
 
 impl Windows {
     pub fn new() -> Windows {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        Windows { born: Instant::now(), disk: None, disk_tried: false, cores }
+        Windows { born: Instant::now(), disk: None, net: None, counters_tried: false, cores }
     }
 
     fn disks() -> Vec<Disk> {
@@ -229,9 +268,10 @@ impl Platform for Windows {
         } else {
             (0, 0)
         };
-        if !self.disk_tried {
-            self.disk_tried = true;
-            self.disk = Counter::open();
+        if !self.counters_tried {
+            self.counters_tried = true;
+            self.disk = Counter::open(DISK_COUNTER);
+            self.net = Counter::open(NET_COUNTER);
         }
         Sample {
             at_ms: self.born.elapsed().as_millis() as u64,
@@ -239,7 +279,8 @@ impl Platform for Windows {
             mem_used: used,
             cpu: Self::cpu(),
             cores: self.cores,
-            disk_busy: self.disk.as_ref().and_then(Counter::read),
+            disk_busy: self.disk.as_ref().and_then(|c| busiest_disk(&c.read())),
+            net_in: self.net.as_ref().and_then(|c| c.read().iter().map(|(_, v)| *v as u64).max()),
             idle_secs: Self::idle_secs(),
             foreground: Self::foreground(),
             procs: table::read(),
@@ -315,6 +356,24 @@ mod tests {
         assert_eq!(guid_in(out).as_deref(), Some("381b4222-f694-41f0-9685-ff5bb260df2e"));
         assert_eq!(guid_in("nothing here"), None);
         assert_eq!(guid_in("381b4222-f694-41f0-9685-ff5bb260df2"), None);
+    }
+
+    #[test]
+    fn one_full_disk_counts_even_beside_an_idle_one() {
+        let row = |name: &str, idle| (name.to_string(), idle);
+        assert_eq!(busiest_disk(&[row("0 C:", 98.0), row("1 E:", 0.0), row("_Total", 49.0)]), Some(100.0));
+        assert_eq!(busiest_disk(&[row("_Total", 49.0)]), None);
+    }
+
+    #[test]
+    fn the_counters_answer_for_every_disk_and_network_card() {
+        let mut w = Windows::new();
+        w.sample();
+        std::thread::sleep(Duration::from_millis(300));
+        let s = w.sample();
+        assert!(s.disk_busy.is_some_and(|b| (0.0..=100.0).contains(&b)), "{:?}", s.disk_busy);
+        assert!(w.disk.as_ref().is_some_and(|c| c.read().iter().any(|(name, _)| name.contains(':'))));
+        assert!(s.net_in.is_some());
     }
 
     #[test]
