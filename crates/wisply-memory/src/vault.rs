@@ -248,7 +248,6 @@ impl Store {
             tx.execute("delete from notes where id = ?1", [id])?;
         }
         tx.commit()?;
-        self.vecs_at = None;
         Ok(changed)
     }
 
@@ -272,7 +271,12 @@ impl Store {
         Ok(self.index_vault(vault, inbox)? + self.index_claude(claude)?)
     }
 
-    pub fn unembedded(&self, limit: usize) -> rusqlite::Result<Vec<(i64, String)>> {
+    pub fn unembedded(&mut self, limit: usize) -> rusqlite::Result<Vec<(i64, String)>> {
+        // The search below reads every note and vector, and this runs once a minute.
+        let state = (self.vec_changes()?, self.note_count()?);
+        if self.complete == Some(state) {
+            return Ok(Vec::new());
+        }
         let mut stmt = self.db.prepare(
             "select n.id, n.title, n.body from notes n left join vecs v on v.id = n.id where v.id is null \
              order by n.source = 'user' desc, n.updated desc limit ?1",
@@ -282,7 +286,9 @@ impl Store {
             let body: String = r.get::<_, Option<String>>(2)?.unwrap_or_default();
             Ok((r.get(0)?, format!("{title}\n{body}")))
         })?;
-        rows.collect()
+        let todo = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        self.complete = todo.is_empty().then_some(state);
+        Ok(todo)
     }
 }
 

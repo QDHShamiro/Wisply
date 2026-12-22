@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use wisply_core::Fail;
@@ -165,6 +165,7 @@ pub struct Hosts {
     epochs: Mutex<Map<String, Value>>,
     resets: AtomicU64,
     reloaded: Mutex<HashSet<String>>,
+    left: Mutex<Option<Instant>>,
 }
 
 impl Hosts {
@@ -254,6 +255,14 @@ impl Hosts {
         newest(self.alive().into_iter().filter(|h| h.brand != OWN && !h.headless).collect())
     }
 
+    /// How long no extension is connected; a daemon counts from its own start.
+    pub fn without(&self, started: Instant) -> Duration {
+        if self.other().is_some() {
+            return Duration::ZERO;
+        }
+        lock(&self.left).map_or(started, |left| left.max(started)).elapsed()
+    }
+
     pub fn abort(&self) {
         for host in self.all() {
             host.fail_all(&json!({"ok": false, "abort": true}));
@@ -289,6 +298,9 @@ impl Hosts {
         host.alive.store(false, Ordering::SeqCst);
         host.fail_all(&json!({"ok": false, "error": "browser disconnected"}));
         lock(&self.list).retain(|h| !Arc::ptr_eq(h, &host));
+        if host.brand != OWN {
+            *lock(&self.left) = Some(Instant::now());
+        }
     }
 
     fn on_connect(&self, home: &Path, host: &Host) {

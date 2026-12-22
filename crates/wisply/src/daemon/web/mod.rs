@@ -18,6 +18,7 @@ mod tabkeys;
 mod tabref;
 mod url;
 mod wait;
+mod wake;
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -47,6 +48,8 @@ pub use shot::save_picture;
 pub use shot::{distinct_moved, fine, save_sheet, sheet};
 pub use url::{leak_check, local_file, normalize_url};
 pub use wait::parse_ms;
+#[cfg(windows)]
+pub use wake::woken;
 
 pub fn site(home: &std::path::Path, word: &str) -> Option<String> {
     sites::named(home, word)

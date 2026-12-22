@@ -10,7 +10,7 @@ use wisply_core::{Call, Fail};
 use super::super::Daemon;
 use super::super::config;
 use super::super::hosts::Host;
-use super::super::web::{browser_exe, installed_browsers};
+use super::super::web::{browser_exe, installed_browsers, woken};
 use super::uia::{self, El};
 use super::{input, win};
 use crate::browsers::page;
@@ -272,6 +272,11 @@ pub fn autoload(d: &Daemon, c: &Call) -> Result<String, Fail> {
     for name in &names {
         if host_for(d, name).is_some() {
             lines.push(format!("{name} already connected"));
+            break;
+        }
+        if woken(d, name, &|| host_for(d, name)) {
+            lines.push(format!("{name} did not answer, its extension is awake again"));
+            d.hosts.push_config(&d.home);
             break;
         }
         match load(d, name, &mut lines) {
