@@ -64,10 +64,10 @@ fn wiki_drafts_are_named_once_a_day() {
     };
     s.add_note(&draft).unwrap();
     let line = "1 wiki drafts wait for a yes or no: wisply wiki";
-    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
-    assert!(!start_text(&mut s, "", Vec::new(), "").unwrap().contains("wiki drafts"));
+    assert!(start_text(&mut s, "", "").unwrap().ends_with(line));
+    assert!(!start_text(&mut s, "", "").unwrap().contains("wiki drafts"));
     s.set_meta(DRAFTS_SHOWN, "2000-01-01").unwrap();
-    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(line));
+    assert!(start_text(&mut s, "", "").unwrap().ends_with(line));
     for _ in 1..DRAFTS_MAX {
         s.add_note(&draft).unwrap();
     }
@@ -76,7 +76,7 @@ fn wiki_drafts_are_named_once_a_day() {
     let full = format!(
         "{DRAFTS_MAX} wiki drafts wait for a yes or no: wisply wiki, no new ones until fewer than {DRAFTS_MAX} are open"
     );
-    assert!(start_text(&mut s, "", Vec::new(), "").unwrap().ends_with(&full));
+    assert!(start_text(&mut s, "", "").unwrap().ends_with(&full));
     drop(s);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -145,7 +145,7 @@ fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
     for word in words {
         s.todo_add("Shop", &format!("Repair the {word} page"), "", "todo").unwrap();
     }
-    let start = start_text(&mut s, "Shop", Vec::new(), "").unwrap();
+    let start = start_text(&mut s, "Shop", "").unwrap();
     let count = |text: &str, what: &str| text.matches(what).count();
     assert_eq!(count(&start, "Fact on the"), 3, "{start}");
     assert_eq!((count(&start, "Pinned on"), count(&start, "Rule for"), count(&start, "Repair the")), (4, 4, 8));

@@ -46,7 +46,14 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
-      - name: Measure
+      - name: Format
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: Lint
+        run: cargo clippy --locked -p wisply --all-targets -- -D warnings
+        continue-on-error: true
+      - name: Test
         run: |
           cargo build --locked -p wisply-task
+          cargo nextest run -p wisply --locked --no-tests=pass --no-fail-fast
           cargo nextest run -p wisply --locked --test start_text --success-output immediate
