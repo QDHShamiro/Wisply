@@ -71,7 +71,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FIRST_MESSAGE: Duration = Duration::from_secs(10);
 const STOPPED: &str = "stopped (Ctrl+Alt+End or wisply abort)";
 const ABORTED: &str = "stopped the running and queued commands";
-const LANES: [Lane; 3] = [Lane::Main, Lane::Memory, Lane::Hook];
+const LANES: [Lane; 4] = [Lane::Main, Lane::Memory, Lane::Code, Lane::Hook];
 const UPDATE_IDLE: u64 = 300;
 const UPDATE_CALM: u64 = 10;
 

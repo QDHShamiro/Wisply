@@ -45,7 +45,7 @@ fn a_new_worktree_starts_with_the_map_of_its_sibling() {
     run(&main, &["add", "."]);
     run(&main, &["commit", "-qm", "one"]);
     let mut first = Index::open(&home, &main).unwrap();
-    assert_eq!(first.refresh(None).unwrap(), count);
+    assert_eq!(first.refresh().unwrap(), count);
     drop(first);
 
     run(&main, &["worktree", "add", "-q", tree.to_str().unwrap(), "-b", "side"]);
@@ -53,14 +53,14 @@ fn a_new_worktree_starts_with_the_map_of_its_sibling() {
     fs::remove_file(tree.join("docs/p2.md")).unwrap();
     let mut second = Index::open(&home, &tree).unwrap();
     assert_eq!(second.have().unwrap().len(), count, "copied");
-    let changed = second.refresh(None).unwrap();
+    let changed = second.refresh().unwrap();
     assert_eq!(changed, 2, "only the edited file and the lost one");
     let names = |i: &Index, name: &str| -> i64 {
         i.db.query_row("select count(*) from symbols where name = ?1", [name], |r| r.get(0)).unwrap()
     };
     assert_eq!((names(&second, "Other page"), names(&second, "Page 1"), names(&second, "Page 2")), (1, 0, 0));
     assert_eq!(names(&second, "Page 7"), 1);
-    assert_eq!(second.refresh(None).unwrap(), 0);
+    assert_eq!(second.refresh().unwrap(), 0);
     let first = Index::open(&home, &main).unwrap();
     assert_eq!((names(&first, "Page 1"), names(&first, "Other page")), (1, 0), "the sibling keeps its own map");
     drop((first, second));
@@ -95,7 +95,7 @@ The balance is kept in accounts.
     )
     .unwrap();
     let mut index = Index::open(&base.join("home"), &root).unwrap();
-    index.refresh(None).unwrap();
+    index.refresh().unwrap();
     let rows: Vec<(String, String, String)> = index
         .db
         .prepare("select s.name, s.kind, f.lang from symbols s join files f on f.path = s.path order by s.line, s.name")
@@ -123,7 +123,7 @@ fn a_file_whose_parser_failed_is_read_again_later() {
     fs::write(root.join("a.kt"), "fun main() {}\n").unwrap();
     lock(&FAILED).insert("kotlin".into(), Instant::now());
     let mut index = Index::open(&base.join("home"), &root).unwrap();
-    index.refresh(None).unwrap();
+    index.refresh().unwrap();
     let stored: i64 = index.db.query_row("select count(*) from files", [], |r| r.get(0)).unwrap();
     let left = index.left;
     lock(&FAILED).remove("kotlin");
@@ -157,4 +157,70 @@ fn a_file_list_keeps_what_it_is_asked_for_and_stops_in_time() {
     let want = [".hidden/d.rs", "src/a.rs", "src/new.rs"].map(String::from).to_vec();
     assert_eq!(list(None), Some(want), "a repository: tracked and new files, hidden folders too, nothing git ignores");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn many_threads_write_the_same_map_as_one() {
+    let base = temp().join(format!("wisply-code-threads-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let root = base.join("proj");
+    for n in 0..150 {
+        let dir = root.join(format!("part{}", n % 7));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("p{n}.md")), format!("# Page {n}\n\nText\n\n## More {n}\n")).unwrap();
+        fs::write(dir.join(format!("t{n}.sql")), format!("create table t{n}(id integer);\n")).unwrap();
+    }
+    let rows = |threads: usize| {
+        let mut index = Index::open(&base.join(format!("home{threads}")), &root).unwrap();
+        let mut told = Vec::new();
+        let read = index.refresh_at(|| Pace { threads, ..Pace::default() }, |read, left| told.push((read, left)));
+        assert_eq!(read.unwrap(), 300);
+        assert_eq!((told[0], *told.last().unwrap()), ((0, 300), (300, 0)));
+        let sql = "select id || ' ' || path || ' ' || name || ' ' || line || ' ' || bag from symbols order by id";
+        let mut all = index.db.prepare(sql).unwrap();
+        all.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    let (one, many) = (rows(1), rows(6));
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(one.len(), 450);
+    assert_eq!(one, many);
+}
+
+#[test]
+fn words_are_built_again_when_another_connection_read_a_file() {
+    let base = temp().join(format!("wisply-code-grown-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (home, root) = (base.join("home"), base.join("proj"));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.md"), "# Saving the balance\n").unwrap();
+    let mut asked = Index::open(&home, &root).unwrap();
+    asked.refresh().unwrap();
+    assert!(asked.by_name("saving balance", "none").unwrap().contains("Saving the balance"));
+    fs::write(root.join("b.md"), "# Loading the kingdom\n").unwrap();
+    let mut other = Index::open(&home, &root).unwrap();
+    assert_eq!(other.refresh().unwrap(), 1);
+    let found = asked.by_name("loading kingdom", "none").unwrap();
+    let count =
+        |i: &Index| i.db.query_row("select v from meta where k = 'grown'", [], |r| r.get::<_, String>(0)).unwrap();
+    let before = count(&other);
+    assert_eq!((other.refresh().unwrap(), count(&other)), (0, before), "nothing read, nothing to build again");
+    drop((asked, other));
+    let _ = fs::remove_dir_all(&base);
+    assert!(found.contains("Loading the kingdom"), "{found}");
+}
+
+#[test]
+fn a_late_git_costs_only_the_files_it_does_not_keep_yet() {
+    let root = temp().join(format!("wisply-code-late-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("kept.rs"), "").unwrap();
+    run(&root, &["init", "-q"]);
+    run(&root, &["add", "."]);
+    fs::write(root.join("new.rs"), "").unwrap();
+    let rust = |name: &str| name.ends_with(".rs");
+    let (late, whole) = (files(&root, &rust, Some(Instant::now())), files(&root, &rust, None));
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(late, Some(vec!["kept.rs".to_string()]));
+    assert_eq!(whole, Some(vec!["kept.rs".to_string(), "new.rs".to_string()]));
 }
