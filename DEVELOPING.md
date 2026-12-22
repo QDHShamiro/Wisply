@@ -1,7 +1,8 @@
-# HOW-TO-SETUP
+# Developing Wisply
 
-Runbook for Claude Code: building, verifying and changing Wisply without rediscovering the traps.
-`README.md` is for humans. This file is about getting it right.
+You want to use Wisply? That is one line, in the [README](README.md#quick-start), and nothing has to be built.
+
+This file is the runbook for changing it: building, verifying and the traps nobody should have to find twice.
 
 ## 1. Layout
 

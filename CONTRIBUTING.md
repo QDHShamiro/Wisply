@@ -18,7 +18,7 @@ discussion. Numbers from other computers, systems and tool versions are welcome,
 ## Change the code
 
 1. Fork, then branch off `main` (`fix/...`, `feat/...`, `docs/...`).
-2. Read [HOW-TO-SETUP.md](HOW-TO-SETUP.md) first. It is the runbook: layout, traps and how to check a change.
+2. Read [DEVELOPING.md](DEVELOPING.md) first. It is the runbook: layout, traps and how to check a change.
 3. Build and check:
 
    ```
@@ -33,7 +33,7 @@ discussion. Numbers from other computers, systems and tool versions are welcome,
 
 ## House rules
 
-- No code comments. What a reader needs to know goes into `HOW-TO-SETUP.md`.
+- No code comments. What a reader needs to know goes into `DEVELOPING.md`.
 - Output is plain text, one line per action, no JSON, no emoji.
 - Secrets never show up in logs or output.
 - Every number in the README is measured and can be measured again (`wisply bench`, `wisply bench stack`,

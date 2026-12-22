@@ -18,6 +18,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The plugin marketplace offers a version only after its release is out. For about an hour per release it named a tag
   that did not exist yet, and new installs of the plugin failed.
 - `wisply update` also works where GitHub's API has had too many questions from the same address (office, VPN).
+- `HOW-TO-SETUP.md` is now `DEVELOPING.md`. It is for people who change Wisply; an AI that got only the link read it as
+  the setup guide and wanted to build everything from source.
 
 ## [5.8.0] - 2026-12-22
 
