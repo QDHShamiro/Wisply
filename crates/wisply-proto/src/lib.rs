@@ -19,6 +19,6 @@ pub use link::Link;
 pub use listen::Listener;
 pub use pipe::{Conn, exchange_once};
 pub use skew::older_daemon;
-pub use words::words;
+pub use words::{own, steps, words};
 
 pub const WINDOW_SID: &str = "wisply-ui";

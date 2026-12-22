@@ -2,9 +2,9 @@ use super::*;
 use std::env;
 use std::fs::File;
 
-const SLOW_CI: Duration = Duration::from_secs(20);
+pub(super) const SLOW_CI: Duration = Duration::from_secs(20);
 
-struct Scratch(Paths, PathBuf);
+pub(super) struct Scratch(Paths, PathBuf);
 
 impl std::ops::Deref for Scratch {
     type Target = Paths;
@@ -19,13 +19,13 @@ impl Drop for Scratch {
     }
 }
 
-fn scratch(name: &str) -> Scratch {
+pub(super) fn scratch(name: &str) -> Scratch {
     let root = env::temp_dir().join(format!("lt-hook-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     Scratch(Paths::new(&root.join(".wisply")), root)
 }
 
-fn session(holdout: bool) -> String {
+pub(super) fn session(holdout: bool) -> String {
     (0..)
         .map(|i| format!("s{i}"))
         .find(|s| fnv(&[s.as_str()]).is_multiple_of(HOLDOUT_EVERY) == holdout)
@@ -41,13 +41,13 @@ fn bash_event(sid: &str, cmd: &str, stdout: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn big_log() -> String {
+pub(super) fn big_log() -> String {
     let mut lines: Vec<String> = (0..600).map(|i| format!("step {i} done in {} ms", i % 17)).collect();
     lines.insert(200, "ERROR upload failed: connection refused".into());
     lines.join("\n")
 }
 
-fn logged(paths: &Paths) -> Vec<Value> {
+pub(super) fn logged(paths: &Paths) -> Vec<Value> {
     fs::read_to_string(paths.state.join("log.jsonl"))
         .unwrap_or_default()
         .lines()

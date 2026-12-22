@@ -164,9 +164,14 @@ fn framed(r: &str) -> bool {
 }
 
 fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
+    find_ref(b, tab, a).map(|(found, _)| found)
+}
+
+/// The control the caller means, and the option when the words name one entry of a closed list.
+fn find_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<(String, Option<String>), String> {
     let r = s(a, "ref");
     if !r.is_empty() {
-        return Ok(r.to_string());
+        return Ok((r.to_string(), None));
     }
     if on(a, "focused") {
         let f = page(b, tab, "act.focusedRef", json!([]))?;
@@ -181,7 +186,7 @@ fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
                     .into(),
             );
         }
-        return Ok(s(&f, "ref").to_string());
+        return Ok((s(&f, "ref").to_string(), None));
     }
     let Some(text) = a.get("text").and_then(Value::as_str) else {
         return Err("need a ref (e12) or \"text\"".into());
@@ -196,7 +201,8 @@ fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
     if f.get("ambiguous").is_some_and(Value::is_array) {
         return Err(format!("\"{text}\" matches several:\n{}\n-> use a ref", list(&f, "ambiguous").join("\n")));
     }
-    Ok(s(&f, "ref").to_string())
+    let option = f.get("option").and_then(Value::as_str).map(str::to_string);
+    Ok((s(&f, "ref").to_string(), option))
 }
 
 /// What the page adds to an error. It only helps, so a page that does not answer adds nothing.
@@ -211,6 +217,10 @@ fn covered_text(r: &str, by: &str, over: &str) -> String {
         return head + "or click --force";
     }
     format!("{head}click --force, or a control on top:\n{over}")
+}
+
+fn list_text(r: &str, options: &str) -> String {
+    format!("ok, nothing clicked: {r} is a list ({options}) -> wisply select {r} \"<option>\"")
 }
 
 fn empty_text(first: &str) -> String {
@@ -628,7 +638,9 @@ mod tests {
     #[test]
     fn the_extension_says_the_same_as_this_browser() {
         let actions = include_str!("../../../extension/actions.js");
-        let own = [covered_text("e7", "div", ""), covered_text("e7", "div", "x"), empty_text("x")].join(" ");
+        let own =
+            [covered_text("e7", "div", ""), covered_text("e7", "div", "x"), empty_text("x"), list_text("e7", "A | B")]
+                .join(" ");
         for piece in [
             " is covered by ",
             " -> try: wisply dismiss, press Escape, ",
@@ -636,6 +648,9 @@ mod tests {
             "click --force, or a control on top:",
             "the argument is empty, probably an unset variable -> try: a ref (e12) or \"text\"",
             ", in view now:",
+            "ok, nothing clicked: ",
+            " is a list (",
+            ") -> wisply select ",
         ] {
             assert!(own.contains(piece) && actions.contains(piece), "{piece}");
         }

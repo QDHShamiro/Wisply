@@ -101,6 +101,7 @@
     if (res.unchanged) return header(res) + "\nunchanged since last snap (refs still valid)";
     const out = [header(res)];
     for (const n of res.notes || []) out.push(n);
+    if (res.said) out.push("text: " + res.said);
     if (res.delta) {
       const d = res.delta;
       // "tokens -> wisply", not "tokens: wisply": the daemon's secret scrub reads "tokens: x" as a secret.
@@ -122,7 +123,7 @@
     out.push(...lines);
     if (!lines.length && !res.searched) {
       if (res.removed !== undefined) out.push("(nothing new)");
-      else if (res.peek) out.push("(no controls in view) text: " + res.peek);
+      else if (res.peek) out.push("(no controls in view)" + (res.said ? "" : " text: " + res.peek));
       else if (res.peek === "") out.push("(nothing drawn yet: some pages only draw in a visible window -> try: wisply shot)");
       else out.push("(no interactive elements in view)");
     }
@@ -167,7 +168,7 @@
     if (a.quiet) return { out: header(here()) };
     const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);
-    const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media };
+    const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media, say: !narrow };
     let res = await snapOr(opts);
     if (!narrow && !res.error && !(res.lines || []).length) {
       const peek = (await quiet(() => L.act.peek(300))) || "";
@@ -185,13 +186,14 @@
   async function moved() {
     const L = lt();
     const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
-    const res = await L.snap({ force: true });
+    const res = await L.snap({ force: true, say: "start" });
     return { out: formatSnap(stillBusy(calm, res), NAV_LINES) };
   }
 
   async function snapCmd(a) {
     const opts = { all: !!a.all, scope: a.scope || null, filter: a.filter || null, diff: !!a.diff, force: !!a.force || !!a.full || !!a.links, media: !!a.media, links: !!a.links };
     opts.plain = !a.full && !opts.all && !opts.scope && !opts.filter && !opts.diff && !opts.force && !opts.media;
+    opts.say = !opts.scope && !opts.filter;
     const res = await lt().snap(opts);
     return withKeys(formatSnap(res, 0, opts.all || !!opts.scope || !!opts.filter || opts.force || opts.diff || opts.media), res);
   }
@@ -205,7 +207,7 @@
   async function navTail() {
     const L = lt();
     await quiet(() => L.act.settle(250, 3000));
-    const res = await quiet(() => L.snap({ force: true }));
+    const res = await quiet(() => L.snap({ force: true, say: "start" }));
     return { url: location.href, tail: res && !res.error ? "\n" + formatSnap(res, NAV_LINES) : "" };
   }
 
@@ -214,7 +216,7 @@
     const L = lt();
     if (calm) await quiet(() => L.act.settle(250, 3000));
     let d = await quiet(() => L.diff());
-    if (d && !d.added.length && !d.removed && target) {
+    if (d && !d.added.length && !d.removed && !d.text && target) {
       const now = await quiet(() => L.act.lineOf(target.ref));
       if (now && now !== target.line) return " -> " + now;
       await quiet(() => L.act.settle(150, 2000, 500));
@@ -228,8 +230,10 @@
   const ACT_LINES = 10;
 
   function diffText(d) {
-    if (!d || (!d.added.length && !d.removed)) return "";
-    if (!d.added.length) return " (-" + d.removed + " gone)";
+    if (!d) return "";
+    const words = d.text ? "\nnew text: " + d.text : "";
+    if (!d.added.length && !d.removed) return words;
+    if (!d.added.length) return " (-" + d.removed + " gone)" + words;
     const shown = [];
     let chars = 0;
     for (const line of d.added) {
@@ -239,7 +243,7 @@
     }
     let s = " (+" + d.added.length + " new" + (d.removed ? ", -" + d.removed + " gone" : "") + ")\n" + shown.join("\n");
     if (d.added.length > shown.length) s += "\n... +" + (d.added.length - shown.length) + " more (wisply snap --diff)";
-    return s;
+    return s + words;
   }
 
   // ---- what the page said and fetched ------------------------------------
