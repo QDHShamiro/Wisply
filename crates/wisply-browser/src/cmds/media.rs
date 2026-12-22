@@ -69,9 +69,6 @@ pub(super) fn media_audio(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 }
 
 pub(super) fn frames(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    if !b.use_cdp {
-        return Err(format!("frames needs the Windows engine {USE_BRAVE}"));
-    }
     let r = s(a, "ref");
     whole(b, tab);
     quiet(b, tab, || {

@@ -11,6 +11,7 @@ mod host;
 mod input;
 mod login;
 mod page;
+mod picture;
 #[cfg(windows)]
 mod trim;
 mod url;
@@ -280,6 +281,29 @@ impl Ui {
                 #[cfg(target_os = "macos")]
                 let _ = (tab, on);
             }
+            #[cfg(not(windows))]
+            Ev::Size { tab, w, h } => {
+                if let Some(v) = self.views.get(&tab) {
+                    v.window.set_inner_size(LogicalSize::new(w, h));
+                    #[cfg(not(target_os = "macos"))]
+                    v.away.resize(w, h);
+                }
+            }
+            #[cfg(not(windows))]
+            Ev::Picture { tab, id, area } => match self.views.get(&tab) {
+                Some(v) => {
+                    use base64::Engine;
+                    let b = Arc::clone(&self.browser);
+                    picture::take(&v.webview, area, move |got| {
+                        let text = got.map(|raw| base64::engine::general_purpose::STANDARD.encode(raw));
+                        b.fulfil(
+                            &id,
+                            text.map(serde_json::Value::from).map_err(|e| format!("no picture of the page: {e}")),
+                        );
+                    });
+                }
+                None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
+            },
             Ev::Cookies(rows) => {
                 if let Some(v) = self.views.values().next() {
                     for c in rows.iter().filter_map(cookie) {

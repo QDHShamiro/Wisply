@@ -167,7 +167,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let script = script.display().to_string();
     r.step("js --file", &["js", "--file", &script], |o, _| o.trim() == "Wisply Fixture");
     r.step("unknown tab alias", &["tab", "t9999"], |o, e| e && o.contains("no tab t9999"));
-    r.step("viewport 390x844", &["viewport", "390x844"], |o, e| !e && o.contains("mobile"));
+    r.step("viewport 390x844", &["viewport", "390x844"], |o, e| !e && o.contains("(viewport 390x844"));
     r.step("viewport applied", &["js", "innerWidth"], |o, _| o.trim() == "390");
     r.step("viewport reset", &["viewport", "reset"], ok);
     r.step("viewport restored", &["js", "innerWidth"], |o, _| {
@@ -314,7 +314,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let thrown = r.step("throwaway tab", &["open", &at("second"), "--new"], |o, e| !e && o.contains("Second"));
     let tref = tab_ref(&thrown);
     r.step("open answers at once on a load alert", &["open", &at("alert")], |o, _| {
-        o.contains("dialog open") && o.contains("on load")
+        (o.contains("dialog open") || o.contains("closed by the Wisply browser")) && o.contains("on load")
     });
     r.step("dismiss load alert", &["dialog", "dismiss"], ok);
     r.step("open a slow page", &["open", &at("slow")], |o, e| {

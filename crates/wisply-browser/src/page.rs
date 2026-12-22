@@ -41,16 +41,59 @@ pub enum Hist {
 }
 
 pub enum Ev {
-    Eval { tab: u32, js: String },
-    Load { tab: u32, url: String },
-    Hist { tab: u32, kind: Hist },
-    Cdp { tab: u32, id: String, session: Option<String>, method: String, params: String },
-    Dialog { tab: u32, id: String, accept: bool, text: Option<String> },
-    Mute { tab: u32, on: bool },
-    NewTab { id: u32, reply: SyncSender<Result<(), String>> },
+    Eval {
+        tab: u32,
+        js: String,
+    },
+    Load {
+        tab: u32,
+        url: String,
+    },
+    Hist {
+        tab: u32,
+        kind: Hist,
+    },
+    Cdp {
+        tab: u32,
+        id: String,
+        session: Option<String>,
+        method: String,
+        params: String,
+    },
+    Dialog {
+        tab: u32,
+        id: String,
+        accept: bool,
+        text: Option<String>,
+    },
+    Mute {
+        tab: u32,
+        on: bool,
+    },
+    NewTab {
+        id: u32,
+        reply: SyncSender<Result<(), String>>,
+    },
     Warm,
-    Close { tab: u32 },
-    Park { tab: u32, on: bool },
+    Close {
+        tab: u32,
+    },
+    Park {
+        tab: u32,
+        on: bool,
+    },
+    #[cfg(not(windows))]
+    Size {
+        tab: u32,
+        w: f64,
+        h: f64,
+    },
+    #[cfg(not(windows))]
+    Picture {
+        tab: u32,
+        id: String,
+        area: Option<crate::picture::Area>,
+    },
     Cookies(Vec<Value>),
     Show(Option<u32>, bool),
     Hide,
@@ -517,6 +560,29 @@ impl Browser {
             self.fulfil(&id, Err("the browser is closing".into()));
         }
         self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, 30_000)
+    }
+
+    /// What of the page is in view, or one part of it, as base64. The engine draws it, no debugger is needed.
+    #[cfg(not(windows))]
+    pub fn picture(&self, tab: &Tab, area: Option<crate::picture::Area>) -> Answer {
+        let (id, rx) = self.wait_id(tab.id);
+        if !self.send(Ev::Picture { tab: tab.id, id: id.clone(), area }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, 10_000)
+    }
+
+    #[cfg(windows)]
+    pub fn picture(&self, _: &Tab, _: Option<crate::picture::Area>) -> Answer {
+        Err("the debugger takes the pictures on Windows".into())
+    }
+
+    /// Gives the page another width and height, seen or not.
+    pub fn resize(&self, tab: &Tab, w: f64, h: f64) {
+        #[cfg(not(windows))]
+        self.send(Ev::Size { tab: tab.id, w, h });
+        #[cfg(windows)]
+        let _ = (tab, w, h);
     }
 
     pub fn answer_dialog(&self, tab: &Tab, accept: bool, text: Option<String>) -> Answer {
