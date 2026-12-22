@@ -5,6 +5,7 @@ mod plan;
 mod report;
 mod scan;
 mod state;
+mod tools;
 mod tune;
 
 use std::collections::BTreeMap;
@@ -23,10 +24,10 @@ use crate::setup::claude_env;
 
 const TEXTS: &str = "texts";
 const ALL: &str = "all";
-const SETTINGS: [&str; 4] = [plan::SKILLS, plan::CONNECTORS, tune::EFFORT, tune::COMPACT];
+const SETTINGS: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, tune::EFFORT, tune::COMPACT];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
-const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|effort|compact|texts|all>... | undo [group...|all] | report | check | measure";
+const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|effort|compact|texts|all>... | undo [group...|all] | report | check | measure";
 const BACK: &str =
     "undo all: wisply lean undo   undo one group: wisply lean undo <group>   after a week: wisply lean report";
 
@@ -97,7 +98,7 @@ impl Seen {
 }
 
 fn groups(f: &Facts) -> Vec<Group> {
-    vec![plan::skills(f), plan::connectors(f), tune::effort(f), tune::compact(f)]
+    vec![plan::skills(f), plan::connectors(f), tools::tools(f), tune::effort(f), tune::compact(f)]
 }
 
 fn header(f: &Facts) -> String {

@@ -24,6 +24,12 @@ const COMMAND_OPEN: &str = "<command-name>";
 const COMMAND_CLOSE: &str = "</command-name>";
 const SIDECHAIN: &str = "\"isSidechain\":true";
 const ASSISTANT: &str = "\"type\":\"assistant\"";
+const TOOL_USE: &str = "\"type\":\"tool_use\"";
+const SNAPSHOT: &str = "\"prompt_snapshot\"";
+const HEADLESS: &str = "sdk-cli";
+/// `<chat>/subagents/...` holds the transcripts of the helpers of `<chat>.jsonl`.
+const HELPERS: &str = "subagents";
+const HELPER_DEPTH: usize = 3;
 const MARKS: [&str; 6] = [
     "compact_boundary",
     "\"isCompactSummary\":true",
@@ -73,9 +79,30 @@ pub struct Session {
     pub listing: Vec<Listed>,
     pub skills_used: BTreeMap<String, u64>,
     pub servers_used: BTreeMap<String, u64>,
+    pub tools_used: BTreeMap<String, u64>,
     pub server_chars: BTreeMap<String, u64>,
+    /// Size of the text of each built-in tool in the tool list.
+    pub tool_chars: BTreeMap<String, u64>,
+    /// Started by a script (`claude -p`), not a chat of the user.
+    pub headless: bool,
     pub models: BTreeMap<String, String>,
     pub compactions: Vec<Compaction>,
+}
+
+impl Session {
+    /// What a helper of this chat used was used, although its requests are not this chat's.
+    fn add_uses(&mut self, helper: Session) {
+        let pairs = [
+            (&mut self.skills_used, helper.skills_used),
+            (&mut self.servers_used, helper.servers_used),
+            (&mut self.tools_used, helper.tools_used),
+        ];
+        for (into, from) in pairs {
+            for (name, n) in from {
+                *into.entry(name).or_default() += n;
+            }
+        }
+    }
 }
 
 pub fn family(model: &str) -> usize {
@@ -204,8 +231,9 @@ impl Reader {
         let blocks = message.get("content").and_then(Value::as_array).into_iter().flatten();
         for block in blocks.filter(|b| text(b, "type") == "tool_use") {
             let name = text(block, "name");
-            if let Some(server) = mcp_server(name) {
-                *self.session.servers_used.entry(server.to_string()).or_default() += 1;
+            match mcp_server(name) {
+                Some(server) => *self.session.servers_used.entry(server.to_string()).or_default() += 1,
+                None => *self.session.tools_used.entry(name.to_string()).or_default() += 1,
             }
             let skill = block.get("input").map_or("", |i| text(i, "skill"));
             if name == "Skill" && !skill.is_empty() {
@@ -214,9 +242,23 @@ impl Reader {
         }
     }
 
+    /// The first list counts: Claude Code sends the same one again after every compact.
+    fn tool_list(&mut self, a: &Value) {
+        for tool in a.get("tools").and_then(Value::as_array).into_iter().flatten() {
+            let name = text(tool, "name");
+            if name.is_empty() || mcp_server(name).is_some() || tool.get("server").is_some() {
+                continue;
+            }
+            let schema = tool.get("schema").map_or(0, |s| s.to_string().chars().count());
+            let chars = name.chars().count() + text(tool, "description").chars().count() + schema;
+            self.session.tool_chars.entry(name.to_string()).or_insert(chars as u64);
+        }
+    }
+
     fn assistant(&mut self, entry: &Value) {
         let Some(message) = entry.get("message") else { return };
         self.tool_uses(message);
+        self.session.headless |= text(entry, "entrypoint") == HEADLESS;
         let (id, Some(usage)) = (text(message, "id"), message.get("usage")) else { return };
         let out = number(usage, "output_tokens");
         let think = usage.get("output_tokens_details").map_or(0, |d| number(d, "thinking_tokens"));
@@ -266,6 +308,7 @@ impl Reader {
         match text(a, "type") {
             "deferred_tools_delta" => self.live.tools(a),
             "mcp_instructions_delta" => self.live.notes(a),
+            "prompt_snapshot" => self.tool_list(a),
             "skill_listing" => {
                 let names: Vec<&str> = strings(a, "names").collect();
                 let found = listing(text(a, "content"), &names);
@@ -284,13 +327,25 @@ impl Reader {
     }
 
     fn line(&mut self, line: &str) {
-        if line.len() > MAX_LINE || line.contains(SIDECHAIN) {
+        if line.len() > MAX_LINE {
+            return;
+        }
+        let said = line.contains(ASSISTANT);
+        if line.contains(SIDECHAIN) {
+            if said
+                && line.contains(TOOL_USE)
+                && let Ok(entry) = serde_json::from_str::<Value>(line)
+                && let Some(message) = entry.get("message")
+            {
+                self.tool_uses(message);
+            }
             return;
         }
         if line.contains(COMMAND_OPEN) {
             command_names(line, &mut self.session.skills_used);
         }
-        let wanted = (line.contains(ASSISTANT) && line.contains("\"usage\"")) || MARKS.iter().any(|m| line.contains(m));
+        let list = self.session.tool_chars.is_empty() && line.contains(SNAPSHOT);
+        let wanted = list || (said && line.contains("\"usage\"")) || MARKS.iter().any(|m| line.contains(m));
         if !wanted {
             return;
         }
@@ -330,22 +385,62 @@ pub fn read_file(path: &Path) -> Session {
     reader.session
 }
 
+fn transcripts(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            found.push(path);
+        } else if depth > 0 {
+            transcripts(&path, depth - 1, found);
+        }
+    }
+}
+
 fn recent(claude: &Path, now: u64, days: u64) -> Vec<(PathBuf, Stamp)> {
-    let mut files = Vec::new();
+    let mut paths = Vec::new();
     for dir in fs::read_dir(claude.join("projects")).into_iter().flatten().flatten() {
         for entry in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "jsonl") {
-                continue;
-            }
-            let Some(stamp) = cache::stamp(&path) else { continue };
-            if now.saturating_sub(stamp.0) <= days * DAY {
-                files.push((path, stamp));
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                paths.push(path);
+            } else {
+                transcripts(&path.join(HELPERS), HELPER_DEPTH, &mut paths);
             }
         }
     }
+    let mut files: Vec<(PathBuf, Stamp)> = paths
+        .into_iter()
+        .filter_map(|path| cache::stamp(&path).map(|stamp| (path, stamp)))
+        .filter(|(_, stamp)| now.saturating_sub(stamp.0) <= days * DAY)
+        .collect();
     files.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| a.0.cmp(&b.0)));
     files
+}
+
+/// The transcript of the chat that started the helper of this transcript.
+fn chat_of(path: &Path) -> Option<PathBuf> {
+    let helpers = path.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == HELPERS))?;
+    Some(helpers.parent()?.with_extension("jsonl"))
+}
+
+fn joined(found: Vec<Option<Session>>, dated: &[(PathBuf, Stamp)]) -> Vec<Session> {
+    let mut helpers: HashMap<PathBuf, Vec<Session>> = HashMap::new();
+    let mut chats: Vec<(&Path, Session)> = Vec::new();
+    for (one, (path, stamp)) in found.into_iter().zip(dated) {
+        let Some(one) = one else { continue };
+        match chat_of(path) {
+            Some(chat) => helpers.entry(chat).or_default().push(one),
+            None if one.reqs.is_empty() => {}
+            None => chats.push((path, Session { secs: stamp.0, ..one })),
+        }
+    }
+    let with_helpers = |(path, mut chat): (&Path, Session)| {
+        for helper in helpers.remove(path).into_iter().flatten() {
+            chat.add_uses(helper);
+        }
+        chat
+    };
+    chats.into_iter().map(with_helpers).collect()
 }
 
 fn read_all(paths: &[&Path]) -> Vec<Session> {
@@ -380,8 +475,7 @@ pub fn scan_days(claude: &Path, cache_dir: Option<&Path>, now: u64, days: u64) -
     let files: Vec<PathBuf> = dated.iter().map(|(path, _)| path.clone()).collect();
     cache.keep_only(&files);
     cache.save();
-    let stamped = found.into_iter().zip(&dated).filter_map(|(one, (_, stamp))| Some(Session { secs: stamp.0, ..one? }));
-    stamped.filter(|one| !one.reqs.is_empty()).collect()
+    joined(found, &dated)
 }
 
 #[cfg(test)]
@@ -435,10 +529,14 @@ pub mod tests {
             r#"{"type":"attachment","attachment":{"type":"skill_listing","content":"- loop: Run a prompt\n- init","names":["loop","init"]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"deferred_tools_delta","addedNames":["mcp__iris__watch_video","Read"],"removedNames":[]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"mcp_instructions_delta","addedNames":["plugin:wisply:wisply"],"addedBlocks":["0123456789"]}}"#.to_string(),
+            r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":["You are"]}}"#.to_string(),
+            r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","tools":[{"name":"Bash","description":"Runs","schema":{"a":1}},{"name":"mcp__iris__x","description":"Far too much","schema":{}}]}}"#.to_string(),
+            r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","tools":[{"name":"Late","description":"","schema":{}}]}}"#.to_string(),
             r#"{"type":"user","message":{"content":"<command-name>/grill-me</command-name>"}}"#.to_string(),
             assistant("m1", "claude-opus-5-5", "xhigh", &usage(1000, 100, 5), skill),
             assistant("m1", "claude-opus-5-5", "xhigh", &usage(1000, 100, 50), ""),
-            assistant("side", "claude-haiku-5-5", "low", &usage(1, 1, 1), "").replacen('{', r#"{"isSidechain":true,"#, 1),
+            assistant("side", "claude-haiku-5-5", "low", &usage(1, 1, 1), r#"{"type":"tool_use","name":"Grep","input":{}}"#)
+                .replacen('{', r#"{"isSidechain":true,"#, 1),
             r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":168000}}"#.to_string(),
             r#"{"type":"user","isCompactSummary":true,"message":{"content":"0123456789012345678"}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"invoked_skills","skills":[{"name":"feature-god","content":"12345678"}]}}"#.to_string(),
@@ -457,8 +555,44 @@ pub mod tests {
         assert_eq!(c.skills, [("feature-god".to_string(), 8)]);
         assert_eq!(s.skills_used, BTreeMap::from([("git-flow".to_string(), 1), ("grill-me".to_string(), 1)]));
         assert_eq!(s.servers_used["iris"], 1);
+        assert_eq!(s.tools_used, BTreeMap::from([("Grep".to_string(), 1), ("Skill".to_string(), 1)]));
+        assert_eq!(s.tool_chars, BTreeMap::from([("Bash".to_string(), 15)]));
         assert_eq!((s.server_chars["iris"], s.server_chars["plugin_wisply_wisply"]), (23, 10));
         assert_eq!(s.models["sonnet"], "claude-sonnet-5-5");
-        assert_eq!(s.listing.len(), 2);
+        assert_eq!((s.listing.len(), s.headless), (2, false));
+    }
+
+    #[test]
+    fn what_a_helper_used_counts_for_its_chat() {
+        let root = std::env::temp_dir().join(format!("wisply-lean-helpers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let project = root.join("projects").join("E--Shop");
+        let flow = project.join("one").join("subagents").join("workflows").join("wf_1");
+        fs::create_dir_all(&flow).unwrap();
+        let usage = r#""input_tokens":10,"output_tokens":5"#;
+        let call =
+            |tool: &str, skill: &str| format!(r#"{{"type":"tool_use","name":"{tool}","input":{{"skill":"{skill}"}}}}"#);
+        let side = |text: String| text.replacen('{', r#"{"isSidechain":true,"entrypoint":"cli","#, 1);
+        let chat = assistant("m1", "claude-opus-5-5", "high", usage, &call("Bash", ""));
+        fs::write(project.join("one.jsonl"), chat.replacen('{', r#"{"entrypoint":"sdk-cli","#, 1)).unwrap();
+        fs::write(project.join("two.jsonl"), &chat).unwrap();
+        let helper = side(assistant("h1", "claude-haiku-5-5", "low", usage, &call("Skill", "roblox:ui")));
+        fs::write(flow.parent().unwrap().parent().unwrap().join("agent-a.jsonl"), helper).unwrap();
+        fs::write(
+            flow.join("agent-b.jsonl"),
+            side(assistant("h2", "claude-haiku-5-5", "low", usage, &call("Bash", ""))),
+        )
+        .unwrap();
+        fs::write(flow.join("journal.jsonl"), "{}").unwrap();
+        let now = cache::stamp(&project.join("one.jsonl")).unwrap().0;
+        for _ in 0..2 {
+            let found = scan(&root, Some(&root.join("cache")), now);
+            assert_eq!(found.len(), 2);
+            let one = found.iter().find(|s| s.headless).unwrap();
+            assert_eq!((one.tools_used["Bash"], one.skills_used["roblox:ui"], one.reqs.len()), (2, 1, 1));
+            let two = found.iter().find(|s| !s.headless).unwrap();
+            assert_eq!((two.tools_used["Bash"], two.skills_used.len()), (1, 0));
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }
