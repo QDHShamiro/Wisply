@@ -2,18 +2,23 @@
 //! it, every key line must be in its file (near the line the helper named, or once anywhere in the file),
 //! and whatever fails is dropped and counted instead of shown.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use super::around::Around;
+
 pub const PLACES_MAX: usize = 6;
 pub const KEYS_MAX: usize = 8;
-/// The whole reply, footer included, stays under this.
+/// The whole reply, footer included, stays under this; only the code of the first place comes on top.
 pub const OUT_CHARS: usize = 2500;
 const ANSWER_CHARS: usize = 500;
 const WHAT_CHARS: usize = 100;
 const CODE_CHARS: usize = 180;
 const MISSING_CHARS: usize = 300;
+/// Left out places that are still named, the rest only counts.
+const MORE_NAMED: usize = 6;
 /// How far a key line may sit from the line the helper named.
 const NEAR: usize = 2;
 
@@ -40,6 +45,9 @@ pub struct Said {
     pub missing: String,
     /// Places and key lines that did not hold up against the files.
     pub dropped: usize,
+    /// Places over `PLACES_MAX`, as `path:lines`.
+    pub more: Vec<String>,
+    pub around: Around,
 }
 
 impl Said {
@@ -51,16 +59,24 @@ impl Said {
     /// Every file the answer names, once each.
     pub fn files(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for path in self.places.iter().map(|p| &p.path).chain(self.keys.iter().map(|k| &k.path)) {
+        let lines = self.keys.iter().chain(&self.around.callers).map(|k| &k.path);
+        for path in self.places.iter().map(|p| &p.path).chain(lines) {
             if !out.contains(path) {
                 out.push(path.clone());
             }
         }
         out
     }
+
+    /// The code or the conditions of the reply hold this line already.
+    pub fn shows(&self, key: &Key) -> bool {
+        let code = self.around.code.as_ref();
+        code.is_some_and(|b| b.path == key.path && (b.start..=b.end).contains(&key.line))
+            || self.around.checks.iter().any(|k| k.path == key.path && k.line == key.line)
+    }
 }
 
-fn cut(text: &str, max: usize) -> String {
+pub fn cut(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_string();
@@ -107,8 +123,8 @@ fn nothing(text: &str) -> bool {
     empty && (rest.is_empty() || rest.starts_with(['(', ')', '.', ',', ';', ':', '-', '*', '_', '\u{2014}']))
 }
 
-/// The project-relative form of a path the helper wrote, if that file exists inside the project.
-pub fn rel(raw: &str, root: &Path) -> Option<String> {
+/// The project-relative form of a path the helper wrote, if it stays inside the project.
+fn inside(raw: &str, root: &Path) -> Option<String> {
     let mut path = raw.trim().trim_matches(['`', '"', '\'', '*']).replace('\\', "/");
     let base = root.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
     let msys = base
@@ -130,7 +146,30 @@ pub fn rel(raw: &str, root: &Path) -> Option<String> {
         || path.contains(':')
         || path.split('/').any(|part| part == "..")
         || Path::new(&path).is_absolute();
-    (!outside && root.join(&path).is_file()).then_some(path)
+    (!outside).then_some(path)
+}
+
+/// The same for a file that exists.
+pub fn rel(raw: &str, root: &Path) -> Option<String> {
+    inside(raw, root).filter(|path| root.join(path).is_file())
+}
+
+/// A path the helper shortened (`scout/check.rs`), when exactly one project file ends with it.
+fn by_end(raw: &str, root: &Path, files: &[String]) -> Option<String> {
+    let end = format!("/{}", inside(raw, root)?);
+    let mut hits = files.iter().filter(|f| f.ends_with(&end) && root.join(f).is_file());
+    let hit = hits.next()?;
+    hits.next().is_none().then(|| hit.clone())
+}
+
+/// The code files of the project; none outside one, where the folder can be a whole drive.
+fn project_files(root: &Path) -> Vec<String> {
+    wisply_memory::root_of(root).map(|_| wisply_code::listing(root)).unwrap_or_default()
+}
+
+pub fn lines_of(root: &Path, path: &str) -> Option<Vec<String>> {
+    let raw = fs::read(root.join(path)).ok()?;
+    Some(String::from_utf8_lossy(&raw).lines().map(str::to_string).collect())
 }
 
 /// `path:12-30  what` or `path:12  what`.
@@ -237,17 +276,13 @@ pub fn verify(text: &str, root: &Path) -> Said {
     let (mut said, places, keys) = parse(text);
     let mut files: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut read = |path: &str| -> Option<Vec<String>> {
-        files
-            .entry(path.to_string())
-            .or_insert_with(|| {
-                let raw = fs::read(root.join(path)).ok()?;
-                Some(String::from_utf8_lossy(&raw).lines().map(str::to_string).collect())
-            })
-            .clone()
+        files.entry(path.to_string()).or_insert_with(|| lines_of(root, path)).clone()
     };
+    let all: OnceCell<Vec<String>> = OnceCell::new();
+    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(|| project_files(root))));
     for line in places {
         let Some((raw, start, end, what)) = place(&line) else { continue };
-        let checked = rel(&raw, root).and_then(|path| {
+        let checked = locate(&raw).and_then(|path| {
             let count = read(&path)?.len();
             let start = start.max(1);
             (start <= count).then(|| Place {
@@ -258,19 +293,16 @@ pub fn verify(text: &str, root: &Path) -> Said {
             })
         });
         match checked {
-            Some(p)
-                if said.places.len() < PLACES_MAX
-                    && !said.places.iter().any(|o| o.path == p.path && o.start == p.start && o.end == p.end) =>
-            {
-                said.places.push(p);
-            }
+            Some(p) if said.places.iter().any(|o| o.path == p.path && o.start == p.start && o.end == p.end) => {}
+            Some(p) if said.places.len() < PLACES_MAX => said.places.push(p),
+            Some(p) if !said.more.contains(&at(&p)) => said.more.push(at(&p)),
             Some(_) => {}
             None => said.dropped += 1,
         }
     }
     for line in keys {
         let Some((raw, at, code)) = key(&line) else { continue };
-        let checked = rel(&raw, root).and_then(|path| {
+        let checked = locate(&raw).and_then(|path| {
             let lines = read(&path)?;
             let i = find_line(&lines, at, &code)?;
             Some(Key { path, line: i + 1, code: cut(&lines[i], CODE_CHARS) })
@@ -288,9 +320,37 @@ pub fn verify(text: &str, root: &Path) -> Said {
     said
 }
 
+fn span(path: &str, start: usize, end: usize) -> String {
+    if end > start { format!("{path}:{start}-{end}") } else { format!("{path}:{start}") }
+}
+
+fn at(p: &Place) -> String {
+    span(&p.path, p.start, p.end)
+}
+
 fn place_line(p: &Place) -> String {
-    let lines = if p.end > p.start { format!("{}-{}", p.start, p.end) } else { p.start.to_string() };
-    if p.what.is_empty() { format!("{}:{lines}", p.path) } else { format!("{}:{lines}  {}", p.path, p.what) }
+    if p.what.is_empty() { at(p) } else { format!("{}  {}", at(p), p.what) }
+}
+
+fn key_line(k: &Key) -> String {
+    format!("{}:{}: {}", k.path, k.line, k.code)
+}
+
+/// `+2 more places: a.rs:3-9, b.rs:12` for the places that are not listed.
+fn more_line(left: &[String]) -> Option<String> {
+    let places = if left.len() == 1 { "place" } else { "places" };
+    let named = left.iter().take(MORE_NAMED).cloned().collect::<Vec<_>>().join(", ");
+    (!left.is_empty()).then(|| format!("+{} more {places}: {named}", left.len()))
+}
+
+/// `CALLED FROM: a.rs:12 in run, b.rs:3 in main, c.rs:40 in stop, +2 more`.
+fn callers_line(around: &Around) -> Option<String> {
+    let who = |k: &Key| if k.code.is_empty() { String::new() } else { format!(" in {}", k.code) };
+    let mut named: Vec<String> = around.callers.iter().map(|k| format!("{}:{}{}", k.path, k.line, who(k))).collect();
+    if around.callers_left > 0 {
+        named.push(format!("+{} more", around.callers_left));
+    }
+    (!named.is_empty()).then(|| format!("CALLED FROM: {}", named.join(", ")))
 }
 
 /// One short line per place, for the memory note.
@@ -298,37 +358,42 @@ pub fn places_text(said: &Said, max: usize) -> String {
     said.places.iter().take(max).map(place_line).collect::<Vec<_>>().join("; ")
 }
 
-/// The reply in the fixed shape, under `OUT_CHARS` together with `footer`.
+/// A heading with the first `n` lines, nothing for none.
+fn part(name: &str, lines: &[String], n: usize) -> Vec<String> {
+    if n == 0 { Vec::new() } else { std::iter::once(name.to_string()).chain(lines[..n].iter().cloned()).collect() }
+}
+
+/// The reply in the fixed shape, under `OUT_CHARS` together with `footer` but without the code block.
 pub fn render(said: &Said, footer: &str) -> String {
-    let head = format!("ANSWER: {}", cut(&said.answer, ANSWER_CHARS));
     let places: Vec<String> = said.places.iter().map(place_line).collect();
-    let keys: Vec<String> = said.keys.iter().map(|k| format!("{}:{}: {}", k.path, k.line, k.code)).collect();
-    let missing = (!said.missing.is_empty()).then(|| format!("MISSING: {}", cut(&said.missing, MISSING_CHARS)));
-    let (mut np, mut nk) = (places.len(), keys.len());
-    let build = |np: usize, nk: usize| {
-        let mut out = vec![head.clone()];
-        if np > 0 {
-            out.push("PLACES:".into());
-            out.extend(places[..np].iter().cloned());
+    let checks: Vec<String> = said.around.checks.iter().map(key_line).collect();
+    let keys: Vec<String> = said.keys.iter().map(key_line).collect();
+    let code = said.around.code.as_ref().map(|b| format!("CODE {}:\n{}", span(&b.path, b.start, b.end), b.text));
+    let build = |np: usize, nc: usize, nk: usize, code: Option<String>| {
+        let left: Vec<String> = said.places[np..].iter().map(at).chain(said.more.iter().cloned()).collect();
+        let mut out = vec![format!("ANSWER: {}", cut(&said.answer, ANSWER_CHARS))];
+        out.extend(part("PLACES:", &places, np));
+        out.extend(more_line(&left));
+        out.extend(code);
+        out.extend(callers_line(&said.around));
+        out.extend(part("CONDITIONS THERE:", &checks, nc));
+        out.extend(part("KEY LINES:", &keys, nk));
+        if !said.missing.is_empty() {
+            out.push(format!("MISSING: {}", cut(&said.missing, MISSING_CHARS)));
         }
-        if nk > 0 {
-            out.push("KEY LINES:".into());
-            out.extend(keys[..nk].iter().cloned());
-        }
-        out.extend(missing.clone());
         if !footer.is_empty() {
             out.push(footer.to_string());
         }
         out.join("\n")
     };
-    let mut text = build(np, nk);
-    while text.chars().count() > OUT_CHARS && (np > 1 || nk > 0) {
-        if nk > 0 {
-            nk -= 1;
-        } else {
-            np -= 1;
+    let (mut np, mut nc, mut nk) = (places.len(), checks.len(), keys.len());
+    while build(np, nc, nk, None).chars().count() > OUT_CHARS {
+        match (np, nc, nk) {
+            (_, _, 1..) => nk -= 1,
+            (2.., ..) => np -= 1,
+            (_, 1.., _) => nc -= 1,
+            _ => break,
         }
-        text = build(np, nk);
     }
-    text
+    build(np, nc, nk, code)
 }
