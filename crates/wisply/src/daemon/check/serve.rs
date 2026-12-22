@@ -19,6 +19,10 @@ const EXTRA: &[(&str, &str)] = &[
     ("/frame", "<title>Frame</title><button onclick=\"this.textContent='Frame clicked'\">Frame button</button>"),
     ("/second", "<title>Second</title><h1>Second page</h1><p>Opened in a new tab.</p>"),
     ("/quiet", "<title>Quiet</title><p>Only text here, nothing to click.</p>"),
+    (
+        "/clock",
+        "<title>Clock</title><p id=c></p><button onclick=\"const b = document.createElement('button'); b.textContent = 'Late ' + document.querySelectorAll('button').length; setTimeout(() => document.body.append(b), 60)\">Add</button><script>const c = document.getElementById('c'); setInterval(() => { c.textContent = Date.now() }, 40)</script>",
+    ),
     ("/alert", "<title>Alert page</title><p>Alert page</p><script>alert('on load')</script>"),
     (
         "/finder",

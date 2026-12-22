@@ -16,9 +16,22 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
   took over stay. A command for a closed tab names the limit and the address to open again.
 
+### Changed
+
+- Clicks, keys and typing on a page where something always moves (a clock, a ticker, a playing video) answer after about
+  0.1 s of calm instead of the full 1.5 s, and after 0.5 s instead of 3.5 s when nothing visible changed. What was moving
+  long before the action no longer counts; whatever the action sets in motion is still waited for.
+- `wisply watch` and `wisply listen` get to work sooner. Wisply's own yt-dlp is now the unpacked build, because the
+  single-file program unpacks itself again at every start. The page of a video is read once or twice instead of up to
+  four times, a page without captions is not asked for them again, and the text in the pictures is read while the sound
+  is still being worked on. An older copy is exchanged by itself after the next link, never while a game runs.
+- When a video site stops working, Wisply looks for a newer yt-dlp by itself, at most once a day, and tries again.
+
 ### Fixed
 
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
+- What is said in a TikTok comes from the video itself. The sound track that TikTok lists beside it is only the song
+  under the clip, and Wisply had taken that one for the voice.
 
 ## [5.9.0] - 2026-12-22
 

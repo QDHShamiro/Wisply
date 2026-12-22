@@ -22,11 +22,19 @@ check() {
 }
 programs() { for p in wisply wisply-full wisply-ui wisply-browser; do [ -f "$BIN/$p$EXE" ] || return 1; done; }
 plugin() { claude plugin list | grep -q "wisply@wisply"; }
+videos() {
+  local p
+  for p in "$BIN"/yt-dlp-*/yt-dlp* "$(command -v yt-dlp)"; do
+    [ -f "$p" ] && "$p" --version | grep -q "^20" && return
+  done
+  return 1
+}
 doctor() { "$BIN/wisply$EXE" doctor | tail -1 | grep -q "^0 problems"; }
 check "every program is in $BIN" programs
 check "the Claude Code plugin is installed" plugin
 check "Claude Code may run wisply without asking" grep -qF "Bash(wisply *)" "$HOME/.claude/settings.json"
 check "the rules are in CLAUDE.md" grep -q "^## Wisply" "$HOME/.claude/CLAUDE.md"
+check "yt-dlp is there and starts" videos
 check "wisply doctor finds no problem" doctor
 "$BIN/wisply$EXE" doctor | grep -vE "^ok"
 exit $bad
