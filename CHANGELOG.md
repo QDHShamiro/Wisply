@@ -9,6 +9,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [5.8.0] - 2026-12-22
 
+Measured on 26 small tasks against Claude Code without Wisply (Haiku 5.5, 208 runs per side): 23% fewer tokens, 13%
+cheaper, same time, every answer right. 5.7.0 in the same test: 13% fewer tokens, but 13% slower. More in the README
+under "Whole tasks against plain Claude Code".
+
 ### Added
 - A page says its words, not only its controls. `open` and `snap` of a short page and every action that lands on a new
   page print a `text:` line, and an action that only changes words names them as `new text:`. The customer number after
@@ -83,6 +87,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- The tip "several steps go in one call" no longer shows to an AI that joined commands in the last minutes.
 - Code mode runs on a script engine without known memory bugs: `rquickjs` 0.15 with a newer QuickJS. The one before
   could read freed memory when a script did unusual things (RUSTSEC-2026-0709).
 - When Wisply's own browser does not start, the error names another browser only when that one is connected, and

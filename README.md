@@ -745,7 +745,7 @@ session keeps its talk (`claude attach <id>`).
 ## The numbers
 
 Every number comes from a run you can repeat: `wisply bench`, `wisply bench --real`, `wisply bench stack`,
-`wisply selftest`. Brave, Windows 11. Tokens are characters / 4.
+`wisply selftest`. Brave, Windows 11. Tokens are characters / 4. Only the table of whole tasks is different, as it says.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
@@ -766,6 +766,33 @@ A 10-step task: **~37,000 tokens with screenshots, ~890 with Wisply.**
 
 `wisply tokens` shows the same for your own use. From the author's PC over 30 days: 22,438 commands, 5.2M tokens
 used, ~34M without Wisply, **84% saved**.
+
+### Whole tasks against plain Claude Code
+
+The table above counts single steps. This one counts whole jobs: 26 small tasks (find code, fix a bug, read a build
+log, rename, review a change, fill a web form), each done 8 times by Claude Code alone and 8 times with Wisply 5.8.0,
+in turn, on Haiku 5.5 with a fresh home folder. A script checks every answer. 17 of the tasks were kept apart and
+never used while tuning Wisply.
+
+| Mean per task | Claude Code alone | With Wisply | Difference (95% range) |
+|---|---:|---:|---:|
+| Tokens, all requests together | 135,400 | **103,800** | **−23%** (−28 to −18) |
+| Requests | 5.1 | **4.0** | **−22%** (−26 to −19) |
+| Tokens written | 2,086 | **1,717** | **−18%** (−21 to −14) |
+| Cost at list prices | $0.0040 | **$0.0035** | **−13%** (−18 to −8) |
+| Time | 12.8 s | 12.4 s | −3% (−7 to +1), no real difference |
+| Right answers | 208 of 208 | 208 of 208 | the same |
+
+- **Only the 17 tasks kept apart:** −16% tokens (−21 to −12), −19% requests, same time.
+- **With `wisply lean apply tools`,** which turns off Claude Code tools you never use: −33% tokens (4 runs per task).
+- **On Opus 5.6 the gain is smaller:** −13% tokens (−20 to −5), −13% cost (−18 to −8), −17% requests, every answer right
+  (8 tasks, 39 runs per side). Same time in the 24 of these runs made on a quiet PC.
+- **It does not help everywhere.** 16 of the 26 tasks got cheaper, 10 cost a little more: a look-up that needs two or
+  three requests anyway has nothing to save, and a web form filled in the real browser took 5 requests where plain
+  Claude Code sent it with `curl` in 3.
+
+Tokens here are the API's own count. These tasks are not in the repository, so this is the one table you cannot
+repeat with a command.
 
 ### One program instead of a stack of plugins
 
