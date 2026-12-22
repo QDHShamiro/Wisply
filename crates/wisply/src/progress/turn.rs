@@ -67,6 +67,12 @@ fn running(state: &Value) -> bool {
     number(state, "start") > 0 && number(state, "done") == 0
 }
 
+pub fn since(progress: &Path, key: &str, now: u64) -> Option<u64> {
+    let state = load(progress, key);
+    let start = number(&state, "start");
+    (running(&state) && now.saturating_sub(start) <= STALE).then_some(start)
+}
+
 fn steps_in_turn(state: &Value, steps: Option<(usize, usize)>) -> Option<(usize, usize)> {
     let (done, total) = steps?;
     let base = usize::try_from(number(state, "base")).unwrap_or(0);

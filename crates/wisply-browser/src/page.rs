@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -15,6 +16,9 @@ pub const LOADING_WAIT_MS: u64 = 8_000;
 pub const CALL_MS: u64 = 15_000;
 const WARM_AFTER: Duration = Duration::from_millis(250);
 const REST_AT: &[u64] = &[10, 25, 40, 70];
+const IN_USE: Duration = Duration::from_secs(30);
+const LEFT_ALONE: Duration = Duration::from_secs(600);
+const SHUT_KEPT: usize = 40;
 const EARLY: &[&str] = &[
     "snap",
     "diff",
@@ -250,6 +254,31 @@ impl Watch {
 pub struct Cfg {
     pub blocklist: Vec<String>,
     pub risk: Vec<String>,
+    pub tabs: usize,
+}
+
+struct Seat {
+    id: u32,
+    group: Option<String>,
+    idle: Option<Duration>,
+    held: bool,
+}
+
+fn over(seats: &[Seat], max: usize) -> Vec<u32> {
+    if max == 0 {
+        return Vec::new();
+    }
+    let newest = |s: &Seat| seats.iter().filter(|o| o.group == s.group).filter_map(|o| o.idle).min();
+    let mut free: Vec<(Duration, u32)> = seats
+        .iter()
+        .filter(|s| !s.held && s.group.is_some())
+        .filter_map(|s| {
+            let after = if s.idle == newest(s) { LEFT_ALONE } else { IN_USE };
+            s.idle.filter(|idle| *idle >= after).map(|idle| (idle, s.id))
+        })
+        .collect();
+    free.sort_unstable_by_key(|seat| Reverse(*seat));
+    free.into_iter().map(|(_, id)| id).take(seats.len().saturating_sub(max)).collect()
 }
 
 type Answer = Result<Value, String>;
@@ -280,6 +309,7 @@ pub struct Browser {
     pub last: Mutex<Instant>,
     pub downloads: Mutex<Vec<String>>,
     pub rec: Mutex<Rec>,
+    shut: Mutex<VecDeque<(u32, String)>>,
     pub opening: AtomicU32,
     pub use_cdp: bool,
 }
@@ -306,6 +336,7 @@ impl Browser {
             last: Mutex::new(Instant::now()),
             downloads: Mutex::default(),
             rec: Mutex::default(),
+            shut: Mutex::default(),
             opening: AtomicU32::new(0),
             use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
         }
@@ -349,6 +380,44 @@ impl Browser {
             }
         }
         rested
+    }
+
+    pub fn fit(&self) -> bool {
+        let max = lock(&self.cfg).tabs;
+        if max == 0 || self.shown.load(SeqCst) {
+            return false;
+        }
+        let recorded = lock(&self.rec).tabs.clone();
+        let asked: Vec<u32> = lock(&self.pending).values().map(|(tab, _)| *tab).collect();
+        let seats: Vec<Seat> = self
+            .tabs()
+            .iter()
+            .map(|t| Seat {
+                id: t.id,
+                group: lock(&t.group).clone(),
+                idle: lock(&t.used).map(|at| at.elapsed()),
+                held: self.is_target(t.id)
+                    || recorded.contains(&t.id)
+                    || asked.contains(&t.id)
+                    || lock(&t.dialog).is_some(),
+            })
+            .collect();
+        let over = over(&seats, max);
+        for id in &over {
+            if let Some(url) = self.tab(*id).map(|t| t.url()) {
+                let mut shut = lock(&self.shut);
+                shut.push_back((*id, url));
+                if shut.len() > SHUT_KEPT {
+                    shut.pop_front();
+                }
+            }
+            self.close_tab(*id);
+        }
+        !over.is_empty()
+    }
+
+    pub fn shut_url(&self, id: u32) -> Option<String> {
+        lock(&self.shut).iter().find(|(tab, _)| *tab == id).map(|(_, url)| url.clone())
     }
 
     pub fn set_link(&self, link: Arc<Link>) {
@@ -715,5 +784,51 @@ impl Browser {
 
     pub fn touch(&self) {
         *lock(&self.last) = Instant::now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seat(id: u32, group: &str, idle: u64) -> Seat {
+        let group = (!group.is_empty()).then(|| group.to_string());
+        Seat { id, group, idle: Some(Duration::from_secs(idle)), held: false }
+    }
+
+    #[test]
+    fn no_limit_closes_nothing() {
+        let seats: Vec<Seat> = (1..30).map(|id| seat(id, "a", 5000 + u64::from(id))).collect();
+        assert_eq!(over(&seats, 0), Vec::<u32>::new());
+        assert_eq!(over(&seats, 29), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn the_longest_unused_tabs_over_the_limit_go_first() {
+        let seats = [seat(1, "a", 90), seat(2, "a", 300), seat(3, "a", 40), seat(4, "a", 1), seat(5, "a", 200)];
+        assert_eq!(over(&seats, 3), [2, 5]);
+        assert_eq!(over(&seats, 1), [2, 5, 1, 3]);
+    }
+
+    #[test]
+    fn a_tab_in_use_stays_even_over_the_limit() {
+        let mut seats = [seat(1, "a", 29), seat(2, "a", 100), seat(3, "a", 100), seat(4, "a", 0)];
+        seats[1].held = true;
+        seats[2].idle = None;
+        assert_eq!(over(&seats, 1), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn the_newest_tab_of_each_session_stays_until_it_is_left_alone() {
+        let seats = [seat(1, "a", 500), seat(2, "b", 400), seat(3, "b", 450), seat(4, "c", 5)];
+        assert_eq!(over(&seats, 1), [3]);
+        let seats = [seat(1, "a", 700), seat(2, "b", 400), seat(3, "b", 450), seat(4, "c", 5)];
+        assert_eq!(over(&seats, 1), [1, 3]);
+    }
+
+    #[test]
+    fn a_kept_tab_counts_but_is_never_closed() {
+        let seats = [seat(1, "", 9000), seat(2, "", 9000), seat(3, "a", 60), seat(4, "a", 1)];
+        assert_eq!(over(&seats, 2), [3]);
     }
 }
