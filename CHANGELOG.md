@@ -73,9 +73,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- When Wisply's own browser does not start, the error names another browser only when that one is connected, and
+  otherwise the way that works (`wisply setup`, or `curl` for a plain page). An AI went through five commands before.
 - A page read in the shell (`curl`, `cat page.html`) keeps its forms: action, method, field names, values and choices.
   Before, only the words were left, so an AI that had to send the form guessed `plan=Team` instead of `plan=team`. A
   small page stays whole, because cutting it saves less than the second look costs.
+- The few lines like no other in a long log that repeats itself stay when it is cut: a build that says "chunk
+  vendor-maps is 318 kB after minify, limit is 250 kB" once between 900 steps, without the word warning in it.
+- An output over 30,000 characters from several steps (`cat build.js; node build.js`) also shows its end. The page
+  stopped inside the first file, so the result of the last step was missing. 90 of 144 such outputs in 45 days were of
+  this kind.
+- A search with lines around each hit (`-A`, `-B`, `-C` of the Grep tool) keeps them. They were cut to save about a
+  thousand tokens, and then the file was opened again after 48 to 88 % of these searches; uncut it is 17 to 25 %.
 - A server set as `memory_api` that is switched off cost up to 1.5 s once a minute, at a prompt, a `recall` or a
   search. On this PC that is known after 0.15 s now, and no question waits for it twice. When it fails in the middle,
   Wisply's own model takes over at the next question instead of words only for half a minute.

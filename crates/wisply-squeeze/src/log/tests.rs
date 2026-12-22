@@ -284,3 +284,22 @@ fn a_text_in_reach_of_both_ends_has_no_note() {
     let raw: Vec<String> = (0..200).map(|i| format!("{} is line {i}", "w".repeat(1 + i % 40))).collect();
     assert_eq!(Log::new(&raw).ends(), raw);
 }
+
+#[test]
+fn a_line_like_no_other_stays_in_a_log() {
+    let step = |i: usize| {
+        let (part, name) = (["api", "core", "ui"][i % 3], ["modal", "table", "chart"][i / 3 % 3]);
+        format!("  [{i}/300] transform src/{part}/{name}{i}.js ({} kB) in {} ms", i % 60, i % 40)
+    };
+    let mut log: Vec<String> = (1..=300).map(step).collect();
+    log.insert(180, "  chunk vendor-maps is 318 kB after minify, limit is 250 kB".into());
+    let got = squeeze(&log, true);
+    assert!(got.iter().any(|l| l.contains("chunk vendor-maps is 318 kB after minify")), "{got:?}");
+    assert!(got.len() < 50, "{} lines", got.len());
+    for i in 0..20u8 {
+        let word = char::from(b'a' + i).to_string().repeat(5);
+        log.insert(60 + usize::from(i) * 7, format!("  {word} said something of its own"));
+    }
+    let got = squeeze(&log, false);
+    assert!(!got.iter().any(|l| l.contains("chunk vendor-maps")), "many such lines are no exceptions: {got:?}");
+}
