@@ -114,7 +114,7 @@ fn project(ctx: &Ctx, c: &Call) -> String {
     }
 }
 
-fn is_ident(text: &str) -> bool {
+pub(super) fn is_ident(text: &str) -> bool {
     let digits = text.trim().trim_start_matches('#');
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && text.trim().matches('#').count() <= 1
 }

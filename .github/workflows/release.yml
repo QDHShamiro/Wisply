@@ -24,7 +24,7 @@ jobs:
           - os: windows-latest
             pack: windows-x64
             client: wisply.exe
-          - os: macos-latest
+          - os: macos-26-intel
             pack: macos-universal
             client: wisply-macos
           - os: ubuntu-24.04
@@ -34,7 +34,7 @@ jobs:
             pack: linux-arm64
             client: wisply-linux-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
