@@ -607,8 +607,14 @@ impl Browser {
             Some("dialog") => {
                 let kind = text("kind").unwrap_or_default();
                 let said: String = text("message").unwrap_or_default().chars().take(80).collect();
-                let how = if kind == "alert" { "closed" } else { "answered with cancel" };
-                self.note(format!("dialog on {}: {kind} \"{said}\" ({how} by the Wisply browser)", t.name()));
+                let is = |k: &str| msg.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let how = match kind.as_str() {
+                    "alert" => "closed",
+                    _ if is("yes") => "answered with ok",
+                    _ => "answered with cancel",
+                };
+                let next = if is("again") { " -> to do it again and say yes: wisply dialog accept" } else { "" };
+                self.note(format!("dialog on {}: {kind} \"{said}\" ({how} by the Wisply browser){next}", t.name()));
             }
             _ => {}
         }

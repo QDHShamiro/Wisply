@@ -29,17 +29,32 @@ function inPage(expression, repl) {
     }
   };
   const fail = (e) => ({ exceptionDetails: { text: String((e && e.message) || e), exception: { description: e && e.name ? e.name + ": " + e.message : String(e) } } });
-  const run = () => {
-    if (!repl) return (0, eval)(expression);
-    try {
-      return (0, eval)("(async () => (" + expression + "\n))()");
-    } catch (e) {
-      if (!(e instanceof SyntaxError)) throw e;
-      return (0, eval)("(async () => {" + expression + "\n})()");
+  // The value of the last statement comes back, as in the console. Nothing tells where that statement begins:
+  // the code is cut from the end until the rest reads as a value.
+  function lastValue(code) {
+    const Async = (async () => {}).constructor;
+    const make = (body) => {
+      try {
+        return new Async(body);
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
+      }
+    };
+    const bare = (s) => s.replace(/[;\s]+$/, "");
+    const whole = make("return (" + bare(code) + "\n)");
+    if (whole) return whole;
+    const text = bare(code.replace(/^\{([\s\S]*)\n\}$/, "$1"));
+    for (let at = text.length, n = 0; at > 0 && n < 40; n++) {
+      at = Math.max(text.lastIndexOf(";", at - 1), text.lastIndexOf("\n", at - 1));
+      const tail = text.slice(at + 1);
+      if (at < 0 || !tail.trim() || (text[at] === "\n" && /^\s*[-+(\[/`]/.test(tail))) continue;
+      const f = make(text.slice(0, at + 1) + "return (" + tail + "\n)");
+      if (f) return f;
     }
-  };
+    return new Async(text);
+  }
   try {
-    const v = run();
+    const v = repl ? lastValue(expression)() : (0, eval)(expression);
     if (v && typeof v.then === "function") return v.then((x) => ({ result: pack(x) }), fail);
     return { result: pack(v) };
   } catch (e) {

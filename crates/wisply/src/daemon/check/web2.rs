@@ -193,7 +193,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("accept dialog", &["dialog", "accept"], |o, e| !e && o.contains("accepted"));
     r.step("dialog result", &["expect", "Deleted"], ok);
     r.step("js alert answers at once", &["js", "alert('from js'); 1"], |o, _| {
-        o.contains("dialog open") && o.contains("from js")
+        (o.contains("dialog open") || o.contains("closed by the Wisply browser")) && o.contains("from js")
     });
     r.step("dismiss js alert", &["dialog", "dismiss"], ok);
     r.step("open modal (diff)", &["click", "Open modal"], |o, e| !e && o.contains("Close modal"));

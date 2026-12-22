@@ -454,9 +454,13 @@
     return el.dispatchEvent(new Kind(type, Object.assign(init, Kind === MouseEvent ? {} : { pointerId: 1, pointerType: "mouse", isPrimary: true })));
   }
 
+  // The last click or key press: `wisply dialog accept` does it again.
+  let did = null;
+
   function clickAt(x, y, button, count) {
     const el = deepAt(x, y);
     if (!el) return { none: true };
+    did = { again: () => mouse(el, "click", x, y, { detail: 1 }), at: Date.now() };
     const btn = { left: 0, middle: 1, right: 2 }[button || "left"] || 0;
     const held = { 0: 1, 1: 4, 2: 2 }[btn];
     mouse(el, "pointermove", x, y);
@@ -515,13 +519,12 @@
     if (!el) return { none: true };
     text = String(text);
     if (textual(el)) {
-      let a = el.value.length, b = el.value.length;
-      try {
-        if (typeof el.selectionStart === "number") {
-          a = el.selectionStart;
-          b = el.selectionEnd;
-        }
-      } catch (e) {}
+      let a = el.selectionStart, b = el.selectionEnd;
+      if (typeof a !== "number") {
+        // Email and number fields hide their selection, only the browser's own insert keeps to it.
+        if (/^(email|number)$/i.test(el.type) && document.execCommand("insertText", false, text)) return { ok: true };
+        a = b = el.value.length;
+      }
       if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }))) return { ok: true };
       setNative(el, el.value.slice(0, a) + text + el.value.slice(b));
       try {
@@ -541,6 +544,7 @@
   function erase(el, forward) {
     if (!textual(el)) return;
     let a = el.selectionStart, b = el.selectionEnd;
+    if (typeof a !== "number") return void document.execCommand(forward ? "forwardDelete" : "delete");
     if (a === b) {
       if (forward) b = Math.min(el.value.length, b + 1);
       else a = Math.max(0, a - 1);
@@ -562,6 +566,7 @@
   // k: { key, code, vk, text, mods } with mods bits alt 1, ctrl 2, meta 4, shift 8.
   function key(k) {
     const el = deepActive() || document.body;
+    did = { again: () => key(k), at: Date.now() };
     const init = { key: k.key, code: k.code, keyCode: k.vk, which: k.vk, bubbles: true, cancelable: true, composed: true, altKey: !!(k.mods & 1), ctrlKey: !!(k.mods & 2), metaKey: !!(k.mods & 4), shiftKey: !!(k.mods & 8) };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
     const plain = !(k.mods & 7);
@@ -594,15 +599,40 @@
 
   function wrap(code) {
     if (/\breturn\b/.test(code)) return "(async()=>{" + code + "\n})()";
-    if (/\bawait\b/.test(code)) return "(async()=>(" + code.replace(/;\s*$/, "") + "\n))()";
     if (/(^|[;{}\n])\s*(const|let|class)\s/.test(code)) return "{" + code + "\n}";
     return code;
+  }
+
+  // The value of the last statement comes back, as in the console. Nothing tells where that statement begins:
+  // the code is cut from the end until the rest reads as a value.
+  function lastValue(code) {
+    const Async = (async () => {}).constructor;
+    const make = (body) => {
+      try {
+        return new Async(body);
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
+      }
+    };
+    const bare = (s) => s.replace(/[;\s]+$/, "");
+    const whole = make("return (" + bare(code) + "\n)");
+    if (whole) return whole;
+    const text = bare(code);
+    for (let at = text.length, n = 0; at > 0 && n < 40; n++) {
+      at = Math.max(text.lastIndexOf(";", at - 1), text.lastIndexOf("\n", at - 1));
+      const tail = text.slice(at + 1);
+      if (at < 0 || !tail.trim() || (text[at] === "\n" && /^\s*[-+(\[/`]/.test(tail))) continue;
+      const f = make(text.slice(0, at + 1) + "return (" + tail + "\n)");
+      if (f) return f;
+    }
+    return new Async(text);
   }
 
   async function js(code) {
     let v;
     try {
-      v = await (0, eval)(wrap(String(code)));
+      const text = String(code);
+      v = await (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text)));
     } catch (e) {
       const said = String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
       const lost = lt().act.lost(said, String(code));
@@ -681,7 +711,30 @@
   addEventListener("keydown", (e) => e.key === "Enter" && loginSeen(), true);
   addEventListener("click", (e) => e.target && e.target.closest && e.target.closest('button,input[type="submit"],[role="button"]') && loginSeen(), true);
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin };
+  // ---- dialogs -----------------------------------------------------------
+
+  const ASKED_MS = 5000;
+  let asked = null, yes = null;
+
+  function ask(kind, message) {
+    message = String(message === undefined ? "" : message).slice(0, 200);
+    const y = kind !== "alert" && yes && Date.now() < yes.until ? yes : null;
+    if (y) yes = null;
+    else if (kind !== "alert") asked = did && Date.now() - did.at < ASKED_MS ? { again: did.again, kind, message } : null;
+    ev("dialog", { kind, message, yes: !!y, again: !y && kind !== "alert" && !!asked });
+    return y;
+  }
+
+  function accept(text) {
+    const q = asked;
+    asked = null;
+    if (!q) return { none: true };
+    yes = { text, until: Date.now() + ASKED_MS };
+    q.again();
+    return { kind: q.kind, message: q.message };
+  }
+
+  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept };
 
   // ---- calls from the host -----------------------------------------------
 
@@ -743,13 +796,16 @@
 
   // ---- what the host needs to know without asking -------------------------
 
-  // Where the engine cannot hold a dialog open for `wisply dialog`, it is
-  // answered here at once, so the page never hangs behind a hidden window.
+  // Where the engine cannot hold a dialog open for `wisply dialog`, the page
+  // hears "cancel" at once, so it never hangs behind a hidden window. `wisply
+  // dialog accept` then does the click again, and this time the answer is yes.
   if (!window.__wdialogs) {
-    const said = (kind, message) => ev("dialog", { kind, message: String(message === undefined ? "" : message).slice(0, 200) });
-    window.alert = (m) => said("alert", m);
-    window.confirm = (m) => (said("confirm", m), false);
-    window.prompt = (m) => (said("prompt", m), null);
+    window.alert = (m) => void ask("alert", m);
+    window.confirm = (m) => !!ask("confirm", m);
+    window.prompt = (m, preset) => {
+      const y = ask("prompt", m);
+      return y ? String(y.text ?? preset ?? "") : null;
+    };
   }
 
   watchConsole();

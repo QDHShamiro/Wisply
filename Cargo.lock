@@ -5790,6 +5790,7 @@ name = "wisply-browser"
 version = "5.8.0"
 dependencies = [
  "block2",
+ "gtk",
  "objc2",
  "objc2-foundation",
  "objc2-web-kit",
