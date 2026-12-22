@@ -54,6 +54,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A source file in a folder named `log` or `logs` is no log and stays whole. Files read over `ssh` count as file
   reads.
 - `wisply setup` swaps a program in one step, so a hook never meets a missing file.
+- `wisply recall <id>` shows the first sentence of a note once, not twice.
 - The `pr-ci` routine is no longer offered for any task that mentions a build. An installed copy nobody changed gets
   the new tags.
 
