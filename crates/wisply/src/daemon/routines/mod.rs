@@ -22,7 +22,7 @@ pub use episode::Episode;
 use store::{file, load, save, score, slug, stem, text, usage};
 
 pub use align::{align, build, truthy};
-pub use defaults::ensure as ensure_shipped;
+pub use defaults::{ensure as ensure_shipped, start as start_shipped};
 pub use episode::{close, observe};
 pub use learn::{current_steps, save_episode};
 pub use run::{run, transient};
@@ -72,7 +72,7 @@ pub fn offer(d: &Daemon, ctx: &mut Ctx, typed: Vec<String>) -> Vec<String> {
     if typed.iter().map(|w| stem(w)).collect::<HashSet<_>>().len() < 2 {
         return Vec::new();
     }
-    defaults::ensure(&d.home);
+    defaults::ensure_now(&d.home);
     let mut lines = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for mut r in fitting(d, ctx, &typed, t) {

@@ -22,8 +22,39 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   for workflows, `/loop`, messages between sessions, worktrees and more take up to 2.3k tokens each, the PowerShell
   tool on Windows about 4.9k. Tools nobody called in 14 days are named with what stops working without them, and
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
+- Answers to you are shorter: the session start asks for the result first, then only what you must decide or check,
+  without a recap of the steps. `wisply config short_answers off` drops the line.
+- Helpers (subagents) start with the two rules that save requests: several steps in one call, and `wisply scout`
+  before any grep or read. They make two of five requests here and never saw the text of the session start. In 32
+  bench runs each they needed 8 % fewer requests and 7 % fewer tokens with every answer right. The bench helpers ran
+  on Haiku, like the scout itself, so its searches made the runs 13 % dearer there; beside a bigger model they cost
+  next to nothing. `wisply config codemode off` and `scout_hint off` switch a rule off for helpers too.
+- Code maps clean up after themselves. A map whose project folder is gone, or that nobody asked for 30 days, is
+  removed and built again when it is needed; a map in use gives back the disk space of its log. Never while you play.
 
 ### Changed
+- The one-call rule names the two forms Claude Code does not run unseen: a `cd` into the folder it is in and a `for`
+  loop over files. It refuses them or asks you. A big model (Opus 5.6) ran into that in 8 of 15 bench runs and had to
+  call again, now in 3 of 15. The small model works as before.
+- Your prompt starts sooner. Wisply looks for a fitting note at every prompt and asked its model for it each time. Now
+  the words of the prompt decide whether the model is asked at all, and nobody waits for it longer than 0.8 s. With
+  250 real prompts the wait went from 107 s to 12 s in sum, from 0.36 s to 0.02 s for the usual one and from 3.0 s to
+  0.4 s for the slowest, with the same notes found.
+- The status line says the same in two thirds of the width: `Opus high` instead of `Opus | effort:HIGH`, one fine bar,
+  `5h 12% resets 3h10m` instead of `12% used (88% left) resets in 3h10m`.
+- `wisply doctor` wraps its lines at the width of the terminal, with the text under the text.
+- The session start of an installed plugin runs without Git Bash too, like the other hooks since 5.7.0. A small hook
+  beside it puts the shell form back when the program is missing.
+- `wisply scout` answers in about 5 seconds instead of 15. Wisply searches the project by itself and the helper only
+  decides what answers the question; before, the helper ran every grep and read on its own. The callers under the
+  answer come from the same search, so they no longer wait for a code map and appear for most answers.
+  The start text asks for the question in English, like the names in the code: of the same 28 questions 25 to 27
+  found their place in English and 23 to 26 in German.
+- `wisply scout` also shows its helper the files that are named after a word of the question. Code often says it with
+  other words ("cut" and "big" where the question says "truncate" and "large"), and then the words alone found the
+  wrong place: six wordings of one such question were right in 5 of 24 runs before and in 18 of 18 with it.
+- `wisply scout --dir <folder>` stays in that folder. Below a bigger project it searched the whole project before. Asked
+  from outside of a project, it takes the one the question names and says which.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
   the memory bench this hides none of 169 right answers and more than half of the wrong ones.
 - The memory line in CLAUDE.md asks for `recall` when a task builds on earlier decisions, fixes or habits and no longer
@@ -50,6 +81,25 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- Code mode runs on a script engine without known memory bugs: `rquickjs` 0.15 with a newer QuickJS. The one before
+  could read freed memory when a script did unusual things (RUSTSEC-2026-0709).
+- When Wisply's own browser does not start, the error names another browser only when that one is connected, and
+  otherwise the way that works (`wisply setup`, or `curl` for a plain page). An AI went through five commands before.
+- A page read in the shell (`curl`, `cat page.html`) keeps its forms: action, method, field names, values and choices.
+  Before, only the words were left, so an AI that had to send the form guessed `plan=Team` instead of `plan=team`. A
+  small page stays whole, because cutting it saves less than the second look costs.
+- The few lines like no other in a long log that repeats itself stay when it is cut: a build that says "chunk
+  vendor-maps is 318 kB after minify, limit is 250 kB" once between 900 steps, without the word warning in it.
+- An output over 30,000 characters from several steps (`cat build.js; node build.js`) also shows its end. The page
+  stopped inside the first file, so the result of the last step was missing. 90 of 144 such outputs in 45 days were of
+  this kind.
+- A search with lines around each hit (`-A`, `-B`, `-C` of the Grep tool) keeps them. They were cut to save about a
+  thousand tokens, and then the file was opened again after 48 to 88 % of these searches; uncut it is 17 to 25 %.
+- A server set as `memory_api` that is switched off cost up to 1.5 s once a minute, at a prompt, a `recall` or a
+  search. On this PC that is known after 0.15 s now, and no question waits for it twice. When it fails in the middle,
+  Wisply's own model takes over at the next question instead of words only for half a minute.
+- The first prompt after an update waited until the shipped routines were written (up to 2 s). They are written beside
+  the start of the daemon now.
 - The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
   "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
 - A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.

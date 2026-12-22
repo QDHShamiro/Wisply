@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, TryLockError};
 
 use serde_json::{Map, Value, json};
 use wisply_core::local_now;
@@ -189,6 +189,18 @@ fn refresh(mut r: Value, s: &Shipped) -> Value {
     r
 }
 
+/// Writes the shipped skills beside the start of the daemon, so the first prompt after an update finds them.
+pub fn start(home: PathBuf) {
+    let _ = std::thread::Builder::new().name("shipped-skills".into()).spawn(move || ensure(&home));
+}
+
+/// For a prompt, which must not wait: while they are being written it goes on with what is there.
+pub fn ensure_now(home: &Path) {
+    if !matches!(DONE.try_lock(), Err(TryLockError::WouldBlock)) {
+        ensure(home);
+    }
+}
+
 pub fn ensure(home: &Path) {
     let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
     if done.contains(home) {
@@ -225,6 +237,25 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
         assert!(super::super::script::code_of(&home, "list-chats").is_some_and(|c| !c.trim().is_empty()));
         assert!(super::super::skills::check_of(&home, "list-chats").is_some());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_prompt_does_not_wait_while_the_shipped_skills_are_written() {
+        let home = std::env::temp_dir().join(format!("wisply-skill-now-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let writing = DONE.lock().unwrap();
+        ensure_now(&home);
+        assert!(!file(&home, "pr-ci").exists());
+        drop(writing);
+        for _ in 0..400 {
+            ensure_now(&home);
+            if file(&home, "pr-ci").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(file(&home, "pr-ci").exists());
         let _ = fs::remove_dir_all(&home);
     }
 

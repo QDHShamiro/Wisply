@@ -270,6 +270,7 @@ pub fn serve() -> ExitCode {
         busy: AtomicUsize::new(0),
     });
     memory::index::start(d.home.clone());
+    routines::start_shipped(d.home.clone());
     pc::start(d.home.clone());
     local::start(d.home.clone());
     go::start(d.home.clone());

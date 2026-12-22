@@ -83,13 +83,40 @@ fn wiki_drafts_are_named_once_a_day() {
 
 #[test]
 fn the_start_lines_stay_short_and_the_help_has_the_details() {
-    assert!(CODEMODE_START.starts_with("Several steps go in one call: "), "{CODEMODE_START}");
-    assert!(CODEMODE_START.contains("wisply routines -f <word>") && CODEMODE_START.contains("wisply help codemode"));
-    assert!(SCOUT_START.contains("wisply scout \"<question>\" before any grep or read"), "{SCOUT_START}");
-    assert!(CODEMODE_START.len() < 250 && SCOUT_START.len() < 220);
+    assert!(startrules::CODEMODE.starts_with("Several steps go in one call: "), "{}", startrules::CODEMODE);
+    assert!(
+        startrules::CODEMODE.contains("wisply routines -f <word>")
+            && startrules::CODEMODE.contains("wisply help codemode")
+    );
+    assert!(
+        startrules::SCOUT.contains("wisply scout \"<question in English>\" before any grep or read"),
+        "{}",
+        startrules::SCOUT
+    );
+    assert!(startrules::CODEMODE.len() < 280 && startrules::SCOUT.len() < 220 && ANSWER_START.len() < 130);
     for detail in ["--file", "--name", "--arg", "heredoc", "/tmp", "wisply run <name>"] {
         assert!(crate::codemode::HELP.contains(detail), "{detail}");
     }
+}
+
+#[test]
+fn the_words_of_a_prompt_decide_if_the_model_is_asked() {
+    let home = std::env::temp_dir().join(format!("lt-hint-words-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut s = Store::open(&home).unwrap();
+    for (project, title) in [("Shop", "Login page: sessions end after 20 minutes"), ("Wiki", "Login page of the wiki")]
+    {
+        let note =
+            wisply_memory::NewNote { project, kind: "decision", title, body: title, source: "user", session: "" };
+        s.add_note(&note).unwrap().unwrap();
+    }
+    let mut fits = |prompt: &str| worded(&mut s, prompt, "Shop", None, HINT_FITS).unwrap().len();
+    assert_eq!(fits("When do login sessions end?"), 1, "the note of another project is no answer here");
+    assert_eq!(fits("Make the scoreboard of the arena load faster"), 0);
+    assert_eq!(fits("login"), 0, "one word says too little");
+    assert!(hints(&mut s, "When do login sessions end?", "Shop", None).unwrap().is_empty());
+    drop(s);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

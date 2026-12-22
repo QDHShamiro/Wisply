@@ -10,7 +10,7 @@ use wisply_code::Index;
 use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
-use super::super::{Daemon, web};
+use super::super::{Daemon, game, web};
 
 const RECHECK: Duration = Duration::from_secs(3);
 const USED_EVERY: Duration = Duration::from_secs(60);
@@ -24,7 +24,11 @@ const BG_EVERY: Duration = Duration::from_secs(600);
 const BG_RECENT_S: f64 = 3600.0;
 const OTHERS: usize = 3;
 
+const TIDY_EVERY: Duration = Duration::from_secs(3600);
+const TOLD_BYTES: u64 = 10_000_000;
+
 static LAST_BG: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_TIDY: Mutex<Option<Instant>> = Mutex::new(None);
 
 struct Seen {
     used: bool,
@@ -72,6 +76,20 @@ fn active(home: &Path) -> Map<String, Value> {
     let all: Map<String, Value> =
         fs::read_to_string(roots_file(home)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     all.into_iter().filter(|(_, at)| at.as_f64().is_some_and(|t| now - t < ACTIVE_DAYS * 86400.0)).collect()
+}
+
+/// The projects whose map was used lately and that are still there, the last one first.
+pub fn recent(home: &Path) -> Vec<PathBuf> {
+    let at = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let mut all: Vec<(String, f64)> = active(home).iter().map(|(root, v)| (root.replace('\\', "/"), at(v))).collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in all.into_iter().map(|(root, _)| PathBuf::from(root)).filter(|root| root.is_dir()) {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
 }
 
 fn used(home: &Path, root: &Path) {
@@ -187,5 +205,22 @@ pub fn background(home: &Path) {
         if let Ok(mut index) = Index::open(home, &root) {
             let _ = index.refresh(Some(BG_REFRESH));
         }
+    }
+    tidy(home);
+}
+
+/// The first pass only starts the clock: after its start the daemon has better things to do. Never during a game.
+fn tidy(home: &Path) {
+    {
+        let Ok(mut last) = LAST_TIDY.lock() else { return };
+        let started = *last.get_or_insert_with(Instant::now);
+        if started.elapsed() < TIDY_EVERY || !game::running().is_empty() {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let done = wisply_code::tidy(home);
+    if done.maps > 0 || done.bytes > TOLD_BYTES {
+        eprintln!("wisply: code maps tidied, {} unused ones removed, {} MB free", done.maps, done.bytes / 1_000_000);
     }
 }

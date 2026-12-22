@@ -46,6 +46,8 @@ const BLOCK: [&str; 37] = [
     "legend",
 ];
 const FIELDS: [&str; 4] = ["type", "name", "placeholder", "value"];
+const FLAGS: [&str; 3] = ["required", "checked", "selected"];
+const FORM: [&str; 2] = ["method", "action"];
 
 /// True for output that is one HTML page: it starts with a doctype or an `<html>` tag.
 pub(crate) fn page(text: &str) -> bool {
@@ -165,12 +167,17 @@ impl Page {
         self.line.clear();
     }
 
-    fn field(&mut self, name: &str, attrs: &str) {
-        let shown: Vec<String> = FIELDS
-            .iter()
-            .filter_map(|k| attr(attrs, k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
-            .collect();
-        self.mark(&format!("[{name} {}]", shown.join(" ")));
+    /// What sending a form needs: where it goes and the name, value and duty of each field.
+    fn field(&mut self, name: &str, keys: &[&str], attrs: &str) {
+        let mut shown = name.to_string();
+        for (key, value) in keys.iter().filter_map(|k| Some((k, attr(attrs, k).filter(|v| !v.is_empty())?))) {
+            shown.push_str(&format!(" {key}={value}"));
+        }
+        for flag in FLAGS.iter().filter(|f| attr(attrs, f).is_some()) {
+            shown.push(' ');
+            shown.push_str(flag);
+        }
+        self.mark(&format!("[{shown}]"));
     }
 
     fn open(&mut self, name: &str, attrs: &str) {
@@ -192,7 +199,12 @@ impl Page {
                     self.mark(&format!("[img: {alt}]"));
                 }
             }
-            "input" | "textarea" | "select" => self.field(name, attrs),
+            "form" => {
+                self.field(name, &FORM, attrs);
+                self.end();
+            }
+            "input" | "textarea" | "select" => self.field(name, &FIELDS, attrs),
+            "option" if attr(attrs, "value").is_some() => self.field(name, &FIELDS, attrs),
             _ => {}
         }
     }
@@ -263,10 +275,37 @@ mod tests {
         assert!(lines.contains(&"Pro | 15,99 € / Monat | (hidden) 159,90 € / Jahr | Pro wählen".to_string()), "{all}");
         assert!(lines.contains(&"Start (/) · Preise (/shop.html) · FAQ".to_string()), "{all}");
         assert!(all.contains("Tarif & spare."), "{all}");
-        assert!(all.contains("[input type=email name=mail placeholder=du@example.com] [img: Logo]"), "{all}");
+        assert!(all.contains("[form]\n[input type=email name=mail placeholder=du@example.com] [img: Logo]"), "{all}");
         for gone in ["querySelectorAll", "color: red", "old price", "<td"] {
             assert!(!all.contains(gone), "{gone} stayed: {all}");
         }
+    }
+
+    #[test]
+    fn a_form_says_where_it_goes_and_what_each_field_sends() {
+        let lines = text(
+            r#"<!doctype html><form method="post" action="/signup"><label>Mail <input name="mail" required></label>
+<select name="plan"><option value="basic">Basic</option><option value="team" selected>Team</option></select>
+<label><input type="checkbox" name="news" checked> News</label></form>"#,
+        );
+        assert_eq!(
+            lines,
+            [
+                "[form method=post action=/signup]",
+                "Mail [input name=mail required]",
+                "[select name=plan]",
+                "[option value=basic] Basic",
+                "[option value=team selected] Team",
+                "[input type=checkbox name=news checked] News"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_small_page_keeps_its_markup() {
+        let (small, big) = (SHOP.repeat(3), SHOP.repeat(12));
+        assert!(small.len() > crate::SHORT_CHARS && crate::squeeze_command(&small, true).is_err());
+        assert!(crate::squeeze_command(&big, true).is_ok_and(|s| !s.body.contains("<td")));
     }
 
     #[test]

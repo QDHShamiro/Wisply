@@ -20,17 +20,17 @@ extra runtime: it is a subcommand of the `wisply` binary.
 |---|---|---|
 | branch | `.git/HEAD` read directly (no process), found upward from `workspace.current_dir` | `feat/x`, detached head as short sha |
 | dirty / sync | `git status --porcelain=v2 --branch`, cached | `*` dirty, `↑2 ↓1` ahead/behind |
-| github | `gh pr view` for the branch, cached by the daemon | `#41 open ✓` (checks pass), `✗` failing, `…` pending, `draft`, `merged`; nothing when the branch has no PR |
+| github | `gh pr view` for the branch, cached by the daemon | `#41 ✓` (checks pass), `✗` failing, `…` pending, `draft`, `merged`; `#41 open` without checks, nothing when the branch has no PR |
 | repo | `origin` URL parsed locally | `owner/repo` only when the segment is on; default off |
 | model | stdin `model.display_name` | plain |
-| effort | stdin `effort.level` | `effort:HIGH` |
-| context | stdin `context_window.used_percentage` | 10-char bar + `%`, green < 60, amber < 85, red above |
-| tokens | stdin `context_window.current_usage` | `34.2k tokens` |
-| limit 5h | stdin `rate_limits.five_hour` | `12% used (88% left) resets in 3h10m` |
-| limit week | stdin `rate_limits.seven_day` | `week 40% used (60% left) resets in 2d4h` |
-| progress | `~/.wisply/progress/<session>.json` and `.now`, written by `hook post` from the plan tools (TodoWrite, TaskCreate, TaskUpdate, `update_plan`) and by `wisply progress` | `task [====------] 40% 2/5 Running the tests › Bash cargo test` (10-cell bar like the context bar); amber below 34, blue below 67, green above; a plan older than 12 h, a finished one older than 10 min and a last tool older than 3 min are left out |
+| effort | stdin `effort.level` | `high`, behind the model: `Opus high` |
+| context | stdin `context_window.used_percentage` | 10 cells of a thin line + `%`, green < 60, amber < 85, red above |
+| tokens | stdin `context_window.current_usage` | `34k`, behind the context bar |
+| limit 5h | stdin `rate_limits.five_hour` | `5h 12% resets 3h10m` |
+| limit week | stdin `rate_limits.seven_day` | `week 40% resets 2d4h` |
+| progress | `~/.wisply/progress/<session>.json` and `.now`, written by `hook post` from the plan tools (TodoWrite, TaskCreate, TaskUpdate, `update_plan`) and by `wisply progress` | `task ━━━━────── 40% 2/5 Running the tests › Bash cargo test` (10-cell bar like the context bar); amber below 34, blue below 67, green above; a plan older than 12 h, a finished one older than 10 min and a last tool older than 3 min are left out |
 
-Segments with no data are left out; the separator is `|` in dark grey. Missing fields never error.
+Segments with no data are left out; the separator is a grey dot (`|` with `ascii`). Missing fields never error.
 
 ## Speed (it runs on every refresh)
 - Render path: parse stdin, read `.git/HEAD`, read the cache file, print. Target < 20 ms, no child

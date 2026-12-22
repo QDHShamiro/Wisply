@@ -23,6 +23,10 @@ const DATA_CHARS: usize = 6000;
 /// What stays of a long text in one piece: its top and its end.
 const TOP_CHARS: usize = 8000;
 const END_CHARS: usize = 4000;
+/// From this many lines on a log can show which of them are like no other.
+const ODD_FROM: usize = 40;
+/// More such lines than this are a text and not the exceptions of a log.
+const ODD_MOST: usize = 8;
 /// A longer line is a minified file or data: nobody reads it to its end.
 const TEXT_LINE: usize = 2000;
 /// Room for the errors from between the top and the end.
@@ -213,6 +217,37 @@ fn telling(lines: &[Line], error: fn(&Line) -> bool, after: usize, trace: usize)
         }
     }
     keep
+}
+
+/// The few lines like no other in a log that repeats itself: a warning that does not say so, a result in between.
+/// `Compiling a`, `Compiling b` are alike, although each name stands there once.
+fn odd(lines: &[Line], keep: &[bool]) -> Vec<usize> {
+    let real: Vec<usize> =
+        (0..lines.len()).filter(|&i| !lines[i].noise && !lines[i].frame && !strip(lines[i].raw).is_empty()).collect();
+    if real.len() < ODD_FROM {
+        return Vec::new();
+    }
+    let mut topics: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut buf = String::new();
+    for (at, &i) in real.iter().enumerate() {
+        topic_into(lines[i].body, &mut buf);
+        match topics.get_mut(buf.as_str()) {
+            Some((_, count)) => *count += 1,
+            None => {
+                topics.insert(buf.clone(), (at, 1));
+            }
+        }
+    }
+    let alike = |at: usize, other: Option<usize>| {
+        other.and_then(|o| real.get(o)).is_some_and(|&o| similar(lines[real[at]].body, lines[o].body))
+    };
+    let alone: Vec<usize> = topics
+        .into_values()
+        .filter(|&(at, count)| count == 1 && !keep[real[at]])
+        .filter(|&(at, _)| !alike(at, at.checked_sub(1)) && !alike(at, Some(at + 1)))
+        .map(|(at, _)| real[at])
+        .collect();
+    if alone.len() > ODD_MOST { Vec::new() } else { alone }
 }
 
 fn gap(run: &[&Line]) -> String {
@@ -436,15 +471,21 @@ impl<'a> Log<'a> {
 
     pub(crate) fn squeeze(&self, data: bool) -> Vec<String> {
         let lines = &self.0;
+        let odd = odd(lines, &marked(lines, AFTER, TRACE_LONG));
+        let marked = |after, trace| {
+            let mut keep = marked(lines, after, trace);
+            odd.iter().for_each(|&i| keep[i] = true);
+            keep
+        };
         let mut out = Vec::new();
         if data {
-            out = assemble(lines, &marked(lines, AFTER, TRACE_LONG), true, LINE_CHARS);
+            out = assemble(lines, &marked(AFTER, TRACE_LONG), true, LINE_CHARS);
             if out.len() <= LINES && out.iter().map(|(l, _)| text::len(l) + 1).sum::<usize>() <= DATA_CHARS {
                 return out.into_iter().map(|(l, _)| l).collect();
             }
         }
         for (after, trace) in [(AFTER, TRACE_LONG), (0, TRACE_TIGHT), (0, 0)] {
-            out = assemble(lines, &marked(lines, after, trace), false, LINE_CHARS);
+            out = assemble(lines, &marked(after, trace), false, LINE_CHARS);
             if out.len() <= LINES {
                 return out.into_iter().map(|(l, _)| l).collect();
             }
