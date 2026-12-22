@@ -90,13 +90,12 @@
     if (!el) return { none: true };
     text = String(text);
     if (textual(el)) {
-      let a = el.value.length, b = el.value.length;
-      try {
-        if (typeof el.selectionStart === "number") {
-          a = el.selectionStart;
-          b = el.selectionEnd;
-        }
-      } catch (e) {}
+      let a = el.selectionStart, b = el.selectionEnd;
+      if (typeof a !== "number") {
+        // Email and number fields hide their selection, only the browser's own insert keeps to it.
+        if (/^(email|number)$/i.test(el.type) && document.execCommand("insertText", false, text)) return { ok: true };
+        a = b = el.value.length;
+      }
       if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }))) return { ok: true };
       setNative(el, el.value.slice(0, a) + text + el.value.slice(b));
       try {
@@ -116,6 +115,7 @@
   function erase(el, forward) {
     if (!textual(el)) return;
     let a = el.selectionStart, b = el.selectionEnd;
+    if (typeof a !== "number") return void document.execCommand(forward ? "forwardDelete" : "delete");
     if (a === b) {
       if (forward) b = Math.min(el.value.length, b + 1);
       else a = Math.max(0, a - 1);

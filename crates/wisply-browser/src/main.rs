@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(not(any(windows, target_os = "macos")))]
+mod away;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod block;
 mod cmds;
@@ -63,12 +65,15 @@ pub fn bundle(tab: u32) -> String {
 pub fn rec_script() -> String {
     let send =
         "(m)=>{try{window.ipc.postMessage(JSON.stringify({ev:\"rec\",step:m.step,url:location.href}))}catch(e){}}";
-    format!("(()=>{{const chrome={{runtime:{{sendMessage:{send}}}}};\n{PAGE_REC}\n}})()")
+    let own = !cfg!(windows);
+    format!("(()=>{{const chrome={{runtime:{{sendMessage:{send}}}}},OWN_EVENTS={own};\n{PAGE_REC}\n}})()")
 }
 
 struct View {
     webview: WebView,
     window: Window,
+    #[cfg(not(any(windows, target_os = "macos")))]
+    away: away::Away,
 }
 
 struct Ui {
@@ -158,15 +163,12 @@ impl Ui {
             builder.with_additional_browser_args(format!("{BROWSER_ARGS} {more}").trim())
         };
         #[cfg(any(windows, target_os = "macos"))]
-        let webview = builder.build(&window)?;
+        let view = View { webview: builder.build(&window)?, window };
         #[cfg(not(any(windows, target_os = "macos")))]
-        let webview = {
-            use tao::platform::unix::WindowExtUnix;
-            use wry::WebViewBuilderExtUnix;
-            let vbox = window.default_vbox().ok_or(wry::Error::MessageSender)?;
-            builder.build_gtk(vbox)?
+        let view = {
+            let (webview, away) = away::Away::build(builder, &window, shown)?;
+            View { webview, window, away }
         };
-        let view = View { webview, window };
         #[cfg(windows)]
         engine::prepare(&view.webview, &self.browser, id, !shown);
         #[cfg(not(windows))]
@@ -271,7 +273,11 @@ impl Ui {
                 if let Some(v) = self.views.get(&tab) {
                     engine::park(&v.webview, on);
                 }
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "macos")))]
+                if let Some(v) = self.views.get(&tab) {
+                    v.away.rest(on);
+                }
+                #[cfg(target_os = "macos")]
                 let _ = (tab, on);
             }
             Ev::Cookies(rows) => {
@@ -299,6 +305,8 @@ fn place(view: &View, shown: bool) {
         let _ = view.window.set_skip_taskbar(!shown);
         engine::mute(&view.webview, !shown);
     }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    view.away.place(&view.webview, &view.window, shown);
     #[cfg(not(windows))]
     view.window.set_visible(shown);
     view.window.set_outer_position(LogicalPosition::new(at.0, at.1));
