@@ -32,8 +32,9 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
 3. Make Claude Code cheaper. Run `wisply lean` and show its output as it is. It reads the last 14 days of this
    user's sessions and changes nothing by itself.
    - Its line `groups with a setting to change: ...` names the groups that have something to apply. For each of
-     them ask the user yes or no, one question per group, and say in one sentence what changes. On yes run
-     `wisply lean apply <group>` and show its `set ...` lines. A group that is not named there gets no question.
+     them ask the user yes or no, one question per group, and say in one sentence what changes (for `tools`: what
+     stops working without them, it stands in brackets behind each one). On yes run `wisply lean apply <group>` and
+     show its `set ...` and `added ...` lines. A group that is not named there gets no question.
    - Run `wisply lean check`. For every `FAIL` line ask whether you should shorten that text, the lines with a share
      of the cost first. On yes run `wisply lean apply texts` first (it saves the originals), then rewrite only those
      files: the same rules and facts in fewer words, lines under 120 characters, a skill description under 250
