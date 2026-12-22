@@ -29,6 +29,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   answer come from the same search, so they no longer wait for a code map and appear for most answers.
   The start text asks for the question in English, like the names in the code: of the same 28 questions 27 found
   their place in English, 23 to 25 in German.
+- `wisply scout` also shows its helper the files that are named after a word of the question. Code often says it with
+  other words ("cut" and "big" where the question says "truncate" and "large"), and then the words alone found the
+  wrong place: six wordings of one such question were right in 5 of 24 runs before and in 18 of 18 with it.
 - `wisply scout --dir <folder>` stays in that folder. Below a bigger project it searched the whole project before. Asked
   from outside of a project, it takes the one the question names and says which.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On

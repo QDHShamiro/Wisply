@@ -94,6 +94,30 @@ fn the_function_with_the_rare_words_comes_first_with_its_constants() {
 }
 
 #[test]
+fn files_named_after_the_question_are_shown_with_what_they_define() {
+    let files: Vec<String> =
+        ["src/cut.rs", "src/readview.rs", "src/reads.rs", "src/startup.rs", "src/view/mod.rs", "tests/reads.rs"]
+            .map(String::from)
+            .to_vec();
+    let named = |words: &[&str]| -> Vec<&str> {
+        let words: Vec<String> = words.iter().map(ToString::to_string).collect();
+        names::namesakes(&files, &words).into_iter().map(|i| files[i].as_str()).collect()
+    };
+    assert_eq!(named(&["truncat", "read", "start"]), ["src/startup.rs", "src/reads.rs", "src/readview.rs"]);
+    assert_eq!(named(&["view"]), ["src/readview.rs", "src/view/mod.rs"], "a mod.rs is called like its folder");
+    assert!(named(&["cut", "mod", "elephant"]).is_empty(), "a short word stands in too many names");
+    let many: Vec<String> = (0..13).map(|i| format!("src/read{i}.rs")).collect();
+    assert!(names::namesakes(&many, &["read".into()]).is_empty(), "a word in every name says nothing");
+    assert_eq!(names::namesakes(&many[..12], &["read".into()]).len(), 8);
+
+    let root = project("named", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP)]);
+    let first = Search::new(&root, "").unwrap().first("Wie lange bleibt der Cache voll?");
+    assert!(first.starts_with("none\n\n== outline src/cache.rs\n3: const KEEP_DAYS"), "{first}");
+    assert!(!first.contains("http.rs"), "{first}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn the_helper_can_ask_for_lines_and_for_an_outline() {
     let long: String = (1..=300).map(|i| format!("line({i});\n")).collect();
     let root = project("look", &[("src/cache.rs", CACHE), ("src/long.js", &long)]);

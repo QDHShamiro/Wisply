@@ -4,6 +4,7 @@
 
 pub mod block;
 mod calls;
+mod names;
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,8 @@ const NAMES_ROOM: usize = 9_000;
 const SHOWN_MAX: usize = 24;
 const FIRST_CODE: usize = 5;
 const FIRST_NAMES: usize = 24;
+/// Definitions shown of a file that is named after a word of the question.
+const NAMESAKE_LINES: usize = 14;
 /// Functions of one file that may stand before the best of the other files.
 const PER_FILE: (usize, usize) = (3, 5);
 const SHOWN_CHARS: usize = 180;
@@ -439,10 +442,21 @@ impl Search {
         format!("{path}:{}-{}  {}", start + 1, end + 1, cut(&what, 210))
     }
 
-    /// What the words of the question hit: the best functions as code, more by name. A question that shares fewer
-    /// than two words with the best of them has found nothing.
+    /// What the words of the question hit, and what the files define that are named after one of them.
     pub fn first(&mut self, question: &str) -> String {
-        let wants: Vec<Want> = words(question).into_iter().map(Want::Word).collect();
+        let words = words(question);
+        let mut out = self.hits(&words);
+        for file in names::namesakes(&self.files, &words) {
+            out.push_str("\n\n");
+            out.push_str(&self.outline_of(&[file], NAMESAKE_LINES));
+        }
+        out
+    }
+
+    /// The best functions the words hit as code, more by name. A question that shares fewer than two words with the
+    /// best of them has found nothing.
+    fn hits(&mut self, words: &[String]) -> String {
+        let wants: Vec<Want> = words.iter().cloned().map(Want::Word).collect();
         let ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], true) };
         let best = ranked.iter().take(FIRST_CODE).map(|r| r.kinds).max().unwrap_or(0);
         if best < 2.min(u32::try_from(wants.len()).unwrap_or(2)) || best == 0 {
@@ -543,9 +557,12 @@ impl Search {
     /// The definitions of a file, or of the files of a folder.
     fn outline(&mut self, name: &str) -> String {
         let files: Vec<usize> = (0..self.files.len()).filter(|i| has_part(&self.files[*i], name)).take(12).collect();
-        let most = if files.len() < 3 { 70 } else { 14 };
+        self.outline_of(&files, if files.len() < 3 { 70 } else { 14 })
+    }
+
+    fn outline_of(&mut self, files: &[usize], most: usize) -> String {
         let mut out = String::new();
-        for file in files {
+        for &file in files {
             let _ = writeln!(out, "== outline {}", self.files[file]);
             let lines = self.lines(file);
             let defs =
