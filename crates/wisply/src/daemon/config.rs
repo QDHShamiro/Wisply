@@ -51,6 +51,7 @@ pub(crate) const RISK_WORDS: &[&str] = &[
 fn defaults() -> Map<String, Value> {
     let pairs = [
         ("browser", json!("auto")),
+        ("browser_tabs", json!(0)),
         ("pointer", json!(true)),
         ("ocr_lang", json!("auto")),
         ("shot_width", json!(SHOT_WIDTH)),
@@ -126,6 +127,7 @@ fn defaults() -> Map<String, Value> {
         ("folder_hint", json!(true)),
         ("coach", json!(true)),
         ("coldcache", json!(true)),
+        ("quickstatus", json!(true)),
         ("auto", json!(true)),
         ("auto_port", json!(47851)),
         ("auto_pick", json!(true)),
@@ -188,7 +190,8 @@ pub fn paths(cfg: &Map<String, Value>, key: &str) -> Vec<PathBuf> {
 pub fn payload(home: &Path) -> Value {
     let cfg = load(home);
     json!({"blocklist": blocklist(home), "risk": RISK_WORDS, "pointer": on(&cfg, "pointer"),
-           "window": on(&cfg, "window"), "navLines": NAV_LINES, "navChars": NAV_CHARS})
+           "window": on(&cfg, "window"), "navLines": NAV_LINES, "navChars": NAV_CHARS,
+           "tabs": cfg.get("browser_tabs").and_then(Value::as_u64).unwrap_or(0)})
 }
 
 pub fn blocklist(home: &Path) -> Vec<String> {
@@ -377,6 +380,11 @@ browser = \"auto\""
         fs::write(h.join("blocklist.txt"), "# no\n.Bank.example\n\nshop.test \n").unwrap();
         assert_eq!(payload(&h)["blocklist"], json!(["bank.example", "shop.test"]));
         assert_eq!(payload(&h)["pointer"], json!(false));
+        assert_eq!(payload(&h)["tabs"], json!(0));
+        assert_eq!(command(&h, &args(&["browser_tabs", "4"])).unwrap(), ("browser_tabs = 4".into(), true));
+        assert_eq!(payload(&h)["tabs"], json!(4));
+        assert_eq!(command(&h, &args(&["browser_tabs", "-1"])).unwrap(), ("browser_tabs = -1".into(), true));
+        assert_eq!(payload(&h)["tabs"], json!(0));
         fs::remove_dir_all(&h).unwrap();
     }
 }

@@ -82,6 +82,12 @@ pub fn post() {
     if let Ok(event) = &parsed
         && event["hook_event_name"].as_str().is_some_and(|n| n != "PostToolUse")
     {
+        if let Some(answer) = crate::progress::quick(&root, event) {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(answer.as_bytes());
+            let _ = out.flush();
+            return;
+        }
         let ours = crate::pyramid::event(&root, event);
         if let Some(out) = ours.as_ref().filter(|o| o.wins()) {
             let mut out_lock = io::stdout().lock();

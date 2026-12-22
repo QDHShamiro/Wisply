@@ -101,6 +101,12 @@ under "Whole tasks against plain Claude Code".
   next to nothing. `wisply config codemode off` and `scout_hint off` switch a rule off for helpers too.
 - Code maps clean up after themselves. A map whose project folder is gone, or that nobody asked for 30 days, is
   removed and built again when it is needed; a map in use gives back the disk space of its log. Never while you play.
+- `wisply config browser_tabs <n>` limits how many tabs Wisply's own hidden browser keeps open (0 = no limit, the
+  default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
+  took over stay. A command for a closed tab names the limit and the address to open again.
+- "How long still?" while Claude works is answered at once from the turn clock: time left, step, last tool, helpers. No
+  model request, and the running work is not touched. The same question sent again within 90 seconds goes to Claude.
+  Works in Claude Code's terminal in German and English; `wisply config quickstatus off` turns it off.
 
 ### Changed
 - The one-call rule names the two forms Claude Code does not run unseen: a `cd` into the folder it is in and a `for`
@@ -172,6 +178,7 @@ under "Whole tasks against plain Claude Code".
   Wisply's own model takes over at the next question instead of words only for half a minute.
 - The first prompt after an update waited until the shipped routines were written (up to 2 s). They are written beside
   the start of the daemon now.
+- A message typed while Claude works no longer sets the clock of the running task back to zero.
 - The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
   "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
 - A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.
