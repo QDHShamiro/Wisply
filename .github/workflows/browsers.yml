@@ -97,4 +97,6 @@ jobs:
           path: |
             ~/.wisply/out/
             ~/.wisply/*.log
+          # .wisply is a hidden folder: without this nothing is kept.
+          include-hidden-files: true
           retention-days: 3

@@ -12,7 +12,7 @@ use super::super::config;
 use super::super::hosts::Host;
 use super::super::web::{browser_exe, installed_browsers, woken};
 use super::uia::{self, El};
-use super::{input, win};
+use super::{combo, input, win};
 use crate::browsers::page;
 
 const QUIET_START: &[&str] = &["--no-first-run", "--no-default-browser-check"];
@@ -33,6 +33,9 @@ const TOGGLE_SETTLE: Duration = Duration::from_millis(800);
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const ROW_GAP: i32 = 60;
 const ADDRESS_WORDS: &[&str] = &["address", "adresse", "url"];
+const TYPED_WAIT: Duration = Duration::from_secs(6);
+// Opera and Opera GX open their extensions page with this one.
+const OPERA_KEYS: &str = "ctrl+shift+e";
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
 const MENU_NAMES: &[&str] = &["menu", "menü", "menú"];
@@ -103,6 +106,21 @@ fn address_bar(hwnd: isize) -> Option<El> {
         .map(|e| (*e).clone())
 }
 
+fn enter() {
+    thread::sleep(STEP);
+    input::key(VK_RETURN, false, false);
+    input::key(VK_RETURN, true, false);
+}
+
+fn keys(hwnd: isize, combo: &str) -> bool {
+    let Ok(combo) = combo::parse(combo, input::scan) else { return false };
+    win::set_foreground(hwnd);
+    thread::sleep(STEP);
+    input::press(&combo, false);
+    thread::sleep(STEP);
+    true
+}
+
 fn open_by_address_bar(exe_name: &str, url: &str) -> Option<isize> {
     let hwnd = browser_window(exe_name, false)?;
     let bar = wait(FIND_WAIT, || address_bar(hwnd))?;
@@ -111,9 +129,24 @@ fn open_by_address_bar(exe_name: &str, url: &str) -> Option<isize> {
     if !bar.set_value(url) {
         return None;
     }
-    thread::sleep(STEP);
-    input::key(VK_RETURN, false, false);
-    input::key(VK_RETURN, true, false);
+    enter();
+    wait(TYPED_WAIT, || browser_window(exe_name, true))
+}
+
+/// What a person would do: Ctrl+L, type the page, Enter. Opera also has a shortcut for the page itself.
+fn open_by_keys(exe_name: &str, url: &str) -> Option<isize> {
+    let hwnd = browser_window(exe_name, false)?;
+    if url.starts_with("opera://")
+        && keys(hwnd, OPERA_KEYS)
+        && let Some(page) = wait(TYPED_WAIT, || browser_window(exe_name, true))
+    {
+        return Some(page);
+    }
+    if !keys(hwnd, "ctrl+l") {
+        return None;
+    }
+    input::type_text(url);
+    enter();
     wait(PAGE_WAIT, || browser_window(exe_name, true))
 }
 
@@ -141,6 +174,17 @@ fn seen(hwnd: isize) -> String {
         .take(SEEN_MAX)
         .collect();
     format!("page top {page}: {}", names.join(" | "))
+}
+
+/// The whole window with its bars, to see why a page did not open.
+fn all_seen(hwnd: isize) -> String {
+    let names: Vec<String> = uia::collect(hwnd, false, None)
+        .iter()
+        .map(|e| format!("{}:{}", e.role(), e.name()))
+        .filter(|line| !line.ends_with(':'))
+        .take(SEEN_MAX)
+        .collect();
+    names.join(" | ")
 }
 
 fn switched_on(el: &El) -> bool {
@@ -222,7 +266,14 @@ fn load(d: &Daemon, name: &str, log: &mut Vec<String>) -> Result<Arc<Host>, Fail
             log.push(format!("{name} ignored the page on its command line, typed it into the address bar"));
             open_by_address_bar(&exe_name, page(name))
         })
-        .ok_or_else(|| Fail::new(format!("the extensions page did not open in {name}")))?;
+        .or_else(|| {
+            log.push(format!("{name} did not take the page from there either, pressed its keys"));
+            open_by_keys(&exe_name, page(name))
+        })
+        .ok_or_else(|| {
+            let shows = browser_window(&exe_name, false).map_or_else(|| "no window".to_string(), all_seen);
+            Fail::new(format!("the extensions page did not open in {name} (saw: {shows})"))
+        })?;
     developer_mode(hwnd, log)?;
     let button = wait(FIND_WAIT, || uia::collect(hwnd, false, None).into_iter().find(|e| matches(e, LOAD)))
         .ok_or_else(|| Fail::new(format!("'Load unpacked' button not found (saw: {})", seen(hwnd))))?;
