@@ -7,6 +7,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- Setup is one line now, or nothing but the link to this page for your AI: `wisply setup` from a single downloaded
+  program fetches the rest of the release and adds the Claude Code plugin by itself. The README has the line for each
+  system, and every release is set up with exactly that line on a clean Windows, macOS and Linux computer.
+
+### Changed
+
+- The plugin marketplace offers a version only after its release is out. For about an hour per release it named a tag
+  that did not exist yet, and new installs of the plugin failed.
+- `wisply update` also works where GitHub's API has had too many questions from the same address (office, VPN).
+
 ## [5.8.0] - 2026-12-22
 
 Measured on 26 small tasks against Claude Code without Wisply (Haiku 5.5, 208 runs per side): 23% fewer tokens, 13%

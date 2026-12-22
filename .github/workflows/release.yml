@@ -206,3 +206,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "Wisply $GITHUB_REF_NAME" --notes-file notes.md
+
+  # The published release, set up with the very line the README gives, on computers that never saw Wisply.
+  fresh:
+    needs: release
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Claude Code
+        shell: bash
+        run: npm install -g --no-audit --no-fund @anthropic-ai/claude-code && claude --version
+      - name: The line of the README
+        shell: bash
+        run: |
+          line=$(bash scripts/ci-fresh.sh line)
+          echo "$line"
+          mkdir -p "$RUNNER_TEMP/clean"
+          cd "$RUNNER_TEMP/clean"
+          eval "$line" < /dev/null
+      - name: Everything is there
+        shell: bash
+        run: bash scripts/ci-fresh.sh

@@ -35,7 +35,28 @@ Tabellen stehen in der [englischen README](../../README.md#the-numbers).
 
 ## Schnellstart
 
-In Claude Code:
+Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie führt die Zeile für dein System aus. Du kannst
+das auch selbst tun:
+
+**Windows** (PowerShell oder Git Bash)
+
+```
+curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
+```
+
+**macOS**
+
+```
+curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-macos && chmod +x wisply && ./wisply setup
+```
+
+**Linux**
+
+```
+curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
+```
+
+Oder als Plugin in Claude Code:
 
 ```
 /plugin marketplace add QDHShamiro/Wisply
