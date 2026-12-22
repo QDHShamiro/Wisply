@@ -24,10 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Intel Macs: the ones with Apple chips are so busy that most jobs never got one ("not acquired by Runner").
-        os: [windows-latest, macos-26-intel, ubuntu-24.04]
+        os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
