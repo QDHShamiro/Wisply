@@ -74,6 +74,11 @@ fn lean_reads_first_and_apply_and_undo_touch_only_their_key() {
     assert!(out.contains("\ngroups with a setting to change: skills\n"), "{out}");
     assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(home.settings()).unwrap()).unwrap(), before);
 
+    let (_, out) = home.run(&["doctor", "ai", "claude"]);
+    assert!(out.contains("1 idle for 14 days with a description: idle"), "{out}");
+    assert!(out.contains("wisply lean apply skills (back: wisply lean undo skills)"), "{out}");
+    assert!(out.contains("requests above 200k context: 0.0 %, above 400k: 0.0 %"), "{out}");
+
     let (code, out) = home.run(&["lean", "apply", "skills"]);
     assert!(code == 0 && out.starts_with("set skillOverrides.idle = \"name-only\" ("), "{code} {out}");
     let now: Value = serde_json::from_str(&fs::read_to_string(home.settings()).unwrap()).unwrap();

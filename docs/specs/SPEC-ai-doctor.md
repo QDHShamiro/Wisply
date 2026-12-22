@@ -20,11 +20,12 @@ the user confirms. No model, no network, read-only.
 |---|---|---|
 | install: command on PATH, version | yes, plus install type vs `installMethod`, npm-local leftovers, launcher dir missing from PATH | version and path |
 | config parses | settings cascade, `~/.claude.json`, `.mcp.json` (JSON, line and column) | JSON or TOML with line and column; opencode and continue are only shown as present |
-| instruction files | CLAUDE.md, CLAUDE.local.md, MEMORY.md, size and est. tokens | AGENTS.md / GEMINI.md / QWEN.md global and up the folder tree; warns above 32 KiB for Codex (its reading limit), above 40k otherwise |
+| instruction files | CLAUDE.md, CLAUDE.local.md, MEMORY.md (unless auto memory is off), size and est. tokens | AGENTS.md / GEMINI.md / QWEN.md global and up the folder tree; warns above 32 KiB for Codex (its reading limit), above 40k otherwise |
 | skills frontmatter | yes | `skills/*/SKILL.md` where the tool has them |
 | agents (name, description, collisions) | yes | no |
-| MCP servers | configured vs called in the last 50 sessions | configured servers listed |
-| unused skills, plugins | usage counters and transcripts | no |
+| MCP servers | carried vs called in 14 days, from `wisply lean` | configured servers listed |
+| unused skills, plugins | skills from `wisply lean`, plugins from Claude Code's own usage counters | no |
+| tools, effort, compact window | from `wisply lean`, with the command that changes it | no |
 | slow hooks | hook timings from transcripts, timeouts | no |
 | denied tool calls | ranked by command, kind mix, only counted | no |
 | permission default | auto mode as default | no |

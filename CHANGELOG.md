@@ -27,6 +27,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   half. Before, every edit of a long file repeated the hint with a few lines more. Scratch files get no hint.
 - A learned skill is offered only when the request is about it: of the first twelve words at least two and one in
   five must fit. Two shared words anywhere used to be enough, which matched 203 of 598 real prompts, now five.
+- `wisply doctor ai` takes its token numbers from `wisply lean`. It used to read the transcripts a second and a third
+  time and counted differently: the longest skill list of 14 days instead of the usual one, unused servers at sixteen
+  times their real size, and `MEMORY.md` files although auto memory was off. Each finding now names the command that
+  fixes it and the one that takes it back.
 - The handoff after a compact is about a third shorter. The summary right above it already has the decisions, errors
   and commands, so the handoff keeps the goal, your requests and answers, the last six changed files, pull requests
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
