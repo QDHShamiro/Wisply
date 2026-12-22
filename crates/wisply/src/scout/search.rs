@@ -293,6 +293,8 @@ impl Search {
     pub fn new(root: &Path, within: &str) -> Option<Self> {
         let mut files = wisply_code::files(&root.join(within), &wanted, Some(Instant::now() + LIST_TIME))?;
         files.iter_mut().for_each(|f| f.insert_str(0, within));
+        // Without git the disk gives them in any order; equal hits would change places from run to run.
+        files.sort_unstable();
         let code = files.iter().any(|f| is_code(f));
         code.then(|| Self { root: root.to_path_buf(), files, read: HashMap::new(), seen: HashSet::new() })
     }
