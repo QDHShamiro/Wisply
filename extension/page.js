@@ -280,6 +280,16 @@
     return hit;
   }
 
+  // A low bar at an edge (cookie note, sticky header, chat button) hides what lies under it only until the page scrolls.
+  function bar(el) {
+    const low = (el.ownerDocument.defaultView || window).innerHeight / 3;
+    for (let n = el; n && n.getBoundingClientRect().height < low; n = n.parentElement) {
+      const p = getComputedStyle(n).position;
+      if (p === "fixed" || p === "sticky") return true;
+    }
+    return false;
+  }
+
   function describe(el) {
     if (!el) return "?";
     const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 2).join(".") : "";
@@ -386,8 +396,14 @@
         b = el.getBoundingClientRect();
       }
     }
+    let hit = covered(el, b);
+    // The host of a shadow root says nothing about the bar inside it, so that one is tried as well.
+    if (hit && !(opts && opts.noScroll) && (hit.shadowRoot || bar(hit))) {
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      b = el.getBoundingClientRect();
+      hit = covered(el, b);
+    }
     const o2 = frameOffset(el.ownerDocument);
-    const hit = covered(el, b);
     return {
       x: Math.round(b.left + o2.x + b.width / 2),
       y: Math.round(b.top + o2.y + b.height / 2),
@@ -442,5 +458,5 @@
     return out;
   }
 
-  globalThis.__lt = { S, get, ref, roleOf, nameOf, hintOf, clean, trunc, q, describe, covered, frameOffset, rect, candidates, line, INTERACTIVE, CONTROL, ITEM, LANDMARK, mediaState, where, walk, flushAnimations };
+  globalThis.__lt = { S, get, ref, roleOf, nameOf, hintOf, clean, trunc, q, describe, covered, bar, frameOffset, rect, candidates, line, INTERACTIVE, CONTROL, ITEM, LANDMARK, mediaState, where, walk, flushAnimations };
 })();

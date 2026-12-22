@@ -26,6 +26,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   four times, a page without captions is not asked for them again, and the text in the pictures is read while the sound
   is still being worked on. An older copy is exchanged by itself after the next link, never while a game runs.
 - When a video site stops working, Wisply looks for a newer yt-dlp by itself, at most once a day, and tries again.
+- `wisply selftest` also checks `drag`, `console`, `cookies` and `pdf`, and keeps the whole answer of every failed check
+  in `~/.wisply/out/selftest-fails.txt`.
 
 ### Fixed
 
@@ -39,6 +41,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   that has the tab lets go of it.
 - yt-dlp and ffmpeg are installed also when GitHub refuses more questions from your network (60 an hour are free, and
   everyone behind one address shares them).
+- What lies under a cookie note, a header that stays on top or a chat button is shown again, and a click scrolls it out
+  from under it. `snap` had left such links and buttons out without a word, and a click on one failed.
+- `wisply net` no longer lists what the browser's own extensions load inside a page (Vivaldi has one that does).
+- Taking your logins over into Wisply's own browser no longer leaves an empty tab open there.
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
 - What is said in a TikTok comes from the video itself. The sound track that TikTok lists beside it is only the song
   under the clip, and Wisply had taken that one for the voice.

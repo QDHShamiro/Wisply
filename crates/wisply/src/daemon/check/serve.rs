@@ -10,6 +10,25 @@ const DEMO: &[u8] = include_bytes!("../../../assets/demo.html");
 const COVERED: &[u8] = include_bytes!("../../../assets/covered.html");
 const LOOKUP: &[u8] = include_bytes!("../../../assets/lookup.html");
 const SLOW_SCRIPT: Duration = Duration::from_secs(14);
+/// "Go there" lies under the bar at the bottom until the page scrolls.
+const TOOLS: &str = "<title>Tools</title>
+<style>
+body { margin: 0; height: 3000px; }
+#spot { width: 200px; height: 90px; border: 1px solid; }
+#go { position: absolute; top: calc(100vh - 50px); left: 20px; }
+#note { position: fixed; left: 0; right: 0; bottom: 0; height: 80px; background: #ddd; }
+</style>
+<button id=card>Card one</button>
+<div id=spot role=button tabindex=0>Drop here</div>
+<button id=go onclick=\"this.textContent = 'Went'\">Go there</button>
+<div id=note>A note at the bottom</div>
+<script>
+let held = false;
+document.getElementById('card').onpointerdown = () => { held = true; };
+document.getElementById('spot').onpointerup = (e) => { if (held) e.target.textContent = 'Dropped card one'; };
+document.cookie = 'selftest=1';
+console.error('from the console');
+</script>";
 const ITEMS: usize = 40;
 const EXTRA: &[(&str, &str)] = &[
     (
@@ -32,6 +51,7 @@ const EXTRA: &[(&str, &str)] = &[
         "/data",
         "<title>Data</title><p id=n>loading</p><script>fetch('/api/items').then((r) => r.json()).then((d) => { document.getElementById('n').textContent = 'Items ' + d.items.length; })</script>",
     ),
+    ("/tools", TOOLS),
     (
         "/slow",
         "<title>Slow</title><script defer src=/slow.js></script><h1>Slow page</h1><p>Its script is still coming.</p>",
