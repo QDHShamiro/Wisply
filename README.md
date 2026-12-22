@@ -322,10 +322,10 @@ environment variable or a per-model setting would override it. It is off until y
 
 Whatever the window, Wisply keeps notes on each session without any model: after every answer a hook reads what is
 new in the transcript. Before each compact (`PreCompact`) they become a short handoff (goal, your later requests, your
-answers to questions, decisions and findings, where it stands, last errors, changed files, commands, pull requests,
-open to-dos) that comes back right after the summary (`SessionStart` with `source: compact`). The same handoff comes
-back after `/clear`. `wisply memory off` turns it off. How to compare 250k with 400k over two weeks:
-[docs/compact-ab.md](docs/compact-ab.md).
+answers to questions, the last changed files, pull requests, to-dos in work) that comes back right after the summary
+(`SessionStart` with `source: compact`). After `/clear` there is no summary, so the handoff there also has the
+decisions and findings, where it stands, last errors and commands. `wisply memory off` turns it off. How to compare
+250k with 400k over two weeks: [docs/compact-ab.md](docs/compact-ab.md).
 
 ### Cold cache warning
 
