@@ -131,3 +131,30 @@ fn a_file_whose_parser_failed_is_read_again_later() {
     let _ = fs::remove_dir_all(&base);
     assert_eq!((stored, left), (0, 1), "a file without symbols must stay unread and be counted as left");
 }
+
+#[test]
+fn a_file_list_keeps_what_it_is_asked_for_and_stops_in_time() {
+    let dir = temp().join(format!("wisply-files-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for name in ["src/a.rs", "src/b.txt", "node_modules/c.rs", ".hidden/d.rs", "e.rs"] {
+        fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+        fs::write(dir.join(name), "fn x() {}\n").unwrap();
+    }
+    let rust = |name: &str| name.ends_with(".rs");
+    let list = |until| {
+        let mut found = files(&dir, &rust, until)?;
+        found.sort();
+        Some(found)
+    };
+    let want = vec!["e.rs".to_string(), "src/a.rs".to_string()];
+    assert_eq!(list(None), Some(want.clone()), "a plain folder: other endings, packages and hidden folders stay out");
+    assert_eq!(list(Some(Instant::now())), None, "the time was up before the first file");
+
+    run(&dir, &["init", "-q"]);
+    fs::write(dir.join(".gitignore"), "e.rs\n").unwrap();
+    run(&dir, &["add", "src/a.rs"]);
+    fs::write(dir.join("src/new.rs"), "fn y() {}\n").unwrap();
+    let want = [".hidden/d.rs", "src/a.rs", "src/new.rs"].map(String::from).to_vec();
+    assert_eq!(list(None), Some(want), "a repository: tracked and new files, hidden folders too, nothing git ignores");
+    let _ = fs::remove_dir_all(&dir);
+}
