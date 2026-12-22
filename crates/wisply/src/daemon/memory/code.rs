@@ -181,7 +181,7 @@ pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let state = maps::fresh(&d.home, &root, !fresh.checked || needs_files(c));
     let note = state.note().unwrap_or_default();
     // The first map of a project is not even begun: opening it now would keep it from starting as a copy.
-    if !wisply_code::mapped(&d.home, &root) {
+    if state.nothing_yet() || !wisply_code::mapped(&d.home, &root) {
         return if state.running { Ok(format!("{told}{note}")) } else { Err(Fail::new(format!("no code map {note}"))) };
     }
     let text = with_index(&d.home, &root, |index| answer(index, c))?;

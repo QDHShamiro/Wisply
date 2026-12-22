@@ -269,10 +269,12 @@ impl Index {
         let langs: HashSet<&str> = todo.iter().map(|t| t.lang).filter(|l| !is_text(l)).collect();
         let wanted: Vec<&str> =
             langs.into_iter().filter(|l| lock(&FAILED).get(*l).is_none_or(|at| at.elapsed() >= RETRY)).collect();
-        if !wanted.is_empty() {
-            fetch(&wanted);
-        }
         told(0, todo.len());
+        if !wanted.is_empty() {
+            // A parser that this computer does not have yet comes over the network: the reading begins after that.
+            fetch(&wanted);
+            told(0, todo.len());
+        }
         let (mut changed, mut left, mut saved, mut new) = (0, 0, Instant::now(), false);
         let (root, db) = (self.root.clone(), &self.db);
         let mut tx = Some(db.unchecked_transaction()?);
@@ -311,6 +313,11 @@ impl Index {
             _ => Lex::build(&self.db)?,
         };
         Ok(&self.lex.insert((at, lex)).1)
+    }
+
+    /// Not one file is in the map.
+    pub fn is_empty(&self) -> rusqlite::Result<bool> {
+        self.db.query_row("select not exists (select 1 from files)", [], |r| r.get(0))
     }
 
     /// The time and the git blob each file had when it was read.
