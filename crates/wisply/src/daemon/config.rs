@@ -117,7 +117,6 @@ fn defaults() -> Map<String, Value> {
         ("list_tidy", json!(true)),
         ("codemode", json!(true)),
         ("codemode_save", json!(true)),
-        ("job_hint", json!(true)),
         ("job_idle", json!("auto")),
         ("job_model", json!("auto")),
         ("job_notify", json!(true)),
@@ -370,7 +369,7 @@ browser = \"auto\""
             "err: job_model is one of auto, haiku, sonnet -> try: wisply config job_model auto"
         );
         assert_eq!(command(&h, &args(&["job_with", "Codex"])).unwrap(), ("job_with = \"codex\"".into(), true));
-        assert_eq!(command(&h, &args(&["job_hint", "off"])).unwrap(), ("job_hint = false".into(), true));
+        assert_eq!(command(&h, &args(&["job_notify", "off"])).unwrap(), ("job_notify = false".into(), true));
         assert!(on(&load(&h), "window"));
         assert_eq!(command(&h, &args(&["window", "No"])).unwrap(), ("window = false".into(), true));
         assert_eq!(command(&h, &args(&["window", "YES"])).unwrap(), ("window = true".into(), true));
