@@ -78,7 +78,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
-- **Code mode runs on a script engine without known memory bugs.** QuickJS is updated (`rquickjs` 0.15); the version before could read freed memory when a script did unusual things (RUSTSEC-2026-0709).
+- Code mode runs on a script engine without known memory bugs: `rquickjs` 0.15 with a newer QuickJS. The one before
+  could read freed memory when a script did unusual things (RUSTSEC-2026-0709).
 - When Wisply's own browser does not start, the error names another browser only when that one is connected, and
   otherwise the way that works (`wisply setup`, or `curl` for a plain page). An AI went through five commands before.
 - A page read in the shell (`curl`, `cat page.html`) keeps its forms: action, method, field names, values and choices.
