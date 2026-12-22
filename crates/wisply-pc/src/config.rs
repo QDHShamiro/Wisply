@@ -19,6 +19,10 @@ pub struct Config {
     pub cpu_warn_pct: f32,
     pub busy_secs: u64,
     pub disk_busy_pct: f32,
+    pub brake: bool,
+    pub brake_secs: u64,
+    pub net_busy_mbit: u64,
+    pub pausable: Vec<String>,
     pub grow_mb: u64,
     pub grow_secs: u64,
     pub notify_gap_secs: u64,
@@ -63,6 +67,14 @@ impl Default for Config {
             cpu_warn_pct: 80.0,
             busy_secs: 30,
             disk_busy_pct: 95.0,
+            brake: true,
+            brake_secs: 10,
+            net_busy_mbit: 15,
+            pausable: strings(&[
+                "cargo", "rustc", "gradle", "gradlew", "node", "mvn", "javac", "kotlinc", "tsc", "link", "lld-link",
+                "rust-lld", "cl", "python", "python3", "pythonw", "py", "uv", "pip", "curl", "wget", "aria2c", "git",
+                "yt-dlp", "ffmpeg", "robocopy", "rclone", "7z", "tar",
+            ]),
             grow_mb: 800,
             grow_secs: 120,
             notify_gap_secs: 1800,
@@ -153,6 +165,9 @@ impl Config {
         flag("warn", &mut c.warn);
         flag("notify", &mut c.notify);
         flag("statusline", &mut c.statusline);
+        flag("brake", &mut c.brake);
+        num("brake_secs", &mut c.brake_secs);
+        num("net_busy_mbit", &mut c.net_busy_mbit);
         num("tick_secs", &mut c.tick_secs);
         num("busy_secs", &mut c.busy_secs);
         num("grow_mb", &mut c.grow_mb);
@@ -181,6 +196,9 @@ impl Config {
         }
         if let Some(v) = list(&m, "builders") {
             c.builders = v;
+        }
+        if let Some(v) = list(&m, "pausable") {
+            c.pausable = v;
         }
         if let Some(v) = list(&m, "clean_kinds") {
             c.clean_kinds = v;
