@@ -73,9 +73,16 @@ fn a_long_log_or_search_comes_in_short_with_the_saved_file_named() {
 fn json_is_folded_and_a_list_of_files_gets_a_shorter_page() {
     let paths = scratch("json");
     let row = |i: usize| json!({"id": i, "status": if i == 700 { "failed" } else { "paid" }, "note": "a".repeat(20)});
-    let rows = Value::Array((0..1500).map(row).collect()).to_string();
-    let view = shown(&paths, &session(false), "head -c 900000 orders.json", &rows).expect("json");
-    assert!(view.contains("1500 items") && view.contains("\"failed\"") && view.len() < 5000, "{view}");
+    let rows = Value::Array((0..1500).map(row).collect());
+    let indented = serde_json::to_string_pretty(&json!({"total": 1500, "orders": &rows})).unwrap();
+    for (cmd, text) in [("head -c 900000 orders.json", rows.to_string()), ("cat orders.json", indented)] {
+        let view = shown(&paths, &session(false), cmd, &text).expect("json");
+        assert!(view.contains("1500 items") && view.contains("\"failed\"") && view.len() < 5000, "{cmd}: {view}");
+    }
+    let words: Map<String, Value> = (0..1500).map(|i| (format!("key{i}"), json!("a text of the app"))).collect();
+    let words = serde_json::to_string_pretty(&words).unwrap();
+    let view = shown(&paths, &session(false), "cat en.json", &words).expect("a page");
+    assert!(view.starts_with("{\n  \"key") && view.contains("Go on with Read"), "no list, so nothing to fold");
     let files: String = (0..1500).map(|i| format!("./src/some/folder/of/the/project/File{i}.java\n")).collect();
     let view = shown(&paths, &session(false), "find . -name '*.java'", &files).expect("a page");
     assert!(view.starts_with("./src/some") && view.chars().count() < 12_400, "{}", view.chars().count());

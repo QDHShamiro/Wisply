@@ -19,8 +19,6 @@ const LIST_CHARS: usize = 12_000;
 /// With a lower limit in Claude Code's settings the page shrinks too, down to this.
 const LEAST_CHARS: usize = 4000;
 const LINE_CHARS: usize = 2000;
-/// Records in lines this long cannot be read as lines, so JSON is folded then.
-const RECORD_CHARS: usize = 400;
 const READ_MAX: u64 = 8_000_000;
 /// Of a bigger file only the start is read.
 const HEAD_BYTES: u64 = 1_000_000;
@@ -102,9 +100,9 @@ fn relabel(entry: &mut Map<String, Value>) {
     }
 }
 
+/// Maybe JSON. Its lists are told by their first and odd entries, the start of the file shows only the first ones.
 fn records(text: &str) -> bool {
-    let start = text.trim_start();
-    start.starts_with('[') || start.starts_with('{') && text.len() / (text.lines().count() + 1) > RECORD_CHARS
+    text.trim_start().starts_with(['[', '{'])
 }
 
 fn squeezed(text: &Arc<String>, download: bool, wait: Duration) -> Option<Squeezed> {
