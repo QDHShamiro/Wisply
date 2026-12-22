@@ -1,0 +1,144 @@
+name: try
+
+# A trial of one branch. Deleted before the branch is merged.
+on:
+  push:
+    branches: ["feat/firefox-signing"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint what changed
+        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
+      - name: Tests of what changed
+        run: cargo test --locked --profile ci -p wisply --bins -- setup:: doctor::
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: web-ext
+        run: npm install -g --no-fund --no-audit web-ext
+      - name: The release script, lint only
+        run: bash scripts/firefox.sh target/ci/wisply-full "$RUNNER_TEMP/lint"
+      - name: The release script against a stand-in for addons.mozilla.org
+        run: |
+          cat > "$RUNNER_TEMP/amo.mjs" <<'EOF'
+          import http from "node:http";
+          import { createHmac } from "node:crypto";
+          const mode = process.argv[2];
+          let asked = 0, sent = false;
+          http.createServer((req, res) => {
+            let size = 0;
+            req.on("data", (d) => (size += d.length));
+            req.on("end", () => {
+              const [h, p, s] = (req.headers.authorization ?? "").replace("JWT ", "").split(".");
+              const good = s === createHmac("sha256", "sec").update(`${h}.${p}`).digest("base64url");
+              console.log(req.method, req.url, size, good ? "" : "BAD TOKEN");
+              const json = (code, body) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+              if (!good) return json(401, {});
+              const file = { status: mode === "slow" ? "unreviewed" : mode, url: "http://127.0.0.1:8765/file/w.xpi" };
+              if (mode === "new" || mode === "slow") file.status = mode === "new" ? "public" : "unreviewed";
+              if (req.url.startsWith("/file/")) return res.end("signed-bytes");
+              if (req.url === "/api/v5/addons/upload/") return json(201, { uuid: "u1" });
+              if (req.url === "/api/v5/addons/upload/u1/") return json(200, { uuid: "u1", processed: true, valid: true });
+              if (req.method === "PUT") { sent = true; return json(200, { guid: "g", version: { id: 7, edit_url: "http://x" } }); }
+              if (req.method === "PATCH") return json(200, {});
+              if (req.url.includes("/versions/")) {
+                if ((mode === "new" || mode === "slow") && !sent) return json(404, {});
+                return json(200, { id: 7, file });
+              }
+              json(404, {});
+            });
+          }).listen(8765);
+          EOF
+          run() { # mode, expected exit, expected file (yes/no)
+            node "$RUNNER_TEMP/amo.mjs" "$1" > "$RUNNER_TEMP/amo.log" & server=$!
+            sleep 1
+            rm -rf "$RUNNER_TEMP/out"
+            code=0
+            AMO_KEY=key AMO_SECRET=sec AMO_BASE=http://127.0.0.1:8765/api/v5/ AMO_APPROVAL_MS=5000 \
+              bash scripts/firefox.sh target/ci/wisply-full "$RUNNER_TEMP/out" sign > "$RUNNER_TEMP/run.log" 2>&1 || code=$?
+            kill $server
+            echo "=== $1: exit $code"; grep -E "^::|signed|Error|rror:" "$RUNNER_TEMP/run.log" || true
+            cat "$RUNNER_TEMP/amo.log"; ls "$RUNNER_TEMP/out"
+            [ $code = $2 ] || { cat "$RUNNER_TEMP/run.log"; exit 1; }
+            if [ $3 = yes ]; then
+              test -s "$RUNNER_TEMP/out/wisply-firefox.xpi" && cat "$RUNNER_TEMP/out/firefox-updates.json"
+            else
+              test ! -e "$RUNNER_TEMP/out/wisply-firefox.xpi" && test ! -e "$RUNNER_TEMP/out/firefox-updates.json"
+            fi
+            ! grep -q "BAD TOKEN" "$RUNNER_TEMP/amo.log"
+          }
+          run public 0 yes
+          run unreviewed 0 no
+          run disabled 1 no
+          run new 0 yes
+          run slow 0 no
+          echo "=== no keys"
+          bash scripts/firefox.sh target/ci/wisply-full "$RUNNER_TEMP/nokeys" sign | grep "^::"
+          test -z "$(ls "$RUNNER_TEMP/nokeys")"
+      - name: wisply setup firefox, without and with a signed add-on
+        run: |
+          which firefox; firefox --version
+          W="$PWD/target/ci/wisply-full"
+          xvfb-run -a "$W" setup firefox > setup.log 2>&1 || true
+          cat setup.log
+          grep -q "Load Temporary Add-on" setup.log
+          mkdir -p "$HOME/.mozilla/firefox/try.default/extensions"
+          echo x > "$HOME/.mozilla/firefox/try.default/extensions/wisply@qdhshamiro.dev.xpi"
+          xvfb-run -a "$W" setup firefox > setup2.log 2>&1 || true
+          cat setup2.log
+          grep -q "has the signed Wisply add-on" setup2.log
+      - name: Is the Defuddle bundle reproducible?
+        continue-on-error: true
+        run: |
+          mkdir "$RUNNER_TEMP/df" && cp scripts/firefox-source/entry.js "$RUNNER_TEMP/df/" && cd "$RUNNER_TEMP/df"
+          npm install --no-fund --no-audit defuddle@0.19.4
+          ls node_modules/defuddle/dist
+          want="$GITHUB_WORKSPACE/extension/defuddle.js"
+          wc -c "$want"; sha256sum "$want"
+          for v in 1.3.0 1.3.3 1.3.6 latest; do
+            npx -y "bun@$v" build entry.js --minify --format=iife --target=browser --outfile=out-$v.js || continue
+            wc -c out-$v.js; sha256sum out-$v.js
+            cmp out-$v.js "$want" || head -c 300 out-$v.js
+            echo
+          done
+          head -c 300 "$want"

@@ -218,7 +218,7 @@ pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
-pub use web::{installed_browsers, no_screen};
+pub use web::{browser_exe, installed_browsers, no_screen};
 
 pub fn may_serve() -> bool {
     let home = wisply_proto::home();

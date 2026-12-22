@@ -4,6 +4,7 @@ mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+pub(crate) mod firefox;
 pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
 mod migrate;
@@ -35,6 +36,7 @@ const PURGE_FILES: &[&str] = &[
     "episodes.jsonl",
     "apps.json",
     "bench-real.json",
+    firefox::XPI,
     SELFTEST_LOG,
     MARKER,
 ];
@@ -44,6 +46,9 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let flag = |f: &str| args.iter().any(|a| a == f);
     if let Some(at) = args.iter().position(|a| a == "--compact") {
         return compact_only(&args[at + 1..]);
+    }
+    if let Some(code) = firefox::command(args) {
+        return code;
     }
     if let Some(at) = args.iter().position(|a| a == "--models") {
         return models_only(&args[at + 1..]);
@@ -431,6 +436,14 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("ready: try `wisply open https://example.com`{what}");
     } else if dark {
         println!("for web pages: {}", now.why_none());
+    }
+    let fox = browser.map(str::to_lowercase).filter(|n| crate::browsers::is_gecko(n) && browsers.contains(&n.as_str()));
+    if let Some(name) = fox
+        && full
+        && !dark
+        && firefox::offer(home, &name)
+    {
+        return Ok(());
     }
     if dark || now.users() {
         return Ok(());
