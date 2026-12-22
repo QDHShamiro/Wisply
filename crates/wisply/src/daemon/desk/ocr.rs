@@ -2,13 +2,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Once;
 
 use image::{RgbImage, imageops};
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::core::HSTRING;
 use wisply_core::Fail;
 
@@ -17,6 +18,8 @@ const KEPT: usize = 8;
 const NO_LANGUAGE: &str = "no Windows OCR language installed (Settings > Time & language > Language > add English)";
 
 pub type Line = (String, f32, f32, f32, f32);
+
+static KEEP_LOADED: Once = Once::new();
 
 thread_local! {
     static ENGINES: RefCell<HashMap<String, OcrEngine>> = RefCell::new(HashMap::new());
@@ -97,7 +100,9 @@ fn run(img: &RgbImage, lang: &str) -> windows::core::Result<Vec<(String, [f32; 4
 }
 
 pub fn recognize(img: &RgbImage, lang: &str) -> Result<Vec<Line>, Fail> {
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    KEEP_LOADED.call_once(|| {
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
     engine(lang)?;
     let scale = if img.width().max(img.height()) <= UPSCALE_BELOW { 2 } else { 1 };
     let big;
@@ -125,4 +130,23 @@ pub fn recognize(img: &RgbImage, lang: &str) -> Result<Vec<Line>, Fail> {
         }
     });
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use image::{Rgb, RgbImage};
+
+    use super::recognize;
+
+    #[test]
+    fn reading_still_works_after_every_reader_thread_ended() {
+        for shade in [255, 254, 253] {
+            let reader = thread::spawn(move || {
+                let _ = recognize(&RgbImage::from_pixel(320, 80, Rgb([shade; 3])), "auto");
+            });
+            assert!(reader.join().is_ok());
+        }
+    }
 }
