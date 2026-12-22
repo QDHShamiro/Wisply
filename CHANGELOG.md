@@ -27,6 +27,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply scout` answers in about 5 seconds instead of 15. Wisply searches the project by itself and the helper only
   decides what answers the question; before, the helper ran every grep and read on its own. The callers under the
   answer come from the same search, so they no longer wait for a code map and appear for most answers.
+  The start text asks for the question in English, like the names in the code: of the same 28 questions 27 found
+  their place in English, 23 to 25 in German.
 - `wisply scout --dir <folder>` stays in that folder. Below a bigger project it searched the whole project before. Asked
   from outside of a project, it takes the one the question names and says which.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On

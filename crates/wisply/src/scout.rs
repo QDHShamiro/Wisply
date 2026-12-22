@@ -44,8 +44,8 @@ Finds where and how something is done in this code in one call: Wisply searches,
 picks what answers the question, and back come file:line places and the key lines, each checked against the files,
 with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map
 without AI, and an answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of
-grep/read calls; read a place it names only when its code is not shown or you want to edit it. --dir searches in that
-folder alone; outside of a project it takes the one the question names.";
+grep/read calls; read a place it names only when its code is not shown or you want to edit it. Ask in English, like
+the names in the code. --dir searches in that folder alone; outside of a project it takes the one the question names.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
