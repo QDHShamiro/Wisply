@@ -47,7 +47,7 @@ Also record per arm:
 
 | Number | Where it comes from |
 |---|---|
-| Requests above 200k and above 400k context | `wisply doctor ai claude`, row `context length` |
+| Requests above 200k and above 400k context | `wisply lean`, group `compact` |
 | Compactions | transcript lines where the context drops below half of the previous request |
 | Cost weight per merged commit | usage fields, git log |
 | Cache write share | usage fields (compacting rewrites the cache) |

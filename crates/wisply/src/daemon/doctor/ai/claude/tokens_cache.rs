@@ -5,11 +5,11 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::{Map, Value, json};
 
-use super::tokens_scan::{Cost, TokenScan};
+use super::tokens_scan::TokenScan;
 use crate::daemon::doctor::ai::grade::Tally;
 
 const FILE: &str = "doctor-tokens-cache.json";
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 pub struct Cache {
     path: Option<PathBuf>,
@@ -30,16 +30,9 @@ fn read_counts(v: Option<&Value>) -> HashMap<String, usize> {
 }
 
 fn encode(one: &TokenScan) -> Value {
-    let cost: Map<String, Value> =
-        one.mcp_cost.iter().map(|(k, c)| (k.clone(), json!([c.tool_chars, c.instruction_chars]))).collect();
     let legacy: Map<String, Value> =
         one.legacy_runs.iter().map(|(k, (runs, chars))| (k.clone(), json!([runs, chars]))).collect();
     json!({
-        "requests": one.requests,
-        "mcp_used": counts(&one.mcp_used),
-        "skills_used": counts(&one.skills_used),
-        "skill_cost": counts(&one.skill_cost),
-        "mcp_cost": cost,
         "legacy": legacy,
         "tally": {
             "sessions": one.tally.sessions,
@@ -71,14 +64,7 @@ fn pair(v: &Value) -> Option<(usize, usize)> {
 }
 
 fn decode(v: &Value) -> Option<TokenScan> {
-    let mut one = TokenScan { requests: usize::try_from(v.get("requests")?.as_u64()?).ok()?, ..TokenScan::default() };
-    one.mcp_used = read_counts(v.get("mcp_used"));
-    one.skills_used = read_counts(v.get("skills_used"));
-    one.skill_cost = read_counts(v.get("skill_cost"));
-    for (k, c) in v.get("mcp_cost")?.as_object()? {
-        let (tool_chars, instruction_chars) = pair(c)?;
-        one.mcp_cost.insert(k.clone(), Cost { tool_chars, instruction_chars });
-    }
+    let mut one = TokenScan::default();
     for (k, c) in v.get("legacy")?.as_object()? {
         one.legacy_runs.insert(k.clone(), pair(c)?);
     }
