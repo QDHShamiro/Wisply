@@ -357,11 +357,10 @@ fn counted(folder: &Path, names: &[String], now: u64) -> Option<(usize, usize)> 
     names.iter().find_map(|k| fresh_plan(&folder.join(format!("{k}.json")), now))?.counted()
 }
 
-fn asks(home: &Path, event: &Value, key: &str, now: u64) -> Option<(Tongue, u64)> {
+fn busy(home: &Path, event: &Value, key: &str, now: u64) -> Option<u64> {
     let prompt = event["prompt"].as_str().filter(|_| event["hook_event_name"] == "UserPromptSubmit")?;
-    let tongue = asked::status(prompt)?;
     let since = turn::since(&dir(home), key, now)?;
-    asked::live(Path::new(event["transcript_path"].as_str()?), prompt, now).then_some((tongue, since))
+    asked::live(Path::new(event["transcript_path"].as_str()?), prompt, now).then_some(since)
 }
 
 fn switched(file: &Path, key: &str) -> Option<bool> {
@@ -371,7 +370,8 @@ fn switched(file: &Path, key: &str) -> Option<bool> {
 pub fn quick(home: &Path, event: &Value) -> Option<String> {
     let names = keys(event["session_id"].as_str(), None);
     let (key, folder, time) = (names.first()?, dir(home), now());
-    let (tongue, since) = asks(home, event, key, time)?;
+    let tongue = asked::status(event["prompt"].as_str()?)?;
+    let since = busy(home, event, key, time)?;
     if switched(&home.join("config.json"), QUICK) == Some(false) {
         return None;
     }
@@ -401,7 +401,7 @@ pub fn turn_event(home: &Path, event: &Value) -> Option<String> {
     let key = names.first()?;
     let folder = dir(home);
     let time = now();
-    if asks(home, event, key, time).is_some() {
+    if busy(home, event, key, time).is_some() {
         return None;
     }
     let steps = counted(&folder, &names, time);

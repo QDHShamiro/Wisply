@@ -240,6 +240,8 @@ fn a_status_question_is_answered_once_without_the_model() {
     note(&home, &tool("s1", "Bash", json!({"command": "cargo test"}), Value::Null));
     let before = turn();
     assert_eq!(quick(&home, &prompt("fix the other one too")), None);
+    assert_eq!(turn_event(&home, &prompt("fix the other one too")), None);
+    assert_eq!(turn(), before);
     let said: Value = serde_json::from_str(&quick(&home, &prompt("wie lange noch?")).unwrap()).unwrap();
     assert_eq!(said["decision"], "block");
     assert_eq!(said["hookSpecificOutput"]["suppressOriginalPrompt"], true);
