@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use wisply_core::Fail;
 
 use super::super::channels::ledger;
+use super::super::doctor::ytdlp;
 use super::super::hosts::lock;
 use super::super::web::sheet;
 use super::gemini;
@@ -175,10 +176,19 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
         }
     }
     let done = frames_and_words(home, job, &dir);
+    if matches!(job.kind, Kind::Url(_)) {
+        ytdlp::modernize(home);
+    }
     ledger::note(home, "video", "frames", done.is_ok(), done.as_ref().err().map_or("", |f| f.msg.as_str()));
     let mut done = done?;
     done.lines.extend(notes.into_iter().map(|n| format!("! {n}")));
     Ok(done)
+}
+
+/// The frames with the text on them. It is read right after they are there, beside the work on the sound.
+fn with_text((tiles, readable, how): (Vec<Tile>, bool, &'static str)) -> (Vec<Tile>, Vec<String>, &'static str) {
+    let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
+    (tiles, text, how)
 }
 
 fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
@@ -189,27 +199,26 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let live = dur <= 0.0 && meta["is_live"].as_bool() == Some(true);
     let (heard, seen) = if live {
         match scenes::live_capture(home, job, dir) {
-            Ok((tiles, heard)) => (heard, Ok((tiles, true, "live"))),
+            Ok((tiles, heard)) => (heard, Ok(with_text((tiles, true, "live")))),
             Err(f) => (Err(Fail::new(f.text().trim_start_matches("err: "))), Err(f)),
         }
     } else {
         thread::scope(|s| {
             let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
-            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi));
+            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi).map(with_text));
             let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
             (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
         })
     };
     let mut notes = Vec::new();
     let heard = heard.map_err(|f| notes.push(format!("sound: {}", f.text().trim_start_matches("err: ")))).ok();
-    let (tiles, readable, how) = match seen {
+    let (tiles, text, how) = match seen {
         Ok(got) => got,
         Err(f) => {
             notes.push(format!("frames: {}", f.text().trim_start_matches("err: ")));
-            (Vec::new(), false, "")
+            (Vec::new(), Vec::new(), "")
         }
     };
-    let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
     let mut done = compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes);
     if let (Some(q), Some(h)) = (&job.question, heard.as_ref()) {
         let mut context = super::tools::lines_of(&h.segs, 0.0, job.lo, job.hi);

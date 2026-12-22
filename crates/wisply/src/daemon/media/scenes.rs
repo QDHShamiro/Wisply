@@ -31,7 +31,7 @@ const GRABBERS: usize = 4;
 const READERS: usize = 4;
 const BATCH: usize = 6;
 const MIN_MOVED: f64 = 0.0008;
-const VIDEO_FORMAT: &str = "bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]/b";
+const VIDEO_FORMAT: &str = "bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]/b[width<=720]/b";
 const TRY_PAGE: &str = "wisply open <url>, then wisply watch e40 (plays it in the browser)";
 
 static DURATION: LazyLock<Regex> =
@@ -135,15 +135,32 @@ fn stream_of(info: &Value) -> Value {
     json!([best["url"], heads])
 }
 
-fn probe_url(home: &Path, url: &str) -> Result<Value, Fail> {
-    let args = ["-J", "--no-playlist", "--no-warnings", url].map(String::from);
-    let ran = tools::run(&tools::ytdlp(home)?, &args, PROBE_WAIT)?;
+fn has_tracks(info: &Value) -> bool {
+    ["subtitles", "automatic_captions"].iter().any(|k| info[*k].as_object().is_some_and(|t| !t.is_empty()))
+}
+
+/// True when the voice comes only together with the picture. A track called "audio" is the song (TikTok).
+fn one_piece(info: &Value) -> bool {
+    let formats = info["formats"].as_array().map_or(&[][..], Vec::as_slice);
+    let has = |f: &Value, codec: &str| f[codec].as_str().is_some_and(|c| c != "none");
+    formats.iter().any(|f| has(f, "vcodec") && has(f, "acodec"))
+        && !formats.iter().any(|f| f["vcodec"] == "none" && has(f, "acodec") && f["format_id"] != "audio")
+}
+
+/// Reads the page and keeps it in the folder, so that the downloads after it need not read it again. Some sites
+/// (TikTok) list their captions only when they are asked for.
+fn probe_url(home: &Path, url: &str, dir: &Path) -> Result<Value, Fail> {
+    let args = ["-J", "--write-subs", "--no-playlist", "--no-warnings", url].map(String::from);
+    let ran = tools::run_ytdlp(home, &args, PROBE_WAIT)?;
     let info: Value = serde_json::from_str(&ran.out)
         .map_err(|_| Fail::hint(format!("could not read the video: {}", ran.why()), TRY_PAGE))?;
+    let _ = wisply_core::save(dir.join(tools::PAGE), &ran.bytes);
     let mut meta: Map<String, Value> = KEEP.iter().map(|k| (k.to_string(), info[*k].clone())).collect();
     meta.insert("board".into(), board_of(&info));
     meta.insert("subs".into(), subs_of(&info));
     meta.insert("stream".into(), stream_of(&info));
+    meta.insert("tracks".into(), has_tracks(&info).into());
+    meta.insert("both".into(), one_piece(&info).into());
     meta.insert("at".into(), json!(wisply_memory::now()));
     Ok(Value::Object(meta))
 }
@@ -171,7 +188,7 @@ pub fn meta_of(home: &Path, job: &Job, dir: &Path) -> Result<Value, Fail> {
         return Ok(meta);
     }
     let meta = match &job.kind {
-        Kind::Url(url) => probe_url(home, url)?,
+        Kind::Url(url) => probe_url(home, url, dir)?,
         Kind::File(file) => probe_file(home, file)?,
     };
     save(&path, &meta);
@@ -203,6 +220,11 @@ fn heard_from(v: &Value) -> Option<Heard> {
     Some(Heard { segs, lang: v[1].as_str().unwrap_or("?").into(), engine: v[2].as_str().unwrap_or("").into() })
 }
 
+/// A short clip whose voice comes only with the picture: one download serves the frames and the sound.
+fn shared(meta: &Value) -> bool {
+    meta["both"] == true && meta["duration"].as_f64().is_some_and(|d| d > 0.0 && d <= SHORT_S)
+}
+
 pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Option<f64>) -> Result<Heard, Fail> {
     let zoomed = job.lo.is_some() || job.hi.is_some();
     let whole = dir.join("speech.json");
@@ -212,7 +234,10 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
     let lang = job.lang.as_deref();
     match &job.kind {
         Kind::Url(url) => {
-            let found = page_subs(meta, lang).or_else(|| listen::captions(home, url, lang, dir).ok().flatten());
+            let found = page_subs(meta, lang).or_else(|| {
+                let none = meta["tracks"] == false;
+                if none { None } else { listen::captions(home, url, lang, dir).ok().flatten() }
+            });
             if let Some(h) = found {
                 save(&whole, &heard_json(&h));
                 return Ok(h);
@@ -230,12 +255,22 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
     }
     let tmp = dir.join(if zoomed { format!("a-{tag}") } else { "a-all".into() });
     let _ = fs::create_dir_all(&tmp);
+    let cut = zoomed && tools::ffmpeg(home).is_some();
+    let (a, b) = if cut { (Some(lo), hi) } else { (None, None) };
     let (path, offset) = match &job.kind {
         Kind::File(file) => (listen::shrink(home, file, &tmp), 0.0),
+        Kind::Url(_) if shared(meta) => {
+            let video = PathBuf::from(media_of(home, job, meta, dir, false)?.0);
+            let path = listen::shrink_part(home, &video, &tmp, a, b);
+            if path == video && probe_file(home, &video).is_ok_and(|m| m["audio"] == false) {
+                return Ok(Heard { segs: Vec::new(), lang: "?".into(), engine: "no sound track".into() });
+            }
+            let offset = if cut && path != video { lo } else { 0.0 };
+            (path, offset)
+        }
         Kind::Url(url) => {
-            let (a, b) = if zoomed { (Some(lo), hi) } else { (None, None) };
-            let got = listen::fetch_audio(home, url, &tmp, a, b)?;
-            (listen::shrink(home, &got, &tmp), if zoomed { lo } else { 0.0 })
+            let got = listen::fetch_audio(home, url, dir, &tmp, a, b)?;
+            (listen::shrink(home, &got, &tmp), if cut { lo } else { 0.0 })
         }
     };
     let mut h = listen::transcribe(home, &path, lang, job.local)?;
@@ -248,8 +283,8 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
 
 pub fn live_capture(home: &Path, job: &Job, dir: &Path) -> Result<(Vec<Tile>, Result<Heard, Fail>), Fail> {
     let Kind::Url(url) = &job.kind else { return Err(Fail::new("a live stream needs a link")) };
-    let args = ["-g", "-f", "best[height<=480]/best", "--no-playlist", "--no-warnings", url.as_str()].map(String::from);
-    let ran = tools::run(&tools::ytdlp(home)?, &args, PROBE_WAIT)?;
+    let args = ["-g", "-f", "best[height<=480]/best", "--no-playlist", "--no-warnings"].map(String::from);
+    let ran = tools::run_on(home, dir, url, &args, PROBE_WAIT)?;
     let manifest = ran
         .out
         .lines()
@@ -354,6 +389,9 @@ fn media_of(home: &Path, job: &Job, meta: &Value, dir: &Path, stream: bool) -> R
         return Ok(live);
     }
     if dur <= DOWNLOAD_MAX_S {
+        // the frames and the sound may ask for the same file at the same moment
+        let gate = fs::File::create(dir.join("load.lock"));
+        let _ = gate.as_ref().map(fs::File::lock);
         if let Some(have) = listen::first_file(dir, "video.") {
             return Ok((have.display().to_string(), None));
         }
@@ -365,8 +403,7 @@ fn media_of(home: &Path, job: &Job, meta: &Value, dir: &Path, stream: bool) -> R
         if let Some(ff) = tools::ffmpeg(home) {
             args.extend(["--ffmpeg-location".into(), ff.display().to_string()]);
         }
-        args.push(url.clone());
-        let ran = tools::run(&tools::ytdlp(home)?, &args, VIDEO_WAIT)?;
+        let ran = tools::run_on(home, dir, url, &args, VIDEO_WAIT)?;
         return listen::first_file(dir, "video.")
             .map(|p| (p.display().to_string(), None))
             .ok_or_else(|| Fail::new(format!("could not download the video: {}", ran.why())));
@@ -538,5 +575,23 @@ mod tests {
         assert_eq!(board_of(&info)["frags"], json!([["https://x/a.jpg", 10.0]]));
         assert_eq!(stream_of(&info), json!(["u480", "A: b\r\n"]));
         assert_eq!(subs_of(&info), json!({"de": "s"}));
+    }
+
+    #[test]
+    fn a_page_tells_whether_it_has_captions_and_where_its_voice_is() {
+        let song = json!({"format_id": "audio", "vcodec": "none", "acodec": "mp3"});
+        let clip = json!({"format_id": "h264_540p", "vcodec": "h264", "acodec": "aac"});
+        let tiktok = json!({"formats": [song, clip], "subtitles": {}, "automatic_captions": {}});
+        assert!(one_piece(&tiktok) && !has_tracks(&tiktok));
+        let voice = json!({"format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2"});
+        let youtube = json!({"formats": [voice, clip], "subtitles": {}, "automatic_captions": {"en-orig": []}});
+        assert!(!one_piece(&youtube) && has_tracks(&youtube));
+        let slides = json!({"formats": [song], "subtitles": {"eng-US": []}});
+        assert!(!one_piece(&slides) && has_tracks(&slides));
+        assert!(!one_piece(&json!({})) && !has_tracks(&json!({})));
+        assert!(shared(&json!({"both": true, "duration": 38})));
+        for not in [json!({"both": true, "duration": 181}), json!({"both": true}), json!({"duration": 38})] {
+            assert!(!shared(&not), "{not}");
+        }
     }
 }

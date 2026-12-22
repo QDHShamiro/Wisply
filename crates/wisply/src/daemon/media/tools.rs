@@ -9,9 +9,14 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use wisply_core::Fail;
 
+use super::super::doctor::ytdlp as copy;
+
 const FFMPEG_SPOTS: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 const TICK: Duration = Duration::from_millis(50);
 const ERR_CHARS: usize = 160;
+/// The page as yt-dlp read it, in the folder of a video. Its addresses hold for hours.
+pub const PAGE: &str = "sub.info.json";
+const PAGE_LIFE: Duration = Duration::from_secs(3 * 3600);
 const FETCH_WAIT: Duration = Duration::from_secs(30);
 const START_WAIT: Duration = Duration::from_secs(20);
 
@@ -90,8 +95,7 @@ pub fn broken_ytdlp() -> Option<PathBuf> {
 }
 
 pub fn ytdlp(home: &Path) -> Result<PathBuf, Fail> {
-    let own = home.join("bin").join(if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" });
-    if own.is_file() {
+    if let Some(own) = copy::own(home) {
         return Ok(own);
     }
     let system = which("yt-dlp");
@@ -108,6 +112,42 @@ pub fn ytdlp(home: &Path) -> Result<PathBuf, Fail> {
             if cfg!(windows) { "winget install yt-dlp.yt-dlp" } else { "install yt-dlp" },
         ),
     })
+}
+
+/// Runs yt-dlp. It tries once more when a newer version could be had after a failure, or when its program was
+/// exchanged at that very moment.
+pub fn run_ytdlp(home: &Path, args: &[String], limit: Duration) -> Result<Ran, Fail> {
+    let exe = ytdlp(home)?;
+    let ran = run(&exe, args, limit);
+    let again = match &ran {
+        Ok(ran) => !ran.ok && copy::refreshed(home),
+        Err(_) => !exe.is_file(),
+    };
+    if again { run(&ytdlp(home)?, args, limit) } else { ran }
+}
+
+/// The page of a video, when it was read within the last hours.
+fn page_of(dir: &Path) -> Option<PathBuf> {
+    let page = dir.join(PAGE);
+    let age = page.metadata().ok()?.modified().ok()?.elapsed().ok()?;
+    (age < PAGE_LIFE).then_some(page)
+}
+
+/// Runs yt-dlp on a video: on the page it has read already, and on the link when there is none or when the site
+/// no longer takes what the page says.
+pub fn run_on(home: &Path, dir: &Path, url: &str, args: &[String], limit: Duration) -> Result<Ran, Fail> {
+    let with = |more: &[String]| [args, more].concat();
+    if let Some(page) = page_of(dir) {
+        let exe = ytdlp(home)?;
+        match run(&exe, &with(&["--load-info-json".to_string(), page.display().to_string()]), limit) {
+            Ok(ran) if ran.ok => return Ok(ran),
+            Err(late) if exe.is_file() => return Err(late),
+            _ => {
+                let _ = std::fs::remove_file(&page);
+            }
+        }
+    }
+    run_ytdlp(home, &with(&[url.to_string()]), limit)
 }
 
 fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
@@ -266,6 +306,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_stored_page_counts_for_hours_only() {
+        let dir = std::env::temp_dir().join(format!("wisply-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(page_of(&dir), None);
+        let page = dir.join(PAGE);
+        std::fs::write(&page, b"{}").unwrap();
+        assert_eq!(page_of(&dir).as_ref(), Some(&page));
+        let file = std::fs::File::options().write(true).open(&page).unwrap();
+        file.set_modified(std::time::SystemTime::now() - PAGE_LIFE).unwrap();
+        assert_eq!(page_of(&dir), None);
+        drop(file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_link_is_read_again_when_its_stored_page_no_longer_works() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("wisply-run-on-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        let tool = home.join("bin").join("yt-dlp");
+        let script = "#!/bin/sh\ncase \"$*\" in *--load-info-json*) exit 1 ;; esac\necho \"$*\"\n";
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(home.join(PAGE), b"{}").unwrap();
+        let ran = run_on(&home, &home, "https://example.com/v", &["-g".to_string()], START_WAIT).unwrap();
+        assert!(ran.ok && ran.out.trim() == "-g https://example.com/v", "{}", ran.out);
+        assert!(!home.join(PAGE).exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn captions_read_like_2x() {

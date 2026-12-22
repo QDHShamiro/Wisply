@@ -1,6 +1,6 @@
 (() => {
   if (globalThis.__lt) return;
-  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), before: null, hidden: new Set(), stale: new Set(), muts: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
+  const S = { seq: 0, refs: new Map(), ids: new WeakMap(), last: new Set(), before: null, hidden: new Set(), stale: new Set(), muts: 0, news: 0, lastMuts: -1, lastHref: "", lastY: -1, sig: "", keys: new Map() };
   const OURS = "LT-POINTER";
   const INTERACTIVE =
     'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[role="treeitem"],[contenteditable=""],[contenteditable="true"],[tabindex]:not([tabindex="-1"]),[onclick]';
@@ -13,17 +13,50 @@
   const ROLE_INPUT = { checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton", search: "searchbox", button: "button", submit: "button", reset: "button", image: "button", file: "file", color: "color", date: "date", "datetime-local": "date", time: "time", month: "date", week: "date" };
   const TEXTISH = new Set(["textbox", "searchbox", "spinbutton", "combobox", "date", "time", "color"]);
   const ours = (n) => n.nodeName === OURS;
-  new MutationObserver((list) => {
+  const theirs = (m) => {
+    const t = m.target;
+    if (t && t.nodeType === 1 && (t.tagName === OURS || t.closest(OURS))) return false;
+    return !(m.type === "childList" && [...m.addedNodes].every(ours) && [...m.removedNodes].every(ours));
+  };
+
+  // An action waits until the page is calm. A clock, a ticker or a playing video never is, so every action on such a page
+  // took the full 1.5 s. S.news leaves out what moved like this long before: the same change of the same element, for
+  // MOVING_MS without a pause and without growing. MOVING_MS is the longest wait after an action, so whatever the action
+  // itself sets in motion still counts. S.muts counts everything, a snap must not miss a change.
+  const MOVING_MS = 1500, PAUSE_MS = 2500, LOOK = 200;
+  const moves = new WeakMap();
+  function isNews(list, now) {
+    const touched = new Set();
     for (const m of list) {
-      const t = m.target;
-      if (t && t.nodeType === 1 && (t.tagName === OURS || t.closest(OURS))) continue;
-      if (m.type === "childList" && [...m.addedNodes].every(ours) && [...m.removedNodes].every(ours)) continue;
-      S.muts++;
-      return;
+      const kind = m.type === "attributes" ? m.attributeName : m.type;
+      let kinds = moves.get(m.target);
+      if (!kinds) moves.set(m.target, (kinds = new Map()));
+      let k = kinds.get(kind);
+      if (!k || now - k.last > PAUSE_MS) kinds.set(kind, (k = { first: now, last: now, times: 0, grown: 0 }));
+      if (m.type === "childList") k.grown += m.addedNodes.length - m.removedNodes.length;
+      touched.add(k);
     }
+    let news = false;
+    for (const k of touched) {
+      if (k.times < 2 || now - k.first < MOVING_MS || k.grown) news = true;
+      k.times++;
+      k.last = now;
+      k.grown = 0;
+    }
+    return news;
+  }
+  new MutationObserver((list) => {
+    const big = list.length > LOOK;
+    if (big ? !list.some(theirs) : !(list = list.filter(theirs)).length) return;
+    S.muts++;
+    if (big || isNews(list, Date.now())) S.news++;
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   // A typed or filled value changes no DOM node, so the observer misses it and a snap after fill said "unchanged".
-  for (const type of ["input", "change"]) document.addEventListener(type, () => S.muts++, true);
+  const typed = () => {
+    S.muts++;
+    S.news++;
+  };
+  for (const type of ["input", "change"]) document.addEventListener(type, typed, true);
 
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 3) + "..." : s);
