@@ -414,8 +414,9 @@ wisply lean report           # after a week: start load and cost per request, be
 - **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
 
 It writes only those keys in `~/.claude/settings.json` and remembers the old value of each one; in a list it takes out
-only what it added. Nothing is sent anywhere and no model is asked. Once a week it measures again in the background and tells you in one line at the next
-session start. The numbers are an estimate at API list prices: honest savings here are a few percent, not half.
+only what it added. Nothing is sent anywhere and no model is asked. Once a week it measures again in the background and
+tells you in one line at the next session start. The numbers are an estimate at API list prices: honest savings here
+are a few percent, not half.
 
 ## Headroom: long logs in short
 
