@@ -223,9 +223,13 @@ fn quoted(s: &str) -> String {
     if cfg!(windows) { format!("\"{s}\"") } else { s.to_string() }
 }
 
-/// Can a browser without a window be started here?
-pub fn ready(home: &Path) -> bool {
-    find_browser(home, None).is_ok()
+/// The command that has to run before a browser without a window can start here; none when it can.
+pub fn lacks(home: &Path) -> Option<&'static str> {
+    if find_browser(home, None).is_err() {
+        return Some("wisply headless install");
+    }
+    let set_up = home.join("extension").join("manifest.json").is_file() && home.join(HOST).is_file();
+    (!set_up).then_some("wisply setup")
 }
 
 /// Starts it and returns at once, for the daemon, which sees the extension connect by itself.
@@ -358,6 +362,23 @@ mod tests {
     fn a_missing_browser_flag_path_is_an_error() {
         let home = env::temp_dir();
         assert!(find_browser(&home, Some("/definitely/not/here")).is_err());
+    }
+
+    #[test]
+    fn a_browser_without_the_extension_is_not_ready() {
+        if env::var_os("WISPLY_CHROME").is_some() {
+            return;
+        }
+        let home = env::temp_dir().join(format!("wisply-lacks-{}", std::process::id()));
+        let exe = own_browser(&home);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+        assert_eq!(lacks(&home), Some("wisply setup"));
+        fs::create_dir_all(home.join("extension")).unwrap();
+        fs::write(home.join("extension").join("manifest.json"), "{}").unwrap();
+        fs::write(home.join(HOST), "{}").unwrap();
+        assert_eq!(lacks(&home), None);
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
