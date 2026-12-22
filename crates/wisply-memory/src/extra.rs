@@ -180,7 +180,6 @@ impl Store {
             tx.execute("delete from notes where id = ?1", [id])?;
         }
         tx.commit()?;
-        self.vecs_at = None;
         Ok(changed)
     }
 }

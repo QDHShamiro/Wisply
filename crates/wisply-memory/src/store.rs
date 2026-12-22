@@ -66,6 +66,10 @@ create table if not exists todos(id integer primary key, project text, list text
   status text default 'todo', note text default '', created real, updated real, origin text default '');
 create index if not exists todos_project on todos(project, status);
 create table if not exists meta(k text primary key, v text);
+create trigger if not exists vecs_ai after insert on vecs begin
+  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1; end;
+create trigger if not exists vecs_ad after delete on vecs begin
+  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1; end;
 create table if not exists lessons(sig text primary key, cmd text, target text, kind text, fix text,
   ups integer default 1, downs integer default 0, created real, updated real);
 create table if not exists uses(note integer, session text, how text, n integer default 1, t real,
@@ -149,8 +153,8 @@ pub struct NewNote<'a> {
 pub struct Store {
     pub(crate) db: Connection,
     pub(crate) vecs: Arc<RwLock<Vecs>>,
-    /// The state of the database the vectors were last read at, none after a change of our own.
-    pub(crate) vecs_at: Option<i64>,
+    /// `vec_changes` and the number of notes when every note had its vector.
+    pub(crate) complete: Option<(i64, i64)>,
     lex: Arc<RwLock<NoteIndex>>,
     seen: Option<(i64, u64)>,
     pub(crate) clock: Option<f64>,
@@ -263,7 +267,7 @@ impl Store {
         super::tidy::backfill(&db);
         lean_words(&db);
         let key = dir.join("memory.db");
-        Ok(Store { db, vecs: super::vecs::shared(&key), vecs_at: None, lex: shared(&key), seen: None, clock: None })
+        Ok(Store { db, vecs: super::vecs::shared(&key), complete: None, lex: shared(&key), seen: None, clock: None })
     }
 
     pub fn note(&self, id: i64) -> rusqlite::Result<Option<Note>> {
@@ -306,9 +310,7 @@ impl Store {
         {
             return Ok(Err(format!("#{id} is the file {path}: edit or delete the file itself")));
         }
-        let gone = self.db.execute("delete from notes where id = ?1", [id])?;
-        self.vecs_at = None;
-        Ok(Ok(gone))
+        Ok(Ok(self.db.execute("delete from notes where id = ?1", [id])?))
     }
 
     /// Hits and opens do not change the word index, so it needs no new sync.
@@ -331,9 +333,12 @@ impl Store {
         for (id, v) in pairs {
             tx.execute("insert or replace into vecs(id, v) values (?1, ?2)", params![id, halves(v)])?;
         }
-        tx.commit()?;
-        self.vecs_at = None;
-        Ok(())
+        tx.commit()
+    }
+
+    /// Goes up with every change of a vector, also by another program on this database.
+    pub(crate) fn vec_changes(&self) -> rusqlite::Result<i64> {
+        Ok(self.meta("vec_changes")?.and_then(|n| n.parse().ok()).unwrap_or(0))
     }
 
     fn lexical(&mut self, want: &[String], only: Option<&HashSet<i64>>) -> Option<Vec<Lexical>> {
@@ -404,10 +409,12 @@ impl Store {
         min_sim: f32,
         only: Option<&HashSet<i64>>,
     ) -> rusqlite::Result<Vec<(f32, i64)>> {
-        let version: i64 = self.db.query_row("pragma data_version", [], |r| r.get(0))?;
-        if self.vecs_at != Some(version) || !self.vecs.read().unwrap_or_else(PoisonError::into_inner).whole() {
-            self.vecs.write().unwrap_or_else(PoisonError::into_inner).load(&self.db)?;
-            self.vecs_at = Some(version);
+        let now = Some(self.vec_changes()?);
+        if self.vecs.read().unwrap_or_else(PoisonError::into_inner).at() != now {
+            let mut vecs = self.vecs.write().unwrap_or_else(PoisonError::into_inner);
+            if vecs.at() != now {
+                vecs.load(&self.db, now.unwrap_or_default())?;
+            }
         }
         let mut all = self.vecs.read().unwrap_or_else(PoisonError::into_inner).nearest(q, POOL, only);
         all.retain(|(sim, _)| *sim >= min_sim);
