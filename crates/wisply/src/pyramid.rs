@@ -246,14 +246,23 @@ fn missing(st: &State) -> &'static str {
 
 /// Denies edits and writing Bash commands until the task is researched and agreed.
 fn gate(root: &Path, sid: &str, event: &Value, now: u64, on: impl FnOnce() -> bool) -> Option<Out> {
-    let st = open(root, sid)?;
-    if !st.running(now) || (st.researched && st.agreed) {
+    let mut st = open(root, sid)?;
+    if !st.running(now) {
         return None;
     }
     let input = &event["tool_input"];
-    let writes = match event["tool_name"].as_str()? {
+    let tool = event["tool_name"].as_str()?;
+    let command = input["command"].as_str().unwrap_or_default();
+    // `wisply pyramid ok "<goal> | <check>"; sed -i ...`: the agreement comes with the edit.
+    st.agreed |= tool == "Bash" && words::agreed_in(command).is_some();
+    // These tools change only a file that was read before, maybe ahead of this task.
+    let read = matches!(tool, "Edit" | "MultiEdit" | "NotebookEdit");
+    if st.agreed && (st.researched || read) {
+        return None;
+    }
+    let writes = match tool {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => words::edited_path(input).is_none_or(|p| !words::aside(p)),
-        "Bash" => words::bash_writes(input["command"].as_str().unwrap_or_default()),
+        "Bash" => words::bash_writes(command),
         _ => false,
     };
     (writes && on()).then(|| {
