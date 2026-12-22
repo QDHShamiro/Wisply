@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use super::around::Around;
+use super::search::Search;
 
 pub const PLACES_MAX: usize = 6;
 pub const KEYS_MAX: usize = 8;
@@ -281,14 +282,15 @@ pub fn find_line(lines: &[String], said: usize, code: &str) -> Option<usize> {
 }
 
 /// Checks the parsed places and key lines against the files under `root`.
-pub fn verify(text: &str, root: &Path) -> Said {
+pub fn verify(text: &str, root: &Path, search: Option<&Search>) -> Said {
     let (mut said, places, keys) = parse(text);
     let mut files: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut read = |path: &str| -> Option<Vec<String>> {
         files.entry(path.to_string()).or_insert_with(|| lines_of(root, path)).clone()
     };
     let all: OnceCell<Vec<String>> = OnceCell::new();
-    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(|| project_files(root))));
+    let files = || search.map_or_else(|| project_files(root), |search| search.files.clone());
+    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(files)));
     for line in places {
         let Some((raw, start, end, what)) = place(&line) else { continue };
         let checked = locate(&raw).and_then(|path| {

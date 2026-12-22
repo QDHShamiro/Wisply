@@ -53,7 +53,7 @@ fn verify_keeps_only_what_the_files_hold_and_fixes_near_line_numbers() {
          ./src/proxy.rs:3: `fn retry(model: &str) {{`\nsrc/proxy.rs:1: let x = 1;\nsrc/proxy.rs:2: fn invented() {{}}\n\
          src/proxy.rs:30: use std::io;\nMISSING: none"
     );
-    let said = check::verify(&answer, &root);
+    let said = check::verify(&answer, &root, None);
     assert_eq!(said.answer, "The retry calls send with sonnet. more words");
     assert_eq!(
         said.places,
@@ -239,7 +239,8 @@ fn gated(tag: &str) -> PathBuf {
 #[test]
 fn the_first_place_comes_with_its_code_and_callers() {
     let root = gated("code");
-    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root);
+    let mut said =
+        check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root, None);
     around::add(&mut said, "where is a text cut", &root, Search::new(&root, "").as_ref());
     assert_eq!(
         check::render(&said, "(scout: test)"),
@@ -247,7 +248,7 @@ fn the_first_place_comes_with_its_code_and_callers() {
          text.chars().take(9).collect()\n}\nCALLED FROM: src/gate.rs:10 in reply\n(scout: test)"
     );
     assert_eq!(said.files(), ["src/cut.rs", "src/gate.rs"], "a changed caller asks again");
-    let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root);
+    let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root, None);
     around::add(&mut alone, "where is a text cut", &root, None);
     assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no search, still the code");
     fs::remove_dir_all(&root).unwrap();
@@ -256,7 +257,7 @@ fn the_first_place_comes_with_its_code_and_callers() {
 #[test]
 fn a_question_for_a_condition_gets_the_check_before_the_call_and_its_limit() {
     let root = gated("when");
-    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root);
+    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root, None);
     around::add(&mut said, "from what size is a text cut", &root, Search::new(&root, "").as_ref());
     let text = check::render(&said, "");
     let conditions =
@@ -273,7 +274,7 @@ fn a_long_first_place_shows_no_code() {
     fs::write(root.join("src/a.rs"), long(39)).unwrap();
     fs::write(root.join("src/b.rs"), long(38)).unwrap();
     let code = |answer: &str| {
-        let mut said = check::verify(answer, &root);
+        let mut said = check::verify(answer, &root, None);
         around::add(&mut said, "where is it", &root, None);
         said.around.code.map(|b| (b.start, b.end))
     };
@@ -342,7 +343,7 @@ fn questions_for_a_condition_are_told_from_the_others() {
 fn places_that_are_not_listed_are_named_in_one_line() {
     let root = project("more");
     let rows: String = (1..=7).map(|i| format!("src/proxy.rs:{i}\n")).collect();
-    let said = check::verify(&format!("ANSWER: a\nPLACES:\n{rows}src/proxy.rs:2-4\nsrc/proxy.rs:1\n"), &root);
+    let said = check::verify(&format!("ANSWER: a\nPLACES:\n{rows}src/proxy.rs:2-4\nsrc/proxy.rs:1\n"), &root, None);
     assert_eq!((said.places.len(), said.dropped), (6, 0));
     let text = check::render(&said, "");
     assert!(text.ends_with("src/proxy.rs:6\n+2 more places: src/proxy.rs:7, src/proxy.rs:2-4"), "{text}");
@@ -358,12 +359,15 @@ fn a_shortened_path_counts_when_only_one_file_ends_with_it() {
     }
     fs::write(root.join("src/a/deep/only.rs"), "fn only() {}\n").unwrap();
     let answer = "ANSWER: a\nPLACES:\ndeep/only.rs:1\ndeep/mod.rs:1\nly.rs:1\nKEY LINES:\nonly.rs:1: fn only() {}";
-    assert_eq!(check::verify(answer, &root).dropped, 4, "no project, no search for files");
+    assert_eq!(check::verify(answer, &root, None).dropped, 4, "no project, no search for files");
+    let found = |said: Said| {
+        let paths: Vec<&str> = said.places.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["src/a/deep/only.rs"]);
+        assert_eq!((said.keys.len(), said.dropped), (1, 2), "two files end with deep/mod.rs, none with /ly.rs");
+    };
+    found(check::verify(answer, &root, Search::new(&root, "").as_ref()));
     fs::write(root.join("Cargo.toml"), "").unwrap();
-    let said = check::verify(answer, &root);
-    let paths: Vec<&str> = said.places.iter().map(|p| p.path.as_str()).collect();
-    assert_eq!(paths, ["src/a/deep/only.rs"]);
-    assert_eq!((said.keys.len(), said.dropped), (1, 2), "two files end with deep/mod.rs, none with /ly.rs");
+    found(check::verify(answer, &root, None));
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -407,6 +411,7 @@ fn a_key_line_can_be_only_its_number() {
     let said = check::verify(
         "ANSWER: x\nPLACES:\nsrc/n.rs:1-5  all\nKEY LINES:\nsrc/n.rs:2\n- `src/n.rs:4-5`\nsrc/n.rs:3\nsrc/n.rs:99\nMISSING: none",
         &root,
+        None,
     );
     let keys: Vec<(usize, &str)> = said.keys.iter().map(|k| (k.line, k.code.as_str())).collect();
     assert_eq!(keys, [(2, "let limit = 3;"), (4, "go(limit);")]);
