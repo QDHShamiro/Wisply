@@ -98,6 +98,13 @@ pub enum Ev {
         id: String,
         area: Option<crate::picture::Area>,
     },
+    #[cfg(not(windows))]
+    Native {
+        tab: u32,
+        id: String,
+        job: crate::tools::Job,
+    },
+    #[cfg(windows)]
     Cookies(Vec<Value>),
     Show(Option<u32>, bool),
     Hide,
@@ -644,6 +651,17 @@ impl Browser {
     #[cfg(windows)]
     pub fn picture(&self, _: &Tab, _: Option<crate::picture::Area>) -> Answer {
         Err("the debugger takes the pictures on Windows".into())
+    }
+
+    /// The engine's own PDF and cookie calls, for a tab or, with `None`, for the jar all tabs share.
+    #[cfg(not(windows))]
+    pub fn native(&self, tab: Option<&Tab>, job: crate::tools::Job, ms: u64) -> Answer {
+        let at = tab.map_or(0, |t| t.id);
+        let (id, rx) = self.wait_id(at);
+        if !self.send(Ev::Native { tab: at, id: id.clone(), job }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: tab.and_then(|t| self.tab(t.id)) }, ms)
     }
 
     /// Gives the page another width and height, seen or not.

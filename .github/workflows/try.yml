@@ -1,0 +1,280 @@
+name: try
+
+# A trial of one branch. Deleted before the branch is merged.
+on:
+  push:
+    branches: ["feat/webkit-pdf-cookies"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Finds compile errors of the macOS code in about two minutes, without waiting for a Mac.
+  mac-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          rustup target add x86_64-apple-darwin
+      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
+
+  # The same crate must still build for Windows.
+  win-check:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          cargo clippy --locked -p wisply-browser --all-targets -- -D warnings
+
+  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth poppler-utils
+      - name: Format
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: Lint what changed
+        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
+        continue-on-error: true
+      - name: Unit tests of the browser
+        run: cargo test --profile ci --locked -p wisply-browser
+        continue-on-error: true
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-${{ matrix.os }}
+          path: |
+            target/ci/wisply*
+            !target/ci/*.d
+            !target/ci/*.pdb
+          retention-days: 3
+      - name: Self-test in Wisply's own browser
+        shell: bash
+        run: |
+          set +e
+          if [ "$(uname -s)" = Linux ]; then export DISPLAY=:99; Xvfb :99 -screen 0 1600x1000x24 > /dev/null 2>&1 & sleep 1; fi
+          target/ci/wisply setup --manual
+          L="$HOME/.wisply/bin/wisply"
+          "$L" browser use wisply
+          "$L" selftest | tee "$RUNNER_TEMP/selftest.txt"
+          echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
+          echo "== daemon log"; tail -60 "$HOME/.wisply/daemon.log"
+          echo "::notice title=own browser ${{ matrix.os }}::$(tail -1 "$RUNNER_TEMP/selftest.txt")"
+      - name: PDF and cookies, asked like the daemon asks
+        if: always()
+        shell: bash
+        run: |
+          export OUT="$RUNNER_TEMP/probe"; mkdir -p "$OUT"
+          if [ "$(uname -s)" = Linux ]; then
+            export DISPLAY=:98; Xvfb :98 -screen 0 1600x1000x24 > /dev/null 2>&1 & sleep 1
+          else
+            cat > "$OUT/look.swift" <<'SWIFT'
+          import PDFKit
+          let doc = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!
+          let page = doc.page(at: 0)!
+          let box = page.bounds(for: .mediaBox)
+          let image = page.thumbnail(of: CGSize(width: box.width / 4, height: box.height / 4), for: .mediaBox)
+          let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+          var red = 0
+          for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh {
+              let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+              if c.redComponent > 0.8 && c.greenComponent < 0.25 && c.blueComponent < 0.25 { red += 1 }
+            }
+          }
+          print(doc.pageCount, box.width, box.height, Double(red) / Double(rep.pixelsWide * rep.pixelsHigh))
+          print(doc.string ?? "")
+          SWIFT
+            swiftc -O -o "$OUT/look" "$OUT/look.swift"
+          fi
+          cat > "$OUT/probe.py" <<'PY'
+          import base64, http.server, json, os, socket, struct, subprocess, sys, threading, time, shutil, tempfile
+
+          class Site(http.server.BaseHTTPRequestHandler):
+              def log_message(self, *a): pass
+              def do_GET(self):
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/html")
+                  if self.path.startswith("/set"):
+                      self.send_header("Set-Cookie", "srv=abc; Path=/; HttpOnly; Max-Age=3600; SameSite=Strict")
+                      self.send_header("Set-Cookie", "ses=1; Path=/set")
+                  self.end_headers()
+                  if self.path.startswith("/long"):
+                      body = '<style>body{margin:0}.bg{background:#f00;height:300px}</style><div class="bg"></div>'
+                      body += "".join("<p>Line %d of the long page</p>" % i for i in range(200))
+                  else:
+                      body = "<p>sent[%s]</p>" % (self.headers.get("Cookie") or "")
+                  self.wfile.write(body.encode())
+
+          web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+          threading.Thread(target=web.serve_forever, daemon=True).start()
+          port = web.server_address[1]
+          home = tempfile.mkdtemp(dir="/tmp")
+          open(home + "/key", "wb").write(os.urandom(32))
+          sock = socket.socket(socket.AF_UNIX)
+          sock.bind(home + "/wisply-ci.sock")
+          sock.listen(1)
+          env = dict(os.environ, WISPLY_HOME=home, USER="ci", USERNAME="ci")
+          proc = subprocess.Popen([sys.argv[1]], env=env)
+          sock.settimeout(60)
+          link, _ = sock.accept()
+          link.settimeout(90)
+
+          def read(n):
+              out = b""
+              while len(out) < n:
+                  got = link.recv(n - len(out))
+                  assert got, "the browser hung up"
+                  out += got
+              return out
+
+          def recv():
+              return json.loads(read(struct.unpack(">i", read(4))[0]))
+
+          recv()
+          seq = 0
+          def call(cmd, **args):
+              global seq
+              seq += 1
+              msg = json.dumps({"id": seq, "cmd": cmd, "args": args}).encode()
+              link.sendall(struct.pack(">i", len(msg)) + msg)
+              while True:
+                  r = recv()
+                  if r.get("id") == seq:
+                      return r
+
+          bad = []
+          def check(name, ok, more=""):
+              print(("ok   " if ok else "FAIL ") + name + "  " + str(more)[:600], flush=True)
+              if not ok: bad.append(name)
+
+          def pdf(name, **args):
+              t = time.time()
+              r = call("pdf", **args)
+              if not r.get("ok"):
+                  check(name, False, r)
+                  return None
+              path = os.path.join(os.environ["OUT"], name + ".pdf")
+              open(path, "wb").write(base64.b64decode(r["data"]))
+              print(name, "%.1f s" % (time.time() - t), os.path.getsize(path), "bytes")
+              return path
+
+          def look(path):
+              """pages, width, height, text, share of red on page 1"""
+              if shutil.which("pdftotext"):
+                  info = subprocess.check_output(["pdfinfo", path], text=True)
+                  pages = int([l for l in info.splitlines() if l.startswith("Pages:")][0].split()[1])
+                  size = [l for l in info.splitlines() if l.startswith("Page size:")][0].split()
+                  text = subprocess.check_output(["pdftotext", path, "-"], text=True)
+                  ppm = subprocess.check_output(["pdftoppm", "-r", "20", "-f", "1", "-l", "1", path])
+                  head = ppm.split(b"\n", 3)
+                  px = head[3]
+                  red = sum(1 for i in range(0, len(px) - 2, 3) if px[i] > 200 and px[i+1] < 60 and px[i+2] < 60)
+                  return pages, float(size[2]), float(size[4]), text, red / (len(px) / 3)
+              out = subprocess.check_output([os.environ["OUT"] + "/look", path], text=True)
+              first, _, text = out.partition("\n")
+              pages, w, h, red = first.split()
+              return int(pages), float(w), float(h), text, float(red)
+
+          site = "http://127.0.0.1:%d" % port
+          check("open", call("open", url=site + "/long").get("ok"))
+          for name, args, wide, coloured in [("portrait", {}, False, True), ("landscape", {"landscape": True}, True, True),
+                                             ("plain", {"background": False}, False, False), ("again", {}, False, True)]:
+              path = pdf(name, **args)
+              if not path: continue
+              pages, w, h, text, red = look(path)
+              print(name, "pages", pages, "size", w, h, "red", round(red, 3), "chars", len(text))
+              check(name + " has pages", pages > 1, pages)
+              check(name + " has real text", "Line 1 of the long page" in text and "Line 199 of the long page" in text, text[-200:])
+              check(name + " orientation", (w > h) == wide, (w, h))
+              check(name + " background", (red > 0.05) == coloured, red)
+
+          check("open set", call("open", url=site + "/set").get("ok"))
+          r = call("cookies")
+          rows = {c["name"]: c for c in r.get("cookies", [])}
+          print(json.dumps(r))
+          srv, ses = rows.get("srv", {}), rows.get("ses", {})
+          check("server cookie fields", srv.get("value") == "abc" and srv.get("httpOnly") is True and srv.get("secure") is False
+                and srv.get("path") == "/" and srv.get("domain") == "127.0.0.1" and srv.get("expires", 0) > time.time()
+                and srv.get("session") is False, srv)
+          check("session cookie", ses.get("session") is True and ses.get("path") == "/set" and ses.get("httpOnly") is False, ses)
+          r = call("cookies", url=site + "/other")
+          check("path is respected", [c["name"] for c in r.get("cookies", [])] == ["srv"], r)
+
+          sub = "http://sub.localtest.me:%d" % port
+          r = call("cookies-import", cookies=[
+              {"name": "wide", "value": "w", "domain": ".localtest.me", "path": "/", "httpOnly": True, "sameSite": "lax"},
+              {"name": "host", "value": "h", "domain": "localtest.me", "hostOnly": True, "path": "/"},
+              {"name": "safe", "value": "s", "domain": ".localtest.me", "secure": True, "sameSite": "no_restriction",
+               "expirationDate": time.time() + 500}])
+          check("import", r.get("ok") and "3 cookies" in str(r.get("out")), r)
+          r = call("cookies", url="https://sub.localtest.me/")
+          rows = {c["name"]: c for c in r.get("cookies", [])}
+          print(json.dumps(r))
+          check("imported domain cookies", rows.get("wide", {}).get("httpOnly") is True and rows.get("safe", {}).get("secure") is True
+                and "host" not in rows and rows.get("wide", {}).get("domain") == ".localtest.me", r)
+          call("open", url=sub + "/echo")
+          r = call("text", raw=True)
+          check("page receives the login", "wide=w" in str(r) and "host=h" not in str(r), r)
+          call("open", url="http://localtest.me:%d/echo" % port)
+          r = call("text", raw=True)
+          check("host-only cookie on its host", "wide=w" in str(r) and "host=h" in str(r), r)
+          proc.kill()
+          print("failed:", bad)
+          sys.exit(1 if bad else 0)
+          PY
+          python3 "$OUT/probe.py" "$PWD/target/ci/wisply-browser"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pdf-${{ matrix.os }}
+          path: ${{ runner.temp }}/probe/*.pdf
+          retention-days: 3
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.os }}
+          path: |
+            ~/.wisply/out/
+            ~/.wisply/*.log
+          include-hidden-files: true
+          retention-days: 3
