@@ -10,7 +10,8 @@ mod sys {
     const NAME_UNITS: usize = 260;
     const PATH_UNITS: usize = 1024;
     const CLIMB: usize = 6;
-    const WRAPPERS: &[&str] = &["cmd.exe", "conhost.exe"];
+    // The browser starts the small program, and that one starts the full one: neither of them is the browser.
+    const WRAPPERS: &[&str] = &["cmd.exe", "conhost.exe", "wisply.exe", "wisply-full.exe"];
 
     #[repr(C)]
     struct Entry {
@@ -125,9 +126,13 @@ mod sys {
                 p(11, 10, "cmd.exe"),
                 p(12, 11, "wisply-full.exe"),
                 p(13, 12, "wisply-full.exe"),
+                p(14, 1, "vivaldi.exe"),
+                p(16, 14, "wisply.exe"),
+                p(15, 16, "wisply-full.exe"),
                 p(20, 20, "loop.exe"),
             ];
             assert_eq!(starter_of(&procs, 12).map(|x| x.pid), Some(10));
+            assert_eq!(starter_of(&procs, 15).map(|x| x.pid), Some(14));
             assert_eq!(starter_of(&procs, 13).map(|x| x.pid), Some(10));
             assert_eq!(starter_of(&procs, 10).map(|x| x.pid), Some(1));
             assert!(starter_of(&procs, 1).is_none());

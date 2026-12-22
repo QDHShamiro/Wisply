@@ -13,11 +13,14 @@ const ASK_TIMEOUT_S: f64 = 5.0;
 
 type Replies = Vec<(String, Map<String, Value>)>;
 
-// Tab ids repeat between browsers, so each browser only hears about the session's tabs that live in it.
+// Tab ids repeat between browsers, so each browser only hears about the session's tabs that live in it. A plain
+// terminal has no list of its tabs: there one tab is looked for in the browser it used last, then in the others.
 fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, tab: Option<&str>, extra: &Map<String, Value>) -> Result<Replies, Fail> {
     let side = tab.and_then(|id| ctx.side_of(id));
     let mut replies = Vec::new();
-    for host in d.hosts.alive() {
+    let mut hosts = d.hosts.alive();
+    hosts.sort_by_key(|h| h.brand != ctx.brand);
+    for host in hosts {
         if side.as_ref().is_some_and(|brand| *brand != host.brand) {
             continue;
         }
@@ -26,7 +29,13 @@ fn browsers(d: &Daemon, ctx: &Ctx, cmd: &str, tab: Option<&str>, extra: &Map<Str
             args.insert("only".into(), json!(ctx.owned_in(&host.brand)));
         }
         match host.call(cmd, Value::Object(args), None, secs(ASK_TIMEOUT_S), Some(ctx.group.as_str())) {
-            Ok(Value::Object(reply)) => replies.push((host.brand.clone(), reply)),
+            Ok(Value::Object(reply)) => {
+                let found = tab.is_some() && num(reply.get("kept")) > 0;
+                replies.push((host.brand.clone(), reply));
+                if found {
+                    break;
+                }
+            }
             Ok(_) | Err(Called::Timeout) => {}
             Err(Called::Aborted) => return Err(Fail::uncounted(STOPPED)),
         }
