@@ -433,7 +433,10 @@ pub fn files(root: &Path, keep: Keep, until: Option<Instant>) -> Option<Vec<Stri
     let loose = git_files(root, &["-o", "--exclude-standard"], SKIP_DIRS, keep);
     if let (Some(mut a), Some(b)) = (tracked, loose) {
         a.extend(b);
-        return Some(a);
+        // Git knows no file of a folder it ignores as a whole, like one package in `node_modules`.
+        if !a.is_empty() || root.join(".git").exists() {
+            return Some(a);
+        }
     }
     let mut found = Vec::new();
     walk(root, root, keep, until, &mut found).then_some(found)

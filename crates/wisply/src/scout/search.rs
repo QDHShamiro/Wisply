@@ -283,9 +283,11 @@ fn cut(text: &str, max: usize) -> &str {
 }
 
 impl Search {
-    /// Nothing when there are no code files, or when `root` is no project and its folders go on for too long.
-    pub fn new(root: &Path) -> Option<Self> {
-        let files = wisply_code::files(root, &wanted, Some(Instant::now() + LIST_TIME))?;
+    /// Searches the folder `within` below `root` (`src/`, or empty for all of it). Nothing when there are no code
+    /// files, or when `root` is no project and its folders go on for too long.
+    pub fn new(root: &Path, within: &str) -> Option<Self> {
+        let mut files = wisply_code::files(&root.join(within), &wanted, Some(Instant::now() + LIST_TIME))?;
+        files.iter_mut().for_each(|f| f.insert_str(0, within));
         let code = files.iter().any(|f| is_code(f));
         code.then(|| Self { root: root.to_path_buf(), files, read: HashMap::new(), seen: HashSet::new() })
     }
