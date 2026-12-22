@@ -14,7 +14,7 @@ const UNTIPPED: &[&str] = &[
     "codemode", "help", "ping", "version", "status", "stop", "abort", "keep", "config", "log", "do", "run", "routine",
     "routines", "learn", "selftest",
 ];
-const TIP: &str = "tip: several steps go in one call: plain commands joined by ; in ONE shell call (wisply fill ...; wisply click ...), or ONE wisply codemode --file x.js when a step depends on what an earlier one showed (write x.js with your file tool, a heredoc is blocked by the shell check); single calls only for a one-command task (wisply codemode help)";
+const TIP: &str = "tip: several steps go in one call: commands joined by ; (wisply fill ...; wisply click ...), or one wisply codemode --file x.js, written with your file tool, when a step depends on what an earlier one showed (wisply help codemode)";
 
 fn logged(name: &str, sid: &str, code: i32) -> bool {
     !(name == "board" && sid == wisply_proto::WINDOW_SID && code == 0)

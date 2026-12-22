@@ -8,6 +8,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [Unreleased]
 
 ### Added
+- A page says its words, not only its controls. `open` and `snap` of a short page and every action that lands on a new
+  page print a `text:` line, and an action that only changes words names them as `new text:`. The customer number after
+  a form or the error above it needs no second call.
+- `click "Team"` picks the entry of a closed list. A click on the list itself names its entries instead of opening a box
+  that nobody can read.
 - Game mode has a brake: when a disk is full busy or more than 15 Mbit/s come in for 10 seconds, the build, script or
   download behind it is paused until you stop playing or step away for 5 minutes. A full hard drive made Minecraft hang
   for up to 0.7 s, and downloads pushed the Discord ping over 80 ms. AI agents, the game, protected programs and
@@ -19,6 +24,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
 
 ### Changed
+- `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
+  the memory bench this hides none of 169 right answers and more than half of the wrong ones.
+- The memory line in CLAUDE.md asks for `recall` when a task builds on earlier decisions, fixes or habits and no longer
+  before every task. In the bench a third of the coding tasks spent an extra request on notes of other projects.
+- The `wisply` MCP tool and code mode run several commands joined by `;` in one call and stop at the first error. Before,
+  the rest of the line was typed into the field of the first command.
+- An output over 30,000 characters, which Claude Code saves to a file and shows as a 2 KB preview, arrives as its
+  important lines or as its first page with the line to go on from. JSON arrives folded: its shape, the first entries of
+  each long list and how many there are.
 - The edit lock of the prompt pyramid holds back real edits of project files and little else. On 20,644 commands of
   one real week it fired 4,301 times before and 3,099 times now: scratch folders named by a variable or reached with
   `cd` stay open, a copy counts by where it goes, and `wisply pyramid ok` may stand in the same command as the first
@@ -36,6 +50,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
+  "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
+- A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.
+- `snap -f` with nothing but filler words shows the page with a note instead of an error.
 - `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
   idle one never counted as busy.
 - `wisply lean` counts what helpers (subagents) call. A skill, server or tool that only they used was called idle: here

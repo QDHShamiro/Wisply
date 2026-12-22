@@ -96,7 +96,7 @@ const ALIAS: &[(&str, &str)] = &[
     ("-m", "media"),
     ("-o", "out"),
 ];
-const SAME: &[(&str, &str)] = &[("batch", "do"), ("video", "watch"), ("sound", "listen")];
+pub(crate) const SAME: &[(&str, &str)] = &[("batch", "do"), ("video", "watch"), ("sound", "listen")];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flag {

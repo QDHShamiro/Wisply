@@ -369,6 +369,12 @@
     }
     if (opts.plain && seenLines) Object.assign(out, plainDelta(res, seenLines));
     if (S.keys.size) out.keys = [...S.keys].slice(0, 40);
+    if (opts.say) {
+      const said = L.read.said(res.lines, opts.say === "start");
+      if (said && (said !== S.said || S.saidHref !== location.href)) out.said = said;
+      S.said = said;
+      S.saidHref = location.href;
+    }
     if (opts.diff) {
       out.lines = res.lines.filter((l) => /^e\d+ /.test(l) && !prev.has(l.split(" ")[0]));
       out.removed = [...prev].filter((r) => !res.ids.has(r)).length;
@@ -387,7 +393,7 @@
     hide(res);
     S.last = res.ids;
     S.lastMuts = -1;
-    return { added, removed, total: res.ids.size };
+    return { added, removed, total: res.ids.size, text: L.read.fresh() };
   }
 
   Object.assign(L, { snap, diff, modalOf });
