@@ -50,6 +50,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   browser clears stored data, and the entry of the extension's worker went with it. Every web command then waited 6
   seconds and failed. Now the first one wakes the extension (about a second, your window stays as it is), and the new
   permission `unlimitedStorage` keeps the browser from clearing it at all.
+- Reading text from pictures no longer crashes the background process on Windows. Windows unloaded its text recognition
+  within a minute after the last reader finished, and the next `watch` or `read` jumped into the unloaded library.
 - When an open browser does not answer, the error tells the cases apart: the extension is switched off, not loaded or
   does not answer. Before, each of them asked for `wisply setup`.
 - Edge keeps processes ready while it is closed (startup boost). A web command took it for open, waited 6 seconds and
@@ -170,8 +172,6 @@ under "Whole tasks against plain Claude Code".
   Wisply's own model takes over at the next question instead of words only for half a minute.
 - The first prompt after an update waited until the shipped routines were written (up to 2 s). They are written beside
   the start of the daemon now.
-- Reading text from pictures no longer crashes the background process on Windows. Windows unloaded its text recognition
-  within a minute after the last reader finished, and the next `watch` or `read` jumped into the unloaded library.
 - The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
   "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
 - A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.
