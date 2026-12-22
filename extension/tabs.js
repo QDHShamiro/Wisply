@@ -5,14 +5,22 @@ let target = null;
 const alias = { seq: 0, fwd: {}, back: {} };
 let mru = [];
 let epoch = 0;
+const GROUP_WAIT_MS = 1500;
+// Tab id -> group name: own tabs that no tab group holds. Opera and Vivaldi answer tabs.group with a number, but no
+// such group ever exists.
+let loose = null;
+// How this browser version takes tab groups: whether one was ever made, and how many calls never came back.
+let groups = null;
 
 export async function restore() {
   try {
-    const s = await chrome.storage.local.get(["target", "alias", "mru", "epoch", "wins"]);
+    const s = await chrome.storage.local.get(["target", "alias", "mru", "epoch", "wins", "loose", "groups"]);
     if (typeof s.target === "number") target = s.target;
     if (s.alias && s.alias.fwd) Object.assign(alias, s.alias);
     if (Array.isArray(s.mru)) mru = s.mru;
     if (s.wins) wins = s.wins;
+    loose = s.loose || {};
+    groups = s.groups || {};
     const live = new Set((await chrome.tabs.query({})).map((t) => t.id));
     for (const [real, n] of Object.entries(alias.fwd)) {
       if (!live.has(Number(real))) {
@@ -22,8 +30,9 @@ export async function restore() {
     }
     if (target !== null && !live.has(target)) target = null;
     mru = mru.filter((id) => live.has(id));
+    for (const id of Object.keys(loose)) if (!live.has(Number(id))) delete loose[id];
     epoch = s.epoch || Date.now();
-    await chrome.storage.local.set({ alias, target, mru, epoch });
+    await chrome.storage.local.set({ alias, target, mru, epoch, loose });
   } catch (e) {}
 }
 
@@ -34,8 +43,9 @@ export async function fresh() {
   target = null;
   mru = [];
   wins = {};
+  loose = {};
   epoch = Date.now();
-  await chrome.storage.local.set({ alias, target, mru, wins, epoch }).catch(() => {});
+  await chrome.storage.local.set({ alias, target, mru, wins, epoch, loose }).catch(() => {});
 }
 
 export function getEpoch() {
@@ -82,44 +92,101 @@ export function isOurs(title) {
   return OURS.test(title || "");
 }
 
-async function wisplyGroup(windowId, label) {
-  const found = await chrome.tabGroups.query({ title: label, windowId });
-  return found.length ? found[0].id : null;
+async function looseTabs() {
+  if (loose === null) {
+    const s = await chrome.storage.local.get(["loose", "groups"]).catch(() => ({}));
+    loose = s.loose || {};
+    groups = s.groups || {};
+  }
+  return loose;
+}
+
+function saveLoose() {
+  chrome.storage.local.set({ loose }).catch(() => {});
+}
+
+function noteGroups(change) {
+  Object.assign(groups, change);
+  chrome.storage.local.set({ groups }).catch(() => {});
+}
+
+// A call for tab groups, given up when it does not come back. After two of them a browser that never made a group is
+// not asked again.
+async function grouping(ask) {
+  await looseTabs();
+  if (groups.of !== navigator.userAgent) groups = { of: navigator.userAgent, made: false, lost: 0 };
+  if (!chrome.tabGroups || (!groups.made && groups.lost > 1)) throw new Error("no tab groups here");
+  let late;
+  const limit = new Promise((_, no) => {
+    late = setTimeout(() => {
+      noteGroups({ lost: groups.lost + 1 });
+      no(new Error("tab groups do not answer"));
+    }, GROUP_WAIT_MS);
+  });
+  try {
+    return await Promise.race([ask(), limit]);
+  } finally {
+    clearTimeout(late);
+  }
+}
+
+async function putInGroup(tabId, label) {
+  const tab = await chrome.tabs.get(tabId);
+  const [there] = await chrome.tabGroups.query({ title: label, windowId: tab.windowId });
+  if (there) await chrome.tabs.group({ tabIds: [tabId], groupId: there.id });
+  else {
+    const made = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
+    await chrome.tabGroups.update(made, { title: label, color: colors[label] || "orange", collapsed: false });
+  }
+  const group = await chrome.tabGroups.get((await chrome.tabs.get(tabId)).groupId);
+  if (group.title !== label) throw new Error("the group keeps no name");
 }
 
 export async function addToGroup(tabId, label) {
   label = label || GROUP;
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    const gid = await wisplyGroup(tab.windowId, label);
-    if (gid !== null) {
-      await chrome.tabs.group({ tabIds: [tabId], groupId: gid });
-    } else {
-      const ng = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
-      await chrome.tabGroups.update(ng, { title: label, color: colors[label] || "orange", collapsed: false });
-    }
-  } catch (e) {}
+  const held = await looseTabs();
+  const inside = await grouping(() => putInGroup(tabId, label)).then(() => true, () => false);
+  if (inside && !groups.made) noteGroups({ made: true });
+  if (inside === !held[tabId]) return;
+  if (inside) delete held[tabId];
+  else held[tabId] = label;
+  saveLoose();
+}
+
+// Hands tabs over to the user.
+export async function release(ids) {
+  const held = await looseTabs();
+  for (const id of ids) delete held[id];
+  saveLoose();
+  await grouping(() => chrome.tabs.ungroup(ids)).catch(() => {});
 }
 
 export async function paint(c, label) {
   if (label && colors[label] === c) return;
   if (label) colors[label] = c;
   else for (const k of Object.keys(colors)) colors[k] = c;
-  const groups = await chrome.tabGroups.query({}).catch(() => []);
-  for (const g of groups) {
-    if ((label ? g.title === label : isOurs(g.title)) && g.color !== c) await chrome.tabGroups.update(g.id, { color: c }).catch(() => {});
+  for (const g of await ourGroups(label)) {
+    if (g.color !== c) await chrome.tabGroups.update(g.id, { color: c }).catch(() => {});
   }
 }
 
+async function ourGroups(label) {
+  const groups = await grouping(() => chrome.tabGroups.query({})).catch(() => []);
+  return groups.filter((g) => (label ? g.title === label : isOurs(g.title)));
+}
+
+// The name of the group an own tab belongs to, null for a tab of the user.
+async function labelOf(tab) {
+  const held = await looseTabs();
+  if (held[tab.id]) return held[tab.id];
+  if (tab.groupId === undefined || tab.groupId === -1) return null;
+  const g = await grouping(() => chrome.tabGroups.get(tab.groupId)).catch(() => null);
+  return g && isOurs(g.title) ? g.title : null;
+}
+
 export async function groupOf(tabId) {
-  try {
-    const t = await chrome.tabs.get(tabId);
-    if (t.groupId === -1) return null;
-    const g = await chrome.tabGroups.get(t.groupId);
-    return isOurs(g.title) ? g.title : null;
-  } catch (e) {
-    return null;
-  }
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return tab && labelOf(tab);
 }
 
 export async function inGroup(tabId) {
@@ -216,9 +283,13 @@ export async function resolve(requested) {
 }
 
 export async function groupTabs(label) {
-  const groups = (await chrome.tabGroups.query({})).filter((g) => (label ? g.title === label : isOurs(g.title)));
   const out = [];
-  for (const g of groups) out.push(...(await chrome.tabs.query({ groupId: g.id })));
+  for (const g of await ourGroups(label)) out.push(...(await chrome.tabs.query({ groupId: g.id })));
+  const held = await looseTabs();
+  const names = Object.keys(held).filter((id) => !label || held[id] === label);
+  for (const tab of names.length ? await chrome.tabs.query({}) : []) {
+    if (names.includes(String(tab.id)) && !out.some((t) => t.id === tab.id)) out.push(tab);
+  }
   return out;
 }
 
@@ -285,7 +356,7 @@ export async function list(all) {
   const tabs = [];
   const groups = {};
   for (const t of every) {
-    groups[t.id] = t.groupId !== -1 ? await groupOf(t.id) : null;
+    groups[t.id] = await labelOf(t);
     if (all || groups[t.id] || t.active || t.id === target) tabs.push(t);
   }
   const lines = [];

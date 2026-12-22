@@ -154,7 +154,7 @@ fn get(home: &Path) -> Result<Got, String> {
     let gate = OpenOptions::new().create(true).truncate(false).write(true).open(bin.join("yt-dlp.lock"));
     let gate = gate.map_err(|e| format!("cannot write in {} ({e})", bin.display()))?;
     let _ = gate.lock();
-    let release = install::api(&format!("{REPO}/releases/latest"))?;
+    let release = install::newest(REPO)?;
     let version = release["tag_name"].as_str().unwrap_or("?").to_string();
     let name = folder(&version).ok_or_else(|| format!("the newest yt-dlp has an odd version ({version})"))?;
     let entry = install::entry(home, NAME).filter(|e| e["tree"].is_string() && e["version"] == version.as_str());

@@ -4,6 +4,7 @@ import * as G from "./gecko.js";
 export const CDP = !!(globalThis.chrome && chrome.debugger && chrome.debugger.sendCommand);
 export const missing = G.missing;
 const attached = new Map();
+const SILENT_MS = 400;
 const dialogs = new Map();
 const logs = new Map();
 const nets = new Map();
@@ -81,10 +82,15 @@ export async function attach(tabId) {
     if (!/already attached/i.test(m)) throw new Error("cannot control this tab (" + m + ")");
   }
   attached.set(tabId, { last: now, runtime: false });
-  await send(tabId, "Page.enable").catch(() => {});
-  await send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
-  await send(tabId, "Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 2000000 }).catch(() => {});
-  await send(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: WEBMCP_HOOK }).catch(() => {});
+  // Vivaldi's debugger answers a new tab only once it has a page, so nobody waits for these longer than a moment.
+  const calls = [
+    ["Page.enable"],
+    ["Emulation.setFocusEmulationEnabled", { enabled: true }],
+    ["Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 2000000 }],
+    ["Page.addScriptToEvaluateOnNewDocument", { source: WEBMCP_HOOK }],
+  ];
+  const told = Promise.all(calls.map(([method, params]) => send(tabId, method, params).catch(() => {})));
+  await Promise.race([told, new Promise((r) => setTimeout(r, SILENT_MS))]);
 }
 
 export function netList(tabId) {
