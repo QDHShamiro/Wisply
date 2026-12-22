@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.8.0] - 2026-12-22
+
 ### Added
 - A page says its words, not only its controls. `open` and `snap` of a short page and every action that lands on a new
   page print a `text:` line, and an action that only changes words names them as `new text:`. The customer number after
