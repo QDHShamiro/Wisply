@@ -187,6 +187,11 @@ pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Re
     embed_with(home, texts, if query { QUERY_PREFIX } else { "" }, budget, OWN_WAIT)
 }
 
+/// The vector of one question for a caller that can do without: a model that sleeps gets only `wait` to come up.
+pub fn query(home: &Path, text: &str, budget: Duration, wait: Duration) -> Option<Vec<f32>> {
+    embed_with(home, &[text.to_string()], QUERY_PREFIX, budget, wait).ok()?.pop()
+}
+
 /// Embeds with its own instruction in front of every text, and waits at most `wait` for Wisply's own model to
 /// come up. A model that is still loading then keeps loading in the background, so the next call finds it ready.
 pub fn embed_with(

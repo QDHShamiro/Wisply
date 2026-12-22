@@ -137,11 +137,11 @@ fn draw(home: &Path, input: Value, direct: bool, inside: bool) -> String {
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);
-    let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten());
-    let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten());
-    let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten());
+    let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten(), cfg.ascii);
+    let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten(), cfg.ascii);
+    let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten(), cfg.ascii);
     let saved = cfg.shown("saved").then(|| saved::field(home, input["session_id"].as_str(), cfg.german)).flatten();
-    let line = render::with_extra(line, saved);
+    let line = render::with_extra(line, saved, cfg.ascii);
     let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     render::with_task(line, task, clock, cfg.ascii)

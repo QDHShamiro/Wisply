@@ -126,9 +126,11 @@ fn slug(root: &Path) -> String {
 impl Index {
     /// Opens the map of a project. A new one starts as a copy of the map of another worktree of the same repo.
     pub fn open(home: &Path, root: &Path) -> rusqlite::Result<Index> {
-        if !map_file(home, root).exists() {
+        let map = map_file(home, root);
+        if !map.exists() {
             seed(home, root);
         }
+        crate::tidy::mark(&map);
         Index::at(home, root)
     }
 
@@ -146,6 +148,11 @@ impl Index {
         if version.as_deref() != Some(BAG_VERSION) {
             db.execute("delete from files", [])?;
             db.execute("insert or replace into meta(k, v) values ('bag', ?1)", [BAG_VERSION])?;
+        }
+        let (path, stored) =
+            (root.to_string_lossy(), db.query_row("select v from meta where k = 'root'", [], |r| r.get(0)));
+        if stored.ok().is_none_or(|v: String| v != path) {
+            db.execute("insert or replace into meta(k, v) values ('root', ?1)", [path.as_ref()])?;
         }
         let _ = configure(&PackConfig { cache_dir: Some(dir.join("parsers")), ..PackConfig::default() });
         Ok(Index { root: root.to_path_buf(), db, left: 0, listed: None, lex: None })

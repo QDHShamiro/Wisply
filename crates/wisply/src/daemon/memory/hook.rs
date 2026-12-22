@@ -26,6 +26,9 @@ const GIT_WAIT: Duration = Duration::from_secs(3);
 const GIT_POLL: Duration = Duration::from_millis(20);
 const TYPED_PREFIX: usize = 400;
 const HINT_BUDGET: Duration = Duration::from_millis(800);
+/// The user waits for the prompt hook, so a sleeping model gets this long; it is up for the next prompt.
+const HINT_LOAD: Duration = Duration::from_millis(600);
+const HINT_FITS: usize = 40;
 const HINT_SIM: f32 = 0.6;
 const HINT_POOL: usize = 8;
 pub(super) const HINTS: usize = 2;
@@ -62,6 +65,9 @@ const SCOUT_START: &str = "Where or how is something done in code: wisply scout 
 const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ;, steps \
                                that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
                                <word>; how: wisply help codemode).";
+/// What the user reads at the end of a task: they asked for the outcome, not for the way to it.
+const ANSWER_START: &str = "Answers to the user: the result first, then only what they must decide or check. No recap \
+                            of the steps, no offers.";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
@@ -135,8 +141,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
             None => text,
         }
         .lines()
-        .chain(codemode_line(d).as_deref())
-        .chain(scout_line(d).as_deref())
+        .chain(start_rules(d))
         .collect::<Vec<_>>()
         .join(
             "
@@ -156,8 +161,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         folder,
         coach,
         lean,
-        codemode_line(d),
-        scout_line(d),
+        Some(start_rules(d).join("\n")).filter(|rules| !rules.is_empty()),
         crate::update::notice(&d.home),
         crate::daemon::auto_notice(&d.home),
     ]
@@ -167,12 +171,11 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     Ok(parts.join("\n"))
 }
 
-fn codemode_line(d: &Daemon) -> Option<String> {
-    config::on(&config::load(&d.home), "codemode").then(|| CODEMODE_START.to_string())
-}
-
-fn scout_line(d: &Daemon) -> Option<String> {
-    config::on(&config::load(&d.home), "scout_hint").then(|| SCOUT_START.to_string())
+/// The rules every session starts with; each has a switch of its own.
+fn start_rules(d: &Daemon) -> Vec<&'static str> {
+    let cfg = config::load(&d.home);
+    let rules = [("codemode", CODEMODE_START), ("scout_hint", SCOUT_START), ("short_answers", ANSWER_START)];
+    rules.into_iter().filter(|(switch, _)| config::on(&cfg, switch)).map(|(_, rule)| rule).collect()
 }
 
 fn listed(head: &str, rows: Vec<(i64, String)>, ids: &mut Vec<i64>) -> Vec<String> {
@@ -395,7 +398,7 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         lines.push(tip.trim().to_string());
     }
     if build {
-        let vec = vec.or_else(|| embed::embed(&d.home, std::slice::from_ref(&prompt), true, HINT_BUDGET).ok()?.pop());
+        let vec = vec.or_else(|| embed::query(&d.home, &prompt, HINT_BUDGET, HINT_LOAD));
         lines.extend(super::pyramid::hint(d, ctx, &prompt, vec.as_deref()));
     }
     let weekly = super::super::brain::weekly_tip(&d.home);
@@ -427,10 +430,12 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
         return Ok((String::new(), None));
     }
     let here = project_of(&ctx.cwd);
-    let Ok(mut vecs) = embed::embed(&d.home, std::slice::from_ref(&prompt), true, HINT_BUDGET) else {
+    // The words decide first, they take no time. For most prompts no note fits, and the model is not asked at all.
+    let fits = with_store(d, |s| worded(s, &prompt, &here, None, HINT_FITS))?;
+    if fits.iter().all(|h| ctx.told.contains_key(&format!("m:{}", h.note.id))) {
         return Ok((String::new(), None));
-    };
-    let vec = vecs.pop();
+    }
+    let vec = embed::query(&d.home, &prompt, HINT_BUDGET, HINT_LOAD);
     let hits = with_store(d, |s| hints(s, &prompt, &here, vec.as_deref()))?;
     let (mut out, mut ids) = (Vec::new(), Vec::new());
     for n in hits.iter().map(|h| &h.note) {
@@ -454,12 +459,22 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
     Ok((tip, vec))
 }
 
+/// Notes that share enough words with the prompt and mean the same: nothing without a vector.
 pub(super) fn hints(s: &mut Store, prompt: &str, here: &str, vec: Option<&[f32]>) -> DbResult<Vec<Hit>> {
-    let asked = stems(&without_paths(prompt));
-    if asked.len() < HINT_WORDS || vec.is_none() {
+    if vec.is_none() {
         return Ok(Vec::new());
     }
-    let mut hits = s.search(prompt, here, HINT_POOL, vec, HINT_SIM)?;
+    let mut hits = worded(s, prompt, here, vec, HINT_POOL)?;
+    hits.retain(|h| h.sim.unwrap_or(0.0) >= HINT_SIM);
+    Ok(hits)
+}
+
+fn worded(s: &mut Store, prompt: &str, here: &str, vec: Option<&[f32]>, pool: usize) -> DbResult<Vec<Hit>> {
+    let asked = stems(&without_paths(prompt));
+    if asked.len() < HINT_WORDS {
+        return Ok(Vec::new());
+    }
+    let mut hits = s.search(prompt, here, pool, vec, HINT_SIM)?;
     hits.retain(|h| {
         let n = &h.note;
         if n.kind == "session" || n.kind == "draft" || (n.project != here && !n.project.is_empty()) {
@@ -468,7 +483,7 @@ pub(super) fn hints(s: &mut Store, prompt: &str, here: &str, vec: Option<&[f32]>
         let have = stems(&format!("{} {}", n.title, n.body));
         let hit = asked.intersection(&have).count();
         let words_ok = hit >= HINT_TERMS && hit as f64 / asked.len() as f64 >= HINT_SHARE;
-        words_ok && !asked.is_disjoint(&stems(&n.title)) && h.sim.unwrap_or(0.0) >= HINT_SIM
+        words_ok && !asked.is_disjoint(&stems(&n.title))
     });
     Ok(hits)
 }

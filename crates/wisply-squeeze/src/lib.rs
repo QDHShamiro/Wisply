@@ -101,6 +101,11 @@ fn worth(s: &Squeezed) -> bool {
     s.chars_out * 100 <= s.chars_in * (100 - MIN_GAIN)
 }
 
+/// Leaving out less than this is no gain: one more look at the full text costs more.
+fn pays(s: &Squeezed) -> bool {
+    s.chars_out + PAYS_CHARS <= s.chars_in
+}
+
 fn finish(lines: &[&str], out: Vec<String>, json: bool) -> Option<Squeezed> {
     Some(measure(lines, out, json)).filter(worth)
 }
@@ -121,7 +126,7 @@ fn page(stripped: &str, chars: usize) -> Option<Vec<String>> {
 pub fn squeeze_command(text: &str, download: bool) -> Result<Squeezed, &'static str> {
     let stripped = pat::strip_ansi(text);
     let lines = log::lines(&stripped);
-    if let Some(s) = page(&stripped, size(&lines)).and_then(|out| finish(&lines, out, false)) {
+    if let Some(s) = page(&stripped, size(&lines)).and_then(|out| finish(&lines, out, false)).filter(pays) {
         return Ok(s);
     }
     let (log, hits) = (Log::new(&lines), Hits::of(&lines));

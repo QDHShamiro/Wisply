@@ -1,5 +1,6 @@
 pub(crate) mod ai;
 pub(crate) mod install;
+mod look;
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -306,22 +307,12 @@ fn error_rows(home: &Path) -> Vec<Row> {
 }
 
 fn print(rows: &[Row]) -> ExitCode {
-    let (mut fails, mut warns) = (0, 0);
+    let look = look::Look::now();
     for r in rows {
-        let tag = match r.level {
-            Level::Ok => "ok  ",
-            Level::Warn => {
-                warns += 1;
-                "warn"
-            }
-            Level::Fail => {
-                fails += 1;
-                "FAIL"
-            }
-        };
-        let fix = if r.fix.is_empty() || r.level == Level::Ok { String::new() } else { format!(" -> fix: {}", r.fix) };
-        println!("{tag} {:<7} {}{fix}", r.name, r.text);
+        println!("{}", look.row(r));
     }
+    let count = |level: Level| rows.iter().filter(|r| r.level == level).count();
+    let (fails, warns) = (count(Level::Fail), count(Level::Warn));
     let oks = rows.len() - fails - warns;
     let plural = |n: usize, w: &str| if n == 1 { format!("{n} {w}") } else { format!("{n} {w}s") };
     println!("{}, {}, {oks} ok", plural(fails, "problem"), plural(warns, "warning"));

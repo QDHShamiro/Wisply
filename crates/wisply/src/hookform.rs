@@ -25,19 +25,27 @@ pub fn knows_args(agent: &str) -> bool {
     parts.len() == FIRST_WITH_ARGS.len() && parts[..] >= FIRST_WITH_ARGS[..]
 }
 
+/// The part of the first line that brings the shell form back when the program is gone. It runs beside the start.
+fn healer(line: &str) -> Option<Value> {
+    let heal = line.split("; ").find(|part| part.contains("mv -f"))?;
+    Some(json!({ "type": "command", "command": heal, "timeout": 20, "async": true }))
+}
+
 fn without_shell(shipped: &str, exe: &str) -> Option<String> {
     let mut all: Value = serde_json::from_str(shipped).ok()?;
     let mut changed = false;
     for (event, groups) in all.get_mut("hooks")?.as_object_mut()? {
-        if event == HEALER {
-            continue;
-        }
-        let entries = groups.as_array_mut()?.iter_mut().filter_map(|g| g.get_mut("hooks")?.as_array_mut()).flatten();
-        for hook in entries {
-            let Some((_, words)) = hook["command"].as_str().and_then(|line| line.rsplit_once(CALL)) else { continue };
-            hook["args"] = words.split_whitespace().collect();
-            hook["command"] = json!(exe);
-            changed = true;
+        for hooks in groups.as_array_mut()?.iter_mut().filter_map(|g| g.get_mut("hooks")?.as_array_mut()) {
+            let mut heal = None;
+            for hook in hooks.iter_mut() {
+                let line = hook["command"].as_str().unwrap_or("").to_string();
+                let Some((_, words)) = line.rsplit_once(CALL) else { continue };
+                hook["args"] = words.split_whitespace().collect();
+                hook["command"] = json!(exe);
+                changed = true;
+                heal = heal.or_else(|| healer(&line).filter(|_| event == HEALER));
+            }
+            hooks.extend(heal);
         }
     }
     changed.then(|| serde_json::to_string_pretty(&all).ok()).flatten().map(|text| text + "\n")
@@ -91,17 +99,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_session_start_keeps_a_shell() {
-        let (shipped, live) = (entries(HOOKS), entries(&without_shell(HOOKS, "C:/w/wisply.exe").unwrap()));
+    fn no_hook_waits_for_a_shell() {
+        let (shipped, mut live) = (entries(HOOKS), entries(&without_shell(HOOKS, "C:/w/wisply.exe").unwrap()));
+        let shell: Vec<(String, Value)> = live.extract_if(.., |(_, hook)| hook.get("args").is_none()).collect();
+        let [(event, heal)] = &shell[..] else { panic!("one hook heals: {shell:?}") };
+        assert_eq!((event.as_str(), &heal["async"]), (HEALER, &json!(true)));
+        let line = heal["command"].as_str().unwrap();
+        assert!(line.starts_with("[ -f \"$WISPLY_BIN/") && line.ends_with(" 2>/dev/null"), "{line}");
         assert_eq!(shipped.len(), live.len());
         for ((event, before), (_, after)) in shipped.iter().zip(&live) {
             let line = before["command"].as_str().unwrap();
             let words = line.strip_prefix(PICK).unwrap_or_else(|| panic!("{event} has another shell line: {line}"));
-            if event == HEALER {
-                assert!(words.ends_with(&format!("; {RUN}hook start")), "{words}");
-                assert_eq!(before, after);
-                continue;
-            }
+            let words = words.strip_prefix(&format!("{}; ", heal["command"].as_str().unwrap())).unwrap_or(words);
             let words: Vec<&str> = words.strip_prefix(RUN).unwrap().split(' ').collect();
             assert!(words.iter().all(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-')), "{event}: {words:?}");
             assert_eq!((&after["command"], &after["args"]), (&json!("C:/w/wisply.exe"), &json!(words)), "{event}");
