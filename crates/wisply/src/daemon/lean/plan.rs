@@ -15,6 +15,7 @@ const ON: &str = "on";
 const OVERRIDES: &str = "skillOverrides";
 const WEB_OFF: &str = "disableClaudeAiConnectors";
 const WEB_PREFIX: &str = "claude_ai_";
+const PLUGINS: &str = "enabledPlugins";
 const MIN_SESSIONS: usize = 10;
 const MIN_SPAN_DAYS: u64 = 5;
 const RECENT_REQUESTS: usize = 1_000;
@@ -49,9 +50,10 @@ pub fn tokens(chars: u64) -> u64 {
     chars.div_ceil(4)
 }
 
-pub fn enough(sessions: &[Session], now: u64) -> bool {
-    let first = sessions.iter().filter_map(|s| s.reqs.first()).map(|r| r.t).filter(|t| *t > 0).min();
-    sessions.len() >= MIN_SESSIONS && first.is_some_and(|t| now.saturating_sub(t) >= MIN_SPAN_DAYS * DAY)
+pub fn enough<'a>(sessions: impl IntoIterator<Item = &'a Session>, now: u64) -> bool {
+    let starts: Vec<u64> = sessions.into_iter().map(|s| s.reqs.first().map_or(0, |r| r.t)).collect();
+    let first = starts.iter().filter(|t| **t > 0).min();
+    starts.len() >= MIN_SESSIONS && first.is_some_and(|t| now.saturating_sub(*t) >= MIN_SPAN_DAYS * DAY)
 }
 
 pub fn share(f: &Facts, load_tokens: u64) -> String {
@@ -67,13 +69,21 @@ fn uses(name: &str, sessions: &[Session]) -> u64 {
     sessions.iter().flat_map(|s| &s.skills_used).filter(|(key, _)| hit(key)).map(|(_, n)| *n).sum()
 }
 
-fn recent(sessions: &[Session]) -> &[Session] {
+/// The newest chats show today's set-up. Scripts (`claude -p`) often run with another one, so they
+/// only count when there is nothing else.
+pub fn recent(sessions: &[Session]) -> Vec<&Session> {
+    let scripts_only = sessions.iter().all(|s| s.headless);
     let mut held = 0;
-    let from = sessions.iter().rposition(|s| {
-        held += s.reqs.len();
-        held >= RECENT_REQUESTS
-    });
-    &sessions[from.unwrap_or(0)..]
+    let newest = sessions.iter().rev().filter(|s| scripts_only || !s.headless);
+    let mut found: Vec<&Session> = newest
+        .take_while(|s| {
+            let room = held < RECENT_REQUESTS;
+            held += s.reqs.len();
+            room
+        })
+        .collect();
+    found.reverse();
+    found
 }
 
 pub fn usual_listing(sessions: &[Session]) -> &[Listed] {
@@ -112,6 +122,13 @@ fn idle<'a>(f: &Facts, listing: &'a [Listed]) -> Idle<'a> {
     found
 }
 
+/// `remotion` -> `remotion@its-marketplace`, the name the plugin commands want.
+fn full_name(f: &Facts, plugin: &str) -> String {
+    let enabled = f.settings.get(PLUGINS).and_then(Value::as_object);
+    let key = enabled.and_then(|all| all.keys().find(|key| key.split('@').next() == Some(plugin)));
+    key.map_or(plugin, String::as_str).to_string()
+}
+
 pub fn skills(f: &Facts) -> Group {
     let group = Group::new(SKILLS);
     let listing = usual_listing(f.sessions);
@@ -138,10 +155,13 @@ pub fn skills(f: &Facts) -> Group {
         ));
     }
     for (plugin, (count, unused, chars)) in plugins.iter().filter(|(_, slot)| slot.1 > 0) {
-        group.lines.push(format!(
-            "plugin {plugin}: {unused} of {count} skills idle, about {} tokens (locked: change with /plugin)",
-            short(tokens(*chars))
-        ));
+        let way = if unused == count {
+            format!("all of it off: claude plugin disable {}", full_name(f, plugin))
+        } else {
+            "locked, only the whole plugin can go: /plugin".to_string()
+        };
+        let saved = short(tokens(*chars));
+        group.lines.push(format!("plugin {plugin}: {unused} of {count} skills idle, about {saved} tokens ({way})"));
     }
     group.changes = own
         .iter()
@@ -163,7 +183,7 @@ pub fn connectors(f: &Facts) -> Group {
         .into_iter()
         .filter_map(|name| {
             let size = |s: &Session| (s.server_chars.get(name).copied().unwrap_or(0), s.reqs.len());
-            weighted_median(recent.iter().map(size).collect()).filter(|m| *m > 0).map(|m| (name.as_str(), m))
+            weighted_median(recent.iter().copied().map(size).collect()).filter(|m| *m > 0).map(|m| (name.as_str(), m))
         })
         .collect();
     if present.is_empty() {
@@ -275,12 +295,19 @@ pub mod tests {
         );
         assert_eq!(
             group.lines[3],
-            "plugin remotion: 1 of 2 skills idle, about 10 tokens (locked: change with /plugin)"
+            "plugin remotion: 1 of 2 skills idle, about 10 tokens (locked, only the whole plugin can go: /plugin)"
         );
         let free = settings("{}");
         let both = skills(&facts(&sessions, &free));
         let named: Vec<&str> = both.changes.iter().map(|c| c.path[1].as_str()).collect();
         assert_eq!(named, ["old", "loop"]);
+        let mut whole = busy("git-flow", "iris");
+        whole.iter_mut().for_each(|s| s.listing.truncate(5));
+        let map = settings(r#"{"enabledPlugins":{"remotion-x@a":true,"remotion@remotion-dev":true}}"#);
+        assert_eq!(
+            skills(&facts(&whole, &map)).lines[3],
+            "plugin remotion: 1 of 1 skills idle, about 10 tokens (all of it off: claude plugin disable remotion@remotion-dev)"
+        );
         let typed = busy("remotion-maps", "iris");
         assert!(skills(&facts(&typed, &free)).lines.iter().all(|l| !l.starts_with("plugin")));
     }
@@ -315,6 +342,13 @@ pub mod tests {
         let group = connectors(&facts(&sessions, &map));
         assert_eq!(group.lines[0], "4 servers loaded, about 340 tokens in every session");
         assert!(group.lines.iter().all(|line| !line.contains("Figma")), "{:?}", group.lines);
+        let mut script = sessions[22].clone();
+        script.headless = true;
+        script.reqs = vec![req(NOW, 0, 9_000, 0); 1_200];
+        sessions.push(script);
+        assert_eq!(usual_listing(&sessions).len(), 6);
+        sessions.iter_mut().for_each(|s| s.headless = true);
+        assert_eq!(usual_listing(&sessions).len(), 1);
     }
 
     #[test]
