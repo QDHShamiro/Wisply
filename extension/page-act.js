@@ -5,6 +5,14 @@
   const { visible, text, table, viewSize, frameBox, settle, calm, scrollInfo, scrollBy, visibleText, peek } = L.read;
   const REJECT = /(reject|decline|deny|refuse|necessary only|only necessary|essential only|ablehnen|nur notwendige|nur erforderliche|verweigern)/i;
   const ACCEPT = /(accept all|accept|agree|allow all|got it|okay|^ok$|akzeptieren|zustimmen|einverstanden|alle erlauben|verstanden)/i;
+  // The whole name must say it closes: "Cancel subscription" or "Close account" is no way out of a layer.
+  const LAYER = "(?:dialog|modal|window|popup|banner|message|notification|menu|panel|overlay|tour|ad|fenster|meldung|menü)";
+  const CLOSING = new RegExp("^(?:(?:close|dismiss|hide|skip|cancel)(?: (?:this |the )?" + LAYER + ")?|(?:" + LAYER + " )?(?:schließen|schliessen|ausblenden|überspringen)|abbrechen|not now|no,? thanks|(?:maybe )?later|got it|nicht jetzt|nein,? danke|später|verstanden|[x×✕✖])$", "i");
+  const CLOSER = /([cC]lose|[dD]ismiss)(?![a-z])/;
+  const LITERAL = /\b(querySelector|getElementById)\(\s*(["'`])((?:(?!\2)[^\\\n])+)\2\s*\)/g;
+  // Such a script looks outside this document, so a miss in it says nothing.
+  const ELSEWHERE = /shadowRoot|contentDocument|contentWindow|DOMParser/;
+  const MOST = 5;
   const IMPLICIT = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/;
   const FIELD = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]),textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="checkbox"],[role="radio"],[role="switch"]';
 
@@ -424,6 +432,68 @@
     return { name: clean(nameOf(el)), role: L.roleOf(el), tag: el.tagName, desc: describe(el), hint: L.hintOf(el) };
   }
 
+  function closes(c) {
+    if (c.name) return CLOSING.test(c.name);
+    return ["id", "class", "data-testid", "data-action"].some((a) => CLOSER.test(c.el.getAttribute(a) || ""));
+  }
+
+  function brief(list) {
+    return list.slice(0, MOST).map((c) => trunc(L.line(c.el, c.role, c.name), 60) + (!c.name && closes(c) ? " (close)" : "")).join("\n");
+  }
+
+  const up = (n) => n.parentElement || n.getRootNode().host || null;
+
+  // The outermost dialog or positioned box around what was hit, as long as it does not hold the control itself.
+  function layerOf(el, hit) {
+    const mine = new Set();
+    for (let n = el; n; n = up(n)) mine.add(n);
+    if (mine.has(hit)) return null;
+    const own = hit.closest(L.CONTROL);
+    let layer = own && !mine.has(own) ? own : hit;
+    for (let n = hit; n && !mine.has(n); n = up(n)) {
+      if (n.matches('dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]') || /^(fixed|sticky|absolute)$/.test(getComputedStyle(n).position)) layer = n;
+    }
+    return layer;
+  }
+
+  function controlsOf(layer) {
+    const self = layer.matches(L.CONTROL) ? [{ el: layer, role: L.roleOf(layer), name: nameOf(layer), inView: true }] : [];
+    const inner = [layer, layer.shadowRoot].filter(Boolean).flatMap((root) => L.candidates(root, ""));
+    return self.concat(inner).filter((c) => c.name || L.hintOf(c.el) || closes(c));
+  }
+
+  // What can be pressed in the layer that covers a control, the ways to close it first.
+  function over(r) {
+    const el = get(r);
+    const hit = el && L.covered(el, el.getBoundingClientRect());
+    if (!hit) return "";
+    const layer = layerOf(el, hit);
+    let list = layer ? controlsOf(layer) : [];
+    // A backdrop often lies beside its dialog and holds nothing itself.
+    const modal = list.length ? null : L.modalOf();
+    if (modal && !modal.contains(el)) list = controlsOf(modal);
+    const weight = (c) => (closes(c) ? 2 : 0) + (c.inView ? 1 : 0);
+    return brief(list.sort((a, b) => weight(b) - weight(a)));
+  }
+
+  function first() {
+    return brief(L.candidates(null, "", true).filter((c) => c.name && !L.covered(c.el, c.el.getBoundingClientRect())));
+  }
+
+  // The selectors a failed script used that match nothing, the usual cause of a null in a TypeError.
+  function lost(said, code) {
+    if (!/TypeError.*\b(null|undefined)\b/.test(said) || ELSEWHERE.test(code)) return "";
+    const used = [...code.matchAll(LITERAL)].filter((m) => !m[3].includes("${")).map((m) => (m[1] === "getElementById" ? "#" + CSS.escape(m[3]) : m[3]));
+    const gone = [...new Set(used)].slice(0, MOST).filter((sel) => {
+      try {
+        return !document.querySelector(sel);
+      } catch (e) {
+        return false;
+      }
+    });
+    return gone.length ? "finds nothing now: " + gone.map((sel) => trunc(sel, 50)).join(" | ") : "";
+  }
+
   function frameHit(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el) return { covered: "the edge of the window" };
@@ -487,5 +557,5 @@
     return { ref: ref(el) };
   }
 
-  L.act = { find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, calm, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
+  L.act = { find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, calm, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, over, first, lost, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
 })();

@@ -1,6 +1,6 @@
 import * as C from "./cdp.js";
 import * as T from "./tabs.js";
-import { page, guard, tabOf, trunc } from "./actions.js";
+import { page, guard, tabOf, trunc, hint } from "./actions.js";
 
 async function net(a, tab) {
   if (!C.CDP) throw C.missing("net");
@@ -47,7 +47,9 @@ async function js(a, tab) {
   const r = await C.send(tabId, "Runtime.evaluate", { expression: wrap(a.code), awaitPromise: true, returnByValue: true, userGesture: true, replMode, timeout: 15000 });
   if (r.exceptionDetails) {
     const d = r.exceptionDetails;
-    throw new Error("js: " + String((d.exception && d.exception.description) || d.text).split("\n")[0]);
+    const said = String((d.exception && d.exception.description) || d.text).split("\n")[0];
+    const lost = await hint(tabId, "act.lost", [said, a.code]);
+    throw new Error("js: " + said + (lost ? "\n" + lost : ""));
   }
   const v = r.result;
   if (v.type === "undefined") return "undefined";
