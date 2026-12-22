@@ -37,6 +37,13 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         return undo(home);
     }
     let global = flag("--register") || wisply_proto::home_var().is_none();
+    if first == "setup"
+        && global
+        && !flag("--manual")
+        && let Some(code) = from_release(home, args)
+    {
+        return code;
+    }
     let done = match first {
         "uninstall" => uninstall(home, flag("--purge"), global),
         "install" => install(home, args.get(1).map(String::as_str).unwrap_or(""), global),
@@ -52,6 +59,35 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("wisply {first}: {e}");
             ExitCode::from(1)
+        }
+    }
+}
+
+/// One downloaded program is Wisply without its small client, window and background browser. The release archive has
+/// them all, so setup goes on from there. None: this is no single download, or the archive cannot be had.
+fn from_release(home: &Path, args: &[String]) -> Option<ExitCode> {
+    let me = std::env::current_exe().ok()?;
+    if me.with_file_name(place::exe_name(place::FULL)).is_file() || me.starts_with(home) {
+        return None;
+    }
+    println!("fetching the rest of Wisply (small client, window, background browser) ...");
+    let root = match crate::update::fetch(home) {
+        Ok(root) => root,
+        Err(why) => {
+            println!("could not fetch it ({why}), going on with this one program; `wisply update` brings it later");
+            return None;
+        }
+    };
+    let ran = Command::new(root.join(place::exe_name(place::MAIN))).args(args).status();
+    let _ = fs::remove_dir_all(root.parent().unwrap_or(&root));
+    match ran {
+        Ok(status) => {
+            println!("{} is no longer needed, you can delete it", me.display());
+            Some(if status.success() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
+        Err(e) => {
+            println!("the fetched setup did not start ({e}), going on with this one program");
+            None
         }
     }
 }
@@ -139,8 +175,20 @@ fn connected(home: &Path, exe: &Path) -> Vec<String> {
 /// The files setup may change outside its own folder; they are copied before a change (`setup --undo`).
 fn watched(apps: &[&str]) -> Vec<PathBuf> {
     let mut files = vec![claude_env::settings_file(), claude::memory_file(), claude::agents_file()];
+    files.extend(crate::update::plugin_files());
     files.extend(apps.iter().flat_map(|name| agents::files(name)));
     files
+}
+
+fn claude_plugin(home: &Path) {
+    match crate::update::add_plugin(home) {
+        Some(Ok(key)) => println!("added the plugin {key} to Claude Code: restart Claude Code once to load it"),
+        Some(Err(why)) => println!(
+            "warn the Claude Code plugin is missing ({why}) -> try: claude plugin marketplace add {}, then claude plugin install wisply@wisply",
+            crate::update::REPO
+        ),
+        None => {}
+    }
 }
 
 fn claude_code(settings: &Path, home: &Path) {
@@ -271,6 +319,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
+        if full {
+            claude_plugin(home);
+        }
         if hooks::direct(&exe) {
             println!("the Wisply hooks of Claude Code start without a shell from the next session on");
         }
@@ -324,6 +375,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
     }
     if full {
         selftest(home, &exe);
+        println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
     }
     if !lines.is_empty() {
         println!("ready: try `wisply open https://example.com`");
@@ -432,6 +484,9 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     }
     if global {
         place::unregister();
+        if let Some(line) = crate::update::drop_plugin(home) {
+            println!("{line}");
+        }
         if hooks::restore() {
             println!("the Wisply hooks of Claude Code are back to the shipped file");
         }

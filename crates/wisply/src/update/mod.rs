@@ -1,19 +1,20 @@
 mod apply;
 mod auto;
 mod plugins;
-pub use plugins::{codex_dir, path_git};
+pub use plugins::{add as add_plugin, codex_dir, drop_added as drop_plugin, files as plugin_files, path_git};
 mod rc;
 mod release;
 mod restart;
 mod state;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
 
 pub use auto::{Gate, start};
 pub use rc::run as rc_here;
+pub use release::REPO;
 pub(crate) use release::unpack;
 pub use restart::{offer_line, waiting};
 pub use state::{notice, status_line};
@@ -48,6 +49,15 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         "--check" | "" => now(home, flag.is_empty()),
         other => err(format!("unknown update option '{other}' -> try: {USAGE}")),
     }
+}
+
+/// The newest release, unpacked, for a setup that began as one downloaded program.
+pub fn fetch(home: &Path) -> Result<PathBuf, String> {
+    let found = release::latest()?;
+    if release::newer(&found.version, state::VERSION) {
+        return Err(format!("the newest release is {}, older than this program", found.version));
+    }
+    release::stage(home, &found)
 }
 
 fn now(home: &Path, install: bool) -> ExitCode {

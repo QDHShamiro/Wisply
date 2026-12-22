@@ -9,8 +9,8 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    `https://github.com/QDHShamiro/Wisply/releases/latest/download/<client>` with `<client>` = `wisply.exe`
    (Windows), `wisply-macos`, `wisply-linux-x64` or `wisply-linux-arm64`, plus `SHA256SUMS.txt` from the same
    place. Compare the file's SHA-256 with its line in `SHA256SUMS.txt` and stop if it differs; on macOS/Linux
-   `chmod +x` it. The full archive of the release (`wisply-<version>-<system>`) also has the window (`wisply-ui`).
-1. Run setup with the client for this computer (`wisply setup` once it is on the PATH), with a 5 minute timeout
+   `chmod +x` it. That one file is enough: setup fetches the rest of the release (small client, window) by itself.
+1. Run setup with the client for this computer (`wisply setup` once it is on the PATH), with a 10 minute timeout
    (it ends with the self-test):
    - Windows: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply.exe" setup`
    - macOS: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply-macos" setup`
