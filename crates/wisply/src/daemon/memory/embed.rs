@@ -1,5 +1,6 @@
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,9 @@ const QUERY_PREFIX: &str = "Instruct: Given a question, find the notes that answ
 const EMBED_CHARS: usize = 1200;
 const PROBE_LOCAL: Duration = Duration::from_millis(1500);
 const PROBE_REMOTE: Duration = Duration::from_secs(3);
+/// The system itself accepts a connection for a program that listens on this PC, even while that computes. A port
+/// nobody listens on is refused at once elsewhere, but Windows tries three times and needs 2 s.
+const CONNECT_LOCAL: Duration = Duration::from_millis(150);
 const RECHECK: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(30);
 const OWN_MODEL: &str = "embed";
@@ -73,22 +77,79 @@ fn local(base: &str) -> bool {
     LOCAL_HOSTS.contains(&host) || base.contains("://[::1]")
 }
 
+fn listens(base: &str) -> bool {
+    let (scheme, rest) = base.split_once("://").unwrap_or(("http", base));
+    let host = rest.split('/').next().unwrap_or("");
+    let named = host.rsplit_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_ok());
+    let at = if named { host.to_string() } else { format!("{host}:{}", if scheme == "https" { 443 } else { 80 }) };
+    let Ok(mut all) = at.to_socket_addrs() else { return true };
+    all.any(|addr| TcpStream::connect_timeout(&addr, CONNECT_LOCAL).is_ok())
+}
+
 fn probe(base: &str) -> bool {
+    if local(base) && !listens(base) {
+        return false;
+    }
     let wait = if local(base) { PROBE_LOCAL } else { PROBE_REMOTE };
     AGENT.get(format!("{base}/v1/models")).config().timeout_global(Some(wait)).build().call().is_ok()
 }
 
-fn reachable(base: &str) -> bool {
-    let fresh =
-        STATE.lock().ok().and_then(|s| s.probed.clone()).filter(|(at, b, _)| b == base && at.elapsed() < RECHECK);
-    if let Some((_, _, ok)) = fresh {
-        return ok;
-    }
-    let ok = probe(base);
+fn note_reached(base: &str, ok: bool) {
     if let Ok(mut s) = STATE.lock() {
         s.probed = Some((Instant::now(), base.to_string(), ok));
     }
+}
+
+fn look(base: &str) -> bool {
+    let ok = probe(base);
+    note_reached(base, ok);
     ok
+}
+
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
+fn look_beside(base: &str) {
+    if LOOKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let base = base.to_string();
+    let again = move || {
+        look(&base);
+        LOOKING.store(false, Ordering::SeqCst);
+    };
+    if std::thread::Builder::new().name("embed-probe".into()).spawn(again).is_err() {
+        LOOKING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// What the last look at the set server is worth to the next question.
+#[derive(Debug, PartialEq, Eq)]
+enum Last {
+    Counts(bool),
+    /// It was off a minute ago and counts as off, so no question waits for a server that is switched off; the look
+    /// that finds it back runs beside the question.
+    OffSoFar,
+    LookFirst,
+}
+
+fn last_look(seen: Option<(Duration, bool)>) -> Last {
+    match seen {
+        Some((age, ok)) if age < RECHECK => Last::Counts(ok),
+        Some((_, false)) => Last::OffSoFar,
+        _ => Last::LookFirst,
+    }
+}
+
+fn reachable(base: &str) -> bool {
+    let seen = STATE.lock().ok().and_then(|s| s.probed.clone()).filter(|(_, b, _)| b == base);
+    match last_look(seen.map(|(at, _, ok)| (at.elapsed(), ok))) {
+        Last::Counts(ok) => ok,
+        Last::OffSoFar => {
+            look_beside(base);
+            false
+        }
+        Last::LookFirst => look(base),
+    }
 }
 
 fn own(home: &Path, wait: Duration) -> Option<String> {
@@ -187,6 +248,18 @@ pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Re
     embed_with(home, texts, if query { QUERY_PREFIX } else { "" }, budget, OWN_WAIT)
 }
 
+/// The vector of one question for a caller that can do without it, after `wait` at the latest. A model that sleeps
+/// keeps starting in the background, so it is up for the next question.
+pub fn query(home: &Path, text: &str, wait: Duration) -> Option<Vec<f32>> {
+    let (send, recv) = std::sync::mpsc::channel();
+    let (home, text) = (home.to_path_buf(), text.to_string());
+    let ask = move || {
+        let _ = send.send(embed(&home, &[text], true, wait));
+    };
+    std::thread::Builder::new().name("embed-query".into()).spawn(ask).ok()?;
+    recv.recv_timeout(wait).ok()?.ok()?.pop()
+}
+
 /// Embeds with its own instruction in front of every text, and waits at most `wait` for Wisply's own model to
 /// come up. A model that is still loading then keeps loading in the background, so the next call finds it ready.
 pub fn embed_with(
@@ -265,7 +338,10 @@ fn send(
             let why = reason(&e);
             // The own model that runs late is busy, not gone: the next question may try again.
             let busy = ours && matches!(e, ureq::Error::Timeout(_));
-            if !busy && let Ok(mut s) = STATE.lock() {
+            if !ours && local::get::installed(home, Kind::Embed) {
+                // Wisply's own model takes over at the next question, instead of words only for half a minute.
+                note_reached(base, false);
+            } else if !busy && let Ok(mut s) = STATE.lock() {
                 s.down = Some((Instant::now() + BACKOFF, why.clone()));
             }
             return Err(why);
@@ -295,6 +371,41 @@ mod tests {
         assert!(normalized(&json!([1.0, 2.0])).is_none());
         assert_eq!(shown("https://user:key@api.example.com/v1"), "api.example.com");
         assert!(local("http://127.0.0.1:9930") && local("http://localhost/v1") && !local("https://api.example.com"));
+    }
+
+    #[test]
+    fn a_closed_port_on_this_pc_is_told_in_a_moment() {
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", open.local_addr().unwrap());
+        assert!(listens(&base) && listens(&format!("{base}/v1")));
+        drop(open);
+        let asked = Instant::now();
+        assert!(!probe(&base));
+        assert!(asked.elapsed() < PROBE_LOCAL, "{:?}", asked.elapsed());
+    }
+
+    #[test]
+    fn a_server_that_was_off_costs_no_question_a_wait() {
+        let (now, old) = (Duration::from_secs(5), RECHECK + Duration::from_secs(5));
+        assert_eq!(last_look(None), Last::LookFirst);
+        assert_eq!(last_look(Some((now, true))), Last::Counts(true));
+        assert_eq!(last_look(Some((now, false))), Last::Counts(false));
+        assert_eq!(last_look(Some((old, false))), Last::OffSoFar);
+        assert_eq!(last_look(Some((old, true))), Last::LookFirst);
+    }
+
+    #[test]
+    fn a_question_that_can_do_without_waits_no_longer_than_it_said() {
+        let home = std::env::temp_dir().join(format!("wisply-embed-query-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", mute.local_addr().unwrap());
+        std::fs::write(home.join("config.json"), json!({"memory_api": base, "memory_api_embed": "m"}).to_string())
+            .unwrap();
+        let asked = Instant::now();
+        assert!(query(&home, "how long is a session", Duration::from_millis(100)).is_none());
+        assert!(asked.elapsed() < PROBE_LOCAL, "{:?}", asked.elapsed());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

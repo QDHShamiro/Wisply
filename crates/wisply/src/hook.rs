@@ -49,6 +49,7 @@ static LISTING: LazyLock<Regex> = LazyLock::new(|| {
         r"{SEGMENT}(?:ls|dir|tree|find|fd|{GIT}(?:log|ls-files|status|blame|rev-list|show-ref|branch|tag)|rg\s+(?:--files|-l)|grep\s+-[A-Za-z]*l)\b"
     ))
 });
+static NEXT_STEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?:[;\n]|&&|\|\|)\s*\S"));
 static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?(?:wisply|lighting)(?:\.exe)?\b")));
 /// Folded even when the agent asks for a part of it.
 static LOG_NAME: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?i){LOG}")));
@@ -88,7 +89,10 @@ pub fn post() {
             let _ = out_lock.flush();
             return;
         }
-        let text = crate::progress::turn_event(&root, event)
+        let text = crate::startrules::helper(&root, event);
+        let told = crate::progress::turn_event(&root, event);
+        let text = text
+            .or(told)
             .or_else(|| crate::prewarn::hint(&root, event))
             .or_else(|| crate::reads::other_event(&paths.state, event))
             .or_else(|| crate::goalbrake::hint(&root, event));
@@ -297,6 +301,13 @@ fn bash(
     }
 }
 
+/// Lines around each hit (`-A`, `-B`, `-C`) are the AI's own pick, like `sed -n` in a shell. When they were cut, the
+/// file was opened again after 48 to 88 % of the searches, and after 17 to 25 % when they stayed.
+fn asked_around(input: &Value) -> bool {
+    let lines = |v: &Value| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).unwrap_or(0.0);
+    ["-A", "-B", "-C", "context"].iter().any(|key| lines(&input[*key]) > 0.0)
+}
+
 fn text_tool(
     event: &mut Value,
     tool: &str,
@@ -313,7 +324,11 @@ fn text_tool(
     if chars <= MIN_CHARS {
         return act(entry, "small");
     }
-    let done = squeeze_tool(tool, &text);
+    let done = if tool == "Grep" && asked_around(&event["tool_input"]) {
+        squeeze_command(&text, false).ok()
+    } else {
+        squeeze_tool(tool, &text)
+    };
     if Instant::now() > deadline {
         return act(entry, "slow");
     }
@@ -407,6 +422,12 @@ fn exact(cmd: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// More steps follow the first one that shows a text. What they print stands at the end of the output.
+fn goes_on(cmd: &str) -> bool {
+    let texts = [&FILE_READ, &DIFF, &LISTING].into_iter().filter_map(|shows| shows.find(cmd));
+    texts.map(|text| text.end()).min().is_some_and(|end| NEXT_STEP.is_match(&cmd[end..]))
 }
 
 /// `ssh host "cat f"`: a quote stands before the command of the other computer, so it is judged from there on.

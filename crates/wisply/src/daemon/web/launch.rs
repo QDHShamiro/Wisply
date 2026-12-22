@@ -20,6 +20,9 @@ const RUNNING_WAIT: f64 = 6.0;
 const RECONNECT_GRACE: f64 = 2.5;
 const OWN_RETRY: f64 = 300.0;
 
+const LOAD_IT: &str =
+    "wisply setup (loads the extension), then the same command again; a plain page also works with curl";
+
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_STARTING: Mutex<()> = Mutex::new(());
 
@@ -149,6 +152,17 @@ wisply browser show | hide | use <name>|auto | list | add <name> <exe> [extensio
     }
 }
 
+/// What helps when Wisply's own browser stays closed: another one only when it is really connected, else the AI
+/// tries one browser after the other and ends at the same manual step.
+fn no_own(other: Option<&str>) -> Fail {
+    match other {
+        Some(name) => {
+            Fail::hint("the Wisply browser did not start", format!("wisply browser use auto (goes on in {name})"))
+        }
+        None => Fail::hint("the Wisply browser did not start and no other browser has the Wisply extension", LOAD_IT),
+    }
+}
+
 pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
     let pref = browser_pref(d);
     if (pref == "auto" || pref == OWN)
@@ -157,7 +171,7 @@ pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
         return Ok(host);
     }
     if pref == OWN {
-        return Err(Fail::hint("the Wisply browser did not start", "wisply browser use auto (falls back to Brave)"));
+        return Err(no_own(d.hosts.other().map(|h| h.brand.clone()).as_deref()));
     }
     if let Some(host) = d.hosts.pick(&pref, false)? {
         return Ok(host);
@@ -192,18 +206,14 @@ fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result
         let Some(exe) = browser_exe(name) else { continue };
         if running(&exe) {
             return wait_host(RUNNING_WAIT, find).ok_or_else(|| {
-                Fail::hint(
-                    format!("{name} is open but the Wisply extension is not connected"),
-                    "wisply setup (loads the extension), then wisply status",
-                )
+                Fail::hint(format!("{name} is open but the Wisply extension is not connected"), LOAD_IT)
             });
         }
         start_browser(d, &exe);
-        return wait_host(BROWSER_START_WAIT, find).ok_or_else(|| {
-            Fail::hint(format!("started {name} but the Wisply extension did not connect"), "wisply setup")
-        });
+        return wait_host(BROWSER_START_WAIT, find)
+            .ok_or_else(|| Fail::hint(format!("started {name} but the Wisply extension did not connect"), LOAD_IT));
     }
-    Err(Fail::hint("no browser with the Wisply extension is connected", "wisply setup"))
+    Err(Fail::hint("no browser with the Wisply extension is connected", LOAD_IT))
 }
 
 fn wait_host(wait: f64, find: impl Fn() -> Option<Arc<Host>>) -> Option<Arc<Host>> {
@@ -286,5 +296,22 @@ fn start_browser(d: &Daemon, exe: &Path) {
         crate::spawn::detached(Path::new("/usr/bin/open"), &["-a", &app], &d.home, &log);
     } else {
         crate::spawn::detached(exe, &[], dir, &log);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_own_browser_names_another_one_only_when_it_is_connected() {
+        let said = |other| {
+            let fail = no_own(other);
+            format!("{} -> {}", fail.msg, fail.hint.unwrap_or_default())
+        };
+        assert!(said(Some("edge")).contains("wisply browser use auto (goes on in edge)"), "{}", said(Some("edge")));
+        let alone = said(None);
+        assert!(alone.contains("no other browser has the Wisply extension"), "{alone}");
+        assert!(alone.contains("wisply setup") && !alone.contains("use auto"), "{alone}");
     }
 }

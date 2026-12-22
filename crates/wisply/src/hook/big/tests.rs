@@ -54,6 +54,22 @@ fn a_long_file_comes_as_a_page_that_says_how_to_go_on() {
 }
 
 #[test]
+fn what_the_last_steps_print_stands_at_the_end_of_the_page() {
+    let paths = scratch("steps");
+    let text = source(2000) + "RUN\nall rows fine\nEXIT=0\n";
+    let view = |cmd: &str| shown(&paths, &session(false), cmd, &text).expect("a page");
+    let steps = view("cat src/table.rs; echo RUN; node check.js; echo EXIT=$?");
+    assert!(steps.chars().count() < 29_000 && steps.ends_with("\nRUN\nall rows fine\nEXIT=0"), "{steps}");
+    let lines: Vec<&str> = steps.lines().collect();
+    let note = lines.iter().position(|l| l.starts_with("[wisply] lines ")).unwrap();
+    let last: usize = lines[note].split(['-', ' ']).nth(3).unwrap().replace(',', "").parse().unwrap();
+    assert_eq!(Some(lines[note - 1]), text.lines().nth(note - 1), "the start is whole");
+    assert_eq!(Some(lines[note + 1]), text.lines().nth(last), "and so is the end: {}", lines[note]);
+    let alone = view("cd app && cat src/table.rs");
+    assert!(alone.lines().last().unwrap().starts_with("[wisply] lines "), "a file is read on from its start");
+}
+
+#[test]
 fn a_long_log_or_search_comes_in_short_with_the_saved_file_named() {
     let paths = scratch("short");
     let log = big_log().repeat(4);
@@ -118,19 +134,19 @@ fn lines_are_cleaned_clipped_and_counted_as_in_the_file() {
     let long = "x".repeat(2500);
     let text = format!("a\r\n\n\x1b[31mred\x1b[0m\n10 %\r20 %\n{long}\nend\n");
     assert_eq!(
-        page(&text, None, 28_000, "C:/f.txt"),
+        page(&text, None, 28_000, 0, "C:/f.txt"),
         format!(
             "a\n\nred\n20 %\n{}... (+500 chars)\nend\n[wisply] lines cut at 2,000 characters, all of it: C:/f.txt",
             &long[..2000]
         )
     );
-    let small = page(&text, None, 12, "f");
+    let small = page(&text, None, 12, 0, "f");
     assert_eq!(
         small,
         "a\n\nred\n20 %\n[wisply] lines 5-6 left out (~626 tokens). Go on with Read, offset 5, limit 1: f"
     );
-    assert_eq!(page("a\nb\n", None, 28_000, "f"), "a\nb");
-    let start = page("a\nb\nc", Some(52_000_000), 4, "f");
+    assert_eq!(page("a\nb\n", None, 28_000, 0, "f"), "a\nb");
+    let start = page("a\nb\nc", Some(52_000_000), 4, 0, "f");
     assert_eq!(
         start,
         "a\nb\n[wisply] line 3 and all after it left out (52 MB in all). Go on with Read, offset 3, limit 1: f"

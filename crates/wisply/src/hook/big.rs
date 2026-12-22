@@ -2,7 +2,7 @@
 //! the first 2 KB, so the next calls look into that file (160 of 207 real cases). Here the model gets a useful part at
 //! once: the start of a text it wanted to read, or the short form of a log, a search or JSON.
 
-use super::{Paths, answer, head, held, kept_ref, slashed, top, untouchable};
+use super::{Paths, answer, goes_on, head, held, kept_ref, slashed, top, untouchable};
 use serde_json::{Map, Value, json};
 use std::fs::{self, File};
 use std::io::Read;
@@ -16,6 +16,8 @@ use wisply_squeeze::{Squeezed, clean, commas, decode, squeeze_command};
 const PAGE_CHARS: usize = 28_000;
 /// A list of files or commits is narrowed down and not read to its end.
 const LIST_CHARS: usize = 12_000;
+/// Of these the end of the output, when it comes from later steps of the same command.
+const END_CHARS: usize = 4000;
 /// With a lower limit in Claude Code's settings the page shrinks too, down to this.
 const LEAST_CHARS: usize = 4000;
 const LINE_CHARS: usize = 2000;
@@ -80,7 +82,8 @@ pub fn reply(event: &mut Value, paths: &Paths, wait: Duration, entry: &mut Map<S
         Some(s) => top(s, &file) + &s.body,
         None => {
             let room = if kept == Some("listing") { room.min(LIST_CHARS) } else { room };
-            page(&text, (!whole).then_some(bytes), room, &slashed(&file))
+            let end = if whole && goes_on(&cmd) { END_CHARS.min(room / 4) } else { 0 };
+            page(&text, (!whole).then_some(bytes), room, end, &slashed(&file))
         }
     };
     entry.insert("out".into(), json!(view.chars().count()));
@@ -122,14 +125,30 @@ fn clip(line: &str) -> (String, bool) {
     }
 }
 
-/// Whole lines from the start, then how to go on. The line numbers are those of the saved file. `Read` opens that file
-/// without asking the user, a shell command on it may be refused.
-fn page(text: &str, cut_at: Option<u64>, room: usize, file: &str) -> String {
+/// The last whole lines that fit into `most` characters.
+fn last_lines(lines: &[&str], most: usize, clipped: &mut bool) -> Vec<String> {
+    let (mut out, mut used) = (Vec::new(), 0);
+    for line in lines.iter().rev() {
+        let (line, long) = clip(line);
+        used += line.chars().count() + 1;
+        if used > most {
+            break;
+        }
+        *clipped |= long;
+        out.push(line);
+    }
+    out.reverse();
+    out
+}
+
+/// Whole lines from the start, then how to go on, then the last `end` characters. The line numbers are those of the
+/// saved file. `Read` opens that file without asking the user, a shell command on it may be refused.
+fn page(text: &str, cut_at: Option<u64>, room: usize, end: usize, file: &str) -> String {
     let (mut out, mut used, mut shown, mut clipped) = (String::new(), 0, 0, false);
     for line in text.lines() {
         let (line, long) = clip(line);
         let chars = line.chars().count() + 1;
-        if used + chars > room {
+        if used + chars > room - end {
             break;
         }
         used += chars;
@@ -138,10 +157,16 @@ fn page(text: &str, cut_at: Option<u64>, room: usize, file: &str) -> String {
         out.push_str(&line);
         out.push('\n');
     }
-    let rest: Vec<usize> = text.lines().skip(shown).map(|l| l.chars().count() + 1).collect();
+    let mut rest: Vec<&str> = text.lines().skip(shown).collect();
+    let ending = last_lines(&rest, end, &mut clipped);
+    rest.truncate(rest.len() - ending.len());
+    let ending = ending.join("\n");
+    let rest: Vec<usize> = rest.into_iter().map(|l| l.chars().count() + 1).collect();
     let long = if clipped { format!("lines cut at {} characters", commas(LINE_CHARS)) } else { String::new() };
     if rest.is_empty() && cut_at.is_none() {
-        return if clipped { format!("{out}[wisply] {long}, all of it: {file}") } else { out.trim_end().to_owned() };
+        out.push_str(&ending);
+        let out = out.trim_end();
+        return if clipped { format!("{out}\n[wisply] {long}, all of it: {file}") } else { out.to_owned() };
     }
     let next = shown + 1;
     let mut used = 0;
@@ -160,7 +185,8 @@ fn page(text: &str, cut_at: Option<u64>, room: usize, file: &str) -> String {
         ),
     };
     let long = if clipped { format!(", {long}") } else { long };
-    format!("{out}[wisply] {left}{long}. Go on with Read, offset {next}, limit {limit}: {file}")
+    let ending = if ending.is_empty() { ending } else { format!("\n{ending}") };
+    format!("{out}[wisply] {left}{long}. Go on with Read, offset {next}, limit {limit}: {file}{ending}")
 }
 
 #[cfg(test)]

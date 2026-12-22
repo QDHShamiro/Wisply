@@ -266,33 +266,48 @@ read, and each trip re-reads the whole chat. `wisply scout "<question>"` does th
 
 ```
 $ wisply scout "where does the job helper strip session variables before it starts claude"
-ANSWER: The helper strips session variables in `clean_env`, which `start` calls right before spawning claude. The
-list of variables to remove is the `SESSION_VARS` constant.
+ANSWER: The helper's `clean_env` removes nine session variables (SESSION_VARS, from CLAUDECODE to
+CLAUDE_CODE_CHILD_NOTES_DIR) from the child command, and also removes ANTHROPIC_BASE_URL when it points at the local
+auto port (default 47851). It is called in `start` just before the process is spawned.
 PLACES:
-crates/wisply/src/job/helper.rs:139-152  clean_env: removes session vars, conditionally ANTHROPIC_BASE_URL, sets WISPLY_JOB
-crates/wisply/src/job/helper.rs:230-242  start: builds cmd, calls clean_env at line 237
-crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to remove
+crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to strip
+crates/wisply/src/job/helper.rs:139-152  clean_env: removes each session var, plus local ANTHROPIC_BASE_URL, sets WISPLY_JOB
+crates/wisply/src/job/helper.rs:230-237  start calls clean_env right before spawning the helper
+CODE crates/wisply/src/job/helper.rs:27-37:
+const SESSION_VARS: [&str; 9] = [
+    "CLAUDECODE",
+    ...
+];
 KEY LINES:
 crates/wisply/src/job/helper.rs:140: for var in SESSION_VARS {
 crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
-(scout: haiku, 6.2 s, $0.0016, 6 searches)
+(scout: haiku, 4.5 s, $0.0036, 6 searches)
 ```
 
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
 2. **Code map:** a plain where-question with one clear name ("where is `read_event` defined") is answered from the
    map, without any model.
-3. **Helper:** otherwise Haiku (effort low, read-only tools, $0.30 cap) or Codex with `--with codex` searches, with the
-   map's best matches as hints. Wisply reads every named file, drops places past the end and quoted lines that are not
-   there, and fixes line numbers that are off by a little. A complete answer is kept as a `code` note.
+3. **Helper:** otherwise Wisply searches by itself, in about 0.1 s, and gives Haiku (effort low, no tools, $0.30 cap)
+   the question with the file names and the best places. Haiku answers or names what to look for next, at most three
+   times. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
+   past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
+   carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
+
+With `--dir <folder>` the search stays in that folder. Asked from outside of a project, scout takes the project that the
+question names and puts `in <folder>:` above the answer.
 
 The session start tells the AI about it in one line (`wisply config scout_hint off`). Another line names what lies in
 the working folder (project kind, files, test command), so the first calls are not spent on `ls` and `cat Cargo.toml`
-(`wisply config folder_hint off`). `wisply tokens` counts the answers and estimates the round trips saved.
+(`wisply config folder_hint off`), and one asks for short answers to you: the result first, no recap of the steps
+(`wisply config short_answers off`). A helper it starts (a subagent) hears the scout line too, and the one about several
+steps in one call. `wisply tokens` counts the answers and estimates the round trips saved.
 
-Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
-test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
-answer 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question took 11 turns and
-$0.009 by grep and read, and 5 turns and $0.005 with scout first.
+Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 49
+questions about Wisply, Python's standard library, ten Rust crates, five Python packages and one closed project, the
+first place was the right one 44 to 46 times and one of the places 47 or 48 times (two rounds), in 5.8 s and for $0.002
+on average. The 15 of them that were written before the first try took 15.1 s with 5.7.0 and 4.7 s now, as accurate as
+before. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first.
 
 ### The window
 
@@ -372,7 +387,7 @@ wisply config auto_pick off      # hide the "Wisply Auto" entry in /model (on by
 The "Wisply Auto" entry in `/model` lets Wisply pick model and effort per task: Haiku for small chat, Sonnet with low,
 medium or high effort for everyday work, Opus with high or xhigh for hard work, never max. A plain "yes, go on" keeps
 the level of the task, failing tool calls move it up, and in a big context the model stays so the prompt cache is not
-thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus | effort:XHIGH`.
+thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus xhigh`.
 `/effort` has no auto entry (Claude Code fixes that list); with Wisply Auto picked, Wisply sets the effort itself. Its
 benchmark on real tasks has not run yet, so it only works when you choose it. If the
 Weiche cannot start, the base URL is taken out of the Claude settings again.
@@ -1019,7 +1034,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`), the full text behind every Headroom
+memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and

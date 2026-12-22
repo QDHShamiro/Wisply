@@ -126,9 +126,11 @@ fn slug(root: &Path) -> String {
 impl Index {
     /// Opens the map of a project. A new one starts as a copy of the map of another worktree of the same repo.
     pub fn open(home: &Path, root: &Path) -> rusqlite::Result<Index> {
-        if !map_file(home, root).exists() {
+        let map = map_file(home, root);
+        if !map.exists() {
             seed(home, root);
         }
+        crate::tidy::mark(&map);
         Index::at(home, root)
     }
 
@@ -146,6 +148,11 @@ impl Index {
         if version.as_deref() != Some(BAG_VERSION) {
             db.execute("delete from files", [])?;
             db.execute("insert or replace into meta(k, v) values ('bag', ?1)", [BAG_VERSION])?;
+        }
+        let (path, stored) =
+            (root.to_string_lossy(), db.query_row("select v from meta where k = 'root'", [], |r| r.get(0)));
+        if stored.ok().is_none_or(|v: String| v != path) {
+            db.execute("insert or replace into meta(k, v) values ('root', ?1)", [path.as_ref()])?;
         }
         let _ = configure(&PackConfig { cache_dir: Some(dir.join("parsers")), ..PackConfig::default() });
         Ok(Index { root: root.to_path_buf(), db, left: 0, listed: None, lex: None })
@@ -385,12 +392,15 @@ fn clean_blobs(root: &Path) -> HashMap<String, String> {
     staged.split('\0').filter_map(one).collect()
 }
 
-fn git_files(root: &Path, args: &[&str], skip: &[&str]) -> Option<Vec<String>> {
+/// Which file names a listing keeps.
+type Keep<'a> = &'a dyn Fn(&str) -> bool;
+
+fn git_files(root: &Path, args: &[&str], skip: &[&str], keep: Keep) -> Option<Vec<String>> {
     let names = git(root, &[&["ls-files", "-z"], args, &["."]].concat())?;
     Some(
         names
             .split('\0')
-            .filter(|n| !n.is_empty() && lang_of(n).is_some())
+            .filter(|n| !n.is_empty() && keep(n))
             .filter(|n| {
                 let parts: Vec<&str> = n.split('/').collect();
                 !parts[..parts.len() - 1].iter().any(|p| skip.contains(p))
@@ -400,34 +410,47 @@ fn git_files(root: &Path, args: &[&str], skip: &[&str]) -> Option<Vec<String>> {
     )
 }
 
-fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+/// Collects the files below `dir`; false when `until` came first.
+fn walk(root: &Path, dir: &Path, keep: Keep, until: Option<Instant>, found: &mut Vec<String>) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else { return true };
     for entry in entries.flatten() {
+        if until.is_some_and(|t| Instant::now() >= t) {
+            return false;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                walk(root, &path, found);
+            if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') && !walk(root, &path, keep, until, found) {
+                return false;
             }
-        } else if lang_of(&name).is_some()
+        } else if keep(&name)
             && let Ok(rel) = path.strip_prefix(root)
         {
             found.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
+    true
+}
+
+/// The files of a project that `keep` wants: from git with everything it ignores left out, else from its folders.
+/// `None` when walking the folders took longer than `until`.
+pub fn files(root: &Path, keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
+    let kept: Vec<&str> = SKIP_DIRS.iter().filter(|d| !OUTPUT_DIRS.contains(d)).copied().collect();
+    let tracked = git_files(root, &["-c"], &kept, keep);
+    let loose = git_files(root, &["-o", "--exclude-standard"], SKIP_DIRS, keep);
+    if let (Some(mut a), Some(b)) = (tracked, loose) {
+        a.extend(b);
+        // Git knows no file of a folder it ignores as a whole, like one package in `node_modules`.
+        if !a.is_empty() || root.join(".git").exists() {
+            return Some(a);
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, root, keep, until, &mut found).then_some(found)
 }
 
 pub fn listing(root: &Path) -> Vec<String> {
-    let kept: Vec<&str> = SKIP_DIRS.iter().filter(|d| !OUTPUT_DIRS.contains(d)).copied().collect();
-    let tracked = git_files(root, &["-c"], &kept);
-    let loose = git_files(root, &["-o", "--exclude-standard"], SKIP_DIRS);
-    if let (Some(mut a), Some(b)) = (tracked, loose) {
-        a.extend(b);
-        return a;
-    }
-    let mut found = Vec::new();
-    walk(root, root, &mut found);
-    found
+    files(root, &|name| lang_of(name).is_some(), None).unwrap_or_default()
 }
 
 #[cfg(test)]

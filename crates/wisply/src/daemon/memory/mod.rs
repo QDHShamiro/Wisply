@@ -5,7 +5,7 @@ pub mod chain;
 pub mod chat;
 pub mod coach;
 mod coach_read;
-mod code;
+pub(crate) mod code;
 mod cold;
 mod early;
 pub mod embed;

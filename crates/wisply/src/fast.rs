@@ -34,6 +34,8 @@ mod reads;
 mod readstate;
 #[path = "readview.rs"]
 mod readview;
+#[path = "startrules.rs"]
+mod startrules;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -112,6 +114,8 @@ fn main() -> ExitCode {
     let first = raw.first().map(String::as_str).unwrap_or("");
     if let Some(root) = env::var_os("CLAUDE_PLUGIN_ROOT").map(PathBuf::from) {
         if raw.is_empty() {
+            // A Claude Code that does not know `args` starts the bare program: it gets the shell lines back.
+            settle_hooks(&root);
             return ExitCode::SUCCESS;
         }
         if HOOK_WORDS.contains(&first)

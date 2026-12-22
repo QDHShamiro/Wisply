@@ -2,7 +2,6 @@ pub use super::turn::Clock;
 
 const STEP_SHOWN: usize = 36;
 const LAST_SHOWN: usize = 28;
-const BAR_CELLS: usize = 10;
 const LABEL: &str = "task ";
 const MIDWAY_AT: i64 = 34;
 const LATE_AT: i64 = 67;
@@ -13,6 +12,7 @@ const LATE: u8 = 70;
 const BRIGHT: u8 = 252;
 const GREY: u8 = 245;
 const DIM: u8 = 238;
+const BAR_CELLS: usize = 10;
 
 fn short(text: &str, max: usize, ascii: bool) -> String {
     if text.chars().count() <= max {
@@ -51,11 +51,22 @@ fn shade(percent: i64) -> u8 {
     }
 }
 
-fn bar(percent: i64) -> String {
-    let filled = usize::try_from(percent.clamp(0, 100)).unwrap_or(0) * BAR_CELLS / 100;
-    let cells =
-        format!("{}{}", paint(shade(percent), &"=".repeat(filled)), paint(DIM, &"-".repeat(BAR_CELLS - filled)));
-    format!("{}[{cells}]", paint(GREY, LABEL))
+/// `filled` of ten cells as one thin line, the rest of it dark.
+pub fn cells(filled: usize, color: u8, ascii: bool) -> String {
+    let (full, empty) = if ascii { ("=", "-") } else { ("\u{2501}", "\u{2500}") };
+    let filled = filled.min(BAR_CELLS);
+    let mut out = String::new();
+    for (cell, count, color) in [(full, filled, color), (empty, BAR_CELLS - filled, DIM)] {
+        if count > 0 {
+            out.push_str(&paint(color, &cell.repeat(count)));
+        }
+    }
+    out
+}
+
+fn bar(percent: i64, ascii: bool) -> String {
+    let filled = usize::try_from(percent.clamp(0, 100)).unwrap_or(0) / 10;
+    format!("{}{}", paint(GREY, LABEL), cells(filled, shade(percent), ascii))
 }
 
 fn span(secs: u64, exact: bool) -> String {
@@ -118,7 +129,7 @@ pub fn step(text: &str, phase: crate::pyramid::Phase) -> String {
 pub fn draw(percent: Option<i64>, count: &str, text: &str, last: Option<&str>, ascii: bool) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(percent) = percent {
-        parts.push(bar(percent));
+        parts.push(bar(percent, ascii));
         parts.push(paint(shade(percent), &format!("{percent}%")));
     }
     if !count.is_empty() {
