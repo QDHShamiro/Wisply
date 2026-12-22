@@ -1,7 +1,8 @@
+use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Language, Node, Parser};
 
 const CALLS: &[&str] = &[
     "call",
@@ -26,6 +27,45 @@ static DEF: LazyLock<Regex> = LazyLock::new(|| {
     .expect("def")
 });
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_]\w*").expect("word"));
+
+/// What a kind of node is for the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Class {
+    Other,
+    Def,
+    Impl,
+    Call,
+}
+
+fn class_of(kind: &str) -> Class {
+    if DEF.is_match(kind) {
+        Class::Def
+    } else if kind == "impl_item" {
+        Class::Impl
+    } else if CALLS.contains(&kind) {
+        Class::Call
+    } else {
+        Class::Other
+    }
+}
+
+/// A parser that knows every kind of node of its language by number, so a node costs one look into a table.
+pub struct Reader {
+    parser: Parser,
+    classes: Vec<Class>,
+    callee: Vec<NonZeroU16>,
+}
+
+impl Reader {
+    pub fn new(language: &Language) -> Option<Reader> {
+        let mut parser = Parser::new();
+        parser.set_language(language).ok()?;
+        let kinds = 0..u16::try_from(language.node_kind_count()).unwrap_or(u16::MAX);
+        let classes = kinds.map(|id| language.node_kind_for_id(id).map_or(Class::Other, class_of)).collect();
+        let callee = CALLEE_FIELDS.iter().filter_map(|f| language.field_id_for_name(f)).collect();
+        Some(Reader { parser, classes, callee })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Def {
@@ -56,13 +96,34 @@ fn name_of(node: Node, data: &[u8]) -> String {
     text(named, data).to_string()
 }
 
-fn callee(node: Node, data: &[u8]) -> String {
-    for field in CALLEE_FIELDS {
-        if let Some(n) = node.child_by_field_name(field) {
-            return WORD.find_iter(text(Some(n), data)).last().map(|m| m.as_str().to_string()).unwrap_or_default();
-        }
+/// The last word of a text, like `load` in `self.store.load`.
+fn last_word(text: &str) -> &str {
+    if !text.is_ascii() {
+        return WORD.find_iter(text).last().map_or("", |m| m.as_str());
     }
-    String::new()
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let bytes = text.as_bytes();
+    let mut end = bytes.len();
+    while let Some(last) = bytes[..end].iter().rposition(word) {
+        let from = bytes[..last].iter().rposition(|b| !word(b)).map_or(0, |i| i + 1);
+        if let Some(skip) = bytes[from..=last].iter().position(|b| !b.is_ascii_digit()) {
+            return &text[from + skip..=last];
+        }
+        end = from;
+    }
+    ""
+}
+
+fn callee(node: Node, data: &[u8], fields: &[NonZeroU16]) -> String {
+    let named = fields.iter().find_map(|f| node.child_by_field_id(f.get()));
+    named.map(|n| last_word(text(Some(n), data)).to_string()).unwrap_or_default()
+}
+
+/// The first line of a node, without reading the rest of a long one.
+fn first_line<'a>(node: Node, data: &'a [u8]) -> &'a str {
+    let whole = data.get(node.byte_range()).unwrap_or_default();
+    let line = whole.split(|b| *b == b'\n').next().unwrap_or_default();
+    std::str::from_utf8(line).unwrap_or("").trim()
 }
 
 fn callee_type(node: Node, data: &[u8]) -> String {
@@ -70,43 +131,61 @@ fn callee_type(node: Node, data: &[u8]) -> String {
     WORD.find_iter(text(Some(n), data)).next().map(|m| m.as_str().to_string()).unwrap_or_default()
 }
 
-pub fn extract(parser: &mut Parser, data: &[u8]) -> (Vec<Def>, Vec<Ref>) {
-    let Some(tree) = parser.parse(data, None) else { return (Vec::new(), Vec::new()) };
+pub fn extract(reader: &mut Reader, data: &[u8]) -> (Vec<Def>, Vec<Ref>) {
     let (mut defs, mut refs) = (Vec::new(), Vec::new());
-    let mut stack = vec![(tree.root_node(), String::new())];
-    while let Some((node, owner)) = stack.pop() {
-        let mut here = owner.clone();
-        let kind = node.kind();
-        if DEF.is_match(kind) {
-            let name = name_of(node, data);
-            if !name.is_empty() {
-                let first = text(Some(node), data).lines().next().unwrap_or("").trim();
-                defs.push(Def {
-                    name: name.clone(),
-                    kind: kind.split('_').next().unwrap_or(kind).to_string(),
-                    line: node.start_position().row as i64 + 1,
-                    end: node.end_position().row as i64 + 1,
-                    parent: owner.clone(),
-                    sig: first.chars().take(SIG_CHARS).collect(),
-                });
-                here = name;
+    let Some(tree) = reader.parser.parse(data, None) else { return (defs, refs) };
+    let mut cursor = tree.walk();
+    // The definitions around the place the walk is at, each with how deep it lies.
+    let mut around: Vec<(usize, String)> = Vec::new();
+    let mut depth = 0;
+    loop {
+        let node = cursor.node();
+        let class = reader.classes.get(usize::from(node.kind_id())).copied().unwrap_or(Class::Other);
+        let owner = || around.last().map(|(_, name)| name.clone()).unwrap_or_default();
+        let line = |row: usize| row as i64 + 1;
+        let inside = match class {
+            Class::Other => String::new(),
+            Class::Impl => callee_type(node, data),
+            Class::Def => {
+                let (name, kind) = (name_of(node, data), node.kind());
+                if !name.is_empty() {
+                    defs.push(Def {
+                        name: name.clone(),
+                        kind: kind.split('_').next().unwrap_or(kind).to_string(),
+                        line: line(node.start_position().row),
+                        end: line(node.end_position().row),
+                        parent: owner(),
+                        sig: first_line(node, data).chars().take(SIG_CHARS).collect(),
+                    });
+                }
+                name
             }
-        } else if kind == "impl_item" {
-            let owner_type = callee_type(node, data);
-            if !owner_type.is_empty() {
-                here = owner_type;
+            Class::Call => {
+                let name = callee(node, data, &reader.callee);
+                if !name.is_empty() {
+                    refs.push(Ref { name, line: line(node.start_position().row), caller: owner() });
+                }
+                String::new()
             }
-        } else if CALLS.contains(&kind) {
-            let name = callee(node, data);
-            if !name.is_empty() {
-                refs.push(Ref { name, line: node.start_position().row as i64 + 1, caller: owner.clone() });
-            }
+        };
+        if !inside.is_empty() {
+            around.push((depth, inside));
         }
-        let mut cursor = node.walk();
-        let kids: Vec<Node> = node.children(&mut cursor).collect();
-        stack.extend(kids.into_iter().rev().map(|k| (k, here.clone())));
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            around.pop_if(|(at, _)| *at == depth);
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return (defs, refs);
+            }
+            depth -= 1;
+        }
     }
-    (defs, refs)
 }
 
 #[cfg(test)]
@@ -116,10 +195,38 @@ mod tests {
     #[test]
     fn definitions_match_2x_node_names() {
         for kind in ["function_definition", "class_declaration", "function_item", "method_declaration", "mod_item"] {
-            assert!(DEF.is_match(kind), "{kind}");
+            assert_eq!(class_of(kind), Class::Def, "{kind}");
         }
-        for kind in ["call_expression", "identifier", "function_type", "class_body"] {
-            assert!(!DEF.is_match(kind), "{kind}");
+        for (kind, class) in [
+            ("call_expression", Class::Call),
+            ("impl_item", Class::Impl),
+            ("identifier", Class::Other),
+            ("function_type", Class::Other),
+            ("class_body", Class::Other),
+        ] {
+            assert_eq!(class_of(kind), class, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_last_word_is_the_one_the_pattern_finds() {
+        for text in [
+            "self.store.load",
+            "load",
+            "Vec::<u8>::new",
+            "a.b2",
+            "x.2y",
+            "f(1)(22)",
+            "a . b \n",
+            "_",
+            "7_a",
+            "42",
+            "",
+            "größe.lies",
+            "obj.größe",
+        ] {
+            let slow = WORD.find_iter(text).last().map_or("", |m| m.as_str());
+            assert_eq!(last_word(text), slow, "{text}");
         }
     }
 }

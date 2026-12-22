@@ -271,6 +271,10 @@ $ wisply code impact --tests           what my current changes touch, and which 
 The answer is a few lines of text with file and line. The AI opens only the files it names. A graph of the same map
 (notes and code, per project) is in the window.
 
+The first question about a project reads all of it, in the background and with several threads: 1.2 s for this repo (965
+files). A project with thousands of files on a slow disk can take longer than 30 seconds. Then the answer comes after 2
+seconds from what is read so far and says how many files are missing and when they are in.
+
 Measured against grep on Wisply's own code (641 Rust files and their JavaScript, TypeScript, Dart and Markdown), for 10
 function names: `wisply code <name>` printed 5,126 characters in all (about 1,300 tokens), `rg -n -w <name>` printed
 439,350. Most of that is one name, `refresh`, which rg also finds in two minified web bundles. Without it, it is 3,934

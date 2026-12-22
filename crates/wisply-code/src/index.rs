@@ -1,18 +1,19 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::channel;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use rusqlite::{Connection, params};
-use tree_sitter::Parser;
+use rusqlite::{Connection, Transaction, params};
 use tree_sitter_language_pack::{PackConfig, configure, download, get_language};
 
-use super::docs::{extract_text, is_text};
-use super::extract::extract;
+use super::docs::is_text;
+use super::extract::Reader;
 use super::find::Lex;
-use super::words::bag;
+use super::read::{Got, Pace, Page, Todo, by_folder, read};
 
 const LANGS: &[(&str, &str)] = &[
     ("java", "java"),
@@ -64,10 +65,12 @@ const SKIP_DIRS: &[&str] = &[
     "obj",
 ];
 const OUTPUT_DIRS: &[&str] = &["target", "build", "out", "dist", "bin", "obj"];
-const MAX_BYTES: u64 = 600_000;
+pub(crate) const MAX_BYTES: u64 = 600_000;
 const RETRY: Duration = Duration::from_secs(600);
 const DOWNLOAD_PAUSE: Duration = Duration::from_secs(1);
-const LIST_TTL: Duration = Duration::from_secs(3);
+/// So often a long reading saves what it has.
+const SAVE: Duration = Duration::from_millis(500);
+const LOOSE: &[&str] = &["-o", "--exclude-standard"];
 /// From this many changed files on, git is asked which of them hold a text the map already knows.
 const ASK_GIT: usize = 30;
 /// After a checkpoint the log file of a map shrinks back to this size.
@@ -85,7 +88,6 @@ create table if not exists vecs(id integer primary key, v blob);
 create table if not exists meta(k text primary key, v text);
 ";
 const BAG_VERSION: &str = "1";
-const BAG_LINES: i64 = 40;
 
 static FAILED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -93,12 +95,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The time and the git blob of each file in a map.
+type Have = HashMap<String, (f64, String)>;
+
 pub struct Index {
     pub root: PathBuf,
     pub db: Connection,
+    /// So many files are not in the map because there is no parser for them.
     pub left: usize,
-    listed: Option<(Instant, Vec<String>)>,
-    pub(crate) lex: Option<Lex>,
+    lex: Option<(i64, Lex)>,
 }
 
 pub fn lang_of(path: &str) -> Option<&'static str> {
@@ -141,6 +146,8 @@ impl Index {
         db.busy_timeout(Duration::from_secs(15))?;
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "journal_size_limit", WAL_KEEP)?;
+        // Without a wait for the disk at every save: after a power cut the map only misses its last files.
+        db.pragma_update(None, "synchronous", "normal")?;
         db.execute_batch(SCHEMA)?;
         let _ = db.execute("alter table symbols add column bag text default ''", []);
         let _ = db.execute("alter table files add column blob text default ''", []);
@@ -155,110 +162,166 @@ impl Index {
             db.execute("insert or replace into meta(k, v) values ('root', ?1)", [path.as_ref()])?;
         }
         let _ = configure(&PackConfig { cache_dir: Some(dir.join("parsers")), ..PackConfig::default() });
-        Ok(Index { root: root.to_path_buf(), db, left: 0, listed: None, lex: None })
+        Ok(Index { root: root.to_path_buf(), db, left: 0, lex: None })
     }
 
-    pub fn refresh(&mut self, budget: Option<Duration>) -> rusqlite::Result<usize> {
+    /// Brings the map up to date and says how many files changed.
+    pub fn refresh(&mut self) -> rusqlite::Result<usize> {
+        self.refresh_at(Pace::default, |_, _| ())
+    }
+
+    /// The same at a given pace. `told` hears how many files are read and how many are still to read: before the
+    /// first one, each time a part of them is saved (from then on others see it) and after the last one.
+    pub fn refresh_at(
+        &mut self,
+        pace: impl Fn() -> Pace,
+        mut told: impl FnMut(usize, usize),
+    ) -> rusqlite::Result<usize> {
         let have = self.have()?;
-        let files = match &self.listed {
-            Some((at, names)) if at.elapsed() < LIST_TTL => names.clone(),
+        self.left = 0;
+        let mut changed = 0;
+        let mut seen = HashSet::new();
+        let (root, code) = (self.root.clone(), |name: &str| lang_of(name).is_some());
+        // Walking a big project that was not open for long takes a slow disk many seconds, git's own list none.
+        let loose = std::thread::spawn({
+            let root = root.clone();
+            move || git_files(&root, LOOSE, SKIP_DIRS, &code, None)
+        });
+        let tracked = tracked(&root, &code);
+        let mut git = tracked.is_some() && root.join(".git").exists();
+        if let Some(files) = tracked {
+            git |= !files.is_empty();
+            changed += self.part(files, &have, &mut seen, &pace, &mut told)?;
+        }
+        let rest = match loose.join().ok().flatten() {
+            Some(files) if git || !files.is_empty() => files,
             _ => {
-                let names = listing(&self.root);
-                self.listed = Some((Instant::now(), names.clone()));
-                names
+                let mut found = Vec::new();
+                walk(&root, &root, &code, None, &mut found);
+                found
             }
         };
-        let mut todo = Vec::new();
-        let mut seen = HashSet::new();
-        let mut times = Times::new(&self.root);
-        for rel in files {
-            let Some(lang) = lang_of(&rel) else { continue };
-            let Some((mtime, size)) = times.of(&rel) else { continue };
-            seen.insert(rel.clone());
-            if have.get(&rel).is_some_and(|(t, _)| *t == mtime) || size > MAX_BYTES {
-                continue;
-            }
-            todo.push((rel, lang, mtime));
-        }
-        let blobs = if todo.len() >= ASK_GIT { clean_blobs(&self.root) } else { HashMap::new() };
-        let known = |rel: &String| blobs.get(rel).is_some_and(|b| have.get(rel).is_some_and(|(_, old)| old == b));
-        let (same, todo): (Vec<_>, Vec<_>) = todo.into_iter().partition(|(rel, _, _)| known(rel));
-        let wanted: Vec<&str> = todo
-            .iter()
-            .map(|(_, l, _)| *l)
-            .filter(|l| !is_text(l) && lock(&FAILED).get(*l).is_none_or(|at| at.elapsed() >= RETRY))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        if !wanted.is_empty() {
-            fetch(&wanted);
-        }
-        let mut parsers: HashMap<&str, Option<Parser>> = HashMap::new();
-        let (start, mut changed) = (Instant::now(), 0);
-        self.left = 0;
-        let tx = self.db.transaction()?;
-        for (rel, _, mtime) in &same {
-            tx.execute("update files set mtime = ?2 where path = ?1", params![rel, mtime])?;
-        }
-        for (rel, lang, mtime) in &todo {
-            if budget.is_some_and(|b| start.elapsed() > b) {
-                self.left += 1;
-                continue;
-            }
-            let parser =
-                if is_text(lang) { None } else { parsers.entry(*lang).or_insert_with(|| parser_for(lang)).as_mut() };
-            if parser.is_none() && !is_text(lang) {
-                self.left += 1;
-                continue;
-            }
-            let Ok(data) = fs::read(self.root.join(rel)) else { continue };
-            let (defs, refs) = match parser {
-                Some(parser) => extract(parser, &data),
-                None => extract_text(lang, &data),
-            };
-            tx.execute("delete from vecs where id in (select id from symbols where path = ?1)", [rel])?;
-            tx.execute("delete from symbols where path = ?1", [rel])?;
-            tx.execute("delete from refs where path = ?1", [rel])?;
-            let text = String::from_utf8_lossy(&data);
-            let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-            for d in &defs {
-                let from = starts.get((d.line - 1).max(0) as usize).copied().unwrap_or(text.len());
-                let to = starts.get((d.end.min(d.line - 1 + BAG_LINES)).max(0) as usize).copied().unwrap_or(text.len());
-                let words = bag(text.get(from..to).unwrap_or(""));
-                tx.execute(
-                    "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![rel, d.name, d.name.to_lowercase(), d.kind, d.line, d.end, d.parent, d.sig, words],
-                )?;
-            }
-            for r in &refs {
-                tx.execute(
-                    "insert into refs(path, name, low, line, caller) values (?1, ?2, ?3, ?4, ?5)",
-                    params![rel, r.name, r.name.to_lowercase(), r.line, r.caller],
-                )?;
-            }
-            let lines = data.iter().filter(|b| **b == b'\n').count() as i64 + 1;
-            tx.execute(
-                "insert or replace into files(path, mtime, lang, lines, blob) values (?1, ?2, ?3, ?4, ?5)",
-                params![rel, mtime, lang, lines, blobs.get(rel).map_or("", String::as_str)],
-            )?;
-            changed += 1;
-        }
+        changed += self.part(rest, &have, &mut seen, &pace, &mut told)?;
         let gone: Vec<&String> = have.keys().filter(|p| !seen.contains(*p)).collect();
-        for p in &gone {
-            tx.execute("delete from vecs where id in (select id from symbols where path = ?1)", [p])?;
-            for table in ["files", "symbols", "refs"] {
-                tx.execute(&format!("delete from {table} where path = ?1"), [p])?;
+        if !gone.is_empty() {
+            let tx = self.db.transaction()?;
+            for p in &gone {
+                forget(&tx, p)?;
+                tx.execute("delete from files where path = ?1", [p])?;
             }
+            grown(&tx)?;
+            tx.commit()?;
         }
-        tx.commit()?;
-        if changed + gone.len() > 0 {
-            self.lex = None;
+        if have.is_empty() && changed >= ASK_GIT {
+            self.name_blobs()?;
         }
         Ok(changed + gone.len())
     }
 
+    /// Reads those of the given files that changed since the map read them.
+    fn part(
+        &mut self,
+        files: Vec<String>,
+        have: &Have,
+        seen: &mut HashSet<String>,
+        pace: &dyn Fn() -> Pace,
+        told: &mut dyn FnMut(usize, usize),
+    ) -> rusqlite::Result<usize> {
+        let mut todo = Vec::new();
+        let mut times = Times::new(&self.root);
+        for rel in files {
+            let Some(lang) = lang_of(&rel) else { continue };
+            if seen.contains(&rel) {
+                continue;
+            }
+            // The threads look at the times of a new map themselves: on a cold disk that is half of the work.
+            let mut mtime = None;
+            if !have.is_empty() {
+                let Some((at, size)) = times.of(&rel) else { continue };
+                if have.get(&rel).is_some_and(|(t, _)| *t == at) || size > MAX_BYTES {
+                    seen.insert(rel);
+                    continue;
+                }
+                mtime = Some(at);
+            }
+            seen.insert(rel.clone());
+            todo.push(Todo { rel, lang, mtime });
+        }
+        let old = |t: &Todo| have.get(&t.rel).map(|(_, blob)| blob).filter(|b| !b.is_empty());
+        let blobs = if todo.iter().filter(|t| old(t).is_some()).count() >= ASK_GIT {
+            clean_blobs(&self.root)
+        } else {
+            HashMap::new()
+        };
+        let known = |t: &Todo| old(t).is_some_and(|b| blobs.get(&t.rel) == Some(b));
+        let (same, mut todo): (Vec<_>, Vec<_>) = todo.into_iter().partition(known);
+        if !same.is_empty() {
+            let tx = self.db.transaction()?;
+            for t in &same {
+                tx.execute("update files set mtime = ?2 where path = ?1", params![t.rel, t.mtime])?;
+            }
+            tx.commit()?;
+        }
+        if todo.is_empty() {
+            return Ok(0);
+        }
+        by_folder(&mut todo);
+        let langs: HashSet<&str> = todo.iter().map(|t| t.lang).filter(|l| !is_text(l)).collect();
+        let wanted: Vec<&str> =
+            langs.into_iter().filter(|l| lock(&FAILED).get(*l).is_none_or(|at| at.elapsed() >= RETRY)).collect();
+        told(0, todo.len());
+        if !wanted.is_empty() {
+            // A parser that this computer does not have yet comes over the network: the reading begins after that.
+            fetch(&wanted);
+            told(0, todo.len());
+        }
+        let (mut changed, mut left, mut saved, mut new) = (0, 0, Instant::now(), false);
+        let (root, db) = (self.root.clone(), &self.db);
+        let mut tx = Some(db.unchecked_transaction()?);
+        read(&root, &todo, pace(), |i, got| -> rusqlite::Result<()> {
+            let rel = &todo[i].rel;
+            match got {
+                Got::Page(page) => {
+                    write(db, rel, todo[i].lang, &page, blobs.get(rel).map_or("", String::as_str))?;
+                    (changed, new) = (changed + 1, true);
+                }
+                Got::NoParser => left += 1,
+                Got::Nothing => {}
+            }
+            if saved.elapsed() >= SAVE {
+                save(tx.take(), new)?;
+                told(i + 1, todo.len() - i - 1);
+                tx = Some(db.unchecked_transaction()?);
+                (saved, new) = (Instant::now(), false);
+            }
+            Ok(())
+        })?;
+        save(tx.take(), new)?;
+        told(todo.len(), 0);
+        self.left += left;
+        Ok(changed)
+    }
+
+    /// The words of all symbols, built again after the map grew.
+    pub(crate) fn lex(&mut self) -> rusqlite::Result<&Lex> {
+        let at = self
+            .db
+            .query_row("select v from meta where k = 'grown'", [], |r| r.get(0))
+            .map_or(0, |v: String| v.parse().unwrap_or(0));
+        let lex = match self.lex.take() {
+            Some((built, lex)) if built == at => lex,
+            _ => Lex::build(&self.db)?,
+        };
+        Ok(&self.lex.insert((at, lex)).1)
+    }
+
+    /// Not one file is in the map.
+    pub fn is_empty(&self) -> rusqlite::Result<bool> {
+        self.db.query_row("select not exists (select 1 from files)", [], |r| r.get(0))
+    }
+
     /// The time and the git blob each file had when it was read.
-    fn have(&self) -> rusqlite::Result<HashMap<String, (f64, String)>> {
+    fn have(&self) -> rusqlite::Result<Have> {
         let mut q = self.db.prepare("select path, mtime, coalesce(blob, '') from files")?;
         q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect()
     }
@@ -279,6 +342,50 @@ impl Index {
         }
         tx.commit()
     }
+}
+
+/// Drops what the map holds of a file, but not that it was read.
+fn forget(db: &Connection, rel: &str) -> rusqlite::Result<()> {
+    db.prepare_cached("delete from vecs where id in (select id from symbols where path = ?1)")?.execute([rel])?;
+    db.prepare_cached("delete from symbols where path = ?1")?.execute([rel])?;
+    db.prepare_cached("delete from refs where path = ?1")?.execute([rel])?;
+    Ok(())
+}
+
+fn write(db: &Connection, rel: &str, lang: &str, page: &Page, blob: &str) -> rusqlite::Result<()> {
+    forget(db, rel)?;
+    let mut symbol = db.prepare_cached(
+        "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?;
+    for (d, words) in &page.defs {
+        symbol.execute(params![rel, d.name, d.name.to_lowercase(), d.kind, d.line, d.end, d.parent, d.sig, words])?;
+    }
+    let mut call = db.prepare_cached("insert into refs(path, name, low, line, caller) values (?1, ?2, ?3, ?4, ?5)")?;
+    for r in &page.refs {
+        call.execute(params![rel, r.name, r.name.to_lowercase(), r.line, r.caller])?;
+    }
+    db.prepare_cached("insert or replace into files(path, mtime, lang, lines, blob) values (?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![rel, page.mtime, lang, page.lines, blob])?;
+    Ok(())
+}
+
+/// Counts that the symbols changed, so whoever holds words of them builds them again.
+fn grown(db: &Connection) -> rusqlite::Result<()> {
+    let sql = "insert into meta(k, v) values ('grown', 1) on conflict(k) do update set v = v + 1";
+    db.prepare_cached(sql)?.execute([]).map(|_| ())
+}
+
+fn save(tx: Option<Transaction>, new: bool) -> rusqlite::Result<()> {
+    let Some(tx) = tx else { return Ok(()) };
+    if new {
+        grown(&tx)?;
+    }
+    tx.commit()
+}
+
+/// Whether a project has a map, even one that is not whole yet.
+pub fn mapped(home: &Path, root: &Path) -> bool {
+    map_file(home, root).exists()
 }
 
 fn map_file(home: &Path, root: &Path) -> PathBuf {
@@ -303,17 +410,17 @@ fn seed(home: &Path, root: &Path) {
 }
 
 /// Size and time of files, read folder by folder: one listing instead of one look per file.
-struct Times<'a> {
+pub(crate) struct Times<'a> {
     root: &'a Path,
     dirs: HashMap<String, HashMap<String, (f64, u64)>>,
 }
 
 impl<'a> Times<'a> {
-    fn new(root: &'a Path) -> Times<'a> {
+    pub fn new(root: &'a Path) -> Times<'a> {
         Times { root, dirs: HashMap::new() }
     }
 
-    fn of(&mut self, rel: &str) -> Option<(f64, u64)> {
+    pub fn of(&mut self, rel: &str) -> Option<(f64, u64)> {
         let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
         if !self.dirs.contains_key(dir) {
             self.dirs.insert(dir.to_string(), times_in(&self.root.join(dir)));
@@ -341,7 +448,7 @@ fn fetch(wanted: &[&str]) {
     }
 }
 
-fn parser_for(lang: &str) -> Option<Parser> {
+pub(crate) fn reader_for(lang: &str) -> Option<Reader> {
     if lock(&FAILED).get(lang).is_some_and(|at| at.elapsed() < RETRY) {
         return None;
     }
@@ -349,12 +456,15 @@ fn parser_for(lang: &str) -> Option<Parser> {
         lock(&FAILED).insert(lang.to_string(), Instant::now());
         return None;
     };
-    let mut p = Parser::new();
-    p.set_language(&language).ok()?;
-    Some(p)
+    Reader::new(&language)
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
+    git_by(root, args, None)
+}
+
+/// What git prints; nothing when it is not done by `until`.
+fn git_by(root: &Path, args: &[&str], until: Option<Instant>) -> Option<String> {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(args);
     cmd.env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null()).stderr(Stdio::null());
@@ -363,8 +473,24 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    let Some(until) = until else {
+        let out = cmd.output().ok().filter(|o| o.status.success())?;
+        return Some(String::from_utf8_lossy(&out.stdout).into_owned());
+    };
+    let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = out.read_to_end(&mut text);
+        let _ = tx.send(text);
+    });
+    let text = rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok();
+    if text.is_none() {
+        let _ = child.kill();
+    }
+    let done = child.wait().is_ok_and(|s| s.success());
+    text.filter(|_| done).map(|t| String::from_utf8_lossy(&t).into_owned())
 }
 
 /// The other checkouts of the repo a project lies in, for a project that is the top folder of its checkout.
@@ -395,8 +521,8 @@ fn clean_blobs(root: &Path) -> HashMap<String, String> {
 /// Which file names a listing keeps.
 type Keep<'a> = &'a dyn Fn(&str) -> bool;
 
-fn git_files(root: &Path, args: &[&str], skip: &[&str], keep: Keep) -> Option<Vec<String>> {
-    let names = git(root, &[&["ls-files", "-z"], args, &["."]].concat())?;
+fn git_files(root: &Path, args: &[&str], skip: &[&str], keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
+    let names = git_by(root, &[&["ls-files", "-z"], args, &["."]].concat(), until)?;
     Some(
         names
             .split('\0')
@@ -408,6 +534,12 @@ fn git_files(root: &Path, args: &[&str], skip: &[&str], keep: Keep) -> Option<Ve
             .map(String::from)
             .collect(),
     )
+}
+
+/// The files git keeps: it has their names in one file of its own, so this is quick on every disk.
+fn tracked(root: &Path, keep: Keep) -> Option<Vec<String>> {
+    let skip: Vec<&str> = SKIP_DIRS.iter().filter(|d| !OUTPUT_DIRS.contains(d)).copied().collect();
+    git_files(root, &["-c"], &skip, keep, None)
 }
 
 /// Collects the files below `dir`; false when `until` came first.
@@ -433,16 +565,14 @@ fn walk(root: &Path, dir: &Path, keep: Keep, until: Option<Instant>, found: &mut
 }
 
 /// The files of a project that `keep` wants: from git with everything it ignores left out, else from its folders.
-/// `None` when walking the folders took longer than `until`.
+/// Git walks the folders for the files it does not keep yet: what it has not found by `until` stays out.
+/// `None` when walking a folder without git took longer than that.
 pub fn files(root: &Path, keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
-    let kept: Vec<&str> = SKIP_DIRS.iter().filter(|d| !OUTPUT_DIRS.contains(d)).copied().collect();
-    let tracked = git_files(root, &["-c"], &kept, keep);
-    let loose = git_files(root, &["-o", "--exclude-standard"], SKIP_DIRS, keep);
-    if let (Some(mut a), Some(b)) = (tracked, loose) {
-        a.extend(b);
+    if let Some(mut all) = tracked(root, keep) {
+        all.extend(git_files(root, LOOSE, SKIP_DIRS, keep, until).unwrap_or_default());
         // Git knows no file of a folder it ignores as a whole, like one package in `node_modules`.
-        if !a.is_empty() || root.join(".git").exists() {
-            return Some(a);
+        if !all.is_empty() || root.join(".git").exists() {
+            return Some(all);
         }
     }
     let mut found = Vec::new();
