@@ -7,6 +7,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- Game mode has a brake: when a disk is full busy or more than 15 Mbit/s come in for 10 seconds, the build, script or
+  download behind it is paused until you stop playing or step away for 5 minutes. A full hard drive made Minecraft hang
+  for up to 0.7 s, and downloads pushed the Discord ping over 80 ms. AI agents, the game, protected programs and
+  everything under the front window are never paused by it. Settings: `brake`, `brake_secs`, `net_busy_mbit`,
+  `pausable`.
+
+### Fixed
+- `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
+  idle one never counted as busy.
+
 ## [5.7.0] - 2026-12-22
 
 ### Added
