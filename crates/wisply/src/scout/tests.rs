@@ -440,3 +440,19 @@ fn a_question_from_nowhere_goes_to_the_project_it_names() {
     assert_eq!(ask(&copy, None, "where does ShopKeeper set the price?"), Ok((copy.clone(), false)));
     let _ = fs::remove_dir_all(base);
 }
+
+#[test]
+fn a_named_folder_is_searched_alone_and_its_paths_start_at_the_project() {
+    let base = scratch("within");
+    fs::create_dir_all(base.join(".git")).unwrap();
+    let place = |dir: PathBuf| {
+        let ask = parse(&["--dir".into(), dir.to_string_lossy().into_owned(), "where is the price set".into()]);
+        super::place::find(&base, &ask.unwrap()).unwrap()
+    };
+    let (all, src) = (place(base.clone()), place(base.join("src").join("..").join("src")));
+    assert_eq!((all.within.as_str(), src.within.as_str()), ("", "src/"));
+    assert_eq!(all.root, src.root);
+    assert!(src.told("x").starts_with("in ") && src.told("x").ends_with(":\nx"), "the caller stands somewhere else");
+    assert_ne!(all.asked("where"), src.asked("where"), "one kept answer each");
+    let _ = fs::remove_dir_all(base);
+}

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::place::Place;
 use super::search::{LINES_MAX, Search};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
@@ -256,17 +257,17 @@ fn talk(
 }
 
 /// The helper without tools. `Ok(None)` when it gave no answer that way and should search by itself.
-fn converse(home: &Path, root: &Path, exe: &Path, question: &str, until: Instant) -> Result<Option<Seen>, String> {
+fn converse(home: &Path, place: &Place, exe: &Path, question: &str, until: Instant) -> Result<Option<Seen>, String> {
     let (tell, search) = mpsc::channel();
-    let (folder, words) = (root.to_path_buf(), question.to_string());
+    let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
     thread::spawn(move || {
-        let found = Search::new(&folder).map(|mut search| {
+        let found = Search::new(&root, &within).map(|mut search| {
             let first = search.first(&words);
             (search, first)
         });
         let _ = tell.send(found);
     });
-    let mut live = start(home, root, Way::Talk, exe, String::new())?;
+    let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
     let mut end = "none";
     if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
         let names = search.names();
@@ -307,10 +308,10 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Asks the helper about the code in `root` and waits at most `limit`; an error says why there is no answer.
+/// Asks the helper about the code in `place` and waits at most `limit`; an error says why there is no answer.
 pub fn run(
     home: &Path,
-    root: &Path,
+    place: &Place,
     with: &str,
     question: &str,
     hints: impl FnOnce() -> Vec<String>,
@@ -320,12 +321,13 @@ pub fn run(
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if by == "claude"
-        && let Some(seen) = converse(home, root, &exe, question, started + limit)?
+        && let Some(seen) = converse(home, place, &exe, question, started + limit)?
     {
         return Ok(Got { by, seen, ms: ms() });
     }
     let way = if by == "codex" { Way::Codex } else { Way::Tools };
-    let seen = by_itself(home, root, way, &exe, question, hints, started + limit)?;
+    let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
+    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
     Ok(Got { by, seen, ms: ms() })
 }
 

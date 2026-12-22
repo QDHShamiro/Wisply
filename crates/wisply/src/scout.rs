@@ -40,10 +40,10 @@ pub const TRIP_USD: f64 = 0.105;
 pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
 Finds where and how something is done in this code in one call: Wisply searches, a cheap helper (Haiku, or Codex)
 picks what answers the question, and back come file:line places and the key lines, each checked against the files,
-with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map without AI, and an
-answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of grep/read calls;
-read a place it names only when its code is not shown or you want to edit it. Outside of a project it takes the one
-the question names, or --dir.";
+with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map
+without AI, and an answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of
+grep/read calls; read a place it names only when its code is not shown or you want to edit it. --dir searches in that
+folder alone; outside of a project it takes the one the question names.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
@@ -186,10 +186,11 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (root, show) = (place.root.clone(), |text: &str| show(&place.told(text)));
+    let (root, asked) = (place.root.clone(), place.asked(&ask.question));
+    let show = |text: &str| show(&place.told(text));
     let run = Run { home, started: Instant::now() };
     if !ask.fresh
-        && let Some(text) = memory::find(home, &root, &ask.question)
+        && let Some(text) = memory::find(home, &root, &asked)
     {
         run.log("memory", None, 0.0);
         return show(&format!("{text}\n(scout: from memory, its files are unchanged; --fresh asks again)"));
@@ -197,7 +198,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let names = flash::names(&ask.question);
     if !ask.fresh && flash::plain(&ask.question, &names) {
         let map = flash::exact(home, &root, &names, flash::until());
-        if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root) {
+        let inside = |said: &Said| said.places.iter().all(|p| p.path.starts_with(&place.within));
+        if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root).filter(inside) {
             around::add(&mut said, &ask.question, &root, map_of(home, &root));
             run.log("flash", Some(&said), 0.0);
             return show(&check::render(&said, "(scout: code map, no AI)"));
@@ -209,7 +211,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         map.near = flash::near(home, &root, &ask.question, until);
         flash::hints(&map)
     };
-    let got = match ask::run(home, &root, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
+    let got = match ask::run(home, &place, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,
         Err(why) => {
             run.log("none", None, 0.0);
@@ -224,9 +226,9 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let body = check::render(&said, "");
     let shown = show(&check::render(&said, &footer));
     if said.whole() {
-        let old = memory::note_of(home, &root, &ask.question);
+        let old = memory::note_of(home, &root, &asked);
         let id = note(home, &root, &ask.question, &said, old);
-        memory::keep(home, &root, &ask.question, &body, &said.files(), id, now());
+        memory::keep(home, &root, &asked, &body, &said.files(), id, now());
     }
     shown
 }

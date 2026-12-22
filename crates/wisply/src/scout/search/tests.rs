@@ -83,7 +83,7 @@ fn functions_and_constants_are_told_from_calls() {
 fn the_function_with_the_rare_words_comes_first_with_its_constants() {
     let test = "#[test]\nfn sweep_drops_answers() {\n    sweep(&mut cache_of_kept_answers());\n}\n";
     let root = project("first", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP), ("tests/cache.rs", test)]);
-    let mut search = Search::new(&root).unwrap();
+    let mut search = Search::new(&root, "").unwrap();
     let first = search.first("After how many days are kept answers dropped from the cache?");
     assert!(first.starts_with("== src/cache.rs:5-8\n3: const KEEP_DAYS: u64 = 7;\n  …\n5: /// Drops"), "{first}");
     assert!(first.contains("== tests/cache.rs:1-4") && !first.contains("fn retry"), "{first}");
@@ -97,7 +97,7 @@ fn the_function_with_the_rare_words_comes_first_with_its_constants() {
 fn the_helper_can_ask_for_lines_and_for_an_outline() {
     let long: String = (1..=300).map(|i| format!("line({i});\n")).collect();
     let root = project("look", &[("src/cache.rs", CACHE), ("src/long.js", &long)]);
-    let mut search = Search::new(&root).unwrap();
+    let mut search = Search::new(&root, "").unwrap();
     let lines = |text: &str| text.lines().skip(1).map(str::to_string).collect::<Vec<_>>();
     let few = search.look(&["- `src/long.js:100-104`"]);
     assert_eq!((few.lines().next(), lines(&few).len()), (Some("== src/long.js:100-104"), 5));
@@ -118,12 +118,15 @@ fn the_list_of_files_stays_short() {
         "names",
         &[("src/a.rs", CACHE), ("src/b.rs", HTTP), ("tests/c.rs", "fn c() {}\n"), ("run.py", "x = 1\n")],
     );
-    assert_eq!(Search::new(&root).unwrap().names(), ".: run.py\nsrc: a.rs b.rs");
+    assert_eq!(Search::new(&root, "").unwrap().names(), ".: run.py\nsrc: a.rs b.rs");
+    let mut one = Search::new(&root, "src/").unwrap();
+    assert_eq!(one.names(), "src: a.rs b.rs", "one folder, its paths still start at the root");
+    assert!(!one.look(&["x = 1"]).contains("run.py"), "it lies above that folder");
     let _ = fs::remove_dir_all(root);
     let many: Vec<String> = (0..400).map(|i| format!("src/a_file_with_a_long_name_{i}.rs")).collect();
     let many: Vec<(&str, &str)> = many.iter().map(|name| (name.as_str(), "x")).collect();
     let root = project("many", &many);
-    assert_eq!(Search::new(&root).unwrap().names(), "src (400)");
+    assert_eq!(Search::new(&root, "").unwrap().names(), "src (400)");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -136,6 +139,6 @@ fn only_what_somebody_wrote_is_searched() {
         assert!(!wanted(name), "{name}");
     }
     let root = project("none", &[("data.json", "{}"), ("notes.md", "x")]);
-    assert!(Search::new(&root).is_none(), "data alone is no code");
+    assert!(Search::new(&root, "").is_none(), "data alone is no code");
     let _ = fs::remove_dir_all(root);
 }
