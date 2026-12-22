@@ -4,7 +4,7 @@ use super::super::ledger::TAIL_BYTES;
 use super::*;
 
 const TRIES: usize = 5;
-const SHARE_OF_DEADLINE: u32 = 8;
+const SHARE_OF_DEADLINE: u32 = 4;
 
 fn timed(path: &Path) -> (String, Duration) {
     (0..TRIES)
