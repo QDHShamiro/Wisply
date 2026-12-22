@@ -409,11 +409,11 @@ impl Store {
         min_sim: f32,
         only: Option<&HashSet<i64>>,
     ) -> rusqlite::Result<Vec<(f32, i64)>> {
-        let now = Some(self.vec_changes()?);
-        if self.vecs.read().unwrap_or_else(PoisonError::into_inner).at() != now {
+        let now = self.vec_changes()?;
+        if self.vecs.read().unwrap_or_else(PoisonError::into_inner).at() != Some(now) {
             let mut vecs = self.vecs.write().unwrap_or_else(PoisonError::into_inner);
-            if vecs.at() != now {
-                vecs.load(&self.db, now.unwrap_or_default())?;
+            if vecs.at() != Some(now) {
+                vecs.load(&self.db, now)?;
             }
         }
         let mut all = self.vecs.read().unwrap_or_else(PoisonError::into_inner).nearest(q, POOL, only);
