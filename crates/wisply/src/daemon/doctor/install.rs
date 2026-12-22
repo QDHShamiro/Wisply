@@ -10,10 +10,12 @@ use sha2::{Digest, Sha256};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use super::ytdlp;
+use wisply_core::local_now;
 
 const RECORD: &str = "tools.json";
 const API: &str = "https://api.github.com/repos/";
-const FFMPEG_REPO: &str = "BtbN/FFmpeg-Builds";
+const SITE: &str = "https://github.com/";
+const FFMPEG_REPO: &str = "FFmpeg-Builds/FFmpeg-Builds";
 const FFMPEG_SUMS: &str = "checksums.sha256";
 const API_WAIT: Duration = Duration::from_secs(60);
 const DOWNLOAD_WAIT: Duration = Duration::from_secs(900);
@@ -124,7 +126,45 @@ pub(crate) fn api(path: &str) -> Result<Value, String> {
     serde_json::from_str(&body).map_err(|_| "GitHub sent no JSON".into())
 }
 
+/// The newest release of a project. GitHub's interface answers 60 questions an hour without a login, and a whole
+/// office or data centre shares them: when it refuses, the page "latest" names the release, without such a limit.
+pub(super) fn newest(repo: &str) -> Result<Value, String> {
+    api(&format!("{repo}/releases/latest")).or_else(|why| from_page(repo).ok_or(why))
+}
+
+/// A project that moved leads to its new page first.
+fn from_page(repo: &str) -> Option<Value> {
+    let mut link = format!("{SITE}{repo}/releases/latest");
+    for _ in 0..3 {
+        let asked = AGENT.get(&link).config().max_redirects(0).timeout_global(Some(API_WAIT)).build().call().ok()?;
+        link = asked.headers().get("location")?.to_str().ok()?.to_string();
+        if let Some(release) = named_by(&link) {
+            return Some(release);
+        }
+        link.strip_prefix(SITE)?;
+    }
+    None
+}
+
+/// The release a link like `https://github.com/a/b/releases/tag/v1` leads to.
+fn named_by(link: &str) -> Option<Value> {
+    let (repo, tag) = link.strip_prefix(SITE)?.split_once("/releases/tag/")?;
+    let plain = |t: &str, more: &[u8]| {
+        !t.is_empty() && !t.contains("..") && t.bytes().all(|b| b.is_ascii_alphanumeric() || more.contains(&b))
+    };
+    (plain(repo, b".-_/") && plain(tag, b".-_")).then(|| {
+        json!({
+            "tag_name": tag,
+            "published_at": local_now().get(..10),
+            "files": format!("{SITE}{repo}/releases/download/{tag}/"),
+        })
+    })
+}
+
 pub(crate) fn asset_url(release: &Value, name: &str) -> Result<String, String> {
+    if let Some(files) = release["files"].as_str() {
+        return Ok(format!("{files}{name}"));
+    }
     release["assets"]
         .as_array()
         .into_iter()
@@ -235,7 +275,7 @@ pub fn ffmpeg(home: &Path) -> Result<String, String> {
     } else {
         "no ffmpeg build for this system, install it with the package manager"
     })?;
-    let release = api(&format!("{FFMPEG_REPO}/releases/latest"))?;
+    let release = newest(FFMPEG_REPO)?;
     let version = release["published_at"].as_str().unwrap_or("?").chars().take(10).collect::<String>();
     let version = format!("build {version}");
     if installed(home, "ffmpeg").as_deref() == Some(version.as_str())
@@ -304,6 +344,35 @@ mod tests {
         fs::write(home.join("bin").join(exe("yt-dlp")), b"changed").unwrap();
         assert!(matches!(verify(&home, &TOOLS[0]), Check::Changed(_)));
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_release_is_known_from_its_page_alone() {
+        let release = named_by("https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.08").unwrap();
+        assert_eq!(release["tag_name"], "2026.12.08");
+        assert_eq!(
+            asset_url(&release, "SHA2-256SUMS").unwrap(),
+            "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.08/SHA2-256SUMS"
+        );
+        assert_eq!(release["published_at"].as_str().map(str::len), Some(10));
+        for odd in [
+            "https://github.com/yt-dlp/yt-dlp/releases",
+            "https://github.com/yt-dlp/yt-dlp/releases/tag/",
+            "https://github.com/yt-dlp/yt-dlp/releases/tag/../../../else",
+            "https://example.com/yt-dlp/yt-dlp/releases/tag/2026.12.08",
+        ] {
+            assert!(named_by(odd).is_none(), "{odd}");
+        }
+    }
+
+    #[test]
+    #[ignore = "asks github.com"]
+    fn the_real_page_names_the_newest_release() {
+        for repo in ["yt-dlp/yt-dlp", FFMPEG_REPO] {
+            let release = from_page(repo).unwrap();
+            let sums = if repo == FFMPEG_REPO { FFMPEG_SUMS } else { "SHA2-256SUMS" };
+            assert!(text(&asset_url(&release, sums).unwrap()).unwrap().lines().count() > 3, "{repo}");
+        }
     }
 
     #[test]

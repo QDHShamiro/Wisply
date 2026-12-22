@@ -348,7 +348,7 @@ async function route(cmd, a, tab) {
     case "keep": {
       const only = Array.isArray(a.only) ? new Set(a.only.map((x) => T.rid(x)).filter((x) => x !== null)) : null;
       const ids = a.id ? [T.rid(a.id)].filter((x) => x !== null) : (await T.groupTabs(a.group)).map((t) => t.id).filter((id) => !only || only.has(id));
-      if (ids.length) await chrome.tabs.ungroup(ids).catch(() => {});
+      if (ids.length) await T.release(ids);
       return { out: "", kept: ids.length };
     }
     case "tabs":

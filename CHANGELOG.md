@@ -29,6 +29,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Opera and Vivaldi: Wisply knows its own tabs there. It told them from yours only by their coloured tab group, and
+  neither browser offers groups the way Chrome does, so every page Wisply opened counted as yours. It now keeps its own
+  list wherever a browser has no such groups.
+- Vivaldi is named Vivaldi, not Chrome, and `wisply setup opera` finds Opera's page of extensions.
+- Vivaldi: opening a page in a new tab no longer hangs. Its debugger is silent until a tab has its first page, and Wisply
+  waited for the debugger before it loaded one.
+- `wisply keep` handed tabs over in every connected browser when you typed it in a plain terminal; now only the browser
+  that has the tab lets go of it.
+- yt-dlp and ffmpeg are installed also when GitHub refuses more questions from your network (60 an hour are free, and
+  everyone behind one address shares them).
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
 - What is said in a TikTok comes from the video itself. The sound track that TikTok lists beside it is only the song
   under the clip, and Wisply had taken that one for the voice.
