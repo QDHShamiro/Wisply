@@ -148,6 +148,8 @@ pub const QUIET: &[&str] = &[
 pub enum Lane {
     Main,
     Memory,
+    /// Questions about code may wait for a big project: a note never waits with them.
+    Code,
     Hook,
 }
 
@@ -155,6 +157,8 @@ pub fn lane(name: &str) -> Lane {
     let name = same(name).unwrap_or(name).to_lowercase();
     if HOOK_LANE.contains(&name.as_str()) {
         Lane::Hook
+    } else if name == "code" {
+        Lane::Code
     } else if MEMORY_LANE.contains(&name.as_str()) || MEMORY.contains(&name.as_str()) {
         Lane::Memory
     } else {
@@ -204,6 +208,7 @@ mod tests {
         assert_eq!(lane("suggest"), Lane::Hook);
         assert_eq!(lane("HOOK"), Lane::Hook);
         assert_eq!(lane("recall"), Lane::Memory);
+        assert_eq!(lane("code"), Lane::Code);
         assert_eq!(lane("squeeze"), Lane::Memory);
         assert_eq!(lane("snap"), Lane::Main);
         assert_eq!(lane(""), Lane::Main);

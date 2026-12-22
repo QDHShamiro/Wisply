@@ -5789,9 +5789,12 @@ dependencies = [
 name = "wisply-browser"
 version = "5.8.0"
 dependencies = [
+ "base64",
  "block2",
+ "cairo-rs",
  "gtk",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
  "serde_json",
