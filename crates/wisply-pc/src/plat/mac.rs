@@ -41,6 +41,7 @@ impl Platform for Mac {
             cpu: Some((busy, at_ms * u64::from(self.cores))),
             cores: self.cores,
             disk_busy: None,
+            net_in: None,
             idle_secs: idle,
             foreground: None,
             procs,
