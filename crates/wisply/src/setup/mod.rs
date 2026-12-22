@@ -15,14 +15,29 @@ mod reg;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::Duration;
 
 use crate::client::ask;
-use crate::daemon::MARKER;
+use crate::daemon::{MARKER, SELFTEST_LOG};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The daemon ends its self-test after four minutes; more than this and it hangs in one single step.
+const SELFTEST_LIMIT: Duration = Duration::from_secs(360);
 const PURGE_DIRS: &[&str] = &["out", "extension", place::GECKO_EXTENSION, "bin", "routines"];
-const PURGE_FILES: &[&str] =
-    &["key", "log.jsonl", "config.json", "daemon.pid", "episodes.jsonl", "apps.json", "bench-real.json", MARKER];
+const NO_BROWSER: &str = "browser none ";
+const UNLINKED: &str = "browser none connected";
+const OWN_BROWSER: &str = "browser wisply ";
+const PURGE_FILES: &[&str] = &[
+    "key",
+    "log.jsonl",
+    "config.json",
+    "daemon.pid",
+    "episodes.jsonl",
+    "apps.json",
+    "bench-real.json",
+    SELFTEST_LOG,
+    MARKER,
+];
 
 pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let first = args.first().map(String::as_str).unwrap_or("");
@@ -167,9 +182,33 @@ pub fn refresh_extension(home: &Path) -> std::io::Result<Option<String>> {
     place::copy_extension(home, place::source_root().as_deref())
 }
 
-fn connected(home: &Path, exe: &Path) -> Vec<String> {
-    let Ok(out) = installed(home, exe, &["status"]) else { return Vec::new() };
-    out.lines().filter(|l| l.starts_with("browser ") && !l.contains("none connected")).map(String::from).collect()
+/// What `wisply status` says about browsers: one line per connected one, else one line that says why there is none.
+struct Browsers(Vec<String>);
+
+impl Browsers {
+    fn now(home: &Path, exe: &Path) -> Browsers {
+        let out = installed(home, exe, &["status"]).unwrap_or_default();
+        Browsers(out.lines().filter(|l| l.starts_with("browser ")).map(String::from).collect())
+    }
+
+    fn connected(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().filter(|l| !l.starts_with(NO_BROWSER))
+    }
+
+    /// The user's own browser with its logins, not only the one Wisply brings along.
+    fn users(&self) -> bool {
+        self.connected().any(|l| !l.starts_with(OWN_BROWSER))
+    }
+
+    fn opens_pages(&self) -> bool {
+        self.0.iter().any(|l| !l.starts_with(UNLINKED))
+    }
+
+    fn why_none(&self) -> &str {
+        self.0
+            .first()
+            .map_or("`wisply status` gave no answer -> wisply doctor", |l| l.trim_start_matches(UNLINKED).trim_start())
+    }
 }
 
 /// The files setup may change outside its own folder; they are copied before a change (`setup --undo`).
@@ -261,16 +300,19 @@ fn repair(home: &Path, exe: &Path) {
 
 fn selftest(home: &Path, exe: &Path) {
     println!("self-test (about a minute; it opens its own test page and window and moves the mouse) ...");
-    match installed(home, exe, &["selftest"]) {
-        Ok(out) => {
-            let failed: Vec<&str> = out.lines().filter(|l| l.starts_with("FAIL")).collect();
-            if !failed.is_empty() {
-                println!("{}", failed.join("\n"));
-            }
-            println!("self-test: {}", out.lines().last().unwrap_or("no result"));
+    let mut cmd = Command::new(exe);
+    cmd.arg("selftest").env("WISPLY_HOME", home);
+    if let Some(done) = crate::statusline::proc::capture(&mut cmd, SELFTEST_LIMIT) {
+        let failed: Vec<&str> = done.out.lines().filter(|l| l.starts_with("FAIL")).collect();
+        if !failed.is_empty() {
+            println!("{}", failed.join("\n"));
         }
-        Err(e) => println!("self-test could not start: {e}"),
+        println!("self-test: {}", done.out.lines().last().unwrap_or("no result"));
+        return;
     }
+    let rows = fs::read_to_string(home.join(SELFTEST_LOG)).unwrap_or_default();
+    println!("self-test: no end, given up after: {}", rows.lines().last().unwrap_or("the start"));
+    let _ = installed(home, exe, &["stop"]);
 }
 
 fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
@@ -298,7 +340,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             home.join("extension").display()
         );
     }
-    if daemon_new && installed(home, &exe, &["stop"]).is_ok_and(|out| out.ends_with("stopped")) {
+    if daemon_new && installed(home, &exe, &["stop"]).is_ok_and(|out| out.contains("stopped")) {
         println!("stopped the daemon that ran the old build, the next command starts the new one");
     }
     if global {
@@ -358,9 +400,10 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
     if full {
         repair(home, &exe);
     }
-    let mut lines = connected(home, &exe);
+    let mut now = Browsers::now(home, &exe);
     let firefox = browser.is_some_and(crate::browsers::is_gecko);
-    if lines.is_empty() && !manual && global && !firefox && browsers.iter().any(|b| !crate::browsers::is_gecko(b)) {
+    let chromium = browsers.iter().any(|b| !crate::browsers::is_gecko(b));
+    if cfg!(windows) && !now.users() && !manual && global && !firefox && chromium {
         println!("loading the extension by itself (takes ~10 s) ...");
         let mut argv = vec!["autoload"];
         argv.extend(browser);
@@ -368,23 +411,36 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(out) => println!("{out}"),
             Err(e) => println!("automatic load failed: {e}"),
         }
-        lines = connected(home, &exe);
+        now = Browsers::now(home, &exe);
     }
-    if !lines.is_empty() {
-        println!("{}", lines.join("\n"));
+    for line in now.connected() {
+        println!("{line}");
     }
     if full {
         selftest(home, &exe);
         println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
+        now = Browsers::now(home, &exe);
     }
-    if !lines.is_empty() {
-        println!("ready: try `wisply open https://example.com`");
+    let (ready, dark) = (now.opens_pages(), crate::daemon::no_screen());
+    if ready {
+        let what = match (now.users(), dark) {
+            (_, true) => " (in a browser without a window)",
+            (true, false) => "",
+            (false, false) => " (in Wisply's own browser)",
+        };
+        println!("ready: try `wisply open https://example.com`{what}");
+    } else if dark {
+        println!("for web pages: {}", now.why_none());
+    }
+    if dark || now.users() {
         return Ok(());
     }
     let wanted = browser.map(str::to_lowercase).filter(|name| browsers.contains(&name.as_str()));
-    for line in manual_steps(wanted.as_deref(), &browsers, &home.join("extension").display().to_string()) {
-        println!("{line}");
+    let mut steps = manual_steps(wanted.as_deref(), &browsers, &home.join("extension").display().to_string());
+    if ready {
+        steps[0] = steps[0].replacen("one manual step left", "optional, for your own browser with its logins", 1);
     }
+    println!("{}", steps.join("\n"));
     println!("{}", id_line(ext_id.as_deref()));
     Ok(())
 }
@@ -482,6 +538,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     if home.join("key").is_file() {
         let _ = ask(home, &["stop"]);
     }
+    let _ = crate::headless::stop(home);
     if global {
         place::unregister();
         if let Some(line) = crate::update::drop_plugin(home) {
@@ -541,7 +598,23 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{id_line, manual_steps, missing};
+    use super::{Browsers, id_line, manual_steps, missing};
+
+    #[test]
+    fn only_a_browser_of_the_user_makes_the_manual_steps_needless() {
+        let of = |lines: &[&str]| Browsers(lines.iter().map(|l| (*l).to_string()).collect());
+        let state = |b: &Browsers| (b.users(), b.opens_pages());
+        assert_eq!(
+            state(&of(&["browser edge 150 | ext 5.8.0 | in use", "browser wisply 150 | ext 5.8.0"])),
+            (true, true)
+        );
+        assert_eq!(state(&of(&["browser wisply 150 | ext 5.8.0 | in use"])), (false, true));
+        assert_eq!(state(&of(&["browser none open (Wisply's own starts by itself when it is needed)"])), (false, true));
+        let none = of(&["browser none connected (no screen here, so no window can open) -> wisply headless install"]);
+        assert_eq!(state(&none), (false, false));
+        assert_eq!(none.why_none(), "(no screen here, so no window can open) -> wisply headless install");
+        assert_eq!(state(&of(&[])), (false, false));
+    }
 
     #[test]
     fn the_manual_step_names_the_browser_that_was_asked_for() {

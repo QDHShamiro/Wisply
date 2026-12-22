@@ -333,7 +333,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
         let probe = focus_probe(r);
         let out = r.step("done closes tabs", &["done"], |o, e| !e && o.starts_with("closed 1 tab"));
         if !out.starts_with("closed 1 tab") {
-            r.rows.push(format!("DIAG {:<26} | {probe}", "focus before done"));
+            r.row(format!("DIAG {:<26} | {probe}", "focus before done"));
         }
         r.step("done kept the kept tab", &["tabs", "--all"], |o, _| !listed(o, &tref, true) && listed(o, decoy, false));
     }

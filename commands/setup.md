@@ -42,5 +42,5 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
      until it passes.
    - Touch no other settings key. Tell the user: `wisply lean undo` puts everything back (`wisply lean undo <group>`
      one group), and `wisply lean report` shows after a week what it brought.
-4. If no browser connected, show the manual fallback that `wisply setup` printed (Developer mode, Load unpacked, path)
-   and stop.
+4. If setup printed steps to load the extension (Developer mode, Load unpacked, path), show them to the user. After a
+   `ready:` line they are optional: Wisply's own browser works already, the steps add the user's browser with its logins.
