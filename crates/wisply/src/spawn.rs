@@ -156,6 +156,7 @@ mod sys {
     use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
+    use std::thread;
 
     unsafe extern "C" {
         fn setsid() -> i32;
@@ -163,7 +164,11 @@ mod sys {
     }
 
     pub fn detached(exe: &Path, args: &[&str], dir: &Path, log: &Path) -> Option<u32> {
-        launch(exe, args, dir, log).ok().map(|c| c.id())
+        let mut child = launch(exe, args, dir, log).ok()?;
+        let pid = child.id();
+        // A program that ended and that nobody waited for stays in the list of processes and looks alive.
+        let _ = thread::Builder::new().name("child".into()).spawn(move || child.wait());
+        Some(pid)
     }
 
     fn launch(exe: &Path, args: &[&str], dir: &Path, log: &Path) -> io::Result<Child> {

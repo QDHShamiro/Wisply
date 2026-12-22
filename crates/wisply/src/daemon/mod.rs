@@ -70,6 +70,9 @@ pub const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FIRST_MESSAGE: Duration = Duration::from_secs(10);
 const STOPPED: &str = "stopped (Ctrl+Alt+End or wisply abort)";
+/// How long `stop` waits for the command that runs, and then for its end. A command that hangs is when `stop` counts.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+const STOP_END: Duration = Duration::from_secs(2);
 const ABORTED: &str = "stopped the running and queued commands";
 const LANES: [Lane; 3] = [Lane::Main, Lane::Memory, Lane::Hook];
 const UPDATE_IDLE: u64 = 300;
@@ -198,6 +201,7 @@ enum Msg {
 }
 
 pub(crate) use agents::{price, scrub};
+pub use check::LOG as SELFTEST_LOG;
 pub(crate) use claude::{claude_exe, clean as clean_claude_env};
 pub use config::{load as load_config, on as config_on};
 pub(crate) use doctor::install as net;
@@ -214,7 +218,7 @@ pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
-pub use web::installed_browsers;
+pub use web::{installed_browsers, no_screen};
 
 pub fn may_serve() -> bool {
     let home = wisply_proto::home();
@@ -277,6 +281,7 @@ pub fn serve() -> ExitCode {
     agents::start(d.home.clone());
     auto::start(d.home.clone());
     relay::start(&d);
+    web::rest_windowless(&d);
     servers::start(d.home.clone());
     skillsync::start(d.home.clone());
     start_update(&d);
@@ -369,10 +374,16 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
             reply,
         };
         let lane = LANES.iter().position(|l| *l == wisply_core::lane(&name)).unwrap_or(0);
-        if lanes[lane].send(Work::Job(Box::new(req))).is_ok() {
-            answer.recv().unwrap_or_else(|_| Res::new(1, "err: the command ended without an answer, see daemon.log"))
-        } else {
+        if lanes[lane].send(Work::Job(Box::new(req))).is_err() {
             Res::new(1, "err: the wisply daemon is stopping")
+        } else if name == "stop" {
+            answer.recv_timeout(STOP_WAIT).unwrap_or_else(|_| {
+                d.abort_all(lanes);
+                let _ = answer.recv_timeout(STOP_END);
+                Res { stop: true, ..Res::new(0, "wisply daemon stopped (with the command that still ran)") }
+            })
+        } else {
+            answer.recv().unwrap_or_else(|_| Res::new(1, "err: the command ended without an answer, see daemon.log"))
         }
     };
     let bytes = if fast {
@@ -385,6 +396,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         v.to_string().into_bytes()
     };
     if res.stop {
+        crate::headless::rest(&d.home);
         d.release();
     }
     let _ = link.send(&bytes);

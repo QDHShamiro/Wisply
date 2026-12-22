@@ -8,6 +8,8 @@ mod stack;
 mod web;
 mod web2;
 
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -24,13 +26,19 @@ pub use demo::demo;
 
 const TAIL: usize = 180;
 const BLOCKED: &str = "_blocked";
+/// A run takes about a minute. Where every step ends at its own time limit it took far over ten.
+const LIMIT: Duration = Duration::from_secs(240);
+/// Every row the moment it is there: the last one shows where a run hangs.
+pub const LOG: &str = "selftest.log";
 
 pub struct Run<'a> {
     pub d: &'a Daemon,
     pub ctx: &'a mut Ctx,
-    pub rows: Vec<String>,
+    rows: Vec<String>,
     passed: usize,
     total: usize,
+    began: Instant,
+    left_out: usize,
 }
 
 pub fn once(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> (String, bool) {
@@ -59,7 +67,21 @@ fn one_line(text: &str, max: usize) -> String {
 
 impl<'a> Run<'a> {
     pub fn new(d: &'a Daemon, ctx: &'a mut Ctx) -> Run<'a> {
-        Run { d, ctx, rows: Vec::new(), passed: 0, total: 0 }
+        let _ = fs::remove_file(d.home.join(LOG));
+        Run { d, ctx, rows: Vec::new(), passed: 0, total: 0, began: Instant::now(), left_out: 0 }
+    }
+
+    pub fn row(&mut self, line: String) {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(self.d.home.join(LOG)) {
+            let _ = writeln!(file, "{line}");
+        }
+        self.rows.push(line);
+    }
+
+    fn late(&mut self) -> bool {
+        let late = self.began.elapsed() > LIMIT;
+        self.left_out += usize::from(late);
+        late
     }
 
     fn record(&mut self, name: &str, good: bool, ms: u128, out: &str) {
@@ -67,7 +89,7 @@ impl<'a> Run<'a> {
         self.passed += usize::from(good);
         let tail = if good { String::new() } else { format!(" | {}", one_line(out, TAIL)) };
         let mark = if good { "PASS" } else { "FAIL" };
-        self.rows.push(format!("{mark} {name:<26} {ms:>5} ms {:>5} ch{tail}", out.chars().count()));
+        self.row(format!("{mark} {name:<26} {ms:>5} ms {:>5} ch{tail}", out.chars().count()));
     }
 
     pub fn step(&mut self, name: &str, words: &[&str], check: impl Fn(&str, bool) -> bool) -> String {
@@ -81,6 +103,9 @@ impl<'a> Run<'a> {
         secret: Option<&str>,
         check: impl Fn(&str, bool) -> bool,
     ) -> String {
+        if self.late() {
+            return String::new();
+        }
         let t = Instant::now();
         self.ctx.secret = secret.map(String::from);
         let (out, err) = once(self.d, self.ctx, &argv(words));
@@ -91,6 +116,9 @@ impl<'a> Run<'a> {
     }
 
     pub fn check(&mut self, name: &str, f: impl FnOnce(&Daemon, &mut Ctx) -> (bool, String)) {
+        if self.late() {
+            return;
+        }
         let t = Instant::now();
         let (good, out) = f(self.d, self.ctx);
         self.record(name, good, t.elapsed().as_millis(), &out);
@@ -98,14 +126,18 @@ impl<'a> Run<'a> {
 
     pub fn diag(&mut self, words: &[&str]) {
         let (out, _) = once(self.d, self.ctx, &argv(words));
-        self.rows.push(format!("DIAG {:<26} | {}", words[0], one_line(&out, 300)));
+        self.row(format!("DIAG {:<26} | {}", words[0], one_line(&out, 300)));
     }
 
     pub fn skip(&mut self, what: &str) {
-        self.rows.push(format!("SKIP {what}"));
+        self.row(format!("SKIP {what}"));
     }
 
     fn finish(mut self) -> String {
+        if self.left_out > 0 {
+            let why = format!("{} s are over, {} checks were left out", LIMIT.as_secs(), self.left_out);
+            self.record("time limit", false, self.began.elapsed().as_millis(), &why);
+        }
         self.rows.push(format!("{}/{} passed", self.passed, self.total));
         self.rows.join("\n")
     }
@@ -159,12 +191,20 @@ pub fn selftest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     r.check("filter tiers", |_, _| tiers_check());
     r.check("routine learning", |_, _| learn_check());
     if matches!(only, "all" | "web") {
-        if super::web::any_browser(d) {
+        if !super::web::any_browser(d) {
+            let how = if super::web::no_screen() {
+                "no screen here: wisply headless install"
+            } else {
+                "no browser connected: wisply setup"
+            };
+            r.skip(&format!("browser tests ({how})"));
+        } else if let Err(f) = super::web::ensure_host(d) {
+            // Without this each of the steps below would wait for a browser again.
+            r.check("a browser starts", |_, _| (false, f.text()));
+        } else {
             let srv = serve::Server::start(serve::Site::Fixture).map_err(|e| Fail::new(format!("test server: {e}")))?;
             let decoy = web::browser(&mut r, &srv);
             web2::browser(&mut r, &srv, &decoy);
-        } else {
-            r.skip("browser tests (no browser connected: wisply setup)");
         }
     }
     #[cfg(windows)]

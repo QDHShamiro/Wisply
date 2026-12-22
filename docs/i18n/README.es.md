@@ -35,7 +35,27 @@ están en el [README en inglés](../../README.md#the-numbers).
 
 ## Inicio rápido
 
-En Claude Code:
+Dale a tu IA el enlace a esta página y dile *«configúralo»*. Ejecuta la línea de tu sistema. También puedes hacerlo tú:
+
+**Windows** (PowerShell o Git Bash)
+
+```
+curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
+```
+
+**macOS**
+
+```
+curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-macos && chmod +x wisply && ./wisply setup
+```
+
+**Linux**
+
+```
+curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
+```
+
+O como plugin en Claude Code:
 
 ```
 /plugin marketplace add QDHShamiro/Wisply
