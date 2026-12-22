@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::scan::{Compaction, Listed, Req, Session};
 
 const FILE: &str = "scan-cache.json";
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 pub type Stamp = (u64, u64);
 
@@ -42,7 +42,10 @@ fn encode(s: &Session) -> Value {
         "listing": listing,
         "skills": counts(&s.skills_used),
         "servers": counts(&s.servers_used),
+        "tools": counts(&s.tools_used),
         "chars": counts(&s.server_chars),
+        "tool_chars": counts(&s.tool_chars),
+        "headless": s.headless,
         "models": models,
         "compactions": compactions,
     })
@@ -101,7 +104,10 @@ fn decode(v: &Value) -> Option<Session> {
         listing: list("listing")?.iter().map(listed).collect::<Option<_>>()?,
         skills_used: read_counts(v.get("skills")),
         servers_used: read_counts(v.get("servers")),
+        tools_used: read_counts(v.get("tools")),
         server_chars: read_counts(v.get("chars")),
+        tool_chars: read_counts(v.get("tool_chars")),
+        headless: v.get("headless")?.as_bool()?,
         models: models.iter().filter_map(|(k, m)| Some((k.clone(), m.as_str()?.to_string()))).collect(),
         compactions: list("compactions")?.iter().map(compaction).collect::<Option<_>>()?,
     })
@@ -182,7 +188,10 @@ mod tests {
             listing: vec![Listed { name: "loop".into(), chars: 7, described: false }],
             skills_used: BTreeMap::from([("git-flow".to_string(), 2)]),
             servers_used: BTreeMap::from([("iris".to_string(), 1)]),
+            tools_used: BTreeMap::from([("Bash".to_string(), 7)]),
             server_chars: BTreeMap::from([("iris".to_string(), 23)]),
+            tool_chars: BTreeMap::from([("Bash".to_string(), 6_387)]),
+            headless: true,
             models: BTreeMap::from([("sonnet".to_string(), "claude-sonnet-5-5".to_string())]),
             compactions: vec![Compaction {
                 auto: true,

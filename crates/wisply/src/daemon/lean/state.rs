@@ -8,10 +8,12 @@ use crate::setup::claude_env;
 const DIR: &str = "lean";
 const FILE: &str = "state.json";
 const VERSION: u64 = 1;
+const LIST: &str = "[]";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub group: &'static str,
+    /// Keys from the top. `["permissions", "deny[]", "Workflow"]` is the entry `Workflow` of a list.
     pub path: Vec<String>,
     pub after: Value,
     pub why: String,
@@ -105,9 +107,16 @@ impl State {
     }
 }
 
+fn plain(key: &str) -> &str {
+    key.strip_suffix(LIST).unwrap_or(key)
+}
+
 pub fn get<'a>(map: &'a Map<String, Value>, path: &[String]) -> Option<&'a Value> {
     let (first, rest) = path.split_first()?;
-    rest.iter().try_fold(map.get(first)?, |node, key| node.get(key))
+    rest.iter().try_fold(map.get(plain(first))?, |node, key| match node {
+        Value::Array(entries) => entries.iter().find(|entry| *entry == key),
+        _ => node.get(plain(key)),
+    })
 }
 
 fn set(map: &mut Map<String, Value>, path: &[String], value: Value) -> Result<u64, String> {
@@ -115,13 +124,19 @@ fn set(map: &mut Map<String, Value>, path: &[String], value: Value) -> Result<u6
     let mut made = 0;
     let mut node = map;
     for key in parents {
-        if !node.contains_key(key) {
-            node.insert(key.clone(), Value::Object(Map::new()));
+        let name = plain(key);
+        let list = name.len() < key.len();
+        if !node.contains_key(name) {
+            node.insert(name.to_string(), if list { json!([]) } else { json!({}) });
             made += 1;
         }
-        node = match node.get_mut(key) {
-            Some(Value::Object(inner)) => inner,
-            _ => return Err(format!("{key} is not an object, left alone")),
+        node = match node.get_mut(name) {
+            Some(Value::Object(inner)) if !list => inner,
+            Some(Value::Array(entries)) if list => {
+                entries.push(value);
+                return Ok(made);
+            }
+            _ => return Err(format!("{name} is not {}, left alone", if list { "a list" } else { "an object" })),
         };
     }
     node.insert(last.clone(), value);
@@ -134,17 +149,31 @@ fn remove(map: &mut Map<String, Value>, path: &[String], made: u64) {
         map.shift_remove(last);
         return;
     };
-    let Some(Value::Object(inner)) = map.get_mut(first) else { return };
-    let mut below: Vec<String> = rest.to_vec();
-    below.push(last.clone());
-    remove(inner, &below, made);
-    if inner.is_empty() && made as usize >= parents.len() {
-        map.shift_remove(first);
+    let empty = match map.get_mut(plain(first)) {
+        Some(Value::Object(inner)) => {
+            let mut below: Vec<String> = rest.to_vec();
+            below.push(last.clone());
+            remove(inner, &below, made);
+            inner.is_empty()
+        }
+        Some(Value::Array(entries)) => {
+            entries.retain(|entry| entry != last);
+            entries.is_empty()
+        }
+        _ => return,
+    };
+    if empty && made as usize >= parents.len() {
+        map.shift_remove(plain(first));
     }
 }
 
 pub fn shown(path: &[String]) -> String {
     path.join(".")
+}
+
+fn entry(path: &[String]) -> Option<(String, &str)> {
+    let (last, parents) = path.split_last()?;
+    Some((shown(parents).strip_suffix(LIST)?.to_string(), last))
 }
 
 pub fn apply(file: &Path, changes: &[Change], state: &mut State, now: u64) -> Result<Vec<String>, String> {
@@ -159,7 +188,10 @@ pub fn apply(file: &Path, changes: &[Change], state: &mut State, now: u64) -> Re
         }
         let made = set(&mut map, &change.path, change.after.clone())?;
         wrote = true;
-        lines.push(format!("set {} = {} ({})", shown(&change.path), change.after, change.why));
+        lines.push(match entry(&change.path) {
+            Some((list, name)) => format!("added {name} to {list} ({})", change.why),
+            None => format!("set {} = {} ({})", shown(&change.path), change.after, change.why),
+        });
         match state.applied.iter_mut().find(|a| a.file == name && a.path == change.path) {
             Some(old) => old.after = change.after.clone(),
             None => state.applied.push(Applied {
@@ -190,13 +222,20 @@ pub fn undo(state: &mut State, groups: &[String]) -> Result<Vec<String>, String>
         let mut map = claude_env::load(&file)?;
         let mut wrote = false;
         for a in state.applied.iter().rev().filter(|a| a.file == name && wanted(a)) {
+            let entry = entry(&a.path);
             if get(&map, &a.path) != Some(&a.after) {
-                lines.push(format!("kept {}, you changed it since", shown(&a.path)));
+                lines.push(match entry {
+                    Some((list, name)) => format!("{name} is no longer in {list}, nothing to undo"),
+                    None => format!("kept {}, you changed it since", shown(&a.path)),
+                });
                 continue;
             }
             if a.before.is_null() {
                 remove(&mut map, &a.path, a.made);
-                lines.push(format!("removed {}", shown(&a.path)));
+                lines.push(match entry {
+                    Some((list, name)) => format!("removed {name} from {list}"),
+                    None => format!("removed {}", shown(&a.path)),
+                });
             } else {
                 set(&mut map, &a.path, a.before.clone())?;
                 lines.push(format!("put {} back to {}", shown(&a.path), a.before));
@@ -287,6 +326,39 @@ mod tests {
         assert_eq!(claude_env::load(&file).unwrap()["modelSettings"], json!({"other": {"effortLevel": "high"}}));
         fs::write(&file, "[]").unwrap();
         assert!(apply(&file, &[change(&["a"], json!(1))], &mut state, 2).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entries_of_a_list_are_added_and_only_those_come_out_again() {
+        let dir = scratch("list");
+        let file = dir.join("settings.json");
+        let deny = |name: &str| change(&["permissions", "deny[]", name], json!(name));
+        let both = [deny("Workflow"), deny("Read(.env)"), deny("ListAgents")];
+        let original = "{\n  \"permissions\": {\n    \"deny\": [\n      \"Read(.env)\"\n    ]\n  }\n}\n";
+        fs::write(&file, original).unwrap();
+        let mut state = State::default();
+        let lines = apply(&file, &both, &mut state, 1).unwrap();
+        assert_eq!(lines, ["added Workflow to permissions.deny (idle)", "added ListAgents to permissions.deny (idle)"]);
+        let map = claude_env::load(&file).unwrap();
+        assert_eq!(map["permissions"]["deny"], json!(["Read(.env)", "Workflow", "ListAgents"]));
+        assert!(apply(&file, &both, &mut state, 2).unwrap().is_empty());
+        let lines = undo(&mut state, &[]).unwrap();
+        assert_eq!(lines, ["removed ListAgents from permissions.deny", "removed Workflow from permissions.deny"]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+
+        fs::write(&file, "{}\n").unwrap();
+        apply(&file, &both, &mut state, 3).unwrap();
+        assert_eq!(state.applied.iter().map(|a| a.made).collect::<Vec<_>>(), [2, 0, 0]);
+        undo(&mut state, &[]).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{}\n");
+
+        apply(&file, &both[..1], &mut state, 4).unwrap();
+        fs::write(&file, r#"{"permissions":{"deny":["WebFetch"]}}"#).unwrap();
+        assert_eq!(undo(&mut state, &[]).unwrap(), ["Workflow is no longer in permissions.deny, nothing to undo"]);
+        assert_eq!(claude_env::load(&file).unwrap()["permissions"]["deny"], json!(["WebFetch"]));
+        fs::write(&file, r#"{"permissions":{"deny":"all"}}"#).unwrap();
+        assert_eq!(apply(&file, &both, &mut state, 5).unwrap_err(), "deny is not a list, left alone");
         let _ = fs::remove_dir_all(&dir);
     }
 }
