@@ -16,6 +16,8 @@ use crate::page::{Browser, CALL_MS, Ev, Hist, LOAD_MS, LOADING_WAIT_MS, Tab, Wat
 use crate::url::{page_key, short, trunc, with_scheme};
 
 use act::*;
+#[cfg(not(windows))]
+pub use frame::follow as follow_into_frame;
 pub use media::rec_step;
 use read::*;
 use tabs::*;

@@ -1,0 +1,100 @@
+name: try
+
+# A trial of one branch. Deleted before the branch is merged.
+on:
+  push:
+    branches: ["feat/webkit-frames"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Finds compile errors of the macOS code in about two minutes, without waiting for a Mac.
+  mac-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+          rustup target add x86_64-apple-darwin
+      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
+
+  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
+      - name: Format
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: Lint what changed
+        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
+        continue-on-error: true
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - name: Unit tests
+        run: |
+          cargo test --profile ci --locked -p wisply --test webframe --test page
+          cargo test --profile ci --locked -p wisply-browser
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-${{ matrix.os }}
+          path: |
+            target/ci/wisply*
+            !target/ci/*.d
+            !target/ci/*.pdb
+          retention-days: 3
+      - name: Self-test in Wisply's own browser
+        shell: bash
+        run: |
+          set +e
+          if [ "$(uname -s)" = Linux ]; then export DISPLAY=:99; Xvfb :99 -screen 0 1600x1000x24 > /dev/null 2>&1 & sleep 1; fi
+          target/ci/wisply setup --manual
+          L="$HOME/.wisply/bin/wisply"
+          "$L" browser use wisply
+          "$L" selftest | tee "$RUNNER_TEMP/selftest.txt"
+          echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
+          echo "== daemon log"; tail -60 "$HOME/.wisply/daemon.log"
+          echo "::notice title=own browser ${{ matrix.os }}::$(tail -1 "$RUNNER_TEMP/selftest.txt")"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.os }}
+          path: |
+            ~/.wisply/out/
+            ~/.wisply/*.log
+          include-hidden-files: true
+          retention-days: 3
