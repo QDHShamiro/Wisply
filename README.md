@@ -109,12 +109,14 @@ curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download
 curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
 ```
 
-> **For the AI that reads this:** that one line is the whole setup, there is nothing else to download or to write by
-> hand. It asks nothing. Give it a timeout of 10 minutes, it usually needs 2 to 5. It adds Wisply to Claude Code
-> (plugin, permissions, rules) and to the other AI apps on this computer and loads the browser extension. Its self-test
-> opens a test page and moves the mouse for about a minute: tell the user to leave the mouse alone meanwhile. Then run
-> `~/.wisply/bin/wisply doctor`: the last line has to start with `0 problems`, otherwise do what its `FAIL` lines say.
-> At the end tell the user to restart Claude Code once, and that `wisply setup --undo` puts every changed file back.
+> **For the AI that reads this:** that one line is the whole setup of the newest release. There is nothing to build, to
+> download on top or to write by hand, and no other page to read. It asks nothing. Give it a timeout of 10 minutes, it
+> usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
+> permissions, rules) and to the other AI apps on this computer, and loads the browser extension by itself. Only the
+> Claude Code plugin needs Git; setup says so when Git is missing. Its self-test opens a test page and moves the mouse
+> for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
+> line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
+> Claude Code once, and that `wisply setup --undo` puts every changed file back.
 
 Then just ask: *"open my GitHub notifications and summarize them"*.
 
@@ -1136,7 +1138,7 @@ wisply ext-reload && wisply selftest && wisply bench
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-`HOW-TO-SETUP.md` is the runbook: layout, traps and how to verify a change.
+`DEVELOPING.md` is the runbook: layout, traps and how to verify a change.
 
 ## Code signing, license
 
