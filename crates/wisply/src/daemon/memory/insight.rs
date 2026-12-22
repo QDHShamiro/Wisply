@@ -27,6 +27,8 @@ const PROOF_CHARS: usize = 160;
 const SESSIONS_SHOWN: usize = 4;
 const SID_CHARS: usize = 8;
 const QUIET: &[&str] = &["board", "hook"];
+const MISSED_SHOWN: usize = 6;
+const KILO: u64 = 1000;
 const WAITS: &[&str] = &["wait", "listen", "watch", "research", "launch", "agents", "reply", "inbox"];
 
 pub struct Finding {
@@ -214,8 +216,9 @@ fn report(d: &Daemon, with_sessions: bool) -> Result<String, Fail> {
     let v = view(&d.home, LAST);
     let stats = counted(v.stats());
     let apps = v.apps();
+    let whole = super::room::board(&d.home, super::room::DEFAULT_SPAN).map(|room| not_cut(&room)).unwrap_or_default();
     if stats.is_empty() && apps.is_empty() && v.loops.is_empty() {
-        return Ok("insight: the log is empty, nothing to read yet".into());
+        return Ok(format!("insight: no wisply command in the log yet\n{whole}"));
     }
     let fails = fails_of(&v);
     let runs: i64 = stats.iter().map(|s| s.runs).sum();
@@ -254,6 +257,7 @@ fn report(d: &Daemon, with_sessions: bool) -> Result<String, Fail> {
     for s in eaters.iter().take(TOKEN_SHOWN) {
         let _ = writeln!(out, "  {} {} tokens, {} runs, {} per run", s.cmd, s.tokens, s.runs, s.avg_tokens);
     }
+    out.push_str(&whole);
     let lessons = with_store(d, |s| s.lessons())?;
     if !lessons.is_empty() {
         let _ = writeln!(out, "\nlessons Wisply learned from failed commands ({}):", lessons.len());
@@ -274,6 +278,49 @@ fn report(d: &Daemon, with_sessions: bool) -> Result<String, Fail> {
          next: wisply insight add \"title | why | proof\" for each real finding; the user accepts or rejects it in wisply ui under Improvements\n",
     );
     Ok(out)
+}
+
+fn kilo(tokens: u64) -> String {
+    if tokens >= KILO { format!("{}k", tokens / KILO) } else { tokens.to_string() }
+}
+
+fn reason(act: &str, why: &str) -> String {
+    match act {
+        "exact" if why.is_empty() => "kept whole on purpose".into(),
+        "exact" => format!("kept whole on purpose: {why}"),
+        "own" => "Wisply's own answer".into(),
+        "same" => match why {
+            "small gain" => "a cut would save too little".into(),
+            "download" => "a download, shortened only where nothing is lost".into(),
+            "text" => "a text or list of a normal size, whole because it gets read".into(),
+            _ => "no shorter form found".into(),
+        },
+        "slow" => "the squeeze ran out of time".into(),
+        "holdout" => "control sample, left whole to measure".into(),
+        other => other.into(),
+    }
+}
+
+/// Where Wisply left long outputs whole in the last days, biggest command first, from `wisply board headroom`.
+fn not_cut(room: &Value) -> String {
+    let Some(rows) = room["missed"].as_array().filter(|r| !r.is_empty()) else { return String::new() };
+    let mut out = format!(
+        "\nnot cut by Wisply (last {} days, long outputs): {} tokens in {} output(s)\n",
+        room["span"].as_str().unwrap_or(super::room::DEFAULT_SPAN),
+        kilo(room["missed_tokens"].as_u64().unwrap_or(0)),
+        room["missed_n"].as_u64().unwrap_or(0)
+    );
+    for r in rows.iter().take(MISSED_SHOWN) {
+        let _ = writeln!(
+            out,
+            "  {} tokens  {}x  {} ({})",
+            kilo(r["tokens"].as_u64().unwrap_or(0)),
+            r["n"].as_u64().unwrap_or(0),
+            r["cmd"].as_str().unwrap_or(""),
+            reason(r["act"].as_str().unwrap_or(""), r["why"].as_str().unwrap_or(""))
+        );
+    }
+    out
 }
 
 fn sessions() -> String {
@@ -420,5 +467,24 @@ mod tests {
         );
         assert!(found[2].text.starts_with("wisply-ai is a Wisply app") && found[2].text.contains("38% of 1029"));
         assert!(found[2].proof.contains("8x go: unknown order"));
+    }
+
+    #[test]
+    fn the_not_cut_list_names_each_command_with_its_reason() {
+        let room = json!({"span": "7", "missed_n": 3, "missed_tokens": 12_250, "missed": [
+            {"act": "exact", "why": "file read", "cmd": "sed", "n": 1, "tokens": 5000},
+            {"act": "same", "why": "", "cmd": "WebFetch", "n": 2, "tokens": 700},
+            {"act": "same", "why": "small gain", "cmd": "npm test", "n": 4, "tokens": 600},
+            {"act": "same", "why": "download", "cmd": "curl", "n": 1, "tokens": 500},
+            {"act": "same", "why": "text", "cmd": "python", "n": 3, "tokens": 400},
+        ]});
+        let text = not_cut(&room);
+        assert!(text.contains("last 7 days, long outputs): 12k tokens in 3 output(s)"), "{text}");
+        assert!(text.contains("  5k tokens  1x  sed (kept whole on purpose: file read)"), "{text}");
+        assert!(text.contains("  700 tokens  2x  WebFetch (no shorter form found)"), "{text}");
+        assert!(text.contains("  600 tokens  4x  npm test (a cut would save too little)"), "{text}");
+        assert!(text.contains("  500 tokens  1x  curl (a download, shortened only where"), "{text}");
+        assert!(text.contains("  400 tokens  3x  python (a text or list of a normal size"), "{text}");
+        assert_eq!(not_cut(&json!({"missed": []})), "");
     }
 }

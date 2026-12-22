@@ -24,6 +24,8 @@ pub struct Seen {
 pub struct Table {
     pub seen: HashMap<(String, u64, u64), Seen>,
     pub edited: HashSet<String>,
+    /// Files whose cut text has not been looked at again yet, with the name of the full text.
+    pub kept: HashMap<String, String>,
 }
 
 impl Table {
@@ -33,10 +35,18 @@ impl Table {
             ["C"] => {
                 self.seen.clear();
                 self.edited.clear();
+                self.kept.clear();
             }
             ["E", path] => {
                 self.seen.retain(|k, _| k.0 != *path);
                 self.edited.insert((*path).to_string());
+                self.kept.remove(*path);
+            }
+            ["K", path, name] => {
+                self.kept.insert((*path).to_string(), (*name).to_string());
+            }
+            ["K", path] => {
+                self.kept.remove(*path);
             }
             ["R", path, start, count, size, mtime, hash, at, cut] => {
                 let parsed = (|| {
@@ -79,6 +89,7 @@ impl Table {
         for ((path, start, count), s) in &self.seen {
             out.push(record(path, *start, *count, s));
         }
+        out.extend(self.kept.iter().map(|(path, name)| format!("K\t{path}\t{name}")));
         out
     }
 }
@@ -87,8 +98,10 @@ pub fn record(path: &str, start: u64, count: u64, s: &Seen) -> String {
     format!("R\t{path}\t{start}\t{count}\t{}\t{}\t{}\t{}\t{}", s.size, s.mtime, s.hash, s.at, u8::from(s.cut))
 }
 
-pub fn state_file(state: &Path, sid: &str) -> PathBuf {
-    state.join("reads").join(format!("{:016x}.tsv", crate::hook::fnv(&[sid])))
+/// The table of a session, or of one subagent: it runs under the session id of its parent but sees none of its texts.
+pub fn state_file(state: &Path, sid: &str, agent: Option<&str>) -> PathBuf {
+    let who = agent.map_or_else(|| crate::hook::fnv(&[sid]), |agent| crate::hook::fnv(&[sid, agent]));
+    state.join("reads").join(format!("{who:016x}.tsv"))
 }
 
 pub fn load(file: &Path) -> Table {
