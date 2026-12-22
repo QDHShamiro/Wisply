@@ -96,7 +96,8 @@ impl Job {
         if read == 0 {
             at.1 = Some(Instant::now());
         }
-        let took = at.1.filter(|_| read > 0 && left > 0).map(|since| since.elapsed());
+        // With all files read only the saving is left: a question waits for that as well.
+        let took = at.1.filter(|_| read > 0).map(|since| since.elapsed());
         at.0.left = left;
         at.0.rest = took.map(|t| t.mul_f64(left as f64 / read as f64));
         self.moved.notify_all();
@@ -258,6 +259,21 @@ mod tests {
         let start = Instant::now();
         let state = job.wait(MS, 20_000 * MS);
         assert!(!state.nothing_yet() && start.elapsed() < 5_000 * MS, "the first files are in it: {state:?}");
+    }
+
+    #[test]
+    fn a_question_waits_for_the_saving_after_the_last_file() {
+        let job = Arc::new(Job::default());
+        job.begin();
+        job.tell(0, 5);
+        job.tell(5, 0);
+        let other = Arc::clone(&job);
+        let saving = thread::spawn(move || {
+            thread::sleep(300 * MS);
+            other.end(0, String::new());
+        });
+        assert_eq!(job.wait(MS, 20_000 * MS), State::default());
+        saving.join().unwrap();
     }
 
     #[test]
