@@ -63,6 +63,27 @@ pub fn reopen_check(d: &Daemon, base: &str) -> (bool, String) {
     (good, first_lines(&seen))
 }
 
+/// The ref of a button inside the framed page. A snapshot leaves covered controls out, so it only finds free ones.
+fn framed_button(d: &Daemon, ctx: &mut Ctx, name: &str) -> String {
+    let words = ["snap", "--frame", "localhost", "-f", name];
+    let (_, shown) = landed(d, ctx, &words, &format!("button \"{name}\""));
+    grab(&format!(r#"(?m)^(f\d+\.e\d+) button "{name}""#), &shown, "f0.e0")
+}
+
+/// All answers when every part is right, else the wrong ones in full.
+fn verdict(parts: &[(&str, bool, String)]) -> (bool, String) {
+    let wrong: Vec<String> = parts
+        .iter()
+        .filter(|(_, good, _)| !good)
+        .map(|(name, _, said)| format!("{name}: {}", said.replace('\n', " ; ")))
+        .collect();
+    if wrong.is_empty() {
+        let seen: Vec<String> = parts.iter().map(|(_, _, said)| said.clone()).collect();
+        return (true, first_lines(&seen));
+    }
+    (false, wrong.join(" / "))
+}
+
 pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
     let mut c = Ctx::scratch("selftest-next", "Wisply selftest n");
     run(d, &mut c, &["open", &format!("{base}covered")]);
@@ -70,24 +91,26 @@ pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
     let on_top = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}"$"#), &covered, "e0");
     let risky = run(d, &mut c, &["click", &on_top("Delete all drafts")]);
     run(d, &mut c, &["click", &on_top("Got it")]);
-    let free = run(d, &mut c, &["click", "Place order"]);
+    run(d, &mut c, &["click", "Place order"]);
+    let free = run(d, &mut c, &["js", "document.getElementById('result').textContent"]);
     run(d, &mut c, &["open", &format!("{base}lookup")]);
     let empty = run(d, &mut c, &["click", ""]);
     let script = run(d, &mut c, &["js", "document.querySelector('.total').id; document.querySelector('.sum').id"]);
     run(d, &mut c, &["open", &format!("{base}framed")]);
-    let shown = run(d, &mut c, &["snap", "--frame", "localhost", "-f", "Place order"]);
-    let framed = run(d, &mut c, &["click", &grab(r#"(?m)^(f\d+\.e\d+) button "Place order""#, &shown, "f0.e0")]);
+    let close = framed_button(d, &mut c, "Got it");
+    run(d, &mut c, &["click", &close]);
+    let (order, again) = (framed_button(d, &mut c, "Place order"), framed_button(d, &mut c, "Show the welcome"));
+    run(d, &mut c, &["click", &again]);
+    let framed = run(d, &mut c, &["click", &order]);
     run(d, &mut c, &["done"]);
-    let good = covered.contains("or a control on top:")
-        && risky.contains("--yes")
-        && free.contains("Ordered")
-        && empty.contains("the argument is empty")
-        && has(r#"(?m)^e\d+ button "Find order"$"#, &empty)
-        && script.contains("TypeError")
-        && script.ends_with("\nfinds nothing now: .sum")
-        && has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &framed);
-    let seen = [covered, risky, free, empty, script, framed];
-    (good, if good { first_lines(&seen) } else { seen.join(" / ").replace('\n', " ; ") })
+    verdict(&[
+        ("covered", covered.contains("or a control on top:"), covered.clone()),
+        ("risky", risky.contains("--yes"), risky),
+        ("free", free.trim() == "Ordered", free),
+        ("empty", empty.contains("the argument is empty") && has(r#"(?m)^e\d+ button "Find order"$"#, &empty), empty),
+        ("script", script.contains("TypeError") && has(r"(?m)^finds nothing now: \.sum$", &script), script),
+        ("framed", has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &framed), framed),
+    ])
 }
 
 pub fn brake_check(d: &Daemon) -> (bool, String) {
@@ -320,6 +343,15 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_check_shows_only_the_wrong_answers() {
+        let part = |name, good, said: &str| (name, good, said.to_string());
+        let good = [part("one", true, "ok\nmore"), part("two", true, "err: b")];
+        assert_eq!(verdict(&good), (true, "ok / err: b".into()));
+        let bad = [part("one", true, "ok\nmore"), part("two", false, "err: b\ne1 link"), part("three", false, "")];
+        assert_eq!(verdict(&bad), (false, "two: err: b ; e1 link / three: ".into()));
+    }
 
     #[test]
     fn tab_lines_tell_wisply_tabs_from_handed_over_ones() {

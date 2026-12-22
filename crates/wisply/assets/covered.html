@@ -12,6 +12,7 @@ body { font-family: Segoe UI, sans-serif; margin: 20px; }
 <body>
 <h1>Cart</h1>
 <button id="order">Place order</button> <span id="result">Nothing ordered</span>
+<button id="again">Show the welcome</button>
 <div class="layer" id="welcome"><div class="box">
 <h2>Welcome back</h2>
 <p>You have three drafts.</p>
@@ -27,7 +28,8 @@ body { font-family: Segoe UI, sans-serif; margin: 20px; }
 const at = (id) => document.getElementById(id);
 at("order").onclick = () => { at("result").textContent = "Ordered"; };
 at("drop").onclick = () => { at("result").textContent = "Drafts deleted"; };
-at("done").onclick = at("b7").onclick = () => at("welcome").remove();
+at("done").onclick = at("b7").onclick = () => { at("welcome").hidden = true; };
+at("again").onclick = () => { at("welcome").hidden = false; };
 </script>
 </body>
 </html>
