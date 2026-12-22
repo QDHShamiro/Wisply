@@ -40,6 +40,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- The extension in an open browser could stay dead until the browser was restarted: when the disk is nearly full, the
+  browser clears stored data, and the entry of the extension's worker went with it. Every web command then waited 6
+  seconds and failed. Now the first one wakes the extension (about a second, your window stays as it is), and the new
+  permission `unlimitedStorage` keeps the browser from clearing it at all.
+- When an open browser does not answer, the error tells the cases apart: the extension is switched off, not loaded or
+  does not answer. Before, each of them asked for `wisply setup`.
+- Edge keeps processes ready while it is closed (startup boost). A web command took it for open, waited 6 seconds and
+  failed; now it opens Edge.
 - `wisply setup` did not end on a Linux computer without a screen: its self-test waited for a browser again in each of
   130 steps. The self-test now checks first whether a browser starts and ends after four minutes at the latest.
 - `wisply stop` waited behind the command that was running, without end when that one hung. Now it stops the daemon

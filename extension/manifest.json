@@ -23,7 +23,7 @@
     "nativeMessaging",
     "downloads",
     "webNavigation",
-    "storage",
+    "storage", "unlimitedStorage",
     "alarms",
     "cookies"
   ],

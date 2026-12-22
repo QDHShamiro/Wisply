@@ -53,6 +53,8 @@ mod uia;
 mod video;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+pub use win::has_window;
 
 #[cfg(windows)]
 use wisply_core::Fail;
