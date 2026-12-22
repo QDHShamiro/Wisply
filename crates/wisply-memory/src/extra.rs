@@ -57,15 +57,15 @@ fn parts(text: &str, name: &str) -> Vec<Part> {
     out
 }
 
-fn gather(paths: &[PathBuf]) -> Vec<PathBuf> {
+fn gather(paths: &[PathBuf]) -> Vec<(PathBuf, f64)> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {
             let mut found = Vec::new();
             walk(p, "", &mut found);
-            out.extend(found.into_iter().map(|(f, _)| f));
+            out.extend(found.into_iter().map(|(f, _, t)| (f, t)));
         } else if p.is_file() && is_doc(p) {
-            out.push(p.clone());
+            out.extend(mtime(p).map(|t| (p.clone(), t)));
         }
     }
     out
@@ -130,16 +130,13 @@ fn save(tx: &Transaction, have: &Have, origin: &str, project: &str, part: &Part,
     Ok(())
 }
 
-fn prune(tx: &Transaction, have: &Have, seen: &HashSet<String>) -> rusqlite::Result<usize> {
-    let mut gone = 0;
-    for (origin, (id, _)) in have {
+/// The notes whose file or part is gone, not those on a disk that is away right now.
+fn gone(have: &Have, seen: &HashSet<String>) -> Vec<i64> {
+    let lost = |origin: &String| {
         let file = Path::new(origin_file(origin));
-        if !seen.contains(origin) && (file.exists() || file.parent().is_some_and(Path::is_dir)) {
-            tx.execute("delete from notes where id = ?1", [id])?;
-            gone += 1;
-        }
-    }
-    Ok(gone)
+        !seen.contains(origin) && (file.exists() || file.parent().is_some_and(Path::is_dir))
+    };
+    have.iter().filter(|(origin, _)| lost(origin)).map(|(_, (id, _))| *id).collect()
 }
 
 impl Store {
@@ -156,28 +153,34 @@ impl Store {
 
     pub fn index_extra(&mut self, paths: &[PathBuf]) -> rusqlite::Result<usize> {
         let have = self.extra_have()?;
-        let tx = self.db.transaction()?;
         let mut seen = HashSet::new();
-        let mut changed = 0;
-        for file in gather(paths) {
-            let Some(t) = mtime(&file) else { continue };
+        // Everything is read before the first write, like in `index_source`.
+        let mut fresh = Vec::new();
+        for (file, t) in gather(paths) {
             let place = posix(&file);
             if unchanged(&have, &place, t, &mut seen) {
                 continue;
             }
             let Some(doc) = read_doc(&file) else { continue };
+            seen.extend((0..doc.parts.len()).map(|n| origin_of(&place, n)));
+            fresh.push((place, doc, t));
+        }
+        let gone = gone(&have, &seen);
+        let changed = fresh.iter().map(|(_, doc, _)| doc.parts.len()).sum::<usize>() + gone.len();
+        if changed == 0 {
+            return Ok(0);
+        }
+        let tx = self.db.transaction()?;
+        for (place, doc, t) in &fresh {
             for (n, part) in doc.parts.iter().enumerate() {
-                let origin = origin_of(&place, n);
-                save(&tx, &have, &origin, &doc.project, part, t)?;
-                seen.insert(origin);
-                changed += 1;
+                save(&tx, &have, &origin_of(place, n), &doc.project, part, *t)?;
             }
         }
-        changed += prune(&tx, &have, &seen)?;
-        tx.commit()?;
-        if changed > 0 {
-            self.vecs = None;
+        for id in gone {
+            tx.execute("delete from notes where id = ?1", [id])?;
         }
+        tx.commit()?;
+        self.vecs_at = None;
         Ok(changed)
     }
 }

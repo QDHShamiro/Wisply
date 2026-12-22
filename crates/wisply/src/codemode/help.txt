@@ -8,8 +8,8 @@ wisply codemode "<javascript>"      many steps in one call; only the result come
 The last expression is the result (or use return). Top-level await works.
 Nothing printed, nothing returned -> "ok". console.log lines come first.
 Return only what is needed (counts, names, the failing line), not whole outputs.
-Longer code: write it with your file tool (not a heredoc or echo, the shell check blocks those) to a
-file in the working folder and use --file (or the MCP code argument), no shell quoting.
+Longer code: write it with your file tool to a file in the working folder and use --file (or the MCP
+code argument), no shell quoting. The shell check blocks a heredoc, an echo and a file in /tmp.
 No answer needed between steps? Plain commands in one shell call do it: wisply fill ...; wisply click ...
 
 Calls (all return promises; start at once, run up to 8 in parallel):

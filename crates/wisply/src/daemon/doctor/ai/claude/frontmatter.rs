@@ -155,4 +155,24 @@ mod tests {
         assert_eq!(repair("no fence: here\n"), None);
         assert_eq!(repair("---\nname: \"x\n---\n"), None);
     }
+
+    #[test]
+    fn the_shipped_skills_parse_and_stay_short() {
+        let shipped = [
+            include_str!("../../../../../../../skills/anti-ai-slop/SKILL.md"),
+            include_str!("../../../../../../../skills/feature-god/SKILL.md"),
+            include_str!("../../../../../../../skills/grill-me/SKILL.md"),
+            include_str!("../../../../../../../skills/job/SKILL.md"),
+            include_str!("../../../../../../../skills/watch/SKILL.md"),
+        ];
+        let mut all = 0;
+        for text in shipped {
+            let front = parse(text).unwrap().unwrap();
+            let about = front.value("description").unwrap();
+            assert!(about.contains(". Use "), "{about}");
+            assert!(!front.has("when_to_use") && about.chars().count() <= 350, "{about}");
+            all += about.chars().count();
+        }
+        assert!(all <= 1150, "every request pays for these {all} characters");
+    }
 }

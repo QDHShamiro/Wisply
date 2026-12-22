@@ -336,6 +336,13 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         return;
     }
     let name = msg.argv.first().map(|a| a.to_lowercase()).unwrap_or_default();
+    // Not a command of anyone: it comes every few seconds and must not keep the daemon looking busy.
+    if name == "statusline" && fast {
+        let line = crate::statusline::drawn(&d.home, &msg.argv[1..]);
+        let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
+        let _ = link.send(&reply.encode());
+        return;
+    }
     let _busy = Busy::new(d);
     let res = if name == "abort" {
         d.abort_all(lanes);

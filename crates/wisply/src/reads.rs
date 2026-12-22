@@ -1,10 +1,10 @@
 use crate::junk::{self, Junk};
-use crate::readstate::{Seen, append, load, normal, now_s, record, stat, state_file, valid};
-use crate::readview::{BIG_LINES, cut_view, json_like, json_view};
+use crate::readstate::{Seen, Table, append, load, normal, now_s, record, stat, state_file, valid};
+use crate::readview::{BIG_LINES, cut_view, json_like, json_view, stays_whole};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 const MIN_STUB_CHARS: usize = 600;
@@ -16,6 +16,11 @@ static CAT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\s*(?:rtk\s+)?cat\s+(?:-n\s+)?("[^"]+"|'[^']+'|[^\s|;&<>$`*?()"']+)\s*$"#).expect("cat pattern")
 });
 static MSYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/([a-zA-Z])/(.*)$").expect("msys pattern"));
+static CD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:^|[;&\n])\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)"#).expect("cd pattern"));
+static WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""[^"]+"|'[^']+'|[^\s"'<>]+"#).expect("shell word pattern"));
+
 fn off(state: &Path) -> bool {
     state.join("reads-off").exists()
 }
@@ -24,8 +29,27 @@ fn junk_off(state: &Path) -> bool {
     state.join("junk-off").exists()
 }
 
-fn sid(event: &Value) -> Option<&str> {
-    event["session_id"].as_str().filter(|s| !s.is_empty())
+fn named<'a>(event: &'a Value, key: &str) -> Option<&'a str> {
+    event[key].as_str().filter(|s| !s.is_empty())
+}
+
+fn table_file(state: &Path, event: &Value) -> Option<PathBuf> {
+    Some(state_file(state, named(event, "session_id")?, named(event, "agent_id")))
+}
+
+/// Who reads: its own table, and what it may get instead of the text.
+struct Reader {
+    table: PathBuf,
+    /// False for a subagent that only names its type: its table may hold what another thread has read.
+    stubs: bool,
+    held: bool,
+}
+
+impl Reader {
+    fn of(state: &Path, event: &Value) -> Option<Self> {
+        let stubs = named(event, "agent_id").is_some() || named(event, "agent_type").is_none();
+        Some(Reader { table: table_file(state, event)?, stubs, held: crate::hook::held(event) })
+    }
 }
 
 fn edited_path(event: &Value) -> Option<&str> {
@@ -34,16 +58,15 @@ fn edited_path(event: &Value) -> Option<&str> {
 }
 
 pub fn forget(state: &Path, event: &Value) {
-    let (Some(sid), Some(path)) = (sid(event), edited_path(event)) else { return };
+    let (Some(table), Some(path)) = (table_file(state, event), edited_path(event)) else { return };
     let path = normal(path);
     if valid(&path) {
-        append(&state_file(state, sid), &[format!("E\t{path}")]);
+        append(&table, &[format!("E\t{path}")]);
     }
 }
 
 pub fn other_event(state: &Path, event: &Value) -> Option<String> {
-    let sid = sid(event)?;
-    let file = state_file(state, sid);
+    let file = table_file(state, event)?;
     match event["hook_event_name"].as_str()? {
         "PreCompact" => {
             if file.exists() {
@@ -76,11 +99,13 @@ enum Verdict {
     Stub(String, String),
     Cut(String, String),
     Junk(String, Option<String>),
+    /// The first look at a file since its text was cut, with the name of that text.
+    Back(String),
 }
 
 struct View<'a> {
     state: &'a Path,
-    sid: &'a str,
+    who: &'a Reader,
     path: &'a str,
     start: u64,
     count: u64,
@@ -165,10 +190,22 @@ fn decide(v: &View) -> Verdict {
         Ok(kind) => kind,
         Err(replaced) => return replaced,
     };
+    let table = load(&v.who.table);
+    match (judge(v, &path, &table, (size, mtime), kind), table.kept.get(&path)) {
+        (Verdict::Pass, Some(name)) => back(&v.who.table, &path, name),
+        (verdict, _) => verdict,
+    }
+}
+
+fn back(file: &Path, path: &str, name: &str) -> Verdict {
+    append(file, &[format!("K\t{path}")]);
+    Verdict::Back(name.to_string())
+}
+
+fn judge(v: &View, path: &str, table: &Table, (size, mtime): (u64, u64), kind: Option<Junk>) -> Verdict {
     let hash = quick_hash(v.content);
-    let file = state_file(v.state, v.sid);
-    let table = load(&file);
-    let key = (path.clone(), v.start, v.count);
+    let file = &v.who.table;
+    let key = (path.to_string(), v.start, v.count);
     let now = now_s();
     let fresh = |cut: bool, at: u64| Seen { size, mtime, hash, at, cut };
     if let Some(seen) = table.seen.get(&key)
@@ -177,13 +214,13 @@ fn decide(v: &View) -> Verdict {
         && seen.mtime == mtime
     {
         if seen.cut {
-            append(&file, &[record(&path, v.start, v.count, &fresh(false, now))]);
+            append(file, &[record(path, v.start, v.count, &fresh(false, now))]);
             return Verdict::Pass;
         }
-        if v.content.len() < MIN_STUB_CHARS {
+        if !v.who.stubs || v.content.len() < MIN_STUB_CHARS {
             return Verdict::Pass;
         }
-        let Some(name) = keep(v.state, &path, v.content) else { return Verdict::Pass };
+        let Some(name) = keep(v.state, path, v.content) else { return Verdict::Pass };
         let last = v.start + v.count.saturating_sub(1);
         let text = format!(
             "[wisply] unchanged since your read {} ago, lines {}-{}; wisply more {name} for the text",
@@ -193,29 +230,36 @@ fn decide(v: &View) -> Verdict {
         );
         return Verdict::Stub(text, name);
     }
-    let untouched = !table.edited.contains(&path);
+    let untouched = !table.edited.contains(path);
     if let Some(kind) = kind.filter(|_| untouched)
-        && let Some(name) = keep(v.state, &path, v.content)
+        && let Some(name) = keep(v.state, path, v.content)
     {
-        append(&file, &[record(&path, v.start, v.count, &fresh(true, now))]);
+        append(file, &[record(path, v.start, v.count, &fresh(true, now))]);
         return Verdict::Junk(rarely_read(v, kind, &name), Some(name));
     }
-    if untouched && let Some((view, name)) = big_view(v, &path) {
-        append(&file, &[record(&path, v.start, v.count, &fresh(true, now))]);
+    if untouched && let Some((view, name)) = big_view(v, path) {
+        let mut rows = vec![record(path, v.start, v.count, &fresh(!v.who.held, now))];
+        rows.extend((!v.who.held).then(|| format!("K\t{path}\t{name}")));
+        append(file, &rows);
         return Verdict::Cut(view, name);
     }
-    append(&file, &[record(&path, v.start, v.count, &fresh(false, now))]);
+    append(file, &[record(path, v.start, v.count, &fresh(false, now))]);
     Verdict::Pass
 }
 
-/// A big whole file: JSON keeps its errors and outliers, code keeps its top, outline and end.
+/// A big whole file: JSON keeps its errors and outliers, a log or a generated file its top, outline and end.
 fn big_view(v: &View, path: &str) -> Option<(String, String)> {
     let json = json_like(v.content);
     if !v.whole || v.content.len() <= BIG_CHARS || !(json || v.count as usize >= BIG_LINES) {
         return None;
     }
+    let whole = stays_whole(path, v.content);
+    if whole && !json {
+        return None;
+    }
     let name = keep(v.state, path, v.content)?;
-    let view = json.then(|| json_view(v.content, &name)).flatten().or_else(|| cut_view(v.content, &name))?;
+    let view = json.then(|| json_view(v.content, &name)).flatten();
+    let view = view.or_else(|| if whole { None } else { cut_view(v.content, &name) })?;
     Some((view, name))
 }
 
@@ -223,17 +267,29 @@ pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>
     if off(state) {
         return None;
     }
-    let sid = sid(event)?.to_string();
+    let who = Reader::of(state, event)?;
     let tool = event["tool_name"].as_str()?.to_string();
     let (replacement, chars, kind) = match tool.as_str() {
-        "Read" => (read(state, event, &sid)?, event["tool_response"]["file"]["content"].as_str()?.len(), "read"),
-        "Bash" => (bash(state, event, &sid)?, event["tool_response"]["stdout"].as_str()?.len(), "view"),
+        "Read" => (read(state, event, &who)?, event["tool_response"]["file"]["content"].as_str()?.len(), "read"),
+        "Bash" => {
+            let done = bash(state, event, &who).or_else(|| again(&who, &shown(event)))?;
+            (done, event["tool_response"]["stdout"].as_str()?.len(), "view")
+        }
+        "Grep" => {
+            (again(&who, &searched(event))?, event["tool_response"]["content"].as_str().map_or(0, str::len), "view")
+        }
         _ => return None,
     };
     let (text, name, act) = match replacement {
         Verdict::Stub(t, n) => (t, Some(n), "stub"),
-        Verdict::Cut(t, n) => (t, Some(n), "cut"),
+        Verdict::Cut(t, n) => (t, Some(n), if who.held { "holdout" } else { "cut" }),
         Verdict::Junk(t, n) => (t, n, "junk"),
+        Verdict::Back(n) => {
+            entry.insert("act".into(), json!("reload"));
+            entry.insert("in".into(), json!(chars));
+            entry.insert("ref".into(), json!(n));
+            return None;
+        }
         Verdict::Pass => return None,
     };
     entry.insert("act".into(), json!(act));
@@ -242,6 +298,9 @@ pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>
     entry.insert("out".into(), json!(text.len()));
     if let Some(name) = name {
         entry.insert("ref".into(), json!(name));
+    }
+    if act == "holdout" {
+        return None;
     }
     let mut updated = event["tool_response"].take();
     if tool == "Read" {
@@ -253,7 +312,7 @@ pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>
     Some(json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}).to_string())
 }
 
-fn read(state: &Path, event: &Value, sid: &str) -> Option<Verdict> {
+fn read(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
     let resp = &event["tool_response"];
     if resp["type"].as_str() != Some("text") {
         return None;
@@ -266,7 +325,7 @@ fn read(state: &Path, event: &Value, sid: &str) -> Option<Verdict> {
     let total = file["totalLines"].as_u64().unwrap_or(count);
     let asked = !ranged && start == 1;
     let whole = asked && total == count;
-    Some(decide(&View { state, sid, path, start, count, content, whole, asked, total }))
+    Some(decide(&View { state, who, path, start, count, content, whole, asked, total }))
 }
 
 fn resolve(token: &str, cwd: &str) -> String {
@@ -279,7 +338,32 @@ fn resolve(token: &str, cwd: &str) -> String {
     if absolute || cwd.is_empty() { bare } else { format!("{}/{bare}", cwd.trim_end_matches(['/', '\\'])) }
 }
 
-fn bash(state: &Path, event: &Value, sid: &str) -> Option<Verdict> {
+/// The files a shell line shows with `cat`, `head`, `tail` or `sed -n`, as the read table names them.
+fn shown(event: &Value) -> Vec<String> {
+    let cwd = event["cwd"].as_str().unwrap_or_default();
+    let cmd = event["tool_input"]["command"].as_str().unwrap_or_default();
+    let dir = CD.captures(cmd).map_or_else(|| cwd.to_string(), |c| resolve(&c[1], cwd));
+    crate::hook::file_reads(cmd)
+        .flat_map(|args| WORD.find_iter(args))
+        .map(|word| normal(&resolve(word.as_str(), &dir)))
+        .collect()
+}
+
+fn searched(event: &Value) -> Vec<String> {
+    let cwd = event["cwd"].as_str().unwrap_or_default();
+    event["tool_input"]["path"].as_str().map(|p| normal(&resolve(p, cwd))).into_iter().collect()
+}
+
+/// A look at a file whose text was cut: the agent needed more of it, as with `wisply more`.
+fn again(who: &Reader, paths: &[String]) -> Option<Verdict> {
+    if paths.is_empty() {
+        return None;
+    }
+    let table = load(&who.table);
+    paths.iter().find_map(|path| Some(back(&who.table, path, table.kept.get(path)?)))
+}
+
+fn bash(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
     let cmd = event["tool_input"]["command"].as_str()?;
     let token = CAT.captures(cmd)?.get(1)?.as_str().to_string();
     let stdout = event["tool_response"]["stdout"].as_str()?;
@@ -289,7 +373,7 @@ fn bash(state: &Path, event: &Value, sid: &str) -> Option<Verdict> {
     let path = resolve(&token, event["cwd"].as_str().unwrap_or_default());
     let count = stdout.lines().count() as u64;
     let view =
-        View { state, sid, path: &path, start: 1, count, content: stdout, whole: true, asked: true, total: count };
+        View { state, who, path: &path, start: 1, count, content: stdout, whole: true, asked: true, total: count };
     Some(decide(&view))
 }
 

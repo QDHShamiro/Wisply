@@ -15,7 +15,7 @@
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
   <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
-  <img src="https://img.shields.io/badge/selftest-162%2F162-111111?style=flat-square" alt="162/162 selftest">
+  <img src="https://img.shields.io/badge/selftest-163%2F163-111111?style=flat-square" alt="163/163 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 
@@ -416,8 +416,8 @@ session start. The numbers are an estimate at API list prices: honest savings he
 ## Headroom: long logs in short
 
 A build, a test run or a server log can print thousands of lines, and the model pays for every one of them. Headroom
-is a hook that runs after each Bash, Grep, WebSearch and WebFetch call. When the output is longer than 60 lines or
-4,000 characters it keeps what matters and cuts the rest:
+is a hook that runs after each Bash, Grep, WebSearch and WebFetch call. In a long log it keeps what matters and cuts the
+rest:
 
 - the first 5 to 10 and the last 10 to 20 lines, more of both the longer the output is,
 - every line with an error, exception, failure, panic, warning, timeout or similar word, plus the two lines after it ("0 errors" and `--no-fail-fast` do not count),
@@ -430,13 +430,23 @@ is a hook that runs after each Bash, Grep, WebSearch and WebFetch call. When the
   off the rest, a status seen once), with keys that are the same in every item named once at the top. A big
   `.json` or JSON-lines file you open with Read is cut the same way the first time.
 
-Short outputs are measured in characters, not lines. From 1,200 characters on, lines longer than 340 characters are
-cut to 300 (lines with an error word stay whole), and from 2,000 characters a build or test log under 60 lines is
-folded the same way when that saves at least a quarter. Dense output such as `git status` or ten lines of a
-listing stays as it is. `grep` and `rg` results (`path:line:text`) are grouped by file, the path appears once,
-each file shows at most 6 hits plus `+N more`, and hits with an error word are never dropped. The same goes for the
-Grep tool. A page from WebFetch or a WebSearch summary loses cookie banners, sign-in and footer lines, repeated
-lines and `utm_` tracking parameters; link lists keep every link once. All of it is again one `wisply more` away.
+A cut has to pay: when it hides something the model needs, the second look costs more than the cut saved. So the
+output of a command is treated by what it is:
+
+- up to 10,000 characters it arrives whole, minus what nobody misses: colors, progress bars and repeated lines (counted),
+- above that a log (lines that repeat the same words) is cut as described, if that saves 4,000 characters or more,
+- a text, a table or a list of search hits stays whole up to 20,000 characters. Longer than that, a text keeps its top
+  and its end, and a note names the lines left out and the errors in them; a hit list is grouped by file and keeps as
+  many hits per file as fit, plus `+N more`,
+- what `curl` prints is a download you asked for, so only JSON and whole HTML pages are cut,
+- a file you print with `cat`, `head`, `tail` or `sed -n` stays as it is, also behind `ssh host "..."` or in front of
+  `| cut`. Only a real log is cut.
+
+The Grep tool, WebFetch and WebSearch are looked at from 1,200 characters on. Lines longer than 340 characters are cut to
+300 (lines with an error word stay whole). Search hits (`path:line:text`) are grouped by file, the path appears once, each
+file shows at most 6 hits plus `+N more`, and hits with an error word are never dropped. A page from WebFetch or a
+WebSearch summary loses cookie banners, sign-in and footer lines, repeated lines and `utm_` tracking parameters; link
+lists keep every link once. All of it is again one `wisply more` away.
 
 The model gets that short version and a name for the full text. One command shows any part of it again:
 
@@ -446,8 +456,9 @@ wisply more hr-3fa91c04de --lines 400-440
 ```
 
 - **Nothing is lost.** The full output is saved in `~/.wisply/headroom/out`.
-- **Honest numbers.** Every tenth session is left untouched on purpose, so you can compare the same work with and
-  without Headroom.
+- **Honest numbers.** Every tenth session gets its output and files uncut on purpose, so you can compare the same work
+  with and without Headroom. A file that was cut and then looked at again (Read, Grep, `cat`, `head`, `tail`,
+  `sed -n`) counts as a reload.
 - **Stays out of the way.** It runs without the daemon inside a 50 ms budget. File listings (`ls`, `find`,
   `git log` ...), Wisply's own output (already short) and the saved text itself are never shortened. A file
   `~/.wisply/headroom/off` turns it off.
@@ -455,9 +466,11 @@ wisply more hr-3fa91c04de --lines 400-440
 Reads get the same treatment. Within one session Wisply remembers each file Claude read (path, range, size, change
 time, hash). Reading the same unchanged range again returns one line (`unchanged since your read 3 min ago, lines 1-120;
 wisply more <ref> for the text`) instead of the file. Any Edit or Write on the file, and every compaction, forgets
-it, and changed content is never stubbed. A whole file of 150+ lines and ~3k+ tokens, read by the Read tool or
-`cat file`, arrives as its first 40 lines, an outline with line numbers and its last 15 lines; reading the whole file
-a second time returns all of it. Ranged reads, short files and files already edited in the session stay whole.
+it, and changed content is never stubbed. A subagent has its own memory: it never hears "unchanged" about a file only
+its parent read. A log, a generated file or a file of more than 60,000 characters, read whole by the Read tool or
+`cat file`, arrives as its first 30 lines, an outline with line numbers and its last 10 lines when it has 150+ lines
+and ~3k+ tokens; reading the whole file a second time returns all of it. Every other file, code or text, stays whole,
+and so do ranged reads and files already edited in the session.
 `Write` onto a file that was read in the session adds a hint to use Edit (it never blocks). A file
 `~/.wisply/headroom/reads-off` turns the read handling off.
 

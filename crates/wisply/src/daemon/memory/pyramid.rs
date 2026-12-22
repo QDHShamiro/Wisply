@@ -120,8 +120,7 @@ fn research(d: &Daemon, ctx: &Ctx, c: &Call, goal: &str) -> Result<String, Fail>
             .collect();
         fill(&mut liked, s.of_kind(EXAMPLE, SOURCE, &here, EXAMPLES)?, EXAMPLES);
         let ids: Vec<i64> = notes.iter().chain(&said).chain(&liked).map(|n| n.id).collect();
-        s.touch(&ids)?;
-        s.used(&ids, &ctx.sid, "search")?;
+        s.count_uses(&ids, &ctx.sid, "search")?;
         Ok((notes, said, liked))
     })?;
     let want = terms(goal);
@@ -337,7 +336,7 @@ pub(super) fn hint(d: &Daemon, ctx: &mut Ctx, prompt: &str, vec: Option<&[f32]>)
     for id in &ids {
         ctx.told.insert(format!("m:{id}"), now());
     }
-    let _ = with_store(d, |s| s.used(&ids, &ctx.sid, "hint"));
+    let _ = with_store(d, |s| s.count_uses(&ids, &ctx.sid, "hint"));
     let row = |n: &Note| format!("#{} {}", n.id, oneline(&n.title, LINE));
     let mut out = Vec::new();
     if !said.is_empty() {

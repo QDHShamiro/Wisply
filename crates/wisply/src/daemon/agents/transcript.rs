@@ -1,14 +1,22 @@
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use super::price;
 
 const TEXT_KEEP: usize = 600;
+/// A streamed answer repeats its message id line after line, never after other messages came in between.
+const RECENT: usize = 4;
+const CHUNK: u64 = 4 << 20;
+const FILE: &str = "stats.json";
+const SAVE_EVERY: Duration = Duration::from_secs(600);
+const MISS_FIRST: Duration = Duration::from_secs(10);
+const MISS_LAST: Duration = Duration::from_secs(1800);
 
 pub fn claude_home() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
@@ -29,10 +37,13 @@ pub struct Stats {
     pub effort: String,
     pub context: i64,
     pub goal: String,
+    /// How far the transcript was read: the same number means the same stats.
+    pub seen: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug, PartialEq)]
 struct Usage {
+    id: String,
     input: i64,
     write: i64,
     read: i64,
@@ -40,9 +51,21 @@ struct Usage {
     model: String,
 }
 
-#[derive(Default)]
+impl Usage {
+    fn tokens(&self) -> i64 {
+        self.input + self.write + self.out
+    }
+
+    fn cost(&self) -> f64 {
+        price::cost(&self.model, self.input, self.write, self.read, self.out)
+    }
+}
+
+#[derive(Default, Debug, PartialEq)]
 pub struct Parser {
-    ids: HashMap<String, Usage>,
+    recent: Vec<Usage>,
+    tokens: i64,
+    cost: f64,
     last_text: String,
     limit: Option<String>,
     ended_ms: i64,
@@ -52,6 +75,7 @@ pub struct Parser {
     goal: String,
     offset: u64,
     len: u64,
+    time: Option<SystemTime>,
 }
 
 fn text_of(content: &Value) -> String {
@@ -141,8 +165,17 @@ impl Parser {
             return;
         }
         let n = |k: &str| u[k].as_i64().unwrap_or(0);
-        let key = m["id"].as_str().or_else(|| e["uuid"].as_str()).unwrap_or("").to_string();
-        let slot = self.ids.entry(key).or_default();
+        let key = m["id"].as_str().or_else(|| e["uuid"].as_str()).unwrap_or("");
+        let at = self.recent.iter().position(|u| u.id == key).unwrap_or_else(|| {
+            if self.recent.len() == RECENT {
+                let old = self.recent.remove(0);
+                self.tokens += old.tokens();
+                self.cost += old.cost();
+            }
+            self.recent.push(Usage { id: key.to_string(), ..Usage::default() });
+            self.recent.len() - 1
+        });
+        let slot = &mut self.recent[at];
         slot.input = slot.input.max(n("input_tokens"));
         slot.write = slot.write.max(n("cache_creation_input_tokens"));
         slot.read = slot.read.max(n("cache_read_input_tokens"));
@@ -155,14 +188,9 @@ impl Parser {
     }
 
     pub fn stats(&self) -> Stats {
-        let (mut tokens, mut cost) = (0, 0.0);
-        for u in self.ids.values() {
-            tokens += u.input + u.write + u.out;
-            cost += price::cost(&u.model, u.input, u.write, u.read, u.out);
-        }
         Stats {
-            tokens,
-            cost,
+            tokens: self.tokens + self.recent.iter().map(Usage::tokens).sum::<i64>(),
+            cost: self.cost + self.recent.iter().map(Usage::cost).sum::<f64>(),
             last_text: self.last_text.clone(),
             limit: self.limit.clone(),
             ended_ms: self.ended_ms,
@@ -170,60 +198,165 @@ impl Parser {
             effort: self.effort.clone(),
             context: self.context,
             goal: self.goal.clone(),
+            seen: self.offset,
         }
     }
 
-    pub fn refresh(&mut self, path: &Path) -> bool {
-        let Ok(mut file) = File::open(path) else { return false };
-        let len = file.metadata().map_or(0, |m| m.len());
-        if len < self.len {
+    /// True when something new was read, nothing when the file is gone.
+    pub fn refresh(&mut self, path: &Path) -> Option<bool> {
+        let meta = fs::metadata(path).ok()?;
+        let (len, time) = (meta.len(), meta.modified().ok());
+        if len == self.len && time == self.time {
+            return Some(false);
+        }
+        if len < self.offset {
             *self = Parser::default();
         }
-        self.len = len;
-        if len == self.offset || file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return false;
+        let from = self.offset;
+        if from < len {
+            let mut file = File::open(path).ok()?;
+            while self.offset < len && self.step(&mut file) {}
         }
-        let mut raw = Vec::new();
-        if file.read_to_end(&mut raw).is_err() {
-            return false;
-        }
-        let whole = raw.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        self.feed(&String::from_utf8_lossy(&raw[..whole]));
-        self.offset += whole as u64;
-        true
+        (self.len, self.time) = (len, time);
+        Some(self.offset > from)
     }
+
+    /// The next whole lines, a few MB at a time (a long session has 60 MB); a longer line is taken in one piece.
+    fn step(&mut self, file: &mut File) -> bool {
+        let mut raw = Vec::new();
+        for size in [CHUNK, u64::MAX] {
+            raw.clear();
+            if file.seek(SeekFrom::Start(self.offset)).is_err()
+                || file.by_ref().take(size).read_to_end(&mut raw).is_err()
+            {
+                return false;
+            }
+            if let Some(i) = raw.iter().rposition(|b| *b == b'\n') {
+                self.feed(&String::from_utf8_lossy(&raw[..=i]));
+                self.offset += i as u64 + 1;
+                return true;
+            }
+            if (raw.len() as u64) < CHUNK {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn json(&self) -> Value {
+        let recent: Vec<Value> =
+            self.recent.iter().map(|u| json!([u.id, u.input, u.write, u.read, u.out, u.model])).collect();
+        json!({
+            "at": self.offset, "recent": recent, "tokens": self.tokens, "cost": self.cost, "text": self.last_text,
+            "limit": self.limit, "ended": self.ended_ms, "model": self.model, "effort": self.effort,
+            "context": self.context, "goal": self.goal,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Parser> {
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let n = |v: &Value| v.as_i64().unwrap_or(0);
+        let offset = v["at"].as_u64()?;
+        let recent = v["recent"].as_array()?.iter().map(|u| Usage {
+            id: text(&u[0]),
+            input: n(&u[1]),
+            write: n(&u[2]),
+            read: n(&u[3]),
+            out: n(&u[4]),
+            model: text(&u[5]),
+        });
+        Some(Parser {
+            recent: recent.collect(),
+            tokens: n(&v["tokens"]),
+            cost: v["cost"].as_f64()?,
+            last_text: text(&v["text"]),
+            limit: v["limit"].as_str().map(String::from),
+            ended_ms: n(&v["ended"]),
+            model: text(&v["model"]),
+            effort: text(&v["effort"]),
+            context: n(&v["context"]),
+            goal: text(&v["goal"]),
+            offset,
+            len: offset,
+            time: None,
+        })
+    }
+}
+
+struct Miss {
+    next: Instant,
+    wait: Duration,
 }
 
 #[derive(Default)]
 pub struct Cache {
     paths: HashMap<String, PathBuf>,
     parsers: HashMap<String, Parser>,
+    missing: HashMap<String, Miss>,
+    dirty: bool,
 }
 
 impl Cache {
     pub fn path(&mut self, root: &Path, sid: &str) -> Option<PathBuf> {
-        plain(sid).then(|| self.locate(root, sid)).flatten()
+        self.locate(root, &[sid], Instant::now());
+        self.paths.get(sid).cloned()
     }
 
-    fn locate(&mut self, root: &Path, sid: &str) -> Option<PathBuf> {
-        if let Some(p) = self.paths.get(sid).filter(|p| p.is_file()) {
-            return Some(p.clone());
+    /// One walk over all project folders finds every transcript not known yet. A session whose transcript is gone
+    /// is looked for less and less often: with 650 folders each look costs thousands of file checks.
+    fn locate(&mut self, root: &Path, sids: &[&str], now: Instant) {
+        let due =
+            |s: &&str| plain(s) && !self.paths.contains_key(*s) && self.missing.get(*s).is_none_or(|m| m.next <= now);
+        let wanted: Vec<&str> = sids.iter().copied().filter(due).collect();
+        if wanted.is_empty() {
+            return;
         }
-        let name = format!("{sid}.jsonl");
-        let found =
-            std::fs::read_dir(root).ok()?.filter_map(Result::ok).map(|d| d.path().join(&name)).find(|p| p.is_file())?;
-        self.paths.insert(sid.to_string(), found.clone());
-        Some(found)
+        let names: HashMap<String, &str> = wanted.iter().map(|s| (format!("{s}.jsonl"), *s)).collect();
+        for dir in fs::read_dir(root).into_iter().flatten().flatten() {
+            for file in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                if let Some(sid) = file.file_name().to_str().and_then(|n| names.get(n)) {
+                    self.paths.insert((*sid).to_string(), file.path());
+                }
+            }
+        }
+        for sid in wanted {
+            if self.paths.contains_key(sid) {
+                self.missing.remove(sid);
+                continue;
+            }
+            let wait = self.missing.get(sid).map_or(MISS_FIRST, |m| (m.wait * 2).min(MISS_LAST));
+            self.missing.insert(sid.to_string(), Miss { next: now + wait, wait });
+        }
     }
 
-    pub fn stats(&mut self, root: &Path, sid: &str) -> Stats {
-        if !plain(sid) {
-            return Stats::default();
-        }
-        let Some(path) = self.locate(root, sid) else { return Stats::default() };
-        let parser = self.parsers.entry(sid.to_string()).or_default();
-        parser.refresh(&path);
-        parser.stats()
+    pub fn stats(&mut self, root: &Path, sids: &[&str]) -> Vec<Stats> {
+        self.locate(root, sids, Instant::now());
+        sids.iter()
+            .map(|sid| {
+                let Some(path) = self.paths.get(*sid) else { return Stats::default() };
+                let parser = self.parsers.entry((*sid).to_string()).or_default();
+                let Some(grown) = parser.refresh(path) else {
+                    self.paths.remove(*sid);
+                    self.parsers.remove(*sid);
+                    return Stats::default();
+                };
+                self.dirty |= grown;
+                parser.stats()
+            })
+            .collect()
+    }
+
+    fn load(home: &Path) -> Cache {
+        let text = fs::read_to_string(home.join("agents").join(FILE)).unwrap_or_default();
+        let saved: Map<String, Value> = serde_json::from_str(&text).unwrap_or_default();
+        let parsers = saved.iter().filter_map(|(sid, v)| Some((sid.clone(), Parser::from_json(v)?))).collect();
+        Cache { parsers, ..Cache::default() }
+    }
+
+    fn save(&mut self, home: &Path, sids: &[&str]) {
+        self.parsers.retain(|sid, _| sids.contains(&sid.as_str()));
+        let body: Map<String, Value> = self.parsers.iter().map(|(sid, p)| (sid.clone(), p.json())).collect();
+        self.dirty = wisply_core::save(home.join("agents").join(FILE), Value::Object(body).to_string()).is_err();
     }
 }
 
@@ -231,18 +364,41 @@ fn plain(sid: &str) -> bool {
     !sid.is_empty() && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+struct Shared {
+    cache: Cache,
+    saved: Option<Instant>,
+}
+
+static CACHE: Mutex<Option<Shared>> = Mutex::new(None);
+
+fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    f(guard.get_or_insert_with(|| Shared { cache: Cache::load(&wisply_proto::home()), saved: None }))
+}
+
+fn root() -> PathBuf {
+    claude_home().join("projects")
+}
 
 pub fn stats_of(sid: &str) -> Stats {
-    let root = claude_home().join("projects");
-    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.get_or_insert_with(Cache::default).stats(&root, sid)
+    shared(|s| s.cache.stats(&root(), &[sid]).pop().unwrap_or_default())
+}
+
+/// The stats of every session on the board. What was read is kept on disk now and then, so that the next start of
+/// the daemon does not read every transcript (a gigabyte after some weeks) again.
+pub fn stats_all(sids: &[&str]) -> Vec<Stats> {
+    shared(|s| {
+        let out = s.cache.stats(&root(), sids);
+        if s.cache.dirty && s.saved.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
+            s.cache.save(&wisply_proto::home(), sids);
+            s.saved = Some(Instant::now());
+        }
+        out
+    })
 }
 
 pub fn path_of(sid: &str) -> Option<PathBuf> {
-    let root = claude_home().join("projects");
-    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.get_or_insert_with(Cache::default).path(&root, sid)
+    shared(|s| s.cache.path(&root(), sid))
 }
 
 #[cfg(test)]
@@ -304,12 +460,70 @@ mod tests {
         let file = dir.join("s.jsonl");
         std::fs::write(&file, format!("{ANSWER}\n{SIDE}\nnot json\n{LIMIT}")).unwrap();
         let mut p = Parser::default();
-        assert!(p.refresh(&file));
+        assert_eq!(p.refresh(&file), Some(true));
         assert_eq!(p.stats().limit, None);
         std::fs::write(&file, format!("{ANSWER}\n{SIDE}\nnot json\n{LIMIT}\n")).unwrap();
-        assert!(p.refresh(&file));
+        assert_eq!(p.refresh(&file), Some(true));
         assert!(p.stats().limit.is_some());
-        assert!(!p.refresh(&file));
+        assert_eq!(p.refresh(&file), Some(false));
+        let mut kept = Parser::from_json(&p.json()).unwrap();
+        assert_eq!(kept.stats(), p.stats());
+        assert_eq!(kept.refresh(&file), Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(p.refresh(&file), None);
+    }
+
+    fn answer(id: usize, out: i64) -> String {
+        ANSWER
+            .replace(r#""id":"m1""#, &format!(r#""id":"m{id}""#))
+            .replace(r#""output_tokens":50"#, &format!(r#""output_tokens":{out}"#))
+    }
+
+    #[test]
+    fn many_answers_count_once_each_and_survive_a_restart_in_the_middle_of_one() {
+        let mut p = Parser::default();
+        for id in 0..20 {
+            p.feed(&format!("{}\n{}\n", answer(id, 1), answer(id, 50)));
+        }
+        p.feed(&answer(20, 1));
+        let mut p = Parser::from_json(&p.json()).unwrap();
+        p.feed(&answer(20, 50));
+        assert_eq!((p.stats().tokens, p.recent.len()), (21 * 160, RECENT));
+        let one = price::cost("claude-sonnet-5-5", 10, 100, 1000, 50);
+        assert!((p.stats().cost - 21.0 * one).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_line_longer_than_one_step_is_read_whole() {
+        let dir = std::env::temp_dir().join(format!("wisply-agents-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.jsonl");
+        let long = format!(r#"{{"type":"other","x":"{}"}}"#, "y".repeat(CHUNK as usize + 9));
+        std::fs::write(&file, format!("{long}\n{ANSWER}\n")).unwrap();
+        let mut p = Parser::default();
+        assert_eq!(p.refresh(&file), Some(true));
+        assert_eq!((p.stats().tokens, p.offset), (160, std::fs::metadata(&file).unwrap().len()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_transcript_is_looked_for_less_and_less_often() {
+        let root = std::env::temp_dir().join(format!("wisply-agents-miss-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let (mut c, now) = (Cache::default(), Instant::now());
+        c.locate(&root, &["late"], now);
+        std::fs::write(root.join("p").join("late.jsonl"), format!("{ANSWER}\n")).unwrap();
+        c.locate(&root, &["late"], now + MISS_FIRST / 2);
+        assert!(c.paths.is_empty());
+        c.locate(&root, &["late"], now + MISS_FIRST);
+        assert_eq!((c.paths.len(), c.missing.len()), (1, 0));
+        assert_eq!(c.stats(&root, &["late", "never"])[0].tokens, 160);
+        for _ in 0..20 {
+            c.locate(&root, &["never"], now + MISS_LAST * 40);
+            c.missing.get_mut("never").unwrap().next = now;
+        }
+        assert_eq!(c.missing["never"].wait, MISS_LAST);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(c.stats(&root, &["late"])[0], Stats::default());
     }
 }

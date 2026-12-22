@@ -10,6 +10,12 @@ pub const DEFAULT_SPAN: &str = "7";
 const USAGE: &str = "wisply board headroom [today|<days>|all]";
 const LOGS: [&str; 2] = ["log.1.jsonl", "log.jsonl"];
 const SAVING: [&str; 3] = ["cut", "stub", "junk"];
+/// Acts that leave a long output whole: on purpose (exact, own), with no shorter form (same), out of time (slow) or as
+/// the control sample (holdout).
+const MISSED: [&str; 5] = ["exact", "own", "same", "slow", "holdout"];
+/// Outputs up to this many characters pass whole anyway, as the hook's own floor.
+const LONG_CHARS: u64 = wisply_squeeze::SHORT_CHARS as u64;
+const MISSED_TOP: usize = 8;
 const DAY_S: i64 = 86_400;
 const DAYS_MAX: i64 = 366;
 const TOP: usize = 12;
@@ -50,6 +56,8 @@ struct Sum {
     days: BTreeMap<i64, Bucket>,
     top: Vec<(u64, Value)>,
     last_error: String,
+    /// Long outputs left whole, per act, reason and command (the tool for rows from before the command was logged).
+    missed: BTreeMap<(String, String, String), Bucket>,
 }
 
 impl Sum {
@@ -62,6 +70,12 @@ impl Sum {
         self.acts.entry(act.to_string()).or_default().add(a, b);
         if act == "error" {
             self.last_error = row["why"].as_str().unwrap_or("").to_string();
+        }
+        if MISSED.contains(&act) && a > LONG_CHARS {
+            let tool = row["tool"].as_str().unwrap_or("");
+            let name = row["cmd"].as_str().filter(|c| !c.is_empty()).unwrap_or(tool);
+            let why = row["why"].as_str().unwrap_or("");
+            self.missed.entry((act.to_string(), why.to_string(), name.to_string())).or_default().add(a, a);
         }
         if !SAVING.contains(&act) {
             return;
@@ -137,6 +151,9 @@ fn view(sum: &Sum, span: &str, since: u64, off: i64) -> Value {
     tools.sort_by(|a, b| b.1.saved().cmp(&a.1.saved()).then_with(|| a.0.cmp(b.0)));
     let count = |act: &str| sum.acts.get(act).map_or(0, |b| b.n);
     let cuts = count("cut") + count("stub");
+    let mut missed: Vec<(&(String, String, String), &Bucket)> = sum.missed.iter().collect();
+    missed.sort_by(|a, b| b.1.chars_in.cmp(&a.1.chars_in).then_with(|| a.0.cmp(b.0)));
+    let left: u64 = missed.iter().map(|(_, b)| b.chars_in).sum();
     json!({
         "span": span, "since": since, "rows": sum.rows, "squeezed": sum.total.n,
         "in": sum.total.chars_in, "out": sum.total.chars_out, "saved": sum.total.saved(),
@@ -147,6 +164,9 @@ fn view(sum: &Sum, span: &str, since: u64, off: i64) -> Value {
         "tools": tools.iter().map(|(n, b)| b.json(n)).collect::<Vec<_>>(),
         "days": sum.days.iter().map(|(d, b)| b.json(&day_name(*d, off))).collect::<Vec<_>>(),
         "top": sum.top.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>(),
+        "missed_n": missed.iter().map(|(_, b)| b.n).sum::<u64>(), "missed_tokens": left / TOKEN_CHARS,
+        "missed": missed.iter().take(MISSED_TOP).map(|((act, why, cmd), b)| json!({"act": act, "why": why, "cmd": cmd,
+            "n": b.n, "tokens": b.chars_in / TOKEN_CHARS})).collect::<Vec<_>>(),
     })
 }
 
@@ -186,8 +206,39 @@ mod tests {
         assert_eq!((v["tools"][0]["name"].as_str(), v["tools"][0]["saved"].as_u64()), (Some("Bash"), Some(3600)));
         assert_eq!((v["top"][0]["ref"].as_str(), v["top"][1]["ref"].as_str()), (Some("hr-1"), Some("r1")));
         assert_eq!((v["days"].as_array().map(Vec::len), v["days"][0]["name"].as_str()), (Some(1), Some("1970-01-01")));
+        assert_eq!((v["missed_n"].as_u64(), v["missed"].as_array().map(Vec::len)), (Some(0), Some(0)));
         let later = view(&read(&dir.join("headroom"), 2500, 0), "x", 2500, 0);
         assert_eq!((later["rows"].as_u64(), later["squeezed"].as_u64()), (Some(3), Some(0)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_outputs_left_whole_are_listed_by_command_biggest_first() {
+        let dir = std::env::temp_dir().join(format!("lt-room-missed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("headroom")).unwrap();
+        let rows = [
+            r#"{"t":1,"tool":"Bash","in":9000,"cmd":"git diff","why":"diff","act":"exact"}"#,
+            r#"{"t":2,"tool":"Bash","in":7000,"cmd":"git diff","why":"diff","act":"exact"}"#,
+            r#"{"t":3,"tool":"Bash","in":20000,"cmd":"sed","why":"file read","act":"exact"}"#,
+            r#"{"t":4,"tool":"WebFetch","in":8000,"act":"same"}"#,
+            r#"{"t":5,"tool":"Bash","in":900,"cmd":"","why":"listing","act":"exact"}"#,
+            r#"{"t":6,"tool":"Bash","in":30000,"out":3000,"cmd":"cargo test","act":"cut"}"#,
+            r#"{"t":7,"tool":"Bash","in":5000,"act":"exact"}"#,
+        ];
+        fs::write(dir.join("headroom/log.jsonl"), rows.join("\n")).unwrap();
+        let v = view(&read(&dir.join("headroom"), 0, 0), "all", 0, 0);
+        let names: Vec<String> = v["missed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                format!("{} {} {} {}", m["cmd"].as_str().unwrap(), m["act"].as_str().unwrap(), m["n"], m["tokens"])
+            })
+            .collect();
+        assert_eq!(names, ["sed exact 1 5000", "git diff exact 2 4000", "WebFetch same 1 2000", "Bash exact 1 1250"]);
+        assert_eq!((v["missed_n"].as_u64(), v["missed_tokens"].as_u64()), (Some(5), Some(12250)));
+        assert_eq!(v["missed"][1]["why"].as_str(), Some("diff"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -18,7 +18,7 @@ const START_TODOS: usize = 12;
 const START_SESSIONS: usize = 3;
 const START_COMMITS: usize = 5;
 const START_RULES: usize = 5;
-const START_NOTES: usize = 8;
+const START_NOTES: usize = 3;
 const GOAL_NOTES: usize = 5;
 const ABOUT_LINES: usize = 3;
 const ABOUT_CHARS: usize = 220;
@@ -55,11 +55,13 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
-const SCOUT_START: &str = "Code search: to find where or how something is done in code, run wisply scout \
-                            \"<question>\" before any grep, glob or read (MCP: scout \"<question>\"). One cheap call \
-                            returns the file:line places and key lines, checked against the files; then read only \
-                            those. Grep or read directly only for an exact name or a file you already have open.";
-const CODEMODE_START: &str = "Several steps go in one call: plain commands that need no answer from each other in ONE shell call joined by ; (wisply fill ...; wisply click ...), steps that look, decide or loop as ONE wisply codemode script (MCP: the code argument). Write a longer script with your file tool into the working folder and run wisply codemode --file x.js; a heredoc or a /tmp file is blocked by the shell check. Scripts are kept: first wisply routines -f <word> and wisply run <name> k=v; a new one gets --name <what-it-does> (MCP: name), changing values --arg k=v.";
+const SCOUT_START: &str = "Where or how is something done in code: wisply scout \"<question>\" before any grep or \
+                            read; it returns checked file:line places. Grep or read directly only for an exact name \
+                            or a file you know.";
+/// How to write a script is left to `wisply help codemode`: this line costs tokens in every request.
+const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE shell call joined by ;, steps \
+                               that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
+                               <word>; how: wisply help codemode).";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
@@ -119,7 +121,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     if event != "start" {
         return Ok(String::new());
     }
-    super::index::nudge();
+    super::index::session_started();
     if data_text(&data, "source") == "compact" {
         let handoff = super::handoff::take(&d.home, &sid);
         let told = handoff.as_deref().unwrap_or("");
@@ -203,7 +205,7 @@ fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<St
     }
     notes.extend(s.titles(here, false, START_NOTES)?);
     lines.extend(listed("Remembered:", distinct(notes, START_NOTES), &mut ids));
-    s.used(&ids, sid, "start")?;
+    s.count_uses(&ids, sid, "start")?;
     Ok(lines.join("\n"))
 }
 
@@ -268,7 +270,7 @@ pub(super) fn start_text(s: &mut Store, here: &str, commits: Vec<String>, sid: &
     lines.extend(pins::block(s, here, &mut ids));
     lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, &mut ids));
     lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, &mut ids));
-    s.used(&ids, sid, "start")?;
+    s.count_uses(&ids, sid, "start")?;
     let drafts = s.drafts()?;
     let today = date(now());
     if drafts > 0 && s.meta(DRAFTS_SHOWN)?.as_deref() != Some(today.as_str()) {
@@ -443,7 +445,7 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
             break;
         }
     }
-    with_store(d, |s| s.used(&ids, &ctx.sid, "hint"))?;
+    with_store(d, |s| s.count_uses(&ids, &ctx.sid, "hint"))?;
     let tip = if out.is_empty() {
         String::new()
     } else {

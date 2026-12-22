@@ -1,8 +1,10 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
 //! unchanged, the code map for a one-name "where is X", else a cheap helper (Haiku or Codex, read-only) that
-//! searches in parallel. Its places and key lines are checked against the files before they go back.
+//! searches in parallel. Its places and key lines are checked against the files before they go back, together with
+//! the code of the first place and the lines that call it.
 
+mod around;
 mod ask;
 pub(crate) mod check;
 mod flash;
@@ -36,9 +38,10 @@ pub const TRIP_USD: f64 = 0.105;
 
 pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
 Finds where and how something is done in this code in one call: a cheap helper (Haiku, or Codex) searches in
-parallel and sends back only file:line places and the key lines, each checked against the files. A short
-\"where is <name>\" comes from the code map without AI, and an answer is kept until one of its files changes
-(--fresh asks again). Use it instead of a chain of grep/read calls; read the places it names directly.";
+parallel and sends back file:line places and the key lines, each checked against the files, with the code of the
+first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map without AI, and an
+answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of grep/read calls;
+read a place it names only when its code is not shown or you want to edit it.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
@@ -153,6 +156,12 @@ fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>)
     if code == 0 { id } else { old }
 }
 
+/// Asks the code map for one name, all look-ups together within its time.
+fn map_of<'a>(home: &'a Path, root: &'a Path) -> impl Fn(&str) -> Option<String> + 'a {
+    let until = flash::until();
+    move |name| flash::ask_map(home, root, name, until)
+}
+
 fn show(text: &str) -> ExitCode {
     println!("{text}");
     let _ = std::io::stdout().flush();
@@ -192,16 +201,21 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         return show(&format!("{text}\n(scout: from memory, its files are unchanged; --fresh asks again)"));
     }
     let names = flash::names(&ask.question);
-    let mut map = flash::exact(home, &root, &names);
-    if !ask.fresh
-        && let Some(said) = flash::answer(&ask.question, &names, &map, &root)
-    {
-        run.log("flash", Some(&said), 0.0);
-        return show(&check::render(&said, "(scout: code map, no AI)"));
+    if !ask.fresh && flash::plain(&ask.question, &names) {
+        let map = flash::exact(home, &root, &names, flash::until());
+        if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root) {
+            around::add(&mut said, &ask.question, &root, map_of(home, &root));
+            run.log("flash", Some(&said), 0.0);
+            return show(&check::render(&said, "(scout: code map, no AI)"));
+        }
     }
-    map.near = flash::near(home, &root, &ask.question);
-    let input = ask::prompt(&ask.question, &flash::hints(&map));
-    let got = match ask::run(home, &root, &ask.with, &input, Duration::from_secs(ask.timeout_s)) {
+    let hints = || {
+        let until = flash::until();
+        let mut map = flash::exact(home, &root, &names, until);
+        map.near = flash::near(home, &root, &ask.question, until);
+        flash::hints(&map)
+    };
+    let got = match ask::run(home, &root, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,
         Err(why) => {
             run.log("none", None, 0.0);
@@ -209,7 +223,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let said = check::verify(&got.seen.answer, &root);
+    let mut said = check::verify(&got.seen.answer, &root);
+    around::add(&mut said, &ask.question, &root, map_of(home, &root));
     run.log(got.by, Some(&said), got.seen.cost);
     let footer = helper_footer(got.by, got.ms, &got.seen, &said);
     let body = check::render(&said, "");

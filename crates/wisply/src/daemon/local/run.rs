@@ -21,7 +21,9 @@ const ASR_PATH: &str = "/v1/audio/transcriptions";
 const LOCALHOST: &str = "127.0.0.1";
 const MB: u64 = 1 << 20;
 /// All layers of the search model on the graphics card (it needs ~0.7 GB there).
-const GPU_LAYERS: &[&str] = &["-ngl", "99"];
+/// The model file is read and not mapped: a mapped file stays in the RAM of the program, 620 MB that nobody uses once
+/// the layers are on the card.
+const ON_GPU: &[&str] = &["-ngl", "99", "--load-mode", "none"];
 
 static GATE: Mutex<()> = Mutex::new(());
 static STATE: Mutex<()> = Mutex::new(());
@@ -83,9 +85,11 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
         Kind::Asr => &["--inference-path", ASR_PATH, "-bo", "1", "-l", "auto"],
         // Eight slots on one shared cache: a question does not wait behind the background index (a note takes
         // ~2.5 s on a CPU), and the short control labels of a page go through together (32 in 0.9 s, not 1.4 s).
-        Kind::Embed => &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "8", "-kvu", "--no-webui"],
+        Kind::Embed => {
+            &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "8", "-kvu", "--no-webui", "-cram", "0"]
+        }
         // Six slots: the first six hits of a search are judged at once.
-        Kind::Rerank => &["-c", EMBED_CONTEXT, "-np", "6", "-kvu", "--no-webui"],
+        Kind::Rerank => &["-c", EMBED_CONTEXT, "-np", "6", "-kvu", "--no-webui", "-cram", "0"],
     };
     list.extend(extra.iter().map(|a| (*a).to_string()));
     list
@@ -192,7 +196,7 @@ fn launch(home: &Path, kind: Kind, set: &Settings, playing: &str) -> Result<Slot
         && !get::gpu_off(home).exists()
         && let Some(gpu) = get::gpu_exe(home)
     {
-        match spawn_on(home, kind, set, playing, &gpu, GPU_LAYERS) {
+        match spawn_on(home, kind, set, playing, &gpu, ON_GPU) {
             Ok(slot) => return Ok(slot),
             Err(why) => {
                 let _ = fs::write(get::gpu_off(home), format!("{why:?}\n"));
@@ -248,8 +252,8 @@ pub fn ensure(home: &Path, kind: Kind) -> Result<String, Why> {
     let slot = launch(home, kind, &set, &playing)?;
     let url = url_of(slot.port);
     edit(home, |st| {
-        let seen = &mut st.seen[index(kind)];
-        *seen = (*seen).max(slot.mb);
+        // Counted anew at each start: another build or model may need less than the one before.
+        st.seen[index(kind)] = slot.mb;
         st.put(kind, Some(slot));
     });
     Ok(url)

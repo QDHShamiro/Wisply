@@ -1,6 +1,6 @@
 ---
 name: grill-me
-description: Interviews the user about a plan or design until every open decision is settled, one question at a time with a recommended answer, after reading the code and the answers the user gave before (`wisply pyramid`). Use when the user says "grill me", wants a plan questioned, or before building something whose details are unclear.
+description: Interviews the user about a plan or design, one question at a time with a recommended answer. Use for "grill me", to question a plan, or before building something whose details are unclear.
 ---
 
 # Grill me

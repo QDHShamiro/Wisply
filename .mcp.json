@@ -2,7 +2,7 @@
   "mcpServers": {
     "wisply": {
       "command": "${WISPLY_BIN:-${CLAUDE_PLUGIN_ROOT}/bin}/${WISPLY_CLIENT:-wisply.exe}",
-      "args": ["mcp"]
+      "args": ["mcp", "--plugin"]
     }
   }
 }
