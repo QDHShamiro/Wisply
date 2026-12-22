@@ -116,7 +116,7 @@ fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
         s.pin(id, true).unwrap().unwrap();
     }
     for word in words {
-        s.todo_add("Shop", &format!("Repair the {word} page"), "", "open").unwrap();
+        s.todo_add("Shop", &format!("Repair the {word} page"), "", "todo").unwrap();
     }
     let start = start_text(&mut s, "Shop", Vec::new(), "").unwrap();
     let count = |text: &str, what: &str| text.matches(what).count();
