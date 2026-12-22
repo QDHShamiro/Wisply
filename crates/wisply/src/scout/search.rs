@@ -440,14 +440,12 @@ impl Search {
     }
 
     /// What the words of the question hit: the best functions as code, more by name. A question that shares fewer
-    /// than two words, or less than a quarter of its words, with the best of them has found nothing: it is asked in
-    /// another language than the code, and the helper has to name the words of the code first.
+    /// than two words with the best of them has found nothing.
     pub fn first(&mut self, question: &str) -> String {
         let wants: Vec<Want> = words(question).into_iter().map(Want::Word).collect();
         let ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], true) };
         let best = ranked.iter().take(FIRST_CODE).map(|r| r.kinds).max().unwrap_or(0);
-        let asked = u32::try_from(wants.len()).unwrap_or(0);
-        if best < asked.min(2).max(asked.div_ceil(4)).max(1) {
+        if best < 2.min(u32::try_from(wants.len()).unwrap_or(2)) || best == 0 {
             return "none".into();
         }
         let (mut code, mut used) = (Vec::new(), 0);
