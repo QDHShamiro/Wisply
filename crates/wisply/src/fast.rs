@@ -34,6 +34,8 @@ mod reads;
 mod readstate;
 #[path = "readview.rs"]
 mod readview;
+#[path = "startrules.rs"]
+mod startrules;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");

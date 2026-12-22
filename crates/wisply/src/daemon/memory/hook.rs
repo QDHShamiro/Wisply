@@ -13,6 +13,7 @@ use wisply_memory::{DRAFTS_MAX, DbResult, Hit, Store, date, day, now, oneline, p
 use super::super::ctx::Ctx;
 use super::super::{Daemon, config, routines};
 use super::{LINE, embed, keep, pins, todo_line, todo_list, with_store};
+use crate::startrules;
 
 const START_TODOS: usize = 12;
 const START_SESSIONS: usize = 3;
@@ -56,14 +57,6 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
-/// In English like the names in code: the same 28 questions found their place 25 to 27 times, in German 23 to 26.
-const SCOUT_START: &str = "Where or how is something done in code: wisply scout \"<question in English>\" before any \
-                            grep or read; it returns checked file:line places. Grep or read directly only for an \
-                            exact name or a file you know.";
-/// How to write a script is left to `wisply help codemode`: this line costs tokens in every request.
-const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ;, steps \
-                               that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
-                               <word>; how: wisply help codemode).";
 /// What the user reads at the end of a task: they asked for the outcome, not for the way to it.
 const ANSWER_START: &str = "Answers to the user: the result first, then only what they must decide or check. No recap \
                             of the steps, no offers.";
@@ -173,7 +166,8 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
 /// The rules every session starts with; each has a switch of its own.
 fn start_rules(d: &Daemon) -> Vec<&'static str> {
     let cfg = config::load(&d.home);
-    let rules = [("codemode", CODEMODE_START), ("scout_hint", SCOUT_START), ("short_answers", ANSWER_START)];
+    let rules =
+        [("codemode", startrules::CODEMODE), ("scout_hint", startrules::SCOUT), ("short_answers", ANSWER_START)];
     rules.into_iter().filter(|(switch, _)| config::on(&cfg, switch)).map(|(_, rule)| rule).collect()
 }
 

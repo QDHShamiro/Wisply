@@ -35,6 +35,7 @@ mod scout;
 mod setup;
 mod skill;
 mod spawn;
+mod startrules;
 mod statusline;
 #[cfg(windows)]
 mod testapp;
