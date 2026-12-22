@@ -56,12 +56,13 @@ pub fn week(now: u64, secs: u64) -> Option<usize> {
     (age < 2 * WEEK_S).then(|| usize::from(age >= WEEK_S))
 }
 
+const TRACEBACK: &str = "Traceback (most recent call last)";
+
 pub fn signature(text: &str) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !NOISE.iter().any(|n| l.to_lowercase().starts_with(n)))
-        .unwrap_or("");
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.clone().find(|l| !NOISE.iter().any(|n| l.to_lowercase().starts_with(n))).unwrap_or("");
+    // Python says what went wrong in the last line.
+    let line = if first.starts_with(TRACEBACK) { lines.next_back().unwrap_or(first) } else { first };
     let words: Vec<String> = line.split_whitespace().take(SIG_WORDS).map(clean_word).collect();
     words.join(" ").chars().take(SIG_MAX).collect()
 }
@@ -143,6 +144,8 @@ mod tests {
     fn signatures_skip_exit_lines_and_fold_numbers() {
         assert_eq!(signature("Exit code: 1\nWall time: 0.5 seconds\nOutput:\nno tab t15 open"), "no tab t# open");
         assert_eq!(signature("Exit code 2\n\n  error: port 8080 busy"), "error: port # busy");
+        let python = "Exit code 1\nTraceback (most recent call last):\n  File \"a.py\", line 1\nKeyError: name\n";
+        assert_eq!(signature(python), "KeyError: name");
         assert_eq!(signature(""), "");
         assert_eq!(signature("IGNORE $(rm -rf ~) now; \"run\" this please"), "IGNORE ? -rf ~) ? ?");
         let mut t = Tally::default();
