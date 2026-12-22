@@ -88,8 +88,10 @@
     return mods.concat(k === " " ? "Space" : k.length === 1 ? k.toLowerCase() : k).join("+");
   }
 
+  // Outside Windows, Wisply's own browser clicks and types with page events: those are steps too.
+  const own = typeof OWN_EVENTS !== "undefined" && OWN_EVENTS;
   const on = (type, fn) => document.addEventListener(type, (e) => {
-    if (active && e.isTrusted) fn(e);
+    if (active && (e.isTrusted || own)) fn(e);
   }, true);
 
   on("click", (e) => {

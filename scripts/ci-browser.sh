@@ -31,6 +31,8 @@ CHROME="${CHROME#* }"
 echo "chrome: $CHROME"
 EXTRA=""
 [ "$(uname -s)" = Linux ] && EXTRA="--no-sandbox"
+# GitHub's Intel Macs have no graphics card: Chrome with a window stops answering there after the first page.
+[ "$(uname -sm)" = "Darwin x86_64" ] && EXTRA="--disable-gpu"
 EXT="$HOME/.wisply/extension"
 [ -n "$EXE" ] && EXT=$(cygpath -w "$EXT")
 "$CHROME" $EXTRA --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check --disable-search-engine-choice-screen \
