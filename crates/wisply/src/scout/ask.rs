@@ -1,5 +1,6 @@
 //! One run of the cheap helper: `claude -p` on Haiku with only Read, Glob and Grep, or `codex exec` in its
-//! read-only sandbox. The question goes in on stdin; the event stream is read for the answer and the cost.
+//! read-only sandbox. The question goes in on stdin at once and the code map's hints after it; the event stream
+//! is read for the answer and the cost.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -34,8 +35,12 @@ of the most likely line ranges).
 lines you saw.
 - Paths relative to the current folder, forward slashes.
 - Never change anything; only read.
+- The asker gets the code of the first place and its callers. For one function give its whole range.
+- When the question asks when, how often, from what limit or on what condition something happens, the first place is \
+the one that decides (the check, often in the caller), before the function that does the work. The line with that \
+check and the line that sets the limit's value are key lines.
 - MISSING is only for a part of the question that has no place in your answer. Function bodies, callers or \
-details you did not read are not missing: the asker reads the places itself. Most answers end with MISSING: none.
+details you did not read are not missing. Most answers end with MISSING: none.
 
 Answer in exactly this format and nothing else:
 ANSWER: <1-2 sentences that answer the question>
@@ -54,14 +59,23 @@ pub struct Got {
     pub ms: u64,
 }
 
-/// The question with the code map hints, as the helper gets it.
-pub fn prompt(question: &str, hints: &[String]) -> String {
-    let mut text = format!("Question: {}", question.trim());
-    if !hints.is_empty() {
-        text.push_str("\n\nCode map hints:\n");
-        text.push_str(&hints.join("\n"));
-    }
-    text
+/// The code map hints, as they follow the question.
+fn hint_text(hints: &[String]) -> String {
+    if hints.is_empty() { String::new() } else { format!("\n\nCode map hints:\n{}", hints.join("\n")) }
+}
+
+/// Writes the question at once, so the helper never gives up on its input, and then what comes over the
+/// channel. The helper starts to work when the sender is gone.
+pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> mpsc::Sender<String> {
+    let (tell, told) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        for part in std::iter::once(question).chain(told) {
+            if pipe.write_all(part.as_bytes()).and_then(|()| pipe.flush()).is_err() {
+                return;
+            }
+        }
+    });
+    tell
 }
 
 fn command(by: &str, exe: &Path, root: &Path) -> Command {
@@ -86,6 +100,7 @@ fn last_line(text: &str) -> String {
 
 struct Live {
     child: Child,
+    input: Option<mpsc::Sender<String>>,
     seen: Arc<Mutex<Seen>>,
     err: Arc<Mutex<String>>,
     /// One message from each reader once its pipe is closed.
@@ -101,7 +116,7 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>, sent: mpsc::Sender<()>, wor
     });
 }
 
-fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, input: &str) -> Result<Live, String> {
+fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, question: &str) -> Result<Live, String> {
     let mut cmd = command(by, exe, root);
     helper::clean_env(home, &mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
@@ -110,12 +125,8 @@ fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, input: &str) ->
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     crate::v2::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("could not start {} ({e})", exe.display()))?;
-    let input = if by == "codex" { format!("{RULES}\n\n{input}") } else { input.to_string() };
-    if let Some(mut pipe) = child.stdin.take() {
-        thread::spawn(move || {
-            let _ = pipe.write_all(input.as_bytes());
-        });
-    }
+    let rules = if by == "codex" { format!("{RULES}\n\n") } else { String::new() };
+    let input = child.stdin.take().map(|pipe| feed(pipe, format!("{rules}Question: {}", question.trim())));
     let (seen, err) = (Arc::new(Mutex::new(Seen::default())), Arc::new(Mutex::new(String::new())));
     let (sent, done) = mpsc::channel::<()>();
     let to = Arc::clone(&seen);
@@ -134,7 +145,7 @@ fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, input: &str) ->
             *e = text;
         }
     });
-    Ok(Live { child, seen, err, done })
+    Ok(Live { child, input, seen, err, done })
 }
 
 fn wait(child: &mut Child, deadline: Instant) -> &'static str {
@@ -148,11 +159,22 @@ fn wait(child: &mut Child, deadline: Instant) -> &'static str {
     }
 }
 
-/// Runs the helper in `root` and waits at most `limit`; an error says why there is no answer.
-pub fn run(home: &Path, root: &Path, with: &str, input: &str, limit: Duration) -> Result<Got, String> {
+/// Runs the helper in `root` and waits at most `limit`; an error says why there is no answer. The helper starts
+/// up while `hints` asks the code map.
+pub fn run(
+    home: &Path,
+    root: &Path,
+    with: &str,
+    question: &str,
+    hints: impl FnOnce() -> Vec<String>,
+    limit: Duration,
+) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
     let started = Instant::now();
-    let mut live = start(home, root, by, &exe, input)?;
+    let mut live = start(home, root, by, &exe, question)?;
+    if let Some(input) = live.input.take() {
+        let _ = input.send(hint_text(&hints()));
+    }
     let end = wait(&mut live.child, started + limit);
     if end != "answered" {
         shell::kill_tree(live.child.id());
