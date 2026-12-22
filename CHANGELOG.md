@@ -27,8 +27,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply scout` answers in about 5 seconds instead of 15. Wisply searches the project by itself and the helper only
   decides what answers the question; before, the helper ran every grep and read on its own. The callers under the
   answer come from the same search, so they no longer wait for a code map and appear for most answers.
-  The start text asks for the question in English, like the names in the code: of the same 28 questions 27 found
-  their place in English, 23 to 25 in German.
+  The start text asks for the question in English, like the names in the code: of the same 28 questions 25 to 27
+  found their place in English and 23 to 26 in German.
 - `wisply scout` also shows its helper the files that are named after a word of the question. Code often says it with
   other words ("cut" and "big" where the question says "truncate" and "large"), and then the words alone found the
   wrong place: six wordings of one such question were right in 5 of 24 runs before and in 18 of 18 with it.

@@ -55,7 +55,7 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
-/// In English like the names in code: the same 28 questions found their place 27 times so, 23 to 25 times in German.
+/// In English like the names in code: the same 28 questions found their place 25 to 27 times, in German 23 to 26.
 const SCOUT_START: &str = "Where or how is something done in code: wisply scout \"<question in English>\" before any \
                             grep or read; it returns checked file:line places. Grep or read directly only for an \
                             exact name or a file you know.";
