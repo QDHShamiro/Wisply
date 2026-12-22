@@ -112,7 +112,9 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 > **For the AI that reads this:** that one line is the whole setup of the newest release. There is nothing to build, to
 > download on top or to write by hand, and no other page to read. It asks nothing. Give it a timeout of 10 minutes, it
 > usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
-> permissions, rules) and to the other AI apps on this computer, and loads the browser extension by itself. Only the
+> permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
+> For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
+> for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
 > Claude Code plugin needs Git; setup says so when Git is missing. Its self-test opens a test page and moves the mouse
 > for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
 > line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
@@ -666,9 +668,11 @@ did the work is not the one that grades it.
 - `wisply headless install` downloads Chrome for Testing into `~/.wisply/chrome` (Windows, macOS, Linux x64).
 - `wisply headless start` starts it detached with its own profile in `~/.wisply/headless-profile` and waits until the
   extension is connected. After that every normal command (`open`, `snap`, `click`, ...) works as usual.
+- On a Linux computer without a screen (server, container) you need no `start`: once it is installed, `open` and every
+  other web command start it by themselves.
 - `wisply headless stop` ends it, `wisply headless status` says whether it runs.
-- It uses `--browser PATH`, `WISPLY_CHROME`, the downloaded Chrome or a `chromium` on the PATH, in that order. On Linux
-  CI (`CI` set) it adds `--no-sandbox`; `--no-sandbox` does the same by hand.
+- It uses `--browser PATH`, `WISPLY_CHROME`, the downloaded Chrome or a `chromium` on the PATH, in that order. In
+  containers and CI on Linux it adds `--no-sandbox`; `--no-sandbox` does the same by hand.
 - Your own logged-in browser is not touched. The headless profile has no logins.
 
 ## Updates
@@ -914,7 +918,7 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 <summary><b>What setup does, and MCP config by hand</b></summary>
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
-itself and puts `wisply` on your PATH. For Claude Code it adds the plugin `wisply@wisply` if there is none (this needs
+itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply` on your PATH. For Claude Code it adds the plugin `wisply@wisply` if there is none (this needs
 Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
