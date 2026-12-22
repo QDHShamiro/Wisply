@@ -16,16 +16,35 @@ const TOOLS: &str = "<title>Tools</title>
 body { margin: 0; height: 3000px; }
 #spot { width: 200px; height: 90px; border: 1px solid; }
 #go { position: absolute; top: calc(100vh - 50px); left: 20px; }
+.card, .zone { width: 200px; height: 30px; border: 1px solid; }
+#far { position: absolute; top: 2600px; left: 20px; }
 #note { position: fixed; left: 0; right: 0; bottom: 0; height: 80px; background: #ddd; }
 </style>
 <button id=card>Card one</button>
 <div id=spot role=button tabindex=0>Drop here</div>
+<div id=native class=card role=button draggable=true>Card two</div>
+<div id=sort class=card role=button>Card three</div>
+<div id=bin class=zone role=button tabindex=0>Bin</div>
+<div id=far class=zone role=button tabindex=0>Far bin</div>
+<p id=said></p>
 <button id=go onclick=\"this.textContent = 'Went'\">Go there</button>
 <div id=note>A note at the bottom</div>
 <script>
 let held = false;
 document.getElementById('card').onpointerdown = () => { held = true; };
 document.getElementById('spot').onpointerup = (e) => { if (held) e.target.textContent = 'Dropped card one'; };
+document.getElementById('sort').onpointerdown = (e) => { e.target.draggable = true; };
+document.ondragstart = (e) => e.dataTransfer.setData('text/plain', e.target.textContent);
+let got = '';
+for (const zone of document.querySelectorAll('.zone')) {
+  zone.ondragover = (e) => e.preventDefault();
+  zone.ondrop = (e) => { e.preventDefault(); got = e.dataTransfer.getData('text/plain'); };
+}
+// Only a finished drag counts: SortableJS and the like end their work on dragend.
+document.ondragend = (e) => {
+  if (got && e.dataTransfer.dropEffect !== 'none') document.getElementById('said').textContent = 'Took ' + got;
+  got = '';
+};
 document.cookie = 'selftest=1';
 console.error('from the console');
 </script>";

@@ -285,3 +285,99 @@ fn a_snap_still_hears_of_every_change() {
     assert_eq!(since("run(500)"), "10 0");
     assert_eq!(since("feed(Array(201).fill(0).map(() => attr(it, 'style')))"), "1 1", "a big change is always news");
 }
+
+/// Cards and zones for `act.grab`, `act.carry` and `act.drop`: a card at x 0..100, a zone at x 100..200.
+const BOARD: &str = r##"
+globalThis.window = globalThis;
+const log = [];
+class Event { constructor(type, init) { Object.assign(this, init, { type, defaultPrevented: false }); }
+    preventDefault() { if (this.cancelable) this.defaultPrevented = true; } }
+class DataTransfer { constructor() { this.kept = {}; this.dropEffect = "none"; this.effectAllowed = "uninitialized"; }
+    setData(k, v) { this.kept[k] = v; } getData(k) { return this.kept[k] || ""; } }
+Object.assign(globalThis, { MouseEvent: Event, PointerEvent: Event, DragEvent: Event, DataTransfer });
+const el = (name, more) => {
+    const n = Object.assign({ name, tagName: "DIV", parentElement: null, draggable: false, on: {} }, more);
+    n.ownerDocument = n.ownerDocument || { defaultView: globalThis };
+    n.getRootNode = () => n.root || {};
+    n.closest = () => null;
+    n.dispatchEvent = (e) => {
+        log.push(e.type + " " + name);
+        e.target = e.target || n;
+        for (let at = n; at; at = at.parentElement || at.getRootNode().host) if (at.on[e.type]) at.on[e.type](e);
+        return !e.defaultPrevented;
+    };
+    return n;
+};
+const card = el("card"), zone = el("zone");
+let under = (x) => (x < 100 ? card : x < 200 ? zone : null);
+globalThis.document = { elementFromPoint: (x, y) => under(x, y) };
+globalThis.__lt = { S: {}, read: {}, get: () => null };
+const takes = (z) => {
+    z.on.dragover = (e) => e.preventDefault();
+    z.on.drop = (e) => (z.got = e.dataTransfer.getData("text/plain"));
+};
+const gives = (c) => (c.on.dragstart = (e) => e.dataTransfer.setData("text/plain", c.name));
+const move = (from, to) => {
+    __lt.act.grab(from, 5);
+    for (const x of [(from + to) / 2, to, to]) __lt.act.carry(x, 5);
+    return __lt.act.drop(to, 5);
+};
+const seen = (re) => log.filter((l) => re.test(l)).join(", ");
+"##;
+
+fn board(script: &str) -> String {
+    let rt = Runtime::new().unwrap();
+    let ctx = Context::full(&rt).unwrap();
+    ctx.with(|ctx| {
+        let act = include_str!("../../../extension/page-act.js");
+        ctx.eval::<(), _>(format!("{BOARD}\n{act}")).unwrap();
+        ctx.eval::<String, _>(script).unwrap()
+    })
+}
+
+#[test]
+fn a_draggable_card_is_dropped_with_its_data_and_told_the_end() {
+    let script = "card.draggable = true; gives(card); takes(zone); let effect; \
+                  card.on.dragend = (e) => (effect = e.dataTransfer.dropEffect); \
+                  const r = move(10, 150); [r.dropped, zone.got, effect, seen(/^(dragstart|drop|dragend|mouseup)/)].join('|')";
+    assert_eq!(board(script), "true|card|copy|dragstart card, drop zone, dragend card");
+}
+
+#[test]
+fn draggable_set_on_pointerdown_counts() {
+    let script = "card.on.pointerdown = () => (card.draggable = true); gives(card); takes(zone); \
+                  move(10, 150); String(zone.got)";
+    assert_eq!(board(script), "card");
+}
+
+#[test]
+fn a_zone_that_does_not_cancel_dragover_gets_no_drop() {
+    let script = "card.draggable = true; let effect; card.on.dragend = (e) => (effect = e.dataTransfer.dropEffect); \
+                  const r = move(10, 150); [r.dropped, effect, seen(/^(drop|dragleave zone|dragend)/)].join('|')";
+    assert_eq!(board(script), "false|none|dragleave zone, dragend card");
+}
+
+#[test]
+fn without_a_draggable_it_is_a_mouse_drag() {
+    let script = "move(10, 150); seen(/^(pointerdown|mousedown|dragstart|mousemove|mouseup|click)/)";
+    assert_eq!(
+        board(script),
+        "mousemove card, pointerdown card, mousedown card, mousemove card, mousemove zone, mousemove zone, mouseup zone"
+    );
+    let stopped = "card.draggable = true; card.on.mousedown = (e) => e.preventDefault(); move(10, 150); seen(/^drag/)";
+    assert_eq!(board(stopped), "");
+}
+
+#[test]
+fn a_card_in_a_shadow_root_or_a_frame_of_the_same_site_is_reached() {
+    let shadow = "const host = el('host'); card.root = { host }; card.draggable = true; gives(card); takes(zone); \
+                  host.shadowRoot = { elementFromPoint: () => card }; under = (x) => (x < 100 ? host : zone); \
+                  move(10, 150); String(zone.got)";
+    assert_eq!(board(shadow), "card");
+    let frame = "card.draggable = true; gives(card); takes(zone); \
+                 const frame = el('frame', { tagName: 'IFRAME', clientLeft: 0, clientTop: 0, \
+                     getBoundingClientRect: () => ({ left: 300, top: 0 }), \
+                     contentDocument: { elementFromPoint: (x) => (x < 100 ? card : zone) } }); \
+                 under = () => frame; move(310, 450); String(zone.got)";
+    assert_eq!(board(frame), "card");
+}

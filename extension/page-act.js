@@ -576,5 +576,122 @@
     return { ref: ref(el) };
   }
 
-  L.act = { find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, calm, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, over, first, lost, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
+  // Drag and drop without a debugger: events made in the page, one step per call, so no timer of a hidden tab is waited for.
+  let held = null;
+
+  // What lies at a point, inside shadow roots and frames of the same site, with the point as that document counts it.
+  function deepAt(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el) {
+      let inner = null;
+      if (el.shadowRoot) inner = el.shadowRoot.elementFromPoint(x, y);
+      else if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+        let doc = null;
+        try {
+          doc = el.contentDocument;
+        } catch (e) {}
+        if (!doc) return { el, x, y, away: true };
+        const r = el.getBoundingClientRect();
+        x -= r.left + el.clientLeft;
+        y -= r.top + el.clientTop;
+        inner = doc.elementFromPoint(x, y);
+      }
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el ? { el, x, y } : null;
+  }
+
+  const windowOf = (el) => (el.ownerDocument && el.ownerDocument.defaultView) || window;
+
+  function fire(el, type, at, more) {
+    const win = windowOf(el);
+    const pointer = type.startsWith("pointer");
+    const Kind = /^(drag|drop)/.test(type) ? win.DragEvent : pointer ? win.PointerEvent : win.MouseEvent;
+    const init = { bubbles: true, cancelable: true, composed: true, view: win, clientX: at.x, clientY: at.y, button: 0, buttons: 0 };
+    if (pointer) Object.assign(init, { pointerId: 1, pointerType: "mouse", isPrimary: true });
+    return el.dispatchEvent(new Kind(type, Object.assign(init, more)));
+  }
+
+  // Press the button. `draggable` is looked for only afterwards: SortableJS sets it in its pointerdown handler.
+  function grab(x, y) {
+    held = null;
+    const at = deepAt(x, y);
+    if (!at) return { none: true };
+    if (at.away) return { frame: true };
+    const el = at.el;
+    fire(el, "pointermove", at);
+    fire(el, "mousemove", at);
+    // A prevented pointerdown or mousedown keeps a real browser from starting a drag.
+    const go = fire(el, "pointerdown", at, { buttons: 1 }) && fire(el, "mousedown", at, { buttons: 1, detail: 1 });
+    const focus = go && el.closest('a[href],button,input,select,textarea,[tabindex]');
+    if (focus) focus.focus({ preventScroll: true });
+    held = { el, at, src: null, data: null, over: null, ok: false };
+    let src = go ? el : null;
+    while (src && src.draggable !== true) src = up(src);
+    if (src) {
+      const data = new (windowOf(src).DataTransfer)();
+      if (fire(src, "dragstart", at, { buttons: 1, dataTransfer: data })) {
+        Object.assign(held, { src, data });
+        fire(el, "pointercancel", at, { cancelable: false });
+      }
+    }
+    return { ok: true, native: !!held.src };
+  }
+
+  function carry(x, y) {
+    if (!held) return { none: true };
+    const at = deepAt(x, y);
+    const to = at && !at.away ? at.el : null;
+    if (!held.src) {
+      if (to) {
+        fire(to, "pointermove", at, { buttons: 1 });
+        fire(to, "mousemove", at, { buttons: 1 });
+      }
+      return { ok: true };
+    }
+    const data = held.data;
+    const where = at || { x, y };
+    const init = { buttons: 1, dataTransfer: data };
+    fire(held.src, "drag", where, init);
+    if (to !== held.over) {
+      if (to) fire(to, "dragenter", where, Object.assign({ relatedTarget: held.over }, init));
+      if (held.over) fire(held.over, "dragleave", where, Object.assign({ relatedTarget: to, cancelable: false }, init));
+      held.over = to;
+    }
+    held.ok = false;
+    if (to) {
+      data.dropEffect = /^(copy|all|uninitialized)/.test(data.effectAllowed) ? "copy" : /^link/.test(data.effectAllowed) ? "link" : "move";
+      const offered = data.dropEffect;
+      // The page takes the drop by cancelling dragover, and refuses it by setting dropEffect to none.
+      held.ok = !fire(to, "dragover", where, init) && !(offered !== "none" && data.dropEffect === "none");
+    }
+    return { ok: true, taken: held.ok };
+  }
+
+  function drop(x, y) {
+    const h = held;
+    if (!h) return { none: true };
+    held = null;
+    const at = deepAt(x, y);
+    const where = at || { x, y };
+    if (!h.src) {
+      const to = at && !at.away ? at.el : h.el;
+      fire(to, "pointerup", where);
+      fire(to, "mouseup", where);
+      if (to === h.el) fire(to, "click", where, { detail: 1 });
+      return { ok: true };
+    }
+    const init = { dataTransfer: h.data };
+    const dropped = h.ok && !!h.over;
+    if (dropped) fire(h.over, "drop", where, init);
+    else {
+      h.data.dropEffect = "none";
+      if (h.over) fire(h.over, "dragleave", where, Object.assign({ cancelable: false }, init));
+    }
+    fire(h.src, "dragend", where, Object.assign({ cancelable: false }, init));
+    return { ok: true, dropped };
+  }
+
+  L.act = { grab, carry, drop, find, focusedRef, focusFor, valueOf, setValue, selectOpt, checked, fields, submitOf, text, table, waitFor, settle, calm, pointer, marks, dismiss, mark, unmark, scrollInfo, scrollBy, visibleText, peek, searchField, lineOf, info, over, first, lost, viewSize, frameBox, frameHit, domClick, armClick, clickSeen, armKey, keySeen, domEnter };
 })();

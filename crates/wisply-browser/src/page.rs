@@ -144,6 +144,8 @@ pub struct Tab {
     pub dialog: Mutex<Option<(String, String)>>,
     pub attached: AtomicBool,
     pub sessions: Mutex<Vec<Session>>,
+    /// What the page drags, told by the debugger while drags are caught.
+    pub drag: Mutex<Option<Value>>,
     pub frames: Mutex<Vec<String>>,
     rests: AtomicU32,
     used: Mutex<Option<Instant>>,
@@ -676,6 +678,13 @@ impl Browser {
         if let Some(t) = self.tab(tab) {
             *lock(&t.dialog) = None;
         }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn on_drag(&self, tab: u32, params: &str) {
+        let Some(t) = self.tab(tab) else { return };
+        let Ok(mut p) = serde_json::from_str::<Value>(params) else { return };
+        *lock(&t.drag) = p.get_mut("data").map(Value::take);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
