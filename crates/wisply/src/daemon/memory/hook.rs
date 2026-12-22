@@ -26,8 +26,6 @@ const GIT_WAIT: Duration = Duration::from_secs(3);
 const GIT_POLL: Duration = Duration::from_millis(20);
 const TYPED_PREFIX: usize = 400;
 const HINT_BUDGET: Duration = Duration::from_millis(800);
-/// The user waits for the prompt hook, so a sleeping model gets this long; it is up for the next prompt.
-const HINT_LOAD: Duration = Duration::from_millis(600);
 const HINT_FITS: usize = 40;
 const HINT_SIM: f32 = 0.6;
 const HINT_POOL: usize = 8;
@@ -398,7 +396,7 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         lines.push(tip.trim().to_string());
     }
     if build {
-        let vec = vec.or_else(|| embed::query(&d.home, &prompt, HINT_BUDGET, HINT_LOAD));
+        let vec = vec.or_else(|| embed::query(&d.home, &prompt, HINT_BUDGET));
         lines.extend(super::pyramid::hint(d, ctx, &prompt, vec.as_deref()));
     }
     let weekly = super::super::brain::weekly_tip(&d.home);
@@ -435,7 +433,7 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
     if fits.iter().all(|h| ctx.told.contains_key(&format!("m:{}", h.note.id))) {
         return Ok((String::new(), None));
     }
-    let vec = embed::query(&d.home, &prompt, HINT_BUDGET, HINT_LOAD);
+    let vec = embed::query(&d.home, &prompt, HINT_BUDGET);
     let hits = with_store(d, |s| hints(s, &prompt, &here, vec.as_deref()))?;
     let (mut out, mut ids) = (Vec::new(), Vec::new());
     for n in hits.iter().map(|h| &h.note) {

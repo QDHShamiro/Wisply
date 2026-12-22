@@ -22,8 +22,21 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   for workflows, `/loop`, messages between sessions, worktrees and more take up to 2.3k tokens each, the PowerShell
   tool on Windows about 4.9k. Tools nobody called in 14 days are named with what stops working without them, and
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
+- Answers to you are shorter: the session start asks for the result first, then only what you must decide or check,
+  without a recap of the steps. `wisply config short_answers off` drops the line.
+- Code maps clean up after themselves. A map whose project folder is gone, or that nobody asked for 30 days, is
+  removed and built again when it is needed; a map in use gives back the disk space of its log. Never while you play.
 
 ### Changed
+- Your prompt starts sooner. Wisply looks for a fitting note at every prompt and asked its model for it each time. Now
+  the words of the prompt decide whether the model is asked at all, and nobody waits for it longer than 0.8 s. With
+  250 real prompts the wait went from 107 s to 12 s in sum, from 0.36 s to 0.02 s for the usual one and from 3.0 s to
+  0.4 s for the slowest, with the same notes found.
+- The status line says the same in two thirds of the width: `Opus high` instead of `Opus | effort:HIGH`, one fine bar,
+  `5h 12% resets 3h10m` instead of `12% used (88% left) resets in 3h10m`.
+- `wisply doctor` wraps its lines at the width of the terminal, with the text under the text.
+- The session start of an installed plugin runs without Git Bash too, like the other hooks since 5.7.0. A small hook
+  beside it puts the shell form back when the program is missing.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
   the memory bench this hides none of 169 right answers and more than half of the wrong ones.
 - The memory line in CLAUDE.md asks for `recall` when a task builds on earlier decisions, fixes or habits and no longer
@@ -50,6 +63,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- A page read in the shell (`curl`, `cat page.html`) keeps its forms: action, method, field names, values and choices.
+  Before, only the words were left, so an AI that had to send the form guessed `plan=Team` instead of `plan=team`. A
+  small page stays whole, because cutting it saves less than the second look costs.
+- A server set as `memory_api` that is switched off cost up to 1.5 s once a minute, at a prompt, a `recall` or a
+  search. On this PC that is known after 0.15 s now, and no question waits for it twice. When it fails in the middle,
+  Wisply's own model takes over at the next question instead of words only for half a minute.
+- The first prompt after an update waited until the shipped routines were written (up to 2 s). They are written beside
+  the start of the daemon now.
 - The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
   "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
 - A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.
