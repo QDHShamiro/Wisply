@@ -191,15 +191,21 @@ pub fn replace(src: &Path, dst: &Path) -> io::Result<bool> {
     if fs::read(dst).is_ok_and(|old| old == data) {
         return Ok(false);
     }
+    let fresh = dst.with_extension("new");
+    fs::write(&fresh, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755))?;
+    }
     let old = dst.with_extension("old");
     sweep(&old);
     clear(&old);
     let _ = fs::rename(dst, &old);
-    fs::write(dst, data)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dst, fs::Permissions::from_mode(0o755))?;
+    if fs::rename(&fresh, dst).is_err() {
+        let copied = fs::copy(&fresh, dst);
+        let _ = fs::remove_file(&fresh);
+        copied?;
     }
     Ok(true)
 }
@@ -361,6 +367,34 @@ mod tests {
         assert!(host["path"].as_str().unwrap().ends_with(&exe_name(MAIN)));
         blocklist(&dir).unwrap();
         assert!(fs::read_to_string(dir.join("blocklist.txt")).unwrap().contains("paypal.com"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_program_is_never_seen_half_written() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        const SIZE: usize = 8 << 20;
+        let dir = std::env::temp_dir().join(format!("wisply-whole-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (src, dst, done) = (dir.join("src"), dir.join(exe_name(MAIN)), AtomicBool::new(false));
+        fs::write(&dst, vec![0; SIZE]).unwrap();
+        let sizes = std::thread::scope(|s| {
+            let watch = s.spawn(|| {
+                let mut sizes = std::collections::BTreeSet::new();
+                while !done.load(Relaxed) {
+                    sizes.extend(fs::metadata(&dst).map(|m| m.len()));
+                }
+                sizes
+            });
+            for n in 1..=5 {
+                fs::write(&src, vec![n; SIZE]).unwrap();
+                assert!(replace(&src, &dst).unwrap());
+            }
+            done.store(true, Relaxed);
+            watch.join().unwrap()
+        });
+        assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [SIZE as u64]);
+        assert!(!dst.with_extension("new").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
