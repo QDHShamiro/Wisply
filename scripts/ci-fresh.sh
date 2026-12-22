@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Is everything there that the README promises after `wisply setup` on a clean computer?
+#   scripts/ci-fresh.sh line   prints the README's setup line for this system
+#   scripts/ci-fresh.sh        checks a finished setup
+set -u
+cd "$(dirname "$0")/.."
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) EXE=.exe; PART="download/wisply.exe" ;;
+  Darwin) EXE=; PART="download/wisply-macos" ;;
+  *) EXE=; PART="download/wisply-linux-" ;;
+esac
+if [ "${1:-}" = line ]; then
+  grep -E '^curl.* setup$' README.md | grep -F "$PART"
+  exit
+fi
+BIN="$HOME/.wisply/bin"
+bad=0
+check() {
+  local what="$1"
+  shift
+  if "$@" > /dev/null 2>&1; then echo "ok   $what"; else echo "FAIL $what"; bad=1; fi
+}
+programs() { for p in wisply wisply-full wisply-ui wisply-browser; do [ -f "$BIN/$p$EXE" ] || return 1; done; }
+plugin() { claude plugin list | grep -q "wisply@wisply"; }
+doctor() { "$BIN/wisply$EXE" doctor | tail -1 | grep -q "^0 problems"; }
+check "every program is in $BIN" programs
+check "the Claude Code plugin is installed" plugin
+check "Claude Code may run wisply without asking" grep -qF "Bash(wisply *)" "$HOME/.claude/settings.json"
+check "the rules are in CLAUDE.md" grep -q "^## Wisply" "$HOME/.claude/CLAUDE.md"
+check "wisply doctor finds no problem" doctor
+"$BIN/wisply$EXE" doctor | grep -vE "^ok"
+exit $bad

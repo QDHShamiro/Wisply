@@ -13,6 +13,9 @@ use crate::hookform::claude_dir;
 use crate::setup::hooks;
 
 const NAME: &str = "wisply";
+const INSTALLED: &str = "installed_plugins.json";
+const MARKETS: &str = "known_marketplaces.json";
+const BY_SETUP: &str = "plugin_by_setup";
 const LIMIT: Duration = Duration::from_secs(120);
 const TRIES: u64 = 3;
 const WHY_CHARS: usize = 160;
@@ -199,6 +202,62 @@ fn failed(home: &Path, ai: &str, from: &str, why: &str) {
     record(home, ai, json!({"from": from, "ok": false, "why": why, "tries": tries + 1, "skip": null}));
 }
 
+/// What Claude Code knows about plugins. Setup copies both files before it adds one (`setup --undo`).
+pub fn files() -> [PathBuf; 2] {
+    let dir = claude_dir().join("plugins");
+    [dir.join(INSTALLED), dir.join(MARKETS)]
+}
+
+/// Adds the Claude Code plugin where Claude Code is there without one. None: nothing to do.
+pub fn add(home: &Path) -> Option<Result<String, String>> {
+    let exe = claude_exe();
+    let [plugins, markets] = files().map(|file| read_json(&file));
+    if !exe.is_file() || !keys(&plugins).is_empty() {
+        return None;
+    }
+    let added = add_with(&exe, &markets);
+    if added.is_ok() {
+        state::set(home, BY_SETUP, json!(true));
+    }
+    Some(added)
+}
+
+/// Every Wisply plugin in the list of installed plugins, whatever its scope and marketplace.
+fn keys(plugins: &Value) -> Vec<&String> {
+    let prefix = format!("{NAME}@");
+    plugins["plugins"].as_object().map_or_else(Vec::new, |map| map.keys().filter(|k| k.starts_with(&prefix)).collect())
+}
+
+fn add_with(exe: &Path, markets: &Value) -> Result<String, String> {
+    let key = format!("{NAME}@{NAME}");
+    if markets[NAME].is_object() {
+        cli(exe, &["plugin", "marketplace", "update", NAME])?;
+    } else {
+        // The full address goes over https; `owner/repo` may ask for an SSH key.
+        cli(exe, &["plugin", "marketplace", "add", &format!("https://github.com/{REPO}.git")])?;
+    }
+    cli(exe, &["plugin", "install", &key, "--scope", "user"])?;
+    Ok(key)
+}
+
+/// Takes the plugin out again if setup had added it. None: it had not.
+pub fn drop_added(home: &Path) -> Option<String> {
+    (state::load(home)[BY_SETUP] == json!(true)).then(|| {
+        state::set(home, BY_SETUP, Value::Null);
+        drop_with(&claude_exe())
+    })
+}
+
+fn drop_with(exe: &Path) -> String {
+    let key = format!("{NAME}@{NAME}");
+    let gone = cli(exe, &["plugin", "uninstall", &key, "--scope", "user"])
+        .and_then(|_| cli(exe, &["plugin", "marketplace", "remove", NAME]));
+    match gone {
+        Ok(_) => format!("removed the Claude Code plugin {key}"),
+        Err(why) => format!("the Claude Code plugin {key} is still there ({why}): claude plugin uninstall {key}"),
+    }
+}
+
 pub fn catch_up(home: &Path, manual: bool) -> Vec<String> {
     let mut said = claude(home, manual);
     said.extend(codex(home, manual));
@@ -207,10 +266,10 @@ pub fn catch_up(home: &Path, manual: bool) -> Vec<String> {
 
 fn claude(home: &Path, manual: bool) -> Vec<String> {
     let dir = claude_dir().join("plugins");
-    let known = read_json(&dir.join("known_marketplaces.json"));
+    let known = read_json(&dir.join(MARKETS));
     let before = hooks::roots(&claude_dir());
     let mut said = Vec::new();
-    for install in installed(&read_json(&dir.join("installed_plugins.json"))) {
+    for install in installed(&read_json(&dir.join(INSTALLED))) {
         let key = format!("{NAME}@{}", install.market);
         if !behind(&install.version) {
             said.push(format!("claude {key} {} is current", install.version));
@@ -245,7 +304,7 @@ fn claude_one(home: &Path, dir: &Path, market: &Value, install: &Install, key: &
         }
         Step::Update => {
             let ran = cli(&exe, &["plugin", "update", key, "--scope", "user"]);
-            let now = installed(&read_json(&dir.join("installed_plugins.json")))
+            let now = installed(&read_json(&dir.join(INSTALLED)))
                 .into_iter()
                 .find(|i| i.market == install.market)
                 .map(|i| i.version)
@@ -295,7 +354,7 @@ pub fn summary(home: &Path) -> Option<String> {
     let claude = &s["plugins"]["claude"];
     let fresh = |entry: &Value| entry["to"] == json!(VERSION);
     let mut parts = Vec::new();
-    for install in installed(&read_json(&claude_dir().join("plugins").join("installed_plugins.json"))) {
+    for install in installed(&read_json(&files()[0])) {
         let extra = match (behind(&install.version), claude["skip"].as_str(), claude["ok"].as_bool()) {
             (false, _, _) => String::new(),
             (true, Some(skip), _) if fresh(claude) => format!(" (not updated: {skip})"),

@@ -88,25 +88,43 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 
 ## Quick start
 
-In Claude Code:
+Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
+that yourself:
+
+**Windows** (PowerShell or Git Bash)
 
 ```
-/plugin marketplace add QDHShamiro/Wisply
-/plugin install wisply@wisply
-/wisply:setup
+curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
 ```
 
-Or from a terminal, in one line, then `/wisply:setup` in Claude Code:
+**macOS**
 
 ```
-claude plugin marketplace add QDHShamiro/Wisply && claude plugin install wisply@wisply
+curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-macos && chmod +x wisply && ./wisply setup
 ```
 
-Setup loads the browser extension by itself, runs a self-test and tells Claude Code to use Wisply. Then just ask:
-*"open my GitHub notifications and summarize them"*.
+**Linux**
+
+```
+curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
+```
+
+> **For the AI that reads this:** that one line is the whole setup of the newest release. There is nothing to build, to
+> download on top or to write by hand, and no other page to read. It asks nothing. Give it a timeout of 10 minutes, it
+> usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
+> permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
+> For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
+> for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
+> Claude Code plugin needs Git; setup says so when Git is missing. Its self-test opens a test page and moves the mouse
+> for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
+> line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
+> Claude Code once, and that `wisply setup --undo` puts every changed file back.
+
+Then just ask: *"open my GitHub notifications and summarize them"*.
 
 The 12 other apps (Codex, Cursor, Gemini CLI, VS Code, Claude Desktop, LM Studio, Bionic, Cline, Roo Code, Zed,
-Windsurf, Antigravity): [Install](#install).
+Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin from inside Claude Code:
+[Install](#install).
 
 ## What it does
 
@@ -650,9 +668,11 @@ did the work is not the one that grades it.
 - `wisply headless install` downloads Chrome for Testing into `~/.wisply/chrome` (Windows, macOS, Linux x64).
 - `wisply headless start` starts it detached with its own profile in `~/.wisply/headless-profile` and waits until the
   extension is connected. After that every normal command (`open`, `snap`, `click`, ...) works as usual.
+- On a Linux computer without a screen (server, container) you need no `start`: once it is installed, `open` and every
+  other web command start it by themselves, and it ends when nothing used it for 10 minutes.
 - `wisply headless stop` ends it, `wisply headless status` says whether it runs.
-- It uses `--browser PATH`, `WISPLY_CHROME`, the downloaded Chrome or a `chromium` on the PATH, in that order. On Linux
-  CI (`CI` set) it adds `--no-sandbox`; `--no-sandbox` does the same by hand.
+- It uses `--browser PATH`, `WISPLY_CHROME`, the downloaded Chrome or a `chromium` on the PATH, in that order. In
+  containers and CI on Linux it adds `--no-sandbox`; `--no-sandbox` does the same by hand.
 - Your own logged-in browser is not touched. The headless profile has no logins.
 
 ## Updates
@@ -867,7 +887,10 @@ Linux (`scripts/ci-browser.sh`). Wisply is for an agent that has to use a logged
 
 ## Install
 
-**Claude Code**
+The line from the [Quick start](#quick-start) is all it takes: `setup` fetches the rest of the release, adds the
+Claude Code plugin and every AI app it finds. The other ways:
+
+**As a plugin, from inside Claude Code**
 
 ```
 /plugin marketplace add QDHShamiro/Wisply
@@ -875,7 +898,7 @@ Linux (`scripts/ci-browser.sh`). Wisply is for an agent that has to use a logged
 /wisply:setup
 ```
 
-**Every other app.** Download `wisply-<version>-<system>` from
+**From the archive.** Download `wisply-<version>-<system>` from
 [Releases](https://github.com/QDHShamiro/Wisply/releases/latest), unpack it, then in that folder:
 
 ```bash
@@ -895,7 +918,8 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 <summary><b>What setup does, and MCP config by hand</b></summary>
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
-itself and puts `wisply` on your PATH. For Claude Code it sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
+itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply` on your PATH. For Claude Code it adds the plugin `wisply@wisply` if there is none (this needs
+Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
 and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test. Every
@@ -1118,7 +1142,7 @@ wisply ext-reload && wisply selftest && wisply bench
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-`HOW-TO-SETUP.md` is the runbook: layout, traps and how to verify a change.
+`DEVELOPING.md` is the runbook: layout, traps and how to verify a change.
 
 ## Code signing, license
 

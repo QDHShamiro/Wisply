@@ -199,7 +199,7 @@ pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let at = if r.is_empty() { "the file field" } else { r };
     if !b.use_cdp || inner.is_some() {
         let Some(data) = a.get("data").and_then(Value::as_array) else {
-            return Err(format!("file too big for an upload here (max 8 MB) {USE_BRAVE}"));
+            return Err(format!("an upload here needs the file data, at most 8 MB {USE_BRAVE}"));
         };
         let said = match inner {
             Some(fid) => frame::page(b, tab, fid, "dom.setFiles", json!([id, data]), 30_000)?,

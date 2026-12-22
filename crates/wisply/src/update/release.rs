@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::daemon::net;
 use crate::setup::place::exe_name;
@@ -27,7 +27,29 @@ pub fn newer(have: &str, tag: &str) -> bool {
     matches!((parse(have), parse(tag)), (Some(a), Some(b)) if b > a)
 }
 
+/// The newest release. GitHub's API answers 60 questions an hour per address; behind a shared one the checksum
+/// list of the release says the same.
 pub fn latest() -> Result<Release, String> {
+    asked().or_else(|why| {
+        let list = net::text(&format!("https://github.com/{REPO}/releases/latest/download/{SUMS}"));
+        list.ok().and_then(|sums| listed(&sums)).ok_or(why)
+    })
+}
+
+fn listed(sums: &str) -> Option<Release> {
+    let names: Vec<&str> =
+        sums.lines().filter_map(|l| Some(l.split_whitespace().nth(1)?.trim_start_matches('*'))).collect();
+    let version = names.iter().find_map(|name| {
+        let (a, b, c) = parse(name.strip_prefix("wisply-")?.split('-').next()?)?;
+        Some(format!("{a}.{b}.{c}"))
+    })?;
+    let link = |name: &str| format!("https://github.com/{REPO}/releases/download/v{version}/{name}");
+    let assets: Vec<Value> =
+        names.iter().chain([&SUMS]).map(|name| json!({"name": name, "browser_download_url": link(name)})).collect();
+    Some(Release { raw: json!({ "assets": assets }), version })
+}
+
+fn asked() -> Result<Release, String> {
     let raw = net::api(&format!("{REPO}/releases/latest"))?;
     let tag = raw["tag_name"].as_str().unwrap_or("");
     let version = parse(tag)
@@ -109,6 +131,41 @@ mod tests {
         assert!(!newer("3.1.0", "v3.1.0") && !newer("3.1.0", "3.0.9") && !newer("3.1.0", ""));
         for odd in ["v3.1", "v3.1.0-rc1", "nightly", "3.1.0.1", "3.x.0"] {
             assert_eq!(parse(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn the_checksum_list_of_a_release_names_its_version_and_files() {
+        let hash = "0f".repeat(32);
+        let sums = format!(
+            "{hash}  wisply-linux-x64\n{hash}  wisply-5.9.0-windows-x64.zip\n{hash} *wisply-5.9.0-source.zip\n{hash}  wisply.exe\n"
+        );
+        let found = listed(&sums).unwrap();
+        assert_eq!(found.version, "5.9.0");
+        let page = "https://github.com/QDHShamiro/Wisply/releases/download/v5.9.0";
+        for name in ["wisply-5.9.0-windows-x64.zip", "wisply-5.9.0-source.zip", SUMS] {
+            assert_eq!(net::asset_url(&found.raw, name), Ok(format!("{page}/{name}")));
+        }
+        assert!(listed("").is_none() && listed("<html>404</html>").is_none());
+    }
+
+    #[test]
+    fn the_readme_lines_fetch_programs_the_release_has() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let read = |file: &str| fs::read_to_string(repo.join(file)).unwrap();
+        let workflow = read(".github/workflows/release.yml");
+        let clients: Vec<&str> = workflow.lines().filter_map(|l| l.trim().strip_prefix("client: ")).collect();
+        assert_eq!(clients, ["wisply.exe", "wisply-macos", "wisply-linux-x64", "wisply-linux-arm64"]);
+        let mut pages = vec!["README.md".to_string()];
+        pages.extend(["de", "es", "ja", "zh-CN"].map(|l| format!("docs/i18n/README.{l}.md")));
+        for page in pages {
+            let text = read(&page);
+            let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("curl") && l.ends_with("setup")).collect();
+            for part in
+                ["download/wisply.exe; ./wisply.exe setup", "download/wisply-macos ", "download/wisply-linux-$("]
+            {
+                assert_eq!(lines.iter().filter(|l| l.contains(part)).count(), 1, "{page}: {part}");
+            }
         }
     }
 

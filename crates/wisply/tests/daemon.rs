@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -510,6 +510,52 @@ fn do_runs_steps_in_order_waits_and_stops_at_the_first_error() {
     assert_eq!(home.run(&["do", "ping; ping", "--quiet"]).1, "ok 2/2\n2 pong");
     let (_, out) = home.run(&["do", "do ping"]);
     assert!(out.starts_with("err: do cannot run inside do"), "{out}");
+}
+
+#[test]
+fn stop_does_not_wait_for_a_command_that_takes_long() {
+    let home = Home::new("stop", true);
+    assert_eq!(home.run(&["ping"]).1, "pong");
+    thread::scope(|s| {
+        s.spawn(|| home.run(&["do", "wait 60000; ping"]));
+        thread::sleep(Duration::from_millis(1500));
+        let asked = Instant::now();
+        let (code, out) = home.run(&["stop"]);
+        assert!(code == 0 && out.starts_with("wisply daemon stopped"), "{code} {out}");
+        assert!(asked.elapsed() < Duration::from_secs(12), "{:?}", asked.elapsed());
+    });
+}
+
+/// A server: the self-test and every web command waited for a browser that has nowhere to open its window.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_screen_web_commands_say_at_once_what_to_install() {
+    let home = Home::new("dark", true);
+    let run = |args: &[&str]| {
+        let out = Command::new(EXE)
+            .args(args)
+            .env("WISPLY_HOME", &home.0)
+            .env("HOME", &home.0)
+            .env("PATH", "/nonexistent")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WISPLY_CHROME")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let status = run(&["status"]);
+    assert!(
+        status.contains("browser none connected (no screen here, so no window can open) -> wisply headless install")
+    );
+    let asked = Instant::now();
+    let out = run(&["open", "https://example.com"]);
+    assert!(
+        out.starts_with("err: no browser window can open here") && out.contains("wisply headless install"),
+        "{out}"
+    );
+    assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
 }
 
 #[test]

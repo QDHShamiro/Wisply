@@ -58,6 +58,19 @@ fn version_flag(tool: &str) -> &'static str {
     if tool == "ffmpeg" { "-version" } else { "--version" }
 }
 
+/// `status` names what to run only when no browser would start by itself.
+fn browser_row(line: &str) -> Row {
+    match line.split_once(" -> ") {
+        Some((text, fix)) if line.starts_with("none") => {
+            let window = fix == "wisply setup" && !text.contains("no screen");
+            let then = if window { ", then open your browser" } else { "" };
+            row(Level::Warn, "browser", text.to_string(), format!("{fix}{then}"))
+        }
+        Some((text, _)) => row(Level::Ok, "browser", text.to_string(), ""),
+        None => row(Level::Ok, "browser", line.to_string(), ""),
+    }
+}
+
 fn daemon_rows(home: &Path, ask: Ask) -> Vec<Row> {
     match ask(home, &["status"]) {
         Ok((0, out)) => {
@@ -67,12 +80,7 @@ fn daemon_rows(home: &Path, ask: Ask) -> Vec<Row> {
             let pid = head.split("daemon pid ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or("?");
             let mut rows = vec![row(Level::Ok, "daemon", format!("pid {pid}, answers in {ms} ms"), "")];
             let browser = out.lines().find(|l| l.starts_with("browser ")).unwrap_or("browser unknown");
-            let text = browser.trim_start_matches("browser ").split(" -> ").next().unwrap_or("").to_string();
-            rows.push(if text.starts_with("none") {
-                row(Level::Warn, "browser", text, "wisply setup, then open Brave")
-            } else {
-                row(Level::Ok, "browser", text, "")
-            });
+            rows.push(browser_row(browser.trim_start_matches("browser ")));
             rows
         }
         Ok((_, out)) => vec![row(Level::Fail, "daemon", out, format!("see {}", home.join("daemon.log").display()))],
@@ -385,6 +393,18 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_that_starts_by_itself_is_no_warning() {
+        let own = browser_row("none open (Wisply's own starts by itself when it is needed)");
+        assert_eq!((own.level, own.fix.as_str()), (Level::Ok, ""));
+        let closed = browser_row("none connected (extension not loaded or browser closed) -> wisply setup");
+        assert_eq!((closed.level, closed.fix.as_str()), (Level::Warn, "wisply setup, then open your browser"));
+        assert_eq!(closed.text, "none connected (extension not loaded or browser closed)");
+        let dark = browser_row("none connected (no screen here, so no window can open) -> wisply headless install");
+        assert_eq!((dark.level, dark.fix.as_str()), (Level::Warn, "wisply headless install"));
+        assert_eq!(browser_row("brave 1.80 | ext 5.8.0 | in use").level, Level::Ok);
+    }
 
     #[test]
     fn recall_on_words_only_warns_with_the_command_that_fixes_it() {

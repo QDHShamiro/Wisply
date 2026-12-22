@@ -1,7 +1,8 @@
-# HOW-TO-SETUP
+# Developing Wisply
 
-Runbook for Claude Code: building, verifying and changing Wisply without rediscovering the traps.
-`README.md` is for humans. This file is about getting it right.
+You want to use Wisply? That is one line, in the [README](README.md#quick-start), and nothing has to be built.
+
+This file is the runbook for changing it: building, verifying and the traps nobody should have to find twice.
 
 ## 1. Layout
 
@@ -59,6 +60,7 @@ Found while building 2.x (Python) and still true for the browser, Windows and Cl
 - A SYSTEM process can hold the foreground (seen: a hidden `GameInputServiceWindow` of GameInputSvc.exe). While it does, Windows drops injected input (UIPI) and refuses `SetForegroundWindow`. `pointer.front()` tries SetForegroundWindow, then UIA `SetFocus`, then minimize/restore, and reports failure instead of typing into the wrong window.
 - `Runtime.evaluate` with `replMode: true` returns an unresolved promise object (`{}`) for promise results. `js` wraps code with `return` or `await` in an async IIFE instead.
 - `fetch` with `credentials: "include"` fails against APIs that answer `Access-Control-Allow-Origin: *`. Default is `same-origin`; `--cookies` forces include.
+- `selftest` writes every row to `~/.wisply/selftest.log` the moment it is there: when a run hangs, the last line says after which check. It stops by itself after four minutes and first makes sure that a browser starts.
 - After a daemon restart the extension needs ~0.3-1 s to reconnect. `ensure_host` waits up to 6 s when the browser process is running instead of failing at once, and `any_browser` (routing, `status`, `selftest`) waits until the daemon is `RECONNECT_GRACE` (2.5 s) old, so a first `click` is not routed to the desktop.
 - `cmd.exe` re-reads a running batch file from its old byte offset after each command. Rewriting `host.bat` while Brave's host runs made cmd start a second host that waited forever for a hello the extension had already sent, and the extension never saw a disconnect. `host.bat` is therefore one static line (`%~dp0`-relative, `& exit /b`), written only when its bytes change; `host.py` next to it reads the plugin root from `client-root` at start.
 - `elementFromPoint` is a full hit test. On a GitHub diff with 62,000 elements it costs ~14 ms per call, which made the old 3-point cover check take 0.8 s per snapshot. Snapshots now hit-test only items that overlap a fixed/sticky/absolute element (collected during the walk), within a 60 ms budget, and skip off-screen `li/tr/article/row` subtrees (their controls are only counted). Elements of 1 px or less (screen-reader-only) are not listed.

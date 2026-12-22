@@ -44,6 +44,7 @@ pub struct Host {
     pub headless: bool,
     pub connected: f64,
     focused: Mutex<f64>,
+    used: Mutex<f64>,
     info: Mutex<Map<String, Value>>,
     link: Link,
     sending: Mutex<()>,
@@ -62,6 +63,7 @@ impl Host {
             headless,
             connected: t,
             focused: Mutex::new(if truthy(hello.get("focused")) { t } else { 0.0 }),
+            used: Mutex::new(t),
             info: Mutex::new(hello),
             link,
             sending: Mutex::new(()),
@@ -77,6 +79,11 @@ impl Host {
 
     pub fn focused(&self) -> f64 {
         *lock(&self.focused)
+    }
+
+    /// Seconds since a command last asked something of it.
+    pub fn unused(&self) -> f64 {
+        now() - *lock(&self.used)
     }
 
     pub fn info(&self, key: &str) -> Option<String> {
@@ -99,6 +106,7 @@ impl Host {
         timeout: Duration,
         group: Option<&str>,
     ) -> Result<Value, Called> {
+        *lock(&self.used) = now();
         let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, rx) = mpsc::sync_channel(1);
         lock(&self.pending).insert(id, tx);
@@ -109,6 +117,7 @@ impl Host {
             Some(json!({"ok": false, "error": "browser disconnected"}))
         };
         lock(&self.pending).remove(&id);
+        *lock(&self.used) = now();
         match got {
             None => Err(Called::Timeout),
             Some(reply) if truthy(reply.get("abort")) => Err(Called::Aborted),

@@ -112,20 +112,74 @@ fn three_failed_tries_stop_the_automatic_runs_for_this_version() {
 }
 
 #[test]
-fn the_marketplace_pins_the_plugin_to_this_release() {
+fn the_marketplace_pins_the_plugin_to_a_release() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let market = read_json(&repo.join(".claude-plugin").join("marketplace.json"));
     let source = market["plugins"].as_array().and_then(|p| p.iter().find(|p| p["name"] == json!(NAME))).unwrap();
     assert_eq!(source["source"]["source"], json!("url"), "https needs no SSH key, a github source does on update");
     assert_eq!(source["source"]["url"], json!("https://github.com/QDHShamiro/Wisply.git"));
-    assert_eq!(
-        source["source"]["ref"],
-        json!(format!("v{VERSION}")),
-        "bump the ref in .claude-plugin/marketplace.json"
+    let tag = source["source"]["ref"].as_str().unwrap();
+    assert!(
+        tag.starts_with('v') && parse(tag).is_some() && !newer(VERSION, tag),
+        "{tag} is not out yet: the marketplace offers a version after its release (scripts/release.sh --offer)"
     );
-    assert_eq!(offered(&repo).as_deref(), Some(VERSION));
+    assert_eq!(offered(&repo).as_deref(), Some(&tag[1..]));
     let manifest = read_json(&repo.join(".claude-plugin").join("plugin.json"));
     assert_eq!(manifest["version"], json!(VERSION));
+}
+
+/// A stand-in for the claude command: it writes its arguments to `said` and fails when they contain `bad`.
+fn claude_that_says(dir: &Path, bad: &str) -> (PathBuf, PathBuf) {
+    let said = dir.join("said.txt");
+    let _ = fs::remove_file(&said);
+    let exe = dir.join(if cfg!(windows) { "claude.cmd" } else { "claude" });
+    let script = if cfg!(windows) {
+        format!(
+            "@echo off\r\necho %*>>\"{}\"\r\necho %* | findstr /c:\"{bad}\" >nul && exit /b 1\r\nexit /b 0\r\n",
+            said.display()
+        )
+    } else {
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *'{bad}'*) exit 1;; esac\n", said.display())
+    };
+    fs::write(&exe, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (exe, said)
+}
+
+#[test]
+fn setup_adds_the_claude_plugin_over_https_and_uninstall_takes_it_out() {
+    let dir = dir("add");
+    let lines =
+        |said: &Path| fs::read_to_string(said).unwrap().lines().map(|l| l.trim().to_string()).collect::<Vec<_>>();
+    let (exe, said) = claude_that_says(&dir, "no such word");
+    assert_eq!(add_with(&exe, &json!({})), Ok("wisply@wisply".into()));
+    assert_eq!(
+        lines(&said),
+        [
+            "plugin marketplace add https://github.com/QDHShamiro/Wisply.git",
+            "plugin install wisply@wisply --scope user"
+        ]
+    );
+    let (exe, said) = claude_that_says(&dir, "no such word");
+    assert_eq!(add_with(&exe, &json!({"wisply": {"source": {}}})), Ok("wisply@wisply".into()));
+    assert_eq!(lines(&said)[0], "plugin marketplace update wisply");
+    let (exe, said) = claude_that_says(&dir, "marketplace add");
+    assert!(add_with(&exe, &json!({})).is_err());
+    assert_eq!(lines(&said).len(), 1, "no install from a marketplace that is not there");
+    let (exe, said) = claude_that_says(&dir, "no such word");
+    assert_eq!(drop_with(&exe), "removed the Claude Code plugin wisply@wisply");
+    assert_eq!(lines(&said), ["plugin uninstall wisply@wisply --scope user", "plugin marketplace remove wisply"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_wisply_plugin_in_any_scope_or_marketplace_counts_as_there() {
+    assert_eq!(keys(&json!({"plugins": {"wisply@dev": [{"scope": "project"}], "wisplyx@m": []}})), ["wisply@dev"]);
+    assert!(keys(&json!({"plugins": {"other@wisply": []}})).is_empty() && keys(&Value::Null).is_empty());
 }
 
 #[test]

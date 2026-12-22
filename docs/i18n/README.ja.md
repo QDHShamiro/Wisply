@@ -34,7 +34,27 @@ Wisply は AI アプリ（Claude Code、Codex、Cursor など 13 のアプリ）
 
 ## クイックスタート
 
-Claude Code で：
+このページのリンクを AI に渡して「セットアップして」と頼むだけです。AI がお使いのシステム用の 1 行を実行します。自分で実行してもかまいません：
+
+**Windows**（PowerShell または Git Bash）
+
+```
+curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
+```
+
+**macOS**
+
+```
+curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-macos && chmod +x wisply && ./wisply setup
+```
+
+**Linux**
+
+```
+curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
+```
+
+または Claude Code のプラグインとして：
 
 ```
 /plugin marketplace add QDHShamiro/Wisply

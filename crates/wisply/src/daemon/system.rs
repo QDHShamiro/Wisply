@@ -355,7 +355,7 @@ fn status(d: &Daemon, ctx: &Ctx) -> String {
         lines.push(format!("browser {} {browser} | ext {ext}{in_use}{update}", h.brand));
     }
     if hosts.is_empty() {
-        lines.push("browser none connected (extension not loaded or browser closed) -> wisply setup".into());
+        lines.push(web::none_line(d));
     }
     let brands: Vec<&str> = hosts.iter().map(|h| h.brand.as_str()).collect();
     if let Some(line) = others(&web::installed_browsers(), &brands) {
