@@ -308,9 +308,9 @@ lists the skills with runs, time and tokens saved.
 
 ## Compact earlier, keep the thread
 
-Long sessions get expensive because every request re-reads the whole context. `wisply doctor ai claude` shows from
-your own transcripts how many requests ran above 200k and 400k tokens and what compacting at 250k would have saved.
-To try it:
+Long sessions get expensive because every request re-reads the whole context. `wisply lean` shows from your own
+transcripts how many requests ran above 200k and 400k tokens and what an earlier compact would have saved
+(`wisply doctor ai claude` repeats it). To try one:
 
 ```
 wisply config compact 250k      # same as: wisply setup --compact 250k
@@ -908,7 +908,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Anti-AI** | `slop` (project, 0-100) · `slop page.html` · `slop --text "draft" --as mail` · `slop example.com` · `slop rules em-dash` · skill `wisply:anti-ai-slop` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
-| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also unused servers, skills, oversized memory files and old hooks with token costs; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
+| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
