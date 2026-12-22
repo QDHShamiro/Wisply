@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::check::{self, Key, Place, Said};
 use super::flash::{self, Def, Map};
-use super::{TIMEOUT, around, ask, memory, parse, stats};
+use super::{Search, TIMEOUT, around, ask, memory, parse, search, stats};
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_string()).collect()
@@ -230,23 +230,17 @@ fn gated(tag: &str) -> PathBuf {
         "/// Cuts.\npub fn shorten(text: &str) -> String {\n    text.chars().take(9).collect()\n}\n\nfn other() {}\n";
     let gate = "use crate::cut::shorten;\n\nconst SIZE_MIN: usize = 900;\n\npub fn reply(text: &str, on: bool) -> String {\n    \
                 let text = text.trim();\n    if !on || text.len() < SIZE_MIN {\n        return text.to_string();\n    }\n    \
-                shorten(text)\n}\n";
+                shorten(text)\n}\n\n#[cfg(test)]\nmod tests {\n    fn it_cuts() {\n        shorten(\"x\");\n    }\n}\n";
     fs::write(root.join("src/cut.rs"), cut).unwrap();
     fs::write(root.join("src/gate.rs"), gate).unwrap();
     root
-}
-
-fn gated_map(name: &str) -> Option<String> {
-    let calls =
-        "called from (3):\n  src/cut.rs:3 in shorten\n  src/gate.rs:10 in reply\n  src/gate.rs:40 in it_cuts [test]";
-    (name == "shorten").then(|| format!("defined:\n  src/cut.rs:2-4 fn shorten\n{calls}"))
 }
 
 #[test]
 fn the_first_place_comes_with_its_code_and_callers() {
     let root = gated("code");
     let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root);
-    around::add(&mut said, "where is a text cut", &root, gated_map);
+    around::add(&mut said, "where is a text cut", &root, Search::new(&root, "").as_ref());
     assert_eq!(
         check::render(&said, "(scout: test)"),
         "ANSWER: a\nPLACES:\nsrc/cut.rs:2\nCODE src/cut.rs:2-4:\npub fn shorten(text: &str) -> String {\n    \
@@ -254,8 +248,8 @@ fn the_first_place_comes_with_its_code_and_callers() {
     );
     assert_eq!(said.files(), ["src/cut.rs", "src/gate.rs"], "a changed caller asks again");
     let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root);
-    around::add(&mut alone, "where is a text cut", &root, |_| None);
-    assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no map, still the code");
+    around::add(&mut alone, "where is a text cut", &root, None);
+    assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no search, still the code");
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -263,7 +257,7 @@ fn the_first_place_comes_with_its_code_and_callers() {
 fn a_question_for_a_condition_gets_the_check_before_the_call_and_its_limit() {
     let root = gated("when");
     let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root);
-    around::add(&mut said, "from what size is a text cut", &root, gated_map);
+    around::add(&mut said, "from what size is a text cut", &root, Search::new(&root, "").as_ref());
     let text = check::render(&said, "");
     let conditions =
         "CONDITIONS THERE:\nsrc/gate.rs:7: if !on || text.len() < SIZE_MIN {\nsrc/gate.rs:10: shorten(text)\n";
@@ -280,7 +274,7 @@ fn a_long_first_place_shows_no_code() {
     fs::write(root.join("src/b.rs"), long(38)).unwrap();
     let code = |answer: &str| {
         let mut said = check::verify(answer, &root);
-        around::add(&mut said, "where is it", &root, |_| None);
+        around::add(&mut said, "where is it", &root, None);
         said.around.code.map(|b| (b.start, b.end))
     };
     assert_eq!(code("PLACES:\nsrc/a.rs:1"), Some((1, 1)));
@@ -313,11 +307,15 @@ fn functions_are_read_in_several_languages() {
         ("func (s *Server) ReadEvent(w io.Writer) {", "ReadEvent"),
         ("    public static List<String> readEvent(int x) {", "readEvent"),
         ("    override fun readEvent(x: Int) {", "readEvent"),
+        ("export const readEvent = async (x) => {", "readEvent"),
+        ("  readEvent: function (x) {", "readEvent"),
+        ("static int read_event(struct ev *e)", "read_event"),
+        ("void Loop::readEvent(int x) {", "readEvent"),
     ] {
-        assert_eq!(around::function(line), Some(name), "{line}");
+        assert_eq!(search::block::name(line), Some(name), "{line}");
     }
     for line in ["    return read_event(x);", "    let f = read_event(x);", "// the fn that reads"] {
-        assert_eq!(around::function(line), None, "{line}");
+        assert_eq!(search::block::name(line), None, "{line}");
     }
 }
 

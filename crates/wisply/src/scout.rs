@@ -26,9 +26,11 @@ use serde_json::{Value, json};
 use wisply_core::Fail;
 
 use check::Said;
+use search::Search;
 
 const TIMEOUT: (u64, u64, u64) = (10, 90, 300);
-const NOTE_WAIT: Duration = Duration::from_secs(4);
+/// Keeping an answer takes 0.1 s; the caller does not wait for a daemon that is busy.
+const NOTE_WAIT: Duration = Duration::from_millis(1500);
 const NOTE_PLACES: usize = 5;
 const NOTE_CHARS: usize = 700;
 const QUESTION_CHARS: usize = 400;
@@ -146,12 +148,6 @@ fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>)
     if code == 0 { id } else { old }
 }
 
-/// Asks the code map for one name, all look-ups together within its time.
-fn map_of<'a>(home: &'a Path, root: &'a Path) -> impl Fn(&str) -> Option<String> + 'a {
-    let until = flash::until();
-    move |name| flash::ask_map(home, root, name, until)
-}
-
 fn show(text: &str) -> ExitCode {
     println!("{text}");
     let _ = std::io::stdout().flush();
@@ -200,7 +196,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         let map = flash::exact(home, &root, &names, flash::until());
         let inside = |said: &Said| said.places.iter().all(|p| p.path.starts_with(&place.within));
         if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root).filter(inside) {
-            around::add(&mut said, &ask.question, &root, map_of(home, &root));
+            around::add(&mut said, &ask.question, &root, Search::new(&root, &place.within).as_ref());
             run.log("flash", Some(&said), 0.0);
             return show(&check::render(&said, "(scout: code map, no AI)"));
         }
@@ -220,7 +216,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         }
     };
     let mut said = check::verify(&got.seen.answer, &root);
-    around::add(&mut said, &ask.question, &root, map_of(home, &root));
+    let search = got.search.or_else(|| Search::new(&root, &place.within));
+    around::add(&mut said, &ask.question, &root, search.as_ref());
     run.log(got.by, Some(&said), got.seen.cost);
     let footer = helper_footer(got.by, got.ms, &got.seen, &said);
     let body = check::render(&said, "");
