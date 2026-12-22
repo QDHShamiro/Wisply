@@ -99,7 +99,7 @@ fn fitting(d: &Daemon, ctx: &Ctx, typed: &[String], t: f64) -> Vec<Value> {
         }
         let (app_hit, other) = score(typed, &r);
         let hit = if skills::is_skill(&r) {
-            skills::fits(&r, other)
+            skills::fits(&r, typed)
         } else if script::is_script(&r) {
             script::fits(other, &r, &ctx.cwd)
         } else {
