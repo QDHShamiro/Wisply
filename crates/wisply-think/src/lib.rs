@@ -259,7 +259,8 @@ pub fn quick(wisply_home: &Path, user: &Path, file: &Path) -> Option<String> {
 
 fn quick_from(wisply_home: &Path, user: &Path, file: &Path, was: Option<&str>) -> Option<String> {
     let dir = wisply_home.join("think");
-    if dir.join("quick-off").exists() || !file.is_file() {
+    let key = files::slashed(file);
+    if dir.join("quick-off").exists() || key.contains("/scratchpad/") || !file.is_file() {
         return None;
     }
     let root = files::root_of(file);
@@ -273,21 +274,22 @@ fn quick_from(wisply_home: &Path, user: &Path, file: &Path, was: Option<&str>) -
     let found: Vec<rules::Finding> = rules::file(&scope, file, false).into_iter().filter(keep).collect();
     let told_file = dir.join("told.json");
     let mut told = read_json(&told_file);
-    let key = files::slashed(file);
-    let before: BTreeSet<String> = match was {
+    let said: BTreeSet<String> = told
+        .get(&key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let before = match was {
         Some(text) => rules::text_file(&scope, file, text).into_iter().filter(keep).map(|f| f.exact()).collect(),
-        None => told
-            .get(&key)
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-            .unwrap_or_default(),
+        None => said.clone(),
     };
-    let fresh: Vec<&rules::Finding> = found.iter().filter(|f| !f.known(&before)).collect();
+    let (fresh, old): (Vec<_>, Vec<_>) = found.iter().partition(|f| !f.known(&before) || f.outgrown(&said));
     if let Some(m) = told.as_object_mut() {
         if m.len() > TOLD_FILES {
             m.clear();
         }
-        m.insert(key, json!(found.iter().map(rules::Finding::exact).collect::<Vec<_>>()));
+        let marks = fresh.iter().map(|f| f.exact()).chain(old.iter().map(|f| f.quiet_mark(&said)));
+        m.insert(key, json!(marks.collect::<Vec<_>>()));
     }
     let _ = fs::create_dir_all(&dir);
     let _ = wisply_core::save(&told_file, told.to_string());
@@ -348,6 +350,35 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(env.path("/e/Wisply"), PathBuf::from("E:/Wisply"));
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_size_is_told_once_and_again_after_it_grew_by_half() {
+        let base = std::env::temp_dir().join(format!("wisply-think-size-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (home, user) = (base.join("wisply"), base.join("user"));
+        fs::create_dir_all(base.join("proj/src")).unwrap();
+        fs::write(base.join("proj/Cargo.toml"), "[package]\n").unwrap();
+        let rust = base.join("proj/src/a.rs");
+        let text = |lines: usize| "const A: u8 = 1;\n".repeat(lines);
+        let edit = |file: &Path, from: usize, to: usize| {
+            fs::write(file, text(to)).unwrap();
+            quick_from(&home, &user, file, Some(&text(from)))
+        };
+        assert_eq!(edit(&rust, 480, 490), None);
+        assert!(edit(&rust, 490, 510).unwrap().contains("long-file: 510 lines (over 500)"));
+        for lines in (510..750).step_by(20) {
+            assert_eq!(edit(&rust, lines, lines + 20), None, "{lines}");
+        }
+        assert!(edit(&rust, 750, 770).unwrap().contains("long-file: 770 lines"));
+        assert_eq!(edit(&rust, 770, 780), None);
+        let old = base.join("proj/src/old.rs");
+        assert_eq!(edit(&old, 900, 905), None, "it was too long before this edit");
+        assert!(edit(&old, 905, 1400).unwrap().contains("long-file: 1400 lines"));
+        let scratch = base.join("scratchpad/look.rs");
+        fs::create_dir_all(base.join("scratchpad")).unwrap();
+        assert_eq!(edit(&scratch, 10, 900), None, "a scratch file is no project");
         let _ = fs::remove_dir_all(&base);
     }
 
