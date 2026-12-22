@@ -45,6 +45,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
 
 ### Fixed
+- The session start says "one Bash call" instead of "one shell call". On Windows Claude Code has two shell tools, and
+  "shell" sent it to PowerShell first: two refused calls at the start of every build task in the bench.
 - A list inside its own label is called `Tarif` and no longer `Tarif Basic Pro Team`.
 - `snap -f` with nothing but filler words shows the page with a note instead of an error.
 - `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
