@@ -22,6 +22,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   for workflows, `/loop`, messages between sessions, worktrees and more take up to 2.3k tokens each, the PowerShell
   tool on Windows about 4.9k. Tools nobody called in 14 days are named with what stops working without them, and
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
+- `wisply config browser_tabs <n>` limits how many tabs Wisply's own hidden browser keeps open (0 = no limit, the
+  default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
+  took over stay. A command for a closed tab names the limit and the address to open again.
+- "How long still?" while Claude works is answered at once from the turn clock: time left, step, last tool, helpers. No
+  model request, and the running work is not touched. The same question sent again within 90 seconds goes to Claude.
+  Works in Claude Code's terminal in German and English; `wisply config quickstatus off` turns it off.
 
 ### Changed
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On

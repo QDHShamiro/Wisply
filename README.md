@@ -327,6 +327,13 @@ answers to questions, the last changed files, pull requests, to-dos in work) tha
 decisions and findings, where it stands, last errors and commands. `wisply memory off` turns it off. How to compare
 250k with 400k over two weeks: [docs/compact-ab.md](docs/compact-ab.md).
 
+### "How long still?" without the model
+
+Type a short question about the running work ("how long?", "status?", "wie weit bist du?") while Claude Code is busy,
+and Wisply answers at once from its own clock: time left, the step, the last tool and running helpers. Nothing is sent
+to the model and the work goes on. A question with a topic of its own always goes to Claude, and so does the same
+question sent again within 90 seconds. `wisply config quickstatus off` turns it off.
+
 ### Cold cache warning
 
 Claude Code keeps a session's context in a prompt cache for up to an hour. After a longer break the next message writes

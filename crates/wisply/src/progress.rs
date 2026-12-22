@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "progress/asked.rs"]
+mod asked;
 #[path = "progress/eta.rs"]
 mod eta;
 #[cfg(test)]
@@ -22,6 +24,7 @@ mod seed;
 #[path = "progress/turn.rs"]
 mod turn;
 
+use asked::Tongue;
 use label::{activity, own_report};
 use paint::{draw, plain};
 
@@ -43,6 +46,8 @@ const LAST_FRESH: u64 = 180;
 const PLAN_FRESH: u64 = 12 * 3600;
 const DONE_FRESH: u64 = 600;
 const KEEP_FOR: Duration = Duration::from_secs(3 * 86_400);
+const QUICK: &str = "quickstatus";
+const ASK_AGAIN: u64 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
@@ -318,12 +323,16 @@ fn fresh_plan(file: &Path, now: u64) -> Option<Plan> {
     (plan.at > 0 && now.saturating_sub(plan.at) <= limit).then_some(plan)
 }
 
-fn fresh_last(file: &Path, now: u64) -> Option<String> {
+fn last_tool(file: &Path, now: u64) -> Option<(u64, String)> {
     let text = fs::read_to_string(file).ok()?;
     let (at, label) = text.split_once('\t')?;
     let at: u64 = at.trim().parse().ok()?;
     let label = cut(label, TEXT_MAX);
-    (now.saturating_sub(at) <= LAST_FRESH && !label.is_empty()).then_some(label)
+    (at <= now && !label.is_empty()).then_some((at, label))
+}
+
+fn fresh_last(file: &Path, now: u64) -> Option<String> {
+    last_tool(file, now).filter(|(at, _)| now - at <= LAST_FRESH).map(|(_, label)| label)
 }
 
 pub fn field(home: &Path, sid: Option<&str>, cwd: Option<&str>, now: u64, ascii: bool, german: bool) -> Option<String> {
@@ -348,11 +357,50 @@ fn counted(folder: &Path, names: &[String], now: u64) -> Option<(usize, usize)> 
     names.iter().find_map(|k| fresh_plan(&folder.join(format!("{k}.json")), now))?.counted()
 }
 
+fn asks(home: &Path, event: &Value, key: &str, now: u64) -> Option<(Tongue, u64)> {
+    let prompt = event["prompt"].as_str().filter(|_| event["hook_event_name"] == "UserPromptSubmit")?;
+    let tongue = asked::status(prompt)?;
+    let since = turn::since(&dir(home), key, now)?;
+    asked::live(Path::new(event["transcript_path"].as_str()?), prompt, now).then_some((tongue, since))
+}
+
+pub fn quick(home: &Path, event: &Value) -> Option<String> {
+    let names = keys(event["session_id"].as_str(), None);
+    let (key, folder, time) = (names.first()?, dir(home), now());
+    let (tongue, since) = asks(home, event, key, time)?;
+    let cfg = crate::daemon::config::load(home);
+    if !crate::daemon::config::on(&cfg, QUICK) {
+        return None;
+    }
+    let marker = folder.join(format!("{key}.asked"));
+    let told: u64 = fs::read_to_string(&marker).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    if time.saturating_sub(told) <= ASK_AGAIN {
+        return None;
+    }
+    let german = match tongue {
+        Tongue::German => true,
+        Tongue::English => false,
+        Tongue::Open => crate::statusline::config::Config::load(home).german,
+    };
+    let view = fresh_plan(&folder.join(format!("{key}.json")), time).and_then(|p| p.view());
+    let last = last_tool(&folder.join(format!("{key}.now")), time).filter(|(at, _)| *at >= since);
+    let clock = turn::clock(&folder, key, time, counted(&folder, &names, time))?;
+    let plan = view.as_ref().map(|v| (v.count.as_str(), v.text.as_str()));
+    let done = last.as_ref().map(|(at, label)| (label.as_str(), time.saturating_sub(*at)));
+    let reason = paint::answer(&clock, plan, done, german)?;
+    fs::write(&marker, time.to_string()).ok()?;
+    let alone = json!({"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": true});
+    Some(json!({"decision": "block", "reason": reason, "hookSpecificOutput": alone}).to_string())
+}
+
 pub fn turn_event(home: &Path, event: &Value) -> Option<String> {
     let names = keys(event["session_id"].as_str(), None);
     let key = names.first()?;
     let folder = dir(home);
     let time = now();
+    if asks(home, event, key, time).is_some() {
+        return None;
+    }
     let steps = counted(&folder, &names, time);
     turn::event(&folder, key, event, time, steps)
 }

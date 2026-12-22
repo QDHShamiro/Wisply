@@ -99,6 +99,7 @@ pub(super) fn config(b: &Browser, a: &Value) -> Out {
     let mut cfg = lock(&b.cfg);
     cfg.blocklist = list(a, "blocklist");
     cfg.risk = list(a, "risk");
+    cfg.tabs = num(a, "tabs") as usize;
     Ok(json!({}))
 }
 
