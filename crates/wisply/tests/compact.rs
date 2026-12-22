@@ -100,6 +100,8 @@ fn the_compact_window_is_written_and_removed_in_a_test_settings_file() {
 fn the_precompact_hook_writes_a_handoff_that_comes_back_after_the_compact() {
     let home = Home::new("handoff");
     assert_eq!(home.run(&["todo", "add", "write the migration note"]).1, "to-do #1 added");
+    assert_eq!(home.run(&["todo", "add", "test the export"]).1, "to-do #2 added");
+    assert_eq!(home.run(&["todo", "doing", "2"]).0, 0);
     let path = transcript(&home);
     let cwd = std::env::current_dir().unwrap().display().to_string();
     let data = |extra: Value| {
@@ -116,8 +118,9 @@ fn the_precompact_hook_writes_a_handoff_that_comes_back_after_the_compact() {
     assert!(after.starts_with("Wisply handoff"), "{after}");
     assert!(after.contains("Goal: Move the export job to the new queue"), "{after}");
     assert!(after.contains("Latest request: keep the old endpoint working for one release"), "{after}");
-    assert!(after.contains("separate worker queue") && after.contains("thin wrapper"), "{after}");
-    assert!(after.contains("/work/reports/src/export.rs") && after.contains("write the migration note"), "{after}");
+    assert!(!after.contains("separate worker queue") && !after.contains("thin wrapper"), "{after}");
+    assert!(after.contains("/work/reports/src/export.rs") && after.contains("#2 [doing] test the export"), "{after}");
+    assert!(!after.contains("write the migration note"), "{after}");
     assert!(after.contains("Wisply after the summary ("), "{after}");
     let (_, again) = home.run(&["hook", "start", &data(json!({"source": "compact"}))]);
     assert!(again.starts_with("Wisply after the summary ("), "{again}");

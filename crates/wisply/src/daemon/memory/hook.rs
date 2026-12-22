@@ -73,7 +73,7 @@ fn handoff_before_compact(d: &Daemon, sid: &str, transcript: &Path, here: &str) 
             return Vec::new();
         }
         with_store(d, |s| s.todos(Some(project), true))
-            .map(|rows| rows.iter().map(|t| todo_line(t, true)).collect())
+            .map(|rows| rows.iter().filter(|t| t.status == "doing").map(|t| todo_line(t, true)).collect())
             .unwrap_or_default()
     };
     let note = super::handoff::for_compact(&d.home, sid, transcript, here, todos);
