@@ -1,6 +1,6 @@
 use std::fs;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ use super::{Run, argv, once};
 const BRAKE_AT: usize = 5;
 const LANDED_TRIES: usize = 10;
 const LANDED_GAP: Duration = Duration::from_millis(150);
+/// The longest wait for a calm page after an action (extension/actions.js `after`).
+const FULL_WAIT: Duration = Duration::from_millis(1500);
 
 fn lit_line(out: &str, tab: &str) -> Option<bool> {
     let lit = Regex::new(r"^L\d*[*a]* ").ok()?;
@@ -111,6 +113,21 @@ pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
         ("script", script.contains("TypeError") && has(r"(?m)^finds nothing now: \.sum$", &script), script),
         ("framed", has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &framed), framed),
     ])
+}
+
+/// The clock on this page never stops. A click must show what it added without the full wait for a calm page.
+pub fn moving_check(d: &Daemon, base: &str) -> (bool, String) {
+    let mut c = Ctx::scratch("selftest-moving", "Wisply selftest m");
+    run(d, &mut c, &["open", &format!("{base}clock")]);
+    thread::sleep(FULL_WAIT + Duration::from_millis(300));
+    let (mut best, mut out) = (Duration::MAX, String::new());
+    for _ in 0..3 {
+        let t = Instant::now();
+        out = run(d, &mut c, &["click", "Add"]);
+        best = best.min(t.elapsed());
+    }
+    run(d, &mut c, &["done"]);
+    (best < FULL_WAIT && out.contains("Late 3"), format!("{} ms: {out}", best.as_millis()))
 }
 
 pub fn brake_check(d: &Daemon) -> (bool, String) {

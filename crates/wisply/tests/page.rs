@@ -1,4 +1,5 @@
-//! The page side of the browser errors (extension/page-act.js), run in QuickJS on a made-up page.
+//! The page side of the browser errors (extension/page-act.js) and the wait for a calm page (extension/page.js,
+//! extension/page-read.js), run in QuickJS on a made-up page.
 //! Both browsers load this file, so what it answers holds for the extension and for Wisply's own browser.
 
 use rquickjs::{Context, Runtime};
@@ -136,4 +137,85 @@ fn a_script_error_without_a_lost_literal_stays_as_it_was() {
     }
     assert_eq!(lost("ReferenceError: foo is not defined", "foo(document.querySelector('.gone'))"), "");
     assert_eq!(lost("TypeError: x.click is not a function", "document.querySelector('.gone')"), "");
+}
+
+/// A page with a clock moved by hand: `plan` says which element changes when, `wait` runs until `settle` answers.
+const LIVELY: &str = r##"
+let clock = 0, feed = null, plan = [];
+const timers = [];
+Date.now = () => clock;
+globalThis.setInterval = (f, every) => timers.push({ f, every, next: clock + every });
+globalThis.clearInterval = (id) => (timers[id - 1] = null);
+globalThis.Promise = class { constructor(f) { f((value) => (this.value = value)); } };
+globalThis.MutationObserver = class { constructor(f) { feed = f; } observe() {} };
+globalThis.document = { addEventListener() {}, readyState: "complete" };
+const el = () => ({ nodeType: 1, closest: () => null });
+const attr = (target, attributeName) => ({ type: "attributes", target, attributeName });
+const words = (target) => ({ type: "characterData", target });
+const nodes = (target, added, removed) =>
+    ({ type: "childList", target, addedNodes: Array(added).fill({}), removedNodes: Array(removed).fill({}) });
+const every = (ms, from, till, make) => plan.push({ ms, from, till, make });
+const run = (ms) => {
+    for (const end = clock + ms; clock < end; ) {
+        clock += 5;
+        for (const p of plan) if (clock >= p.from && clock <= p.till && (clock - p.from) % p.ms === 0) feed([p.make()]);
+        for (const t of timers) if (t && clock >= t.next) (t.next += t.every), t.f();
+    }
+};
+const wait = (quiet, max, first) => {
+    const p = __lt.read.settle(quiet, max, first);
+    while (!p.value) run(5);
+    return p.value.ms + (p.value.changed ? " changed" : " calm");
+};
+const it = el(), other = el(), END = 1e9;
+"##;
+
+/// What `wait` says for an action two seconds after the page was opened.
+fn after_two_seconds(moves: &str, wait: &str) -> String {
+    let rt = Runtime::new().unwrap();
+    let ctx = Context::full(&rt).unwrap();
+    let (page, read) = (include_str!("../../../extension/page.js"), include_str!("../../../extension/page-read.js"));
+    ctx.with(|ctx| {
+        ctx.eval::<(), _>(format!("{LIVELY}\n{page}\n;{read}")).unwrap();
+        ctx.eval::<String, _>(format!("{moves}; run(2000); {wait}")).unwrap()
+    })
+}
+
+const ACTION: &str = "wait(100, 1500)";
+
+#[test]
+fn what_always_moves_does_not_keep_an_action_waiting() {
+    let clock = "every(50, 5, END, () => nodes(it, 1, 1))";
+    assert_eq!(after_two_seconds("", ACTION), "100 calm");
+    assert_eq!(after_two_seconds(clock, ACTION), "100 calm");
+    assert_eq!(after_two_seconds(clock, "wait(150, 2000, 500)"), "500 calm");
+    let both = "every(50, 5, END, () => words(it)); every(20, 5, END, () => attr(other, 'style'))";
+    assert_eq!(after_two_seconds(both, ACTION), "100 calm");
+    let answer = format!("{clock}; every(END, 2060, END, () => nodes(other, 1, 0))");
+    assert_eq!(after_two_seconds(&answer, ACTION), "175 changed");
+}
+
+#[test]
+fn what_an_action_sets_in_motion_is_waited_for() {
+    let bar = |till: &str| after_two_seconds(&format!("every(50, 2005, {till}, () => attr(it, 'style'))"), ACTION);
+    assert_eq!(bar("END"), "1500 changed");
+    assert_eq!(bar("2700"), "775 changed");
+    let list = "every(50, 5, END, () => nodes(it, 1, 0))";
+    assert_eq!(after_two_seconds(list, ACTION), "1500 changed", "a growing list is still loading");
+    let class = "every(50, 5, END, () => attr(it, 'style')); every(END, 2050, END, () => attr(it, 'class'))";
+    assert_eq!(after_two_seconds(class, ACTION), "150 changed", "another kind of change of the moving element");
+    let again = "every(50, 5, 1000, () => attr(it, 'style')); every(50, 4505, 4900, () => attr(it, 'style'))";
+    assert_eq!(after_two_seconds(again, &format!("run(2500); {ACTION}")), "475 changed", "a pause starts it anew");
+}
+
+#[test]
+fn a_snap_still_hears_of_every_change() {
+    let clock = "every(50, 5, END, () => attr(it, 'style'))";
+    let since = |then: &str| {
+        let count =
+            format!("const m = __lt.S.muts, n = __lt.S.news; {then}; (__lt.S.muts - m) + ' ' + (__lt.S.news - n)");
+        after_two_seconds(clock, &count)
+    };
+    assert_eq!(since("run(500)"), "10 0");
+    assert_eq!(since("feed(Array(201).fill(0).map(() => attr(it, 'style')))"), "1 1", "a big change is always news");
 }
