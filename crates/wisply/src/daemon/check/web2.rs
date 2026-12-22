@@ -345,7 +345,8 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let tools = r.step("snap shows what lies under a bar", &["open", &at("tools"), "--new"], |o, e| {
         !e && o.contains("button \"Go there\"")
     });
-    r.step("click scrolls it out from under the bar", &["click", "Go there"], |o, e| !e && o.contains("Went"));
+    r.step("click scrolls it out from under the bar", &["click", "Go there"], ok);
+    r.step("click under the bar landed", &["expect", "Went"], ok);
     let part = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}""#), &tools, "e0");
     r.step("drag", &["drag", &part("Card one"), &part("Drop here")], ok);
     r.step("drag landed", &["expect", "Dropped card one"], ok);
