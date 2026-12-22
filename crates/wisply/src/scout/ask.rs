@@ -51,8 +51,9 @@ KEY LINES:
 (the 1 to 6 lines that prove the answer, numbers only)
 MISSING: none
 
-Only lines you saw; a wrong place is worse than a missing one. MISSING names a part of the question that has no \
-place in your answer.";
+Only lines you saw; a wrong place is worse than a missing one. MISSING is only for a part of the question that has \
+no place in your answer. Function bodies, callers or details you did not read are not missing. Most answers end with \
+MISSING: none.";
 
 /// The rules for the helper that searches by itself.
 pub const RULES: &str = "You are a code scout. Another AI asked a question about the code in the current folder. \

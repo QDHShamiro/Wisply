@@ -139,7 +139,7 @@ struct Ranked {
 
 pub struct Search {
     root: PathBuf,
-    files: Vec<String>,
+    pub files: Vec<String>,
     read: HashMap<usize, Vec<String>>,
     seen: HashSet<(usize, Span)>,
 }

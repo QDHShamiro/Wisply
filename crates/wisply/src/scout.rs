@@ -215,8 +215,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut said = check::verify(&got.seen.answer, &root);
     let search = got.search.or_else(|| Search::new(&root, &place.within));
+    let mut said = check::verify(&got.seen.answer, &root, search.as_ref());
     around::add(&mut said, &ask.question, &root, search.as_ref());
     run.log(got.by, Some(&said), got.seen.cost);
     let footer = helper_footer(got.by, got.ms, &got.seen, &said);
