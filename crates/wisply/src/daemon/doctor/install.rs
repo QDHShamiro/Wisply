@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -9,12 +9,13 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use ureq::tls::{RootCerts, TlsConfig};
 
+use super::ytdlp;
+
 const RECORD: &str = "tools.json";
 const API: &str = "https://api.github.com/repos/";
-const YTDLP_REPO: &str = "yt-dlp/yt-dlp";
-const YTDLP_SUMS: &str = "SHA2-256SUMS";
 const FFMPEG_REPO: &str = "BtbN/FFmpeg-Builds";
 const FFMPEG_SUMS: &str = "checksums.sha256";
+const API_WAIT: Duration = Duration::from_secs(60);
 const DOWNLOAD_WAIT: Duration = Duration::from_secs(900);
 const DOWNLOAD_MAX: u64 = 400_000_000;
 
@@ -47,6 +48,21 @@ fn record(home: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// What is noted about one tool.
+pub(super) fn entry(home: &Path, name: &str) -> Option<Value> {
+    record(home).remove(name)
+}
+
+pub(super) fn note(home: &Path, name: &str, entry: Value) -> io::Result<()> {
+    let mut all = record(home);
+    all.insert(name.into(), entry);
+    wisply_core::save(home.join("bin").join(RECORD), Value::Object(all).to_string())
+}
+
+pub(super) fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 pub fn sha256_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hash = Sha256::new();
@@ -61,7 +77,7 @@ pub fn sha256_file(path: &Path) -> Option<String> {
     Some(hex(&hash.finalize()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -75,6 +91,9 @@ pub fn verify(home: &Path, tool: &Tool) -> Check {
     let all = record(home);
     let Some(entry) = all.get(tool.name) else { return Check::Missing };
     let version = entry["version"].as_str().unwrap_or("?").to_string();
+    if let Some(want) = entry["tree"].as_str() {
+        return ytdlp::check(home, version, want);
+    }
     for file in tool.files {
         let path = home.join("bin").join(exe(file));
         let want = entry["sha256"][*file].as_str().unwrap_or("");
@@ -92,6 +111,9 @@ pub(crate) fn api(path: &str) -> Result<Value, String> {
         .get(format!("{API}{path}"))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", concat!("wisply/", env!("CARGO_PKG_VERSION")))
+        .config()
+        .timeout_global(Some(API_WAIT))
+        .build()
         .call()
         .map_err(|e| format!("GitHub not reachable ({e})"))?;
     let status = resp.status().as_u16();
@@ -163,7 +185,7 @@ pub(crate) fn fetch(url: &str, to: &Path) -> Result<String, String> {
     Ok(hex(&hash.finalize()))
 }
 
-fn executable(path: &Path) {
+pub(super) fn executable(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -174,27 +196,14 @@ fn executable(path: &Path) {
 }
 
 fn save(home: &Path, name: &str, version: &str, files: &[&str]) {
-    let mut all = record(home);
     let bin = home.join("bin");
     let sums: Map<String, Value> =
         files.iter().map(|f| ((*f).to_string(), json!(sha256_file(&bin.join(exe(f))).unwrap_or_default()))).collect();
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    all.insert(name.into(), json!({"version": version, "sha256": sums, "at": at}));
-    let _ = wisply_core::save(bin.join(RECORD), Value::Object(all).to_string());
+    let _ = note(home, name, json!({"version": version, "sha256": sums, "at": seconds()}));
 }
 
 fn installed(home: &Path, name: &str) -> Option<String> {
     record(home).get(name).and_then(|e| e["version"].as_str().map(String::from))
-}
-
-fn ytdlp_asset() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", _) => Some("yt-dlp.exe"),
-        ("macos", _) => Some("yt-dlp_macos"),
-        ("linux", "x86_64") => Some("yt-dlp_linux"),
-        ("linux", "aarch64") => Some("yt-dlp_linux_aarch64"),
-        _ => None,
-    }
 }
 
 fn ffmpeg_asset() -> Option<&'static str> {
@@ -204,28 +213,6 @@ fn ffmpeg_asset() -> Option<&'static str> {
         ("linux", "aarch64") => Some("ffmpeg-master-latest-linuxarm64-gpl.tar.xz"),
         _ => None,
     }
-}
-
-pub fn ytdlp(home: &Path) -> Result<String, String> {
-    let asset = ytdlp_asset().ok_or("no yt-dlp build for this system, install it with pip install yt-dlp")?;
-    let release = api(&format!("{YTDLP_REPO}/releases/latest"))?;
-    let tag = release["tag_name"].as_str().unwrap_or("?").to_string();
-    if installed(home, "yt-dlp").as_deref() == Some(tag.as_str())
-        && matches!(verify(home, &TOOLS[0]), Check::Verified(_))
-    {
-        return Ok(format!("yt-dlp {tag} is current"));
-    }
-    let sums = text(&asset_url(&release, YTDLP_SUMS)?)?;
-    let want = sum_for(&sums, asset).ok_or_else(|| format!("{YTDLP_SUMS} lists no {asset}"))?;
-    let bin = home.join("bin");
-    fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
-    let part = bin.join(format!("{}.part", exe("yt-dlp")));
-    download(&asset_url(&release, asset)?, &part, &want)?;
-    let target = bin.join(exe("yt-dlp"));
-    fs::rename(&part, &target).map_err(|e| format!("cannot replace {} ({e}); is it running?", target.display()))?;
-    executable(&target);
-    save(home, "yt-dlp", &tag, TOOLS[0].files);
-    Ok(format!("yt-dlp {tag} installed in {} (SHA-256 checked)", bin.display()))
 }
 
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -325,10 +312,10 @@ mod tests {
         let home = std::env::temp_dir().join(format!("lt-install-real-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
-        let got = ytdlp(&home).unwrap();
+        let got = ytdlp::fix(&home).unwrap();
         assert!(got.contains("installed") && got.contains("SHA-256 checked"), "{got}");
         assert!(matches!(verify(&home, &TOOLS[0]), Check::Verified(_)));
-        assert!(ytdlp(&home).unwrap().ends_with("is current"));
+        assert!(ytdlp::fix(&home).unwrap().ends_with("is current"));
         if ffmpeg_asset().is_some() {
             let got = ffmpeg(&home).unwrap();
             assert!(got.contains("installed"), "{got}");

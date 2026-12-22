@@ -20,6 +20,7 @@ use wisply_core::{Call, Fail, Flag, out_file};
 
 use super::channels::ledger;
 use super::ctx::Ctx;
+use super::doctor::ytdlp;
 use super::{Daemon, Out, Pending, config, route, web};
 #[cfg(windows)]
 pub(crate) use listen::transcribe;
@@ -278,6 +279,9 @@ fn listen(d: &Daemon, ctx: &mut Ctx, c: &Call, before: String) -> Result<Out, Fa
     let work = move || {
         let got = listen::run(&home, &job, &dir);
         let _ = fs::remove_dir_all(&dir);
+        if url_job {
+            ytdlp::modernize(&home);
+        }
         match got {
             Err(f) if fallback => Ok(Err(f)),
             other => other.map(Ok),

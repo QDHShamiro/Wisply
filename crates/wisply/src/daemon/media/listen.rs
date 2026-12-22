@@ -18,6 +18,9 @@ const CLOUDS: [(&str, &str, &str, &str); 2] = [
     ("GROQ_API_KEY", "https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo", "groq"),
     ("OPENAI_API_KEY", "https://api.openai.com/v1/audio/transcriptions", "whisper-1", "openai"),
 ];
+/// The voice: a sound track of its own, else the video. A track that is just called "audio" (TikTok) is only the
+/// song under the clip, so it comes last.
+const SOUND_FORMAT: &str = "ba[format_id!=audio]/b[width<=720]/b/ba";
 const CAPTION_WAIT: Duration = Duration::from_secs(120);
 const AUDIO_WAIT: Duration = Duration::from_secs(240);
 const CHUNK_S: f64 = 60.0;
@@ -77,6 +80,7 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
     let own_file = dir.join("sub-language.txt").display().to_string();
     let args = [
         "--skip-download",
+        "--write-info-json",
         "--ignore-errors",
         "--print-to-file",
         "%(language)s",
@@ -94,7 +98,7 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
         out.as_str(),
         url,
     ];
-    tools::run(&tools::ytdlp(home)?, &args.map(String::from), CAPTION_WAIT)?;
+    tools::run_ytdlp(home, &args.map(String::from), CAPTION_WAIT)?;
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map(|r| r.flatten().map(|e| e.path()).collect::<Vec<PathBuf>>())
         .unwrap_or_default()
@@ -134,18 +138,24 @@ pub fn captions(home: &Path, url: &str, lang: Option<&str>, dir: &Path) -> Resul
     Ok(None)
 }
 
-pub fn fetch_audio(home: &Path, url: &str, dir: &Path, lo: Option<f64>, hi: Option<f64>) -> Result<PathBuf, Fail> {
+/// Downloads the sound into `dir`; `page` is the folder in which the page may lie already.
+pub fn fetch_audio(
+    home: &Path,
+    url: &str,
+    page: &Path,
+    dir: &Path,
+    lo: Option<f64>,
+    hi: Option<f64>,
+) -> Result<PathBuf, Fail> {
     let out = dir.join("audio.%(ext)s").display().to_string();
-    let mut args: Vec<String> =
-        ["-f", "bestaudio/best", "--no-playlist", "--quiet", "--no-warnings", "-o", out.as_str()]
-            .map(String::from)
-            .to_vec();
+    let mut args: Vec<String> = ["-f", SOUND_FORMAT, "--no-playlist", "--quiet", "--no-warnings", "-o", out.as_str()]
+        .map(String::from)
+        .to_vec();
     if (lo.is_some() || hi.is_some()) && tools::ffmpeg(home).is_some() {
         let end = hi.map_or("inf".to_string(), |h| h.to_string());
         args.extend(["--download-sections".into(), format!("*{}-{end}", lo.unwrap_or(0.0))]);
     }
-    args.push(url.to_string());
-    let ran = tools::run(&tools::ytdlp(home)?, &args, AUDIO_WAIT)?;
+    let ran = tools::run_on(home, page, url, &args, AUDIO_WAIT)?;
     first_file(dir, "audio.").ok_or_else(|| Fail::new(format!("could not download the audio: {}", ran.why())))
 }
 
@@ -164,12 +174,23 @@ pub fn first_file(dir: &Path, prefix: &str) -> Option<PathBuf> {
 }
 
 pub fn shrink(home: &Path, path: &Path, dir: &Path) -> PathBuf {
+    shrink_part(home, path, dir, None, None)
+}
+
+/// The sound of a file, or of a part of it, as a small track for the speech models; the file itself when that
+/// fails.
+pub fn shrink_part(home: &Path, path: &Path, dir: &Path, lo: Option<f64>, hi: Option<f64>) -> PathBuf {
     let Some(exe) = tools::ffmpeg(home) else { return path.to_path_buf() };
     let out = dir.join("speech.ogg");
-    let args = [
-        "-y",
-        "-loglevel",
-        "error",
+    let from = lo.unwrap_or(0.0);
+    let mut args: Vec<String> = ["-y", "-loglevel", "error"].map(String::from).to_vec();
+    if from > 0.0 {
+        args.extend(["-ss".into(), from.to_string()]);
+    }
+    if let Some(hi) = hi {
+        args.extend(["-t".into(), (hi - from).max(0.1).to_string()]);
+    }
+    let sound = [
         "-i",
         path.display().to_string().as_str(),
         "-vn",
@@ -184,6 +205,7 @@ pub fn shrink(home: &Path, path: &Path, dir: &Path) -> PathBuf {
         out.display().to_string().as_str(),
     ]
     .map(String::from);
+    args.extend(sound);
     let ok = tools::run(&exe, &args, SHRINK_WAIT).is_ok_and(|r| r.ok);
     if ok && fs::metadata(&out).is_ok_and(|m| m.len() > 0) { out } else { path.to_path_buf() }
 }
@@ -507,7 +529,7 @@ pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
                 let took = t0.elapsed().as_secs_f64();
                 return Ok(format!("transcript ({}, captions, {took:.1} s):\n{}", heard.lang, lines.join("\n")));
             }
-            let path = fetch_audio(home, url, dir, lo, hi)?;
+            let path = fetch_audio(home, url, dir, dir, lo, hi)?;
             (shrink(home, &path, dir), lo.unwrap_or(0.0), String::new())
         }
         Src::Page(live) => {

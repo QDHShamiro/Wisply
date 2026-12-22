@@ -1,6 +1,7 @@
 pub(crate) mod ai;
 pub(crate) mod install;
 mod look;
+pub(super) mod ytdlp;
 
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -372,7 +373,7 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
                 }
                 println!("warn {name:<7} {} does not start, installing a copy of its own", path.display());
             }
-            let got = if name == "ffmpeg" { install::ffmpeg(home) } else { install::ytdlp(home) };
+            let got = if name == "ffmpeg" { install::ffmpeg(home) } else { ytdlp::fix(home) };
             match got {
                 Ok(text) if text.ends_with("is current") => println!("ok   {name:<7} {text}"),
                 Ok(text) => println!("fixed {name:<6} {text}"),
