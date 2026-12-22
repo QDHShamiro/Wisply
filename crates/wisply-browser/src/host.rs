@@ -99,7 +99,7 @@ fn rest(b: &Arc<Browser>) {
     let mut settling = false;
     loop {
         thread::sleep(REST_TICK);
-        let rested = b.rest();
+        let rested = b.fit() | b.rest();
         if settling && !rested {
             trim();
         }
