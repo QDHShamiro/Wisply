@@ -49,7 +49,7 @@ pub fn pick(d: &Daemon) -> Option<Arc<Host>> {
 pub fn any_browser(d: &Daemon) -> bool {
     let end = d.started + secs(RECONNECT_GRACE);
     loop {
-        if !d.hosts.alive().is_empty() || own_ready(d) || (no_screen() && crate::headless::ready(&d.home)) {
+        if !d.hosts.alive().is_empty() || own_ready(d) || (no_screen() && crate::headless::lacks(&d.home).is_none()) {
             return true;
         }
         if Instant::now() >= end {
@@ -73,13 +73,18 @@ pub fn no_screen() -> bool {
 
 /// The status line without a connected browser. One that starts by itself leaves nothing to set up.
 pub fn none_line(d: &Daemon) -> String {
-    let (state, why) = match (no_screen(), own_ready(d), crate::headless::ready(&d.home)) {
-        (false, true, _) => ("open", "Wisply's own starts by itself when it is needed)"),
-        (false, false, _) => ("connected", "extension not loaded or browser closed) -> wisply setup"),
-        (true, _, true) => ("open", "no screen here: one without a window starts by itself when it is needed)"),
-        (true, _, false) => ("connected", "no screen here, so no window can open) -> wisply headless install"),
+    let (state, why, fix) = if no_screen() {
+        match crate::headless::lacks(&d.home) {
+            None => ("open", "no screen here: one without a window starts by itself when it is needed", None),
+            lacks => ("connected", "no screen here, so no window can open", lacks),
+        }
+    } else if own_ready(d) {
+        ("open", "Wisply's own starts by itself when it is needed", None)
+    } else {
+        ("connected", "extension not loaded or browser closed", Some("wisply setup"))
     };
-    format!("browser none {state} ({why}")
+    let fix = fix.map_or(String::new(), |command| format!(" -> {command}"));
+    format!("browser none {state} ({why}){fix}")
 }
 
 fn own_ready(d: &Daemon) -> bool {
@@ -227,11 +232,14 @@ pub fn reserve(d: &Daemon) -> Result<Arc<Host>, &'static str> {
 }
 
 fn windowless(d: &Daemon, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {
-    let fail = |why: String| Fail::hint(format!("no browser window can open here (no screen), and {why}"), WINDOWLESS);
-    if !crate::headless::ready(&d.home) {
-        return Err(fail("no browser without a window is installed".into()));
-    }
-    let pid = crate::headless::launch(&d.home).map_err(|e| fail(e.replace(" -> try: ", ", try ")))?;
+    let fail = |why: &str, next: &str| {
+        Fail::hint(format!("no browser window can open here (no screen), and {why}"), next.to_string())
+    };
+    let pid = crate::headless::launch(&d.home).map_err(|e| match e.split_once(" -> try: ") {
+        Some((_, "wisply headless install")) => fail("no browser without a window is installed", WINDOWLESS),
+        Some((why, next)) => fail(why, next),
+        None => fail(&e, WINDOWLESS),
+    })?;
     let end = Instant::now() + secs(BROWSER_START_WAIT);
     while Instant::now() < end {
         if let Some(host) = wait_host(1.0, find) {

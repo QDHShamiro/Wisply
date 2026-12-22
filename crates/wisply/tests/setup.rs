@@ -36,7 +36,15 @@ fn setup_fills_a_home_without_touching_the_browser_and_uninstall_clears_it() {
     let (code, out) = home.run(&["setup", "--manual"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("browser link and PATH left alone (WISPLY_HOME is set"), "{out}");
-    assert!(out.contains("extension id gndlnbibcgfnkhgfipjpnpaadkghhgeg"), "{out}");
+    let dark =
+        cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].iter().all(|k| std::env::var_os(k).is_none());
+    // Without a screen nobody can load an extension by hand: one browser starts by itself or has to be installed.
+    let ends: &[&str] = if dark {
+        &["(in a browser without a window)", "so no window can open) -> wisply headless install"]
+    } else {
+        &["extension id gndlnbibcgfnkhgfipjpnpaadkghhgeg"]
+    };
+    assert!(ends.iter().any(|end| out.contains(end)), "{out}");
     let exe = if cfg!(windows) { "wisply.exe" } else { "wisply" };
     let host: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(home.0.join("dev.qdhshamiro.wisply.json")).unwrap()).unwrap();
