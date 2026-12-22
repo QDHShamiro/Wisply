@@ -14,6 +14,7 @@ mod junk;
 mod kit;
 #[cfg(windows)]
 mod launch;
+mod line;
 mod lint;
 mod local;
 mod mcp;

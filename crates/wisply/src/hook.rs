@@ -195,7 +195,9 @@ fn handle(mut event: Value, paths: &Paths, started: Instant, budget: Duration) -
     entry.insert("sid".into(), event["session_id"].clone());
     entry.insert("tool".into(), json!(tool));
     let picked = spark_picks(tool, &event["tool_response"]);
-    let reply = if let Some(done) = crate::reads::post_tool(&paths.state, &mut event, &mut entry) {
+    let reply = if big::saved(&event) {
+        big::reply(&mut event, paths, budget.max(big::WAIT), &mut entry)
+    } else if let Some(done) = crate::reads::post_tool(&paths.state, &mut event, &mut entry) {
         Some(done)
     } else if entry.contains_key("act") {
         None
@@ -330,14 +332,7 @@ fn cut(
     let name =
         format!("hr-{:010x}", quick(&[event["tool_use_id"].as_str().unwrap_or_default(), s.plain.as_str()]) >> 24);
     let file = paths.out.join(format!("{name}.txt"));
-    let top = format!(
-        "wisply squeezed {} lines (~{} tokens) to {} lines (~{} tokens), all of it: {}\n",
-        commas(s.lines_in),
-        commas(s.chars_in / 4),
-        s.lines_out,
-        commas(s.chars_out / 4),
-        slashed(&file),
-    );
+    let top = top(&s, &file);
     let small = top.chars().count() + s.chars_out;
     if small >= chars {
         return act(entry, "same");
@@ -356,7 +351,27 @@ fn cut(
     } else {
         apply(tool, &mut updated, &(top + &s.body));
     }
-    Ok(Some(json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}).to_string()))
+    Ok(Some(answer(updated)))
+}
+
+fn top(s: &Squeezed, file: &Path) -> String {
+    format!(
+        "wisply squeezed {} lines (~{} tokens) to {} lines (~{} tokens), all of it: {}\n",
+        commas(s.lines_in),
+        commas(s.chars_in / 4),
+        s.lines_out,
+        commas(s.chars_out / 4),
+        slashed(file),
+    )
+}
+
+/// The tool's result with its new text. A result Claude Code saved to a file names that file, and as long as it does,
+/// the model sees 2 KB of any text the hook gives back.
+pub fn answer(mut updated: Value) -> String {
+    if let Some(result) = updated.as_object_mut() {
+        result.retain(|key, _| !key.starts_with("persistedOutput"));
+    }
+    json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}).to_string()
 }
 
 /// Every tenth session gets its outputs whole, to compare the same work with and without the cuts.
@@ -530,6 +545,8 @@ fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+#[path = "hook/big.rs"]
+mod big;
 #[path = "hook/head.rs"]
 mod head;
 
