@@ -186,11 +186,15 @@ impl Ctx {
         self.singles.clear();
     }
 
-    /// Several commands in one shell call count as one step: only separate calls earn the tip.
+    /// Several commands in one shell call count as one step: only separate calls earn the tip, and whoever just
+    /// joined some does not need it for a while.
     pub fn tip_due(&mut self, start: f64, at: f64) -> bool {
         let chained = start - self.last_end < CHAINED_S;
         self.last_end = at;
-        if chained || self.side || self.coded.is_some_and(|c| at - c <= CODED_QUIET_S) {
+        if chained {
+            self.code_mode_at(at);
+        }
+        if self.side || self.coded.is_some_and(|c| at - c <= CODED_QUIET_S) {
             return false;
         }
         self.singles.retain(|t| at - t <= TIP_WINDOW_S);
@@ -560,6 +564,9 @@ mod tests {
         assert_eq!(late, vec![false, false, true]);
         let chain: Vec<bool> = (0..9).map(|i| ctx.tip_due(5000.0 + f64::from(i), 5000.5 + f64::from(i))).collect();
         assert_eq!(chain, vec![false; 9], "a; b; c in one shell call is one step");
+        assert!(!(0..6).any(|i| tip(&mut ctx, 5020.0 + f64::from(i))), "it just joined commands by itself");
+        let long_after: Vec<bool> = (0..3).map(|i| tip(&mut ctx, 9000.0 + f64::from(i))).collect();
+        assert_eq!(long_after, vec![false, false, true]);
     }
 
     #[test]
