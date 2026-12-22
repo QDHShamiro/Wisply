@@ -4,7 +4,6 @@ use std::path::Path;
 
 use rusqlite::{Connection, Row, params};
 
-use super::find::Lex;
 use super::index::Index;
 
 const TOP: i64 = 12;
@@ -304,10 +303,7 @@ impl Index {
     }
 
     pub fn by_name(&mut self, text: &str, why: &str) -> rusqlite::Result<String> {
-        if self.lex.is_none() {
-            self.lex = Some(Lex::build(&self.db)?);
-        }
-        let hits = self.lex.as_ref().map(|l| l.search(text, LIMIT as usize)).unwrap_or_default();
+        let hits = self.lex()?.search(text, LIMIT as usize);
         if hits.is_empty() {
             return Ok(format!("{why}; no names contain those words either"));
         }

@@ -224,10 +224,17 @@ pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 }
 
 pub(super) fn viewport(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    if !b.use_cdp {
-        return Err(format!("viewport needs the Windows engine {USE_BRAVE}"));
-    }
     let (w, h) = (num(a, "width"), num(a, "height"));
+    if !b.use_cdp {
+        let to = if w == 0.0 { crate::SIZE } else { (w, h) };
+        b.resize(tab, to.0, to.1);
+        let is = num(&b.call(tab, "dom.size", json!([to.0]), CALL_MS)?, "w");
+        return match w {
+            _ if (is - to.0).abs() > 1.0 => Err(format!("the page stays {is:.0} wide {USE_BRAVE}")),
+            0.0 => Ok(json!("ok (viewport reset)")),
+            _ => Ok(json!(format!("ok (viewport {w:.0}x{h:.0}, until wisply viewport reset)"))),
+        };
+    }
     if w == 0.0 {
         b.cdp(tab, "Emulation.clearDeviceMetricsOverride", json!({}))?;
         let _ = b.cdp(tab, "Emulation.setTouchEmulationEnabled", json!({"enabled": false}));
@@ -264,7 +271,24 @@ pub(super) fn dismiss(b: &Browser, tab: &Arc<Tab>) -> Out {
 pub(super) const RELOAD_PICTURES: &str =
     "for (const i of document.images) if (!i.naturalWidth) { const s = i.src; i.src = ''; i.src = s; }";
 
+/// An element, or without one all that is in view, where no debugger takes the picture.
+fn drawn(b: &Browser, tab: &Tab, r: &str) -> Out {
+    if r.is_empty() {
+        return b.picture(tab, None);
+    }
+    let v = rect(b, tab, r, "is gone -> try: wisply snap")?;
+    let (w, h) = (num(&v, "w"), num(&v, "h"));
+    let view = b.call(tab, "dom.size", json!([]), CALL_MS)?;
+    let area = [num(&v, "x") - w / 2.0, num(&v, "y") - h / 2.0, w, h];
+    let area = crate::picture::within(area, (num(&view, "w"), num(&view, "h")))
+        .ok_or_else(|| format!("{r} is not in view -> try: wisply shot"))?;
+    b.picture(tab, Some(area))
+}
+
 pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> Out {
+    if !b.use_cdp {
+        return drawn(b, tab, r);
+    }
     let v = rect(b, tab, r, "is gone -> try: wisply snap")?;
     let m = b.cdp(tab, "Page.getLayoutMetrics", json!({}))?;
     let vp = m.get("cssVisualViewport").or_else(|| m.get("visualViewport")).cloned().unwrap_or(Value::Null);
@@ -300,9 +324,6 @@ pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 }
 
 pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    if !b.use_cdp {
-        return Err(format!("shot needs the Windows engine -> try: wisply shot screen, or {}", &USE_BRAVE[8..]));
-    }
     if !tab.full.swap(true, SeqCst) && b.lean.load(SeqCst) && !b.shown.load(SeqCst) {
         b.eval(tab, RELOAD_PICTURES.to_string());
         let _ = page(b, tab, "act.settle", json!([300, 2500]));
@@ -313,7 +334,7 @@ pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         return Ok(json!({"image": clip_shot(b, tab, r, quality)?}));
     }
     let mut crop = Value::Null;
-    if !r.is_empty() {
+    if !r.is_empty() && b.use_cdp {
         let v = rect(b, tab, r, "is gone -> try: wisply snap")?;
         let (w, h) = (num(&v, "w"), num(&v, "h"));
         crop = json!({"x": num(&v, "x") - w / 2.0, "y": num(&v, "y") - h / 2.0, "w": w, "h": h});
@@ -324,6 +345,9 @@ pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         n = page(b, tab, "act.marks", json!([true]))?.get("n").cloned().unwrap_or(Value::from(0));
     }
     let taken = (|| {
+        if !b.use_cdp {
+            return Ok(json!({"image": drawn(b, tab, r)?, "marks": n}));
+        }
         let m = b.cdp(tab, "Page.getLayoutMetrics", json!({}))?;
         let vp = m.get("cssVisualViewport").or_else(|| m.get("visualViewport")).cloned().unwrap_or(Value::Null);
         let img = b.cdp(tab, "Page.captureScreenshot", json!({"format": "jpeg", "quality": quality}))?;

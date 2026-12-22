@@ -15,9 +15,21 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - On a Linux computer without a screen (server, container) `open` and every other web command start a browser without a
   window by themselves, and it ends after 10 minutes without use. If none is installed, the answer comes at once and
   names the command that installs it: `wisply headless install`.
+- Wisply's own browser on macOS and Linux takes pictures of a page (`shot`, one element, `--marks`) and of a video
+  (`frames`), and it has the phone view (`viewport 390x844`). Before, all of these named another browser.
 
 ### Changed
 
+- `wisply code` reads a project with several threads and in the background. The first map of this repo (965 files) takes
+  1.2 s instead of 4.9 s, one of 2,600 files on a cold hard disk 13 s instead of 28 s. The question waits for it when it
+  is done within 30 seconds. If not, it answers after 2 seconds from what is read so far and says how many files are
+  missing and when they are in. Before, each question read on for only 2 seconds, or it waited up to 200 seconds.
+- Notes no longer wait for code. `recall` and `remember` shared one thread with `wisply code`; while the map of a big
+  project was read, a `recall` took 3.4 s, now 0.02 s.
+- A look at a finished map is twice as fast (278 → 125 ms). Maps that nobody asked for leave the memory after 10 to 20
+  minutes: with the map of a big project the daemon went from 118 back to 47 MB.
+- `wisply scout` waits at most 2 seconds for the files git does not know yet. On a cold hard disk that list alone took
+  16 seconds.
 - The plugin marketplace offers a version only after its release is out. For about an hour per release it named a tag
   that did not exist yet, and new installs of the plugin failed.
 - `wisply update` also works where GitHub's API has had too many questions from the same address (office, VPN).

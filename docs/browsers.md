@@ -1,6 +1,19 @@
 # Browsers
 
-Wisply drives Chromium browsers and Firefox through its extension.
+Wisply drives Chromium browsers and Firefox through its extension, and it has a browser of its own.
+
+## Wisply's own browser
+
+It needs no extension and no setup: web commands take it when no other browser is connected, and `wisply browser show`
+brings its window up. On Windows it does what a Chromium browser does. On macOS and Linux it runs on the system's WebKit, which has no
+debugger for Wisply:
+
+- Clicks and typing are page events, as in Firefox. `viewport` changes the size, without touch.
+- A page that asks "Really delete?" hears "cancel" at once. `wisply dialog accept` does the click again and says yes.
+- `js` stops on pages whose Content Security Policy forbids running code.
+- Embedded frames, pdf, cookies and drag need another browser. The answer says so.
+
+## Browsers with the extension
 
 Built in: Brave (also Beta, Nightly), Chrome (also Beta, Canary), Edge (also Beta, Dev), Vivaldi, Opera, Opera GX,
 Arc, Yandex, Chromium, Thorium, Supermium, Comet, Whale, Iron, Epic, Slimjet, Maxthon, and Firefox (also Developer

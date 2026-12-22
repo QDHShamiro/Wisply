@@ -22,6 +22,7 @@ mod learner;
 mod ledger;
 mod list;
 mod listview;
+mod maps;
 mod pins;
 mod projects;
 mod pyramid;

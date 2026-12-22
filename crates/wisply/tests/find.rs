@@ -93,7 +93,7 @@ fn code_questions_land_in_the_top_three() {
     let Some(home) = bench_home() else { return };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap();
     let mut index = Index::open(&home, &root).unwrap();
-    index.refresh(None).unwrap();
+    index.refresh().unwrap();
     let mut misses = Vec::new();
     let mut times = Vec::new();
     for row in CODE.lines().filter(|l| !l.trim().is_empty()) {
@@ -141,6 +141,6 @@ fn peek_code() {
     let (Some(home), Ok(query)) = (bench_home(), std::env::var("WISPLY_PEEK_CODE")) else { return };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap();
     let mut index = Index::open(&home, &root).unwrap();
-    index.refresh(None).unwrap();
+    index.refresh().unwrap();
     println!("{}", index.by_name(&query, "closest").unwrap());
 }

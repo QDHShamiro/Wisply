@@ -89,7 +89,7 @@ struct Asked {
 fn mapped(d: &Daemon, root: &Path) -> Db<(Index, usize, u128)> {
     let mut index = Index::open(&d.home, root)?;
     let t = Instant::now();
-    let read = index.refresh(None)?;
+    let read = index.refresh()?;
     Ok((index, read, t.elapsed().as_millis()))
 }
 
