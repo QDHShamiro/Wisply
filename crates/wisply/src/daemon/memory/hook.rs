@@ -56,9 +56,10 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[@#]|[^\W\d_][\w-]*
 static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
-const SCOUT_START: &str = "Where or how is something done in code: wisply scout \"<question>\" before any grep or \
-                            read; it returns checked file:line places. Grep or read directly only for an exact name \
-                            or a file you know.";
+/// In English like the names in code: the same 28 questions found their place 25 to 27 times, in German 23 to 26.
+const SCOUT_START: &str = "Where or how is something done in code: wisply scout \"<question in English>\" before any \
+                            grep or read; it returns checked file:line places. Grep or read directly only for an \
+                            exact name or a file you know.";
 /// How to write a script is left to `wisply help codemode`: this line costs tokens in every request.
 const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ;, steps \
                                that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
