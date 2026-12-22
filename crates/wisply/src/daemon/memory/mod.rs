@@ -61,6 +61,7 @@ const TOP_WHOLE: usize = 480;
 const SESSION_CHARS: usize = 8;
 const FILES_SHOWN: usize = 8;
 const TASK_SHORT: usize = 80;
+const NEAR_CHARS: usize = 60;
 const LONG_TODOS: usize = 15;
 const DIGEST_PER_LIST: usize = 5;
 const QUERY_BUDGET: Duration = Duration::from_secs(4);
@@ -261,7 +262,9 @@ fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &Hash
             s.search_in(text, scope, limit, vec.as_deref(), 0.0, only)?
         };
         let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
-        s.count_uses(&ids, &ctx.sid, "search")?;
+        if fits(&hits) {
+            s.count_uses(&ids, &ctx.sid, "search")?;
+        }
         Ok((hits, s.groups_of(&ids)?, todo_hits(s, text)?))
     })?;
     let mut hits = hits;
@@ -287,11 +290,22 @@ pub(in crate::daemon) fn recall_in(s: &mut Store, text: &str) -> DbResult<(Strin
     Ok((found.text(text, ""), first))
 }
 
+/// A note that answers less of the question than this was never the right one on the memory bench: none of 169 right
+/// answers is lost, and more than half of the questions without an answer get none.
+const FITS: f64 = 0.3;
+
+fn fits(hits: &[Hit]) -> bool {
+    hits.iter().any(|h| h.cover >= FITS)
+}
+
 fn shown(f: &Found, text: &str, note: &str) -> String {
-    if f.hits.is_empty() && f.todos.is_empty() {
+    if f.todos.is_empty() && !fits(&f.hits) {
         let place = f.inside.as_ref().map_or(String::new(), |g| format!(" in group {g}"));
         let tail = if note.is_empty() { String::new() } else { format!(" ({note})") };
-        return format!("nothing remembered about \"{text}\"{place}{tail}");
+        let near = f.hits.first().map_or(String::new(), |h| {
+            format!("; closest, but hardly fits: #{} {}", h.note.id, oneline(&h.note.title, NEAR_CHARS))
+        });
+        return format!("nothing remembered about \"{text}\"{place}{near}{tail}");
     }
     let want = terms(text);
     let mut lines: Vec<String> = f.todos.iter().map(|t| format!("to-do {}", todo_line(t, true))).collect();
@@ -397,6 +411,33 @@ mod tests {
         assert!(!whole(&long));
         let session = Note { kind: "session".into(), ..n };
         assert!(!whole(&session));
+    }
+
+    #[test]
+    fn notes_that_hardly_fit_are_named_in_one_line_and_never_listed() {
+        let hit = |id: i64, title: &str, cover: f64| Hit {
+            note: Note { id, kind: "fact".into(), title: title.into(), ..Note::default() },
+            score: 0.1,
+            sim: None,
+            cover,
+        };
+        let found = |hits: Vec<Hit>| Found {
+            hits,
+            todos: Vec::new(),
+            groups: HashMap::new(),
+            here: String::new(),
+            why: String::new(),
+            inside: None,
+        };
+        let far = found(vec![hit(111, "Anti-ESP overhaul", 0.2), hit(60, "rustfmt before a release", 0.1)]);
+        assert_eq!(
+            far.text("coupon limit", ""),
+            "nothing remembered about \"coupon limit\"; closest, but hardly fits: #111 Anti-ESP overhaul"
+        );
+        let near = found(vec![hit(111, "Anti-ESP overhaul", 0.2), hit(7, "Coupon limit is 30 percent", 0.9)]);
+        let text = near.text("coupon limit", "");
+        assert!(text.contains("#7 ") && text.contains("#111 "), "{text}");
+        assert_eq!(found(Vec::new()).text("coupon limit", ""), "nothing remembered about \"coupon limit\"");
     }
 
     #[test]

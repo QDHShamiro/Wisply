@@ -22,7 +22,8 @@ const TOP: usize = 15;
 const PAGE_USES: u64 = 3;
 const HOST_USES: u64 = 10;
 const MIN_HITS: usize = 3;
-const MIN_HIDDEN: usize = 5;
+/// Fewer hidden controls than this save less than the second look costs when the wanted one is among them.
+const MIN_HIDDEN: usize = 15;
 const SAVE_S: f64 = 30.0;
 const MAX_PAGES: usize = 400;
 const MAX_ELS: usize = 150;
@@ -461,13 +462,13 @@ mod tests {
             "e3 link \"Inbox (3)\"",
             "e4 dialog \"Oops\"",
         ];
-        let others =
-            ["e5 link \"A\"", "e6 link \"B\"", "e7 link \"C\"", "e8 link \"D\"", "e9 link \"E\"", "plain text"];
-        snap.extend(others);
+        let others: Vec<String> = (5..20).map(|i| format!("e{i} link \"Link {i}\"")).collect();
+        snap.extend(others.iter().map(String::as_str));
+        snap.push("plain text");
         let out = only_used(&snap, &names).unwrap();
-        let want = "[t1] Mail\nbrain: 3 controls you use here, 5 others hidden (wisply snap --full shows all)\ne1 button \"Save\"\ne2 button \"Send now\"\ne3 link \"Inbox (3)\"\ne4 dialog \"Oops\"\nplain text";
+        let want = "[t1] Mail\nbrain: 3 controls you use here, 15 others hidden (wisply snap --full shows all)\ne1 button \"Save\"\ne2 button \"Send now\"\ne3 link \"Inbox (3)\"\ne4 dialog \"Oops\"\nplain text";
         assert_eq!(out, want);
-        assert!(only_used(&snap[..6], &names).is_none());
+        assert!(only_used(&snap[..19], &names).is_none(), "14 others are shown");
     }
 
     #[test]

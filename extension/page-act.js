@@ -100,6 +100,20 @@
     return res;
   }
 
+  // The list with an option that says exactly this. A click on the option itself never lands, it is drawn outside the page.
+  function optionHit(ql, opts) {
+    if (opts && opts.role) return null;
+    const hits = [];
+    for (const el of document.querySelectorAll("select")) {
+      if (el.disabled || !visible(el)) continue;
+      const o = [...el.options].find((o) => !o.disabled && clean(o.text).toLowerCase() === ql);
+      if (o) hits.push({ el, option: clean(o.text) });
+    }
+    if (!hits.length) return null;
+    if (hits.length > 1) return { ambiguous: hits.slice(0, 4).map((h) => L.line(h.el, L.roleOf(h.el), nameOf(h.el))) };
+    return { ref: ref(hits[0].el), name: nameOf(hits[0].el), role: L.roleOf(hits[0].el), option: hits[0].option };
+  }
+
   function findOnly(query, opts) {
     if (/^#[\w:.-]+$/.test(query.trim())) return byHint(query.trim().slice(1));
     const ql = clean(query).toLowerCase();
@@ -108,6 +122,10 @@
     const quick = rank(L.candidates(null, needle, true), ql, opts);
     if (quick.length && quick[0].s >= 110) return pick(quick, opts);
     const list = rank(L.candidates(null, needle), ql, opts);
+    // A weak hit may only be the list itself (its text holds every option) or the box around it.
+    const weak = !list.length || list[0].s < 60 || (list[0].s < 100 && list[0].c.el.tagName === "SELECT");
+    const option = weak ? optionHit(ql, opts) : null;
+    if (option) return option;
     if (list.length) return pick(list, opts);
     const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
     let t;
@@ -208,6 +226,7 @@
   }
 
   function fields(labels) {
+    L.read.hear();
     const pool = [...document.querySelectorAll(FIELD)].filter(visible);
     const used = new Set();
     return labels.map((label) => {

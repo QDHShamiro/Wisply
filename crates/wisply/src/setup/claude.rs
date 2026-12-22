@@ -14,7 +14,7 @@ pub const RULES: [&str; 3] = ["Bash(wisply *)", "Bash(rtk wisply *)", "mcp__plug
 pub const BLOCK: [&str; 6] = [
     "## Wisply",
     "- Browser/PC: the wisply skill (`wisply` command); Claude in Chrome only as a fallback.",
-    "- Before a task: `wisply recall \"<words>\"`; save what you learn with `wisply remember`.",
+    "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words>\"`; save learnings with `wisply remember`.",
     "- Several steps: one `wisply codemode` script, not many single calls. First `wisply routines -f <word>`;",
     "  a fitting one runs with `wisply run <name> k=v`. A new one gets `--name <what-it-does>`, values `--arg k=v`.",
     "- Read a file before editing it. No polling in short loops; wait for the notification.",

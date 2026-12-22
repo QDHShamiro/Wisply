@@ -16,6 +16,40 @@ fn said(v: &Value) -> (&str, bool) {
     (v["content"][0]["text"].as_str().unwrap_or(""), v["isError"].as_bool().unwrap_or(false))
 }
 
+/// The answer to a line and every command that reached the daemon; the command named `fails` answers with an error.
+fn calls(line: &str, fails: &str) -> (Value, Vec<Vec<String>>) {
+    let seen = RefCell::new(Vec::new());
+    let call = |argv: &[String], _: Option<&str>| {
+        seen.borrow_mut().push(argv.to_vec());
+        reply_text(&argv.join(" "), argv[0] == fails)
+    };
+    let res = run_cmd(line, &call);
+    (res, seen.into_inner())
+}
+
+#[test]
+fn a_line_with_several_commands_runs_them_all() {
+    let (res, sent) = calls(r#"fill "Name=Lena Vogt" "Tarif=Team" --submit; text"#, "");
+    assert_eq!(sent, [["do", "fill \"Name=Lena Vogt\" \"Tarif=Team\" --submit\ntext"]]);
+    assert!(!said(&res).1);
+    let (_, sent) = calls(r#"type e4 "one; two""#, "");
+    assert_eq!(sent, [["type", "e4", "one; two"]], "a quoted ; is text");
+}
+
+#[test]
+fn commands_that_run_alone_stop_at_the_first_error() {
+    let (res, sent) = calls("click Login; type e4 --env PATH; press Enter", "type");
+    let names: Vec<&str> = sent.iter().map(|argv| argv[0].as_str()).collect();
+    assert_eq!(names, ["click", "type"]);
+    let parts = res["content"].as_array().unwrap();
+    assert!(res["isError"] == true && parts.last().unwrap()["text"].as_str().unwrap().contains("(stopped, 1 skipped)"));
+    let (_, sent) = calls("help snap; click X", "");
+    assert_eq!(sent, [["help", "snap"], ["click", "X"]]);
+    let (res, sent) = calls("snap; daemon", "");
+    assert_eq!(sent, [["snap"]]);
+    assert_eq!(res["isError"], true, "{res}");
+}
+
 #[test]
 fn a_missing_daemon_is_started_once_and_only_an_old_home_goes_to_the_old_client() {
     let (short, long) = (Duration::from_millis(60), Duration::from_secs(5));

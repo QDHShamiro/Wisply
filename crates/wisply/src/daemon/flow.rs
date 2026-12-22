@@ -46,28 +46,6 @@ const READS: &[&str] = &[
 ];
 const NESTED: &[&str] = &["do", "batch", "stop"];
 
-pub fn split_steps(text: &str) -> Vec<String> {
-    let (mut steps, mut cur, mut quote) = (Vec::new(), String::new(), None);
-    for ch in text.chars() {
-        match quote {
-            Some(q) => {
-                if ch == q {
-                    quote = None;
-                }
-                cur.push(ch);
-            }
-            None if ch == '"' || ch == '\'' => {
-                quote = Some(ch);
-                cur.push(ch);
-            }
-            None if ch == ';' || ch == '\n' => steps.push(std::mem::take(&mut cur)),
-            None => cur.push(ch),
-        }
-    }
-    steps.push(cur);
-    steps.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
-}
-
 struct Step {
     pending: Pending,
     name: String,
@@ -177,7 +155,7 @@ impl Job {
             let raw = self.steps[i - 1].clone();
             let optional = raw.starts_with('?');
             let body = if optional { raw[1..].trim() } else { raw.as_str() };
-            let argv = match wisply_proto::words(body) {
+            let argv = match wisply_proto::words(wisply_proto::own(body)) {
                 Ok(argv) => argv,
                 Err(why) => {
                     if !self.failed_one(i, optional, &Fail::new(why)) {
@@ -214,7 +192,7 @@ impl Job {
 }
 
 pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
-    let steps = split_steps(&c.pos.join(" "));
+    let steps = wisply_proto::steps(&c.pos.join(" "), wisply_core::is_command);
     if steps.is_empty() {
         return Err(Fail::hint("do needs steps", "wisply do \"click e3; type e4 hi; press Enter\""));
     }
@@ -232,20 +210,5 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     match job.advance(d, ctx, false)? {
         Some(text) => Ok(Out::Text(text)),
         None => Ok(Out::Wait(Pending::new(LIMIT, TICK, move |d, ctx, last| job.advance(d, ctx, last)))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn steps_split_on_semicolons_and_lines_outside_quotes() {
-        assert_eq!(
-            split_steps("click e3; type e4 \"a;b\"\npress Enter;;"),
-            vec!["click e3", "type e4 \"a;b\"", "press Enter"]
-        );
-        assert_eq!(split_steps("  ; \n"), Vec::<String>::new());
-        assert_eq!(split_steps("type e1 'it''s; ok'"), vec!["type e1 'it''s; ok'"]);
     }
 }

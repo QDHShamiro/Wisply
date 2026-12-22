@@ -436,6 +436,8 @@ output of a command is treated by what it is:
 - a text, a table or a list of search hits stays whole up to 20,000 characters. Longer than that, a text keeps its top
   and its end, and a note names the lines left out and the errors in them; a hit list is grouped by file and keeps as
   many hits per file as fit, plus `+N more`,
+- over 30,000 characters Claude Code saves the output to a file and shows 2 KB of it. Here the important lines of a log
+  or the first page of a text arrive instead, with the line number to go on from,
 - what `curl` prints is a download you asked for, so only JSON and whole HTML pages are cut,
 - a file you print with `cat`, `head`, `tail` or `sed -n` stays as it is, also behind `ssh host "..."` or in front of
   `| cut`. Only a real log is cut.
@@ -863,7 +865,7 @@ everything else alone; for LM Studio, Bionic and Antigravity it also copies the 
 }
 ```
 
-One tool, `wisply`, that takes one command line (`snap -f price`). Codex uses TOML:
+One tool, `wisply`, that takes one command line (`snap -f price`), or several joined by `;`. Codex uses TOML:
 
 ```toml
 [mcp_servers.wisply]
