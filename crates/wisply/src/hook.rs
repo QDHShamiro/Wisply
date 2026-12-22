@@ -99,7 +99,6 @@ pub fn post() {
         }
         return;
     }
-    let scout = parsed.as_ref().ok().and_then(|e| crate::scouthint::hint(&root, e));
     if let Ok(event) = &parsed {
         crate::pyramid::note(&root, event);
     }
@@ -118,18 +117,12 @@ pub fn post() {
         let _ = out.flush();
         return;
     }
-    let hint = crate::scouthint::join(parsed.as_ref().ok().and_then(|e| crate::jobhint::hint(&root, e)), scout);
     if paths.state.join("off").exists() {
-        if let Some(text) = crate::jobhint::reply(None, hint) {
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(text.as_bytes());
-            let _ = out.flush();
-        }
         return;
     }
     let event = parsed.map_err(|e| format!("hook input is not JSON ({e})"));
     let (reply, kept, entry) = run_event(event, &paths, started, BUDGET);
-    if let Some(text) = crate::jobhint::reply(reply, hint) {
+    if let Some(text) = reply {
         let mut out = io::stdout().lock();
         let _ = out.write_all(text.as_bytes());
         let _ = out.flush();

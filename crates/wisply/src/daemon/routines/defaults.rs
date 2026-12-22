@@ -262,15 +262,37 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
         ensure(&home);
         let r = on_disk(&home, "pr-ci");
-        let fits = |prompt: &str| {
-            let (_, other) = super::super::store::score(&super::super::store::words(prompt), &r);
-            super::super::skills::fits(&r, other)
-        };
+        let fits = |prompt: &str| super::super::skills::fits(&r, &super::super::store::words(prompt));
         for other in ["Benenne die Klasse um und lass den Build durchlaufen", "zieh die Aenderung durch und build it"] {
             assert!(!fits(other), "{other}");
         }
         for own in ["wait until the checks of my pull request are green", "merge the pull request when CI passed"] {
             assert!(fits(own), "{own}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_skill_fits_a_request_about_it_and_not_a_text_that_shares_two_words() {
+        let home = std::env::temp_dir().join(format!("wisply-skill-share-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        ensure(&home);
+        let fits = |name: &str, prompt: &str| {
+            super::super::skills::fits(&on_disk(&home, name), &super::super::store::words(prompt))
+        };
+        for own in [
+            "schick Mum auf whatsapp die nachricht: ich komme heute spaeter, weil der Bus ausfaellt und ich noch einkaufe",
+            "/goal send Ann the summary of the lesson but only the files, no messages from me",
+        ] {
+            assert!(fits("send-message", own), "{own}");
+        }
+        let page = "Erstelle kontakt.html mit einem Kontaktformular: Felder Name, E-Mail und Nachricht, alle Pflicht, das \
+                    E-Mail-Feld mit type=email, der Knopf heisst 'Senden'.";
+        let brief = "Port the importer to the new parser. The old one drops empty rows, so the totals differ from the \
+                     invoices. Keep the public functions, write tests for both layouts and a note for the changelog. \
+                     Search the callers first, then change one file after the other and list every folder you touched.";
+        for (name, other) in [("send-message", page), ("find-file", brief), ("read-form", page)] {
+            assert!(!fits(name, other), "{name}: {other}");
         }
         let _ = fs::remove_dir_all(&home);
     }

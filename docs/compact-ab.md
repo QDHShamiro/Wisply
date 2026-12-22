@@ -66,7 +66,7 @@ after a compaction (the line that starts with "This session is being continued f
    200 requests before it, and repeated identical commands.
 
 Report per compaction: follow-ups, repeats. Divide by the number of compactions in the arm. The handoff note that
-Wisply adds after a compaction (goal, decisions, open points, changed files) is on in both arms, so it does not
+Wisply adds after a compaction (goal, requests, answers, changed files) is on in both arms, so it does not
 distort the comparison; to measure it on its own, run a third pair of blocks with `wisply memory off`.
 
 ## Decision rule

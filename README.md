@@ -285,11 +285,9 @@ crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
    map's best matches as hints. Wisply reads every named file, drops places past the end and quoted lines that are not
    there, and fixes line numbers that are off by a little. A complete answer is kept as a `code` note.
 
-The session start tells the AI about it, and the hook suggests it again when a session makes its third look-up in a
-row (at most 3 times, never once the session has used scout, `wisply config scout_hint off`). At session start one
-line names what lies in the working folder (project kind, files, test command), so the first calls are not spent on
-`ls` and `cat Cargo.toml` (`wisply config folder_hint off`). `wisply tokens` counts the answers and estimates the
-round trips saved.
+The session start tells the AI about it in one line (`wisply config scout_hint off`). Another line names what lies in
+the working folder (project kind, files, test command), so the first calls are not spent on `ls` and `cat Cargo.toml`
+(`wisply config folder_hint off`). `wisply tokens` counts the answers and estimates the round trips saved.
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
 test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
@@ -324,10 +322,10 @@ environment variable or a per-model setting would override it. It is off until y
 
 Whatever the window, Wisply keeps notes on each session without any model: after every answer a hook reads what is
 new in the transcript. Before each compact (`PreCompact`) they become a short handoff (goal, your later requests, your
-answers to questions, decisions and findings, where it stands, last errors, changed files, commands, pull requests,
-open to-dos) that comes back right after the summary (`SessionStart` with `source: compact`). The same handoff comes
-back after `/clear`. `wisply memory off` turns it off. How to compare 250k with 400k over two weeks:
-[docs/compact-ab.md](docs/compact-ab.md).
+answers to questions, the last changed files, pull requests, to-dos in work) that comes back right after the summary
+(`SessionStart` with `source: compact`). After `/clear` there is no summary, so the handoff there also has the
+decisions and findings, where it stands, last errors and commands. `wisply memory off` turns it off. How to compare
+250k with 400k over two weeks: [docs/compact-ab.md](docs/compact-ab.md).
 
 ### Cold cache warning
 
@@ -521,8 +519,8 @@ check itself and prints one short report, so the build logs never enter your cha
   a next step, the job still counts as passed.
 - `wisply job list`, `show j7`, `stop j7`, `stats`. A notice comes when a job ends, the status line shows `jobs 1 run
   saved $0.21`, and jobs appear on the agents board. A passed job with a repeat command becomes a kit tool, so the next
-  similar job needs no model at all. `wisply config job_idle auto|always|off`, `job_model`, `job_with`, `job_notify`
-  and `job_hint` change the defaults.
+  similar job needs no model at all. `wisply config job_idle auto|always|off`, `job_model`, `job_with` and
+  `job_notify` change the defaults.
 
 ## Tools and skills of your own
 

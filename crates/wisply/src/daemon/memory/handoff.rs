@@ -17,6 +17,7 @@ const DECISION_CHARS: usize = 200;
 const DECISIONS: usize = 6;
 const ERROR_CHARS: usize = 160;
 const TODOS: usize = 8;
+const FILES_SHORT: usize = 6;
 const HARD_CAP: usize = 5_000;
 const FRESH: Duration = Duration::from_secs(120);
 const CLEAR_SLOT: &str = "clear-";
@@ -32,6 +33,13 @@ const PROJECT_FROM: &str = " (from the files this session touched)";
 const DECIDED: &str = "Decisions and findings:";
 const GOAL_LINES: [&str; 2] = [GOAL, LATEST];
 const GOAL_QUERY: usize = 600;
+
+/// After a compact the model's own summary stands above the handoff, so progress talk, errors and commands stay out.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    Summary,
+    Nothing,
+}
 
 pub struct Early {
     pub title: String,
@@ -58,7 +66,7 @@ fn line(head: &str, said: &str, width: usize, out: &mut Vec<String>) {
     }
 }
 
-fn compose(told: &Ledger, todos: &[String]) -> String {
+fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
     let latest = told.requests.last().map_or("", String::as_str);
     let known = [&told.goal, &told.title, &told.first].into_iter().find(|s| !s.is_empty());
     let goal = known.map_or("", String::as_str);
@@ -76,11 +84,15 @@ fn compose(told: &Ledger, todos: &[String]) -> String {
         line(LATEST, latest, LATEST_CHARS, &mut out);
     }
     bullets("Your answers to questions:", newest(&told.answers, ANSWERS), ANSWER_CHARS, &mut out);
-    bullets(DECIDED, decided, DECISION_CHARS, &mut out);
-    bullets("Where it stands:", &stands, DECISION_CHARS, &mut out);
-    bullets("Last errors:", &told.errors, ERROR_CHARS, &mut out);
-    bullets("Changed files:", &told.files, DECISION_CHARS, &mut out);
-    bullets("Commands run:", &told.commands, DECISION_CHARS, &mut out);
+    if next == Next::Summary {
+        bullets("Changed files:", newest(&told.files, FILES_SHORT), DECISION_CHARS, &mut out);
+    } else {
+        bullets(DECIDED, decided, DECISION_CHARS, &mut out);
+        bullets("Where it stands:", &stands, DECISION_CHARS, &mut out);
+        bullets("Last errors:", &told.errors, ERROR_CHARS, &mut out);
+        bullets("Changed files:", &told.files, DECISION_CHARS, &mut out);
+        bullets("Commands run:", &told.commands, DECISION_CHARS, &mut out);
+    }
     bullets("Pull requests:", &told.links, DECISION_CHARS, &mut out);
     bullets("Open to-dos:", &todos[..todos.len().min(TODOS)], DECISION_CHARS, &mut out);
     if out.len() == 1 {
@@ -91,7 +103,7 @@ fn compose(told: &Ledger, todos: &[String]) -> String {
 }
 
 pub fn from_transcript(path: &Path, todos: &[String]) -> String {
-    ledger::fresh(path).map(|(told, _)| compose(&told, todos)).unwrap_or_default()
+    ledger::fresh(path).map(|(told, _)| compose(&told, todos, Next::Nothing)).unwrap_or_default()
 }
 
 pub fn for_rotation(path: &Path) -> String {
@@ -102,7 +114,7 @@ pub fn for_compact(home: &Path, sid: &str, path: &Path, here: &str, todos: impl 
     let told = ledger::advance(home, sid, path, None);
     let found = if here.is_empty() { project_of_work(&told.paths, &told.servers) } else { String::new() };
     let project = if here.is_empty() { found.as_str() } else { here };
-    let text = compose(&told, &todos(project));
+    let text = compose(&told, &todos(project), Next::Summary);
     match text.split_once('\n') {
         Some((head, rest)) if !found.is_empty() => format!("{head}\n{PROJECT}{found}{PROJECT_FROM}\n{rest}"),
         _ => text,
@@ -135,7 +147,7 @@ pub fn early(path: &Path, min_chars: usize, min_users: usize) -> Option<Early> {
     if tail.text.chars().count() < min_chars || (tail.users < min_users && tail.edits == 0) {
         return None;
     }
-    let text = compose(&told, &[]);
+    let text = compose(&told, &[], Next::Nothing);
     let mut body: Vec<&str> = text.lines().skip(1).collect();
     if let Some(at) = body.iter().position(|l| l.starts_with(LATEST)) {
         let line = body.remove(at);
@@ -176,7 +188,7 @@ fn slot(cwd: &str) -> String {
 }
 
 pub fn save_cleared(home: &Path, cwd: &str, sid: &str, transcript: &Path) {
-    let told = compose(&ledger::advance(home, sid, transcript, None), &[]);
+    let told = compose(&ledger::advance(home, sid, transcript, None), &[], Next::Nothing);
     save(home, &slot(cwd), &told.replacen(HEAD, CLEAR_HEAD, 1));
 }
 

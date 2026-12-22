@@ -24,6 +24,8 @@ const OFFER_AT: u64 = 3;
 const OFFERS_MAX: u64 = 2;
 const HINT_CHARS: usize = 200;
 const FIT_WORDS: usize = 2;
+const FIT_HEAD: usize = 12;
+const FIT_PART: usize = 5;
 const NAME_WORDS: usize = 4;
 const CHECK_LINES: usize = 20;
 const NOT_PARAMS: [&str; 2] = ["dry", "result"];
@@ -113,8 +115,12 @@ pub fn fill_missing(r: &Value, params: &mut BTreeMap<String, String>) {
     }
 }
 
-pub fn fits(r: &Value, other: usize) -> bool {
-    state(r) == "learned" && other >= FIT_WORDS
+/// A long text shares two words with nearly every skill, so only its first words count and one in five must fit.
+pub fn fits(r: &Value, typed: &[String]) -> bool {
+    let mut seen = HashSet::new();
+    let head: Vec<String> = typed.iter().filter(|w| seen.insert(store::stem(w))).take(FIT_HEAD).cloned().collect();
+    let shared = store::score(&head, r).1;
+    state(r) == "learned" && shared >= FIT_WORDS && shared * FIT_PART >= head.len()
 }
 
 pub fn offer_line(r: &Value, typed: &[String]) -> String {

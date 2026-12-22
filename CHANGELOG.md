@@ -14,9 +14,27 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   everything under the front window are never paused by it. Settings: `brake`, `brake_secs`, `net_busy_mbit`,
   `pausable`.
 
+### Changed
+- The edit lock of the prompt pyramid holds back real edits of project files and little else. On 20,644 commands of
+  one real week it fired 4,301 times before and 3,099 times now: scratch folders named by a variable or reached with
+  `cd` stay open, a copy counts by where it goes, and `wisply pyramid ok` may stand in the same command as the first
+  edit. Edits through a small `edit()` helper in a script, which it missed before, count now.
+- `wisply think` names a long file, a long or complex function or deep nesting once, and again only after it grew by
+  half. Before, every edit of a long file repeated the hint with a few lines more. Scratch files get no hint.
+- A learned skill is offered only when the request is about it: of the first twelve words at least two and one in
+  five must fit. Two shared words anywhere used to be enough, which matched 203 of 598 real prompts, now five.
+- The handoff after a compact is about a third shorter. The summary right above it already has the decisions, errors
+  and commands, so the handoff keeps the goal, your requests and answers, the last six changed files, pull requests
+  and the to-dos in work. After `/clear`, where no summary exists, it stays complete.
+
 ### Fixed
 - `wisply pc` on Windows looks at each disk by itself. It took the average of all disks, so one full disk beside an
   idle one never counted as busy.
+
+### Removed
+- Two tips almost nobody followed: "use scout" after the third look-up in a row (shown 68 times in a week, followed
+  once) and "hand this to `wisply job`" (42 times, never). The session start still names scout (`wisply config
+  scout_hint off` hides that line) and the job skill still names `wisply job`. The setting `job_hint` is gone.
 
 ## [5.7.0] - 2026-12-22
 

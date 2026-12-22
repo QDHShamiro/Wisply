@@ -142,6 +142,51 @@ fn bash_commands_that_write_project_files_are_found() {
 }
 
 #[test]
+fn a_scratch_folder_counts_as_one_in_a_variable_and_after_a_cd() {
+    let scratch = "C:/Users/x/AppData/Local/Temp/claude/s/1/scratchpad";
+    let aside = [
+        format!(
+            "SP=\"{scratch}\"; mkdir -p \"$SP\"; cat > \"$SP/peek.py\" <<'PY'\nprint(1)\nPY\npython \"$SP/peek.py\""
+        ),
+        format!("S=\"{scratch}\"; mkdir -p \"$S/look\"; cd \"$S/look\"; ls -la"),
+        format!("S=\"{scratch}\"; sed -i 's/a/b/' \"$S/run.py\" && python \"$S/run.py\""),
+        "S=/tmp/a; T=${S}/b; touch $T/c.txt; echo x > \"$T\"/d.txt".into(),
+        "T=$(mktemp -d); echo x > \"$T/a.sh\"".into(),
+        "cd \"$(mktemp -d)\" && touch a.txt".into(),
+        "cd /tmp/x && cat > a.py <<'EOF'\nprint(1)\nEOF".into(),
+        "cd /tmp/x && cat > gen.py <<'EOF'\nopen('a.txt', 'w').write('1')\nEOF\npython gen.py".into(),
+        "cd /tmp/x && git init -q && git add . && git commit -qm \"feat: x\"".into(),
+        "cd /tmp && mkdir y && cd y && sed -i '/foo/d' a.txt 2>/dev/null".into(),
+        "git -C /tmp/x commit -m a; tar -xf a.tar -C /tmp/x; mkdir -p /tmp/y 2>/dev/null".into(),
+        "cp src/a.rs /tmp/a.rs 2>/dev/null; cp \"C:/my proj/a.rs\" \"$TEMP/a.rs\"".into(),
+        "F=$(find ~/.claude/projects -name 'a.jsonl' | head -1); python -I /tmp/look.py \"$F\" 'rm -rf|Remove-Item'"
+            .into(),
+    ];
+    for command in aside {
+        assert!(!bash_writes(&command), "no project write: {command}");
+    }
+    for command in [
+        "S=src; cat > \"$S/a.rs\" <<'EOF'\nfn a() {}\nEOF",
+        "S=/tmp/x; S=src; echo a > $S/a.rs",
+        "cd /tmp/x && echo a > E:/proj/src/a.rs",
+        "cd /tmp/x && cp a.rs ../../src/a.rs",
+        "cd /tmp/x; cd /e/proj; echo x > a.rs",
+        "(cd /tmp/x && touch a); sed -i 's/a/b/' src/a.rs",
+        "cd /tmp/x && git -C E:/proj commit -m a",
+        "cd /tmp/x && python -c \"open('E:/proj/a.txt', 'w')\"",
+        "cp /tmp/a.rs src/a.rs 2>/dev/null",
+        "mv src/a.rs /tmp/a.rs",
+        "cd /tmp/x; cd; touch a.txt",
+        "cd src && touch a.rs",
+        "sed -i 's/a/b/' \"$FILE\"",
+        "sed -i 's/a/b/' src/a.rs; git -C /tmp/x status",
+        "cd /tmp/x && cat > e.py <<'EOF'\nfrom edlib import edit\nedit('E:/proj/src/a.rs', 'a', 'b')\nEOF\npython e.py",
+    ] {
+        assert!(bash_writes(command), "project write: {command}");
+    }
+}
+
+#[test]
 fn checks_research_and_agreement_are_read_from_bash() {
     for command in [
         "cargo test -p wisply",
@@ -244,6 +289,26 @@ fn a_build_task_locks_edits_until_research_and_answers() {
     note(root, &asked(json!({"Welcher Server?": "Mein Discord"})));
     assert_eq!(open(root, sid).expect("state").phase(), Phase::Build);
     assert_eq!(gate(root, sid, &edit, t, || true), None);
+}
+
+#[test]
+fn an_edit_with_its_agreement_or_of_a_file_read_before_passes() {
+    let root = root("with");
+    let sid = "s-with";
+    prompt(&root.0, sid, SHOP, 100, || true).expect("armed");
+    let ok = bash("wisply pyramid ok \"More preorders | npm test passes\"; sed -i 's/a/b/' src/x.rs");
+    let locked = |event: &Value| gate(&root.0, sid, event, 101, || true).is_some();
+    assert!(locked(&ok), "nothing was looked at yet");
+    let edit = pre("Edit", json!({"file_path": "src/x.rs"}));
+    let new = pre("Write", json!({"file_path": "src/y.rs"}));
+    assert!(locked(&edit), "nobody agreed yet");
+    let mut st = open(&root.0, sid).expect("state");
+    st.agreed = true;
+    st.save(&state_file(&root.0, sid));
+    assert!(!locked(&edit) && locked(&new), "an edit means the file was read, a new file does not");
+    (st.agreed, st.researched) = (false, true);
+    st.save(&state_file(&root.0, sid));
+    assert!(!locked(&ok) && locked(&bash("sed -i 's/a/b/' src/x.rs")));
 }
 
 #[test]
