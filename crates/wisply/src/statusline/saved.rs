@@ -49,6 +49,7 @@ pub fn field(home: &Path, session: Option<&str>, german: bool) -> Option<String>
     let sid = session.filter(|s| !s.is_empty())?;
     let log = home.join("headroom").join("log.jsonl");
     let len = fs::metadata(&log).ok()?.len();
+    let _one = super::cache::changing();
     let mut seen = load(home);
     if catch_up(&mut seen, &log, len) {
         save(home, &seen);
@@ -154,7 +155,7 @@ fn save(home: &Path, seen: &Seen) {
     let sids: Map<String, Value> =
         seen.sids.iter().map(|(k, t)| (k.clone(), json!([t.chars, t.steps, t.last]))).collect();
     let path = file(home);
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let tmp = super::cache::temp_of(&path);
     let text = json!({"at": seen.at, "head": seen.head, "sids": sids}).to_string();
     let _ = fs::create_dir_all(config::dir(home))
         .and_then(|()| fs::write(&tmp, text))

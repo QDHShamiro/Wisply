@@ -64,7 +64,7 @@ fn old_imports_without_hits_fade_but_all_shows_them() {
     for id in [old, kept, mine] {
         age(&s, id, 200.0);
     }
-    s.touch(&[kept]).unwrap();
+    s.count_uses(&[kept], "", "search").unwrap();
     let ids = |s: &mut Store, all: bool, q: &str| {
         let hits = if all {
             s.search_every(q, "web", 8, None, 0.0, None).unwrap()
@@ -166,8 +166,8 @@ fn used_notes_become_pin_suggestions() {
     let (mut s, dir) = open("suggest");
     let a = s.add_note(&new("web", "rule", "Never ship on friday", "user")).unwrap().unwrap();
     let b = s.add_note(&new("web", "rule", "Always run clippy first", "user")).unwrap().unwrap();
-    s.touch(&[a, b]).unwrap();
-    s.opened(b).unwrap();
+    s.count_uses(&[a], "", "search").unwrap();
+    s.count_uses(&[b], "", "open").unwrap();
     let got: Vec<i64> = s.pin_suggestions("web", 5).unwrap().iter().map(|n| n.id).collect();
     assert_eq!(got, [b, a]);
     s.pin(b, true).unwrap().unwrap();

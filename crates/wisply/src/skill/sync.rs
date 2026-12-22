@@ -1,7 +1,7 @@
 //! Keeps the skills that matter the same in every AI: the ones Wisply keeps and the ones used often.
 //! The newest copy wins; every copy it replaces goes to `skills/.old` first.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,49 @@ fn copy_of(label: &'static str, dir: PathBuf) -> Option<Copy> {
         }
     }
     Some(Copy { label, dir, hash: hash.finish(), at, linked })
+}
+
+/// Adds up name, size and time of every file below `dir`, so the order of the listing does not matter.
+fn stamps(root: &Path, dir: &Path, sum: &mut u64) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            stamps(root, &path, sum);
+            continue;
+        }
+        let mut one = DefaultHasher::new();
+        path.strip_prefix(root).unwrap_or(&path).hash(&mut one);
+        if let Ok(meta) = e.metadata() {
+            meta.len().hash(&mut one);
+            meta.modified().ok().hash(&mut one);
+        }
+        *sum = sum.wrapping_add(one.finish());
+    }
+}
+
+/// Changes as soon as a file of a managed skill changes anywhere; reads folder listings only, no file.
+pub fn mark(home: &Path, user: &Path, uses: &BTreeMap<String, u64>) -> u64 {
+    let kept = folders(&store(home)).iter().map(|d| leaf(d)).collect::<Vec<_>>();
+    let used = uses.iter().filter(|(name, n)| **n >= MIN_USES && plain_name(name)).map(|(name, _)| name.clone());
+    let names: BTreeSet<String> = kept.into_iter().chain(used).collect();
+    let mut all = DefaultHasher::new();
+    for place in std::iter::once(store(home)).chain(places(user).into_iter().map(|(_, place)| place)) {
+        for name in &names {
+            let (dir, mut sum) = (place.join(name), 0);
+            stamps(&dir, &dir, &mut sum);
+            (name, dir.is_dir(), sum).hash(&mut all);
+        }
+    }
+    all.finish()
+}
+
+/// Notes that a look found nothing new, for the "synced ... ago" of `wisply skill`.
+pub fn still_the_same(home: &Path) {
+    let file = store(home).join(STATE);
+    let state = fs::read(&file).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    let Some(mut state) = state.filter(Value::is_object) else { return };
+    state["at"] = json!(secs());
+    let _ = wisply_core::save(file, serde_json::to_vec_pretty(&state).unwrap_or_default());
 }
 
 fn plain_name(name: &str) -> bool {

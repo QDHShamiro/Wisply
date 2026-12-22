@@ -119,7 +119,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     if event != "start" {
         return Ok(String::new());
     }
-    super::index::nudge();
+    super::index::session_started();
     if data_text(&data, "source") == "compact" {
         let handoff = super::handoff::take(&d.home, &sid);
         let told = handoff.as_deref().unwrap_or("");
@@ -203,7 +203,7 @@ fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<St
     }
     notes.extend(s.titles(here, false, START_NOTES)?);
     lines.extend(listed("Remembered:", distinct(notes, START_NOTES), &mut ids));
-    s.used(&ids, sid, "start")?;
+    s.count_uses(&ids, sid, "start")?;
     Ok(lines.join("\n"))
 }
 
@@ -268,7 +268,7 @@ pub(super) fn start_text(s: &mut Store, here: &str, commits: Vec<String>, sid: &
     lines.extend(pins::block(s, here, &mut ids));
     lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, &mut ids));
     lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, &mut ids));
-    s.used(&ids, sid, "start")?;
+    s.count_uses(&ids, sid, "start")?;
     let drafts = s.drafts()?;
     let today = date(now());
     if drafts > 0 && s.meta(DRAFTS_SHOWN)?.as_deref() != Some(today.as_str()) {
@@ -443,7 +443,7 @@ fn memory_tip(d: &Daemon, ctx: &mut Ctx, prompt: String, build: bool) -> Result<
             break;
         }
     }
-    with_store(d, |s| s.used(&ids, &ctx.sid, "hint"))?;
+    with_store(d, |s| s.count_uses(&ids, &ctx.sid, "hint"))?;
     let tip = if out.is_empty() {
         String::new()
     } else {
