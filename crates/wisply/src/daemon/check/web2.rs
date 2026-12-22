@@ -91,7 +91,7 @@ pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
     let on_top = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}"$"#), &covered, "e0");
     let risky = run(d, &mut c, &["click", &on_top("Delete all drafts")]);
     run(d, &mut c, &["click", &on_top("Got it")]);
-    run(d, &mut c, &["click", "Place order"]);
+    run(d, &mut c, &["click", "Place order", "--yes"]);
     let free = run(d, &mut c, &["js", "document.getElementById('result').textContent"]);
     run(d, &mut c, &["open", &format!("{base}lookup")]);
     let empty = run(d, &mut c, &["click", ""]);
