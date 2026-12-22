@@ -109,6 +109,7 @@ async function titleChange(tabId, title, ms) {
 const ACT_LINES = 10;
 // How long an action waits while the page says it is still at work ("Saving ..."). Same in wisply-browser cmds.rs.
 const BUSY_MS = 5000;
+const HINT_MS = 2000;
 
 async function after(tabId, nav, beforeUrl, extra, mark, startBudget, beforeTitle, target) {
   const quiet = page(tabId, "act.settle", [100, 1500], 0, 8000).catch(() => null);
@@ -169,6 +170,20 @@ export function missText(text, near) {
   return 'nothing matches "' + text + '", closest: ' + near.map((n) => n.line).join(" | ") + ' -> try: the ref of the right one, or wisply snap -f "' + word + '"';
 }
 
+// What the page adds to an error. It only helps, so a page that does not answer adds nothing.
+export async function hint(tabId, fn, args) {
+  return String((await page(tabId, fn, args, 0, HINT_MS).catch(() => "")) || "");
+}
+
+export function coveredText(ref, by, over) {
+  const head = ref + " is covered by " + by + " -> try: wisply dismiss, press Escape, ";
+  return head + (over ? "click --force, or a control on top:\n" + over : "or click --force");
+}
+
+export function emptyText(first) {
+  return 'the argument is empty, probably an unset variable -> try: a ref (e12) or "text"' + (first ? ", in view now:\n" + first : "");
+}
+
 async function resolveRef(tabId, a) {
   if (a.ref) return { ref: a.ref };
   if (a.focused) {
@@ -177,7 +192,8 @@ async function resolveRef(tabId, a) {
     if (!f.ref) throw new Error("nothing on the page has the focus -> try: wisply click <field>, then wisply type focused \"text\"");
     return f;
   }
-  if (!a.text) throw new Error("need a ref (e12) or \"text\"");
+  if (typeof a.text !== "string") throw new Error("need a ref (e12) or \"text\"");
+  if (!a.text.trim()) throw new Error(emptyText(await hint(tabId, "act.first", [])));
   const f = await page(tabId, "act.find", [a.text, { role: a.role, first: a.first }]);
   if (f.none) throw new Error(missText(a.text, f.near));
   if (f.ambiguous) throw new Error('"' + a.text + '" matches several:\n' + f.ambiguous.join("\n") + "\n-> use a ref");
@@ -196,7 +212,7 @@ export async function click(a, tab) {
   const r = await page(tabId, "rect", [f.ref]);
   mark("rect");
   if (r.gone) throw new Error(f.ref + " is gone (page changed) -> try: wisply snap");
-  if (r.covered && !a.force) throw new Error(f.ref + " is covered by " + r.covered + " -> try: wisply dismiss, press Escape, or click --force");
+  if (r.covered && !a.force) throw new Error(coveredText(f.ref, r.covered, await hint(tabId, "act.over", [f.ref])));
   if (!a.yes && risky(r.name)) throw new Error('confirm: "' + trunc(r.name, 50) + '" looks irreversible -> rerun with --yes');
   const bt = await chrome.tabs.get(tabId);
   const before = bt.url;

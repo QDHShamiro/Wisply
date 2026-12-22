@@ -98,6 +98,10 @@ pub(super) fn thrown(r: &Value) -> Option<String> {
     Some(said.lines().next().unwrap_or("").to_string())
 }
 
+pub(super) fn js_text(said: &str, lost: &str) -> String {
+    if lost.is_empty() { format!("js: {said}") } else { format!("js: {said}\n{lost}") }
+}
+
 pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "js")?;
     let code = s(a, "code");
@@ -109,7 +113,7 @@ pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let params = json!({"expression": wrap(code), "awaitPromise": true, "returnByValue": true, "userGesture": true, "replMode": repl, "timeout": 15000});
     let r = b.cdp(tab, "Runtime.evaluate", params)?;
     if let Some(e) = thrown(&r) {
-        return Err(format!("js: {e}"));
+        return Err(js_text(&e, &hint(b, tab, "act.lost", json!([e, code]))));
     }
     let v = r.get("result").cloned().unwrap_or(Value::Null);
     Ok(json!(match v.get("value") {

@@ -600,7 +600,9 @@
     try {
       v = await (0, eval)(wrap(String(code)));
     } catch (e) {
-      throw new Error("js: " + String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0]);
+      const said = String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
+      const lost = lt().act.lost(said, String(code));
+      throw new Error("js: " + said + (lost ? "\n" + lost : ""));
     }
     if (v === undefined) return "undefined";
     if (typeof v === "string") return v;

@@ -99,7 +99,7 @@ async function frameOrigin(tabId, fid) {
 }
 
 async function inFrame(tabId, fid, fn, args, ms) {
-  const tag = (s) => (typeof s === "string" ? s.replace(/^e(\d+) /, "f" + fid + ".e$1 ") : s);
+  const tag = (s) => (typeof s === "string" ? s.replace(/^e(\d+) /gm, "f" + fid + ".e$1 ") : s);
   let res;
   try {
     res = await page(tabId, fn, args, fid, ms);
