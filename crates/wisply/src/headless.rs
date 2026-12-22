@@ -22,8 +22,14 @@ struct Flags {
     no_sandbox: bool,
 }
 
+/// Chrome's sandbox does not start in most containers and CI computers, and those are closed off themselves.
+fn walled() -> bool {
+    let container = || ["/.dockerenv", "/run/.containerenv"].iter().any(|p| Path::new(p).exists());
+    cfg!(target_os = "linux") && (env::var_os("CI").is_some() || container())
+}
+
 fn flags(args: &[String]) -> Flags {
-    let mut out = Flags { browser: None, no_sandbox: cfg!(target_os = "linux") && env::var_os("CI").is_some() };
+    let mut out = Flags { browser: None, no_sandbox: walled() };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -209,10 +215,20 @@ fn quoted(s: &str) -> String {
     if cfg!(windows) { format!("\"{s}\"") } else { s.to_string() }
 }
 
-fn start(home: &Path, f: &Flags) -> Result<String, String> {
-    if let Some(pid) = read_pid(home).filter(|p| alive(*p)) {
-        return Ok(format!("ok (headless browser already runs, pid {pid})"));
+/// Can a browser without a window be started here?
+pub fn ready(home: &Path) -> bool {
+    find_browser(home, None).is_ok()
+}
+
+/// Starts it and returns at once, for the daemon, which sees the extension connect by itself.
+pub fn launch(home: &Path) -> Result<(), String> {
+    if read_pid(home).is_some_and(alive) {
+        return Ok(());
     }
+    spawn(home, &flags(&[])).map(|_| ())
+}
+
+fn spawn(home: &Path, f: &Flags) -> Result<u32, String> {
     let exe = find_browser(home, f.browser.as_deref())?;
     let extension = home.join("extension");
     if !extension.join("manifest.json").is_file() {
@@ -222,7 +238,6 @@ fn start(home: &Path, f: &Flags) -> Result<String, String> {
     let hosts = profile.join("NativeMessagingHosts");
     fs::create_dir_all(&hosts).map_err(|e| format!("cannot write {} ({e})", hosts.display()))?;
     fs::copy(home.join(HOST), hosts.join(HOST)).map_err(|_| "the native host file is missing -> try: wisply setup")?;
-    let before = browsers(home);
     let mut args: Vec<String> = vec![
         "--headless=new".into(),
         format!("--user-data-dir={}", quoted(&profile.display().to_string())),
@@ -241,6 +256,15 @@ fn start(home: &Path, f: &Flags) -> Result<String, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let pid = crate::spawn::detached_pid(&exe, &refs, home, &home.join(LOG)).ok_or("the browser would not start")?;
     fs::write(home.join(PID), pid.to_string()).map_err(|e| e.to_string())?;
+    Ok(pid)
+}
+
+fn start(home: &Path, f: &Flags) -> Result<String, String> {
+    if let Some(pid) = read_pid(home).filter(|p| alive(*p)) {
+        return Ok(format!("ok (headless browser already runs, pid {pid})"));
+    }
+    let before = browsers(home);
+    let pid = spawn(home, f)?;
     let t0 = Instant::now();
     while t0.elapsed() < WAIT {
         if browsers(home) > before {

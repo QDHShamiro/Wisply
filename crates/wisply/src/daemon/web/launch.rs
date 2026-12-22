@@ -23,6 +23,10 @@ const OWN_RETRY: f64 = 300.0;
 const LOAD_IT: &str =
     "wisply setup (loads the extension), then the same command again; a plain page also works with curl";
 
+const WINDOWLESS: &str = "wisply headless install (a browser without a window, about 170 MB), then the same command \
+     again; from a desktop that does have a screen: wisply stop, then the same command there; a plain page also works \
+     with curl";
+
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_STARTING: Mutex<()> = Mutex::new(());
 
@@ -40,7 +44,7 @@ pub fn pick(d: &Daemon) -> Option<Arc<Host>> {
 pub fn any_browser(d: &Daemon) -> bool {
     let end = d.started + secs(RECONNECT_GRACE);
     loop {
-        if !d.hosts.alive().is_empty() || own_ready(d) {
+        if !d.hosts.alive().is_empty() || own_ready(d) || (no_screen() && crate::headless::ready(&d.home)) {
             return true;
         }
         if Instant::now() >= end {
@@ -56,9 +60,26 @@ fn own_exe() -> Option<PathBuf> {
     exe.exists().then_some(exe)
 }
 
+/// A Linux server or container has nowhere to open a window: only a browser without one runs there.
+pub fn no_screen() -> bool {
+    let set = |key: &&str| env::var_os(key).is_some_and(|v| !v.is_empty());
+    cfg!(target_os = "linux") && !["DISPLAY", "WAYLAND_DISPLAY"].iter().any(set)
+}
+
+/// The status line without a connected browser. One that starts by itself leaves nothing to set up.
+pub fn none_line(d: &Daemon) -> String {
+    let (state, why) = match (no_screen(), own_ready(d), crate::headless::ready(&d.home)) {
+        (false, true, _) => ("open", "Wisply's own starts by itself when it is needed)"),
+        (false, false, _) => ("connected", "extension not loaded or browser closed) -> wisply setup"),
+        (true, _, true) => ("open", "no screen here: one without a window starts by itself when it is needed)"),
+        (true, _, false) => ("connected", "no screen here, so no window can open) -> wisply headless install"),
+    };
+    format!("browser none {state} ({why}")
+}
+
 fn own_ready(d: &Daemon) -> bool {
     let pref = browser_pref(d);
-    (pref == "auto" || pref == OWN) && !own_failed() && own_exe().is_some()
+    (pref == "auto" || pref == OWN) && !no_screen() && !own_failed() && own_exe().is_some()
 }
 
 fn own_failed() -> bool {
@@ -73,7 +94,7 @@ fn own_host(d: &Daemon, args: &[&str]) -> Option<Arc<Host>> {
     if let Some(host) = d.hosts.own() {
         return Some(host);
     }
-    let exe = own_exe().filter(|_| !own_failed())?;
+    let exe = own_exe().filter(|_| !no_screen() && !own_failed())?;
     crate::spawn::detached(&exe, args, exe.parent().unwrap_or(d.home.as_path()), &d.home.join("daemon.log"));
     let host = wait_host(OWN_START_WAIT, || d.hosts.own());
     if let Ok(mut failed) = OWN_FAILED.lock() {
@@ -200,7 +221,21 @@ pub fn reserve(d: &Daemon) -> Result<Arc<Host>, &'static str> {
     start(d, "auto", &|| d.hosts.other()).map_err(|_| "none with the Wisply extension could be started")
 }
 
+fn windowless(d: &Daemon, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {
+    let fail = |why: String| Fail::hint(format!("no browser window can open here (no screen), and {why}"), WINDOWLESS);
+    if !crate::headless::ready(&d.home) {
+        return Err(fail("no browser without a window is installed".into()));
+    }
+    crate::headless::launch(&d.home).map_err(|e| fail(e.replace(" -> try: ", ", try ")))?;
+    wait_host(BROWSER_START_WAIT, find).ok_or_else(|| {
+        Fail::hint("the browser without a window did not connect", "see headless.log in the Wisply folder")
+    })
+}
+
 fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {
+    if no_screen() {
+        return windowless(d, find);
+    }
     let order: Vec<&str> = if browsers::order().contains(&pref) { vec![pref] } else { browsers::order().to_vec() };
     for name in order {
         let Some(exe) = browser_exe(name) else { continue };
