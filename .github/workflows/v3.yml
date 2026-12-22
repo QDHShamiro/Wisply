@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: v3-${{ github.ref }}
+  # A release waits for the run of its own commit on main, not for the runs before it.
+  group: v3-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

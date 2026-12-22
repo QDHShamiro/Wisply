@@ -10,19 +10,22 @@ use wisply_core::{Call, Fail};
 
 use super::super::hosts::{Host, OWN};
 use super::super::{Daemon, config};
-use super::secs;
+use super::{secs, wake};
 
 const BROWSER_START_WAIT: f64 = 20.0;
 // A virus scanner can hold a program file it has never seen for well over
 // ten seconds on its first start, which is every start after an update.
 const OWN_START_WAIT: f64 = 45.0;
 const RUNNING_WAIT: f64 = 6.0;
+// The extension of an open browser looks for the daemon every 30 seconds.
+const SILENT_AFTER: f64 = 35.0;
+const SILENT_WAIT: f64 = 1.0;
 const WINDOWLESS_LOOK: Duration = Duration::from_secs(30);
 const WINDOWLESS_IDLE: f64 = 600.0;
 const RECONNECT_GRACE: f64 = 2.5;
 const OWN_RETRY: f64 = 300.0;
 
-const LOAD_IT: &str =
+pub const LOAD_IT: &str =
     "wisply setup (loads the extension), then the same command again; a plain page also works with curl";
 
 const WINDOWLESS: &str = "wisply headless install (a browser without a window, about 170 MB), then the same command \
@@ -34,6 +37,7 @@ const WINDOWLESS_QUIT: &str = "for a missing .so file install its package with t
 
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_STARTING: Mutex<()> = Mutex::new(());
+static STARTING: Mutex<()> = Mutex::new(());
 
 use crate::browsers;
 
@@ -53,7 +57,7 @@ pub fn any_browser(d: &Daemon) -> bool {
             return true;
         }
         if Instant::now() >= end {
-            return false;
+            return wake::asleep(&browser_pref(d)).is_some();
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -80,6 +84,8 @@ pub fn none_line(d: &Daemon) -> String {
         }
     } else if own_ready(d) {
         ("open", "Wisply's own starts by itself when it is needed", None)
+    } else if let Some(name) = wake::asleep(&browser_pref(d)) {
+        return format!("browser none connected ({name} is open, the next web command wakes its extension)");
     } else {
         ("connected", "extension not loaded or browser closed", Some("wisply setup"))
     };
@@ -277,22 +283,32 @@ fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result
     if no_screen() {
         return windowless(d, find);
     }
-    let order: Vec<&str> = if browsers::order().contains(&pref) { vec![pref] } else { browsers::order().to_vec() };
-    for name in order {
-        let Some(exe) = browser_exe(name) else { continue };
-        if running(&exe) {
-            return wait_host(RUNNING_WAIT, find).ok_or_else(|| {
-                Fail::hint(format!("{name} is open but the Wisply extension is not connected"), LOAD_IT)
-            });
+    let Some((name, exe)) = usual(pref) else {
+        return Err(Fail::hint("no browser with the Wisply extension is connected", LOAD_IT));
+    };
+    if !running(&exe) {
+        let _one_start = STARTING.lock();
+        if let Some(host) = find() {
+            return Ok(host);
         }
-        start_browser(d, &exe);
-        return wait_host(BROWSER_START_WAIT, find)
-            .ok_or_else(|| Fail::hint(format!("started {name} but the Wisply extension did not connect"), LOAD_IT));
+        if !running(&exe) {
+            start_browser(d, &exe);
+            let host = wait_host(BROWSER_START_WAIT, find);
+            return host.ok_or_else(|| wake::missing(name, &format!("started {name}")));
+        }
     }
-    Err(Fail::hint("no browser with the Wisply extension is connected", LOAD_IT))
+    let wait = if d.hosts.without(d.started) > secs(SILENT_AFTER) { SILENT_WAIT } else { RUNNING_WAIT };
+    wait_host(wait, find).map_or_else(|| wake::wake(d, name, &exe, find), Ok)
 }
 
-fn wait_host(wait: f64, find: impl Fn() -> Option<Arc<Host>>) -> Option<Arc<Host>> {
+/// The browser a command takes when none is connected: the chosen one, else the first that is installed.
+pub fn usual(pref: &str) -> Option<(&'static str, PathBuf)> {
+    let order = browsers::order();
+    let chosen = order.iter().find(|name| **name == pref);
+    chosen.map_or(order, std::slice::from_ref).iter().find_map(|name| Some((*name, browser_exe(name)?)))
+}
+
+pub fn wait_host(wait: f64, find: impl Fn() -> Option<Arc<Host>>) -> Option<Arc<Host>> {
     let end = Instant::now() + secs(wait);
     loop {
         if let Some(host) = find() {
@@ -345,13 +361,14 @@ fn base_name(path: &Path) -> String {
 }
 
 #[cfg(windows)]
-fn running(exe: &Path) -> bool {
+pub fn running(exe: &Path) -> bool {
     let file = browsers::process_file(&exe.to_string_lossy());
-    exe.parent().is_some_and(|dir| crate::proctree::runs_under(dir, &file))
+    // Edge keeps processes ready while it is closed: only a window shows that it is open.
+    exe.parent().is_some_and(|dir| crate::proctree::runs_under(dir, &file)) && super::super::desk::has_window(&file)
 }
 
 #[cfg(not(windows))]
-fn running(exe: &Path) -> bool {
+pub fn running(exe: &Path) -> bool {
     let want = base_name(exe);
     let Ok(out) = Command::new("ps").args(["-axo", "command="]).stdin(Stdio::null()).stderr(Stdio::null()).output()
     else {

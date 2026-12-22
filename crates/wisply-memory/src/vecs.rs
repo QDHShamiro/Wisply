@@ -23,7 +23,8 @@ type Row = [i16; VEC_DIM];
 pub(crate) struct Vecs {
     ids: Vec<i64>,
     rows: Vec<Row>,
-    whole: bool,
+    /// `Store::vec_changes` at the time they were read, none while they are not all here.
+    at: Option<i64>,
 }
 
 static SHARED: LazyLock<Mutex<HashMap<PathBuf, Arc<RwLock<Vecs>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -45,15 +46,16 @@ fn dot(a: &Row, b: &Row) -> f32 {
 }
 
 impl Vecs {
-    pub(crate) fn whole(&self) -> bool {
-        self.whole
+    pub(crate) fn at(&self) -> Option<i64> {
+        self.at
     }
 
-    pub(crate) fn load(&mut self, db: &Connection) -> rusqlite::Result<()> {
-        self.whole = false;
+    pub(crate) fn load(&mut self, db: &Connection, at: i64) -> rusqlite::Result<()> {
+        self.at = None;
         self.ids.clear();
         self.rows.clear();
-        let count = db.query_row("select count(*) from vecs", [], |r| r.get::<_, i64>(0))? as usize;
+        // A note has one vector at most, and counting the vectors would read all of them.
+        let count = db.query_row("select count(*) from notes", [], |r| r.get::<_, i64>(0))? as usize;
         let room = count + count / SPARE + SPARE;
         if self.rows.capacity() < count || self.rows.capacity() > room * 2 {
             (self.ids, self.rows) = (Vec::with_capacity(room), Vec::with_capacity(room));
@@ -66,7 +68,7 @@ impl Vecs {
             self.ids.push(r.get(0)?);
             self.rows.push(halves.map(fixed));
         }
-        self.whole = true;
+        self.at = Some(at);
         Ok(())
     }
 
@@ -130,7 +132,7 @@ mod tests {
         };
         let rows: Vec<Vec<f32>> = (1..200).map(unit).collect();
         let row = |v: &Vec<f32>| -> Row { std::array::from_fn(|i| fixed(f16::from_f32(v[i]).to_le_bytes())) };
-        let all = Vecs { ids: (1..200).collect(), rows: rows.iter().map(row).collect(), whole: true };
+        let all = Vecs { ids: (1..200).collect(), rows: rows.iter().map(row).collect(), at: Some(0) };
         let got = all.nearest(&rows[41], 10, None);
         assert_eq!((got.len(), got[0].1), (10, 42));
         for (sim, id) in got {
@@ -159,7 +161,33 @@ mod tests {
         assert_eq!((top(&mut a, 1), top(&mut a, 3), top(&mut b, 3)), (None, Some(one), Some(one)));
         a.forget(one).unwrap().unwrap();
         assert_eq!((top(&mut b, 3), top(&mut b, 2)), (None, Some(two)));
+        let read_at = a.vecs.read().unwrap().at();
+        a.set_meta("mark", "1").unwrap();
+        a.add_note(&new("third")).unwrap().unwrap();
+        assert_eq!((top(&mut b, 2), a.vecs.read().unwrap().at()), (Some(two), read_at), "no vector changed");
+        assert_eq!(read_at, Some(a.vec_changes().unwrap()));
         drop((a, b));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notes_without_a_vector_are_looked_for_only_after_a_change() {
+        let dir = std::env::temp_dir().join(format!("ltm-unembedded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut s, mut other) = (Store::open(&dir).unwrap(), Store::open(&dir).unwrap());
+        let new = |title| NewNote { project: "p", kind: "fact", title, body: "", source: "user", session: "" };
+        let ids = |s: &mut Store| -> Vec<i64> { s.unembedded(9).unwrap().into_iter().map(|(id, _)| id).collect() };
+        let one = s.add_note(&new("first")).unwrap().unwrap();
+        assert_eq!((ids(&mut s), s.complete), (vec![one], None));
+        s.save_vecs(&[(one, vec![0.1; VEC_DIM])]).unwrap();
+        assert!(ids(&mut s).is_empty() && s.complete.is_some());
+        let two = other.add_note(&new("second")).unwrap().unwrap();
+        assert_eq!(ids(&mut s), [two]);
+        other.save_vecs(&[(two, vec![0.1; VEC_DIM])]).unwrap();
+        assert!(ids(&mut s).is_empty());
+        other.db.execute("update notes set body = 'other words' where id = ?1", [one]).unwrap();
+        assert_eq!(ids(&mut s), [one]);
+        drop((s, other));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

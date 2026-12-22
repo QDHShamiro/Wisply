@@ -188,7 +188,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace                 # unit + integration tests (fake browser, setup in a temp home)
 claude plugin validate .
 wisply doctor                        # 0 problems (memory/errors warnings depend on the PC and the log)
-wisply selftest                      # 163/163 on Windows, 134/134 on macOS and Linux (a SKIP line when other Wisply tabs are open or you used the mouse)
+wisply selftest                      # 180/180 on Windows, 152/152 on Linux, 152 checks on macOS (a SKIP line when other Wisply tabs are open or you used the mouse)
 wisply bench
 wisply bench --real                  # compare tokens with the last run
 wisply bench stack                   # every job by hand, with Wisply and with rtk/graphify when installed; README table: --md
@@ -235,7 +235,8 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `no browser ... connected` | extension not loaded, or service worker crashed | `wisply setup` |
+| `no browser ... connected` | extension not loaded | `wisply setup` |
+| `<browser> is open but its Wisply extension does not answer` | the browser dropped the worker's entry (nearly full disk; `DidStartWorkerFail … 5` in `daemon.log`) and only writes it again on its next start | `web/wake.rs` opens `wake.html`, which loads the extension anew; when that fails: `wisply setup` or a restart of the browser |
 | Every click ~1 s | `mouseMoved` awaited | send pressed/released only |
 | `browser did not answer 'click' within 35s` | JS dialog opened by the click | `dispatch()` + `wisply dialog accept` |
 | Buttons show `[-]` | toggle state read without pattern check | check availability properties |

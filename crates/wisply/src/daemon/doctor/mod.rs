@@ -401,6 +401,8 @@ mod tests {
         let closed = browser_row("none connected (extension not loaded or browser closed) -> wisply setup");
         assert_eq!((closed.level, closed.fix.as_str()), (Level::Warn, "wisply setup, then open your browser"));
         assert_eq!(closed.text, "none connected (extension not loaded or browser closed)");
+        let asleep = browser_row("none connected (brave is open, the next web command wakes its extension)");
+        assert_eq!((asleep.level, asleep.fix.as_str()), (Level::Ok, ""));
         let dark = browser_row("none connected (no screen here, so no window can open) -> wisply headless install");
         assert_eq!((dark.level, dark.fix.as_str()), (Level::Warn, "wisply headless install"));
         assert_eq!(browser_row("brave 1.80 | ext 5.8.0 | in use").level, Level::Ok);

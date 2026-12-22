@@ -129,9 +129,7 @@ impl Store {
 
     pub fn session_note_gone(&mut self, sid: &str) -> rusqlite::Result<()> {
         let origin = format!("{SESSION_ORIGIN}{sid}");
-        if self.db.execute("delete from notes where origin = ?1", [&origin])? > 0 {
-            self.vecs_at = None;
-        }
+        self.db.execute("delete from notes where origin = ?1", [&origin])?;
         Ok(())
     }
 
@@ -188,7 +186,6 @@ impl Store {
                     "update notes set title = ?2, body = ?3, kind = ?4, updated = ?5, session = ?6 where id = ?1",
                     params![r.id, oneline(&scrub(n.title), TITLE_CHARS), scrub(body), kind, now(), n.session],
                 )?;
-                self.vecs_at = None;
                 return Ok(Some((r.id, false)));
             }
         }
@@ -210,7 +207,6 @@ impl Store {
                 "update notes set title = ?2, body = ?3, updated = ?4 where id = ?1",
                 params![id, oneline(title, TITLE_CHARS), scrub(&body), now()],
             )?;
-            self.vecs_at = None;
             return Ok(Some(id));
         }
         let new = NewNote { project, kind: "session", title, body: &body, source: "session", session: sid };
