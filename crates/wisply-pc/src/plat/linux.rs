@@ -121,6 +121,7 @@ impl Platform for Linux {
             cpu: fs::read_to_string("/proc/stat").ok().and_then(|t| parse::cpu_line(&t)),
             cores: self.cores,
             disk_busy: self.busy(at_ms),
+            net_in: None,
             idle_secs: self.idle(),
             foreground: self.foreground(),
             procs: self.processes(),
