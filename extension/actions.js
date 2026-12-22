@@ -33,6 +33,7 @@ function formatSnap(tabId, res, limit, whole) {
   if (res.unchanged) return header(tabId, res) + "\nunchanged since last snap (refs still valid)";
   const out = [header(tabId, res)];
   for (const n of res.notes || []) out.push(n);
+  if (res.said) out.push("text: " + res.said);
   if (res.delta) {
     const d = res.delta;
     // "tokens -> wisply", not "tokens: wisply": the daemon's secret scrub reads "tokens: x" as a secret.
@@ -54,7 +55,7 @@ function formatSnap(tabId, res, limit, whole) {
   out.push(...lines);
   if (!lines.length && !res.searched) {
     if (res.removed !== undefined) out.push("(nothing new)");
-    else if (res.peek) out.push("(no controls in view) text: " + res.peek);
+    else if (res.peek) out.push("(no controls in view)" + (res.said ? "" : " text: " + res.peek));
     else if (res.peek === "") out.push("(nothing drawn yet: some pages only draw in a visible window -> try: wisply shot)");
     else out.push("(no interactive elements in view)");
   }
@@ -133,12 +134,12 @@ async function after(tabId, nav, beforeUrl, extra, mark, startBudget, beforeTitl
   const busy = await page(tabId, "act.calm", [BUSY_MS], 0, BUSY_MS + 3000).catch(() => null);
   if (busy && busy.note) extra = (extra || "") + busy.note;
   if (navigated || (tab.url && tab.url !== beforeUrl)) {
-    const res = await page(tabId, "snap", [{ force: true }]).catch(() => null);
+    const res = await page(tabId, "snap", [{ force: true, say: "start" }]).catch(() => null);
     const tail = res ? "\n" + formatSnap(tabId, res, cfg.navLines) : "";
     return "ok" + (extra || "") + " -> " + T.short(tab.url, 80) + (st.error ? " (" + st.error + ")" : "") + tail;
   }
   let d = await page(tabId, "diff", []).catch(() => null);
-  if (d && !d.added.length && !d.removed && target) {
+  if (d && !d.added.length && !d.removed && !d.text && target) {
     const now = await page(tabId, "act.lineOf", [target.ref]).catch(() => null);
     if (now && now !== target.line) return "ok" + (extra || "") + " -> " + now;
     await page(tabId, "act.settle", [150, 2000, 500], 0, 8000).catch(() => {});
@@ -148,8 +149,10 @@ async function after(tabId, nav, beforeUrl, extra, mark, startBudget, beforeTitl
 }
 
 export function diffText(d) {
-  if (!d || (!d.added.length && !d.removed)) return "";
-  if (!d.added.length) return " (-" + d.removed + " gone)";
+  if (!d) return "";
+  const words = d.text ? "\nnew text: " + d.text : "";
+  if (!d.added.length && !d.removed) return words;
+  if (!d.added.length) return " (-" + d.removed + " gone)" + words;
   const shown = [];
   let chars = 0;
   for (const line of d.added) {
@@ -159,7 +162,7 @@ export function diffText(d) {
   }
   let s = " (+" + d.added.length + " new" + (d.removed ? ", -" + d.removed + " gone" : "") + ")\n" + shown.join("\n");
   if (d.added.length > shown.length) s += "\n... +" + (d.added.length - shown.length) + " more (wisply snap --diff)";
-  return s;
+  return s + words;
 }
 
 // "nothing matches" with the closest controls, so the next call can use a ref instead of guessing the text again.
@@ -178,6 +181,10 @@ export async function hint(tabId, fn, args) {
 export function coveredText(ref, by, over) {
   const head = ref + " is covered by " + by + " -> try: wisply dismiss, press Escape, ";
   return head + (over ? "click --force, or a control on top:\n" + over : "or click --force");
+}
+
+export function listText(ref, options) {
+  return "ok, nothing clicked: " + ref + " is a list (" + options + ") -> wisply select " + ref + ' "<option>"';
 }
 
 export function emptyText(first) {
@@ -209,9 +216,11 @@ export async function click(a, tab) {
   mark("guard");
   const f = await resolveRef(tabId, a);
   mark("find");
+  if (f.option) return select({ ref: f.ref, option: f.option }, tab);
   const r = await page(tabId, "rect", [f.ref]);
   mark("rect");
   if (r.gone) throw new Error(f.ref + " is gone (page changed) -> try: wisply snap");
+  if (r.list && !a.force) return listText(f.ref, r.list);
   if (r.covered && !a.force) throw new Error(coveredText(f.ref, r.covered, await hint(tabId, "act.over", [f.ref])));
   if (!a.yes && risky(r.name)) throw new Error('confirm: "' + trunc(r.name, 50) + '" looks irreversible -> rerun with --yes');
   const bt = await chrome.tabs.get(tabId);

@@ -2,8 +2,14 @@ use super::*;
 
 pub(super) fn click(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "click")?;
-    let f = resolve_ref(b, tab, a)?;
+    let (f, option) = find_ref(b, tab, a)?;
+    if let Some(option) = option {
+        return select(b, tab, &json!({"ref": f, "option": option}));
+    }
     let r = rect(b, tab, &f, "is gone (page changed) -> try: wisply snap")?;
+    if !s(&r, "list").is_empty() && !on(a, "force") {
+        return Ok(list_text(&f, s(&r, "list")).into());
+    }
     if !s(&r, "covered").is_empty() && !on(a, "force") {
         return Err(covered_text(&f, s(&r, "covered"), &hint(b, tab, "act.over", json!([f]))));
     }

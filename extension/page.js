@@ -86,6 +86,14 @@
     return s;
   }
 
+  // A select inside its own label would bring every option into its name.
+  function labelText(label, el) {
+    if (el.tagName !== "SELECT" || !label.contains(el)) return label.innerText;
+    const copy = label.cloneNode(true);
+    for (const n of copy.querySelectorAll("select,script,style")) n.remove();
+    return copy.textContent;
+  }
+
   function nameOf(el) {
     let s = el.getAttribute("aria-label");
     if (!s) {
@@ -98,7 +106,7 @@
       }
     }
     const t = el.tagName;
-    if (!s && el.labels && el.labels.length) s = [...el.labels].map((l) => l.innerText).join(" ");
+    if (!s && el.labels && el.labels.length) s = [...el.labels].map((l) => labelText(l, el)).join(" ");
     if (!s && (t === "INPUT" || t === "TEXTAREA" || t === "SELECT")) {
       const ty = (el.type || "").toLowerCase();
       s = el.getAttribute("placeholder") || el.getAttribute("title") || (ty === "submit" || ty === "button" || ty === "reset" ? el.value : "") || el.getAttribute("name") || "";
@@ -325,9 +333,17 @@
     }
   }
 
+  // The options of a closed list. The browser draws them outside the page, so clicking such a list shows nothing.
+  function optionsOf(el) {
+    if (el.tagName !== "SELECT" || el.multiple || el.size > 1) return "";
+    const all = [...el.options].filter((o) => !o.disabled).map((o) => clean(o.text)).filter(Boolean);
+    return all.slice(0, 12).join(" | ") + (all.length > 12 ? " | +" + (all.length - 12) + " more" : "");
+  }
+
   function rect(r, opts) {
     const el = get(r);
     if (!el) return { gone: true };
+    if (globalThis.__lt.read) globalThis.__lt.read.hear();
     let b = el.getBoundingClientRect();
     const off = frameOffset(el.ownerDocument);
     const ax = b.left + off.x, ay = b.top + off.y;
@@ -352,6 +368,7 @@
       href: el.tagName === "A" ? el.href : "",
       blank: el.tagName === "A" && el.target === "_blank",
       line: line(el, roleOf(el), nameOf(el)),
+      list: optionsOf(el),
     };
   }
 

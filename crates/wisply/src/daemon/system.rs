@@ -99,7 +99,6 @@ Tabs Wisply opened close on done (Claude Code runs it after every reply); keep h
 Safety: risky clicks and long URL data to new sites need --yes, wisply abort stops everything."
 );
 const STATS_LINES: usize = 40;
-const LOOKS: [&str; 2] = ["snap", "text"];
 const KEYS_LINES: usize = 60;
 
 pub fn watch(d: &Daemon, ctx: &mut Ctx, argv: &[String], out: &str, ok: bool) {
@@ -111,20 +110,28 @@ pub fn used(ctx: &mut Ctx, argv: &[String]) -> Vec<String> {
     ctx.retried.take().unwrap_or_else(|| argv.to_vec())
 }
 
-/// `-f` without words: a look command shows everything with a note, an action stops before it runs.
-fn bare_filter(ctx: &mut Ctx, call: &mut Call) -> Result<(), Fail> {
-    if call.flags.get("f") != Some(&Flag::On) {
-        return Ok(());
-    }
-    if LOOKS.contains(&call.name.as_str()) {
+/// `-f` without words: the command runs without it and says so. The action itself is clear, and refusing it cost a
+/// whole extra call.
+fn bare_filter(ctx: &mut Ctx, call: &mut Call) {
+    if call.flags.get("f") == Some(&Flag::On) {
         call.flags.remove("f");
-        ctx.note("-f had no words to look for, so this shows everything (-f \"save|draft\" keeps only those)");
+        ctx.note("-f had no words to look for, so nothing was filtered (-f \"save|draft\" keeps only those)");
+    }
+}
+
+/// `fill "A=b"; click "Save"` that arrived as one command: without this the second command is typed into the field.
+fn second_command(call: &Call) -> Result<(), Fail> {
+    if !matches!(call.name.as_str(), "fill" | "type" | "click" | "select") {
         return Ok(());
     }
-    Err(Fail::hint(
-        "-f needs the words to look for, like -f \"save|draft\"; nothing was done",
-        format!("wisply {} ... -f \"<words>\"", call.name),
-    ))
+    let starts = |w: &str| wisply_core::is_command(w) || matches!(w, "wisply" | "lighting");
+    match call.pos.windows(2).find(|w| (w[0].ends_with(';') || w[0] == "&&") && starts(&w[1])) {
+        Some(w) => Err(Fail::hint(
+            format!("this is more than one command ('{}' starts the next one); nothing was done", w[1]),
+            "wisply do 'fill \"Name=Ada\"; click \"Save\"', or quotes around a text with a ;",
+        )),
+        None => Ok(()),
+    }
 }
 
 pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, String), Fail> {
@@ -140,7 +147,8 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
     if !asks_help && wants_help(argv).is_some() {
         return Ok((Out::Text(help(Some(&call.name))?), "help".into()));
     }
-    bare_filter(ctx, &mut call)?;
+    bare_filter(ctx, &mut call);
+    second_command(&call)?;
     ctx.last_target = None;
     ctx.retried = None;
     let text = match call.name.as_str() {
@@ -403,18 +411,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_bare_filter_shows_everything_on_a_look_but_stops_an_action() {
-        let args = |a: &[&str]| a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-        let mut ctx = Ctx::scratch("s", "g");
-        let mut snap = parse(&args(&["snap", "-f"]));
-        bare_filter(&mut ctx, &mut snap).unwrap();
-        assert!(!snap.flags.contains_key("f"));
-        assert!(ctx.notes.iter().any(|n| n.contains("shows everything")), "{:?}", ctx.notes);
-        let mut click = parse(&args(&["click", "Save", "-f"]));
-        assert!(bare_filter(&mut ctx, &mut click).unwrap_err().msg.contains("nothing was done"));
-        let mut words = parse(&args(&["snap", "-f", "save|draft"]));
-        bare_filter(&mut ctx, &mut words).unwrap();
-        assert!(words.flags.contains_key("f"));
+    fn a_bare_filter_is_left_out_and_the_command_still_runs() {
+        for (argv, keeps) in
+            [(vec!["snap", "-f"], false), (vec!["click", "Save", "-f"], false), (vec!["snap", "-f", "a|b"], true)]
+        {
+            let mut ctx = Ctx::scratch("s", "g");
+            let mut call = parse(&argv.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+            bare_filter(&mut ctx, &mut call);
+            assert_eq!(call.flags.contains_key("f"), keeps, "{argv:?}");
+            assert_eq!(ctx.notes.iter().any(|n| n.contains("nothing was filtered")), !keeps, "{:?}", ctx.notes);
+        }
+    }
+
+    #[test]
+    fn a_second_command_is_never_typed_into_a_field() {
+        let check = |line: &str| second_command(&parse(&wisply_proto::words(line).unwrap()));
+        for line in ["fill \"Name=Ada\"; click \"Save\"", "fill Name=Ada ; snap", "type e5 hi && wisply press Enter"] {
+            assert!(check(line).unwrap_err().msg.contains("nothing was done"), "{line}");
+        }
+        for line in ["fill \"Note=a; open b\"", "type e5 salt; pepper", "type e5 open the door", "remember a; open b"] {
+            assert!(check(line).is_ok(), "{line}");
+        }
     }
 
     #[test]

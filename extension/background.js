@@ -137,7 +137,7 @@ async function openTab(a, tab) {
   if (nav.error && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(nav.error)) throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
   if (a.quiet) return header(tabId, { title: t.title, url: t.url });
   const narrow = !!(a.filter || a.scope);
-  const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media };
+  const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media, say: !narrow };
   let res = await page(tabId, "snap", [opts]).catch((e) => ({ error: e.message }));
   lap("snap");
   if (!narrow && !res.error && !(res.lines || []).length) {
@@ -162,7 +162,7 @@ async function history(kind, tab) {
   else await chrome.tabs.reload(tabId);
   await nav.wait(1500, LOAD_MS);
   const calm = await page(tabId, "act.settle", [300, SETTLE_MAX_MS, 0, 150], 0, 8000).catch(() => null);
-  const res = await page(tabId, "snap", [{ force: true }]);
+  const res = await page(tabId, "snap", [{ force: true, say: "start" }]);
   return formatSnap(tabId, stillBusy(calm, res), cfg.navLines);
 }
 

@@ -1,7 +1,7 @@
 (() => {
   const L = globalThis.__lt;
   if (!L || L.read) return;
-  const { S, get, ref, clean } = L;
+  const { S, get, ref, clean, trunc } = L;
 
   const visible = (el) => {
     if (!el || !el.checkVisibility || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
@@ -261,5 +261,65 @@
     return t.length > max ? t.slice(0, max - 3) + "..." : t;
   }
 
-  L.read = { visible, text, table, viewSize, frameBox, settle, calm, scrollInfo, scrollBy, visibleText, peek };
+  const SAID_SKIP = L.CONTROL + ',label,option,script,style,noscript,template,svg,[aria-hidden="true"]';
+  const SAID_BLOCK = "p,div,li,td,th,dd,dt,h1,h2,h3,h4,h5,h6,pre,blockquote,section,article,main,figcaption,caption,body";
+  const SAID_MAX = 700;
+  const SAID_START = 300;
+  const SAID_NEW = 200;
+  const SAID_MS = 20;
+
+  // The words of the page block by block, without its controls. late: the page is too big to read next to an action.
+  function blocks() {
+    const until = performance.now() + SAID_MS;
+    const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    const list = [];
+    let n, last = null, late = false;
+    while ((n = tw.nextNode()) && !(late = performance.now() > until)) {
+      const p = n.parentElement;
+      if (!p || p.closest(SAID_SKIP)) continue;
+      const el = p.closest(SAID_BLOCK);
+      if (!n.data.trim()) {
+        if (last && last.el === el) last.text += " ";
+        continue;
+      }
+      if (!visible(p)) continue;
+      const r = p.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) continue;
+      if (last && last.el === el) last.text += (/[\p{L}\p{N}]$/u.test(last.text) && /^[\p{L}\p{N}]/u.test(n.data) ? " " : "") + n.data;
+      else list.push((last = { el, text: n.data, inView: r.bottom > 0 && r.top < innerHeight }));
+    }
+    for (const b of list) b.text = clean(b.text);
+    S.words = late ? null : new Set(list.map((b) => b.text));
+    return { list, late };
+  }
+
+  // Keeps what the page says now, so fresh() can name what an action changed.
+  function hear() {
+    blocks();
+  }
+
+  // What the page says in words, which a list of controls leaves out: the answer after a form, a price, an error.
+  // A long page gives nothing here (wisply text reads it), or with start the first words in view.
+  function said(lines, start) {
+    const heads = new Set(lines.filter((l) => l[0] === "#").map((l) => l.replace(/^#+ /, "")));
+    const now = blocks();
+    const list = now.list.filter((b) => /[\p{L}\p{N}]/u.test(b.text) && !heads.has(trunc(b.text, 80)));
+    const whole = !now.late && list.reduce((n, b) => n + b.text.length + 3, 0) <= SAID_MAX;
+    if (whole) return list.map((b) => b.text).join(" | ");
+    if (!start) return "";
+    return trunc(list.filter((b) => b.inView && !(b.el && b.el.closest(L.LANDMARK))).map((b) => b.text).join(" | "), SAID_START);
+  }
+
+  // The words an action brought: "Saved", an error, a total. Numbers alone are clocks and counters.
+  function fresh() {
+    const old = S.words;
+    if (!old) return "";
+    const now = blocks();
+    if (now.late) return "";
+    const list = now.list.filter((b) => !old.has(b.text) && /\p{L}/u.test(b.text));
+    const near = list.filter((b) => b.inView);
+    return trunc((near.length ? near : list.slice(0, 3)).map((b) => b.text).join(" | "), SAID_NEW);
+  }
+
+  L.read = { visible, text, table, viewSize, frameBox, settle, calm, scrollInfo, scrollBy, visibleText, peek, hear, said, fresh };
 })();

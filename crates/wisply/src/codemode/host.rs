@@ -204,7 +204,11 @@ fn argv_of(payload: &Value) -> Result<Vec<String>, String> {
     } else if let Some(parts) = payload.get("parts").and_then(Value::as_array) {
         holes(parts)?
     } else {
-        wisply_proto::words(payload.get("line").and_then(Value::as_str).unwrap_or("").trim())?
+        let line = payload.get("line").and_then(Value::as_str).unwrap_or("");
+        match crate::line::commands(line).as_slice() {
+            [one] => crate::line::argv(one)?,
+            many => vec!["do".into(), many.join("\n")],
+        }
     };
     if argv.first().is_some_and(|a| a == "wisply" || a == "lighting") {
         argv.remove(0);
