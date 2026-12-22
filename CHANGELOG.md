@@ -31,7 +31,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The `wisply` MCP tool and code mode run several commands joined by `;` in one call and stop at the first error. Before,
   the rest of the line was typed into the field of the first command.
 - An output over 30,000 characters, which Claude Code saves to a file and shows as a 2 KB preview, arrives as its
-  important lines or as its first page with the line to go on from.
+  important lines or as its first page with the line to go on from. JSON arrives folded: its shape, the first entries of
+  each long list and how many there are.
 - The edit lock of the prompt pyramid holds back real edits of project files and little else. On 20,644 commands of
   one real week it fired 4,301 times before and 3,099 times now: scratch folders named by a variable or reached with
   `cd` stay open, a copy counts by where it goes, and `wisply pyramid ok` may stand in the same command as the first
