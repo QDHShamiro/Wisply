@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::check::{self, Key, Place, Said};
-use super::flash::{self, Def};
+use super::search::block::{indent, name as function};
+use super::search::{Line, Search};
 
 const CODE_LINES: usize = 40;
 const CODE_CHARS: usize = 3000;
@@ -32,15 +33,6 @@ const DECIDES: &str = "when whether if unless until why limit limits limited thr
 /// Words that carry on the block above them at the same depth.
 const GO_ON: [&str; 8] = ["else", "elif", "elsif", "except", "catch", "finally", "where", "end"];
 
-static FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r#"^\s*(?:[\w"]+(?:\([^)]*\))?\s+)*(?:fn|def|function\*?|func|fun)\s+(?:\([^)]*\)\s*|<[^>]*>\s*)?"#,
-        r"(?:[\w<>?]+[.:])?(\w+)\s*(?:[(<\[:=]|$)",
-        r"|^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|override|async)\s+)+",
-        r"(?:[\w<>\[\],.?]+\s+)*(\w+)\s*\("
-    ))
-    .expect("function pattern")
-});
 static CONDITION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^\s*(?:\}\s*)?(?:else\s+)?(?:if|elif|elsif|unless|while|when|guard|switch|match|case)\b|\belse\s*\{|=>\s*\{?$",
@@ -84,16 +76,6 @@ impl Files<'_> {
 pub fn asks_when(question: &str) -> bool {
     let low = question.to_lowercase();
     low.split(|c: char| !c.is_alphanumeric()).any(|word| DECIDES.split(' ').any(|d| d == word))
-}
-
-fn indent(line: &str) -> usize {
-    line.len() - line.trim_start().len()
-}
-
-/// The name of the function whose first line this is.
-pub fn function(line: &str) -> Option<&str> {
-    let caps = FUNCTION.captures(line)?;
-    caps.get(1).or_else(|| caps.get(2)).map(|m| m.as_str())
 }
 
 fn goes_on(line: &str) -> bool {
@@ -148,22 +130,9 @@ fn functions(first: &Place, lines: &[String]) -> Vec<String> {
     around.filter_map(|(i, _)| function(&lines[i])).take(1).map(str::to_string).collect()
 }
 
-/// The callers in a `wisply code <name>` reply, tests left out.
-pub fn callers(reply: &str) -> Vec<Key> {
-    let rows = reply.lines().skip_while(|l| !l.starts_with("called from")).skip(1);
-    rows.filter(|l| !l.ends_with("[test]"))
-        .filter_map(|l| {
-            let (at, who) = l.trim().split_once(" in ").unwrap_or((l.trim(), ""));
-            let (path, nums) = at.rsplit_once(':')?;
-            let line = nums.split(',').next()?.parse().ok()?;
-            Some(Key { path: path.to_string(), line, code: who.to_string() })
-        })
-        .collect()
-}
-
-/// The map knows calls only by name. When several functions share it, the call must stand in the same file or
+/// Calls are found by name alone. When several functions share it, the call must stand in the same file or
 /// name the file or type it means (`focus::put_back`, `index.refresh`).
-fn meant(name: &str, defs: &[Def], home: &str, call: &Key, text: &str) -> bool {
+fn meant(name: &str, defs: &[Line], home: &str, call: &Line, text: &str) -> bool {
     if defs.len() < 2 {
         return true;
     }
@@ -174,22 +143,21 @@ fn meant(name: &str, defs: &[Def], home: &str, call: &Key, text: &str) -> bool {
         return call.path == home;
     }
     let mut parts = home.rsplit(['/', '.']).skip(1).filter(|p| !["mod", "index", "__init__"].contains(p));
-    let types = defs.iter().filter(|d| d.path == home).map(|d| d.parent.as_str());
+    let types = defs.iter().filter(|d| d.path == home).map(|d| d.inside.as_str());
     parts.next().into_iter().chain(types).any(|o| o.to_lowercase() == owner)
 }
 
 /// The lines outside tests that call into the first place.
-fn calls(first: &Place, files: &mut Files, map: impl Fn(&str) -> Option<String>) -> Vec<Key> {
+fn calls(first: &Place, files: &mut Files, search: &Search) -> Vec<Key> {
     let mut out = Vec::new();
-    for name in functions(first, files.lines(&first.path)) {
-        let Some(reply) = map(&name) else { break };
-        let defs = flash::defs(&reply, true);
-        for call in callers(&reply) {
-            let text = files.lines(&call.path).get(call.line.wrapping_sub(1)).cloned().unwrap_or_default();
-            let own = (first.start..=first.end).contains(&call.line) || call.code == name;
+    let names = functions(first, files.lines(&first.path));
+    for (name, uses) in names.iter().zip(search.uses(&names)) {
+        for call in uses.calls {
+            let text = files.lines(&call.path).get(call.line - 1).cloned().unwrap_or_default();
+            let own = (first.start..=first.end).contains(&call.line) || call.inside == *name;
             let other = call.path != first.path || !own;
-            if other && text.contains(&name) && meant(&name, &defs, &first.path, &call, &text) {
-                out.push(call);
+            if other && meant(name, &uses.defs, &first.path, &call, &text) {
+                out.push(Key { path: call.path, line: call.line, code: call.inside });
             }
         }
     }
@@ -278,8 +246,8 @@ fn conditions(said: &Said, files: &mut Files) -> Vec<Key> {
 }
 
 /// Adds the code of the first place, its callers and, when the question asks for a condition, what decides about
-/// them. `map` answers a name like `wisply code <name>` does, or not at all.
-pub fn add(said: &mut Said, question: &str, root: &Path, map: impl Fn(&str) -> Option<String>) {
+/// them. Without a `search` there are no callers.
+pub fn add(said: &mut Said, question: &str, root: &Path, search: Option<&Search>) {
     let Some(first) = said.places.first().cloned() else { return };
     let mut files = Files { root, read: HashMap::new() };
     let lines = files.lines(&first.path);
@@ -287,7 +255,7 @@ pub fn add(said: &mut Said, question: &str, root: &Path, map: impl Fn(&str) -> O
         return;
     }
     said.around.code = block(&first, lines);
-    let mut calls = calls(&first, &mut files, map);
+    let mut calls = search.map(|search| calls(&first, &mut files, search)).unwrap_or_default();
     if calls.len() <= CALLERS_MAX {
         said.around.callers_left = calls.len().saturating_sub(CALLERS_SHOWN);
         calls.truncate(CALLERS_SHOWN);

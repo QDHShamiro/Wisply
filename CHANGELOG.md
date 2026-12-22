@@ -37,6 +37,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply doctor` wraps its lines at the width of the terminal, with the text under the text.
 - The session start of an installed plugin runs without Git Bash too, like the other hooks since 5.7.0. A small hook
   beside it puts the shell form back when the program is missing.
+- `wisply scout` answers in about 5 seconds instead of 15. Wisply searches the project by itself and the helper only
+  decides what answers the question; before, the helper ran every grep and read on its own. The callers under the
+  answer come from the same search, so they no longer wait for a code map and appear for most answers.
+  The start text asks for the question in English, like the names in the code: of the same 28 questions 25 to 27
+  found their place in English and 23 to 26 in German.
+- `wisply scout` also shows its helper the files that are named after a word of the question. Code often says it with
+  other words ("cut" and "big" where the question says "truncate" and "large"), and then the words alone found the
+  wrong place: six wordings of one such question were right in 5 of 24 runs before and in 18 of 18 with it.
+- `wisply scout --dir <folder>` stays in that folder. Below a bigger project it searched the whole project before. Asked
+  from outside of a project, it takes the one the question names and says which.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
   the memory bench this hides none of 169 right answers and more than half of the wrong ones.
 - The memory line in CLAUDE.md asks for `recall` when a task builds on earlier decisions, fixes or habits and no longer

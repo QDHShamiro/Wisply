@@ -1,21 +1,22 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
-//! unchanged, the code map for a one-name "where is X", else a cheap helper (Haiku or Codex, read-only) that
-//! searches in parallel. Its places and key lines are checked against the files before they go back, together with
-//! the code of the first place and the lines that call it.
+//! unchanged, the code map for a one-name "where is X", else a cheap helper: Haiku reads what Wisply's own search
+//! finds, Codex searches by itself, read-only. The places and key lines are checked against the files before they go
+//! back, together with the code of the first place and the lines that call it.
 
 mod around;
 mod ask;
 pub(crate) mod check;
 mod flash;
 mod memory;
+mod place;
+mod search;
 #[cfg(test)]
 mod tests;
 
-use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
@@ -25,9 +26,11 @@ use serde_json::{Value, json};
 use wisply_core::Fail;
 
 use check::Said;
+use search::Search;
 
 const TIMEOUT: (u64, u64, u64) = (10, 90, 300);
-const NOTE_WAIT: Duration = Duration::from_secs(4);
+/// Keeping an answer takes 0.1 s; the caller does not wait for a daemon that is busy.
+const NOTE_WAIT: Duration = Duration::from_millis(1500);
 const NOTE_PLACES: usize = 5;
 const NOTE_CHARS: usize = 700;
 const QUESTION_CHARS: usize = 400;
@@ -37,11 +40,12 @@ pub const TRIPS_SAVED: f64 = 4.6;
 pub const TRIP_USD: f64 = 0.105;
 
 pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
-Finds where and how something is done in this code in one call: a cheap helper (Haiku, or Codex) searches in
-parallel and sends back file:line places and the key lines, each checked against the files, with the code of the
-first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map without AI, and an
-answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of grep/read calls;
-read a place it names only when its code is not shown or you want to edit it.";
+Finds where and how something is done in this code in one call: Wisply searches, a cheap helper (Haiku, or Codex)
+picks what answers the question, and back come file:line places and the key lines, each checked against the files,
+with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map
+without AI, and an answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of
+grep/read calls; read a place it names only when its code is not shown or you want to edit it. Ask in English, like
+the names in the code. --dir searches in that folder alone; outside of a project it takes the one the question names.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
@@ -94,18 +98,6 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// The project folder for `--dir` or the current folder.
-fn root_for(dir: Option<&str>) -> Result<PathBuf, String> {
-    let base = match dir {
-        Some(d) => PathBuf::from(d),
-        None => env::current_dir().map_err(|e| format!("no current folder ({e})"))?,
-    };
-    if !base.is_dir() {
-        return Err(format!("{} is not a folder", base.display()));
-    }
-    Ok(wisply_memory::root_of(&base).unwrap_or(base))
-}
-
 struct Run<'a> {
     home: &'a Path,
     started: Instant,
@@ -156,12 +148,6 @@ fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>)
     if code == 0 { id } else { old }
 }
 
-/// Asks the code map for one name, all look-ups together within its time.
-fn map_of<'a>(home: &'a Path, root: &'a Path) -> impl Fn(&str) -> Option<String> + 'a {
-    let until = flash::until();
-    move |name| flash::ask_map(home, root, name, until)
-}
-
 fn show(text: &str) -> ExitCode {
     println!("{text}");
     let _ = std::io::stdout().flush();
@@ -189,13 +175,18 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         Ok(ask) => ask,
         Err(why) => return usage(&why),
     };
-    let root = match root_for(ask.dir.as_deref()) {
-        Ok(root) => root,
-        Err(why) => return usage(&why),
+    let place = match place::find(home, &ask) {
+        Ok(place) => place,
+        Err(fail) => {
+            eprintln!("{}", fail.text());
+            return ExitCode::from(2);
+        }
     };
+    let (root, asked) = (place.root.clone(), place.asked(&ask.question));
+    let show = |text: &str| show(&place.told(text));
     let run = Run { home, started: Instant::now() };
     if !ask.fresh
-        && let Some(text) = memory::find(home, &root, &ask.question)
+        && let Some(text) = memory::find(home, &root, &asked)
     {
         run.log("memory", None, 0.0);
         return show(&format!("{text}\n(scout: from memory, its files are unchanged; --fresh asks again)"));
@@ -203,8 +194,9 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let names = flash::names(&ask.question);
     if !ask.fresh && flash::plain(&ask.question, &names) {
         let map = flash::exact(home, &root, &names, flash::until());
-        if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root) {
-            around::add(&mut said, &ask.question, &root, map_of(home, &root));
+        let inside = |said: &Said| said.places.iter().all(|p| p.path.starts_with(&place.within));
+        if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root).filter(inside) {
+            around::add(&mut said, &ask.question, &root, Search::new(&root, &place.within).as_ref());
             run.log("flash", Some(&said), 0.0);
             return show(&check::render(&said, "(scout: code map, no AI)"));
         }
@@ -215,7 +207,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         map.near = flash::near(home, &root, &ask.question, until);
         flash::hints(&map)
     };
-    let got = match ask::run(home, &root, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
+    let got = match ask::run(home, &place, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,
         Err(why) => {
             run.log("none", None, 0.0);
@@ -223,16 +215,17 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut said = check::verify(&got.seen.answer, &root);
-    around::add(&mut said, &ask.question, &root, map_of(home, &root));
+    let search = got.search.or_else(|| Search::new(&root, &place.within));
+    let mut said = check::verify(&got.seen.answer, &root, search.as_ref());
+    around::add(&mut said, &ask.question, &root, search.as_ref());
     run.log(got.by, Some(&said), got.seen.cost);
     let footer = helper_footer(got.by, got.ms, &got.seen, &said);
     let body = check::render(&said, "");
     let shown = show(&check::render(&said, &footer));
     if said.whole() {
-        let old = memory::note_of(home, &root, &ask.question);
+        let old = memory::note_of(home, &root, &asked);
         let id = note(home, &root, &ask.question, &said, old);
-        memory::keep(home, &root, &ask.question, &body, &said.files(), id, now());
+        memory::keep(home, &root, &asked, &body, &said.files(), id, now());
     }
     shown
 }

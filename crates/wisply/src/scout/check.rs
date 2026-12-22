@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use super::around::Around;
+use super::search::Search;
 
 pub const PLACES_MAX: usize = 6;
 pub const KEYS_MAX: usize = 8;
@@ -187,14 +188,17 @@ fn place(line: &str) -> Option<(String, usize, usize, String)> {
     Some((path.to_string(), start, end, what.to_string()))
 }
 
-/// `path:15: code`, also `path:15 code`.
+/// `path:15: code`, also `path:15 code`, and `path:15` alone from a helper that saw numbered lines.
 fn key(line: &str) -> Option<(String, usize, String)> {
     let text = bare(line).trim_start_matches('`');
     let mut from = 0;
     while let Some(at) = text[from..].find(':').map(|i| i + from) {
         let digits: String = text[at + 1..].chars().take_while(char::is_ascii_digit).collect();
         let after = &text[at + 1 + digits.len()..];
-        let parted = after.starts_with(':') || after.starts_with(char::is_whitespace) || after.starts_with('`');
+        // Of a range only its first line counts, whatever is said about it.
+        let range = after.strip_prefix('-').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        let after = if range { "" } else { after };
+        let parted = after.is_empty() || after.starts_with([':', '`']) || after.starts_with(char::is_whitespace);
         if !digits.is_empty() && parted {
             let path = text[..at].trim_matches('`').to_string();
             let code = after.trim_start_matches(':').trim().trim_matches('`').trim();
@@ -203,6 +207,12 @@ fn key(line: &str) -> Option<(String, usize, String)> {
         from = at + 1;
     }
     None
+}
+
+/// The line a number names, when there is something on it.
+fn filled(lines: &[String], at: usize) -> Option<usize> {
+    let i = at.checked_sub(1)?;
+    lines.get(i).filter(|l| !l.trim().is_empty()).map(|_| i)
 }
 
 /// The answer as the helper wrote it, before any file is looked at. Text without any of the headers is
@@ -272,14 +282,15 @@ pub fn find_line(lines: &[String], said: usize, code: &str) -> Option<usize> {
 }
 
 /// Checks the parsed places and key lines against the files under `root`.
-pub fn verify(text: &str, root: &Path) -> Said {
+pub fn verify(text: &str, root: &Path, search: Option<&Search>) -> Said {
     let (mut said, places, keys) = parse(text);
     let mut files: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut read = |path: &str| -> Option<Vec<String>> {
         files.entry(path.to_string()).or_insert_with(|| lines_of(root, path)).clone()
     };
     let all: OnceCell<Vec<String>> = OnceCell::new();
-    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(|| project_files(root))));
+    let files = || search.map_or_else(|| project_files(root), |search| search.files.clone());
+    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(files)));
     for line in places {
         let Some((raw, start, end, what)) = place(&line) else { continue };
         let checked = locate(&raw).and_then(|path| {
@@ -304,7 +315,7 @@ pub fn verify(text: &str, root: &Path) -> Said {
         let Some((raw, at, code)) = key(&line) else { continue };
         let checked = locate(&raw).and_then(|path| {
             let lines = read(&path)?;
-            let i = find_line(&lines, at, &code)?;
+            let i = if code.is_empty() { filled(&lines, at)? } else { find_line(&lines, at, &code)? };
             Some(Key { path, line: i + 1, code: cut(&lines[i], CODE_CHARS) })
         });
         match checked {

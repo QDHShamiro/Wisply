@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::check::{self, Key, Place, Said};
 use super::flash::{self, Def, Map};
-use super::{TIMEOUT, around, ask, memory, parse, stats};
+use super::{Search, TIMEOUT, around, ask, memory, parse, search, stats};
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_string()).collect()
@@ -53,7 +53,7 @@ fn verify_keeps_only_what_the_files_hold_and_fixes_near_line_numbers() {
          ./src/proxy.rs:3: `fn retry(model: &str) {{`\nsrc/proxy.rs:1: let x = 1;\nsrc/proxy.rs:2: fn invented() {{}}\n\
          src/proxy.rs:30: use std::io;\nMISSING: none"
     );
-    let said = check::verify(&answer, &root);
+    let said = check::verify(&answer, &root, None);
     assert_eq!(said.answer, "The retry calls send with sonnet. more words");
     assert_eq!(
         said.places,
@@ -230,40 +230,35 @@ fn gated(tag: &str) -> PathBuf {
         "/// Cuts.\npub fn shorten(text: &str) -> String {\n    text.chars().take(9).collect()\n}\n\nfn other() {}\n";
     let gate = "use crate::cut::shorten;\n\nconst SIZE_MIN: usize = 900;\n\npub fn reply(text: &str, on: bool) -> String {\n    \
                 let text = text.trim();\n    if !on || text.len() < SIZE_MIN {\n        return text.to_string();\n    }\n    \
-                shorten(text)\n}\n";
+                shorten(text)\n}\n\n#[cfg(test)]\nmod tests {\n    fn it_cuts() {\n        shorten(\"x\");\n    }\n}\n";
     fs::write(root.join("src/cut.rs"), cut).unwrap();
     fs::write(root.join("src/gate.rs"), gate).unwrap();
     root
 }
 
-fn gated_map(name: &str) -> Option<String> {
-    let calls =
-        "called from (3):\n  src/cut.rs:3 in shorten\n  src/gate.rs:10 in reply\n  src/gate.rs:40 in it_cuts [test]";
-    (name == "shorten").then(|| format!("defined:\n  src/cut.rs:2-4 fn shorten\n{calls}"))
-}
-
 #[test]
 fn the_first_place_comes_with_its_code_and_callers() {
     let root = gated("code");
-    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root);
-    around::add(&mut said, "where is a text cut", &root, gated_map);
+    let mut said =
+        check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2\nKEY LINES:\nsrc/cut.rs:3: text.chars()", &root, None);
+    around::add(&mut said, "where is a text cut", &root, Search::new(&root, "").as_ref());
     assert_eq!(
         check::render(&said, "(scout: test)"),
         "ANSWER: a\nPLACES:\nsrc/cut.rs:2\nCODE src/cut.rs:2-4:\npub fn shorten(text: &str) -> String {\n    \
          text.chars().take(9).collect()\n}\nCALLED FROM: src/gate.rs:10 in reply\n(scout: test)"
     );
     assert_eq!(said.files(), ["src/cut.rs", "src/gate.rs"], "a changed caller asks again");
-    let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root);
-    around::add(&mut alone, "where is a text cut", &root, |_| None);
-    assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no map, still the code");
+    let mut alone = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2", &root, None);
+    around::add(&mut alone, "where is a text cut", &root, None);
+    assert!(alone.around.code.is_some() && alone.around.callers.is_empty(), "no search, still the code");
     fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_question_for_a_condition_gets_the_check_before_the_call_and_its_limit() {
     let root = gated("when");
-    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root);
-    around::add(&mut said, "from what size is a text cut", &root, gated_map);
+    let mut said = check::verify("ANSWER: a\nPLACES:\nsrc/cut.rs:2-4", &root, None);
+    around::add(&mut said, "from what size is a text cut", &root, Search::new(&root, "").as_ref());
     let text = check::render(&said, "");
     let conditions =
         "CONDITIONS THERE:\nsrc/gate.rs:7: if !on || text.len() < SIZE_MIN {\nsrc/gate.rs:10: shorten(text)\n";
@@ -279,8 +274,8 @@ fn a_long_first_place_shows_no_code() {
     fs::write(root.join("src/a.rs"), long(39)).unwrap();
     fs::write(root.join("src/b.rs"), long(38)).unwrap();
     let code = |answer: &str| {
-        let mut said = check::verify(answer, &root);
-        around::add(&mut said, "where is it", &root, |_| None);
+        let mut said = check::verify(answer, &root, None);
+        around::add(&mut said, "where is it", &root, None);
         said.around.code.map(|b| (b.start, b.end))
     };
     assert_eq!(code("PLACES:\nsrc/a.rs:1"), Some((1, 1)));
@@ -313,11 +308,15 @@ fn functions_are_read_in_several_languages() {
         ("func (s *Server) ReadEvent(w io.Writer) {", "ReadEvent"),
         ("    public static List<String> readEvent(int x) {", "readEvent"),
         ("    override fun readEvent(x: Int) {", "readEvent"),
+        ("export const readEvent = async (x) => {", "readEvent"),
+        ("  readEvent: function (x) {", "readEvent"),
+        ("static int read_event(struct ev *e)", "read_event"),
+        ("void Loop::readEvent(int x) {", "readEvent"),
     ] {
-        assert_eq!(around::function(line), Some(name), "{line}");
+        assert_eq!(search::block::name(line), Some(name), "{line}");
     }
     for line in ["    return read_event(x);", "    let f = read_event(x);", "// the fn that reads"] {
-        assert_eq!(around::function(line), None, "{line}");
+        assert_eq!(search::block::name(line), None, "{line}");
     }
 }
 
@@ -344,7 +343,7 @@ fn questions_for_a_condition_are_told_from_the_others() {
 fn places_that_are_not_listed_are_named_in_one_line() {
     let root = project("more");
     let rows: String = (1..=7).map(|i| format!("src/proxy.rs:{i}\n")).collect();
-    let said = check::verify(&format!("ANSWER: a\nPLACES:\n{rows}src/proxy.rs:2-4\nsrc/proxy.rs:1\n"), &root);
+    let said = check::verify(&format!("ANSWER: a\nPLACES:\n{rows}src/proxy.rs:2-4\nsrc/proxy.rs:1\n"), &root, None);
     assert_eq!((said.places.len(), said.dropped), (6, 0));
     let text = check::render(&said, "");
     assert!(text.ends_with("src/proxy.rs:6\n+2 more places: src/proxy.rs:7, src/proxy.rs:2-4"), "{text}");
@@ -360,12 +359,15 @@ fn a_shortened_path_counts_when_only_one_file_ends_with_it() {
     }
     fs::write(root.join("src/a/deep/only.rs"), "fn only() {}\n").unwrap();
     let answer = "ANSWER: a\nPLACES:\ndeep/only.rs:1\ndeep/mod.rs:1\nly.rs:1\nKEY LINES:\nonly.rs:1: fn only() {}";
-    assert_eq!(check::verify(answer, &root).dropped, 4, "no project, no search for files");
+    assert_eq!(check::verify(answer, &root, None).dropped, 4, "no project, no search for files");
+    let found = |said: Said| {
+        let paths: Vec<&str> = said.places.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["src/a/deep/only.rs"]);
+        assert_eq!((said.keys.len(), said.dropped), (1, 2), "two files end with deep/mod.rs, none with /ly.rs");
+    };
+    found(check::verify(answer, &root, Search::new(&root, "").as_ref()));
     fs::write(root.join("Cargo.toml"), "").unwrap();
-    let said = check::verify(answer, &root);
-    let paths: Vec<&str> = said.places.iter().map(|p| p.path.as_str()).collect();
-    assert_eq!(paths, ["src/a/deep/only.rs"]);
-    assert_eq!((said.keys.len(), said.dropped), (1, 2), "two files end with deep/mod.rs, none with /ly.rs");
+    found(check::verify(answer, &root, None));
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -400,4 +402,60 @@ fn the_map_gets_two_seconds_at_most() {
     let home = scratch("map-home");
     assert_eq!(flash::ask_map(&home, &home, "retry", Instant::now()), None, "no look-up once the time is over");
     fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_key_line_can_be_only_its_number() {
+    let root = project("numbers");
+    fs::write(root.join("src/n.rs"), "fn a() {\n    let limit = 3;\n\n    go(limit);\n}\n").unwrap();
+    let said = check::verify(
+        "ANSWER: x\nPLACES:\nsrc/n.rs:1-5  all\nKEY LINES:\nsrc/n.rs:2\n- `src/n.rs:4-5`\nsrc/n.rs:3\nsrc/n.rs:99\nMISSING: none",
+        &root,
+        None,
+    );
+    let keys: Vec<(usize, &str)> = said.keys.iter().map(|k| (k.line, k.code.as_str())).collect();
+    assert_eq!(keys, [(2, "let limit = 3;"), (4, "go(limit);")]);
+    assert_eq!(said.dropped, 2, "an empty line and one behind the end prove nothing");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_question_from_nowhere_goes_to_the_project_it_names() {
+    let base = scratch("place");
+    let (shop, notes) = (base.join("ShopKeeper"), base.join("notes"));
+    for dir in [&shop, &notes, &base.join("shopkeeper-copy")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let known = [shop.clone()];
+    let ask = |from: &PathBuf, user: Option<&PathBuf>, question: &str| {
+        super::place::choose(from.clone(), user.map(PathBuf::as_path), question, &known)
+            .map(|p| (p.root.clone(), p.other))
+            .map_err(|e| e.text())
+    };
+    assert_eq!(ask(&notes, None, "where does shopkeeper-core buy?"), Ok((shop.clone(), true)));
+    let why = ask(&notes, None, "where is the price set?").unwrap_err();
+    assert!(why.contains("is no project with code") && why.contains("ShopKeeper"), "{why}");
+    fs::write(notes.join("a.py"), "price = 3\n").unwrap();
+    assert_eq!(ask(&notes, None, "where is the price set?"), Ok((notes.clone(), false)));
+    assert!(ask(&notes, Some(&notes), "where is the price set?").is_err(), "never a whole home folder");
+    let copy = base.join("shopkeeper-copy");
+    fs::write(copy.join("a.py"), "price = 3\n").unwrap();
+    assert_eq!(ask(&copy, None, "where does ShopKeeper set the price?"), Ok((copy.clone(), false)));
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn a_named_folder_is_searched_alone_and_its_paths_start_at_the_project() {
+    let base = scratch("within");
+    fs::create_dir_all(base.join(".git")).unwrap();
+    let place = |dir: PathBuf| {
+        let ask = parse(&["--dir".into(), dir.to_string_lossy().into_owned(), "where is the price set".into()]);
+        super::place::find(&base, &ask.unwrap()).unwrap()
+    };
+    let (all, src) = (place(base.clone()), place(base.join("src").join("..").join("src")));
+    assert_eq!((all.within.as_str(), src.within.as_str()), ("", "src/"));
+    assert_eq!(all.root, src.root);
+    assert!(src.told("x").starts_with("in ") && src.told("x").ends_with(":\nx"), "the caller stands somewhere else");
+    assert_ne!(all.asked("where"), src.asked("where"), "one kept answer each");
+    let _ = fs::remove_dir_all(base);
 }

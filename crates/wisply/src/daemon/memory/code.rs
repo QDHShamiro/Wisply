@@ -78,6 +78,20 @@ fn active(home: &Path) -> Map<String, Value> {
     all.into_iter().filter(|(_, at)| at.as_f64().is_some_and(|t| now - t < ACTIVE_DAYS * 86400.0)).collect()
 }
 
+/// The projects whose map was used lately and that are still there, the last one first.
+pub fn recent(home: &Path) -> Vec<PathBuf> {
+    let at = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let mut all: Vec<(String, f64)> = active(home).iter().map(|(root, v)| (root.replace('\\', "/"), at(v))).collect();
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in all.into_iter().map(|(root, _)| PathBuf::from(root)).filter(|root| root.is_dir()) {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 fn used(home: &Path, root: &Path) {
     let mut all = active(home);
     all.insert(root.to_string_lossy().into_owned(), json!(wisply_memory::now()));

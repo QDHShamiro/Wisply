@@ -1,6 +1,6 @@
-//! One run of the cheap helper: `claude -p` on Haiku with only Read, Glob and Grep, or `codex exec` in its
-//! read-only sandbox. The question goes in on stdin at once and the code map's hints after it; the event stream
-//! is read for the answer and the cost.
+//! One run of the cheap helper. On Haiku it has no tools: Wisply searches the code (`search`) and sends the
+//! functions that hit, the helper names what else it wants to see and then the places. Codex, and Haiku where
+//! there is nothing to search or the talk ends without an answer, search by themselves, read-only.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::place::Place;
+use super::search::{LINES_MAX, Search};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
 
@@ -20,8 +22,40 @@ const POLL: Duration = Duration::from_millis(100);
 const DRAIN: Duration = Duration::from_secs(3);
 const ERR_BYTES: u64 = 16 * 1024;
 const ERR_CHARS: usize = 300;
+/// How often the helper may ask to see more code before it has to answer.
+const LOOKS: u32 = 3;
 
-/// The helper's rules; the answer shape is what `check::verify` reads.
+/// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
+pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
+places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
+with numbered lines.
+
+Message 1 has the question, the files and the first hits of a plain word search, which can be wrong or incomplete.
+When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
+nothing else, each line one of
+- a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
+config keys the way a programmer of this project would write them, several variants, the most telling first, no \
+everyday words
+- path:start-end to see these lines
+- file: path to see what a file or folder holds
+Ask for everything you may need at once; at most 3 times.
+
+Answer in exactly this format:
+ANSWER: <1-2 sentences that answer the question with the real values>
+PLACES:
+<path>:<start>-<end>  <what is there, max 10 words>
+(1 to 5 places, whole range for a function. When the question asks when, how often, from what limit or on what \
+condition something happens, the first place is the one that decides, before the function that does the work)
+KEY LINES:
+<path>:<line>
+(the 1 to 6 lines that prove the answer, numbers only)
+MISSING: none
+
+Only lines you saw; a wrong place is worse than a missing one. Look for every part of the question that has no \
+place yet before you answer. MISSING is only for a part you looked for and did not find; function bodies, callers or \
+details you did not read are not missing. Most answers end with MISSING: none.";
+
+/// The rules for the helper that searches by itself.
 pub const RULES: &str = "You are a code scout. Another AI asked a question about the code in the current folder. \
 Find the exact places fast and answer with as little text as possible.
 
@@ -57,6 +91,8 @@ pub struct Got {
     pub by: &'static str,
     pub seen: Seen,
     pub ms: u64,
+    /// What Wisply searched with, when it did.
+    pub search: Option<Search>,
 }
 
 /// The code map hints, as they follow the question.
@@ -78,18 +114,38 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
     tell
 }
 
-fn command(by: &str, exe: &Path, root: &Path) -> Command {
+/// How the helper works: it talks with `search`, or it has tools to search with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Talk,
+    Tools,
+    Codex,
+}
+
+impl Way {
+    fn by(self) -> &'static str {
+        if self == Self::Codex { "codex" } else { "claude" }
+    }
+}
+
+fn command(way: Way, exe: &Path, root: &Path) -> Command {
     let mut cmd = Command::new(exe);
-    if by == "codex" {
+    if way == Way::Codex {
         cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"])
             .args(["-c", "model_reasoning_effort=\"low\"", "-C"])
             .arg(root)
             .arg("-");
+        return cmd;
+    }
+    cmd.args(["-p", "--model", "haiku", "--effort", "low", "--output-format", "stream-json", "--verbose"])
+        .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
+        .args(["--max-budget-usd", BUDGET_USD]);
+    if way == Way::Talk {
+        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt", TALK]);
+        cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
     } else {
-        cmd.args(["-p", "--model", "haiku", "--effort", "low", "--output-format", "stream-json", "--verbose"])
-            .args(["--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"])
-            .args(["--permission-mode", "dontAsk", "--max-budget-usd", BUDGET_USD])
-            .args(["--tools", TOOLS, "--allowedTools", TOOLS, "--system-prompt", RULES]);
+        cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
+            .args(["--system-prompt", RULES]);
     }
     cmd
 }
@@ -103,6 +159,8 @@ struct Live {
     input: Option<mpsc::Sender<String>>,
     seen: Arc<Mutex<Seen>>,
     err: Arc<Mutex<String>>,
+    /// Every finished reply of the helper.
+    told: mpsc::Receiver<String>,
     /// One message from each reader once its pipe is closed.
     done: mpsc::Receiver<()>,
 }
@@ -116,24 +174,33 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>, sent: mpsc::Sender<()>, wor
     });
 }
 
-fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, question: &str) -> Result<Live, String> {
-    let mut cmd = command(by, exe, root);
+/// Starts the helper; one that talks runs outside of the project, so it loads nothing but its rules.
+fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Result<Live, String> {
+    let mut cmd = command(way, exe, root);
     helper::clean_env(home, &mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
-    cmd.current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let own = home.join("scout");
+    let talks = way == Way::Talk && std::fs::create_dir_all(&own).is_ok();
+    cmd.current_dir(if talks { &own } else { root })
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     crate::v2::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("could not start {} ({e})", exe.display()))?;
-    let rules = if by == "codex" { format!("{RULES}\n\n") } else { String::new() };
-    let input = child.stdin.take().map(|pipe| feed(pipe, format!("{rules}Question: {}", question.trim())));
+    let input = child.stdin.take().map(|pipe| feed(pipe, first));
     let (seen, err) = (Arc::new(Mutex::new(Seen::default())), Arc::new(Mutex::new(String::new())));
     let (sent, done) = mpsc::channel::<()>();
+    let (tell, told) = mpsc::channel::<String>();
     let to = Arc::clone(&seen);
     reader(child.stdout.take(), sent.clone(), move |out| {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             if let (Ok(event), Ok(mut seen)) = (serde_json::from_str::<Value>(&line), to.lock()) {
                 helper::read_event(&mut seen, &event);
+                if event["type"] == "result" {
+                    let _ = tell.send(seen.answer.clone());
+                }
             }
         }
     });
@@ -145,7 +212,7 @@ fn start(home: &Path, root: &Path, by: &'static str, exe: &Path, question: &str)
             *e = text;
         }
     });
-    Ok(Live { child, input, seen, err, done })
+    Ok(Live { child, input, seen, err, told, done })
 }
 
 fn wait(child: &mut Child, deadline: Instant) -> &'static str {
@@ -159,23 +226,138 @@ fn wait(child: &mut Child, deadline: Instant) -> &'static str {
     }
 }
 
-/// Runs the helper in `root` and waits at most `limit`; an error says why there is no answer. The helper starts
-/// up while `hints` asks the code map.
+/// What the helper wants to see before it answers; nothing when its reply is the answer.
+fn asked(reply: &str) -> Option<Vec<&str>> {
+    let (_, lines) = reply.split_once("LOOK:").filter(|_| !reply.contains("PLACES"))?;
+    Some(lines.lines().filter(|l| !l.trim().is_empty()).take(LINES_MAX).collect())
+}
+
+/// A message to the helper as one line of its input.
+fn message(text: &str) -> String {
+    format!("{}\n", json!({"type": "user", "message": {"role": "user", "content": text}}))
+}
+
+/// Shows the helper what it asks for until its reply is the answer; says how many searches that took.
+fn talk(
+    look: &mut impl FnMut(&[&str]) -> String,
+    input: &mpsc::Sender<String>,
+    told: &mpsc::Receiver<String>,
+    until: Instant,
+) -> Result<u32, &'static str> {
+    let mut searches = 1;
+    for round in 1..=LOOKS + 1 {
+        let left = until.saturating_duration_since(Instant::now());
+        let reply = told.recv_timeout(left).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => "time",
+            mpsc::RecvTimeoutError::Disconnected => "ended",
+        })?;
+        let Some(lines) = asked(&reply) else { return Ok(searches) };
+        searches += u32::try_from(lines.len()).unwrap_or(0);
+        let now = if round >= LOOKS { "\n\nAnswer now." } else { "" };
+        let _ = input.send(message(&format!("{}{now}", look(&lines))));
+    }
+    Err("lost")
+}
+
+/// The helper without tools. `Ok(None)` when it gave no answer that way and should search by itself.
+fn converse(
+    home: &Path,
+    place: &Place,
+    exe: &Path,
+    question: &str,
+    until: Instant,
+) -> Result<Option<(Seen, Search)>, String> {
+    let (tell, search) = mpsc::channel();
+    let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
+    thread::spawn(move || {
+        let found = Search::new(&root, &within).map(|mut search| {
+            let first = search.first(&words);
+            (search, first)
+        });
+        let _ = tell.send(found);
+    });
+    let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
+    let (mut end, mut used) = ("none", None);
+    if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
+        let names = search.names();
+        let _ = input.send(message(&format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}")));
+        match talk(&mut |lines| search.look(lines), &input, &live.told, until) {
+            Ok(searches) => {
+                end = "answered";
+                if let Ok(mut seen) = live.seen.lock() {
+                    seen.steps = searches;
+                }
+            }
+            Err(why) => end = why,
+        }
+        used = Some(search);
+        // It waits for the next message now, so it is stopped before it starts to tidy up.
+        stop(&mut live.child);
+    } else {
+        stop(&mut live.child);
+    }
+    let seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
+    match end {
+        "time" => Err("the claude helper ran out of time".into()),
+        "ended" => {
+            let _ = live.done.recv_timeout(DRAIN);
+            let said = live.err.lock().map(|e| last_line(&e)).unwrap_or_default();
+            Err(format!("the claude helper ended without an answer: {said}"))
+        }
+        "answered" if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
+        "answered" => Ok(used.map(|search| (seen, search))),
+        _ => Ok(None),
+    }
+}
+
+fn stop(child: &mut Child) {
+    if cfg!(unix) {
+        shell::kill_tree(child.id());
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Asks the helper about the code in `place` and waits at most `limit`; an error says why there is no answer.
 pub fn run(
     home: &Path,
-    root: &Path,
+    place: &Place,
     with: &str,
     question: &str,
     hints: impl FnOnce() -> Vec<String>,
     limit: Duration,
 ) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
-    let started = Instant::now();
-    let mut live = start(home, root, by, &exe, question)?;
+    let (started, question) = (Instant::now(), question.trim());
+    let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if by == "claude"
+        && let Some((seen, search)) = converse(home, place, &exe, question, started + limit)?
+    {
+        return Ok(Got { by, seen, ms: ms(), search: Some(search) });
+    }
+    let way = if by == "codex" { Way::Codex } else { Way::Tools };
+    let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
+    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
+    Ok(Got { by, seen, ms: ms(), search: None })
+}
+
+/// The helper with tools of its own. It starts up while `hints` asks the code map.
+fn by_itself(
+    home: &Path,
+    root: &Path,
+    way: Way,
+    exe: &Path,
+    question: &str,
+    hints: impl FnOnce() -> Vec<String>,
+    until: Instant,
+) -> Result<Seen, String> {
+    let by = way.by();
+    let rules = if way == Way::Codex { format!("{RULES}\n\n") } else { String::new() };
+    let mut live = start(home, root, way, exe, format!("{rules}Question: {question}"))?;
     if let Some(input) = live.input.take() {
         let _ = input.send(hint_text(&hints()));
     }
-    let end = wait(&mut live.child, started + limit);
+    let end = wait(&mut live.child, until);
     if end != "answered" {
         shell::kill_tree(live.child.id());
     }
@@ -184,15 +366,54 @@ pub fn run(
         let _ = live.done.recv_timeout(DRAIN);
     }
     let seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
-    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match end {
-        "time" => Err(format!("the {by} helper ran out of time ({} s)", limit.as_secs())),
+        "time" => Err(format!("the {by} helper ran out of time")),
         "error" => Err(format!("could not wait for the {by} helper")),
         _ if seen.answer.trim().is_empty() => {
             let said = live.err.lock().map(|e| last_line(&e)).unwrap_or_default();
             let why = if seen.error.is_empty() { said } else { seen.error.clone() };
             Err(format!("the {by} helper ended without an answer (exit {code}): {why}"))
         }
-        _ => Ok(Got { by, seen, ms }),
+        _ => Ok(seen),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_that_asks_for_code_is_told_from_an_answer() {
+        assert_eq!(asked("LOOK:\nfn check\n\nsrc/a.rs:1-9\n"), Some(vec!["fn check", "src/a.rs:1-9"]));
+        assert_eq!(asked("I need more.\nLOOK: fn check"), Some(vec![" fn check"]));
+        assert_eq!(asked("ANSWER: x\nPLACES:\na.rs:1\nMISSING: LOOK: is unknown"), None);
+        assert_eq!(asked("ANSWER: there is none"), None);
+    }
+
+    #[test]
+    fn the_talk_shows_code_until_the_answer_and_not_for_ever() {
+        let until = Instant::now() + Duration::from_secs(5);
+        let (tell, told) = mpsc::channel();
+        let (input, sent) = mpsc::channel();
+        let looks = std::cell::RefCell::new(Vec::new());
+        let mut look = |lines: &[&str]| {
+            looks.borrow_mut().push(lines.len());
+            "== a.rs:1-2".to_string()
+        };
+        for reply in ["LOOK:\na\nb", "LOOK:\nc", "ANSWER: x\nPLACES:\na.rs:1"] {
+            tell.send(reply.to_string()).unwrap();
+        }
+        assert_eq!(talk(&mut look, &input, &told, until), Ok(4));
+        assert!(sent.try_iter().all(|m| m.ends_with("}\n") && !m.contains("Answer now.")));
+        for _ in 0..9 {
+            tell.send("LOOK:\na".into()).unwrap();
+        }
+        assert_eq!(talk(&mut look, &input, &told, until), Err("lost"));
+        let last: Vec<bool> = sent.try_iter().map(|m| m.contains("Answer now.")).collect();
+        assert_eq!(last, [false, false, true, true]);
+        assert_eq!(*looks.borrow(), [2, 1, 1, 1, 1, 1]);
+        drop(tell);
+        while told.try_recv().is_ok() {}
+        assert_eq!(talk(&mut look, &input, &told, until), Err("ended"));
     }
 }
