@@ -4,6 +4,8 @@ use crate::model::Sample;
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(windows)]
+pub mod table;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]

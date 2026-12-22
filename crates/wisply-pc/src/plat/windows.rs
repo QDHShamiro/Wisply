@@ -1,14 +1,11 @@
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::shell;
-use super::{Levels, Platform};
-use crate::model::{Disk, Proc, Sample};
+use super::{Levels, Platform, shell, table};
+use crate::model::{Disk, Sample};
 
 type Handle = isize;
 
-const SNAP_PROCESS: u32 = 0x2;
-const QUERY_LIMITED: u32 = 0x1000;
+pub(super) const QUERY_LIMITED: u32 = 0x1000;
 const SET_INFORMATION: u32 = 0x200;
 const SET_QUOTA: u32 = 0x100;
 const QUERY: u32 = 0x400;
@@ -16,30 +13,15 @@ const SUSPEND_RESUME: u32 = 0x800;
 const TERMINATE: u32 = 0x1;
 const DRIVE_FIXED: u32 = 3;
 const PATH_UNITS: usize = 1024;
-const MAX_PATH: usize = 260;
 const PDH_DOUBLE: u32 = 0x200;
 const PDH_OK: i32 = 0;
 const DISK_COUNTER: &str = "\\PhysicalDisk(_Total)\\% Disk Time";
 const IDLE_CLASS: i32 = 0x40;
 const BELOW_NORMAL: i32 = 0x4000;
 const ABOVE_NORMAL: i32 = 0x8000;
-const FILETIME_PER_MS: u64 = 10_000;
+pub(super) const FILETIME_PER_MS: u64 = 10_000;
 const POWER_WAIT: Duration = Duration::from_secs(8);
 const HIGH_PLANS: [&str; 2] = ["8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "e9a42b02-d5df-448d-aa00-03f14749eb61"];
-
-#[repr(C)]
-struct ProcessEntry {
-    size: u32,
-    usage: u32,
-    pid: u32,
-    heap: usize,
-    module: u32,
-    threads: u32,
-    ppid: u32,
-    base: i32,
-    flags: u32,
-    exe: [u16; MAX_PATH],
-}
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
@@ -52,22 +34,6 @@ impl FileTime {
     fn get(self) -> u64 {
         (u64::from(self.high) << 32) | u64::from(self.low)
     }
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct MemoryCounters {
-    size: u32,
-    faults: u32,
-    peak: usize,
-    working: usize,
-    rest: [usize; 6],
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct IoCounters {
-    ops: [u64; 6],
 }
 
 #[repr(C)]
@@ -95,21 +61,9 @@ struct PdhValue {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-    fn Process32FirstW(snap: Handle, entry: *mut ProcessEntry) -> i32;
-    fn Process32NextW(snap: Handle, entry: *mut ProcessEntry) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn CloseHandle(handle: Handle) -> i32;
-    fn GetProcessTimes(
-        p: Handle,
-        created: *mut FileTime,
-        exited: *mut FileTime,
-        kernel: *mut FileTime,
-        user: *mut FileTime,
-    ) -> i32;
-    fn K32GetProcessMemoryInfo(p: Handle, counters: *mut MemoryCounters, size: u32) -> i32;
     fn K32EmptyWorkingSet(p: Handle) -> i32;
-    fn GetProcessIoCounters(p: Handle, counters: *mut IoCounters) -> i32;
     fn QueryFullProcessImageNameW(p: Handle, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
     fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
@@ -145,10 +99,10 @@ unsafe extern "system" {
     fn PdhCloseQuery(query: Handle) -> i32;
 }
 
-struct Owned(Handle);
+pub(super) struct Owned(Handle);
 
 impl Owned {
-    fn open(access: u32, pid: u32) -> Option<Owned> {
+    pub(super) fn open(access: u32, pid: u32) -> Option<Owned> {
         let h = unsafe { OpenProcess(access, 0, pid) };
         (h != 0).then_some(Owned(h))
     }
@@ -164,12 +118,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn utf16(buf: &[u16]) -> String {
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
-
-fn image_path(p: &Owned) -> String {
+pub(super) fn image_path(p: &Owned) -> String {
     let mut buf = [0u16; PATH_UNITS];
     let mut size = PATH_UNITS as u32;
     let ok = unsafe { QueryFullProcessImageNameW(p.0, 0, buf.as_mut_ptr(), &mut size) };
@@ -215,7 +164,6 @@ impl Drop for Counter {
 
 pub struct Windows {
     born: Instant,
-    paths: HashMap<(u32, u64), String>,
     disk: Option<Counter>,
     disk_tried: bool,
     cores: u32,
@@ -224,50 +172,7 @@ pub struct Windows {
 impl Windows {
     pub fn new() -> Windows {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        Windows { born: Instant::now(), paths: HashMap::new(), disk: None, disk_tried: false, cores }
-    }
-
-    fn processes(&mut self) -> Vec<Proc> {
-        let snap = unsafe { CreateToolhelp32Snapshot(SNAP_PROCESS, 0) };
-        if snap == -1 || snap == 0 {
-            return Vec::new();
-        }
-        let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
-        entry.size = size_of::<ProcessEntry>() as u32;
-        let mut procs = Vec::new();
-        let mut more = unsafe { Process32FirstW(snap, &mut entry) } != 0;
-        let mut alive: HashMap<(u32, u64), String> = HashMap::new();
-        while more {
-            let pid = entry.pid;
-            let mut p = Proc { pid, ppid: entry.ppid, name: utf16(&entry.exe), ..Proc::default() };
-            if pid != 0
-                && let Some(h) = Owned::open(QUERY_LIMITED, pid)
-            {
-                {
-                    let (mut c, mut e, mut k, mut u) = Default::default();
-                    if unsafe { GetProcessTimes(h.0, &mut c, &mut e, &mut k, &mut u) } != 0 {
-                        p.cpu_ms = (k.get() + u.get()) / FILETIME_PER_MS;
-                    }
-                    let mut mem = MemoryCounters { size: size_of::<MemoryCounters>() as u32, ..Default::default() };
-                    if unsafe { K32GetProcessMemoryInfo(h.0, &mut mem, mem.size) } != 0 {
-                        p.rss = mem.working as u64;
-                    }
-                    let mut io = IoCounters::default();
-                    if unsafe { GetProcessIoCounters(h.0, &mut io) } != 0 {
-                        p.io = io.ops[3] + io.ops[4];
-                    }
-                    let key = (pid, c.get());
-                    let path = self.paths.remove(&key).unwrap_or_else(|| image_path(&h));
-                    p.exe = path.clone();
-                    alive.insert(key, path);
-                }
-            }
-            procs.push(p);
-            more = unsafe { Process32NextW(snap, &mut entry) } != 0;
-        }
-        unsafe { CloseHandle(snap) };
-        self.paths = alive;
-        procs
+        Windows { born: Instant::now(), disk: None, disk_tried: false, cores }
     }
 
     fn disks() -> Vec<Disk> {
@@ -337,7 +242,7 @@ impl Platform for Windows {
             disk_busy: self.disk.as_ref().and_then(Counter::read),
             idle_secs: Self::idle_secs(),
             foreground: Self::foreground(),
-            procs: self.processes(),
+            procs: table::read(),
             disks: Self::disks(),
         }
     }

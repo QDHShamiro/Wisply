@@ -11,6 +11,8 @@ use super::text::oneline;
 pub const DIR: &str = "Projects";
 const MARK: &str = "wisply: project-page";
 const LEARNED: &str = "source not in ('vault', 'claude', 'files', 'log') and origin not like 's:%'";
+const TOUCHED: &str = "select project from notes where updated > ?1 union select project from sessions where last > ?1 \
+     union select project from todos where updated > ?1";
 const MIN_ROWS: i64 = 3;
 const FACTS: i64 = 12;
 const SESSIONS: i64 = 6;
@@ -100,10 +102,21 @@ impl Store {
         Ok(Some(out.join("\n") + "\n"))
     }
 
-    pub fn write_project_pages(&self, vault: &Path) -> rusqlite::Result<usize> {
+    fn touched(&self, since: f64) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.db.prepare(TOUCHED)?;
+        let rows = stmt.query_map([since], |r| r.get::<_, Option<String>>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().filter(|p| !p.is_empty()).collect())
+    }
+
+    /// Writes the pages of the projects with something new after `since`, of all of them without it.
+    pub fn write_project_pages(&self, vault: &Path, since: Option<f64>) -> rusqlite::Result<usize> {
         let dir = vault.join(DIR);
         let mut written = 0;
-        for name in self.known_projects()? {
+        let names = match since {
+            Some(t) => self.touched(t)?,
+            None => self.known_projects()?,
+        };
+        for name in names {
             let Some(page) = self.project_page(&name)? else { continue };
             let path = dir.join(format!("{}.md", safe_name(&name, NAME_CHARS)));
             let old = fs::read_to_string(&path).ok();
@@ -174,13 +187,18 @@ mod tests {
         assert!(page.contains("- [decision] Anchors may break blocks — pvp area allows block damage"));
         assert!(s.project_page("Tiny").unwrap().is_none());
         let vault = base.join("Vault");
-        assert_eq!(s.write_project_pages(&vault).unwrap(), 1);
-        assert_eq!(s.write_project_pages(&vault).unwrap(), 0);
+        assert_eq!(s.write_project_pages(&vault, None).unwrap(), 1);
+        assert_eq!(s.write_project_pages(&vault, None).unwrap(), 0);
         let file = vault.join(DIR).join("Boxes.md");
         assert_eq!(fs::read_to_string(&file).unwrap(), page);
         fs::write(&file, "# mine\nhand written").unwrap();
-        assert_eq!(s.write_project_pages(&vault).unwrap(), 0);
+        assert_eq!(s.write_project_pages(&vault, None).unwrap(), 0);
         assert_eq!(fs::read_to_string(&file).unwrap(), "# mine\nhand written");
+        fs::remove_file(&file).unwrap();
+        let before = crate::store::now() + 5.0;
+        assert_eq!(s.write_project_pages(&vault, Some(before)).unwrap(), 0);
+        s.db.execute("update notes set updated = ?1 where project = 'Boxes'", [before + 1.0]).unwrap();
+        assert_eq!(s.write_project_pages(&vault, Some(before)).unwrap(), 1);
         drop(s);
         let _ = fs::remove_dir_all(&base);
     }

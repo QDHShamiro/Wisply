@@ -17,6 +17,7 @@ mod remote;
 mod rotate;
 mod secret;
 mod server;
+mod source;
 mod tasks;
 mod transcript;
 mod watch;

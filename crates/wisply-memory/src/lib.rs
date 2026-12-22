@@ -24,6 +24,7 @@ mod tidy;
 mod transcript;
 mod uses;
 mod vault;
+mod vecs;
 mod wiki;
 
 pub use asked::typed_in;

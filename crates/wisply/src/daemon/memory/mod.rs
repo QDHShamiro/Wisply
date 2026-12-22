@@ -203,9 +203,7 @@ fn recall(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
 fn open_note(d: &Daemon, ctx: &Ctx, id: i64) -> Result<String, Fail> {
     let found = with_store(d, |s| {
         let Some(n) = s.note(id)? else { return Ok(None) };
-        s.touch(&[id])?;
-        s.opened(id)?;
-        s.used(&[id], &ctx.sid, "open")?;
+        s.count_uses(&[id], &ctx.sid, "open")?;
         let groups = s.groups_of(&[id])?.remove(&id).unwrap_or_default();
         Ok(Some(full_note(&n, &groups)))
     })?;
@@ -250,8 +248,7 @@ fn search(d: &Daemon, ctx: &Ctx, c: &Call, text: &str, only: Option<(&str, &Hash
             s.search_in(text, scope, limit, vec.as_deref(), 0.0, only)?
         };
         let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
-        s.touch(&ids)?;
-        s.used(&ids, &ctx.sid, "search")?;
+        s.count_uses(&ids, &ctx.sid, "search")?;
         Ok((hits, s.groups_of(&ids)?, todo_hits(s, text)?))
     })?;
     let mut hits = hits;

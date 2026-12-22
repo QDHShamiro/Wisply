@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_memory::{Store, claude_dirs, know};
+use wisply_memory::{Store, claude_dirs, know, now};
 
 use super::super::{config, local};
 use super::{early, embed, learner, watch};
@@ -14,6 +14,8 @@ const EVERY: Duration = Duration::from_secs(300);
 const TICK: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(2);
 const VAULT_WATCHED: Duration = Duration::from_secs(3600);
+/// Between these only projects with something new get their page written; this catches what was removed.
+const ALL_PAGES: Duration = Duration::from_secs(3600);
 const SETTLE: Duration = Duration::from_secs(3);
 const EMBED_PASS: Duration = Duration::from_secs(50);
 /// Background only: Wisply's own model needs ~30 s for its first long text on a busy CPU (buffers), later ~1.5 s.
@@ -23,6 +25,8 @@ const VAULT_DIR: &str = "vault";
 
 static WAKE: OnceLock<SyncSender<()>> = OnceLock::new();
 static PROBLEM: Mutex<String> = Mutex::new(String::new());
+/// Something in the vault changed since the last pass.
+static VAULT: AtomicBool = AtomicBool::new(false);
 static SOON: AtomicBool = AtomicBool::new(false);
 static EMBED_STOP: Mutex<String> = Mutex::new(String::new());
 
@@ -31,6 +35,9 @@ struct Last {
     vault: Option<Instant>,
     claude: Option<Instant>,
     coach: Option<Instant>,
+    pages: Option<Instant>,
+    all_pages: Option<Instant>,
+    pages_to: f64,
     early: early::Seen,
 }
 
@@ -45,9 +52,9 @@ pub fn start(home: PathBuf) {
     }
     let vault_every = if watch::watch(&vault(&home), nudge) { VAULT_WATCHED } else { EVERY };
     let work = move || {
-        let (mut store, mut last, mut force) = (None, Last::default(), true);
+        let (mut store, mut last, mut woken) = (None, Last::default(), false);
         loop {
-            let wait = match pass(&home, &mut store, &mut last, force, vault_every) {
+            let wait = match pass(&home, &mut store, &mut last, woken, vault_every) {
                 Ok(()) => TICK,
                 Err(why) => {
                     store = None;
@@ -57,12 +64,12 @@ pub fn start(home: PathBuf) {
                     RETRY
                 }
             };
-            force = match rx.recv_timeout(wait) {
+            woken = match rx.recv_timeout(wait) {
                 Ok(()) => {
                     while rx.recv_timeout(SETTLE).is_ok() {}
                     true
                 }
-                Err(RecvTimeoutError::Timeout) => store.is_none(),
+                Err(RecvTimeoutError::Timeout) => false,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
         }
@@ -70,15 +77,26 @@ pub fn start(home: PathBuf) {
     let _ = thread::Builder::new().name("index".into()).spawn(work);
 }
 
-pub fn nudge() {
+fn wake() {
     if let Some(tx) = WAKE.get() {
         let _ = tx.try_send(());
     }
 }
 
+/// The vault changed: the next pass reads it.
+pub fn nudge() {
+    VAULT.store(true, Ordering::Relaxed);
+    wake();
+}
+
+/// A new session may come with new Claude memory files; the vault reports its own changes.
+pub fn session_started() {
+    wake();
+}
+
 pub fn learn_now() {
     SOON.store(true, Ordering::Relaxed);
-    nudge();
+    wake();
 }
 
 pub fn problem() -> String {
@@ -100,26 +118,39 @@ fn pass(
     home: &Path,
     slot: &mut Option<Store>,
     last: &mut Last,
-    force: bool,
+    woken: bool,
     vault_every: Duration,
 ) -> Result<(), String> {
     let cfg = config::load(home);
     if !config::on(&cfg, "memory") {
         return Ok(());
     }
-    if slot.is_none() {
+    let force = slot.is_none();
+    if force {
         *slot = Some(Store::open(home).map_err(|e| format!("cannot open memory.db ({e})"))?);
     }
     let Some(store) = slot.as_mut() else { return Ok(()) };
-    if force || due(last.claude, EVERY) {
+    if force || due(last.claude, if woken { TICK } else { EVERY }) {
         families(home, store)?;
         store.index_claude(&claude_dirs(&wisply_proto::user_dir())).map_err(|e| format!("Claude memory index: {e}"))?;
         last.claude = Some(Instant::now());
     }
-    if force || due(last.vault, vault_every) {
+    let unwatched = vault_every == EVERY;
+    if force || due(last.pages, EVERY) {
+        let all = force || due(last.all_pages, ALL_PAGES);
+        let from = now();
+        store
+            .write_project_pages(&vault(home), (!all).then_some(last.pages_to))
+            .map_err(|e| format!("project pages: {e}"))?;
+        (last.pages, last.pages_to) = (Some(Instant::now()), from);
+        if all {
+            last.all_pages = last.pages;
+        }
+    }
+    let changed = VAULT.swap(false, Ordering::Relaxed);
+    if force || changed || due(last.vault, if woken && unwatched { TICK } else { vault_every }) {
         let inbox = config::text(&cfg, "vault_inbox");
         let root = vault(home);
-        store.write_project_pages(&root).map_err(|e| format!("project pages: {e}"))?;
         store.index_vault(&root, &inbox).map_err(|e| format!("vault index: {e}"))?;
         store.index_extra(&config::paths(&cfg, "memory_files")).map_err(|e| format!("memory files index: {e}"))?;
         last.vault = Some(Instant::now());
