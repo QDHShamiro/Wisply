@@ -33,6 +33,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   removed and built again when it is needed; a map in use gives back the disk space of its log. Never while you play.
 
 ### Changed
+- The one-call rule names the two forms Claude Code does not run unseen: a `cd` into the folder it is in and a `for`
+  loop over files. It refuses them or asks you. A big model (Opus 5.6) ran into that in 8 of 15 bench runs and had to
+  call again, now in 3 of 15. The small model works as before.
 - Your prompt starts sooner. Wisply looks for a fitting note at every prompt and asked its model for it each time. Now
   the words of the prompt decide whether the model is asked at all, and nobody waits for it longer than 0.8 s. With
   250 real prompts the wait went from 107 s to 12 s in sum, from 0.36 s to 0.02 s for the usual one and from 3.0 s to
