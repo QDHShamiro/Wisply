@@ -32,7 +32,7 @@ fn repeated_kept_lines_collapse() {
 
 #[test]
 fn data_rows_stay_whole_but_logs_still_get_gaps() {
-    let word = |i: usize| ((b'a' + (i % 26) as u8) as char).to_string().repeat(1 + i / 26);
+    let word = |i: usize| ((b'a' + (i % 26) as u8) as char).to_string().repeat(3 + i / 26);
     let rows: Vec<String> = (0..70).map(|i| format!("{} weight {}", word(i), i * 7)).collect();
     assert_eq!(squeeze(&rows, true), rows);
     assert!(squeeze(&rows, false).iter().any(|l| l.starts_with("... ")));
@@ -250,4 +250,37 @@ fn summaries_survive_and_hot_repeats_lead_the_gap_note() {
     assert!(out.iter().any(|l| l.starts_with("test result: ok. 96 passed")), "{out:#?}");
     assert_eq!(out.iter().filter(|l| l.contains("Can't keep up")).count(), 2 + 1, "{out:#?}");
     assert!(out.iter().any(|l| l.contains("(4 x Can't keep up!")), "{out:#?}");
+}
+
+#[test]
+fn a_table_is_no_log_whatever_comes_in_its_first_columns() {
+    let varied = |row: fn(usize) -> String| Log::new(&(0..90).map(row).collect::<Vec<_>>()).varied();
+    assert!(varied(|i| format!("{i:>5}.4 GB  {}d [OLD]  E:/games/{}", i % 9, "x".repeat(i + 1))));
+    assert!(varied(|i| format!("{i} {} {}", i * 3, i * 7)));
+    assert!(!varied(|i| format!("{i:>5}.4 GB  {}d read by worker {i}", i % 9)));
+    assert!(!varied(|i| format!("[12:00:{:02} INFO]: Player {i} joined from 10.0.0.{i}", i % 60)));
+}
+
+#[test]
+fn a_long_text_keeps_both_ends_and_says_which_lines_are_missing() {
+    let mut raw: Vec<String> = (0..900).map(|i| format!("{} is line {i} of a text", "w".repeat(1 + i % 40))).collect();
+    let out = Log::new(&raw).ends();
+    let note = out.iter().position(|l| l.starts_with("... ")).expect("a note");
+    let rest = raw.len() - (out.len() - note - 1);
+    assert_eq!(out[note], format!("... lines {}-{rest} left out (see the full file)", note + 1));
+    assert_eq!((&out[..note], &out[note + 1..]), (&raw[..note], &raw[rest..]));
+
+    raw[440] = "w is line 440, and a text about an error is no error".into();
+    raw[449] = "ERROR: the shop is closed".into();
+    let out = Log::new(&raw).ends();
+    assert!(out[note].ends_with(" left out (see the full file), among them:"), "{}", out[note]);
+    assert_eq!(out[note + 1], "L450: ERROR: the shop is closed");
+    let on = out.iter().position(|l| *l == format!("... from line {} on:", rest + 1)).expect("where it goes on");
+    assert_eq!(out[on + 1..], raw[rest..]);
+}
+
+#[test]
+fn a_text_in_reach_of_both_ends_has_no_note() {
+    let raw: Vec<String> = (0..200).map(|i| format!("{} is line {i}", "w".repeat(1 + i % 40))).collect();
+    assert_eq!(Log::new(&raw).ends(), raw);
 }
