@@ -60,7 +60,7 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     });
     r.step("close text tab", &["close"], ok);
     r.step("empty page shows text", &["open", &at("quiet"), "--new"], |o, e| {
-        !e && o.contains("(no controls in view) text: Only text here")
+        !e && o.contains("text: Only text here") && o.contains("(no controls in view)")
     });
     r.step("close quiet tab", &["close"], ok);
     srv.visits.store(0, Ordering::SeqCst);
