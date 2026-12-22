@@ -266,16 +266,22 @@ read, and each trip re-reads the whole chat. `wisply scout "<question>"` does th
 
 ```
 $ wisply scout "where does the job helper strip session variables before it starts claude"
-ANSWER: The helper strips session variables in `clean_env`, which `start` calls right before spawning claude. The
-list of variables to remove is the `SESSION_VARS` constant.
+ANSWER: The helper's `clean_env` removes nine session variables (SESSION_VARS, from CLAUDECODE to
+CLAUDE_CODE_CHILD_NOTES_DIR) from the child command, and also removes ANTHROPIC_BASE_URL when it points at the local
+auto port (default 47851). It is called in `start` just before the process is spawned.
 PLACES:
-crates/wisply/src/job/helper.rs:139-152  clean_env: removes session vars, conditionally ANTHROPIC_BASE_URL, sets WISPLY_JOB
-crates/wisply/src/job/helper.rs:230-242  start: builds cmd, calls clean_env at line 237
-crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to remove
+crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to strip
+crates/wisply/src/job/helper.rs:139-152  clean_env: removes each session var, plus local ANTHROPIC_BASE_URL, sets WISPLY_JOB
+crates/wisply/src/job/helper.rs:230-237  start calls clean_env right before spawning the helper
+CODE crates/wisply/src/job/helper.rs:27-37:
+const SESSION_VARS: [&str; 9] = [
+    "CLAUDECODE",
+    ...
+];
 KEY LINES:
 crates/wisply/src/job/helper.rs:140: for var in SESSION_VARS {
 crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
-(scout: haiku, 6.2 s, $0.0016, 6 searches)
+(scout: haiku, 4.5 s, $0.0036, 6 searches)
 ```
 
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
@@ -294,10 +300,12 @@ The session start tells the AI about it in one line (`wisply config scout_hint o
 the working folder (project kind, files, test command), so the first calls are not spent on `ls` and `cat Cargo.toml`
 (`wisply config folder_hint off`). `wisply tokens` counts the answers and estimates the round trips saved.
 
-Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
-test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
-answer 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question took 11 turns and
-$0.009 by grep and read, and 5 turns and $0.005 with scout first.
+Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 49
+questions about Wisply, Python's standard library, ten Rust crates, five Python packages and one closed project, the
+first place was the right one 44 to 46 times and one of the places 47 or 48 times (two rounds), in 5.8 s and for $0.002
+on average. The 15 of them that were written before the first try took 15.1 s with 5.7.0 and 4.7 s now, as accurate as
+before. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first.
 
 ### The window
 
