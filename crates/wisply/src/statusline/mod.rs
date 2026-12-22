@@ -6,7 +6,7 @@ mod github;
 pub(crate) mod install;
 mod jobs;
 mod pc;
-mod proc;
+pub(crate) mod proc;
 mod render;
 mod saved;
 

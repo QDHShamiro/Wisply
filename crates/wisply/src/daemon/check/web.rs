@@ -75,7 +75,7 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
         r.diag(&["tabs"]);
         r.diag(&["js", SEARCH_PROBE]);
     } else if got.contains("did not reach the page") {
-        r.rows.push(format!(
+        r.row(format!(
             "DIAG {:<26} | {}",
             "search Enter fallback",
             got.replace('\n', " / ").chars().take(300).collect::<String>()
