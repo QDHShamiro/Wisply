@@ -4,6 +4,7 @@ use super::config::Config;
 use super::git::Sync;
 use super::github::{Checks, Pr, State};
 use crate::daemon::price;
+use crate::progress::paint::cells;
 
 const ESC: char = '\u{1b}';
 const GREY: u8 = 245;
@@ -14,7 +15,6 @@ const RED: u8 = 160;
 const BLUE: u8 = 33;
 const WARM_AT: i64 = 60;
 const HOT_AT: i64 = 85;
-const BAR_CELLS: i64 = 10;
 const KILO: f64 = 1000.0;
 const CENT: f64 = 0.01;
 const DAY: i64 = 86_400;
@@ -74,9 +74,14 @@ fn branch_part(git: &Git, cfg: &Config) -> String {
     out
 }
 
+/// An open pull request with checks says its state by the mark behind it.
 fn github_part(pr: Pr, cfg: &Config) -> String {
-    let word = if pr.state == State::Open { "open" } else { pr.state.word() };
-    let mut out = paint(GREY, &format!("#{} {word}", pr.number));
+    let word = match (pr.state, pr.checks) {
+        (State::Open, Checks::None) => " open".to_string(),
+        (State::Open, _) => String::new(),
+        (state, _) => format!(" {}", state.word()),
+    };
+    let mut out = paint(GREY, &format!("#{}{word}", pr.number));
     let (mark, color) = match (pr.checks, cfg.ascii) {
         (Checks::Pass, false) => ("\u{2713}", GREEN),
         (Checks::Pass, true) => ("ok", GREEN),
@@ -91,16 +96,20 @@ fn github_part(pr: Pr, cfg: &Config) -> String {
     out
 }
 
-fn context_part(input: &Value) -> Option<String> {
+fn context_part(input: &Value, cfg: &Config) -> Option<String> {
     let pct = percent(input.get("context_window")?)?;
-    let filled = ((pct as f64 / 100.0) * BAR_CELLS as f64).round() as i64;
     let color = tone(pct);
-    let bar = format!(
-        "{}{}",
-        paint(color, &"=".repeat(filled as usize)),
-        paint(DIM, &"-".repeat((BAR_CELLS - filled) as usize))
-    );
-    Some(format!("[{bar}] {}", paint(color, &format!("{pct}%"))))
+    let filled = usize::try_from((pct + 5) / 10).unwrap_or(0);
+    let mut out = format!("{} {}", cells(filled, color, cfg.ascii), paint(color, &format!("{pct}%")));
+    if let Some(tokens) = context_tokens(input).filter(|_| cfg.shown("tokens")) {
+        out.push(' ');
+        out.push_str(&paint(GREY, &rounded(tokens)));
+    }
+    Some(out)
+}
+
+fn rounded(tokens: u64) -> String {
+    if (tokens as f64) < KILO { tokens.to_string() } else { format!("{:.0}k", tokens as f64 / KILO) }
 }
 
 /// Tokens of the last request and its answer: what the next request reads again.
@@ -133,17 +142,6 @@ fn price_part(input: &Value, now: u64) -> Option<String> {
     Some(paint(RED, &format!("cold {}", money(price::recache(again, rate, hour)))))
 }
 
-fn tokens_part(input: &Value) -> Option<String> {
-    let total = context_tokens(input)?;
-    let shown = if total as f64 >= KILO {
-        let k = format!("{:.1}", total as f64 / KILO);
-        format!("{}k", k.strip_suffix(".0").unwrap_or(&k))
-    } else {
-        total.to_string()
-    };
-    Some(paint(GREY, &format!("{shown} tokens")))
-}
-
 fn resets(limit: &Value, now: u64, weekly: bool) -> Option<String> {
     let at = number(limit.get("resets_at")?)? as i64;
     let left = at - now as i64;
@@ -155,21 +153,13 @@ fn resets(limit: &Value, now: u64, weekly: bool) -> Option<String> {
     } else {
         format!("{}h{}m", left / HOUR, (left % HOUR) / MINUTE)
     };
-    Some(paint(DIM, &format!("resets in {span}")))
+    Some(paint(GREY, &format!("resets {span}")))
 }
 
 fn limit_part(limit: &Value, now: u64, weekly: bool) -> Option<String> {
     let used = percent(limit)?;
-    let color = tone(used);
-    let mut out = String::new();
-    if weekly {
-        out.push_str(&paint(GREY, "week "));
-    }
-    out.push_str(&paint(color, &format!("{used}% used")));
-    out.push(' ');
-    out.push_str(&paint(DIM, "("));
-    out.push_str(&paint(GREEN, &format!("{}% left", 100 - used)));
-    out.push_str(&paint(DIM, ")"));
+    let mut out = paint(GREY, if weekly { "week " } else { "5h " });
+    out.push_str(&paint(tone(used), &format!("{used}%")));
     if let Some(reset) = resets(limit, now, weekly) {
         out.push(' ');
         out.push_str(&reset);
@@ -232,26 +222,30 @@ fn effort_part(c: &Ctx) -> Option<String> {
             return None;
         }
         if auto["direct"] == true {
-            let level = text(c.input, &["effort", "level"])?;
-            return Some(paint(AMBER, &format!("effort:{}", level.to_uppercase())));
+            return Some(paint(AMBER, text(c.input, &["effort", "level"])?));
         }
-        let level = match (text(auto, &["model"]), text(auto, &["effort"])) {
-            (None, _) => "AUTO".to_string(),
-            (Some(_), Some(e)) => e.to_uppercase(),
-            (Some(_), None) => return None,
-        };
-        return Some(paint(AMBER, &format!("effort:{level}")));
+        return Some(paint(AMBER, text(auto, &["model"]).and_then(|_| text(auto, &["effort"]))?));
     }
-    let level = text(c.input, &["effort", "level"])?;
-    Some(paint(AMBER, &format!("effort:{}", level.to_uppercase())))
+    Some(paint(AMBER, text(c.input, &["effort", "level"])?))
+}
+
+/// The model with its effort: `Opus high`. An effort without the model says what it is.
+fn model_slot(c: &Ctx) -> Option<String> {
+    let model = model_part(c).filter(|_| c.cfg.shown("model"));
+    let effort = effort_part(c).filter(|_| c.cfg.shown("effort"));
+    match (model, effort) {
+        (Some(model), Some(effort)) => Some(format!("{model} {effort}")),
+        (None, Some(effort)) => Some(format!("{} {effort}", paint(GREY, "effort"))),
+        (model, None) => model,
+    }
 }
 
 fn context_slot(c: &Ctx) -> Option<String> {
-    context_part(c.input)
-}
-
-fn tokens_slot(c: &Ctx) -> Option<String> {
-    tokens_part(c.input)
+    if let Some(shown) = context_part(c.input, c.cfg).filter(|_| c.cfg.shown("context")) {
+        return Some(shown);
+    }
+    let tokens = context_tokens(c.input).filter(|_| c.cfg.shown("tokens"))?;
+    Some(paint(GREY, &format!("{} tokens", rounded(tokens))))
 }
 
 fn price_slot(c: &Ctx) -> Option<String> {
@@ -266,23 +260,26 @@ fn week_part(c: &Ctx) -> Option<String> {
     limit_part(c.input.get("rate_limits")?.get("seven_day")?, c.now, true)
 }
 
-const PARTS: [(&str, Part); 10] = [
-    ("repo", repo_part),
-    ("branch", branch_slot),
-    ("github", github_slot),
-    ("model", model_part),
-    ("effort", effort_part),
-    ("context", context_slot),
-    ("tokens", tokens_slot),
-    ("price", price_slot),
-    ("limit5h", five_hour_part),
-    ("limitweek", week_part),
+/// The parts in their order and the segments each of them belongs to: it is drawn when one of them is on.
+const PARTS: [(&[&str], Part); 8] = [
+    (&["repo"], repo_part),
+    (&["branch"], branch_slot),
+    (&["github"], github_slot),
+    (&["model", "effort"], model_slot),
+    (&["context", "tokens"], context_slot),
+    (&["price"], price_slot),
+    (&["limit5h"], five_hour_part),
+    (&["limitweek"], week_part),
 ];
 
-pub fn with_extra(line: String, extra: Option<String>) -> String {
+fn gap(ascii: bool) -> String {
+    format!(" {} ", paint(GREY, if ascii { "|" } else { "\u{b7}" }))
+}
+
+pub fn with_extra(line: String, extra: Option<String>, ascii: bool) -> String {
     match extra {
         Some(e) if line.is_empty() => e,
-        Some(e) => format!("{line} {} {e}", paint(DIM, "|")),
+        Some(e) => format!("{line}{}{e}", gap(ascii)),
         None => line,
     }
 }
@@ -299,9 +296,9 @@ pub fn with_task(line: String, task: Option<String>, clock: Option<String>, asci
 
 pub fn line(input: &Value, git: Option<&Git>, now: u64, cfg: &Config) -> String {
     let ctx = Ctx { input, git, now, cfg };
-    let parts: Vec<String> =
-        PARTS.iter().filter(|(name, _)| cfg.shown(name)).filter_map(|(_, make)| make(&ctx)).collect();
-    parts.join(&format!(" {} ", paint(DIM, "|")))
+    let on = |names: &[&str]| names.iter().any(|name| cfg.shown(name));
+    let parts: Vec<String> = PARTS.iter().filter(|(names, _)| on(names)).filter_map(|(_, make)| make(&ctx)).collect();
+    parts.join(&gap(cfg.ascii))
 }
 
 #[cfg(test)]
@@ -351,11 +348,11 @@ mod tests {
     }
 
     #[test]
-    fn the_full_line_matches_the_old_script_plus_github() {
+    fn the_full_line_says_every_number_once() {
         let out = line(&sample(), Some(&git()), NOW, &Config::defaults());
         assert_eq!(
             plain(&out),
-            "feat/x* \u{2191}2 \u{2193}1 | #41 open \u{2713} | Opus | effort:HIGH | [====------] 42% | 34.2k tokens | 12% used (88% left) resets in 3h10m | week 40% used (60% left) resets in 2d4h"
+            "feat/x* \u{2191}2 \u{2193}1 \u{b7} #41 \u{2713} \u{b7} Opus high \u{b7} \u{2501}\u{2501}\u{2501}\u{2501}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} 42% 34k \u{b7} 5h 12% resets 3h10m \u{b7} week 40% resets 2d4h"
         );
     }
 
@@ -367,15 +364,15 @@ mod tests {
         }
         let mut input = sample();
         input["wisply_auto"] = json!({"model": "claude-opus-5-5", "effort": "xhigh"});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Opus | effort:XHIGH");
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Opus xhigh");
         input["wisply_auto"] = json!({"model": "claude-haiku-5-5", "effort": null});
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Haiku");
         input["wisply_auto"] = json!({});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Wisply Auto | effort:AUTO");
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Wisply Auto");
         input["wisply_auto"] = json!({"direct": true, "picked": true});
         assert_eq!(plain(&line(&input, None, NOW, &cfg)), AUTO_HERE);
         input["wisply_auto"] = json!({"direct": true, "picked": false});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "RC\u{2192}Opus | effort:HIGH");
+        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "RC\u{2192}Opus high");
     }
 
     #[test]
@@ -388,10 +385,12 @@ mod tests {
         cfg.set("context", false).unwrap();
         cfg.set("ascii", true).unwrap();
         let out = plain(&line(&sample(), Some(&git()), NOW, &cfg));
-        assert_eq!(out, "o/r | feat/x* +2 -1 | #41 open ok | Opus | effort:HIGH");
+        assert_eq!(out, "o/r | feat/x* +2 -1 | #41 ok | Opus high");
         cfg.set("sync", false).unwrap();
         cfg.set("github", false).unwrap();
-        assert_eq!(plain(&line(&sample(), Some(&git()), NOW, &cfg)), "o/r | feat/x | Opus | effort:HIGH");
+        assert_eq!(plain(&line(&sample(), Some(&git()), NOW, &cfg)), "o/r | feat/x | Opus high");
+        cfg.set("model", false).unwrap();
+        assert_eq!(plain(&line(&sample(), Some(&git()), NOW, &cfg)), "o/r | feat/x | effort high");
     }
 
     #[test]
@@ -401,11 +400,11 @@ mod tests {
         assert_eq!(plain(&line(&json!({"model": {"display_name": "Test"}}), None, NOW, &cfg)), "Test");
         let odd = json!({"context_window": {"used_percentage": -5}, "rate_limits": {"five_hour": {"used_percentage": "250"}}});
         let out = plain(&line(&odd, None, NOW, &cfg));
-        assert_eq!(out, "[----------] 0% | 100% used (0% left)");
+        assert_eq!(out, "\u{2500}".repeat(10) + " 0% \u{b7} 5h 100%");
         let bare = Git { branch: "main".into(), ..Git::default() };
         assert_eq!(plain(&line(&Value::Null, Some(&bare), NOW, &cfg)), "main");
         let expired = json!({"rate_limits": {"five_hour": {"used_percentage": 10, "resets_at": NOW - 5}}});
-        assert_eq!(plain(&line(&expired, None, NOW, &cfg)), "10% used (90% left)");
+        assert_eq!(plain(&line(&expired, None, NOW, &cfg)), "5h 10%");
     }
 
     fn priced(model: &str, cache: Value) -> String {
@@ -428,7 +427,7 @@ mod tests {
         assert_eq!(priced(opus, json!({"warm": false, "caching_observed": false})), "$0.08/step");
         assert_eq!(priced("claude-fable-5-2", Value::Null), "");
         let small = json!({"model": {"id": opus}, "context_window": {"current_usage": {"input_tokens": 900}}});
-        assert_eq!(plain(&line(&small, None, NOW, &Config::defaults())), "900 tokens | <$0.01/step");
+        assert_eq!(plain(&line(&small, None, NOW, &Config::defaults())), "900 tokens \u{b7} <$0.01/step");
     }
 
     #[test]

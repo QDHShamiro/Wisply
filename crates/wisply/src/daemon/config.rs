@@ -122,6 +122,7 @@ fn defaults() -> Map<String, Value> {
         ("job_notify", json!(true)),
         ("job_with", json!("auto")),
         ("scout_hint", json!(true)),
+        ("short_answers", json!(true)),
         ("folder_hint", json!(true)),
         ("coach", json!(true)),
         ("coldcache", json!(true)),

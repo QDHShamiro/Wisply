@@ -372,7 +372,7 @@ wisply config auto_pick off      # hide the "Wisply Auto" entry in /model (on by
 The "Wisply Auto" entry in `/model` lets Wisply pick model and effort per task: Haiku for small chat, Sonnet with low,
 medium or high effort for everyday work, Opus with high or xhigh for hard work, never max. A plain "yes, go on" keeps
 the level of the task, failing tool calls move it up, and in a big context the model stays so the prompt cache is not
-thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus | effort:XHIGH`.
+thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus xhigh`.
 `/effort` has no auto entry (Claude Code fixes that list); with Wisply Auto picked, Wisply sets the effort itself. Its
 benchmark on real tasks has not run yet, so it only works when you choose it. If the
 Weiche cannot start, the base URL is taken out of the Claude settings again.

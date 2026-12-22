@@ -10,7 +10,7 @@ use wisply_code::Index;
 use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
-use super::super::{Daemon, web};
+use super::super::{Daemon, game, web};
 
 const RECHECK: Duration = Duration::from_secs(3);
 const USED_EVERY: Duration = Duration::from_secs(60);
@@ -24,7 +24,11 @@ const BG_EVERY: Duration = Duration::from_secs(600);
 const BG_RECENT_S: f64 = 3600.0;
 const OTHERS: usize = 3;
 
+const TIDY_EVERY: Duration = Duration::from_secs(3600);
+const TOLD_BYTES: u64 = 10_000_000;
+
 static LAST_BG: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_TIDY: Mutex<Option<Instant>> = Mutex::new(None);
 
 struct Seen {
     used: bool,
@@ -187,5 +191,22 @@ pub fn background(home: &Path) {
         if let Ok(mut index) = Index::open(home, &root) {
             let _ = index.refresh(Some(BG_REFRESH));
         }
+    }
+    tidy(home);
+}
+
+/// The first pass only starts the clock: after its start the daemon has better things to do. Never during a game.
+fn tidy(home: &Path) {
+    {
+        let Ok(mut last) = LAST_TIDY.lock() else { return };
+        let started = *last.get_or_insert_with(Instant::now);
+        if started.elapsed() < TIDY_EVERY || !game::running().is_empty() {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let done = wisply_code::tidy(home);
+    if done.maps > 0 || done.bytes > TOLD_BYTES {
+        eprintln!("wisply: code maps tidied, {} unused ones removed, {} MB free", done.maps, done.bytes / 1_000_000);
     }
 }

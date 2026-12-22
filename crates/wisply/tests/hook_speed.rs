@@ -218,13 +218,12 @@ fn long_bash(session: &str) -> String {
 fn the_first_session_takes_the_shell_out_of_every_later_hook_call() {
     let corner = Corner::new("direct");
     assert!(quiet(&corner.run(&["hook", "start"], NEW)));
-    for event in ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"] {
+    for event in ["SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"] {
         let entry = corner.entry(event);
         let exe = PathBuf::from(entry["command"].as_str().expect("command"));
         assert_eq!(exe.canonicalize().expect("exe"), Path::new(CLIENT).canonicalize().expect("client"), "{event}");
         assert!(entry["args"].as_array().is_some_and(|a| !a.is_empty()), "{event}");
     }
-    assert!(corner.entry("SessionStart")["args"].is_null());
     let entry = corner.entry("PostToolUse");
     let exe = entry["command"].as_str().expect("command");
     let direct = squeezed("direct", || corner.command(exe, &["hook", "post"], NEW));
@@ -250,6 +249,7 @@ fn a_claude_code_without_args_gets_the_shipped_hooks_back() {
     corner.run(&["hook", "start"], NEW);
     assert!(corner.entry("PreToolUse")["args"].is_array());
     assert!(quiet(&corner.run(&[], OLD)), "it starts the bare program");
+    assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
     corner.run(&["hook", "start"], OLD);
     assert_eq!(fs::read_to_string(corner.hooks()).expect("hooks"), HOOKS);
     corner.run(&["hook", "start"], NEW);
