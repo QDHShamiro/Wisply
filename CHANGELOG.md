@@ -7,10 +7,55 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.7.0] - 2026-12-22
+
 ### Added
+- `wisply scout` answers with the code, not only with the place: the first place comes with its code when it has at
+  most 40 lines, and with up to three callers outside tests. A question for a condition or a limit also gets the
+  checks before those calls and the lines that set the limits. Places over the limit are named in one "+N more
+  places" line, and a shortened path counts when exactly one project file ends with it.
+- Browser errors name the next step, in the extension and in Wisply's own browser alike. A click on a covered control
+  lists up to five controls of the layer on top with their refs, ways to close it first. An empty argument (mostly an
+  unset variable) says so and lists the first controls in view. A `js` script that stops on a null names the
+  selectors that match nothing right now.
 - `wisply insight` also shows where Wisply did not cut: the commands whose long outputs stayed whole in the last
-  7 days, biggest first, with the reason (a diff, a listing, a file read, no shorter form, out of time). The log keeps
-  only the program and its subcommand (`git diff`, `python report.py`), never arguments or paths.
+  7 days, biggest first, with the reason (a diff, a listing, a file read, a text of a normal size, no shorter form,
+  out of time). The log keeps only the program and its subcommand (`git diff`, `python report.py`), never arguments
+  or paths.
+
+### Changed
+- Wisply cuts only where the cut pays. A cut that hides something the AI needs costs more than it saves, because it
+  asks again; counted with that second look, small cuts lost tokens. Command output now stays whole up to 10,000
+  characters, minus colours, progress lines and repeats; texts, tables and search hits stay whole up to 20,000. Above
+  that a text keeps its top and its end and names the lines left out and the errors in them, and a hit list keeps as
+  many hits per file as fit. A part the AI picks itself (`head`, `tail`, `sed -n`, `| cut`) stays whole unless the
+  file is a real log.
+- Every handwritten file up to 60,000 characters comes whole from a read, not only as an outline. Logs, JSON and
+  generated files are still shortened.
+- Hooks start without a shell. On Windows Git Bash took about 42 of the 51 ms of every hook, and a tool call has two
+  of them. Where Claude Code can start a program directly, `wisply setup` and the session start write that form into
+  the installed copy; the shell line stays as the fallback for every other version.
+- Less fixed text in every request: five skill descriptions are one sentence plus the trigger words, the session
+  start carries three remembered notes instead of eight and one line each for code mode and scout, the Claude Code
+  plugin gets short MCP instructions (every other client keeps the full text), and `wisply setup` leaves out of
+  `CLAUDE.md` what the plugin already says at the session start.
+- The daemon only works on what changed. The note vectors are in memory once for all open stores, as 16 bit numbers;
+  the process list comes from one system call instead of opening every process; `claude agents` starts when a session
+  file changed; transcripts are read on from the last place, also after a restart; the ten minute skill sync reads no
+  file when nothing changed. The running daemon draws the Claude Code status line, so no new `wisply-full` starts
+  every few seconds.
+- A new git worktree starts with a copy of the newest sibling's code map and parses only the files that differ.
+- `wisply scout` starts its helper before it asks the code map, and a map look-up waits 1.5 s instead of 4 s.
+- The search model on the graphics card reads its file instead of mapping it, so it is not in memory twice.
+
+### Fixed
+- A subagent never hears "unchanged since your read" about a file only its parent read: each one has its own read
+  table.
+- A source file in a folder named `log` or `logs` is no log and stays whole. Files read over `ssh` count as file
+  reads.
+- `wisply setup` swaps a program in one step, so a hook never meets a missing file.
+- The `pr-ci` routine is no longer offered for any task that mentions a build. An installed copy nobody changed gets
+  the new tags.
 
 ## [5.6.1] - 2026-12-21
 
