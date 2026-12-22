@@ -21,6 +21,8 @@ pub use plugin::{entries, unquote};
 
 const IMAGE_BUDGET: Duration = Duration::from_secs(20);
 pub const SCAN_BUDGET: Duration = Duration::from_secs(60);
+const SIZES: [&str; 4] = ["long-file", "long-function", "complex-function", "deep-nesting"];
+const SIZE_ROOM: f64 = 1.5;
 
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d+(?:\.\d+)?x?\b").expect("number pattern"));
 
@@ -96,10 +98,32 @@ impl Finding {
         format!("{}|{}|{}", self.rule, self.file, self.why)
     }
 
+    fn is_size(&self) -> bool {
+        SIZES.contains(&self.rule.as_str())
+    }
+
+    /// A size is news again after it grew by half; anything else that is counted, at every new hit.
     pub fn known(&self, told: &BTreeSet<String>) -> bool {
-        let head = format!("{}|{}|", self.rule, self.file);
-        let (why, n) = (normal(&self.why), amount(&self.why));
-        told.iter().filter_map(|t| t.strip_prefix(&head)).any(|w| normal(w) == why && amount(w) >= n)
+        let room = if self.is_size() { SIZE_ROOM } else { 1.0 };
+        self.last(told).is_some_and(|w| amount(w) * room >= amount(&self.why))
+    }
+
+    /// A size that grew by half since `told`, maybe in many small edits.
+    pub fn outgrown(&self, told: &BTreeSet<String>) -> bool {
+        self.is_size() && self.last(told).is_some() && !self.known(told)
+    }
+
+    /// How `told` words this finding, with the number it had then.
+    fn last<'a>(&self, told: &'a BTreeSet<String>) -> Option<&'a str> {
+        let (head, why) = (format!("{}|{}|", self.rule, self.file), normal(&self.why));
+        let same = told.iter().filter_map(|t| t.strip_prefix(&head)).filter(|w| normal(w) == why);
+        same.max_by(|a, b| amount(a).total_cmp(&amount(b)))
+    }
+
+    /// What to keep of a finding that was not named now: a size keeps its smaller number.
+    pub fn quiet_mark(&self, told: &BTreeSet<String>) -> String {
+        let smaller = |w: &&str| self.is_size() && amount(w) < amount(&self.why);
+        self.last(told).filter(smaller).map_or_else(|| self.exact(), |w| format!("{}|{}|{w}", self.rule, self.file))
     }
 
     pub fn points(&self) -> f64 {
