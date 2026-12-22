@@ -734,7 +734,17 @@
     return { kind: q.kind, message: q.message };
   }
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept };
+  // The size of the view. A new width takes the engine a moment, so the answer waits up to a second for it.
+  const size = (w) =>
+    new Promise((done) => {
+      const end = Date.now() + 1000;
+      (function look() {
+        if (!w || Math.abs(innerWidth - w) <= 1 || Date.now() > end) done({ w: innerWidth, h: innerHeight });
+        else setTimeout(look, 20);
+      })();
+    });
+
+  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size };
 
   // ---- calls from the host -----------------------------------------------
 

@@ -31,6 +31,11 @@ impl Away {
         home.show_all();
     }
 
+    pub fn resize(&self, w: f64, h: f64) {
+        self.0.set_default_size(w as i32, h as i32);
+        self.0.queue_resize();
+    }
+
     /// A page at rest is not drawn, but keeps its size.
     pub fn rest(&self, on: bool) {
         self.0.set_visible(!on);

@@ -15,6 +15,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - On a Linux computer without a screen (server, container) `open` and every other web command start a browser without a
   window by themselves, and it ends after 10 minutes without use. If none is installed, the answer comes at once and
   names the command that installs it: `wisply headless install`.
+- Wisply's own browser on macOS and Linux takes pictures of a page (`shot`, one element, `--marks`) and of a video
+  (`frames`), and it has the phone view (`viewport 390x844`). Before, all of these named another browser.
 
 ### Changed
 
