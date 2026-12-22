@@ -1,6 +1,7 @@
 //! The words of the prompt pyramid: which prompt asks for a new build, and which Bash command
 //! writes files, looks around or checks the work.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -14,6 +15,7 @@ const CHECK_CHARS: usize = 4;
 const SEGMENT: &str =
     r"(?:^|[;\n(|]|&&)\s*(?:(?:then|do|else)\s+)?(?:\w+=\S*\s+)*(?:rtk\s+)?(?:sudo\s+)?(?:timeout\s+\S+\s+)?";
 const WISPLY: &str = r"(?:\S*[/\\])?wisply(?:\.exe)?";
+const WORD: &str = r#"(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|()<>])+"#;
 const FILLER: [&str; 34] = [
     "ein", "eine", "einen", "einem", "nen", "ne", "mir", "uns", "mal", "bitte", "noch", "kurz", "den", "die", "das",
     "der", "dem", "mein", "meine", "meinen", "neue", "neuen", "neues", "neuer", "a", "an", "the", "me", "us", "my",
@@ -142,10 +144,19 @@ static WRITES: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static MOVES: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i){SEGMENT}(?:cp|mv|rm|rmdir|mkdir|touch|ln)\s+([^;&|\n]*)")));
+    LazyLock::new(|| re(&format!(r"(?i){SEGMENT}(cp|mv|rm|rmdir|mkdir|touch|ln)\s+([^;&|\n]*)")));
+static INTO_FOLDER: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?:git|unzip|tar)\b[^;&|\n]*?\s-[Cd]\s+({WORD})")));
 static TEE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\|)\s*tee\s+((?:-\S+\s+)*)([^\s;&|]+)"));
 static REDIRECT: LazyLock<Regex> = LazyLock::new(|| re(r#"(?:^|[^<>&0-9=\-])>>?\s*("[^"]*"|'[^']*'|[^\s;&|<>()]+)"#));
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| re(r#""(?:[^"\\]|\\.)*"|'[^']*'"#));
+static WORDS: LazyLock<Regex> = LazyLock::new(|| re(WORD));
+static STREAMS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\d*[<>]+\s*(?:{WORD})?")));
+static SETS: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?:^|[;\n&|(])\s*(?:export\s+)?([A-Za-z_]\w*)=(\$\([^)\n]*\)|(?:{WORD})?)")));
+static USES: LazyLock<Regex> = LazyLock::new(|| re(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))"));
+static CHANGES_FOLDER: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"{SEGMENT}(?:cd|pushd|popd)\b(?:[^\S\n]+({WORD}))?")));
 static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i){SEGMENT}{WISPLY}\s[^;&|\n]*")));
 static CHECK_SAID: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:check|test|verif|pr(?:ü|ue)f|kontroll)\w*:?"));
 static AGREED: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i){SEGMENT}{WISPLY}\s+pyramid\s+ok\s+([^\n]+)")));
@@ -159,9 +170,15 @@ static SCRIPT_WRITES: LazyLock<Regex> = LazyLock::new(|| {
         r#"\bopen\s*\(.{0,200}?,\s*(?:mode\s*=\s*)?['"][rbt]?[wax][bt]?\+?['"]|\.(?:write_text|write_bytes|touch|mkdir)\s*\(|"#,
         r"\b(?:os|shutil|fs|fsp|FileUtils|File)\.(?:promises\.)?\w*(?:[wW]rite|[aA]ppend|[cC]opy|[mM]ove|[rR]ename|",
         r"[rR]eplace|[rR]emove|[uU]nlink|[mM]kdir|makedirs|rmtree|rm|cp|touch)\w*\s*\(|",
-        r"\b(?:writeFileSync|appendFileSync|createWriteStream)\s*\(|",
-        r"(?i:\b(?:set-content|add-content|out-file|new-item|copy-item|move-item|remove-item)\b|",
-        r"\[(?:system\.)?io\.file\]::(?:write|append|copy|move|delete))",
+        r"\b(?:writeFileSync|appendFileSync|createWriteStream|edit)\s*\(",
+    ))
+});
+static POWERSHELL: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i){SEGMENT}(?:\S*[/\\])?(?:pwsh|powershell)(?:\.exe)?(?:\s|$)")));
+static POWERSHELL_WRITES: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i)\b(?:set-content|add-content|out-file|new-item|copy-item|move-item|remove-item)\b|",
+        r"\[(?:system\.)?io\.file\]::(?:write|append|copy|move|delete)",
     ))
 });
 static DOUBLE: LazyLock<Regex> = LazyLock::new(|| re(r#""([^"\n]*)""#));
@@ -222,7 +239,7 @@ pub fn edited_path(input: &Value) -> Option<&str> {
 pub fn aside(path: &str) -> bool {
     let p = path.trim_matches(|c| c == '"' || c == '\'').replace('\\', "/").to_lowercase();
     let inside = ["/tmp/", "/temp/", "scratchpad", "/.wisply/", "/.claude/plans/", "/.claude/projects/", "/dev/null"];
-    let starts = ["/tmp", "$tmp", "${tmp", "$env:temp", "%temp%", "~/.wisply", "$home/.wisply"];
+    let starts = ["/tmp", "$tmp", "${tmp", "$temp", "${temp", "$env:temp", "%temp%", "~/.wisply", "$home/.wisply"];
     inside.iter().any(|part| p.contains(part))
         || starts.iter().any(|s| p.starts_with(s))
         || matches!(p.as_str(), "nul" | "$null" | "/dev/stdout" | "/dev/stderr")
@@ -242,24 +259,123 @@ fn bare(command: &str) -> String {
     OWN.replace_all(&calm, "\n").into_owned()
 }
 
+fn unquoted(word: &str) -> String {
+    word.replace(['"', '\''], "")
+}
+
+/// The variables the command sets itself. A name that gets two values stays unknown.
+fn variables(bare: &str) -> HashMap<String, Option<String>> {
+    let mut known: HashMap<String, Option<String>> = HashMap::new();
+    for c in SETS.captures_iter(bare) {
+        let value = match &c[2] {
+            made if made.contains("mktemp") => Some("/tmp/made".to_string()),
+            output if output.starts_with("$(") => None,
+            text => Some(filled(&unquoted(text), &known).replace(' ', "_")),
+        };
+        let same = known.get(&c[1]).is_none_or(|old| *old == value);
+        known.insert(c[1].to_string(), value.filter(|_| same));
+    }
+    known
+}
+
+/// The text with the known variables put in; `$HOME` and other unknown ones stay as they are.
+fn filled(text: &str, known: &HashMap<String, Option<String>>) -> String {
+    let value = |c: &Captures| {
+        let name = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+        known.get(name).cloned().flatten().unwrap_or_else(|| c[0].to_string())
+    };
+    USES.replace_all(text, value).into_owned()
+}
+
+/// A path under the current folder, as far as its text tells.
+fn below(path: &str) -> bool {
+    let p = unquoted(path).replace('\\', "/");
+    !p.is_empty()
+        && !p.starts_with(['/', '~', '$', '%', '-'])
+        && p.as_bytes().get(1) != Some(&b':')
+        && !p.split('/').any(|step| step == "..")
+}
+
+/// The command cut wherever it changes its folder; true = that part runs in a temp place. The end
+/// of a subshell brings the folder before it back.
+fn parts(bare: &str) -> Vec<(bool, &str)> {
+    let mut moves = CHANGES_FOLDER
+        .captures_iter(bare)
+        .filter_map(|c| Some((c.get(0)?.end(), c.get(1).map_or("", |m| m.as_str()))))
+        .peekable();
+    let (mut all, mut outer, mut temp, mut from) = (Vec::new(), Vec::new(), false, 0);
+    for (at, sign) in bare.char_indices().chain([(bare.len(), ' ')]) {
+        while let Some((end, target)) = moves.next_if(|(end, _)| *end <= at) {
+            all.push((temp, &bare[from..end]));
+            from = end;
+            temp = aside(target) || target.contains("mktemp") || (temp && below(target));
+        }
+        if sign == '(' {
+            outer.push(temp);
+        } else if sign == ')' {
+            all.push((temp, &bare[from..at]));
+            from = at;
+            temp = outer.pop().unwrap_or(temp);
+        }
+    }
+    all.push((temp, &bare[from..]));
+    all
+}
+
+/// The text up to the end of the simple command it starts in.
+fn one_command(text: &str) -> &str {
+    text.split([';', '&', '|', '\n']).next().unwrap_or_default()
+}
+
+/// The words of one simple command without its flags and redirects.
+fn arguments(text: &str) -> Vec<String> {
+    let own = STREAMS.replace_all(one_command(text), " ");
+    WORDS.find_iter(&own).map(|w| w.as_str().to_string()).filter(|w| !w.starts_with('-')).collect()
+}
+
+/// One part of a command changes a file outside the temp places.
+fn part_writes(part: &str, temp: bool) -> bool {
+    let outside = |word: &str| !aside(word) && !(temp && below(word));
+    let changes = |m: regex::Match| {
+        let words = arguments(&part[m.end()..]);
+        let tool = m.as_str().to_lowercase();
+        let whole = m.end() + one_command(&part[m.end()..]).len();
+        if let Some(c) = INTO_FOLDER.captures(&part[m.start()..whole]) {
+            return outside(&c[1]);
+        }
+        if tool.contains("sed") || tool.contains("perl") {
+            return words.last().is_none_or(|file| outside(file));
+        }
+        !temp || words.iter().any(|w| !w.starts_with('\'') && outside(w))
+    };
+    WRITES.find_iter(part).any(changes)
+        || MOVES.captures_iter(part).any(|c| {
+            let words = arguments(&c[2]);
+            // A copy changes only its target: a backup in a temp place leaves the project as it is.
+            let copy = c[1].eq_ignore_ascii_case("cp");
+            words.iter().skip(if copy { words.len().saturating_sub(1) } else { 0 }).any(|w| outside(w))
+        })
+        || TEE.captures_iter(part).any(|c| outside(&c[2]))
+        || REDIRECT.captures_iter(part).any(|c| !c[1].starts_with('&') && outside(&c[1]))
+}
+
 /// A Bash command that changes files of the project, as far as the command line tells.
 pub fn bash_writes(command: &str) -> bool {
     let bare = bare(command);
-    if WRITES.is_match(&bare) {
-        return true;
-    }
-    let outside = |arg: &str| !arg.starts_with('-') && !aside(arg);
-    MOVES.captures_iter(&bare).any(|c| c[1].split_whitespace().any(outside))
-        || TEE.captures_iter(&bare).any(|c| !aside(&c[2]))
-        || REDIRECT.captures_iter(&bare).any(|c| !c[1].starts_with('&') && !aside(&c[1]))
-        || script_writes(command)
+    let known = variables(&bare);
+    let bare = filled(&bare, &known);
+    let parts = parts(&bare);
+    let runs: Vec<bool> = parts.iter().filter(|(_, part)| SCRIPT.is_match(part)).map(|(temp, _)| *temp).collect();
+    let temp = if runs.is_empty() { parts.last().is_some_and(|(temp, _)| *temp) } else { runs.iter().all(|t| *t) };
+    parts.iter().any(|(temp, part)| part_writes(part, *temp)) || script_writes(&filled(command, &known), temp)
 }
 
 /// Inline python, node or PowerShell code that writes files, unless every path it names is a
 /// temp place. Heredoc bodies count here: they are the code.
-fn script_writes(command: &str) -> bool {
+fn script_writes(command: &str, temp: bool) -> bool {
     let code = OWN.replace_all(command, "\n");
-    if !SCRIPT.is_match(&code) || !SCRIPT_WRITES.is_match(&code) {
+    let writes = SCRIPT_WRITES.is_match(&code) || (POWERSHELL_WRITES.is_match(&code) && POWERSHELL.is_match(&code));
+    if !writes || !SCRIPT.is_match(&code) {
         return false;
     }
     let paths: Vec<&str> = [&*DOUBLE, &*SINGLE]
@@ -267,7 +383,7 @@ fn script_writes(command: &str) -> bool {
         .flat_map(|quote| quote.captures_iter(&code).filter_map(|c| c.get(1)).map(|m| m.as_str()))
         .filter(|text| PATHISH.is_match(text))
         .collect();
-    paths.is_empty() || paths.iter().any(|path| !aside(path))
+    if paths.is_empty() { !temp } else { paths.iter().any(|path| !aside(path) && !(temp && below(path))) }
 }
 
 /// A Bash command that only reads: search, list, show, log or a wisply lookup.

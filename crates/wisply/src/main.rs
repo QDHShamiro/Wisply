@@ -10,7 +10,6 @@ mod hook;
 mod hookform;
 mod host;
 mod job;
-mod jobhint;
 mod junk;
 mod kit;
 #[cfg(windows)]
@@ -32,7 +31,6 @@ mod readview;
 mod review;
 mod risk;
 mod scout;
-mod scouthint;
 mod setup;
 mod skill;
 mod spawn;

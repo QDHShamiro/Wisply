@@ -16,8 +16,6 @@ mod goalbrake;
 mod hook;
 #[path = "hookform.rs"]
 mod hookform;
-#[path = "jobhint.rs"]
-mod jobhint;
 #[path = "junk.rs"]
 mod junk;
 #[path = "more.rs"]
@@ -36,8 +34,6 @@ mod reads;
 mod readstate;
 #[path = "readview.rs"]
 mod readview;
-#[path = "scouthint.rs"]
-mod scouthint;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");

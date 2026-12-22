@@ -101,9 +101,13 @@ fn answers_later_requests_the_state_and_pull_requests_are_handed_over() {
 #[test]
 fn a_followed_session_keeps_what_the_end_of_the_file_no_longer_shows() {
     let dir = folder("followed");
+    let asked = "What happens to the old parser?";
     let rows = vec![
         user("Port the importer to the new parser"),
-        said("Decided to keep the old parser behind a flag because two customers depend on it."),
+        serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+            "toolUseResult": {"questions": [{"question": asked}], "answers": {asked: "keep it behind a flag"}}})
+        .to_string(),
+        said("Decided to drop the cache because two customers depend on fresh rows."),
     ];
     let path = write_transcript(&dir, &rows);
     assert!(!for_compact(&dir, "sess-2", &path, "web", |_| Vec::new()).is_empty());
@@ -119,6 +123,11 @@ fn a_followed_session_keeps_what_the_end_of_the_file_no_longer_shows() {
     assert!(!from_transcript(&path, &[]).contains("behind a flag"));
     let kept = for_compact(&dir, "sess-2", &path, "web", |_| Vec::new());
     assert!(kept.contains("behind a flag") && kept.contains("Goal: Port the importer"), "{kept}");
+    assert_eq!(kept.matches("/work/imp/src/").count(), FILES_SHORT, "{kept}");
+    assert!(!kept.contains(DECIDED) && !kept.contains("drop the cache"), "{kept}");
+    save_cleared(&dir, "C:/work/imp", "sess-2", &path);
+    let cleared = take_cleared(&dir, "C:/work/imp").unwrap();
+    assert!(cleared.contains(DECIDED) && cleared.contains("drop the cache"), "{cleared}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -144,7 +153,7 @@ fn outside_a_project_the_touched_files_name_it_and_the_goal_comes_from_the_words
     assert_eq!(project_in(&text).as_deref(), Some("shop"), "{text}");
     assert!(text.contains("Open to-dos:\n  - #7 cache the prices"), "{text}");
     let goal = goal_in(&text);
-    assert!(goal.contains("Make the price page faster") && goal.contains("batch the price query"), "{goal}");
+    assert_eq!(goal, "Make the price page faster", "{text}");
     assert!(!goal.contains("prices.rs") && !goal.contains("#7"), "{goal}");
     let inside = for_compact(&dir, "sess-3", &path, "web", |p| {
         assert_eq!(p, "web");
@@ -253,7 +262,8 @@ fn without_a_request_that_says_something_the_title_is_the_goal() {
 
 #[test]
 fn nothing_to_say_gives_nothing() {
-    assert_eq!(compose(&Ledger::default(), &[]), "");
+    assert_eq!(compose(&Ledger::default(), &[], Next::Nothing), "");
+    assert_eq!(compose(&Ledger::default(), &[], Next::Summary), "");
 }
 
 #[test]

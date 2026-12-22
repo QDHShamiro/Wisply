@@ -56,7 +56,8 @@ fn a_skill_practices_until_ready_then_is_learned_only_after_the_ok() {
     let out = approve(&home, "send-message").unwrap();
     assert_eq!(out, "learned skill send-message -> from now on one call: wisply run send-message");
     let learned = store::load(&home, "send-message").unwrap();
-    assert!(fits(&learned, 2) && !fits(&learned, 1));
+    let asked = |text: &str| fits(&learned, &store::words(text));
+    assert!(asked("send Mum a message") && !asked("Mum wrote a message"));
     let real = json!({"ok": true, "ms": 5000, "checked": true, "rounds": 1, "dry": false});
     assert_eq!(ran(&home, learned, &real), "");
     let after = store::load(&home, "send-message").unwrap();
