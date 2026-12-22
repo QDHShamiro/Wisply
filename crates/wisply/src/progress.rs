@@ -364,12 +364,15 @@ fn asks(home: &Path, event: &Value, key: &str, now: u64) -> Option<(Tongue, u64)
     asked::live(Path::new(event["transcript_path"].as_str()?), prompt, now).then_some((tongue, since))
 }
 
+fn switched(file: &Path, key: &str) -> Option<bool> {
+    serde_json::from_slice::<Value>(&fs::read(file).ok()?).ok()?[key].as_bool()
+}
+
 pub fn quick(home: &Path, event: &Value) -> Option<String> {
     let names = keys(event["session_id"].as_str(), None);
     let (key, folder, time) = (names.first()?, dir(home), now());
     let (tongue, since) = asks(home, event, key, time)?;
-    let cfg = crate::daemon::config::load(home);
-    if !crate::daemon::config::on(&cfg, QUICK) {
+    if switched(&home.join("config.json"), QUICK) == Some(false) {
         return None;
     }
     let marker = folder.join(format!("{key}.asked"));
@@ -380,7 +383,7 @@ pub fn quick(home: &Path, event: &Value) -> Option<String> {
     let german = match tongue {
         Tongue::German => true,
         Tongue::English => false,
-        Tongue::Open => crate::statusline::config::Config::load(home).german,
+        Tongue::Open => switched(&home.join("statusline").join("config.json"), "german").unwrap_or(false),
     };
     let view = fresh_plan(&folder.join(format!("{key}.json")), time).and_then(|p| p.view());
     let last = last_tool(&folder.join(format!("{key}.now")), time).filter(|(at, _)| *at >= since);
