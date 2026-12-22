@@ -59,7 +59,7 @@ const SCOUT_START: &str = "Where or how is something done in code: wisply scout 
                             read; it returns checked file:line places. Grep or read directly only for an exact name \
                             or a file you know.";
 /// How to write a script is left to `wisply help codemode`: this line costs tokens in every request.
-const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE shell call joined by ;, steps \
+const CODEMODE_START: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ;, steps \
                                that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
                                <word>; how: wisply help codemode).";
 

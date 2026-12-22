@@ -185,6 +185,11 @@ pub fn same(name: &str) -> Option<&'static str> {
     alias::same(name, built_later)
 }
 
+/// Whether a word is a command, by its own name or by another one that Wisply understands.
+pub fn is_command(name: &str) -> bool {
+    built_later(name) || same(name).is_some() || crate::args::SAME.iter().any(|(from, _)| *from == name)
+}
+
 pub fn unknown(name: &str) -> Fail {
     let hint = alias::guess(name).or_else(|| close_match(name, &known())).unwrap_or("help");
     Fail::hint(format!("unknown command '{name}'"), format!("wisply {hint}"))

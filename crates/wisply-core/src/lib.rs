@@ -16,7 +16,9 @@ pub use close::close_match;
 pub use fail::Fail;
 pub mod ledger;
 pub use log::{Log, Row, listing};
-pub use names::{APP_ONLY, CHAT, CLIENT, INTERNAL, Lane, QUIET, SHARED, WEB_ONLY, built_later, lane, same, unknown};
+pub use names::{
+    APP_ONLY, CHAT, CLIENT, INTERNAL, Lane, QUIET, SHARED, WEB_ONLY, built_later, is_command, lane, same, unknown,
+};
 pub use save::save;
 pub use tally::{Caller, CmdStat, Failure, LogView, Loop, command_stats, failures, own_app, stats, view};
 

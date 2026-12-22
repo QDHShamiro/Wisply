@@ -15,9 +15,9 @@ use wisply_proto::{Conn, Reply, Request};
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const DESCRIPTION: &str = concat!(
-    "The user's real logged-in browser and any app on the computer, as short text. One wisply command line per call: ",
+    "The user's real logged-in browser and any app on the computer, as short text. One command line per call, several joined by ; run in order: ",
     "open <url> [-f a|b] | snap [-f a|b] | click e12|\"Sign in\" | fill \"Email=a@b.c\" --submit | type e3 hi | ",
-    "press Enter | text | read <url> [-q question] | do \"a; b\" | windows | snap w2 | click d5 | read w2 (OCR) | ",
+    "press Enter | text | read <url> [-q question] | windows | snap w2 | click d5 | read w2 (OCR) | ",
     "watch <video url|file|e40> | reply \"@Name\" \"hi\" --wait | inbox \"@Name\" | listen (sound) | keys. ",
     "Refs: e web, d app, o screen text, w window, t tab. -f after an action shows its result. ",
     "Ask the user by phone ring and get the answer: call ask \"<question>\" --choices yes,no --wait 90 (blocks, prints the answer). Repeated task: run <name or words>. Memory: recall \"words\" | recall group:<name> \"words\" (one group only, fewer tokens) | remember \"fact\" --group <name> | todo add \"task\". More: help. ",
@@ -149,7 +149,7 @@ fn tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "cmd": {"type": "string", "description": "one wisply command line, e.g. snap -f price"},
+                "cmd": {"type": "string", "description": "command line, e.g. snap -f price, or fill \"Name=Ada\"; click \"Save\"; text"},
                 "code": {"type": "string", "description": "code mode instead of cmd: JavaScript that runs many steps in one call, e.g. const [s, r] = await Promise.all([$`git status --short`, wisply`recall build`]); ({s, r}). Only the result comes back"},
                 "yes": {"type": "boolean", "description": "code mode: the user said yes to the risky step it stopped at"},
                 "timeout": {"type": "string", "description": "code mode time limit like 90s or 5m (default and max 10m)"},
@@ -185,13 +185,51 @@ fn run_cmd(line: &str, call: &Daemon<'_>) -> Value {
     if let Some(code) = code::from_line(line) {
         return run_code(code);
     }
-    let mut argv = match wisply_proto::words(line.trim()) {
+    match crate::line::commands(line).as_slice() {
+        [one] => run_one(one, call),
+        many if many.iter().any(|c| alone(c)) => one_by_one(many, call),
+        many => call(&["do".into(), many.join("\n")], None),
+    }
+}
+
+/// Whether a command cannot be a step of `do` in the daemon: it runs in a program of its own, takes a secret that no
+/// other step may see, or waits longer than a normal call.
+fn alone(command: &str) -> bool {
+    let Ok(argv) = crate::line::argv(command) else { return false };
+    let name = argv.first().map(String::as_str).unwrap_or_default();
+    let lists: [&[&str]; 4] = [&BLOCKED, &LOCAL, wisply_core::CLIENT, &["do", "batch", "stop"]];
+    lists.iter().any(|l| l.contains(&name))
+        || argv.iter().any(|a| a == "--env")
+        || wanted(&argv).is_some()
+        || wait_seconds(&argv) > 60.0
+}
+
+/// Runs commands one after the other and stops at the first error, unless its command has a `?` in front.
+fn one_by_one(commands: &[String], call: &Daemon<'_>) -> Value {
+    let mut content = Vec::new();
+    for (i, command) in commands.iter().enumerate() {
+        let optional = command.starts_with('?');
+        let mut reply = run_one(command.trim_start_matches('?').trim_start(), call);
+        content.extend(reply["content"].as_array_mut().map(std::mem::take).unwrap_or_default());
+        if reply["isError"] == true && !optional {
+            let left = commands.len() - i - 1;
+            if left > 0 {
+                content.push(json!({"type": "text", "text": format!("(stopped, {left} skipped)")}));
+            }
+            return json!({"content": content, "isError": true});
+        }
+    }
+    json!({"content": content, "isError": false})
+}
+
+fn run_one(command: &str, call: &Daemon<'_>) -> Value {
+    if let Some(code) = code::from_line(command) {
+        return run_code(code);
+    }
+    let argv = match crate::line::argv(command) {
         Ok(argv) => argv,
         Err(e) => return reply_text(&format!("err: {e}"), true),
     };
-    if argv.first().is_some_and(|a| a == "wisply" || a == "lighting") {
-        argv.remove(0);
-    }
     if argv.is_empty() {
         return reply_text("err: empty command -> try: help", true);
     }

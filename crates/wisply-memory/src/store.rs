@@ -127,6 +127,8 @@ pub struct Hit {
     pub note: Note,
     pub score: f64,
     pub sim: Option<f32>,
+    /// How much of the question the note answers, 0 to 1: its share of the words, or the meaning where that says more.
+    pub cover: f64,
 }
 
 struct Cand {
@@ -547,7 +549,7 @@ impl Store {
         let mut notes = self.notes_by_id(&ids)?;
         let out: Vec<Hit> = ranked
             .into_iter()
-            .filter_map(|(id, score, sim, _)| notes.remove(&id).map(|note| Hit { note, score, sim }))
+            .filter_map(|(id, score, sim, cover)| notes.remove(&id).map(|note| Hit { note, score, sim, cover }))
             .collect();
         Ok(super::rank::fold(out, limit))
     }

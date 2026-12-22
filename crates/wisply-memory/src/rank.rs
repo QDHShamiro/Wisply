@@ -295,7 +295,7 @@ mod tests {
     }
 
     fn hit(id: i64, title: &str, score: f64) -> Hit {
-        Hit { note: note(id, title, ""), score, sim: None }
+        Hit { note: note(id, title, ""), score, sim: None, cover: 1.0 }
     }
 
     #[test]
@@ -401,6 +401,7 @@ mod tests {
             note: Note { id, title: title.into(), kind: kind.into(), ..Note::default() },
             score,
             sim: None,
+            cover: 1.0,
         };
         let hits = vec![
             h(1, "redis crash fix", "fact", 1.0),

@@ -113,6 +113,8 @@ struct View<'a> {
     whole: bool,
     asked: bool,
     total: u64,
+    /// Too long for one answer: the agent gets a page of it, so the next look at it is no repeat.
+    paged: bool,
 }
 
 fn quick_hash(content: &str) -> u64 {
@@ -243,7 +245,7 @@ fn judge(v: &View, path: &str, table: &Table, (size, mtime): (u64, u64), kind: O
         append(file, &rows);
         return Verdict::Cut(view, name);
     }
-    append(file, &[record(path, v.start, v.count, &fresh(false, now))]);
+    append(file, &[record(path, v.start, v.count, &fresh(v.paged, now))]);
     Verdict::Pass
 }
 
@@ -309,7 +311,7 @@ pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>
     } else {
         updated["stdout"] = Value::String(text);
     }
-    Some(json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}).to_string())
+    Some(crate::hook::answer(updated))
 }
 
 fn read(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
@@ -325,7 +327,7 @@ fn read(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
     let total = file["totalLines"].as_u64().unwrap_or(count);
     let asked = !ranged && start == 1;
     let whole = asked && total == count;
-    Some(decide(&View { state, who, path, start, count, content, whole, asked, total }))
+    Some(decide(&View { state, who, path, start, count, content, whole, asked, total, paged: false }))
 }
 
 fn resolve(token: &str, cwd: &str) -> String {
@@ -371,10 +373,9 @@ fn bash(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
         return None;
     }
     let path = resolve(&token, event["cwd"].as_str().unwrap_or_default());
-    let count = stdout.lines().count() as u64;
-    let view =
-        View { state, who, path: &path, start: 1, count, content: stdout, whole: true, asked: true, total: count };
-    Some(decide(&view))
+    let (count, paged) = (stdout.lines().count() as u64, event["tool_response"]["persistedOutputPath"].is_string());
+    let (path, start, content, total) = (path.as_str(), 1, stdout, count);
+    Some(decide(&View { state, who, path, start, count, content, whole: true, asked: true, total, paged }))
 }
 
 #[cfg(test)]
