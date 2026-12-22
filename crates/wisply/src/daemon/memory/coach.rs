@@ -157,6 +157,9 @@ fn codex(home: &Path, store: &Store, user: &Path, quiet: f64) {
             (at > after && at <= quiet).then_some((at, p))
         })
         .collect();
+    if files.is_empty() {
+        return;
+    }
     files.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (at, path) in files {
         let (found, cwd) = steps(&path, true);
@@ -174,12 +177,16 @@ pub fn tick(home: &Path, store: &Store) {
     }
     let quiet = now() - QUIET_S;
     if let Some(after) = mark(store, CLAUDE_MARK, quiet) {
-        for (project, transcript, last) in store.quiet_sessions(after, quiet).unwrap_or_default() {
-            if fresh(home, &project, last) {
-                keep(home, &project, last, &hints(&steps(Path::new(&transcript), false).0));
+        let ended = store.quiet_sessions(after, quiet).unwrap_or_default();
+        for (project, transcript, last) in &ended {
+            if fresh(home, project, *last) {
+                keep(home, project, *last, &hints(&steps(Path::new(transcript), false).0));
             }
         }
-        let _ = store.set_meta(CLAUDE_MARK, &quiet.to_string());
+        // Every write makes the other open stores look for changes: none while nothing has ended.
+        if !ended.is_empty() {
+            let _ = store.set_meta(CLAUDE_MARK, &quiet.to_string());
+        }
     }
     codex(home, store, &wisply_proto::user_dir(), quiet);
 }
@@ -268,6 +275,8 @@ mod tests {
         codex(&home, &store, &user, quiet);
         let shown = line(&home, &project).unwrap_or_default();
         assert!(shown.starts_with("Coach (last session): read main.rs 3x"), "{shown}");
+        codex(&home, &store, &user, quiet + 60.0);
+        assert_eq!(store.meta(CODEX_MARK).unwrap(), Some(quiet.to_string()), "nothing new, nothing written");
         let _ = fs::remove_dir_all(&root);
     }
 }

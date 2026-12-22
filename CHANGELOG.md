@@ -30,6 +30,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   project was read, a `recall` took 3.4 s, now 0.02 s.
 - A look at a finished map is twice as fast (278 → 125 ms). Maps that nobody asked for leave the memory after 10 to 20
   minutes: with the map of a big project the daemon went from 118 back to 47 MB.
+- The daemon no longer reads all notes and their vectors once a minute while nothing changes, about 25 MB each time with
+  25,000 notes.
+- `recall` reads the vectors again only when one of them changed. Before, every write was reason enough, and the first
+  search after a break took 176 ms instead of 106.
 - `wisply scout` waits at most 2 seconds for the files git does not know yet. On a cold hard disk that list alone took
   16 seconds.
 - The plugin marketplace offers a version only after its release is out. For about an hour per release it named a tag
