@@ -139,7 +139,11 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
     if call.name.is_empty() {
         return Err(Fail::hint("no command", "wisply help"));
     }
-    if let Some(real) = same(&call.name) {
+    let real = same(&call.name);
+    if real.unwrap_or(&call.name) == "remember" && matches!(&call.pos[..], [n] if super::memory::is_ident(n)) {
+        ctx.note(&format!("a bare number is a note to show, not one to keep: ran recall {}", call.pos[0]));
+        call.name = "recall".into();
+    } else if let Some(real) = real {
         ctx.note(&format!("{} is called {real} in wisply, ran that (use {real} next time)", call.name));
         call.name = real.into();
     }
