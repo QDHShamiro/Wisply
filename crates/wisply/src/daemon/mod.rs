@@ -281,6 +281,7 @@ pub fn serve() -> ExitCode {
     agents::start(d.home.clone());
     auto::start(d.home.clone());
     relay::start(&d);
+    web::rest_windowless(&d);
     servers::start(d.home.clone());
     skillsync::start(d.home.clone());
     start_update(&d);
@@ -395,6 +396,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         v.to_string().into_bytes()
     };
     if res.stop {
+        crate::headless::rest(&d.home);
         d.release();
     }
     let _ = link.send(&bytes);

@@ -17,6 +17,8 @@ const BROWSER_START_WAIT: f64 = 20.0;
 // ten seconds on its first start, which is every start after an update.
 const OWN_START_WAIT: f64 = 45.0;
 const RUNNING_WAIT: f64 = 6.0;
+const WINDOWLESS_LOOK: Duration = Duration::from_secs(30);
+const WINDOWLESS_IDLE: f64 = 600.0;
 const RECONNECT_GRACE: f64 = 2.5;
 const OWN_RETRY: f64 = 300.0;
 
@@ -26,6 +28,9 @@ const LOAD_IT: &str =
 const WINDOWLESS: &str = "wisply headless install (a browser without a window, about 170 MB), then the same command \
      again; from a desktop that does have a screen: wisply stop, then the same command there; a plain page also works \
      with curl";
+
+const WINDOWLESS_QUIT: &str = "for a missing .so file install its package with the package manager of this system, then \
+     the same command again; the whole log is headless.log in the Wisply folder";
 
 static OWN_FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 static OWN_STARTING: Mutex<()> = Mutex::new(());
@@ -226,10 +231,38 @@ fn windowless(d: &Daemon, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Ho
     if !crate::headless::ready(&d.home) {
         return Err(fail("no browser without a window is installed".into()));
     }
-    crate::headless::launch(&d.home).map_err(|e| fail(e.replace(" -> try: ", ", try ")))?;
-    wait_host(BROWSER_START_WAIT, find).ok_or_else(|| {
-        Fail::hint("the browser without a window did not connect", "see headless.log in the Wisply folder")
-    })
+    let pid = crate::headless::launch(&d.home).map_err(|e| fail(e.replace(" -> try: ", ", try ")))?;
+    let end = Instant::now() + secs(BROWSER_START_WAIT);
+    while Instant::now() < end {
+        if let Some(host) = wait_host(1.0, find) {
+            return Ok(host);
+        }
+        if !crate::headless::alive(pid) {
+            let said = crate::headless::last_words(&d.home);
+            return Err(Fail::hint(format!("the browser without a window quit right away: {said}"), WINDOWLESS_QUIT));
+        }
+    }
+    crate::headless::rest(&d.home);
+    Err(Fail::hint("the browser without a window did not connect", "see headless.log in the Wisply folder"))
+}
+
+/// Ends a browser without a window that a command started and nobody used for a while: it holds some 200 MB.
+pub fn rest_windowless(d: &Arc<Daemon>) {
+    if !no_screen() {
+        return;
+    }
+    let d = Arc::clone(d);
+    let watch = move || {
+        loop {
+            thread::sleep(WINDOWLESS_LOOK);
+            let hosts = d.hosts.alive();
+            let mut own = hosts.iter().filter(|h| h.headless).peekable();
+            if own.peek().is_some() && own.all(|h| h.unused() > WINDOWLESS_IDLE) {
+                crate::headless::rest(&d.home);
+            }
+        }
+    };
+    let _ = thread::Builder::new().name("windowless".into()).spawn(watch);
 }
 
 fn start(d: &Daemon, pref: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> Result<Arc<Host>, Fail> {

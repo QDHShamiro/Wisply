@@ -13,8 +13,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   program fetches the rest of the release and adds the Claude Code plugin by itself. The README has the line for each
   system, and every release is set up with exactly that line on a clean Windows, macOS and Linux computer.
 - On a Linux computer without a screen (server, container) `open` and every other web command start a browser without a
-  window by themselves. If none is installed, the answer comes at once and names the command that installs it:
-  `wisply headless install`.
+  window by themselves, and it ends after 10 minutes without use. If none is installed, the answer comes at once and
+  names the command that installs it: `wisply headless install`.
 
 ### Changed
 
@@ -32,6 +32,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   130 steps. The self-test now checks first whether a browser starts and ends after four minutes at the latest.
 - `wisply stop` waited behind the command that was running, without end when that one hung. Now it stops the daemon
   after five seconds anyway.
+- `wisply headless` says why the browser quit, mostly the name of a library the computer lacks. After a restart of the
+  computer it no longer takes another program with the old number for its browser.
+- On macOS and Linux every start of Wisply's own browser left a dead entry in the process list until the daemon ended.
 
 ## [5.8.0] - 2026-12-22
 
