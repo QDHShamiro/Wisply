@@ -54,6 +54,9 @@ fn memories(env: &Env) -> Vec<Finding> {
     ];
     let mut found: Vec<Finding> =
         rules.into_iter().filter_map(|(label, path, scope)| memory(label, path, scope)).collect();
+    if !env.auto_memory() {
+        return found;
+    }
     let mut dirs: Vec<PathBuf> =
         fs::read_dir(env.claude.join("projects")).into_iter().flatten().flatten().map(|e| e.path()).collect();
     dirs.sort();
@@ -268,6 +271,9 @@ pub mod tests {
             ]
         );
         assert_eq!(failing(&all), 4);
+        fs::write(env.claude.join("settings.json"), r#"{"autoMemoryEnabled":false}"#).unwrap();
+        let rest = findings(&env, &sessions, &settings);
+        assert!(failing(&rest) == 2 && rest.iter().all(|f| !f.text.contains("MEMORY.md")));
         let _ = fs::remove_dir_all(root);
     }
 
