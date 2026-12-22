@@ -220,3 +220,75 @@ fn the_line_is_drawn_with_colours_by_how_far_it_is() {
     assert_eq!(draw(None, "", "", None, true), None);
     assert_eq!(plain(&draw(None, "", "", Some("Bash cargo test"), false).unwrap()), "\u{203a} Bash cargo test");
 }
+
+const LATER: &str = "2999-01-01T00:00:00.000Z";
+
+#[test]
+fn a_status_question_is_answered_once_without_the_model() {
+    let home = temp("quick");
+    fs::create_dir_all(&home).unwrap();
+    let transcript = home.join("t.jsonl");
+    let row = json!({"type": "assistant", "timestamp": LATER, "entrypoint": "cli",
+                     "message": {"stop_reason": "tool_use", "content": []}});
+    fs::write(&transcript, format!("{row}\n")).unwrap();
+    let prompt = |text: &str| json!({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": text, "transcript_path": transcript});
+    let turn = || fs::read_to_string(dir(&home).join(format!("{}.turn", keys(Some("s1"), None)[0]))).unwrap();
+    assert_eq!(quick(&home, &prompt("wie lange noch?")), None);
+    turn_event(&home, &prompt("fix the build"));
+    let todos = json!({"todos": [{"content": "A", "status": "completed"}, {"content": "Run it", "status": "pending"}]});
+    note(&home, &tool("s1", "TodoWrite", todos, Value::Null));
+    note(&home, &tool("s1", "Bash", json!({"command": "cargo test"}), Value::Null));
+    let before = turn();
+    assert_eq!(quick(&home, &prompt("fix the other one too")), None);
+    let said: Value = serde_json::from_str(&quick(&home, &prompt("wie lange noch?")).unwrap()).unwrap();
+    assert_eq!(said["decision"], "block");
+    assert_eq!(said["hookSpecificOutput"]["suppressOriginalPrompt"], true);
+    let lines: Vec<&str> = said["reason"].as_str().unwrap().lines().collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(lines[1].starts_with("Schritt 1/2 Run it \u{b7} zuletzt Bash cargo test (vor "), "{lines:?}");
+    assert!(lines[3].contains("l\u{e4}uft "), "{lines:?}");
+    assert_eq!(quick(&home, &prompt("wie lange noch?")), None);
+    assert_eq!(turn_event(&home, &prompt("wie lange noch?")), None);
+    assert_eq!(turn(), before);
+    turn_event(&home, &json!({"session_id": "s1", "hook_event_name": "Stop"}));
+    let _ = fs::remove_file(dir(&home).join(format!("{}.asked", keys(Some("s1"), None)[0])));
+    assert_eq!(quick(&home, &prompt("wie lange noch?")), None);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_quick_answer_can_be_turned_off() {
+    let home = temp("quick-off");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("config.json"), r#"{"quickstatus":false}"#).unwrap();
+    let transcript = home.join("t.jsonl");
+    let row = json!({"type": "assistant", "timestamp": LATER, "entrypoint": "cli", "message": {}});
+    fs::write(&transcript, format!("{row}\n")).unwrap();
+    let mut event = json!({"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": "fix it",
+                           "transcript_path": transcript});
+    turn_event(&home, &event);
+    event["prompt"] = json!("status?");
+    assert_eq!(quick(&home, &event), None);
+    fs::write(home.join("config.json"), "{}").unwrap();
+    assert!(quick(&home, &event).is_some());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_answer_ends_with_the_time_left() {
+    let clock =
+        |left, late, helpers| paint::Clock::Running { elapsed: 120, left, late, helpers, helpers_left: Some(60) };
+    let last = |clock: &paint::Clock, german: bool| {
+        paint::answer(clock, None, None, german).unwrap().lines().last().unwrap().to_string()
+    };
+    let guessed = clock(Some((240, 540)), true, 2);
+    assert_eq!(last(&guessed, true), "noch ~4m (max 9m), l\u{e4}uft 2m");
+    assert_eq!(last(&guessed, false), "~4m left (max 9m), ran 2m");
+    assert_eq!(last(&clock(None, false, 0), true), "l\u{e4}uft 2m, keine Sch\u{e4}tzung");
+    let text = paint::answer(&guessed, Some(("3/8", "Write tests")), Some(("Bash cargo test", 12)), false).unwrap();
+    assert_eq!(
+        text.lines().nth(1).unwrap(),
+        "step 3/8 Write tests \u{b7} last Bash cargo test (12s ago) \u{b7} 2 helpers ~1m \u{b7} takes longer than usual"
+    );
+    assert_eq!(paint::answer(&paint::Clock::Done { took: 5 }, None, None, false), None);
+}

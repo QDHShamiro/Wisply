@@ -104,6 +104,52 @@ pub fn clock(clock: &Clock, ascii: bool, german: bool) -> String {
     }
 }
 
+pub fn answer(clock: &Clock, plan: Option<(&str, &str)>, last: Option<(&str, u64)>, german: bool) -> Option<String> {
+    let Clock::Running { elapsed, left, late, helpers, helpers_left } = clock else { return None };
+    let pick = |en: &'static str, de: &'static str| if german { de } else { en };
+    let mut facts = Vec::new();
+    if let Some((count, text)) = plan {
+        let step = [count, text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        facts.push(format!("{} {step}", pick("step", "Schritt")));
+    }
+    if let Some((tool, ago)) = last {
+        let ago = span(ago, false);
+        facts.push(if german { format!("zuletzt {tool} (vor {ago})") } else { format!("last {tool} ({ago} ago)") });
+    }
+    if *helpers > 0 {
+        let word = if german || *helpers == 1 { pick("helper", "Helfer") } else { "helpers" };
+        let rest = helpers_left.map(|left| format!(" ~{}", span(left, false))).unwrap_or_default();
+        facts.push(format!("{helpers} {word}{rest}"));
+    }
+    if *late {
+        facts.push(pick("takes longer than usual", "dauert l\u{e4}nger als sonst").into());
+    }
+    let ran = span(*elapsed, false);
+    let time = match left {
+        Some((left, max)) => {
+            let (about, most) = (span(*left, false), span(*max, false));
+            if german {
+                format!("noch ~{about} (max {most}), l\u{e4}uft {ran}")
+            } else {
+                format!("~{about} left (max {most}), ran {ran}")
+            }
+        }
+        None if german => format!("l\u{e4}uft {ran}, keine Sch\u{e4}tzung"),
+        None => format!("ran {ran}, no guess yet"),
+    };
+    let lines = [
+        pick("Wisply: the work goes on.", "Wisply: Die Arbeit l\u{e4}uft weiter.").to_string(),
+        facts.join(" \u{b7} "),
+        pick(
+            "Ask again now and Claude answers. Off: wisply config quickstatus off",
+            "Frag gleich nochmal, dann antwortet Claude. Aus: wisply config quickstatus off",
+        )
+        .to_string(),
+        time,
+    ];
+    Some(lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n"))
+}
+
 /// The prompt pyramid step: amber while locked, blue while building, green once checked.
 pub fn step(text: &str, phase: crate::pyramid::Phase) -> String {
     use crate::pyramid::Phase;

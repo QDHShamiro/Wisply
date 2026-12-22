@@ -105,7 +105,18 @@ fn tab_of(b: &Browser, requested: Option<&str>) -> Option<Arc<Tab>> {
 }
 
 fn need_tab(b: &Browser, requested: Option<&str>) -> Result<Arc<Tab>, String> {
-    tab_of(b, requested).ok_or_else(|| NO_TAB_YET.to_string())
+    tab_of(b, requested).ok_or_else(|| {
+        let shut = requested.and_then(tab_id).and_then(|id| Some((id, b.shut_url(id)?)));
+        shut.map_or_else(
+            || NO_TAB_YET.to_string(),
+            |(id, url)| {
+                format!(
+                    "no tab yet: t{id} was closed by the browser_tabs limit -> try: wisply open {}",
+                    short(&url, 200)
+                )
+            },
+        )
+    })
 }
 
 /// A call into the page. A ref like `f2.e7` names an element inside a frame,
