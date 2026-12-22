@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [5.9.0] - 2026-12-22
+
 ### Added
 
 - Setup is one line now, or nothing but the link to this page for your AI: `wisply setup` from a single downloaded
