@@ -1,21 +1,22 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
-//! unchanged, the code map for a one-name "where is X", else a cheap helper (Haiku or Codex, read-only) that
-//! searches in parallel. Its places and key lines are checked against the files before they go back, together with
-//! the code of the first place and the lines that call it.
+//! unchanged, the code map for a one-name "where is X", else a cheap helper: Haiku reads what Wisply's own search
+//! finds, Codex searches by itself, read-only. The places and key lines are checked against the files before they go
+//! back, together with the code of the first place and the lines that call it.
 
 mod around;
 mod ask;
 pub(crate) mod check;
 mod flash;
 mod memory;
+mod place;
+mod search;
 #[cfg(test)]
 mod tests;
 
-use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
@@ -37,11 +38,12 @@ pub const TRIPS_SAVED: f64 = 4.6;
 pub const TRIP_USD: f64 = 0.105;
 
 pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
-Finds where and how something is done in this code in one call: a cheap helper (Haiku, or Codex) searches in
-parallel and sends back file:line places and the key lines, each checked against the files, with the code of the
-first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map without AI, and an
+Finds where and how something is done in this code in one call: Wisply searches, a cheap helper (Haiku, or Codex)
+picks what answers the question, and back come file:line places and the key lines, each checked against the files,
+with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map without AI, and an
 answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of grep/read calls;
-read a place it names only when its code is not shown or you want to edit it.";
+read a place it names only when its code is not shown or you want to edit it. Outside of a project it takes the one
+the question names, or --dir.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
@@ -92,18 +94,6 @@ fn usage(why: &str) -> ExitCode {
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
-/// The project folder for `--dir` or the current folder.
-fn root_for(dir: Option<&str>) -> Result<PathBuf, String> {
-    let base = match dir {
-        Some(d) => PathBuf::from(d),
-        None => env::current_dir().map_err(|e| format!("no current folder ({e})"))?,
-    };
-    if !base.is_dir() {
-        return Err(format!("{} is not a folder", base.display()));
-    }
-    Ok(wisply_memory::root_of(&base).unwrap_or(base))
 }
 
 struct Run<'a> {
@@ -189,10 +179,14 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         Ok(ask) => ask,
         Err(why) => return usage(&why),
     };
-    let root = match root_for(ask.dir.as_deref()) {
-        Ok(root) => root,
-        Err(why) => return usage(&why),
+    let place = match place::find(home, &ask) {
+        Ok(place) => place,
+        Err(fail) => {
+            eprintln!("{}", fail.text());
+            return ExitCode::from(2);
+        }
     };
+    let (root, show) = (place.root.clone(), |text: &str| show(&place.told(text)));
     let run = Run { home, started: Instant::now() };
     if !ask.fresh
         && let Some(text) = memory::find(home, &root, &ask.question)

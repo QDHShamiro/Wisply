@@ -401,3 +401,42 @@ fn the_map_gets_two_seconds_at_most() {
     assert_eq!(flash::ask_map(&home, &home, "retry", Instant::now()), None, "no look-up once the time is over");
     fs::remove_dir_all(&home).unwrap();
 }
+
+#[test]
+fn a_key_line_can_be_only_its_number() {
+    let root = project("numbers");
+    fs::write(root.join("src/n.rs"), "fn a() {\n    let limit = 3;\n\n    go(limit);\n}\n").unwrap();
+    let said = check::verify(
+        "ANSWER: x\nPLACES:\nsrc/n.rs:1-5  all\nKEY LINES:\nsrc/n.rs:2\n- `src/n.rs:4-5`\nsrc/n.rs:3\nsrc/n.rs:99\nMISSING: none",
+        &root,
+    );
+    let keys: Vec<(usize, &str)> = said.keys.iter().map(|k| (k.line, k.code.as_str())).collect();
+    assert_eq!(keys, [(2, "let limit = 3;"), (4, "go(limit);")]);
+    assert_eq!(said.dropped, 2, "an empty line and one behind the end prove nothing");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_question_from_nowhere_goes_to_the_project_it_names() {
+    let base = scratch("place");
+    let (shop, notes) = (base.join("ShopKeeper"), base.join("notes"));
+    for dir in [&shop, &notes, &base.join("shopkeeper-copy")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let known = [shop.clone()];
+    let ask = |from: &PathBuf, user: Option<&PathBuf>, question: &str| {
+        super::place::choose(from.clone(), user.map(PathBuf::as_path), question, &known)
+            .map(|p| (p.root.clone(), p.other))
+            .map_err(|e| e.text())
+    };
+    assert_eq!(ask(&notes, None, "where does shopkeeper-core buy?"), Ok((shop.clone(), true)));
+    let why = ask(&notes, None, "where is the price set?").unwrap_err();
+    assert!(why.contains("is no project with code") && why.contains("ShopKeeper"), "{why}");
+    fs::write(notes.join("a.py"), "price = 3\n").unwrap();
+    assert_eq!(ask(&notes, None, "where is the price set?"), Ok((notes.clone(), false)));
+    assert!(ask(&notes, Some(&notes), "where is the price set?").is_err(), "never a whole home folder");
+    let copy = base.join("shopkeeper-copy");
+    fs::write(copy.join("a.py"), "price = 3\n").unwrap();
+    assert_eq!(ask(&copy, None, "where does ShopKeeper set the price?"), Ok((copy.clone(), false)));
+    let _ = fs::remove_dir_all(base);
+}

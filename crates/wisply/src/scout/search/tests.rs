@@ -1,0 +1,141 @@
+use std::fs;
+
+use super::block::{Span, around, constant, is_function};
+use super::*;
+
+fn project(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("wisply-search-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for (name, text) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    root
+}
+
+/// The span around line `at`, both counted from 1.
+fn span(text: &str, at: usize) -> (usize, usize, Option<usize>) {
+    let Span { start, end, head } = around(&lines_of(text), at - 1);
+    (start + 1, end + 1, head.map(|h| h + 1))
+}
+
+const CACHE: &str = "//! Kept answers.\n\nconst KEEP_DAYS: u64 = 7;\n\n/// Drops answers nobody asked for lately.\n\
+                     fn sweep(cache: &mut Cache) {\n    cache.retain(|a| a.age < KEEP_DAYS);\n}\n\n\
+                     fn load(path: &str) {\n    open(path);\n}\n";
+const HTTP: &str =
+    "/// Asks again after a timeout.\nfn retry(call: Call) {\n    for _ in 0..3 {\n        call.send();\n    }\n}\n";
+
+#[test]
+fn a_question_becomes_its_telling_words() {
+    assert_eq!(
+        words("How long does the shellCache keep 3 running jobs?"),
+        ["long", "shell", "cach", "keep", "runn", "jobs"]
+    );
+    assert_eq!(words("Wo wird die Größe geprüft, und wann?"), ["größ", "geprüft"]);
+    assert!(words("where is it").is_empty());
+}
+
+#[test]
+fn a_word_hits_where_a_word_starts_and_a_pattern_anywhere() {
+    let text = plain("let shellCache = precached(cacheDir);");
+    assert_eq!(Want::Word("cache".into()).hits(&text).len(), 2);
+    let hits = |p: &str| Want::pattern(p).map(|w| w.hits("fn a() {}\n\n  fn check(b) {}\n").len());
+    assert_eq!(hits(r"^\s*fn \w+"), Some(2));
+    assert_eq!(hits("FN CHECK"), Some(1));
+    assert_eq!(hits("fn check(b"), Some(1), "an open bracket is searched by its longest name");
+    assert_eq!(hits("x*"), None, "a pattern for nothing finds everything");
+}
+
+#[test]
+fn a_hit_belongs_to_the_function_around_it() {
+    let rust = "use a;\n\n/// Says it.\n#[inline]\npub(crate) fn say(\n    a: u8,\n) -> u8 {\n    if a > 1 {\n        2\n    }\n}\n\nfn b() {}\n";
+    assert_eq!(span(rust, 9), (3, 11, Some(5)));
+    assert_eq!(span(rust, 3), (3, 11, Some(5)), "its comment is a part of it");
+    assert_eq!(span(rust, 13), (13, 13, Some(13)));
+    let python = "class A:\n    def go(self):\n        x = 1\n\n        return x\n\n    LIMIT = 3\n";
+    assert_eq!(span(python, 5), (2, 5, Some(2)));
+    assert_eq!(span(python, 7), (7, 7, None));
+    let java = "class A {\n    @Override\n    public void run(Player p) {\n        if (p.dead()) {\n            return;\n        }\n    }\n}\n";
+    assert_eq!(span(java, 5), (2, 7, Some(3)));
+    let script = "const LIMIT = 3;\nexport const go = async (a) => {\n  await a();\n};\nfunction b() {\n  c();\n}\n";
+    assert_eq!(span(script, 3), (2, 4, Some(2)));
+    assert_eq!(span(script, 6), (5, 7, Some(5)));
+}
+
+#[test]
+fn functions_and_constants_are_told_from_calls() {
+    for line in
+        ["static int add(int a, int b) {", "void Foo::run(", "  private final List<String> names(A a) {", "  open(a) {"]
+    {
+        assert!(is_function(line), "{line}");
+    }
+    for line in ["  return add(a, b) {", "} else if (a) {", "  if (a) {", "    call(a, b);", "  let x = add(a);"] {
+        assert!(!is_function(line), "{line}");
+    }
+    assert_eq!(constant("pub const LIMIT: usize = 3;"), Some("LIMIT"));
+    assert_eq!(constant("    private static final int MAX_AGE = 3;"), Some("MAX_AGE"));
+    assert_eq!(constant("#define ROOM 24"), Some("ROOM"));
+    assert_eq!(constant("if LIMIT == 3 {"), None);
+}
+
+#[test]
+fn the_function_with_the_rare_words_comes_first_with_its_constants() {
+    let test = "#[test]\nfn sweep_drops_answers() {\n    sweep(&mut cache_of_kept_answers());\n}\n";
+    let root = project("first", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP), ("tests/cache.rs", test)]);
+    let mut search = Search::new(&root).unwrap();
+    let first = search.first("After how many days are kept answers dropped from the cache?");
+    assert!(first.starts_with("== src/cache.rs:5-8\n3: const KEEP_DAYS: u64 = 7;\n  …\n5: /// Drops"), "{first}");
+    assert!(first.contains("== tests/cache.rs:1-4") && !first.contains("fn retry"), "{first}");
+    assert_eq!(search.first("Who paints the blue elephant?"), "none");
+    assert!(search.look(&["sweep\\(", "retry"]).starts_with("== src/http.rs:1-6"), "the others are shown already");
+    assert_eq!(search.look(&["sweep\\("]), "No hits.");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_helper_can_ask_for_lines_and_for_an_outline() {
+    let long: String = (1..=300).map(|i| format!("line({i});\n")).collect();
+    let root = project("look", &[("src/cache.rs", CACHE), ("src/long.js", &long)]);
+    let mut search = Search::new(&root).unwrap();
+    let lines = |text: &str| text.lines().skip(1).map(str::to_string).collect::<Vec<_>>();
+    let few = search.look(&["- `src/long.js:100-104`"]);
+    assert_eq!((few.lines().next(), lines(&few).len()), (Some("== src/long.js:100-104"), 5));
+    let one = search.look(&["long.js:100"]);
+    assert_eq!((one.lines().next(), lines(&one).len()), (Some("== src/long.js:94-130"), 37));
+    let many = search.look(&["src/long.js:1-300"]);
+    assert_eq!(lines(&many).len(), 160);
+    let outline = "== outline src/cache.rs\n3: const KEEP_DAYS: u64 = 7;\n6: fn sweep(cache: &mut Cache)\n10: fn load(path: &str)";
+    assert_eq!(search.look(&["file: src/cache.rs"]), outline);
+    assert_eq!(search.look(&["src/cache.rs"]), outline);
+    assert_eq!(search.look(&["src/none.rs:3-9", "elephant"]), "No hits.");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_list_of_files_stays_short() {
+    let root = project(
+        "names",
+        &[("src/a.rs", CACHE), ("src/b.rs", HTTP), ("tests/c.rs", "fn c() {}\n"), ("run.py", "x = 1\n")],
+    );
+    assert_eq!(Search::new(&root).unwrap().names(), ".: run.py\nsrc: a.rs b.rs");
+    let _ = fs::remove_dir_all(root);
+    let many: Vec<String> = (0..400).map(|i| format!("src/a_file_with_a_long_name_{i}.rs")).collect();
+    let many: Vec<(&str, &str)> = many.iter().map(|name| (name.as_str(), "x")).collect();
+    let root = project("many", &many);
+    assert_eq!(Search::new(&root).unwrap().names(), "src (400)");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn only_what_somebody_wrote_is_searched() {
+    for name in ["a.rs", "web/App.VUE", "Makefile", "ci/Dockerfile", "a.json", "build.gradle"] {
+        assert!(wanted(name), "{name}");
+    }
+    for name in ["a.min.js", "web/package-lock.json", "logo.png", "notes.md", "LICENSE"] {
+        assert!(!wanted(name), "{name}");
+    }
+    let root = project("none", &[("data.json", "{}"), ("notes.md", "x")]);
+    assert!(Search::new(&root).is_none(), "data alone is no code");
+    let _ = fs::remove_dir_all(root);
+}
