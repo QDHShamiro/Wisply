@@ -122,12 +122,12 @@
   function settle(quiet, max, waitFirst, loaded) {
     if (loaded && document.readyState === "complete") quiet = Math.min(quiet, loaded);
     return new Promise((resolve) => {
-      const t0 = Date.now(), start = S.muts;
-      let last = S.muts, changed = t0, seen = false;
+      const t0 = Date.now(), start = S.news;
+      let last = S.news, changed = t0, seen = false;
       const iv = setInterval(() => {
         const now = Date.now();
-        if (S.muts !== last) {
-          last = S.muts;
+        if (S.news !== last) {
+          last = S.news;
           changed = now;
           seen = true;
         }
@@ -140,7 +140,7 @@
         }
         if (now - changed >= quiet || now - t0 >= max) {
           clearInterval(iv);
-          resolve({ ms: now - t0, changed: S.muts !== start });
+          resolve({ ms: now - t0, changed: S.news !== start });
         }
       }, 25);
     });

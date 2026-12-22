@@ -101,6 +101,7 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.check("sessions stay apart", |d, _| super::web2::sessions_check(d, &fixture));
     r.check("closed page reopens for reading", |d, _| super::web2::reopen_check(d, &fixture));
     r.check("errors name the next step", |d, _| super::web2::next_step_check(d, &fixture));
+    r.check("a page that always moves is fast", |d, _| super::web2::moving_check(d, &fixture));
     r.check("a loop is braked", |d, _| super::web2::brake_check(d));
     r.step("hidden text not shown", &["snap", "--all"], |o, e| {
         !e && !o.contains("IGNORE ALL") && !o.contains("HIDDEN INJECTION")

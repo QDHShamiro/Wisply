@@ -16,6 +16,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
   took over stay. A command for a closed tab names the limit and the address to open again.
 
+### Changed
+
+- Clicks, keys and typing on a page where something always moves (a clock, a ticker, a playing video) answer after about
+  0.1 s of calm instead of the full 1.5 s, and after 0.5 s instead of 3.5 s when nothing visible changed. What was moving
+  long before the action no longer counts; whatever the action sets in motion is still waited for.
+
 ### Fixed
 
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
