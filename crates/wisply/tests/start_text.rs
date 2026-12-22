@@ -12,6 +12,11 @@ use wisply_memory::{NewNote, Record, Store};
 
 const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
 
+/// Characters of startup, resume, compact and clear for this home with release 5.9.0's code, and the most they may
+/// have now.
+const BEFORE: [usize; 4] = [4167, 4167, 4194, 6581];
+const BUDGET: [usize; 4] = [4000, 2400, 4200, 5200];
+
 const GLOBAL_PINS: [&str; 10] = [
     "Answer in German when the user writes German",
     "Never push to main without a pull request and green checks",
@@ -326,11 +331,37 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
     let compact = start("s1", "compact");
     home.run(&cwd, &["hook", "end", &data("s1", json!({"reason": "clear"}))]);
     let clear = start("s2", "clear");
-    for (name, text) in [("startup", &startup), ("resume", &resume), ("compact", &compact), ("clear", &clear)] {
-        println!("=== {name}: {} characters", text.chars().count());
+    let texts = [("startup", &startup), ("resume", &resume), ("compact", &compact), ("clear", &clear)];
+    for (i, (name, text)) in texts.into_iter().enumerate() {
+        let (before, after) = (BEFORE[i], text.chars().count());
+        println!("=== {name}: {before} characters before, {after} after, {} % less", 100 - after * 100 / before);
         for (part, chars) in parts(text) {
             println!("    {part}: {chars}");
         }
         println!("{text}");
     }
+    for (i, (name, text)) in texts.into_iter().enumerate() {
+        assert!(text.chars().count() <= BUDGET[i], "{name}: {} characters", text.chars().count());
+        for rule in GLOBAL_PINS.iter().chain(&SHOP_PINS) {
+            let first = rule.split(". ").next().unwrap_or(rule);
+            assert!(text.contains(first), "{name} misses the pinned rule {first}: {text}");
+        }
+        for task in TODOS.iter().take(if name == "compact" { 2 } else { TODOS.len() }) {
+            assert!(text.contains(task), "{name} misses the to-do {task}: {text}");
+        }
+    }
+    // A resumed session has the rules for how to work above; every other start says them.
+    for (name, text) in [("startup", &startup), ("compact", &compact), ("clear", &clear)] {
+        for rule in ["Several steps go in one call: ", "wisply scout \"<question", "Answers to the user: "] {
+            assert!(text.contains(rule), "{name} misses {rule}: {text}");
+        }
+    }
+    // Why a new start cannot be 40 % shorter here: release 5.9.0 showed 10 of the 20 pinned rules, and all 20 with the
+    // to-dos, the rules for how to work and the first line are already more than 60 % of what it said.
+    let least: usize = parts(&startup)
+        .iter()
+        .filter(|(part, _)| ["header", "todos", "pins"].contains(&part.as_str()) || part.starts_with("rule: "))
+        .map(|(_, chars)| chars)
+        .sum();
+    assert!(least * 100 > BEFORE[0] * 60, "a 40 % cut is possible now, lower the budget: {least}");
 }
