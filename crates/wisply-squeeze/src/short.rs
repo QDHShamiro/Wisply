@@ -9,6 +9,8 @@ const GREP_PER_FILE: usize = 6;
 const GREP_ALL: usize = 60;
 const GREP_MIN_LINES: usize = 6;
 const GREP_SHARE: usize = 80;
+/// Hits shown per file when a list is too long, tried from the left until it fits.
+const FIT_CAPS: [usize; 3] = [60, 20, GREP_PER_FILE];
 
 struct Hit<'a> {
     path: &'a str,
@@ -43,68 +45,115 @@ fn parse(line: &str) -> Option<Hit<'_>> {
     Some(Hit { path, num: &rest[..end], text: &rest[end + 1..] })
 }
 
-fn flush(group: &mut Vec<(&str, &str, bool)>, path: &str, out: &mut Vec<String>, cap: usize) {
-    if group.is_empty() {
-        return;
-    }
-    if group.len() == 1 {
-        let (num, text, hot) = group[0];
-        let text = if hot { text.to_string() } else { clip(text, GREP_TEXT) };
-        out.push(format!("{path}:{num}:{text}"));
-        group.clear();
-        return;
-    }
-    out.push(format!("{path} ({})", group.len()));
-    let (mut shown, mut dropped) = (0, 0);
-    for &(num, text, hot) in group.iter() {
-        if !hot && shown >= cap {
-            dropped += 1;
-            continue;
-        }
-        if !hot {
-            shown += 1;
-        }
-        let text = if hot { text.to_string() } else { clip(text, GREP_TEXT) };
-        out.push(format!("  {num}:{text}"));
-    }
-    if dropped > 0 {
-        out.push(format!("  +{dropped} more"));
-    }
-    group.clear();
+/// The hits of a search by file, so that each path stands there once.
+pub(crate) struct Hits<'a>(Vec<Part<'a>>);
+
+enum Part<'a> {
+    File(&'a str, Vec<Hit<'a>>),
+    Other(&'a str),
 }
 
-pub(crate) fn grep<S: AsRef<str>>(lines: &[S]) -> Option<Vec<String>> {
-    let real = lines.iter().filter(|l| !l.as_ref().is_empty()).count();
-    if real < GREP_MIN_LINES {
-        return None;
-    }
-    let parsed: Vec<Option<Hit>> = lines.iter().map(|l| parse(l.as_ref())).collect();
-    let shaped = parsed.iter().flatten().count();
-    if shaped * 100 < real * GREP_SHARE {
-        return None;
-    }
-    let cap = if shaped <= GREP_ALL { usize::MAX } else { GREP_PER_FILE };
-    let mut out = Vec::new();
-    let mut group: Vec<(&str, &str, bool)> = Vec::new();
-    let mut path = "";
-    for (line, hit) in lines.iter().zip(&parsed) {
-        match hit {
-            Some(h) => {
-                if h.path != path {
-                    flush(&mut group, path, &mut out, cap);
-                    path = h.path;
-                }
-                group.push((h.num, h.text, pat::kind(h.text).hot));
+impl Part<'_> {
+    /// `errors`: hits with an error word come whole, whatever the limits say.
+    fn show(&self, cap: usize, width: usize, errors: bool, out: &mut Vec<String>) {
+        let free = |h: &Hit| errors && pat::kind(h.text).hot;
+        let text = |h: &Hit, free: bool| if free { h.text.to_string() } else { clip(h.text, width) };
+        let (path, hits) = match self {
+            Part::File(path, hits) => (path, hits),
+            Part::Other(line) => {
+                out.push((*line).to_string());
+                return;
             }
-            None => {
-                flush(&mut group, path, &mut out, cap);
-                path = "";
-                out.push(line.as_ref().to_string());
+        };
+        if let [h] = hits.as_slice() {
+            out.push(format!("{path}:{}:{}", h.num, text(h, free(h))));
+            return;
+        }
+        out.push(format!("{path} ({})", hits.len()));
+        let (mut shown, mut dropped) = (0, 0);
+        for h in hits {
+            let free = free(h);
+            if !free && shown >= cap {
+                dropped += 1;
+                continue;
             }
+            shown += usize::from(!free);
+            out.push(format!("  {}:{}", h.num, text(h, free)));
+        }
+        if dropped > 0 {
+            out.push(format!("  +{dropped} more"));
         }
     }
-    flush(&mut group, path, &mut out, cap);
-    Some(out)
+
+    fn hits(&self) -> usize {
+        if let Part::File(_, hits) = self { hits.len() } else { 0 }
+    }
+}
+
+impl<'a> Hits<'a> {
+    /// None when the lines are not the `path:12:text` of a search.
+    pub(crate) fn of<S: AsRef<str>>(lines: &'a [S]) -> Option<Self> {
+        let real = lines.iter().filter(|l| !l.as_ref().is_empty()).count();
+        if real < GREP_MIN_LINES {
+            return None;
+        }
+        let parsed: Vec<Option<Hit>> = lines.iter().map(|l| parse(l.as_ref())).collect();
+        if parsed.iter().flatten().count() * 100 < real * GREP_SHARE {
+            return None;
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        for (line, hit) in lines.iter().zip(parsed) {
+            match (hit, parts.last_mut()) {
+                (Some(h), Some(Part::File(path, hits))) if *path == h.path => hits.push(h),
+                (Some(h), _) => parts.push(Part::File(h.path, vec![h])),
+                (None, _) => parts.push(Part::Other(line.as_ref())),
+            }
+        }
+        Some(Hits(parts))
+    }
+
+    fn show(&self, cap: usize, width: usize, errors: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        for part in &self.0 {
+            part.show(cap, width, errors, &mut out);
+        }
+        out
+    }
+
+    /// Every hit with its whole line.
+    pub(crate) fn whole(&self) -> Vec<String> {
+        self.show(usize::MAX, usize::MAX, false)
+    }
+
+    /// As many hits of each file as fit into `most` characters. Files that still have no room are counted.
+    pub(crate) fn fit(&self, most: usize) -> Vec<String> {
+        for cap in FIT_CAPS {
+            let out = self.show(cap, GREP_TEXT, false);
+            if crate::size(&out) <= most {
+                return out;
+            }
+        }
+        let (mut out, mut used) = (Vec::new(), 0);
+        for (i, part) in self.0.iter().enumerate() {
+            let at = out.len();
+            part.show(GREP_PER_FILE, GREP_TEXT, false, &mut out);
+            used += crate::size(&out[at..]) + 1;
+            if used > most {
+                out.truncate(at);
+                let (hits, files) = self.0[i..].iter().map(Part::hits).fold((0, 0), |(h, f), n| (h + n, f + n.min(1)));
+                out.push(format!("... {hits} more hits in {files} files (see the full file)"));
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// Few hits all stay; of many, each file shows its first ones and every hit with an error word.
+pub(crate) fn grep<S: AsRef<str>>(lines: &[S]) -> Option<Vec<String>> {
+    let hits = Hits::of(lines)?;
+    let few = hits.0.iter().map(Part::hits).sum::<usize>() <= GREP_ALL;
+    Some(hits.show(if few { usize::MAX } else { GREP_PER_FILE }, GREP_TEXT, true))
 }
 
 pub(crate) fn tighten<S: AsRef<str>>(lines: &[S]) -> (Vec<String>, bool) {
@@ -176,6 +225,33 @@ mod tests {
         let out = grep(&raw).expect("grouped");
         assert!(out.iter().any(|l| l.ends_with(&long)));
         assert!(out.iter().any(|l| l == "  14:ERROR boom"));
+    }
+
+    #[test]
+    fn whole_hits_keep_every_line_in_full_under_one_path() {
+        let long = format!("let text = \"{}\";", "x".repeat(900));
+        let mut raw: Vec<String> = (1..=90).map(|i| format!("src/long/path/a.rs:{i}:let v{i} = {i};")).collect();
+        raw.push(format!("src/long/path/a.rs:91:{long}"));
+        raw.push("src/long/path/b.rs:4:only one".into());
+        let out = Hits::of(&raw).expect("hits").whole();
+        assert_eq!((out.len(), out[0].as_str()), (93, "src/long/path/a.rs (91)"));
+        assert_eq!(out[91], format!("  91:{long}"));
+        assert_eq!(out[92], "src/long/path/b.rs:4:only one");
+    }
+
+    #[test]
+    fn a_list_too_long_shows_as_many_hits_per_file_as_fit_and_counts_the_rest() {
+        let file = |f: usize, n: usize| (1..=n).map(move |i| format!("src/f{f}.rs:{i}:value {i} is an error"));
+        let one: Vec<String> = file(1, 900).collect();
+        let out = Hits::of(&one).expect("hits").fit(3000);
+        assert_eq!((out.len(), out[60].as_str(), out[61].as_str()), (62, "  60:value 60 is an error", "  +840 more"));
+        let many: Vec<String> = (0..200).flat_map(|f| file(f, 9)).collect();
+        let out = Hits::of(&many).expect("hits").fit(3000);
+        assert!(crate::size(&out) <= 3100, "{}", crate::size(&out));
+        assert_eq!((out[0].as_str(), out[7].as_str()), ("src/f0.rs (9)", "  +3 more"));
+        let shown = out.iter().filter(|l| l.starts_with("src/")).count();
+        let left = 200 - shown;
+        assert_eq!(out.last(), Some(&format!("... {} more hits in {left} files (see the full file)", left * 9)));
     }
 
     #[test]

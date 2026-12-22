@@ -289,7 +289,12 @@ fn reason(act: &str, why: &str) -> String {
         "exact" if why.is_empty() => "kept whole on purpose".into(),
         "exact" => format!("kept whole on purpose: {why}"),
         "own" => "Wisply's own answer".into(),
-        "same" => "no shorter form found".into(),
+        "same" => match why {
+            "small gain" => "a cut would save too little".into(),
+            "download" => "a download, shortened only where nothing is lost".into(),
+            "text" => "a text or list of a normal size, whole because it gets read".into(),
+            _ => "no shorter form found".into(),
+        },
         "slow" => "the squeeze ran out of time".into(),
         "holdout" => "control sample, left whole to measure".into(),
         other => other.into(),
@@ -469,11 +474,17 @@ mod tests {
         let room = json!({"span": "7", "missed_n": 3, "missed_tokens": 12_250, "missed": [
             {"act": "exact", "why": "file read", "cmd": "sed", "n": 1, "tokens": 5000},
             {"act": "same", "why": "", "cmd": "WebFetch", "n": 2, "tokens": 700},
+            {"act": "same", "why": "small gain", "cmd": "npm test", "n": 4, "tokens": 600},
+            {"act": "same", "why": "download", "cmd": "curl", "n": 1, "tokens": 500},
+            {"act": "same", "why": "text", "cmd": "python", "n": 3, "tokens": 400},
         ]});
         let text = not_cut(&room);
         assert!(text.contains("last 7 days, long outputs): 12k tokens in 3 output(s)"), "{text}");
         assert!(text.contains("  5k tokens  1x  sed (kept whole on purpose: file read)"), "{text}");
         assert!(text.contains("  700 tokens  2x  WebFetch (no shorter form found)"), "{text}");
+        assert!(text.contains("  600 tokens  4x  npm test (a cut would save too little)"), "{text}");
+        assert!(text.contains("  500 tokens  1x  curl (a download, shortened only where"), "{text}");
+        assert!(text.contains("  400 tokens  3x  python (a text or list of a normal size"), "{text}");
         assert_eq!(not_cut(&json!({"missed": []})), "");
     }
 }

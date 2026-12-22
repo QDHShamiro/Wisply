@@ -20,6 +20,13 @@ const KIND_CHARS: usize = 60;
 const CUT_TAIL: usize = 20;
 const DATA_SHARE: usize = 4;
 const DATA_CHARS: usize = 6000;
+/// What stays of a long text in one piece: its top and its end.
+const TOP_CHARS: usize = 8000;
+const END_CHARS: usize = 4000;
+/// A longer line is a minified file or data: nobody reads it to its end.
+const TEXT_LINE: usize = 2000;
+/// Room for the errors from between the top and the end.
+const ERROR_CHARS: usize = 3000;
 
 pub(crate) fn lines(plain: &str) -> Vec<&str> {
     let mut out: Vec<&str> = plain
@@ -65,6 +72,16 @@ fn template(s: &str) -> String {
         out.push_str(w);
     }
     out
+}
+
+/// The first three real words of a line. Sizes, dates and marks in front of a name do not make lines alike.
+fn topic_into(body: &str, buf: &mut String) {
+    buf.clear();
+    let real = |w: &&str| w.chars().filter(|c| c.is_alphabetic()).nth(2).is_some();
+    for word in body.split(is_space).filter(real).take(3) {
+        pat::numbers_into(word, buf);
+        buf.push(' ');
+    }
 }
 
 fn space_byte(c: u8) -> bool {
@@ -124,6 +141,12 @@ impl<'a> Line<'a> {
         self.tmpl.get_or_init(|| template(self.body))
     }
 
+    /// An error message, not a text or code that only has such a word in it.
+    fn loud(&self) -> bool {
+        let start = self.raw.split_inclusive(is_space).take(4).map(str::len).sum();
+        self.hot && !self.flow && pat::kind(&self.raw[..start]).hot
+    }
+
     fn runtime(&self) -> bool {
         self.frame && pat::runtime(self.raw)
     }
@@ -147,16 +170,23 @@ fn frames(lines: &[Line], keep: &mut [bool], hot: usize, from: usize, room: &mut
 
 fn marked(lines: &[Line], after: usize, trace: usize) -> Vec<bool> {
     let n = lines.len();
+    let mut keep = telling(lines, |l| l.hot, after, trace);
     let real = lines.iter().filter(|l| !l.noise).count();
-    let mut keep = vec![false; n];
     let edge = |i: &usize| !lines[*i].noise && !lines[*i].runtime();
     let top = (0..n).filter(edge).take(span(real, HEAD));
     for i in top.chain((0..n).rev().filter(edge).take(span(real, TAIL))) {
         keep[i] = true;
     }
+    keep
+}
+
+/// Errors with their trace and what follows them, and the lines that sum a run up.
+fn telling(lines: &[Line], error: fn(&Line) -> bool, after: usize, trace: usize) -> Vec<bool> {
+    let n = lines.len();
+    let mut keep = vec![false; n];
     let mut seen: HashMap<&str, usize> = HashMap::new();
     for (i, line) in lines.iter().enumerate() {
-        if !line.hot && !line.summary {
+        if !error(line) && !line.summary {
             continue;
         }
         let count = seen.entry(line.tmpl()).or_insert(0);
@@ -243,12 +273,12 @@ enum Item<'l, 'a> {
     Gap(String),
 }
 
-fn data(run: &[&Line]) -> bool {
+fn data<'l, 'a: 'l>(run: impl Iterator<Item = &'l Line<'a>>) -> bool {
     let mut kinds: HashSet<String> = HashSet::new();
     let (mut buf, mut real) = (String::new(), 0);
-    for line in run.iter().filter(|l| !l.noise && !strip(l.raw).is_empty()) {
-        kind_into(line.body, &mut buf);
-        kinds.insert(buf.clone());
+    for line in run.filter(|l| !l.noise && !strip(l.raw).is_empty()) {
+        topic_into(line.body, &mut buf);
+        kinds.insert(if buf.is_empty() { line.raw.to_string() } else { buf.clone() });
         real += 1;
     }
     real > 0 && kinds.len() * DATA_SHARE > real
@@ -258,7 +288,7 @@ fn pieces<'l, 'a>(lines: &'l [Line<'a>], keep: &[bool], whole: bool) -> Vec<Item
     let mut out = Vec::new();
     let mut run: Vec<&Line> = Vec::new();
     let flush = |run: &mut Vec<&'l Line<'a>>, out: &mut Vec<Item<'l, 'a>>| {
-        let open = whole && data(run);
+        let open = whole && data(run.iter().copied());
         let runtime = run.len() > 1 && run.iter().all(|l| l.runtime());
         let quiet = !run.is_empty() && run.iter().all(|l| l.noise) && !run.iter().all(|l| l.aside);
         if ((run.len() > GAP_KEEP || runtime) && !open) || quiet {
@@ -284,7 +314,7 @@ fn same(a: &Line, b: &Line, fold: bool) -> bool {
     if fold { !b.tmpl().is_empty() && b.tmpl() == a.tmpl() } else { !strip(b.raw).is_empty() && b.raw == a.raw }
 }
 
-fn assemble(lines: &[Line], keep: &[bool], whole: bool) -> Vec<(String, bool)> {
+fn assemble(lines: &[Line], keep: &[bool], whole: bool, width: usize) -> Vec<(String, bool)> {
     let fold = !whole;
     let items = pieces(lines, keep, whole);
     let mut out: Vec<(String, bool)> = Vec::new();
@@ -304,7 +334,7 @@ fn assemble(lines: &[Line], keep: &[bool], whole: bool) -> Vec<(String, bool)> {
         {
             j += 1;
         }
-        let mut line = clip(first.raw, LINE_CHARS);
+        let mut line = clip(first.raw, width);
         if j - i > 1 {
             line.push_str(&format!(" (x{})", j - i));
         } else if fold && !first.hot && !first.frame && first.tmpl().contains(' ') {
@@ -328,31 +358,112 @@ fn assemble(lines: &[Line], keep: &[bool], whole: bool) -> Vec<(String, bool)> {
     out
 }
 
+/// Progress and passed tests become one count and repeats a number, every other line stays.
+fn unabridged(lines: &[Line], width: usize) -> Vec<String> {
+    let keep: Vec<bool> = lines.iter().map(|l| !l.noise).collect();
+    assemble(lines, &keep, true, width).into_iter().map(|(l, _)| l).collect()
+}
+
+/// How many of these lines fit into `most` characters.
+fn reach<'l, 'a: 'l>(lines: impl Iterator<Item = &'l Line<'a>>, most: usize) -> usize {
+    let mut used = 0;
+    lines
+        .take_while(|l| {
+            used += if l.noise { 0 } else { text::len(l.raw).min(TEXT_LINE) + 1 };
+            used <= most
+        })
+        .count()
+}
+
+/// What stands out in a part that is left out, each line with its number in the whole text.
+fn telling_lines(lines: &[Line], first: usize) -> Vec<String> {
+    let keep = telling(lines, |l| l.loud(), AFTER, TRACE_TIGHT);
+    let (mut out, mut used, mut shown) = (Vec::new(), 0, 0);
+    for (i, line) in lines.iter().enumerate().filter(|(i, l)| keep[*i] && !strip(l.raw).is_empty()) {
+        let text = format!("L{}: {}", first + i, clip(line.raw, LINE_CHARS));
+        used += text::len(&text) + 1;
+        if used > ERROR_CHARS {
+            break;
+        }
+        shown += usize::from(line.loud());
+        out.push(text);
+    }
+    let left = lines.iter().filter(|l| l.loud()).count() - shown;
+    if left > 0 {
+        out.push(format!("+{left} more errors"));
+    }
+    out
+}
+
+/// An output read line by line once, for every way to shorten it.
+pub(crate) struct Log<'a>(Vec<Line<'a>>);
+
+impl<'a> Log<'a> {
+    pub(crate) fn new<S: AsRef<str>>(raw: &'a [S]) -> Self {
+        Log(raw.iter().map(|r| Line::new(r.as_ref())).collect())
+    }
+
+    /// The lines say different things: a text, a list or a table, not a log that repeats itself.
+    pub(crate) fn varied(&self) -> bool {
+        data(self.0.iter())
+    }
+
+    pub(crate) fn tidy(&self) -> Vec<String> {
+        unabridged(&self.0, usize::MAX)
+    }
+
+    /// The top and the end of a long text in one piece. The note between them names the lines left out,
+    /// so that they can be read on, and shows the errors among them.
+    pub(crate) fn ends(&self) -> Vec<String> {
+        let lines = &self.0;
+        let top = reach(lines.iter(), TOP_CHARS);
+        let end = lines.len() - reach(lines[top..].iter().rev(), END_CHARS);
+        let mut out = unabridged(&lines[..top], TEXT_LINE);
+        if top < end {
+            let note = format!("... lines {}-{end} left out (see the full file)", top + 1);
+            let among = telling_lines(&lines[top..end], top + 1);
+            if among.is_empty() {
+                out.push(note);
+            } else {
+                out.push(format!("{note}, among them:"));
+                out.extend(among);
+                out.push(format!("... from line {} on:", end + 1));
+            }
+        }
+        out.extend(unabridged(&lines[end..], TEXT_LINE));
+        out
+    }
+
+    pub(crate) fn squeeze(&self, data: bool) -> Vec<String> {
+        let lines = &self.0;
+        let mut out = Vec::new();
+        if data {
+            out = assemble(lines, &marked(lines, AFTER, TRACE_LONG), true, LINE_CHARS);
+            if out.len() <= LINES && out.iter().map(|(l, _)| text::len(l) + 1).sum::<usize>() <= DATA_CHARS {
+                return out.into_iter().map(|(l, _)| l).collect();
+            }
+        }
+        for (after, trace) in [(AFTER, TRACE_LONG), (0, TRACE_TIGHT), (0, 0)] {
+            out = assemble(lines, &marked(lines, after, trace), false, LINE_CHARS);
+            if out.len() <= LINES {
+                return out.into_iter().map(|(l, _)| l).collect();
+            }
+        }
+        let top = LINES - CUT_TAIL;
+        let end = out.len() - CUT_TAIL;
+        let mut cut: Vec<String> = out[..top].iter().map(|(l, _)| l.clone()).collect();
+        let dropped = out[top..end].iter().filter(|(_, hot)| !hot).count();
+        if dropped > 0 {
+            cut.push(format!("... {dropped} more squeezed lines (see the full file)"));
+        }
+        cut.extend(out[top..end].iter().filter(|(_, hot)| *hot).map(|(l, _)| l.clone()));
+        cut.extend(out[end..].iter().map(|(l, _)| l.clone()));
+        cut
+    }
+}
+
 pub(crate) fn squeeze<S: AsRef<str>>(raw: &[S], data: bool) -> Vec<String> {
-    let lines: Vec<Line> = raw.iter().map(|r| Line::new(r.as_ref())).collect();
-    let mut out = Vec::new();
-    if data {
-        out = assemble(&lines, &marked(&lines, AFTER, TRACE_LONG), true);
-        if out.len() <= LINES && out.iter().map(|(l, _)| text::len(l) + 1).sum::<usize>() <= DATA_CHARS {
-            return out.into_iter().map(|(l, _)| l).collect();
-        }
-    }
-    for (after, trace) in [(AFTER, TRACE_LONG), (0, TRACE_TIGHT), (0, 0)] {
-        out = assemble(&lines, &marked(&lines, after, trace), false);
-        if out.len() <= LINES {
-            return out.into_iter().map(|(l, _)| l).collect();
-        }
-    }
-    let top = LINES - CUT_TAIL;
-    let end = out.len() - CUT_TAIL;
-    let mut cut: Vec<String> = out[..top].iter().map(|(l, _)| l.clone()).collect();
-    let dropped = out[top..end].iter().filter(|(_, hot)| !hot).count();
-    if dropped > 0 {
-        cut.push(format!("... {dropped} more squeezed lines (see the full file)"));
-    }
-    cut.extend(out[top..end].iter().filter(|(_, hot)| *hot).map(|(l, _)| l.clone()));
-    cut.extend(out[end..].iter().map(|(l, _)| l.clone()));
-    cut
+    Log::new(raw).squeeze(data)
 }
 
 #[cfg(test)]
