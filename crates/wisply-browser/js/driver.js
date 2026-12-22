@@ -446,6 +446,50 @@
     return el && el !== document.body && el !== document.documentElement ? el : null;
   }
 
+  // Where the engine gives the host no way into a frame, input that lands on one is handed back with the child
+  // it was meant for, and the host runs it there.
+  function childOf(el) {
+    if (!el || !/^I?FRAME$/.test(el.tagName)) return -1;
+    for (let i = 0; i < window.length; i++) if (window[i] === el.contentWindow) return i;
+    return -1;
+  }
+
+  // The top left corner of a frame's view: inside its border and padding.
+  function viewOf(el) {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return { x: r.left + el.clientLeft + (parseFloat(s.paddingLeft) || 0), y: r.top + el.clientTop + (parseFloat(s.paddingTop) || 0) };
+  }
+
+  function intoFrame(el, x, y) {
+    const i = childOf(el);
+    if (i < 0) return null;
+    const at = viewOf(el);
+    return { into: i, x: x - at.x, y: y - at.y };
+  }
+
+  function frameEl(i, root) {
+    for (const el of (root || document).querySelectorAll("*")) {
+      if (/^I?FRAME$/.test(el.tagName) && el.contentWindow === window[i]) return el;
+      const inner = el.shadowRoot && frameEl(i, el.shadowRoot);
+      if (inner) return inner;
+    }
+    return null;
+  }
+
+  function frameBox(i) {
+    const el = frameEl(i);
+    if (!el) throw new Error("the frame is not on the page any more -> try: wisply snap");
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    return viewOf(el);
+  }
+
+  function focusFrame(i) {
+    const el = frameEl(i);
+    if (el) el.focus({ preventScroll: true });
+    return { ok: true };
+  }
+
   const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable=""], [contenteditable="true"]';
 
   function mouse(el, type, x, y, more) {
@@ -460,6 +504,11 @@
   function clickAt(x, y, button, count) {
     const el = deepAt(x, y);
     if (!el) return { none: true };
+    const frame = intoFrame(el, x, y);
+    if (frame) {
+      el.focus({ preventScroll: true });
+      return frame;
+    }
     did = { again: () => mouse(el, "click", x, y, { detail: 1 }), at: Date.now() };
     const btn = { left: 0, middle: 1, right: 2 }[button || "left"] || 0;
     const held = { 0: 1, 1: 4, 2: 2 }[btn];
@@ -486,6 +535,8 @@
   function hover(x, y) {
     const el = deepAt(x, y);
     if (!el) return { none: true };
+    const frame = intoFrame(el, x, y);
+    if (frame) return frame;
     for (const t of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, t, x, y, /enter$/.test(t) ? { bubbles: false } : {});
     return { ok: true };
   }
@@ -517,6 +568,7 @@
   function insert(text) {
     const el = deepActive();
     if (!el) return { none: true };
+    if (childOf(el) >= 0) return { into: childOf(el) };
     text = String(text);
     if (textual(el)) {
       let a = el.selectionStart, b = el.selectionEnd;
@@ -566,6 +618,7 @@
   // k: { key, code, vk, text, mods } with mods bits alt 1, ctrl 2, meta 4, shift 8.
   function key(k) {
     const el = deepActive() || document.body;
+    if (childOf(el) >= 0) return { into: childOf(el) };
     did = { again: () => key(k), at: Date.now() };
     const init = { key: k.key, code: k.code, keyCode: k.vk, which: k.vk, bubbles: true, cancelable: true, composed: true, altKey: !!(k.mods & 1), ctrlKey: !!(k.mods & 2), metaKey: !!(k.mods & 4), shiftKey: !!(k.mods & 8) };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
@@ -744,7 +797,7 @@
       })();
     });
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size };
+  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size, frameBox, focusFrame };
 
   // ---- calls from the host -----------------------------------------------
 

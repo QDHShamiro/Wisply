@@ -16,6 +16,8 @@ mod picture;
 mod trim;
 mod url;
 mod vault;
+#[cfg(not(windows))]
+mod webframes;
 
 use std::collections::HashMap;
 use std::fs;
@@ -174,6 +176,8 @@ impl Ui {
         engine::prepare(&view.webview, &self.browser, id, !shown);
         #[cfg(not(windows))]
         filters::block_ads(&view.webview, &self.downloads.with_file_name("filters"));
+        #[cfg(not(windows))]
+        webframes::install(&view.webview, &self.browser, id);
         self.views.insert(id, view);
         Ok(())
     }
@@ -267,6 +271,8 @@ impl Ui {
             Ev::Close { tab } => {
                 #[cfg(windows)]
                 engine::answer(tab, false, None);
+                #[cfg(not(windows))]
+                webframes::forget(Some(tab));
                 self.views.remove(&tab);
             }
             Ev::Park { tab, on } => {
@@ -304,6 +310,12 @@ impl Ui {
                 }
                 None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
             },
+            #[cfg(not(windows))]
+            Ev::Frame { tab, id, frame, cmd } => {
+                if !webframes::give(tab, &frame, cmd) {
+                    self.browser.fulfil(&id, Err(page::NO_FRAME.into()));
+                }
+            }
             Ev::Cookies(rows) => {
                 if let Some(v) = self.views.values().next() {
                     for c in rows.iter().filter_map(cookie) {
@@ -314,6 +326,8 @@ impl Ui {
             Ev::Show(tab, focus) => self.show(tab, focus),
             Ev::Hide => self.hide(),
             Ev::Quit => {
+                #[cfg(not(windows))]
+                webframes::forget(None);
                 self.views.clear();
                 *flow = ControlFlow::Exit;
             }

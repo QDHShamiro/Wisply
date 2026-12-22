@@ -111,8 +111,16 @@ fn parse_combo(combo: &str) -> (u32, String) {
     (mods, last.to_string())
 }
 
+#[cfg(windows)]
 fn dom(b: &Browser, tab: &Tab, f: &str, args: Value) -> Result<(), String> {
     b.call(tab, f, args, CALL_MS).map(|_| ())
+}
+
+/// Input that lands on a frame goes on into it.
+#[cfg(not(windows))]
+fn dom(b: &Browser, tab: &Tab, f: &str, args: Value) -> Result<(), String> {
+    let res = b.call(tab, f, args.clone(), CALL_MS)?;
+    crate::cmds::follow_into_frame(b, tab, f, args, res)
 }
 
 fn mouse(b: &Browser, tab: &Tab, params: Value) -> Result<(), String> {
