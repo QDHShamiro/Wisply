@@ -157,7 +157,8 @@ fn enclosing(lines: &[String], at: usize) -> Option<usize> {
     for i in (0..at).rev() {
         let text = lines[i].trim_start();
         let outer = !text.is_empty() && indent(&lines[i]) < depth;
-        if !outer || text.starts_with([')', '}', '#', '*']) || text.starts_with("where") || text.starts_with("//") {
+        if !outer || text.starts_with(['{', ')', '}', '#', '*']) || text.starts_with("where") || text.starts_with("//")
+        {
             continue;
         }
         depth = indent(&lines[i]);

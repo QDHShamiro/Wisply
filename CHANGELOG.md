@@ -24,6 +24,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
 
 ### Changed
+- `wisply scout` answers in about 5 seconds instead of 15. Wisply searches the project by itself and the helper only
+  decides what answers the question; before, the helper ran every grep and read on its own. The callers under the
+  answer come from the same search, so they no longer wait for a code map and appear for most answers.
+- `wisply scout --dir <folder>` stays in that folder. Below a bigger project it searched the whole project before. Asked
+  from outside of a project, it takes the one the question names and says which.
 - `wisply recall` answers in one line when no note fits. It listed the six closest notes of other projects before. On
   the memory bench this hides none of 169 right answers and more than half of the wrong ones.
 - The memory line in CLAUDE.md asks for `recall` when a task builds on earlier decisions, fixes or habits and no longer
