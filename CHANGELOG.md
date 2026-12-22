@@ -24,6 +24,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply lean apply tools` turns them off. `wisply lean undo tools` takes out only what it added.
 - Answers to you are shorter: the session start asks for the result first, then only what you must decide or check,
   without a recap of the steps. `wisply config short_answers off` drops the line.
+- Helpers (subagents) start with the two rules that save requests: several steps in one call, and `wisply scout`
+  before any grep or read. They make two of five requests here and never saw the text of the session start. In 32
+  bench runs each they needed 8 % fewer requests and 7 % fewer tokens with every answer right. The bench helpers ran
+  on Haiku, like the scout itself, so its searches made the runs 13 % dearer there; beside a bigger model they cost
+  next to nothing. `wisply config codemode off` and `scout_hint off` switch a rule off for helpers too.
 - Code maps clean up after themselves. A map whose project folder is gone, or that nobody asked for 30 days, is
   removed and built again when it is needed; a map in use gives back the disk space of its log. Never while you play.
 

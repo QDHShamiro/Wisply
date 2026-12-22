@@ -299,7 +299,8 @@ question names and puts `in <folder>:` above the answer.
 The session start tells the AI about it in one line (`wisply config scout_hint off`). Another line names what lies in
 the working folder (project kind, files, test command), so the first calls are not spent on `ls` and `cat Cargo.toml`
 (`wisply config folder_hint off`), and one asks for short answers to you: the result first, no recap of the steps
-(`wisply config short_answers off`). `wisply tokens` counts the answers and estimates the round trips saved.
+(`wisply config short_answers off`). A helper it starts (a subagent) hears the scout line too, and the one about several
+steps in one call. `wisply tokens` counts the answers and estimates the round trips saved.
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 49
 questions about Wisply, Python's standard library, ten Rust crates, five Python packages and one closed project, the

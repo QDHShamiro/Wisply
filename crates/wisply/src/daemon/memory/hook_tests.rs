@@ -83,10 +83,17 @@ fn wiki_drafts_are_named_once_a_day() {
 
 #[test]
 fn the_start_lines_stay_short_and_the_help_has_the_details() {
-    assert!(CODEMODE_START.starts_with("Several steps go in one call: "), "{CODEMODE_START}");
-    assert!(CODEMODE_START.contains("wisply routines -f <word>") && CODEMODE_START.contains("wisply help codemode"));
-    assert!(SCOUT_START.contains("wisply scout \"<question in English>\" before any grep or read"), "{SCOUT_START}");
-    assert!(CODEMODE_START.len() < 250 && SCOUT_START.len() < 220 && ANSWER_START.len() < 130);
+    assert!(startrules::CODEMODE.starts_with("Several steps go in one call: "), "{}", startrules::CODEMODE);
+    assert!(
+        startrules::CODEMODE.contains("wisply routines -f <word>")
+            && startrules::CODEMODE.contains("wisply help codemode")
+    );
+    assert!(
+        startrules::SCOUT.contains("wisply scout \"<question in English>\" before any grep or read"),
+        "{}",
+        startrules::SCOUT
+    );
+    assert!(startrules::CODEMODE.len() < 250 && startrules::SCOUT.len() < 220 && ANSWER_START.len() < 130);
     for detail in ["--file", "--name", "--arg", "heredoc", "/tmp", "wisply run <name>"] {
         assert!(crate::codemode::HELP.contains(detail), "{detail}");
     }

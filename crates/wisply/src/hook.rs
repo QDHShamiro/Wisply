@@ -89,7 +89,10 @@ pub fn post() {
             let _ = out_lock.flush();
             return;
         }
-        let text = crate::progress::turn_event(&root, event)
+        let text = crate::startrules::helper(&root, event);
+        let told = crate::progress::turn_event(&root, event);
+        let text = text
+            .or(told)
             .or_else(|| crate::prewarn::hint(&root, event))
             .or_else(|| crate::reads::other_event(&paths.state, event))
             .or_else(|| crate::goalbrake::hint(&root, event));
