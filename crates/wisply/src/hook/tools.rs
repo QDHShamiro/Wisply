@@ -65,6 +65,27 @@ fn a_grep_result_is_grouped_and_the_shape_stays() {
 }
 
 #[test]
+fn lines_around_a_hit_stay_when_they_were_asked_for() {
+    let paths = scratch("around");
+    let block = |i: usize| {
+        let at = i * 20;
+        format!(
+            "{at}:    let price_{i} = price(order_{i});\n{}-    let sum_{i} = price_{i} * {i} + shipping_{i};\n{}-    \
+             check(sum_{i}, limit_{i});\n{}-    store.put(order_{i}, sum_{i});\n--",
+            at + 1,
+            at + 2,
+            at + 3
+        )
+    };
+    let text = (1..30).map(block).collect::<Vec<_>>().join("\n");
+    let response = json!({"mode": "content", "numFiles": 0, "filenames": [], "content": text, "numLines": 145});
+    let asked = |input: Value| reply_of(&paths, "Grep", input, response.clone());
+    assert!(asked(json!({"pattern": "price", "output_mode": "content", "-A": 3})).is_none());
+    assert!(asked(json!({"pattern": "price", "output_mode": "content", "context": "3"})).is_none());
+    assert!(asked(json!({"pattern": "price", "output_mode": "content", "-C": 0})).is_some());
+}
+
+#[test]
 fn web_pages_lose_boilerplate_and_repeats() {
     let paths = scratch("web");
     let page: Vec<String> = (0..30)
