@@ -78,6 +78,7 @@ const SESSION_FREE: &[&str] = &[
 const FRONT_WAIT: f64 = 5.0;
 const TAB_URLS_KEPT: usize = 40;
 const TAB_FIRST: &[&str] = &["press", "type", "scroll"];
+const OVER_LIMIT: &str = "browser_tabs limit";
 const REOPEN: &[&str] = &["snap", "text", "shot", "frames", "expect", "reload", "js"];
 
 fn re(pattern: &str) -> Regex {
@@ -341,6 +342,10 @@ fn call_at(
         {
             ctx.tabs.retain(|t| t != own);
             ctx.owned.remove(own);
+            if err.contains(OVER_LIMIT) {
+                ctx.closed_url = tab_url(ctx, own);
+                ctx.tabs.clear();
+            }
             return call_at(d, ctx, cmd, args, timeout, None, pinned.then_some(host));
         }
         return Err(Fail::new(err));
