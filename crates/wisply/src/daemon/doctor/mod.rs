@@ -72,6 +72,13 @@ fn browser_row(line: &str) -> Row {
     }
 }
 
+/// A connected Firefox: whether its add-on stays or is gone at the next start.
+fn addon_row(line: &str) -> Option<Row> {
+    let name = line.strip_prefix("browser ")?.split_whitespace().next()?;
+    crate::browsers::is_gecko(name)
+        .then(|| row(Level::Ok, "addon", format!("{name}: {}", crate::setup::firefox::kind(name)), ""))
+}
+
 fn daemon_rows(home: &Path, ask: Ask) -> Vec<Row> {
     match ask(home, &["status"]) {
         Ok((0, out)) => {
@@ -82,6 +89,7 @@ fn daemon_rows(home: &Path, ask: Ask) -> Vec<Row> {
             let mut rows = vec![row(Level::Ok, "daemon", format!("pid {pid}, answers in {ms} ms"), "")];
             let browser = out.lines().find(|l| l.starts_with("browser ")).unwrap_or("browser unknown");
             rows.push(browser_row(browser.trim_start_matches("browser ")));
+            rows.extend(out.lines().find_map(addon_row));
             rows
         }
         Ok((_, out)) => vec![row(Level::Fail, "daemon", out, format!("see {}", home.join("daemon.log").display()))],
