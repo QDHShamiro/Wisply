@@ -45,6 +45,7 @@ const ANSWER: &str = "wisply dialog accept|dismiss";
 const NO_TAB_YET: &str = "no tab yet -> try: wisply open <url>  (or wisply tabs + wisply tab <id>)";
 const USE_BRAVE: &str = "-> try: wisply browser use brave";
 const GROUP: &str = "Wisply";
+const HINT_MS: u64 = 2000;
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -182,9 +183,11 @@ fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
         }
         return Ok(s(&f, "ref").to_string());
     }
-    let text = s(a, "text");
-    if text.is_empty() {
+    let Some(text) = a.get("text").and_then(Value::as_str) else {
         return Err("need a ref (e12) or \"text\"".into());
+    };
+    if text.trim().is_empty() {
+        return Err(empty_text(&hint(b, tab, "act.first", json!([]))));
     }
     let f = page(b, tab, "act.find", json!([text, {"role": a.get("role"), "first": a.get("first")}]))?;
     if on(&f, "none") {
@@ -194,6 +197,25 @@ fn resolve_ref(b: &Browser, tab: &Tab, a: &Value) -> Result<String, String> {
         return Err(format!("\"{text}\" matches several:\n{}\n-> use a ref", list(&f, "ambiguous").join("\n")));
     }
     Ok(s(&f, "ref").to_string())
+}
+
+/// What the page adds to an error. It only helps, so a page that does not answer adds nothing.
+fn hint(b: &Browser, tab: &Tab, f: &str, args: Value) -> String {
+    page_ms(b, tab, f, args, HINT_MS).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+}
+
+/// Same texts as in extension/actions.js.
+fn covered_text(r: &str, by: &str, over: &str) -> String {
+    let head = format!("{r} is covered by {by} -> try: wisply dismiss, press Escape, ");
+    if over.is_empty() {
+        return head + "or click --force";
+    }
+    format!("{head}click --force, or a control on top:\n{over}")
+}
+
+fn empty_text(first: &str) -> String {
+    let head = "the argument is empty, probably an unset variable -> try: a ref (e12) or \"text\"";
+    if first.is_empty() { head.into() } else { format!("{head}, in view now:\n{first}") }
 }
 
 /// "nothing matches" with the closest controls (same text as the extension), so the next call can use a ref.
@@ -578,5 +600,44 @@ mod tests {
             miss_text("Titel des Videos", &json!({"none": true})),
             "nothing matches \"Titel des Videos\" -> try: wisply snap -f \"Titel\""
         );
+    }
+
+    #[test]
+    fn a_covered_or_empty_target_lists_controls_below_a_first_line_that_stays_the_same() {
+        assert_eq!(
+            covered_text("e7", "div#welcome", ""),
+            "e7 is covered by div#welcome -> try: wisply dismiss, press Escape, or click --force"
+        );
+        assert_eq!(
+            covered_text("e7", "div#welcome", "e9 button \"Close\"\ne8 link \"More\""),
+            "e7 is covered by div#welcome -> try: wisply dismiss, press Escape, click --force, or a control on top:\n\
+             e9 button \"Close\"\ne8 link \"More\""
+        );
+        let head = "the argument is empty, probably an unset variable -> try: a ref (e12) or \"text\"";
+        assert_eq!(empty_text(""), head);
+        assert_eq!(empty_text("e1 button \"Find\""), format!("{head}, in view now:\ne1 button \"Find\""));
+    }
+
+    #[test]
+    fn a_script_error_keeps_its_line_and_gets_the_lost_selectors_below() {
+        let said = "TypeError: Cannot read properties of null (reading 'click')";
+        assert_eq!(js_text(said, ""), format!("js: {said}"));
+        assert_eq!(js_text(said, "finds nothing now: #a"), format!("js: {said}\nfinds nothing now: #a"));
+    }
+
+    #[test]
+    fn the_extension_says_the_same_as_this_browser() {
+        let actions = include_str!("../../../extension/actions.js");
+        let own = [covered_text("e7", "div", ""), covered_text("e7", "div", "x"), empty_text("x")].join(" ");
+        for piece in [
+            " is covered by ",
+            " -> try: wisply dismiss, press Escape, ",
+            "or click --force",
+            "click --force, or a control on top:",
+            "the argument is empty, probably an unset variable -> try: a ref (e12) or \"text\"",
+            ", in view now:",
+        ] {
+            assert!(own.contains(piece) && actions.contains(piece), "{piece}");
+        }
     }
 }

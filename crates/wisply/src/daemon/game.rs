@@ -109,7 +109,6 @@ mod sys {
     const NEAREST: u32 = 2;
     const FULLSCREEN: [i32; 2] = [2, 3];
     const D3D: i32 = 3;
-    const MAX_PIDS: usize = 8192;
     const PATH_UNITS: usize = 1024;
     const CLASS_UNITS: usize = 64;
 
@@ -137,7 +136,6 @@ mod sys {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
         fn QueryFullProcessImageNameW(process: RawHandle, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
         fn CloseHandle(handle: RawHandle) -> i32;
-        fn K32EnumProcesses(pids: *mut u32, bytes: u32, needed: *mut u32) -> i32;
     }
 
     fn path_of(pid: u32) -> String {
@@ -217,18 +215,7 @@ mod sys {
                 return format!("fullscreen {exe}").trim().to_string();
             }
         }
-        let mut pids = vec![0u32; MAX_PIDS];
-        let mut needed = 0u32;
-        let bytes = (MAX_PIDS * size_of::<u32>()) as u32;
-        if unsafe { K32EnumProcesses(pids.as_mut_ptr(), bytes, &mut needed) } == 0 {
-            return String::new();
-        }
-        let count = (needed as usize / size_of::<u32>()).min(MAX_PIDS);
-        pids[..count]
-            .iter()
-            .map(|&pid| path_of(pid))
-            .find(|p| !p.is_empty() && is_game(p))
-            .map_or(String::new(), |p| file_name(&p))
+        wisply_pc::plat::table::find(is_game).map_or(String::new(), |p| file_name(&p))
     }
 }
 

@@ -342,7 +342,7 @@ fn memory_keeps_notes_and_todos_in_memory_db() {
     );
     assert!(found.ends_with("~Nt = size; words only, the model is not running)"), "{found}");
     let (code, full) = home.run(&["recall", "#1"]);
-    let body = "\nBrave is the only browser.\nBrave is the only browser. Never Chrome.";
+    let body = "]\nBrave is the only browser. Never Chrome.";
     assert!(code == 0 && full.contains(", user, ") && full.ends_with(body), "{full}");
     let none = "nothing remembered about \"zebra\" (words only, the model is not running)";
     assert_eq!(home.run(&["recall", "zebra"]).1, none);

@@ -1,6 +1,6 @@
 ---
 name: job
-description: Hands a routine job with a clear pass check (build and test until green, wait for CI, collect data, a repeated chore) to `wisply job`, which runs it in the background with a cheap helper and returns only the result and the proof. Use when the work needs no thinking from you; design and unclear bugs stay with you.
+description: Hands a routine job with a clear pass check to a cheap background helper (`wisply job`). Use to build and test until green, wait for CI, collect data or do a chore that needs no thinking; not for design or unclear bugs.
 ---
 
 # Hand off a routine job

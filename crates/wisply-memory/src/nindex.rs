@@ -25,11 +25,27 @@ const FUZZY_MAX: usize = 3;
 const REBUILD_DEAD: f32 = 0.25;
 const BODY_COVER: f32 = 0.6;
 
+/// One note a word is in: the note's place, whether its title has the word and how often its text does (up to
+/// `BODY_CAP`), in 28, 1 and 3 bits. There are millions of these.
 #[derive(Clone, Copy)]
-struct Post {
-    doc: u32,
-    title: u8,
-    body: u8,
+struct Post(u32);
+
+impl Post {
+    fn new(doc: u32, title: u8, body: u8) -> Post {
+        Post(doc << 4 | u32::from(title.min(1)) << 3 | u32::from(body.min(BODY_CAP)))
+    }
+
+    fn doc(self) -> u32 {
+        self.0 >> 4
+    }
+
+    fn title(self) -> bool {
+        self.0 & 8 != 0
+    }
+
+    fn body(self) -> u8 {
+        (self.0 & 7) as u8
+    }
 }
 
 struct Meta {
@@ -45,9 +61,10 @@ struct Meta {
 pub(crate) struct NoteIndex {
     meta: Vec<Meta>,
     slot: HashMap<i64, u32>,
-    post: HashMap<Box<str>, Vec<Post>>,
-    sorted: Vec<Box<str>>,
-    sorted_for: usize,
+    post: HashMap<Arc<str>, Vec<Post>>,
+    /// All words in order, the new ones still in `fresh`.
+    sorted: Vec<Arc<str>>,
+    fresh: Vec<Arc<str>>,
     alive: usize,
     total_len: f64,
     synced: f64,
@@ -138,7 +155,14 @@ impl NoteIndex {
         let doc = self.meta.len() as u32;
         let len = counts.len().max(1) as f32;
         for (w, (title, body)) in counts {
-            self.post.entry(w.into_boxed_str()).or_default().push(Post { doc, title, body });
+            let post = Post::new(doc, title, body);
+            if let Some(list) = self.post.get_mut(w.as_str()) {
+                list.push(post);
+            } else {
+                let word: Arc<str> = w.into();
+                self.fresh.push(word.clone());
+                self.post.insert(word, vec![post]);
+            }
         }
         self.meta.push(Meta { id, project: project.into(), user, updated, len, alive: true });
         self.slot.insert(id, doc);
@@ -155,7 +179,7 @@ impl NoteIndex {
         if rebuild {
             *self = NoteIndex::default();
         }
-        let mut changed = false;
+        let first = self.meta.is_empty();
         {
             let mut stmt = db.prepare_cached(
                 "select id, project, source, title, body, updated from notes where updated >= ?1 order by updated",
@@ -170,7 +194,6 @@ impl NoteIndex {
                 let text = |i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
                 let source = text(2)?;
                 self.put(id, &text(1)?, source == "user", updated, &text(3)?, &text(4)?);
-                changed = true;
             }
         }
         let have: i64 = db.query_row("select count(*) from notes", [], |r| r.get(0))?;
@@ -201,29 +224,25 @@ impl NoteIndex {
                     });
                 if let Ok((project, source, title, body, updated)) = row {
                     self.put(id, &project, source == "user", updated, &title, &body);
-                    changed = true;
                 }
             }
         }
-        if changed {
-            self.sorted_for = 0;
-            self.fuzzy = Mutex::default();
+        if first {
+            self.post.values_mut().for_each(Vec::shrink_to_fit);
+            self.meta.shrink_to_fit();
         }
         Ok(())
     }
 
-    fn vocab(&mut self) -> &[Box<str>] {
-        if self.sorted_for != self.post.len() || self.sorted.is_empty() {
-            let mut all: Vec<Box<str>> = self.post.keys().cloned().collect();
-            all.sort_unstable();
-            self.sorted_for = self.post.len();
-            self.sorted = all;
-        }
-        &self.sorted
-    }
-
+    /// Puts the new words in their place. The old ones are in order already, which this sort uses.
     pub(crate) fn prepare(&mut self) {
-        self.vocab();
+        if !self.fresh.is_empty() {
+            self.sorted.reserve_exact(self.fresh.len());
+            self.sorted.append(&mut self.fresh);
+            self.fresh = Vec::new();
+            self.sorted.sort();
+            self.fuzzy = Mutex::default();
+        }
     }
 
     pub(crate) fn members(&self, terms: &[String]) -> Vec<Vec<(String, f32)>> {
@@ -306,17 +325,17 @@ impl NoteIndex {
                 let Some(list) = self.post.get(term.as_str()) else { continue };
                 let idf = (1.0 + (alive - list.len() as f32 + 0.5) / (list.len() as f32 + 0.5)).ln();
                 for p in list {
-                    let d = p.doc as usize;
+                    let d = p.doc() as usize;
                     let m = &self.meta[d];
                     if !m.alive || mask.as_ref().is_some_and(|keep| !keep[d]) {
                         continue;
                     }
-                    let w = f32::from(p.title.min(1)) * TITLE_W + f32::from(p.body.min(BODY_CAP)) * BODY_W;
+                    let w = f32::from(u8::from(p.title())) * TITLE_W + f32::from(p.body()) * BODY_W;
                     let tf = w * (K1 + 1.0) / (w + K1 * (1.0 - B + B * m.len / avg));
                     let val = idf * tf * mult;
-                    let c = mult * if p.title > 0 { 1.0 } else { BODY_COVER };
+                    let c = mult * if p.title() { 1.0 } else { BODY_COVER };
                     if best[d] == 0.0 && cov[d] == 0.0 {
-                        touched.push(p.doc);
+                        touched.push(p.doc());
                     }
                     if val > best[d] {
                         best[d] = val;
@@ -364,6 +383,7 @@ mod tests {
     use std::fs;
 
     use super::super::store::{NewNote, Store};
+    use super::NoteIndex;
 
     fn put(s: &mut Store, project: &str, title: &str, body: &str) -> i64 {
         let new = NewNote { project, kind: "fact", title, body, source: "user", session: "s" };
@@ -388,6 +408,22 @@ mod tests {
         assert_ne!(top(&mut s, "fresh hoppers"), Some(c));
         drop(s);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_words_join_the_ordered_list_once() {
+        let mut index = NoteIndex::default();
+        index.put(1, "p", true, 1.0, "zebra apple", "mango");
+        index.prepare();
+        index.put(2, "p", true, 2.0, "apple berry", "zebra zebra zebra zebra zebra zebra");
+        index.prepare();
+        let words: Vec<&str> = index.sorted.iter().map(|w| &**w).collect();
+        let mut keys: Vec<&str> = index.post.keys().map(|w| &**w).collect();
+        keys.sort_unstable();
+        assert_eq!(words, keys);
+        assert!(index.fresh.is_empty() && words.len() >= 4);
+        let post = index.post[super::stem_word("zebra").as_str()][1];
+        assert_eq!((post.doc(), post.title(), post.body()), (1, false, super::BODY_CAP));
     }
 
     #[test]

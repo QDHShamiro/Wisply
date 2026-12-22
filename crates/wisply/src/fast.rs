@@ -14,6 +14,8 @@ mod filelock;
 mod goalbrake;
 #[path = "hook.rs"]
 mod hook;
+#[path = "hookform.rs"]
+mod hookform;
 #[path = "jobhint.rs"]
 mod jobhint;
 #[path = "junk.rs"]
@@ -42,9 +44,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FULL: &str = if cfg!(windows) { "wisply-full.exe" } else { "wisply-full" };
 const HOOK_INPUT_WAIT: Duration = Duration::from_millis(1000);
 const HOOK_INPUT_MAX: u64 = 64 * 1024;
+const LINE_INPUT_MAX: u64 = 256 * 1024;
+/// Past this the status line is drawn here instead, so a stuck daemon never leaves it empty.
+const LINE_WAIT: Duration = Duration::from_millis(1500);
 const BUSY_WAIT: Duration = Duration::from_millis(15);
 const BUSY_LIMIT: Duration = Duration::from_secs(12);
 const CHILD_POLL: Duration = Duration::from_millis(10);
+const HOOK_WORDS: &[&str] = &["hook", "suggest", "done"];
 const LOCAL: &[&str] = &[
     "update",
     "setup",
@@ -108,12 +114,28 @@ fn main() -> ExitCode {
     }
     wisply_proto::pin_home();
     let first = raw.first().map(String::as_str).unwrap_or("");
+    if let Some(root) = env::var_os("CLAUDE_PLUGIN_ROOT").map(PathBuf::from) {
+        if raw.is_empty() {
+            return ExitCode::SUCCESS;
+        }
+        if HOOK_WORDS.contains(&first)
+            && let Some(exe) = other_client()
+        {
+            return hand_over(&exe, &raw);
+        }
+        if raw == ["hook", "start"] {
+            settle_hooks(&root);
+        }
+    }
     let local = runs_in_full(first, &raw);
     if first == "hook" && raw.get(1).is_some_and(|a| a == "post") {
         hook::post();
         return ExitCode::SUCCESS;
     }
     let home = wisply_proto::home();
+    if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
+        return status_line(&home, &raw);
+    }
     if local {
         return full(&raw, None, None);
     }
@@ -139,6 +161,43 @@ fn main() -> ExitCode {
         args
     };
     send(&home, &raw, &args)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// The hooks may name this client directly, so the choice the shell line made with
+/// `WISPLY_HOME` and `WISPLY_CLIENT` is made here.
+fn other_client() -> Option<PathBuf> {
+    let (home, name) = (env::var_os("WISPLY_HOME"), env::var_os("WISPLY_CLIENT"));
+    if home.is_none() && name.is_none() {
+        return None;
+    }
+    let me = env::current_exe().ok()?;
+    let home = home.map_or_else(wisply_proto::default_home, PathBuf::from);
+    let exe = home.join("bin").join(name.as_deref().or(me.file_name())?);
+    (exe.is_file() && !same_file(&exe, &me)).then_some(exe)
+}
+
+fn hand_over(exe: &Path, raw: &[String]) -> ExitCode {
+    let code = Command::new(exe).args(raw).status().ok().and_then(|s| s.code());
+    ExitCode::from(code.and_then(|c| u8::try_from(c).ok()).unwrap_or(1))
+}
+
+fn settle_hooks(root: &Path) {
+    if !hookform::knows_args(&env::var("AI_AGENT").unwrap_or_default()) {
+        if hookform::restore(root) {
+            let _ = std::fs::write(root.join("hooks").join(hookform::KEEP_SHELL), "");
+        }
+        return;
+    }
+    let (Some(bin), Ok(me)) = (env::var_os("WISPLY_BIN").map(PathBuf::from), env::current_exe()) else { return };
+    if let (Some(dir), Some(name)) = (me.parent(), me.file_name())
+        && same_file(dir, &bin)
+    {
+        hookform::direct(&hookform::claude_dir(), root, &bin.join(name));
+    }
 }
 
 fn full_path() -> Result<PathBuf, String> {
@@ -272,6 +331,32 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
         return code;
     }
     show(home, &buf, stats, started)
+}
+
+/// Claude Code asks for its status line every few seconds in every session. The running daemon draws it, which spares
+/// a start of wisply-full each time; without an answer from it wisply-full draws as before.
+fn status_line(home: &Path, raw: &[String]) -> ExitCode {
+    let input = read_stdin(LINE_INPUT_MAX);
+    match drawn_by_daemon(home, &input) {
+        Some(line) => {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(line.as_bytes());
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
+        None => full(raw, Some(&input), None),
+    }
+}
+
+fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
+    let token = wisply_proto::key_token(home)?;
+    let direct = if env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) { "direct" } else { "" };
+    let argv = ["statusline".to_string(), input.replace('\0', " "), direct.to_string()];
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
+    let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };
+    let reply = Reply::decode(&buf);
+    (reply.code == 0).then_some(reply.out)
 }
 
 enum Got {

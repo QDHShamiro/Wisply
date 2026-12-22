@@ -1,4 +1,5 @@
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -53,6 +54,19 @@ pub fn find(start: &Path) -> Option<Repo> {
         let git_dir = if Path::new(target).is_absolute() { PathBuf::from(target) } else { dir.join(target) };
         Some(Repo { root: dir.to_path_buf(), head: git_dir.join("HEAD") })
     })
+}
+
+/// Changes when git itself wrote something for this branch: a stage, commit, switch, fetch or push. Never 0.
+pub fn mark(repo: &Repo, branch: &str) -> u64 {
+    let own = repo.head.parent().unwrap_or(&repo.root);
+    let shared = fs::read_to_string(own.join("commondir")).map_or_else(|_| own.to_path_buf(), |c| own.join(c.trim()));
+    let remote = shared.join("refs/remotes/origin").join(branch);
+    let mut hash = DefaultHasher::new();
+    for file in [own.join("index"), own.join("logs/HEAD"), remote, shared.join("packed-refs")] {
+        let meta = fs::metadata(file).ok();
+        meta.map(|m| (m.len(), m.modified().ok())).hash(&mut hash);
+    }
+    hash.finish() | 1
 }
 
 pub fn read_head(head: &Path) -> Option<Head> {
@@ -142,6 +156,34 @@ mod tests {
         fs::write(tree.join(".git"), format!("gitdir: {}\n", store.display())).unwrap();
         let wt = find(&tree).unwrap();
         assert_eq!(read_head(&wt.head), Some(Head::Branch("side".into())));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_mark_moves_with_the_index_a_commit_and_a_push_also_in_a_worktree() {
+        let d = dir("mark");
+        let (shared, tree) = (d.join("store"), d.join("tree"));
+        let own = shared.join("worktrees/tree");
+        fs::create_dir_all(own.join("logs")).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(own.join("HEAD"), "ref: refs/heads/feat/x\n").unwrap();
+        fs::write(own.join("commondir"), "../..\n").unwrap();
+        fs::write(tree.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+        let repo = find(&tree).unwrap();
+        let mut last = mark(&repo, "feat/x");
+        assert_eq!(mark(&repo, "feat/x"), last);
+        fs::write(tree.join("code.rs"), "edit").unwrap();
+        assert_eq!(mark(&repo, "feat/x"), last);
+        let remote = shared.join("refs/remotes/origin/feat");
+        fs::create_dir_all(&remote).unwrap();
+        for file in [own.join("index"), own.join("logs/HEAD"), remote.join("x"), shared.join("packed-refs")] {
+            fs::write(&file, "new").unwrap();
+            let next = mark(&repo, "feat/x");
+            assert_ne!(next, last, "{}", file.display());
+            last = next;
+        }
+        fs::write(remote.join("other"), "new").unwrap();
+        assert_eq!(mark(&repo, "feat/x"), last);
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -4,6 +4,7 @@ mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
 mod migrate;
 pub(crate) mod models;
@@ -142,7 +143,7 @@ fn watched(apps: &[&str]) -> Vec<PathBuf> {
     files
 }
 
-fn claude_code(settings: &Path) {
+fn claude_code(settings: &Path, home: &Path) {
     if !settings.parent().is_some_and(Path::is_dir) {
         return;
     }
@@ -154,11 +155,11 @@ fn claude_code(settings: &Path) {
         Err(e) => println!("{e}"),
     }
     let codex = claude::agents_file();
-    let mds = std::iter::once(claude::memory_file()).chain(codex.is_file().then_some(codex));
-    for md in mds {
-        match claude::add_block(&md) {
+    let mine = (claude::memory_file(), claude::start_says_it(settings, home));
+    for (md, short) in std::iter::once(mine).chain(codex.is_file().then_some((codex, false))) {
+        match claude::add_block(&md, short) {
             Ok(true) => {
-                println!("added the Wisply rules to {} (browser and desktop work goes to Wisply)", md.display())
+                println!("wrote the Wisply rules to {} (browser and desktop work goes to Wisply)", md.display())
             }
             Ok(false) => {}
             Err(e) => println!("{e}"),
@@ -270,6 +271,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
+        if hooks::direct(&exe) {
+            println!("the Wisply hooks of Claude Code start without a shell from the next session on");
+        }
         let _ = installed(home, &exe, &["status"]);
         if let Some(line) = crate::daemon::sync_auto(home) {
             println!("{line}");
@@ -278,7 +282,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             println!("{line}");
         }
         if full {
-            claude_code(&file);
+            claude_code(&file, home);
             ai_apps(&apps, &exe);
         }
     } else {
@@ -428,6 +432,9 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     }
     if global {
         place::unregister();
+        if hooks::restore() {
+            println!("the Wisply hooks of Claude Code are back to the shipped file");
+        }
         let file = claude_env::settings_file();
         match claude_env::unpoint(&file) {
             Ok(true) => println!("removed WISPLY_BIN from {}", file.display()),

@@ -32,6 +32,21 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
     if n <= max { s.to_string() } else { format!("{}... (+{} chars)", head(s, max), n - max) }
 }
 
+/// The first lines that fit into `budget` characters, then how many more of `what` there are.
+pub(crate) fn fit(mut lines: Vec<String>, budget: usize, what: &str) -> Vec<String> {
+    let mut used = 0;
+    let over = lines.iter().position(|l| {
+        used += len(l) + 1;
+        used > budget
+    });
+    if let Some(at) = over {
+        let left = lines.len() - at;
+        lines.truncate(at);
+        lines.push(format!("... {left} more {what} (see the full file)"));
+    }
+    lines
+}
+
 pub fn commas(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -62,6 +77,15 @@ mod tests {
         assert_eq!(head("ab", 5), "ab");
         assert_eq!(clip("äöüß", 2), "äö... (+2 chars)");
         assert_eq!(clip("äö", 2), "äö");
+    }
+
+    #[test]
+    fn a_long_list_ends_with_a_count_of_the_rest() {
+        let lines: Vec<String> = (0..500).map(|i| format!("line {i}")).collect();
+        let short = fit(lines.clone(), 100, "lines of the page");
+        assert_eq!((short.len(), short[12].as_str()), (14, "line 12"));
+        assert_eq!(short[13], "... 487 more lines of the page (see the full file)");
+        assert_eq!(fit(lines[..9].to_vec(), 100, "lines"), lines[..9]);
     }
 
     #[test]

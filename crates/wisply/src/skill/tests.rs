@@ -223,6 +223,29 @@ fn sync_keeps_the_newest_copy_in_every_ai_and_backs_up_the_old_one() {
 }
 
 #[test]
+fn the_mark_changes_with_every_managed_file_and_with_nothing_else() {
+    let (home, user) = room("mark");
+    let claude = user.join(".claude").join("skills");
+    folder(&claude, "plan-it", ABOUT, &[("notes.md", "one")]);
+    folder(&claude, "unused", ABOUT, &[]);
+    let uses = BTreeMap::from([("plan-it".to_string(), 3), ("unused".to_string(), 1)]);
+    let first = sync::mark(&home, &user, &uses);
+    assert_eq!(first, sync::mark(&home, &user, &uses));
+    edit(&claude.join("unused"), "a skill nobody manages");
+    assert_eq!(first, sync::mark(&home, &user, &uses));
+    fs::write(claude.join("plan-it").join("notes.md"), "longer").unwrap();
+    let second = sync::mark(&home, &user, &uses);
+    assert_ne!(first, second);
+    assert!(!sync::sync(&home, &user, &uses, false).changed.is_empty());
+    let settled = sync::mark(&home, &user, &uses);
+    assert_ne!(second, settled);
+    assert!(sync::sync(&home, &user, &uses, false).changed.is_empty());
+    assert_eq!(settled, sync::mark(&home, &user, &uses));
+    fs::remove_dir_all(user.join(".codex").join("skills").join("plan-it")).unwrap();
+    assert_ne!(settled, sync::mark(&home, &user, &uses));
+}
+
+#[test]
 fn sync_skips_a_broken_skill_and_keeps_five_backups_at_most() {
     let (home, user) = room("sync-broken");
     let claude = user.join(".claude").join("skills");

@@ -11,6 +11,8 @@ const SKIP: &[&str] =
     &["target", "node_modules", "dist", "build", "out", "bin", "obj", "vendor", "venv", "__pycache__", "coverage"];
 /// More files than this are summed up per folder instead of named.
 const NAMED: usize = 40;
+/// A folder of no known kind with fewer files than this needs no line: one `ls` shows as much.
+const FEW: usize = 5;
 /// Reading stops after this many entries; the line then only names the project.
 const SCAN: usize = 600;
 const BUDGET: Duration = Duration::from_millis(150);
@@ -38,17 +40,18 @@ pub fn line(cwd: &str) -> Option<String> {
     let mut seen = Seen { files: Vec::new(), deep: BTreeMap::new(), entries: 0, started: Instant::now() };
     walk(root, "", 0, &mut seen);
     let kind = project(root);
-    if seen.files.is_empty() && kind.is_none() {
+    let full = seen.full();
+    if kind.is_none() && (full || seen.files.len() < FEW) {
         return None;
     }
     let mut parts = Vec::new();
     if let Some(kind) = kind {
         parts.push(kind);
     }
-    if !seen.full() {
+    if !full {
         parts.extend(listing(&seen));
     }
-    let count = if seen.full() { String::new() } else { format!(" ({} files)", seen.files.len()) };
+    let count = if full { String::new() } else { format!(" ({} files)", seen.files.len()) };
     let text = format!("Folder here{count}: {}", parts.join(" | "));
     Some(clip(&text))
 }
@@ -239,6 +242,22 @@ mod tests {
         fs::write(p.join("README.md"), "x").unwrap();
         let line = line(&p.to_string_lossy()).unwrap();
         assert_eq!(line, "Folder here (51 files): README.md | docs/ 50 files");
+        let _ = fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn a_few_loose_files_get_no_line_and_a_known_project_always_does() {
+        let p = folder("few");
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            fs::write(p.join(name), "x").unwrap();
+        }
+        assert_eq!(line(&p.to_string_lossy()), None);
+        fs::write(p.join("e.txt"), "x").unwrap();
+        assert!(line(&p.to_string_lossy()).is_some_and(|l| l.starts_with("Folder here (5 files): ")));
+        let _ = fs::remove_dir_all(&p);
+        let p = folder("one");
+        fs::write(p.join("Cargo.toml"), "[package]\nname = \"shop\"\n").unwrap();
+        assert!(line(&p.to_string_lossy()).is_some_and(|l| l.starts_with("Folder here (1 files): Rust crate shop")));
         let _ = fs::remove_dir_all(&p);
     }
 
