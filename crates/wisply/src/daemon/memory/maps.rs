@@ -29,6 +29,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
     pub running: bool,
+    /// Not one file of the project is in the map yet.
+    empty: bool,
     /// Files still to read; none while git or the folders are looked through.
     left: usize,
     rest: Option<Duration>,
@@ -37,10 +39,18 @@ pub struct State {
 }
 
 impl State {
+    /// There is nothing to answer from: this is the first reading of the project, and nothing of it is saved yet.
+    pub fn nothing_yet(&self) -> bool {
+        self.running && self.empty
+    }
+
     /// What is said below an answer from a map that is not whole.
     pub fn note(&self) -> Option<String> {
         let files = |n: usize| if n == 1 { "1 file is".to_string() } else { format!("{n} files are") };
         match self.left {
+            0 if self.nothing_yet() => {
+                Some("(the first map of this project is not ready yet: ask again in some seconds, or grep)".into())
+            }
             0 if self.running => {
                 Some("(still looking for new and changed files: what is missing here may be in one)".into())
             }
@@ -75,8 +85,14 @@ impl Job {
         free
     }
 
+    fn empty(&self, yes: bool) {
+        lock(&self.at).0.empty = yes;
+        self.moved.notify_all();
+    }
+
     fn tell(&self, read: usize, left: usize) {
         let mut at = lock(&self.at);
+        at.0.empty &= read == 0;
         if read == 0 {
             at.1 = Some(Instant::now());
         }
@@ -96,7 +112,9 @@ impl Job {
         let mut at = lock(&self.at);
         while at.0.running {
             let waited = start.elapsed();
-            let limit = if at.0.rest.is_some_and(|r| waited + r <= soon) { soon } else { wait };
+            // A map without a single file answers nothing, so its first ones are waited for, and the parser for them.
+            let worth_it = at.0.rest.map_or(at.0.empty, |rest| waited + rest <= soon);
+            let limit = if worth_it { soon } else { wait };
             if waited >= limit {
                 break;
             }
@@ -132,12 +150,14 @@ fn behind() {
 
 fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
     let _ending = Ending(job);
+    job.empty(!wisply_code::mapped(home, root));
     let playing = !game::running().is_empty();
     if playing {
         behind();
     }
     let pace = || if playing { Pace { threads: 1, begin: behind } } else { usual };
     let done = Index::open(home, root).and_then(|mut index| {
+        job.empty(index.is_empty()?);
         index.refresh_at(pace, |read, left| job.tell(read, left))?;
         Ok(index.left)
     });
@@ -208,6 +228,36 @@ mod tests {
         assert_eq!((state.running, state.note()), (false, None), "it was nearly done, so the question waited");
         assert_eq!(job.wait(60 * MS, 60 * MS), state, "nothing runs, nothing to wait for");
         assert!(job.begin(), "the next reading may start");
+    }
+
+    #[test]
+    fn the_first_map_of_a_project_is_waited_for_because_an_empty_one_answers_nothing() {
+        let job = Arc::new(Job::default());
+        job.begin();
+        assert!(!job.wait(MS, 20_000 * MS).nothing_yet(), "a map that has files answers with gaps");
+        job.empty(true);
+        assert!(job.wait(MS, 50 * MS).note().unwrap().starts_with("(the first map of this project is not ready yet"));
+        let other = Arc::clone(&job);
+        let reading = thread::spawn(move || {
+            // The parser is still on its way.
+            other.tell(0, 1);
+            thread::sleep(300 * MS);
+            other.tell(0, 1);
+            other.tell(1, 0);
+            other.end(0, String::new());
+        });
+        let state = job.wait(MS, 20_000 * MS);
+        reading.join().unwrap();
+        assert_eq!(state, State::default());
+
+        job.begin();
+        job.empty(true);
+        job.tell(0, 900_010);
+        thread::sleep(20 * MS);
+        job.tell(10, 900_000);
+        let start = Instant::now();
+        let state = job.wait(MS, 20_000 * MS);
+        assert!(!state.nothing_yet() && start.elapsed() < 5_000 * MS, "the first files are in it: {state:?}");
     }
 
     #[test]
