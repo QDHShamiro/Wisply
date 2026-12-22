@@ -167,8 +167,7 @@ jobs:
         run: taskkill //F //IM msedge.exe || true
       - name: Selftest in Chrome for Testing (plus test app and chat on Windows)
         id: selftest
-        # The self-test does not come to an end on GitHub's Intel Macs; on Apple chips it takes a minute.
-        if: steps.build.outcome == 'success' && matrix.os != 'macos-26-intel'
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 12
         shell: bash
