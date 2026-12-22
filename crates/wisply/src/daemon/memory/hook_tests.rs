@@ -93,7 +93,7 @@ fn the_start_lines_stay_short_and_the_help_has_the_details() {
         "{}",
         startrules::SCOUT
     );
-    assert!(startrules::CODEMODE.len() < 250 && startrules::SCOUT.len() < 220 && ANSWER_START.len() < 130);
+    assert!(startrules::CODEMODE.len() < 280 && startrules::SCOUT.len() < 220 && ANSWER_START.len() < 130);
     for detail in ["--file", "--name", "--arg", "heredoc", "/tmp", "wisply run <name>"] {
         assert!(crate::codemode::HELP.contains(detail), "{detail}");
     }

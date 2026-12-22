@@ -11,10 +11,14 @@ use serde_json::{Value, json};
 pub const SCOUT: &str = "Where or how is something done in code: wisply scout \"<question in English>\" before any \
                          grep or read; it returns checked file:line places. Grep or read directly only for an \
                          exact name or a file you know.";
-/// How to write a script is left to `wisply help codemode`: this line costs tokens in every request.
-pub const CODEMODE: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ;, steps \
-                            that look, decide or loop as ONE wisply codemode script (first wisply routines -f \
-                            <word>; how: wisply help codemode).";
+/// How to write a script is left to `wisply help codemode`: this line costs tokens in every request. The brackets
+/// name the two forms Claude Code cannot check beforehand, so it refuses them or asks the user. A big model that was
+/// only told to put everything in one call ran into that in 8 of 15 bench runs and had to call again, with the
+/// brackets in 3 of 15.
+pub const CODEMODE: &str = "Several steps go in one call: independent commands in ONE Bash call joined by ; (no cd \
+                            into the folder you are in, file names instead of a for loop), steps that look, \
+                            decide or loop as ONE wisply codemode script (first wisply routines -f <word>; how: \
+                            wisply help codemode).";
 
 /// What a helper hears before its task. Its answer goes to the AI that sent it, so no word about answers.
 pub fn helper(root: &Path, event: &Value) -> Option<String> {
