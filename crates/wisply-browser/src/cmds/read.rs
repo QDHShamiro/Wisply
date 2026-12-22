@@ -299,19 +299,17 @@ pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> O
 }
 
 pub(super) fn pdf(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    let (background, landscape) = (a.get("background") != Some(&json!(false)), on(a, "landscape"));
     if !b.use_cdp {
-        return Err(format!("pdf needs the Windows engine -> try: {}", &USE_BRAVE[8..]));
+        let data = printed(b, tab, landscape, background)?;
+        return Ok(json!({"out": "ok", "data": data}));
     }
-    let params = json!({"printBackground": a.get("background") != Some(&json!(false)),
-                        "landscape": on(a, "landscape"), "preferCSSPageSize": true});
+    let params = json!({"printBackground": background, "landscape": landscape, "preferCSSPageSize": true});
     let r = b.cdp(tab, "Page.printToPDF", params)?;
     Ok(json!({"out": "ok", "data": r.get("data").cloned().unwrap_or(Value::Null)}))
 }
 
 pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    if !b.use_cdp {
-        return Err(format!("cookies need the Windows engine -> try: {}", &USE_BRAVE[8..]));
-    }
     let url = if s(a, "url").is_empty() { tab.url() } else { s(a, "url").to_string() };
     if !url.starts_with("http") {
         return Err(format!(
@@ -319,8 +317,32 @@ pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
             if url.is_empty() { "nothing" } else { &url }
         ));
     }
-    let r = b.cdp(tab, "Network.getCookies", json!({"urls": [url]}))?;
-    Ok(json!({"out": "ok", "url": url, "cookies": r.get("cookies").cloned().unwrap_or(json!([]))}))
+    let rows = if b.use_cdp {
+        b.cdp(tab, "Network.getCookies", json!({"urls": [url]}))?.get("cookies").cloned().unwrap_or(json!([]))
+    } else {
+        jar(b, tab, &url)?
+    };
+    Ok(json!({"out": "ok", "url": url, "cookies": rows}))
+}
+
+#[cfg(not(windows))]
+fn printed(b: &Browser, tab: &Tab, landscape: bool, background: bool) -> Out {
+    b.native(Some(tab), crate::tools::Job::Pdf { landscape, background }, 45_000)
+}
+
+#[cfg(not(windows))]
+fn jar(b: &Browser, tab: &Tab, url: &str) -> Out {
+    b.native(Some(tab), crate::tools::Job::Cookies { url: url.to_string() }, CALL_MS)
+}
+
+#[cfg(windows)]
+fn printed(_: &Browser, _: &Tab, _: bool, _: bool) -> Out {
+    Err(format!("pdf needs the debugger -> try: {}", &USE_BRAVE[8..]))
+}
+
+#[cfg(windows)]
+fn jar(_: &Browser, _: &Tab, _: &str) -> Out {
+    Err(format!("cookies need the debugger -> try: {}", &USE_BRAVE[8..]))
 }
 
 pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
