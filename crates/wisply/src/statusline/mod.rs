@@ -12,10 +12,10 @@ mod saved;
 
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
-use std::panic;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use wisply_proto::home;
@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str).unwrap_or("") {
         "" => {
             panic::set_hook(Box::new(|_| {}));
-            let line = panic::catch_unwind(|| draw(&home())).unwrap_or_default();
+            let line = panic::catch_unwind(|| draw(&home(), read_input(), direct(), false)).unwrap_or_default();
             let mut out = io::stdout().lock();
             let _ = out.write_all(line.as_bytes());
             let _ = out.flush();
@@ -84,6 +84,22 @@ fn read_input() -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
+fn direct() -> bool {
+    env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty())
+}
+
+/// The line as the daemon draws it: `args` are the JSON from Claude Code and whether that session goes straight to
+/// Anthropic. None leaves the drawing to the client: the first ever line also starts the history scan, which needs the
+/// environment of that session.
+pub fn drawn(home: &Path, args: &[String]) -> Option<String> {
+    if !home.join(crate::progress::SEEDED).exists() {
+        return None;
+    }
+    let input = args.first().and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
+    let direct = args.get(1).is_some_and(|a| a == "direct");
+    panic::catch_unwind(AssertUnwindSafe(|| draw(home, input, direct, true))).ok()
+}
+
 fn cwd_of(input: &Value) -> Option<PathBuf> {
     let from = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
     from(input.get("workspace").and_then(|w| w.get("current_dir"))).or_else(|| from(input.get("cwd")))
@@ -92,11 +108,11 @@ fn cwd_of(input: &Value) -> Option<PathBuf> {
 /// With "Wisply Auto" picked, the line shows what the Weiche chose for the newest request of this session. A Remote
 /// Control session from `/wisply:rc` or `wisply rc` (`WISPLY_DIRECT`) goes straight to Anthropic: there the line shows
 /// the model it runs on as `RC→Opus 5.5`, and warns when the Wisply Auto entry is picked, which cannot work there.
-fn with_auto_choice(home: &Path, mut input: Value) -> Value {
+fn with_auto_choice(home: &Path, mut input: Value, direct: bool) -> Value {
     let named = |key: &str| input["model"][key].as_str().unwrap_or("").to_lowercase();
     let auto =
         [named("id"), named("display_name")].iter().any(|n| n.contains("wisply-auto") || n.contains("wisply auto"));
-    if std::env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) {
+    if direct {
         input["wisply_auto"] = serde_json::json!({"direct": true, "picked": auto});
         return input;
     }
@@ -111,15 +127,15 @@ fn with_auto_choice(home: &Path, mut input: Value) -> Value {
     input
 }
 
-fn draw(home: &Path) -> String {
+fn draw(home: &Path, input: Value, direct: bool, inside: bool) -> String {
     let cfg = Config::load(home);
     if !cfg.enabled {
         return String::new();
     }
-    let input = with_auto_choice(home, read_input());
+    let input = with_auto_choice(home, input, direct);
     let time = now();
     let cwd = cwd_of(&input);
-    let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg));
+    let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);
     let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten());
     let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten());
@@ -161,14 +177,14 @@ fn wants_extras(cfg: &Config) -> bool {
     ["sync", "github", "repo"].iter().any(|s| cfg.shown(s))
 }
 
-fn git_view(home: &Path, cwd: &Path, time: u64, cfg: &Config) -> Option<Git> {
+fn git_view(home: &Path, cwd: &Path, time: u64, cfg: &Config, inside: bool) -> Option<Git> {
     let repo = git::find(cwd)?;
     let head = git::read_head(&repo.head)?;
     let mut view = Git { branch: head.label().to_string(), ..Git::default() };
     let Some(branch) = head.branch().filter(|_| wants_extras(cfg)) else { return Some(view) };
     let key = cache::key(&repo.root, branch);
     let entry = cache::get(&cache::load(home), &key).filter(|e| cache::fresh(e, time));
-    let stale = entry.as_ref().is_none_or(|e| e.wants_git(time));
+    let stale = entry.as_ref().is_none_or(|e| e.wants_git(time, git::mark(&repo, branch)));
     let busy = entry.as_ref().is_some_and(|e| e.busy(time));
     if let Some(e) = &entry {
         view.sync = e.sync;
@@ -176,12 +192,18 @@ fn git_view(home: &Path, cwd: &Path, time: u64, cfg: &Config) -> Option<Git> {
         view.repo = Some(e.repo.clone()).filter(|r| !r.is_empty());
     }
     if stale && !busy {
-        spawn_refresh(home, &repo.root, branch);
+        start_refresh(home, &repo.root, branch, inside);
     }
     Some(view)
 }
 
-fn spawn_refresh(home: &Path, root: &Path, branch: &str) {
+/// The daemon looks in a thread of its own; a short-lived client leaves a process behind that does.
+fn start_refresh(home: &Path, root: &Path, branch: &str, inside: bool) {
+    if inside {
+        let (home, args) = (home.to_path_buf(), [root.to_string_lossy().into_owned(), branch.to_string()]);
+        let _ = std::thread::Builder::new().name("git-state".into()).spawn(move || refresh(&home, &args));
+        return;
+    }
     let Ok(exe) = env::current_exe() else { return };
     let log = config::dir(home).join("refresh.log");
     let _ = std::fs::create_dir_all(config::dir(home));
@@ -194,18 +216,24 @@ fn refresh(home: &Path, args: &[String]) {
     let root = Path::new(root);
     let key = cache::key(root, branch);
     let time = now();
+    let one = cache::changing();
     let mut map = cache::load(home);
     let mut entry = cache::get(&map, &key).unwrap_or_default();
     if entry.busy(time) {
         return;
     }
+    let mark = git::find(root).map_or(0, |repo| git::mark(&repo, branch));
+    entry.moved(mark, time);
     entry.started = time;
     map.insert(key.clone(), entry.to_value());
     if cache::save(home, &map).is_err() {
         return;
     }
+    drop(one);
     let cfg = Config::load(home);
+    let look = Instant::now();
     entry.sync = git::run_status(root).or(entry.sync);
+    entry.took_ms = look.elapsed().as_millis() as u64;
     entry.git_at = now();
     if entry.repo.is_empty() {
         entry.repo = git::remote_repo(root).unwrap_or_default();
@@ -215,6 +243,7 @@ fn refresh(home: &Path, args: &[String]) {
         entry.pr_at = now();
     }
     entry.started = 0;
+    let _one = cache::changing();
     let mut map = cache::load(home);
     map.insert(key, entry.to_value());
     cache::prune(&mut map, now());

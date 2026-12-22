@@ -3,7 +3,7 @@ use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use wisply_core::local_parts;
@@ -13,12 +13,17 @@ use super::events::emit;
 use super::limit::{Change, Guard};
 use super::model::{Row, Status};
 use super::rotate;
+use super::source::Source;
+use super::transcript::claude_home;
 use crate::daemon::config;
 use crate::daemon::pc;
 
 const POLL: Duration = Duration::from_secs(15);
 const OFF_POLL: Duration = Duration::from_secs(30);
 const BOARD_STALE_S: i64 = 120;
+const BOARD_AGAIN_S: i64 = 60;
+/// A full look even when no file changed, for a session whose program died without writing it down.
+const FULL: Duration = Duration::from_secs(180);
 const RESUME_TEXT: &str = "weiter";
 
 #[derive(Debug, PartialEq)]
@@ -104,16 +109,54 @@ fn log_line(home: &Path, text: &str) {
     }
 }
 
-fn write_board(home: &Path, rows: &[Row], guard: &Guard, at: i64) {
+/// Decides when the list of sessions is asked for again, and keeps the last one until then.
+#[derive(Default)]
+pub struct Gate {
+    source: Source,
+    mark: Option<u64>,
+    settle: bool,
+    full: Option<Instant>,
+    rows: Vec<Row>,
+    board: (String, i64),
+}
+
+impl Gate {
+    /// After a change the next look is a full one too: the transcript can be written later than the state.
+    fn due(&mut self, mark: Option<u64>, now: Instant) -> bool {
+        let changed = mark.is_none() || mark != self.mark;
+        let old = self.full.is_none_or(|t| now.duration_since(t) >= FULL);
+        let due = changed || old || self.settle;
+        self.settle = changed;
+        self.mark = mark;
+        due
+    }
+
+    fn look(&mut self, fetch: impl FnOnce() -> Option<Vec<Row>>) -> bool {
+        let (mark, now) = (self.source.mark(&claude_home()), Instant::now());
+        if self.due(mark, now) {
+            self.full = None;
+            let Some(rows) = fetch() else { return false };
+            (self.rows, self.full) = (rows, Some(now));
+        }
+        true
+    }
+}
+
+fn write_board(home: &Path, rows: &[Row], guard: &Guard, at: i64, last: &mut (String, i64)) {
     let count = |s: Status| rows.iter().filter(|r| r.status == s).count();
     let reset = if guard.hit() && guard.reset_at > 0 { clock(guard.reset_at) } else { String::new() };
-    let body = serde_json::json!({
-        "t": at,
+    let mut body = serde_json::json!({
         "running": count(Status::Running),
         "waiting": count(Status::Waiting),
         "limit": count(Status::Limit),
         "reset": reset,
     });
+    let said = body.to_string();
+    if said == last.0 && at - last.1 < BOARD_AGAIN_S {
+        return;
+    }
+    *last = (said, at);
+    body["t"] = at.into();
     let dir = home.join("agents");
     let _ = std::fs::create_dir_all(&dir);
     let _ = wisply_core::save(dir.join("board.json"), body.to_string());
@@ -132,15 +175,18 @@ fn flag(cfg: &Map<String, Value>, key: &str) -> bool {
     config::on(cfg, key)
 }
 
-pub fn tick(home: &Path, guard: &mut Guard) {
+pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
     let cfg = config::load(home);
-    let Ok(rows) = board::snapshot(true) else { return };
+    if !gate.look(|| board::snapshot(true).ok()) {
+        return;
+    }
     let at = now();
-    write_board(home, &rows, guard, at);
+    let rows = &gate.rows;
+    write_board(home, rows, guard, at, &mut gate.board);
     let before = (guard.reset_at, guard.waiting.len(), guard.last.clone());
-    let changes = guard.observe(&rows, at);
+    let changes = guard.observe(rows, at);
     let toast = flag(&cfg, "agents_notify");
-    for n in notes_for(&changes, &rows) {
+    for n in notes_for(&changes, rows) {
         emit(home, n.kind, n.id.as_deref(), &n.title, &n.body, toast);
     }
     let mut due = Vec::new();
@@ -188,12 +234,13 @@ pub fn tick(home: &Path, guard: &mut Guard) {
 pub fn start(home: PathBuf) {
     let _ = thread::Builder::new().name("agents".into()).spawn(move || {
         let mut guard = Guard::load(&home);
+        let mut gate = Gate::default();
         loop {
             if !flag(&config::load(&home), "agents") {
                 thread::sleep(OFF_POLL);
                 continue;
             }
-            if panic::catch_unwind(AssertUnwindSafe(|| tick(&home, &mut guard))).is_err() {
+            if panic::catch_unwind(AssertUnwindSafe(|| tick(&home, &mut guard, &mut gate))).is_err() {
                 eprintln!("wisply agents: a check failed, see the panic above");
             }
             thread::sleep(POLL);
@@ -229,6 +276,25 @@ mod tests {
         assert_eq!(kinds, ["done", "waiting", "limit"]);
         assert_eq!(notes[0].body, "all green");
         assert!(notes[2].id.is_none() && notes[2].body.starts_with("2 sessions stopped"), "{:?}", notes[2]);
+    }
+
+    #[test]
+    fn the_list_is_asked_for_on_a_change_once_after_it_and_every_few_minutes() {
+        let (mut g, t) = (Gate::default(), Instant::now());
+        let mut due = |mark, s| {
+            let due = g.due(mark, t + Duration::from_secs(s));
+            if due {
+                g.full = Some(t + Duration::from_secs(s));
+            }
+            due
+        };
+        let looks: Vec<bool> =
+            [(1, 0), (1, 15), (1, 30), (1, 45), (2, 60), (2, 75), (2, 90), (2, 240), (2, 255), (2, 270)]
+                .into_iter()
+                .map(|(m, s)| due(Some(m), s))
+                .collect();
+        assert_eq!(looks, [true, true, false, false, true, true, false, false, true, false]);
+        assert!(due(None, 285) && due(None, 300), "without the files every look is a full one");
     }
 
     #[test]

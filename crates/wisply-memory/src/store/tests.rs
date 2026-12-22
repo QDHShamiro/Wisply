@@ -34,7 +34,7 @@ fn notes_are_found_by_words_and_vectors() {
     let hits = s.search("zzz", "", 8, Some(&unit(2)), 0.0).unwrap();
     assert_eq!(hits[0].note.id, b);
     assert!(hits[0].sim.is_some_and(|v| (v - 1.0).abs() < 1e-3));
-    s.touch(&[a]).unwrap();
+    s.count_uses(&[a], "", "search").unwrap();
     assert_eq!(s.note(a).unwrap().unwrap().hits, 1);
     assert_eq!(s.forget(a).unwrap(), Ok(1));
     assert!(s.note(a).unwrap().is_none() && s.search("browser", "", 8, None, 0.0).unwrap().is_empty());

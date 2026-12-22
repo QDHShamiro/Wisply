@@ -68,6 +68,10 @@ const MAX_BYTES: u64 = 600_000;
 const RETRY: Duration = Duration::from_secs(600);
 const DOWNLOAD_PAUSE: Duration = Duration::from_secs(1);
 const LIST_TTL: Duration = Duration::from_secs(3);
+/// From this many changed files on, git is asked which of them hold a text the map already knows.
+const ASK_GIT: usize = 30;
+/// After a checkpoint the log file of a map shrinks back to this size.
+const WAL_KEEP: i64 = 1_048_576;
 const SCHEMA: &str = "
 create table if not exists files(path text primary key, mtime real, lang text, lines integer);
 create table if not exists symbols(id integer primary key, path text, name text, low text, kind text, line integer,
@@ -120,14 +124,24 @@ fn slug(root: &Path) -> String {
 }
 
 impl Index {
+    /// Opens the map of a project. A new one starts as a copy of the map of another worktree of the same repo.
     pub fn open(home: &Path, root: &Path) -> rusqlite::Result<Index> {
+        if !map_file(home, root).exists() {
+            seed(home, root);
+        }
+        Index::at(home, root)
+    }
+
+    fn at(home: &Path, root: &Path) -> rusqlite::Result<Index> {
         let dir = home.join("code");
         let _ = fs::create_dir_all(&dir);
-        let db = Connection::open(dir.join(format!("{}.db", slug(root))))?;
+        let db = Connection::open(map_file(home, root))?;
         db.busy_timeout(Duration::from_secs(15))?;
         db.pragma_update(None, "journal_mode", "wal")?;
+        db.pragma_update(None, "journal_size_limit", WAL_KEEP)?;
         db.execute_batch(SCHEMA)?;
         let _ = db.execute("alter table symbols add column bag text default ''", []);
+        let _ = db.execute("alter table files add column blob text default ''", []);
         let version: Option<String> = db.query_row("select v from meta where k = 'bag'", [], |r| r.get(0)).ok();
         if version.as_deref() != Some(BAG_VERSION) {
             db.execute("delete from files", [])?;
@@ -138,10 +152,7 @@ impl Index {
     }
 
     pub fn refresh(&mut self, budget: Option<Duration>) -> rusqlite::Result<usize> {
-        let have: HashMap<String, f64> = {
-            let mut q = self.db.prepare("select path, mtime from files")?;
-            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
-        };
+        let have = self.have()?;
         let files = match &self.listed {
             Some((at, names)) if at.elapsed() < LIST_TTL => names.clone(),
             _ => {
@@ -152,17 +163,19 @@ impl Index {
         };
         let mut todo = Vec::new();
         let mut seen = HashSet::new();
+        let mut times = Times::new(&self.root);
         for rel in files {
             let Some(lang) = lang_of(&rel) else { continue };
+            let Some((mtime, size)) = times.of(&rel) else { continue };
             seen.insert(rel.clone());
-            let Ok(meta) = fs::metadata(self.root.join(&rel)) else { continue };
-            let mtime =
-                meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
-            if have.get(&rel) == Some(&mtime) || meta.len() > MAX_BYTES {
+            if have.get(&rel).is_some_and(|(t, _)| *t == mtime) || size > MAX_BYTES {
                 continue;
             }
             todo.push((rel, lang, mtime));
         }
+        let blobs = if todo.len() >= ASK_GIT { clean_blobs(&self.root) } else { HashMap::new() };
+        let known = |rel: &String| blobs.get(rel).is_some_and(|b| have.get(rel).is_some_and(|(_, old)| old == b));
+        let (same, todo): (Vec<_>, Vec<_>) = todo.into_iter().partition(|(rel, _, _)| known(rel));
         let wanted: Vec<&str> = todo
             .iter()
             .map(|(_, l, _)| *l)
@@ -177,6 +190,9 @@ impl Index {
         let (start, mut changed) = (Instant::now(), 0);
         self.left = 0;
         let tx = self.db.transaction()?;
+        for (rel, _, mtime) in &same {
+            tx.execute("update files set mtime = ?2 where path = ?1", params![rel, mtime])?;
+        }
         for (rel, lang, mtime) in &todo {
             if budget.is_some_and(|b| start.elapsed() > b) {
                 self.left += 1;
@@ -215,8 +231,8 @@ impl Index {
             }
             let lines = data.iter().filter(|b| **b == b'\n').count() as i64 + 1;
             tx.execute(
-                "insert or replace into files(path, mtime, lang, lines) values (?1, ?2, ?3, ?4)",
-                params![rel, mtime, lang, lines],
+                "insert or replace into files(path, mtime, lang, lines, blob) values (?1, ?2, ?3, ?4, ?5)",
+                params![rel, mtime, lang, lines, blobs.get(rel).map_or("", String::as_str)],
             )?;
             changed += 1;
         }
@@ -233,6 +249,81 @@ impl Index {
         }
         Ok(changed + gone.len())
     }
+
+    /// The time and the git blob each file had when it was read.
+    fn have(&self) -> rusqlite::Result<HashMap<String, (f64, String)>> {
+        let mut q = self.db.prepare("select path, mtime, coalesce(blob, '') from files")?;
+        q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect()
+    }
+
+    /// Notes the git blob of every file that is still as the map read it, so a copy knows them by their text.
+    fn name_blobs(&mut self) -> rusqlite::Result<()> {
+        let blobs = clean_blobs(&self.root);
+        let mut times = Times::new(&self.root);
+        let have = self.have()?;
+        let tx = self.db.transaction()?;
+        for (rel, (mtime, old)) in &have {
+            if let Some(blob) = blobs.get(rel)
+                && blob != old
+                && times.of(rel).is_some_and(|(t, _)| t == *mtime)
+            {
+                tx.execute("update files set blob = ?2 where path = ?1", params![rel, blob])?;
+            }
+        }
+        tx.commit()
+    }
+}
+
+fn map_file(home: &Path, root: &Path) -> PathBuf {
+    home.join("code").join(format!("{}.db", slug(root)))
+}
+
+/// Copies the newest map of another worktree of the same repo; without one the map starts empty.
+fn seed(home: &Path, root: &Path) {
+    let when = |p: &PathBuf| fs::metadata(map_file(home, p)).and_then(|m| m.modified()).ok();
+    let near = worktrees(root).into_iter().filter(|p| slug(p) != slug(root) && p.is_dir());
+    let Some((_, from)) = near.filter_map(|p| Some((when(&p)?, p))).max() else { return };
+    let to = map_file(home, root);
+    let part = to.with_extension(format!("part{}", std::process::id()));
+    let _ = fs::remove_file(&part);
+    let copied = Index::at(home, &from).and_then(|mut index| {
+        index.name_blobs()?;
+        index.db.execute("vacuum into ?1", [part.to_string_lossy().as_ref()])
+    });
+    if copied.is_err() || to.exists() || fs::rename(&part, &to).is_err() {
+        let _ = fs::remove_file(&part);
+    }
+}
+
+/// Size and time of files, read folder by folder: one listing instead of one look per file.
+struct Times<'a> {
+    root: &'a Path,
+    dirs: HashMap<String, HashMap<String, (f64, u64)>>,
+}
+
+impl<'a> Times<'a> {
+    fn new(root: &'a Path) -> Times<'a> {
+        Times { root, dirs: HashMap::new() }
+    }
+
+    fn of(&mut self, rel: &str) -> Option<(f64, u64)> {
+        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        if !self.dirs.contains_key(dir) {
+            self.dirs.insert(dir.to_string(), times_in(&self.root.join(dir)));
+        }
+        self.dirs.get(dir)?.get(name).copied()
+    }
+}
+
+fn times_in(dir: &Path) -> HashMap<String, (f64, u64)> {
+    let Ok(entries) = fs::read_dir(dir) else { return HashMap::new() };
+    let one = |e: fs::DirEntry| {
+        let link = e.file_type().ok()?.is_symlink();
+        let meta = if link { fs::metadata(e.path()) } else { e.metadata() }.ok().filter(fs::Metadata::is_file)?;
+        let time = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+        Some((e.file_name().to_string_lossy().into_owned(), (time.map_or(0.0, |d| d.as_secs_f64()), meta.len())))
+    };
+    entries.flatten().filter_map(one).collect()
 }
 
 /// A failed download blocks a language for `RETRY`, so one network blip must not count: try once more first.
@@ -256,17 +347,46 @@ fn parser_for(lang: &str) -> Option<Parser> {
     Some(p)
 }
 
-fn git_files(root: &Path, args: &[&str], skip: &[&str]) -> Option<Vec<String>> {
+fn git(root: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["ls-files", "-z"]).args(args).arg(".");
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(args);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
     let out = cmd.output().ok().filter(|o| o.status.success())?;
-    let names = String::from_utf8_lossy(&out.stdout).into_owned();
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The other checkouts of the repo a project lies in, for a project that is the top folder of its checkout.
+fn worktrees(root: &Path) -> Vec<PathBuf> {
+    if !root.join(".git").exists() {
+        return Vec::new();
+    }
+    let list = git(root, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    // A map is named after the path as it was asked for, so both ways to write it count.
+    let both = |p: &str| [PathBuf::from(p), PathBuf::from(p.replace('/', std::path::MAIN_SEPARATOR_STR))];
+    list.lines().filter_map(|l| l.strip_prefix("worktree ")).flat_map(both).collect()
+}
+
+/// The git blob of every tracked file whose text on disk is the one in the git index.
+fn clean_blobs(root: &Path) -> HashMap<String, String> {
+    let Some(staged) = git(root, &["ls-files", "-s", "-z", "."]) else { return HashMap::new() };
+    let Some(edited) = git(root, &["diff-files", "--name-only", "--relative", "-z"]) else { return HashMap::new() };
+    let edited: HashSet<&str> = edited.split('\0').collect();
+    let one = |line: &str| {
+        let (head, path) = line.split_once('\t')?;
+        let mut head = head.split(' ').skip(1);
+        let (blob, stage) = (head.next()?, head.next()?);
+        (stage == "0" && !edited.contains(path)).then(|| (path.to_string(), blob.to_string()))
+    };
+    staged.split('\0').filter_map(one).collect()
+}
+
+fn git_files(root: &Path, args: &[&str], skip: &[&str]) -> Option<Vec<String>> {
+    let names = git(root, &[&["ls-files", "-z"], args, &["."]].concat())?;
     Some(
         names
             .split('\0')
@@ -322,6 +442,63 @@ mod tests {
         assert_eq!((lang_of("docs/CHANGELOG.md"), lang_of("db/schema.SQL")), (None, Some("sql")));
         let s = slug(Path::new("E:/plugins/My Plugin"));
         assert!(s.starts_with("My_Plugin-") && s.len() == "My_Plugin-".len() + 8, "{s}");
+    }
+
+    fn run(dir: &Path, args: &[&str]) {
+        let who = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let out = Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The temp folder as git writes it: some computers hand out a short name (`RUNNER~1`) or a link (`/var`).
+    fn temp() -> PathBuf {
+        let real = fs::canonicalize(std::env::temp_dir()).unwrap();
+        PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"))
+    }
+
+    #[test]
+    fn a_new_worktree_starts_with_the_map_of_its_sibling() {
+        let base = temp().join(format!("wisply-code-seed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (home, main, tree) = (base.join("home"), base.join("main"), base.join("tree"));
+        fs::create_dir_all(main.join("docs")).unwrap();
+        let count = ASK_GIT + 5;
+        for n in 0..count {
+            fs::write(main.join(format!("docs/p{n}.md")), format!("# Page {n}\n\nText {n}\n")).unwrap();
+        }
+        run(&main, &["init", "-q"]);
+        run(&main, &["add", "."]);
+        run(&main, &["commit", "-qm", "one"]);
+        let mut first = Index::open(&home, &main).unwrap();
+        assert_eq!(first.refresh(None).unwrap(), count);
+        drop(first);
+
+        run(&main, &["worktree", "add", "-q", tree.to_str().unwrap(), "-b", "side"]);
+        fs::write(tree.join("docs/p1.md"), "# Other page\n\nNew text\n").unwrap();
+        fs::remove_file(tree.join("docs/p2.md")).unwrap();
+        let mut second = Index::open(&home, &tree).unwrap();
+        assert_eq!(second.have().unwrap().len(), count, "copied");
+        let changed = second.refresh(None).unwrap();
+        assert_eq!(changed, 2, "only the edited file and the lost one");
+        let names = |i: &Index, name: &str| -> i64 {
+            i.db.query_row("select count(*) from symbols where name = ?1", [name], |r| r.get(0)).unwrap()
+        };
+        assert_eq!((names(&second, "Other page"), names(&second, "Page 1"), names(&second, "Page 2")), (1, 0, 0));
+        assert_eq!(names(&second, "Page 7"), 1);
+        assert_eq!(second.refresh(None).unwrap(), 0);
+        let first = Index::open(&home, &main).unwrap();
+        assert_eq!((names(&first, "Page 1"), names(&first, "Other page")), (1, 0), "the sibling keeps its own map");
+        drop((first, second));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -8,7 +9,8 @@ use wisply_core::{Fail, local_parts};
 use super::limit::reset_utc;
 use super::model::{Row, Status, last_folder, status_of};
 use super::secret::scrub;
-use super::transcript::stats_of;
+use super::source::hash_of;
+use super::transcript::{Stats, stats_all};
 use crate::daemon::claude::{claude_in, claude_out, log_tail};
 
 const FRESH: Duration = Duration::from_secs(4);
@@ -23,6 +25,8 @@ struct Snap {
 }
 
 static SNAP: Mutex<Option<Snap>> = Mutex::new(None);
+/// The last rows with a number for what they were made from: hiding secrets in 200 names and texts is the costly part.
+static MADE: Mutex<Option<HashMap<String, (u64, Row)>>> = Mutex::new(None);
 
 pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -32,45 +36,58 @@ fn secs(ms: Option<f64>) -> i64 {
     ms.map_or(0, |m| (m / 1000.0) as i64)
 }
 
+fn row_of(r: &Value, id: &str, sid: &str, stats: &Stats, now: i64) -> Row {
+    let state = r["state"].as_str().unwrap_or("");
+    let working = state == "working" || (state.is_empty() && r["status"] == "busy");
+    let limit = stats.limit.as_deref().filter(|_| !working);
+    let status = status_of(state, r["status"].as_str(), limit.is_some());
+    let waited = r["waitingFor"].as_str().filter(|w| !w.is_empty());
+    let said = match (status, waited) {
+        (Status::Waiting, Some(w)) => format!("waiting for {w}"),
+        _ => stats.last_text.clone(),
+    };
+    let cwd = r["cwd"].as_str().unwrap_or("");
+    let started = secs(r["startedAt"].as_f64());
+    Row {
+        id: id.to_string(),
+        sid: sid.to_string(),
+        name: scrub(r["name"].as_str().unwrap_or(""), NAME_MAX),
+        dir: cwd.to_string(),
+        dir_short: scrub(&last_folder(cwd), NAME_MAX),
+        background: r["kind"] == "background",
+        status,
+        since: if stats.ended_ms > 0 { stats.ended_ms / 1000 } else { started },
+        last_line: scrub(&said, LINE_MAX),
+        tokens: stats.tokens,
+        cost: stats.cost,
+        model: stats.model.trim_start_matches("claude-").to_string(),
+        effort: stats.effort.clone(),
+        reset_at: limit.and_then(|t| reset_utc(t, local_parts(now as f64))),
+    }
+}
+
 pub fn rows_from(list: &Value, now: i64) -> Vec<Row> {
-    let parts = local_parts(now as f64);
-    let mut rows: Vec<Row> = list
+    let entries: Vec<(&Value, &str, &str)> = list
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|r| {
-            let id = r["id"].as_str().filter(|i| safe_id(i))?.to_string();
-            let sid = r["sessionId"].as_str().unwrap_or("").to_string();
-            let stats = stats_of(&sid);
-            let state = r["state"].as_str().unwrap_or("");
-            let working = state == "working" || (state.is_empty() && r["status"] == "busy");
-            let limit = stats.limit.as_deref().filter(|_| !working);
-            let status = status_of(state, r["status"].as_str(), limit.is_some());
-            let waited = r["waitingFor"].as_str().filter(|w| !w.is_empty());
-            let said = match (status, waited) {
-                (Status::Waiting, Some(w)) => format!("waiting for {w}"),
-                _ => stats.last_text.clone(),
-            };
-            let cwd = r["cwd"].as_str().unwrap_or("");
-            let started = secs(r["startedAt"].as_f64());
-            Some(Row {
-                id,
-                sid,
-                name: scrub(r["name"].as_str().unwrap_or(""), NAME_MAX),
-                dir: cwd.to_string(),
-                dir_short: scrub(&last_folder(cwd), NAME_MAX),
-                background: r["kind"] == "background",
-                status,
-                since: if stats.ended_ms > 0 { stats.ended_ms / 1000 } else { started },
-                last_line: scrub(&said, LINE_MAX),
-                tokens: stats.tokens,
-                cost: stats.cost,
-                model: stats.model.trim_start_matches("claude-").to_string(),
-                effort: stats.effort.clone(),
-                reset_at: limit.and_then(|t| reset_utc(t, parts)),
-            })
-        })
+        .filter_map(|r| Some((r, r["id"].as_str().filter(|i| safe_id(i))?, r["sessionId"].as_str().unwrap_or(""))))
         .collect();
+    let stats = stats_all(&entries.iter().map(|e| e.2).collect::<Vec<_>>());
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut old = made.take().unwrap_or_default();
+    let mut rows = Vec::with_capacity(entries.len());
+    for ((r, id, sid), stats) in entries.into_iter().zip(&stats) {
+        let from = hash_of((r.to_string(), stats.seen));
+        // A limit is told as a clock time, so what it means depends on now.
+        let row = match old.remove(id) {
+            Some((f, row)) if f == from && row.status != Status::Limit => row,
+            _ => row_of(r, id, sid, stats, now),
+        };
+        rows.push((from, row));
+    }
+    *made = Some(rows.iter().map(|(from, row)| (row.id.clone(), (*from, row.clone()))).collect());
+    let mut rows: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
     rows.sort_by_key(|r| (rank(r.status), -r.since));
     rows
 }

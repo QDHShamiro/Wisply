@@ -14,7 +14,7 @@ const FILE_SOURCES: &[&str] = &["vault", "claude", "files"];
 const EMPTY: &[&str] = &["none", "nothing", "n/a", "na", "keine", "keiner", "nichts", "-", "--"];
 const STILL_OPEN: &str = "case when last > ?2 then 'open' else 'done' end";
 const SESSION_ORIGIN: &str = "s:";
-const UNSUMMARIZED: &str = "select s.id, s.project, s.transcript, s.last from sessions s \
+const UNSUMMARIZED: &str = "select s.id, s.project, s.transcript, s.last, s.ended from sessions s \
      left join notes n on n.origin = 's:' || s.id \
      where s.last >= ?1 and s.status = 'open' and s.summary = '' and s.transcript != '' \
      and (n.id is null or n.updated + ?2 < s.last or (s.ended = 1 and n.updated < s.last)) \
@@ -40,6 +40,7 @@ pub struct Unsummarized {
     pub project: String,
     pub transcript: String,
     pub last: f64,
+    pub ended: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -120,6 +121,7 @@ impl Store {
                 project: opt(r, 1)?,
                 transcript: opt(r, 2)?,
                 last: r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
+                ended: r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0,
             })
         })?;
         rows.collect()
@@ -128,7 +130,7 @@ impl Store {
     pub fn session_note_gone(&mut self, sid: &str) -> rusqlite::Result<()> {
         let origin = format!("{SESSION_ORIGIN}{sid}");
         if self.db.execute("delete from notes where origin = ?1", [&origin])? > 0 {
-            self.vecs = None;
+            self.vecs_at = None;
         }
         Ok(())
     }
@@ -186,7 +188,7 @@ impl Store {
                     "update notes set title = ?2, body = ?3, kind = ?4, updated = ?5, session = ?6 where id = ?1",
                     params![r.id, oneline(&scrub(n.title), TITLE_CHARS), scrub(body), kind, now(), n.session],
                 )?;
-                self.vecs = None;
+                self.vecs_at = None;
                 return Ok(Some((r.id, false)));
             }
         }
@@ -208,7 +210,7 @@ impl Store {
                 "update notes set title = ?2, body = ?3, updated = ?4 where id = ?1",
                 params![id, oneline(title, TITLE_CHARS), scrub(&body), now()],
             )?;
-            self.vecs = None;
+            self.vecs_at = None;
             return Ok(Some(id));
         }
         let new = NewNote { project, kind: "session", title, body: &body, source: "session", session: sid };
