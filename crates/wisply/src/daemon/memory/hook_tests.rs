@@ -80,3 +80,50 @@ fn wiki_drafts_are_named_once_a_day() {
     drop(s);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn the_start_lines_stay_short_and_the_help_has_the_details() {
+    assert!(CODEMODE_START.starts_with("Several steps go in one call: "), "{CODEMODE_START}");
+    assert!(CODEMODE_START.contains("wisply routines -f <word>") && CODEMODE_START.contains("wisply help codemode"));
+    assert!(SCOUT_START.contains("wisply scout \"<question>\" before any grep or read"), "{SCOUT_START}");
+    assert!(CODEMODE_START.len() < 250 && SCOUT_START.len() < 220);
+    for detail in ["--file", "--name", "--arg", "heredoc", "/tmp", "wisply run <name>"] {
+        assert!(crate::codemode::HELP.contains(detail), "{detail}");
+    }
+}
+
+#[test]
+fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
+    let home = std::env::temp_dir().join(format!("lt-start-notes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut s = Store::open(&home).unwrap();
+    let mut add = |kind: &str, title: &str, source: &str| {
+        let note = wisply_memory::NewNote { project: "Shop", kind, title, body: title, source, session: "" };
+        s.add_note(&note).unwrap().unwrap()
+    };
+    let words = ["tax", "cart", "login", "mail", "invoice", "search", "stock", "refund"];
+    for word in words {
+        add("fact", &format!("Fact on the {word} page"), "user");
+    }
+    let pins: Vec<i64> = ["prices", "colors", "fonts", "logos"]
+        .iter()
+        .map(|word| add("fact", &format!("Pinned on {word}"), "user"))
+        .collect();
+    for word in ["naming", "commits", "tests", "release"] {
+        add("rule", &format!("Rule for {word}"), "vault");
+    }
+    for id in pins {
+        s.pin(id, true).unwrap().unwrap();
+    }
+    for word in words {
+        s.todo_add("Shop", &format!("Repair the {word} page"), "", "todo").unwrap();
+    }
+    let start = start_text(&mut s, "Shop", Vec::new(), "").unwrap();
+    let count = |text: &str, what: &str| text.matches(what).count();
+    assert_eq!(count(&start, "Fact on the"), 3, "{start}");
+    assert_eq!((count(&start, "Pinned on"), count(&start, "Rule for"), count(&start, "Repair the")), (4, 4, 8));
+    let compact = compact_text(&mut s, "Shop", "", "").unwrap();
+    assert_eq!((count(&compact, "Fact on the"), count(&compact, "Pinned on")), (3, 4), "{compact}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&home);
+}

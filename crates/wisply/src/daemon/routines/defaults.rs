@@ -9,7 +9,7 @@ use wisply_core::local_now;
 use super::script::hash;
 use super::store::{file, save, text};
 
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 
 struct Shipped {
     name: &'static str,
@@ -74,7 +74,7 @@ const SHIPPED: [Shipped; 6] = [
         name: "pr-ci",
         about: "wait for the CI of a GitHub pull request and give the verdict",
         guide: "pr = the number (default: this branch), repo = owner/name (default: this repo), timeout = 8m",
-        tags: &["pull", "request", "checks", "build", "green", "red", "gruen", "durch", "merge"],
+        tags: &["pull", "request", "checks", "green", "red", "gruen", "merge"],
         params: &["pr", "repo", "timeout"],
         code: include_str!("defaults/pr-ci.js"),
         check: include_str!("defaults/pr-ci.check.js"),
@@ -205,7 +205,9 @@ pub fn ensure(home: &Path) {
         let old = fs::read_to_string(file(home, s.name)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
         let r = match old {
             None => fresh(s),
-            Some(o) if untouched(&o) && text(&o["script"]["hash"]) != hash(s.code) => refresh(o, s),
+            Some(o) if untouched(&o) && (o["tags"] != json!(s.tags) || text(&o["script"]["hash"]) != hash(s.code)) => {
+                refresh(o, s)
+            }
             Some(_) => continue,
         };
         let _ = save(home, &r);
@@ -247,6 +249,50 @@ mod tests {
         assert_eq!(kept["script"]["hash"], "changed-here");
         bring_back(&home, "find-file");
         assert!(dropped_list(&read_marker(&home)).is_empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    fn on_disk(home: &Path, name: &str) -> Value {
+        serde_json::from_str(&fs::read_to_string(file(home, name)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn pr_ci_fits_pull_requests_and_not_every_build() {
+        let home = std::env::temp_dir().join(format!("wisply-skill-tags-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        ensure(&home);
+        let r = on_disk(&home, "pr-ci");
+        let fits = |prompt: &str| {
+            let (_, other) = super::super::store::score(&super::super::store::words(prompt), &r);
+            super::super::skills::fits(&r, other)
+        };
+        for other in ["Benenne die Klasse um und lass den Build durchlaufen", "zieh die Aenderung durch und build it"] {
+            assert!(!fits(other), "{other}");
+        }
+        for own in ["wait until the checks of my pull request are green", "merge the pull request when CI passed"] {
+            assert!(fits(own), "{own}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn new_tags_reach_an_installed_default_but_not_a_changed_one() {
+        let home = std::env::temp_dir().join(format!("wisply-skill-newtags-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        ensure(&home);
+        let shipped = on_disk(&home, "pr-ci")["tags"].clone();
+        let again = |change: &dyn Fn(&mut Value)| {
+            let mut r = on_disk(&home, "pr-ci");
+            r["tags"] = json!(["build", "durch"]);
+            change(&mut r);
+            save(&home, &r).unwrap();
+            write_marker(&home, 0, "", &[]);
+            DONE.lock().unwrap().clear();
+            ensure(&home);
+            on_disk(&home, "pr-ci")["tags"].clone()
+        };
+        assert_eq!(again(&|_| {}), shipped);
+        assert_eq!(again(&|r| r["script"]["hash"] = json!("changed-here")), json!(["build", "durch"]));
         let _ = fs::remove_dir_all(&home);
     }
 }

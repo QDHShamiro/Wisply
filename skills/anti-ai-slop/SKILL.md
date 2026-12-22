@@ -1,7 +1,6 @@
 ---
 name: anti-ai-slop
-description: Makes websites, apps, documents (DOCX, PDF, PPTX, XLSX), texts, images and videos that do not look or read AI-made, and ships them secure and fast. Picks a design direction first, builds without the known AI tells, then proves it with `wisply slop` (500+ checks on look, words, documents, launch leftovers, code, security and speed, score 0-100). Use when building or redesigning a landing page, site or app UI, writing a report, deck, sheet, README, mail or post, making images or videos, before a vibe-coded app goes live, or when something looks generic, AI-made or "like every other site".
-when_to_use: Also for "anti slop", "deslop", "make it not look like AI", "KI-Look weg", "klingt nach ChatGPT", launch checks of Lovable, Bolt, v0, Cursor or Replit apps, Supabase RLS and Firebase rules checks, keys in a JS bundle, slow sites, and German texts that read like a chatbot.
+description: Makes sites, apps, documents, texts, images and videos that do not look AI-made, checked with `wisply slop`. Use to build or rework a page, UI, report, deck, sheet, README, mail or post, for "deslop", "looks generic", "KI-Look weg", "klingt nach ChatGPT", and for launch checks (app security, leaked keys, Supabase or Firebase rules, slow sites).
 ---
 
 # Anti AI slop

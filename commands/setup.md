@@ -21,7 +21,8 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    puts `wisply` on the PATH (`~/.local/bin` on macOS/Linux), sets `WISPLY_BIN` (and `WISPLY_CLIENT` on macOS/Linux)
    in `~/.claude/settings.json`, allows `Bash(wisply *)`, `Bash(rtk wisply *)` and
    `mcp__plugin_wisply_wisply__wisply`, puts the `## Wisply` block into `~/.claude/CLAUDE.md` (and into
-   `~/.codex/AGENTS.md` if that file exists; a file that already names Wisply stays as it is), adds the MCP server to
+   `~/.codex/AGENTS.md` if that file exists; a file with its own lines about Wisply stays as it is; the rule about
+   several steps is left out where this plugin's session start says it), adds the MCP server to
    every other AI app it finds, runs `doctor --fix` and `doctor ai --fix` and ends with the self-test. Do not repeat
    any of that by hand.
    Report the lines it prints, at most 12: what it changed, any `FAIL`/`warn` line and the `self-test: N/M passed`
