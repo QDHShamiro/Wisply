@@ -294,7 +294,8 @@ impl<'js> Loop<'_, 'js> {
 
     fn wait(&self, promise: &Promise<'js>, all: bool) -> Result<(), Verdict> {
         loop {
-            while self.ctx.execute_pending_job() {}
+            // A job that throws ends the drain; its promise already holds the failure, so go on with the rest.
+            while self.ctx.drain_jobs().is_err() {}
             if let Some(verdict) = self.stopped() {
                 return Err(verdict);
             }
