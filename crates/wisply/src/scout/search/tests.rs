@@ -146,8 +146,9 @@ fn only_what_somebody_wrote_is_searched() {
 #[test]
 fn a_name_is_found_where_it_is_defined_and_called() {
     let rust = "impl Loop {\n    fn tick(&mut self) {\n        self.send();\n    }\n}\n\nfn send() {}\n\nfn go() {\n    \
-                // send() later\n    send::<u8>();\n    resend();\n    let sent = send;\n}\n\n#[cfg(test)]\nmod tests {\n    \
-                fn t() {\n        send();\n    }\n}\n";
+                // send() later\n    send::<u8>();\n    resend();\n    let sent = send;\n}\n\nfn far<T>(\n    of: T,\n) -> T\nwhere\n    T: Copy,\n{\n    send();\n    \
+                of\n}\n\n#[cfg(all(test, unix))]\n#[allow(unused)]\nmod tests {\n    fn t() {\n        send();\n    \
+                }\n}\n\n#[cfg(not(test))]\nfn last() {\n    send();\n}\n";
     let c = "void send(int a);\n\nstatic void run(void) {\n    send(1);\n    return send(2);\n}\n";
     let go = "func (s *Server) send(x int) {\n}\n";
     let python = "class Mail:\n    def send(self):\n        pass\n\n    def later(self):\n        self.send()\n";
@@ -162,6 +163,7 @@ fn a_name_is_found_where_it_is_defined_and_called() {
     defs.sort();
     calls.sort();
     assert_eq!(defs, ["c.go:1 Server", "d.py:2 Mail", "src/a.rs:7 "]);
-    assert_eq!(calls, ["b.c:4 run", "b.c:5 run", "d.py:6 later", "src/a.rs:11 go", "src/a.rs:3 tick"]);
+    let rust = ["src/a.rs:11 go", "src/a.rs:22 far", "src/a.rs:3 tick", "src/a.rs:36 last"];
+    assert_eq!(calls, [&["b.c:4 run", "b.c:5 run", "d.py:6 later"][..], &rust].concat());
     let _ = fs::remove_dir_all(root);
 }

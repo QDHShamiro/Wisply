@@ -23,6 +23,10 @@ static OWNER: LazyLock<Regex> = LazyLock::new(|| {
     .expect("owner pattern")
 });
 
+static TESTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*#\[cfg\((?:.*(?:\b(?:all|any)\(|,)\s*)?test\s*[,)]").expect("test attribute pattern")
+});
+
 /// A line that uses a name, and the function or type it stands in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
@@ -66,14 +70,14 @@ fn owner(lines: &[String], at: usize) -> String {
     String::new()
 }
 
-/// The lines of the test modules inside of a Rust file.
+/// The lines of a Rust file that only its tests have.
 fn tested(lines: &[String]) -> Vec<bool> {
     let mut out = vec![false; lines.len()];
     let mut from = 0;
-    while let Some(at) = lines[from..].iter().position(|l| l.trim() == "#[cfg(test)]").map(|i| from + i) {
+    while let Some(at) = lines[from..].iter().position(|l| TESTED.is_match(l)).map(|i| from + i) {
         let depth = block::indent(&lines[at]);
-        let opens = lines.get(at + 1).is_some_and(|l| l.trim_start().starts_with("mod ") && l.ends_with('{'));
-        let closed = |line: &String| line.trim_end() == format!("{}}}", " ".repeat(depth));
+        let opens = lines[at..].iter().find(|l| !l.trim_start().starts_with('#')).is_some_and(|l| l.ends_with('{'));
+        let closed = |line: &String| block::indent(line) == depth && line.trim() == "}";
         let end = if opens { lines[at..].iter().position(closed).map_or(lines.len(), |i| at + i + 1) } else { at + 1 };
         out[at..end].fill(true);
         from = end;
