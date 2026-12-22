@@ -1,6 +1,6 @@
 ---
 name: watch
-description: Watches a video (YouTube, TikTok, Shorts, Instagram, a file or a playing tab) with `wisply watch` and answers from it, or listens to what it says. Use whenever a video link, clip or recording has to be looked at, never guess a video from its title.
+description: Watches or listens to a video (YouTube, TikTok, Shorts, Instagram, a file, a playing tab) with `wisply watch`. Use when a video link, clip or recording has to be looked at, never guess from the title.
 ---
 
 # Watch a video
