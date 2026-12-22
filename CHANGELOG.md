@@ -32,6 +32,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
 - What is said in a TikTok comes from the video itself. The sound track that TikTok lists beside it is only the song
   under the clip, and Wisply had taken that one for the voice.
+- A saved script is offered only when the request says most of its name, and only one that was named on purpose or run
+  again since. Before, any two words shared with the old request were enough: on 694 real requests that made 301
+  offers, nearly all of them for something else. Now it is 5.
 
 ## [5.9.0] - 2026-12-22
 
