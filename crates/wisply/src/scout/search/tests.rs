@@ -142,3 +142,26 @@ fn only_what_somebody_wrote_is_searched() {
     assert!(Search::new(&root, "").is_none(), "data alone is no code");
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_name_is_found_where_it_is_defined_and_called() {
+    let rust = "impl Loop {\n    fn tick(&mut self) {\n        self.send();\n    }\n}\n\nfn send() {}\n\nfn go() {\n    \
+                // send() later\n    send::<u8>();\n    resend();\n    let sent = send;\n}\n\n#[cfg(test)]\nmod tests {\n    \
+                fn t() {\n        send();\n    }\n}\n";
+    let c = "void send(int a);\n\nstatic void run(void) {\n    send(1);\n    return send(2);\n}\n";
+    let go = "func (s *Server) send(x int) {\n}\n";
+    let python = "class Mail:\n    def send(self):\n        pass\n\n    def later(self):\n        self.send()\n";
+    let root = project(
+        "uses",
+        &[("src/a.rs", rust), ("b.c", c), ("c.go", go), ("d.py", python), ("tests/e.rs", "fn t() { send(); }\n")],
+    );
+    let search = Search::new(&root, "").unwrap();
+    let uses = search.uses(&["send".to_string()]).remove(0);
+    let told = |lines: &[Line]| lines.iter().map(|l| format!("{}:{} {}", l.path, l.line, l.inside)).collect::<Vec<_>>();
+    let (mut defs, mut calls) = (told(&uses.defs), told(&uses.calls));
+    defs.sort();
+    calls.sort();
+    assert_eq!(defs, ["c.go:1 Server", "d.py:2 Mail", "src/a.rs:7 "]);
+    assert_eq!(calls, ["b.c:4 run", "b.c:5 run", "d.py:6 later", "src/a.rs:11 go", "src/a.rs:3 tick"]);
+    let _ = fs::remove_dir_all(root);
+}

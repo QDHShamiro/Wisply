@@ -46,6 +46,16 @@ static TYPED: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .expect("typed function pattern")
 });
+/// The name after `fn`, `def` and the like, or after words like `public static`.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"^\s*(?:[\w"]+(?:\([^)]*\))?\s+)*(?:fn|def|function\*?|func|fun)\s+(?:\([^)]*\)\s*|<[^>]*>\s*)?"#,
+        r"(?:[\w<>?]+[.:])?(\w+)\s*(?:[(<\[:=]|$)",
+        r"|^\s*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|override|async)\s+)+",
+        r"(?:[\w<>\[\],.?]+\s+)*(\w+)\s*\("
+    ))
+    .expect("function pattern")
+});
 /// Words that start a statement, never a function.
 const STATEMENTS: &str = "return if else elif unless until for foreach while switch match case catch new throw throws \
                           await yield go defer assert not and or in print raise del delete using with let do break \
@@ -79,7 +89,30 @@ pub fn is_function(line: &str) -> bool {
     }
     let Some(caps) = TYPED.captures(line) else { return false };
     let first = caps.get(1).or_else(|| caps.get(2)).map_or("", |m| m.as_str());
-    !STATEMENTS.split(' ').any(|word| word == first)
+    !starts(first)
+}
+
+/// The word starts a statement.
+pub fn starts(word: &str) -> bool {
+    STATEMENTS.split(' ').any(|w| w == word)
+}
+
+/// The name of the function whose first line this is.
+pub fn name(line: &str) -> Option<&str> {
+    if let Some(caps) = NAMED.captures(line) {
+        return caps.get(1).or_else(|| caps.get(2)).map(|m| m.as_str());
+    }
+    if !is_function(line) {
+        return None;
+    }
+    let before = if ASSIGNED.is_match(line) { line.split(['=', ':']).next()? } else { line.split('(').next()? };
+    let other = |c: char| !c.is_alphanumeric() && !"_$".contains(c);
+    before.trim_end_matches(other).rsplit(other).next().filter(|name| !name.is_empty())
+}
+
+/// The line opens a type or a module.
+pub fn opens(line: &str) -> bool {
+    DEFINES.is_match(line)
 }
 
 /// The name of the constant this line sets.
@@ -93,7 +126,7 @@ pub fn defines(line: &str) -> bool {
     DEFINES.is_match(line) || is_function(line) || constant(line).is_some()
 }
 
-fn is_comment(line: &str) -> bool {
+pub fn is_comment(line: &str) -> bool {
     let text = line.trim_start();
     text.starts_with(['#', '*', '@']) || text.starts_with("//") || text.starts_with("/*")
 }

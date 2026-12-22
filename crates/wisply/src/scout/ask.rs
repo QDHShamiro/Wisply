@@ -90,6 +90,8 @@ pub struct Got {
     pub by: &'static str,
     pub seen: Seen,
     pub ms: u64,
+    /// What Wisply searched with, when it did.
+    pub search: Option<Search>,
 }
 
 /// The code map hints, as they follow the question.
@@ -257,7 +259,13 @@ fn talk(
 }
 
 /// The helper without tools. `Ok(None)` when it gave no answer that way and should search by itself.
-fn converse(home: &Path, place: &Place, exe: &Path, question: &str, until: Instant) -> Result<Option<Seen>, String> {
+fn converse(
+    home: &Path,
+    place: &Place,
+    exe: &Path,
+    question: &str,
+    until: Instant,
+) -> Result<Option<(Seen, Search)>, String> {
     let (tell, search) = mpsc::channel();
     let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
     thread::spawn(move || {
@@ -268,7 +276,7 @@ fn converse(home: &Path, place: &Place, exe: &Path, question: &str, until: Insta
         let _ = tell.send(found);
     });
     let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
-    let mut end = "none";
+    let (mut end, mut used) = ("none", None);
     if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
         let names = search.names();
         let _ = input.send(message(&format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}")));
@@ -281,6 +289,7 @@ fn converse(home: &Path, place: &Place, exe: &Path, question: &str, until: Insta
             }
             Err(why) => end = why,
         }
+        used = Some(search);
         // It waits for the next message now, so it is stopped before it starts to tidy up.
         stop(&mut live.child);
     } else {
@@ -295,7 +304,7 @@ fn converse(home: &Path, place: &Place, exe: &Path, question: &str, until: Insta
             Err(format!("the claude helper ended without an answer: {said}"))
         }
         "answered" if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
-        "answered" => Ok(Some(seen)),
+        "answered" => Ok(used.map(|search| (seen, search))),
         _ => Ok(None),
     }
 }
@@ -321,14 +330,14 @@ pub fn run(
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if by == "claude"
-        && let Some(seen) = converse(home, place, &exe, question, started + limit)?
+        && let Some((seen, search)) = converse(home, place, &exe, question, started + limit)?
     {
-        return Ok(Got { by, seen, ms: ms() });
+        return Ok(Got { by, seen, ms: ms(), search: Some(search) });
     }
     let way = if by == "codex" { Way::Codex } else { Way::Tools };
     let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
     let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
-    Ok(Got { by, seen, ms: ms() })
+    Ok(Got { by, seen, ms: ms(), search: None })
 }
 
 /// The helper with tools of its own. It starts up while `hints` asks the code map.

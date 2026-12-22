@@ -2,7 +2,8 @@
 //! are ranked by how rare the words are that hit them, and the best ones go to the helper as numbered lines. So
 //! the helper needs no tools: it reads, names what else it wants to see, and answers.
 
-mod block;
+pub mod block;
+mod calls;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 use regex::{Regex, RegexBuilder};
 
 use block::Span;
+pub use calls::Line;
 
 /// Code, and the files a program is set up with.
 const CODE: &str = " rs py pyi js mjs cjs ts mts tsx jsx java kt kts go c h cc cpp cxx hpp hh cs fs vb lua luau php rb \
