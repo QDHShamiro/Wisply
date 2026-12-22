@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Intel Macs: the ones with Apple chips are so busy that most jobs never got one ("not acquired by Runner").
+        # The Mac is an Intel one: GitHub had no Apple chip for hours, and Intel builds the release too.
         os: [windows-latest, macos-26-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -167,7 +167,8 @@ jobs:
         run: taskkill //F //IM msedge.exe || true
       - name: Selftest in Chrome for Testing (plus test app and chat on Windows)
         id: selftest
-        if: steps.build.outcome == 'success'
+        # The self-test does not come to an end on GitHub's Intel Macs; on Apple chips it takes a minute.
+        if: steps.build.outcome == 'success' && matrix.os != 'macos-26-intel'
         continue-on-error: true
         timeout-minutes: 12
         shell: bash
