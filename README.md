@@ -287,7 +287,8 @@ crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
 
 The session start tells the AI about it in one line (`wisply config scout_hint off`). Another line names what lies in
 the working folder (project kind, files, test command), so the first calls are not spent on `ls` and `cat Cargo.toml`
-(`wisply config folder_hint off`). `wisply tokens` counts the answers and estimates the round trips saved.
+(`wisply config folder_hint off`), and one asks for short answers to you: the result first, no recap of the steps
+(`wisply config short_answers off`). `wisply tokens` counts the answers and estimates the round trips saved.
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 8
 test questions about this repo, scout was right 7 times; the helper took 6 to 11 s and at most $0.005, a code map
@@ -1019,7 +1020,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`), the full text behind every Headroom
+memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and
