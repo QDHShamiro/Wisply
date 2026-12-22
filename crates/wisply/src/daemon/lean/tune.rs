@@ -18,6 +18,8 @@ const MODEL_SETTINGS: &str = "modelSettings";
 const LEVEL: &str = "effortLevel";
 const KEY: &str = "autoCompactWindow";
 const ENV: &str = "env";
+const HIGH: u64 = 200_000;
+const HIGHER: u64 = 400_000;
 const ENV_KEY: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
 fn family_reqs<'a>(f: &'a Facts, family: usize) -> impl Iterator<Item = &'a Req> {
@@ -148,7 +150,18 @@ fn own_windows(f: &Facts) -> Option<String> {
         .then(|| format!("modelSettings has its own window for {}, which wins for that model", names(&list)))
 }
 
+fn long_share(f: &Facts) -> String {
+    let all = f.sessions.iter().flat_map(|s| &s.reqs);
+    let above =
+        |limit: u64| all.clone().filter(|r| r.ctx > limit).count() as f64 * 100.0 / all.clone().count().max(1) as f64;
+    format!("requests above 200k context: {}, above 400k: {}", pct(above(HIGH)), pct(above(HIGHER)))
+}
+
 pub fn compact(f: &Facts) -> Group {
+    replay(f).say(long_share(f))
+}
+
+fn replay(f: &Facts) -> Group {
     let env = f.settings.get(ENV).and_then(|e| e.get(ENV_KEY)).and_then(as_window);
     let set = env.or_else(|| f.settings.get(KEY).and_then(as_window));
     let seen = effective_window(f.sessions);
@@ -318,7 +331,9 @@ mod tests {
         assert_eq!(top.lines[0], "no window set, no auto-compaction seen in 14 days");
         assert_eq!(top.changes[0].path, ["autoCompactWindow"]);
         assert_eq!(top.changes[0].after, json!(200_000));
-        assert!(top.lines.last().unwrap().starts_with("modelSettings has its own window for claude-opus-5-5"));
+        let [.., own, share] = top.lines.as_slice() else { panic!("{:?}", top.lines) };
+        assert!(own.starts_with("modelSettings has its own window for claude-opus-5-5"), "{own}");
+        assert!(share.starts_with("requests above 200k context: ") && share.contains(", above 400k: "), "{share}");
     }
 
     #[test]

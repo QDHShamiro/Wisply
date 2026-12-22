@@ -25,8 +25,6 @@ const INNER_LOGS: [&str; 2] = ["log.1.jsonl", "log.jsonl"];
 pub struct Scan {
     pub sessions: usize,
     pub days: u64,
-    pub mcp: HashMap<String, usize>,
-    pub skills: HashMap<String, usize>,
     pub hooks: HashMap<(String, String), Vec<u64>>,
     pub own: HashMap<(String, String), Vec<u64>>,
     pub inner: Vec<u64>,
@@ -52,10 +50,6 @@ pub fn ident(command: &str) -> String {
     words.join(" ")
 }
 
-pub fn mcp_server(tool: &str) -> Option<&str> {
-    tool.strip_prefix("mcp__")?.split("__").next().filter(|s| !s.is_empty())
-}
-
 fn newest(env: &Env, limit: usize) -> Vec<PathBuf> {
     let mut files: Vec<(u64, PathBuf)> = Vec::new();
     for dir in fs::read_dir(env.claude.join("projects")).into_iter().flatten().flatten() {
@@ -78,19 +72,11 @@ fn newest(env: &Env, limit: usize) -> Vec<PathBuf> {
     files.into_iter().map(|(_, p)| p).collect()
 }
 
-fn tool_uses(entry: &Value, scan: &mut Scan, uses: &mut HashMap<String, String>) {
+fn tool_uses(entry: &Value, uses: &mut HashMap<String, String>) {
     let Some(blocks) = entry.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { return };
     for block in blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")) {
         let name = block.get("name").and_then(Value::as_str).unwrap_or("");
         let input = block.get("input");
-        if let Some(server) = mcp_server(name) {
-            *scan.mcp.entry(server.to_string()).or_default() += 1;
-        }
-        if name == "Skill"
-            && let Some(skill) = input.and_then(|i| i.get("skill")).and_then(Value::as_str)
-        {
-            *scan.skills.entry(skill.to_string()).or_default() += 1;
-        }
         let shown = if name == "Bash" {
             let command = input.and_then(|i| i.get("command")).and_then(Value::as_str).unwrap_or("");
             format!("Bash {}", ident(command))
@@ -159,7 +145,7 @@ fn read_file(path: &PathBuf, scan: &mut Scan) {
         }
         let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         match entry.get("type").and_then(Value::as_str) {
-            Some("assistant") => tool_uses(&entry, scan, &mut uses),
+            Some("assistant") => tool_uses(&entry, &mut uses),
             Some("user") => denial(&entry, scan, &uses),
             Some("attachment") => hook(&entry, scan),
             _ => {}
@@ -291,8 +277,6 @@ mod tests {
         assert_eq!(ident("cd /e/Mira && ls"), "cd /e/Mira");
         assert_eq!(ident("P='C:\\x'; netsh"), "? netsh");
         assert_eq!(ident("echo $(rm x)"), "echo ?");
-        assert_eq!(mcp_server("mcp__plugin_wisply_wisply__wisply"), Some("plugin_wisply_wisply"));
-        assert_eq!(mcp_server("Bash"), None);
     }
 
     #[test]
@@ -327,8 +311,6 @@ mod tests {
         };
         let scan = scan(&env, 50);
         assert_eq!((scan.sessions, scan.days), (1, 1));
-        assert_eq!(scan.mcp.get("srv_a"), Some(&1));
-        assert_eq!(scan.skills.get("git-flow"), Some(&1));
         assert_eq!(scan.denials["Bash git log"]["automode-blocked"], 1);
         assert!(!scan.denials.contains_key("mcp__srv_a__go"));
         let rows = rows(&scan);
