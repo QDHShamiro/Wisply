@@ -158,6 +158,13 @@ pub fn all() -> Vec<isize> {
     list
 }
 
+/// Also counts a window that is minimized or on another desktop.
+pub fn has_window(file: &str) -> bool {
+    all()
+        .into_iter()
+        .any(|hwnd| visible(hwnd) && exe_of_window(hwnd).eq_ignore_ascii_case(file) && !text_of(hwnd).is_empty())
+}
+
 pub fn windows() -> Vec<Win> {
     let fg = foreground();
     all()
