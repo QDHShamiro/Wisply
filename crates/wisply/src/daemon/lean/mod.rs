@@ -22,6 +22,7 @@ use crate::daemon::ctx;
 use crate::daemon::doctor::ai::Env;
 use crate::setup::claude_env;
 
+const LEAN: &str = "lean";
 const TEXTS: &str = "texts";
 const ALL: &str = "all";
 const SETTINGS: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, tune::EFFORT, tune::COMPACT];
@@ -78,7 +79,10 @@ struct Seen {
 
 impl Seen {
     fn look(home: &Path) -> Result<Self, String> {
-        let env = Env::detect();
+        Seen::of(Env::detect(), home)
+    }
+
+    fn of(env: Env, home: &Path) -> Result<Self, String> {
         let file = env.claude.join("settings.json");
         let settings = claude_env::load(&file)?;
         let now = ctx::now() as u64;
@@ -165,6 +169,42 @@ fn status(seen: &Seen, state: &State) -> Vec<String> {
     out.extend(applied(state));
     out.push(BACK.to_string());
     out
+}
+
+/// What was measured about one group, and the command that changes it when there is something to gain.
+pub(crate) struct Advice {
+    pub about: &'static str,
+    pub text: String,
+    pub fix: String,
+}
+
+/// The findings of `wisply lean` for `wisply doctor ai`, so both name the same numbers.
+pub(crate) fn advice(env: Env, home: &Path) -> Vec<Advice> {
+    let seen = match Seen::of(env, home) {
+        Ok(seen) if !seen.sessions.is_empty() => seen,
+        Ok(_) => {
+            let text = format!("no Claude Code session in the last {WINDOW_DAYS} days to measure");
+            return vec![Advice { about: LEAN, text, fix: String::new() }];
+        }
+        Err(e) => return vec![Advice { about: LEAN, text: e, fix: "repair ~/.claude/settings.json".to_string() }],
+    };
+    let of_group = |g: Group| {
+        let fix = format!("wisply lean apply {0} (back: wisply lean undo {0})", g.name);
+        let fix = if g.changes.is_empty() { String::new() } else { fix };
+        Advice { about: g.name, text: g.lines.join("; "), fix }
+    };
+    let found = check::findings(&seen.env, &seen.sessions, &seen.settings);
+    let mut long: Vec<&str> =
+        found.iter().filter(|one| !one.ok).filter_map(|one| one.text.split(": ").next()).collect();
+    // A skill has two texts, its page and its description.
+    long.sort_unstable();
+    long.dedup();
+    let texts = (!long.is_empty()).then(|| Advice {
+        about: TEXTS,
+        text: format!("{} texts are longer than they need to be: {}", long.len(), names(&long)),
+        fix: "wisply lean check says what each one costs".to_string(),
+    });
+    groups(&seen.facts()).into_iter().map(of_group).chain(texts).collect()
 }
 
 fn unknown(command: &str, wanted: &[String]) -> Option<String> {

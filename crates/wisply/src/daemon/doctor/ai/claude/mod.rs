@@ -49,8 +49,10 @@ impl Env {
         ]
     }
 
-    pub fn project_key(&self) -> String {
-        self.cwd.to_string_lossy().replace('\\', "/")
+    /// Claude Code writes and loads MEMORY.md unless a setting says no.
+    pub fn auto_memory(&self) -> bool {
+        let said = |file: &PathBuf| read_json(file)?.get("autoMemoryEnabled")?.as_bool();
+        self.settings().iter().filter_map(said).next_back() != Some(false)
     }
 }
 
@@ -90,7 +92,7 @@ pub fn rows() -> (Vec<Row>, String) {
     let mut rows: Vec<Row> = Vec::new();
     rows.extend(install::rows(&env));
     rows.extend(files::rows(&env));
-    rows.extend(usage::rows(&env, &scan));
+    rows.extend(usage::rows(&env));
     let tokens = tokens_scan::scan(&env);
     rows.extend(tokens::rows(&env, &tokens));
     rows.extend(transcripts::rows(&scan));

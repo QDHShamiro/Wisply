@@ -18,12 +18,6 @@ pub struct SkillInfo {
     pub body: usize,
 }
 
-pub struct MemoryFile {
-    pub label: String,
-    pub chars: usize,
-    pub long_lines: usize,
-}
-
 pub struct Command {
     pub name: String,
     pub description: usize,
@@ -84,35 +78,6 @@ pub fn skills(env: &Env) -> Vec<SkillInfo> {
         out.push(SkillInfo { name, description: description_chars(&front), body });
     }
     out
-}
-
-fn memory_file(label: String, path: &Path, long: usize) -> Option<MemoryFile> {
-    let text = fs::read_to_string(path).ok()?;
-    let long_lines = text.lines().filter(|l| l.chars().count() > long).count();
-    Some(MemoryFile { label, chars: text.chars().count(), long_lines })
-}
-
-pub fn memory_files(env: &Env, long: usize) -> Vec<MemoryFile> {
-    let mut found: Vec<MemoryFile> = Vec::new();
-    let fixed = [
-        ("CLAUDE.md (user)".to_string(), env.claude.join("CLAUDE.md")),
-        ("CLAUDE.md (project)".to_string(), env.cwd.join("CLAUDE.md")),
-        ("MEMORY.md (user)".to_string(), env.claude.join("memory").join("MEMORY.md")),
-    ];
-    for (label, path) in fixed {
-        found.extend(memory_file(label, &path, long));
-    }
-    let mut dirs: Vec<PathBuf> =
-        fs::read_dir(env.claude.join("projects")).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    dirs.sort();
-    for (n, dir) in dirs.iter().enumerate() {
-        found.extend(memory_file(
-            format!("MEMORY.md (project {})", n + 1),
-            &dir.join("memory").join("MEMORY.md"),
-            long,
-        ));
-    }
-    found
 }
 
 fn hook_commands(value: &Value, out: &mut Vec<String>) {
