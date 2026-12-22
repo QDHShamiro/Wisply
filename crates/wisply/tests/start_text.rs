@@ -34,14 +34,16 @@ const SHOP_PINS: [&str; 10] = [
     "Product images are served as WebP with a width of at most 1600 px",
     "Admin pages need a second factor, also on the staging server",
     "Feature flags are removed within two weeks after the full rollout",
-    "Stock is reserved for fifteen minutes when a checkout starts",
+    "Stock is reserved for fifteen minutes when a checkout starts. The reservation is freed by the queue worker, \
+     never by the request that reads the cart. A sold out product stays visible with a note, and nobody may order it \
+     until the stock is back.",
 ];
 const PROJECT_RULES: [&str; 5] = [
-    "Rust modules stay under 500 lines",
-    "Handlers return typed errors, no unwrap outside tests",
-    "Every endpoint has an integration test against a real database",
-    "The changelog gets a line for each change a shop owner notices",
-    "Release branches are cut on Mondays",
+    "Rust modules stay under 500 lines, a longer one is split by what it does before new code is added",
+    "Handlers return typed errors with the next step for the caller, no unwrap or expect outside tests",
+    "Every endpoint has an integration test against a real database, mocks are only for the payment provider",
+    "The changelog gets a line for each change a shop owner notices, written from the owner's point of view",
+    "Release branches are cut on Mondays, a fix for a running release is cherry picked into its branch",
 ];
 const TODOS: [&str; 8] = [
     "Repair the refund total when a voucher was used",
@@ -106,17 +108,25 @@ fn shop(home: &Home) -> PathBuf {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir_all(dir.join("tests")).unwrap();
     fs::write(dir.join("Cargo.toml"), "[package]\nname = \"Shop\"\nversion = \"0.1.0\"\n").unwrap();
-    for name in ["cart", "checkout", "lib", "main", "orders", "prices", "stock", "tax"] {
+    let files = ["cart", "checkout", "lib", "main", "orders", "prices", "stock", "tax", "invoices", "vouchers"];
+    for name in files {
         fs::write(dir.join("src").join(format!("{name}.rs")), "// shop").unwrap();
+        fs::write(dir.join("tests").join(format!("{name}_flow.rs")), "// test").unwrap();
     }
-    fs::write(dir.join("tests").join("checkout.rs"), "// test").unwrap();
+    for name in ["0001_orders", "0002_stock", "0003_vouchers", "0004_tax", "0005_invoices"] {
+        fs::create_dir_all(dir.join("migrations")).unwrap();
+        fs::write(dir.join("migrations").join(format!("{name}.sql")), "-- shop").unwrap();
+    }
+    for name in ["README.md", "CHANGELOG.md", "docker-compose.yml", "rustfmt.toml", "deploy.sh"] {
+        fs::write(dir.join(name), "shop").unwrap();
+    }
     git(&dir, &["init", "-q"]);
     for said in [
-        "feat: reserve stock when a checkout starts",
-        "fix: round the tax once per order, not per line",
-        "refactor: move the mail templates into their folder",
-        "test: cover a cancelled order with a voucher",
-        "chore: update the database driver",
+        "feat: reserve the stock of every item when a checkout starts",
+        "fix: round the tax once per order and no longer once per line",
+        "refactor: move the mail templates into their own folder with tests",
+        "test: cover a cancelled order with a voucher and a partial refund",
+        "chore: update the database driver and the queue library together",
     ] {
         git(&dir, &["commit", "-q", "--allow-empty", "-m", said]);
     }
@@ -131,15 +141,15 @@ fn note(s: &mut Store, project: &str, kind: &str, title: &str, source: &str) -> 
 fn seed(home: &Home, cwd: &Path) {
     let mut s = Store::open(&home.0).unwrap();
     let areas = ["cart", "login", "mail", "invoice", "search", "stock", "refund", "voucher", "shipping", "report"];
-    for i in 0..264 {
+    for i in 0..271 {
         let area = areas[i % areas.len()];
-        let title = format!("Finding {i} on the {area} page: the query runs once per row and was batched");
+        let title = format!("Finding {i} on the {area} page: the query ran once per row and was batched into one call");
         note(&mut s, if i % 3 == 0 { "" } else { "Shop" }, "fact", &title, "session");
     }
     for title in [
-        "The staging server restarts every night at three",
-        "The shop owner wants invoices as PDF attachments",
-        "Payment provider test keys are in the password manager",
+        "The staging server restarts every night at three, a job that runs longer than that has to resume by itself",
+        "The shop owner wants invoices as PDF attachments and a copy of each in the folder of the tax advisor",
+        "Payment provider test keys are in the password manager under the name of the shop, never in the repository",
     ] {
         note(&mut s, "Shop", "fact", title, "user");
     }
@@ -165,13 +175,15 @@ fn seed(home: &Home, cwd: &Path) {
         (
             "old-1",
             "Voucher totals",
-            "Fixed the total of an order with a voucher and a partial refund, both covered by new tests.",
-            "the refund mail still shows the old total",
+            "Fixed the total of an order with a voucher and a partial refund, both covered by new tests. The sum is now \
+             taken from the stored lines, so an old order shows the same total as on the day it was paid.",
+            "the refund mail still shows the old total and needs the same sum as the order page",
         ),
         (
             "old-2",
             "Stock reservation",
-            "Stock is now reserved when a checkout starts and freed after fifteen minutes without payment.",
+            "Stock is now reserved when a checkout starts and freed after fifteen minutes without payment. The queue \
+             worker does it, and a test with two buyers for the last item passes on the staging database.",
             "",
         ),
     ] {
@@ -184,6 +196,15 @@ fn seed(home: &Home, cwd: &Path) {
             next: next.into(),
         };
         s.session_learned(sid, 0, 0.0, &record).unwrap();
+    }
+}
+
+fn routines(home: &Home) {
+    let dir = home.0.join("routines");
+    fs::create_dir_all(&dir).unwrap();
+    for name in ["open-the-shop-admin", "export-the-daily-orders", "check-the-staging-mails"] {
+        let routine = json!({"name": name, "about": name.replace('-', " "), "steps": []});
+        fs::write(dir.join(format!("{name}.json")), routine.to_string()).unwrap();
     }
 }
 
@@ -200,21 +221,36 @@ fn transcript(home: &Home, cwd: &Path) -> PathBuf {
             "toolUseResult": {"questions": [{"question": q}], "answers": {q: a}}})
     };
     let mut rows = vec![
-        user("Move the export of the daily order report into the queue worker so the admin page stops timing out"),
-        said("Root cause: the export holds the database lock while it renders, so I chose a separate queue worker."),
-        user("keep the old export endpoint working for one more release, some shop owners call it from a script"),
-        user("the file should be a CSV with a semicolon as separator, the accountant opens it in a German Excel"),
+        user(
+            "Move the export of the daily order report into the queue worker so the admin page stops timing out. \
+              The shop owner downloads it every morning and by now it takes longer than the proxy waits.",
+        ),
+        said(
+            "Root cause: the export holds the database lock while it renders, so I chose a separate queue worker \
+              instead of a longer timeout, which would have kept the checkout waiting behind the report.",
+        ),
+        user(
+            "keep the old export endpoint working for one more release, some shop owners call it from a script that \
+              they wrote years ago and that nobody can change before the next quarter",
+        ),
+        user(
+            "the file should be a CSV with a semicolon as separator, the accountant opens it in a German Excel, so \
+              write the decimals with a comma and keep the date in the first column as before",
+        ),
         answered(
             "Which queue should the export job use, the mail queue or a new one for long jobs?",
-            "A new queue for long jobs, the mail queue must never wait behind an export",
+            "A new queue for long jobs, the mail queue must never wait behind an export, and give it one worker of \
+             its own so that two large shops cannot block each other",
         ),
         answered(
             "How long is a finished export file kept before the worker deletes it?",
-            "Seven days, and the admin page shows the date until which the link works",
+            "Seven days, and the admin page shows the date until which the link works. After that the button makes a \
+             new export instead of showing an error",
         ),
         answered(
             "Should the old endpoint answer with the file or with a link to the job?",
-            "With the file as before, it waits for the job for at most sixty seconds",
+            "With the file as before, it waits for the job for at most sixty seconds and answers with a clear message \
+             and the link to the job when it takes longer",
         ),
         user("also write a test that runs two exports at the same time and checks both files"),
         user("the progress bar on the admin page should show the number of rows, not a spinner"),
@@ -223,7 +259,10 @@ fn transcript(home: &Home, cwd: &Path) -> PathBuf {
     for file in ["src/export.rs", "src/queue.rs", "src/admin.rs", "src/lib.rs", "tests/export.rs", "src/orders.rs"] {
         rows.push(edit(file));
     }
-    rows.push(said("Decided to keep /v1/export as a thin wrapper because clients cannot update at once."));
+    rows.push(said(
+        "Decided to keep /v1/export as a thin wrapper because clients cannot update at once. It starts \
+                   the same job as the new endpoint and waits for it, so both paths render one and the same file.",
+    ));
     rows.push(said("All tests are green. Shipped it as https://github.com/o/shop/pull/41 and waiting for review."));
     let path = home.0.join("session.jsonl");
     let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
@@ -266,6 +305,7 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
     let home = Home::new();
     let cwd = shop(&home);
     seed(&home, &cwd);
+    routines(&home);
     for (i, task) in TODOS.iter().enumerate() {
         home.run(&cwd, &["todo", "add", task]);
         if i < 2 {
