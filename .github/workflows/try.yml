@@ -1,0 +1,114 @@
+name: try
+
+# A trial of one branch. Deleted before the branch is merged.
+on:
+  push:
+    branches: ["perf/open-time"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
+      - name: Format
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: Lint what changed
+        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
+        continue-on-error: true
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-${{ matrix.os }}
+          path: |
+            target/ci/wisply*
+            !target/ci/*.d
+            !target/ci/*.pdb
+          retention-days: 3
+
+  bench:
+    needs: rust
+    name: bench ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: windows, os: windows-latest, browser: chrome }
+          - { mode: brave, os: ubuntu-24.04, browser: brave }
+          - { mode: own, os: ubuntu-24.04, browser: brave }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { ref: v5.9.0, path: v590 }
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-${{ matrix.os }}
+          path: target/ci
+      - name: Release 5.9.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p old dl
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh release download v5.9.0 -p 'wisply-5.9.0-windows-x64.zip' -D dl && 7z x -y -odl/x dl/*.zip > /dev/null
+          else
+            gh release download v5.9.0 -p 'wisply-5.9.0-linux-x64.tar.gz' -D dl && mkdir dl/x && tar -xzf dl/*.tar.gz -C dl/x
+            chmod +x target/ci/wisply*
+          fi
+          find dl/x -type f -name 'wisply*' -exec cp {} old/ \;
+          ls -l old target/ci
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
+      - name: Install the browser
+        shell: bash
+        run: bash scripts/ci-real.sh install ${{ matrix.browser }}
+      - name: Measure
+        shell: bash
+        run: node .github/try-bench.mjs ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bench-${{ matrix.mode }}
+          path: ${{ runner.temp }}/bench
+          retention-days: 3

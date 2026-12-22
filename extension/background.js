@@ -95,6 +95,7 @@ function laps() {
     done.push(name + " " + Math.round(n - t));
     t = n;
   };
+  lap.add = (s) => done.push(s);
   lap.text = () => done.join(", ");
   return lap;
 }
@@ -131,6 +132,7 @@ async function openTab(a, tab) {
     }
   }
   lap("load");
+  if (a.lap) a.lap.add("commit@ " + nav.at.c + ", dcl@ " + nav.at.d);
   const calm = await page(tabId, "act.settle", [300, SETTLE_MAX_MS, 0, 150], 0, 8000).catch(() => null);
   lap("settle");
   let t = await chrome.tabs.get(tabId);
@@ -151,7 +153,7 @@ async function openTab(a, tab) {
     }
   }
   if (res.error) return header(tabId, { title: t.title, url: t.url }) + "\n" + res.error;
-  return withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res);
+  return Object.assign(withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res), { calm });
 }
 
 async function history(kind, tab) {

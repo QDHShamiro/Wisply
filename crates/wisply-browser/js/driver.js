@@ -180,7 +180,7 @@
       }
     }
     if (res.error) return extras({ out: header(here()) + "\n" + res.error });
-    return extras(withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res));
+    return extras(Object.assign(withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res), { calm }));
   }
 
   async function moved() {

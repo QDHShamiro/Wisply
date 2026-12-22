@@ -457,6 +457,12 @@ fn keep_url(ctx: &mut Ctx, msg: &Map<String, Value>) {
 
 fn track(d: &Daemon, ctx: &mut Ctx, cmd: &str, msg: &Map<String, Value>) {
     keep_url(ctx, msg);
+    if let Some(steps) = msg.get("steps").filter(|_| cmd == "open") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.home.join("open-steps.log")) {
+            let _ = writeln!(f, "{steps} calm {} ext {}", msg.get("calm").unwrap_or(&Value::Null), msg.get("extMs").unwrap_or(&Value::Null));
+        }
+    }
     if ctx.sid.is_empty() {
         return;
     }
