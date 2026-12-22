@@ -459,9 +459,15 @@ mod tests {
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
+    /// The temp folder as git writes it: some computers hand out a short name (`RUNNER~1`) or a link (`/var`).
+    fn temp() -> PathBuf {
+        let real = fs::canonicalize(std::env::temp_dir()).unwrap();
+        PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"))
+    }
+
     #[test]
     fn a_new_worktree_starts_with_the_map_of_its_sibling() {
-        let base = std::env::temp_dir().join(format!("wisply-code-seed-{}", std::process::id()));
+        let base = temp().join(format!("wisply-code-seed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (home, main, tree) = (base.join("home"), base.join("main"), base.join("tree"));
         fs::create_dir_all(main.join("docs")).unwrap();
