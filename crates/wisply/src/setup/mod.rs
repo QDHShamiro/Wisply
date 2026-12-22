@@ -538,6 +538,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
     if home.join("key").is_file() {
         let _ = ask(home, &["stop"]);
     }
+    let _ = crate::headless::stop(home);
     if global {
         place::unregister();
         if let Some(line) = crate::update::drop_plugin(home) {

@@ -15,6 +15,8 @@ const WAIT: Duration = Duration::from_secs(45);
 const PID: &str = "headless.pid";
 const PROFILE: &str = "headless-profile";
 const LOG: &str = "headless.log";
+/// Stands behind the pid of a browser that the daemon started for a command and also ends again.
+const FOR_A_COMMAND: &str = " for a command";
 const HOST: &str = "dev.qdhshamiro.wisply.json";
 
 struct Flags {
@@ -163,7 +165,7 @@ fn install(home: &Path) -> Result<String, String> {
 }
 
 fn read_pid(home: &Path) -> Option<u32> {
-    fs::read_to_string(home.join(PID)).ok()?.trim().parse().ok()
+    fs::read_to_string(home.join(PID)).ok()?.split_whitespace().next()?.parse().ok()
 }
 
 #[cfg(unix)]
@@ -171,10 +173,16 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
-fn alive(pid: u32) -> bool {
-    #[cfg(unix)]
+/// After a restart of the computer the same number can belong to any other program, so its command has to fit.
+pub fn alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
     {
-        i32::try_from(pid).is_ok_and(|p| unsafe { kill(p, 0) } == 0)
+        fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(PROFILE))
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let ps = Command::new("ps").args(["-ww", "-o", "command=", "-p", &pid.to_string()]).output();
+        ps.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(PROFILE))
     }
     #[cfg(not(unix))]
     {
@@ -221,11 +229,28 @@ pub fn ready(home: &Path) -> bool {
 }
 
 /// Starts it and returns at once, for the daemon, which sees the extension connect by itself.
-pub fn launch(home: &Path) -> Result<(), String> {
-    if read_pid(home).is_some_and(alive) {
-        return Ok(());
+pub fn launch(home: &Path) -> Result<u32, String> {
+    if let Some(pid) = read_pid(home).filter(|p| alive(*p)) {
+        return Ok(pid);
     }
-    spawn(home, &flags(&[])).map(|_| ())
+    let pid = spawn(home, &flags(&[]))?;
+    let _ = fs::write(home.join(PID), format!("{pid}{FOR_A_COMMAND}"));
+    Ok(pid)
+}
+
+/// Ends the browser that [`launch`] started. One that was started by hand stays.
+pub fn rest(home: &Path) {
+    if fs::read_to_string(home.join(PID)).is_ok_and(|t| t.ends_with(FOR_A_COMMAND)) {
+        let _ = stop(home);
+    }
+}
+
+/// What the browser said last, for one that quit right away: mostly the name of a library the computer lacks.
+pub fn last_words(home: &Path) -> String {
+    let log = fs::read(home.join(LOG)).unwrap_or_default();
+    let text = String::from_utf8_lossy(&log[log.len().saturating_sub(4_000)..]).into_owned();
+    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it said nothing");
+    line.chars().take(300).collect()
 }
 
 fn spawn(home: &Path, f: &Flags) -> Result<u32, String> {
@@ -261,6 +286,8 @@ fn spawn(home: &Path, f: &Flags) -> Result<u32, String> {
 
 fn start(home: &Path, f: &Flags) -> Result<String, String> {
     if let Some(pid) = read_pid(home).filter(|p| alive(*p)) {
+        // Asked for by hand now, so it stays until `stop`.
+        let _ = fs::write(home.join(PID), pid.to_string());
         return Ok(format!("ok (headless browser already runs, pid {pid})"));
     }
     let before = browsers(home);
@@ -270,11 +297,15 @@ fn start(home: &Path, f: &Flags) -> Result<String, String> {
         if browsers(home) > before {
             return Ok(format!("ok (headless browser connected, pid {pid})"));
         }
+        sleep(Duration::from_millis(500));
         if !alive(pid) {
             let _ = fs::remove_file(home.join(PID));
-            return Err(format!("the browser quit right away, see {}", home.join(LOG).display()));
+            return Err(format!(
+                "the browser quit right away: {} (see {})",
+                last_words(home),
+                home.join(LOG).display()
+            ));
         }
-        sleep(Duration::from_millis(500));
     }
     Err(format!(
         "the browser runs (pid {pid}) but the extension did not connect in {} s, see {}",
@@ -283,10 +314,16 @@ fn start(home: &Path, f: &Flags) -> Result<String, String> {
     ))
 }
 
-fn stop(home: &Path) -> Result<String, String> {
+pub fn stop(home: &Path) -> Result<String, String> {
     let Some(pid) = read_pid(home) else { return Ok("ok (no headless browser was started)".into()) };
-    kill_tree(pid);
+    let ran = alive(pid);
+    if ran {
+        kill_tree(pid);
+    }
     let _ = fs::remove_file(home.join(PID));
+    if !ran {
+        return Ok("ok (the headless browser had ended already)".into());
+    }
     Ok(format!("ok (headless browser stopped, pid {pid})"))
 }
 
@@ -321,6 +358,44 @@ mod tests {
     fn a_missing_browser_flag_path_is_an_error() {
         let home = env::temp_dir();
         assert!(find_browser(&home, Some("/definitely/not/here")).is_err());
+    }
+
+    #[test]
+    fn only_the_browser_of_a_command_ends_by_itself() {
+        let home = env::temp_dir().join(format!("wisply-headless-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(PID), "4000000000").unwrap();
+        rest(&home);
+        assert_eq!(read_pid(&home), Some(4_000_000_000), "started by hand");
+        fs::write(home.join(PID), format!("4000000000{FOR_A_COMMAND}")).unwrap();
+        assert_eq!(read_pid(&home), Some(4_000_000_000));
+        rest(&home);
+        assert_eq!(read_pid(&home), None);
+
+        assert_eq!(last_words(&home), "it said nothing");
+        fs::write(home.join(LOG), "DevTools listening\nchrome: error while loading libnss3.so\n\n").unwrap();
+        assert_eq!(last_words(&home), "chrome: error while loading libnss3.so");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_program_with_the_old_number_and_a_dead_browser_do_not_count() {
+        assert!(!alive(std::process::id()), "any other program");
+        let log = env::temp_dir().join(format!("wisply-headless-{}.log", std::process::id()));
+        let args = ["-c", "sleep 60; :", PROFILE];
+        let pid = crate::spawn::detached_pid(Path::new("/bin/sh"), &args, Path::new("/"), &log).unwrap();
+        let becomes = |state: bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while alive(pid) != state && Instant::now() < end {
+                sleep(Duration::from_millis(20));
+            }
+            alive(pid) == state
+        };
+        assert!(becomes(true));
+        kill_tree(pid);
+        assert!(becomes(false));
+        let _ = fs::remove_file(&log);
     }
 
     #[test]

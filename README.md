@@ -669,7 +669,7 @@ did the work is not the one that grades it.
 - `wisply headless start` starts it detached with its own profile in `~/.wisply/headless-profile` and waits until the
   extension is connected. After that every normal command (`open`, `snap`, `click`, ...) works as usual.
 - On a Linux computer without a screen (server, container) you need no `start`: once it is installed, `open` and every
-  other web command start it by themselves.
+  other web command start it by themselves, and it ends when nothing used it for 10 minutes.
 - `wisply headless stop` ends it, `wisply headless status` says whether it runs.
 - It uses `--browser PATH`, `WISPLY_CHROME`, the downloaded Chrome or a `chromium` on the PATH, in that order. In
   containers and CI on Linux it adds `--no-sandbox`; `--no-sandbox` does the same by hand.
