@@ -288,10 +288,16 @@ jobs:
             check("popup of a page: size again", Math.abs(size2.width - size.width) <= 2 && Math.abs(size2.height - size.height) <= 2, [size.width, size.height, size2.width, size2.height]);
             await chrome.windows.remove(seven.id);
 
+            const five = await open(["p", "q"], { incognito: true });
+            await front(five.win);
+            await round("private window", five.tabs[1], 390, 600, five.win);
+            await chrome.windows.remove(five.win);
+
             // The user in another program: nothing of ours asks for the focus.
             await front(one.win);
             await fetch(HOST + "/blur");
-            await sleep(2500);
+            for (let i = 0; i < 60 && (await focused()) !== null; i++) await sleep(250);
+            await sleep(1000);
             const none = await focused();
             if (none === null) {
               chrome.windows.update = (id, how) => (how.focused !== undefined && asked.push([id, how]), update(id, how));
@@ -305,10 +311,6 @@ jobs:
               chrome.windows.update = update;
             } else await say("NOTE could not take the focus away from Firefox here: " + none);
 
-            const five = await open(["p", "q"], { incognito: true });
-            await front(five.win);
-            await round("private window", five.tabs[1], 390, 600, five.win);
-            await chrome.windows.remove(five.win);
           }
 
           run().catch((e) => say("FAIL probe broke | " + e.message + " " + e.stack)).then(() => say("DONE"));
