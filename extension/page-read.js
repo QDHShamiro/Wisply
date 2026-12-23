@@ -140,7 +140,7 @@
         }
         if (now - changed >= quiet || now - t0 >= max) {
           clearInterval(iv);
-          resolve({ ms: now - t0, changed: S.news !== start });
+          resolve({ ms: now - t0, changed: S.news !== start, last: changed - t0, ready: document.readyState });
         }
       }, 25);
     });
