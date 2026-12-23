@@ -155,33 +155,45 @@
   const here = () => ({ title: document.title, url: location.href });
 
   function stillBusy(calm, res) {
-    if (calm && calm.changed && calm.ms >= SETTLE_MAX_MS - 30 && res && !res.error) {
-      res.notes = (res.notes || []).concat("page still changing after " + SETTLE_MAX_MS / 1000 + " s: it may still be loading (a second snap shows only what is new)");
+    const max = (calm && calm.max) || SETTLE_MAX_MS;
+    if (calm && calm.changed && calm.ms >= max - 30 && res && !res.error) {
+      res.notes = (res.notes || []).concat("page still changing after " + Math.round(max / 100) / 10 + " s: it may still be loading (a second snap shows only what is new)");
     }
     return res;
+  }
+
+  // `open` answers about 2 s after it was asked, however lively the page is, but gives it 0.4 s after it could be read.
+  const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 600, LANDED_MS = 150, HANGS_MS = 3000;
+  // What the page is fetching right now, and when the last of it came.
+  const flight = new Set();
+  let landed = 0;
+  function fetching() {
+    const t = { at: Date.now() };
+    flight.add(t);
+    return () => {
+      flight.delete(t);
+      landed = Date.now();
+    };
+  }
+  const busy = () => Date.now() - landed < LANDED_MS || [...flight].some((t) => Date.now() - t.at < HANGS_MS);
+
+  // A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while.
+  async function calmOnOpen(spent) {
+    const max = Math.max(LEAST_MS, Math.min(SETTLE_MAX_MS, OPEN_MS - spent));
+    let ms = 0, changed = false;
+    for (;;) {
+      const calm = await quiet(() => lt().act.settle(300, max - ms, 0, 50, true));
+      if (!calm) return null;
+      ms += calm.ms;
+      changed = changed || calm.changed;
+      if (ms >= Math.min(max - 30, FETCHING_MS) || !busy()) return { ms, changed, max };
+    }
   }
 
   // What `open` prints once the page is loaded.
   async function opened(a) {
     const L = lt();
-    // Trial: a trace of the page every 25 ms and what it lists at some of those times.
-    const probe = { url: location.href, snaps: [], trace: [] };
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const t0 = Date.now();
-    const sel = "a[href],button,input,select,textarea,summary,h1,h2,h3,h4,dialog,iframe,[role],[onclick],[tabindex]";
-    const tick = () => {
-      probe.trace.push([Date.now() - t0, globalThis.__probe ? __probe().news : 0, document.querySelectorAll(sel).length, document.readyState === "complete" ? 1 : 0, document.body ? document.body.innerText.length : 0]);
-      if (Date.now() - t0 < 2600) setTimeout(tick, 25);
-    };
-    tick();
-    for (const at of [0, 80, 160, 250, 350, 450, 600, 800, 1000, 1250, 1500, 2000]) {
-      await sleep(Math.max(0, at - (Date.now() - t0)));
-      const t = Date.now() - t0;
-      const s = await quiet(() => L.snap({ force: true, say: true }));
-      probe.snaps.push({ t, lines: (s && s.lines) || [] });
-    }
-    await sleep(Math.max(0, 2650 - (Date.now() - t0)));
-    const calm = probe;
+    const calm = await calmOnOpen(a.waited || 0);
     if (a.quiet) return { out: header(here()) };
     const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);
@@ -197,7 +209,7 @@
       }
     }
     if (res.error) return extras({ out: header(here()) + "\n" + res.error });
-    return extras(Object.assign(withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res), { calm }));
+    return extras(withKeys(formatSnap(stillBusy(calm, res), narrow ? 0 : NAV_LINES, narrow), res));
   }
 
   async function moved() {
@@ -344,6 +356,8 @@
         try {
           const method = String((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
           if (method === "GET") {
+            const came = fetching();
+            p.then(came, came);
             p.then((r) => {
               try {
                 if (r.status >= 200 && r.status < 400 && jsonType(r.headers.get("content-type"))) {
@@ -370,6 +384,7 @@
     X.prototype.send = function () {
       const h = how.get(this);
       if (h && h.method === "GET") {
+        this.addEventListener("loadend", fetching(), { once: true });
         this.addEventListener("load", () => {
           try {
             if (this.status < 200 || this.status >= 400 || !jsonType(this.getResponseHeader("content-type"))) return;
