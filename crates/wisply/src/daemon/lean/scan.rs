@@ -1,7 +1,9 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::Value;
@@ -17,6 +19,7 @@ pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const NO_EFFORT: usize = EFFORTS.len();
 const MAX_LINE: usize = 3_000_000;
 const WORKERS: usize = 4;
+const READ_AT_ONCE: usize = 256 * 1024;
 const MCP_PREFIX: &str = "mcp__";
 const NAME_MAX: usize = 80;
 const STAMP_LEN: usize = 19;
@@ -390,8 +393,10 @@ pub fn read_file(path: &Path) -> Session {
     let mut reader =
         Reader { session: Session::default(), seen: HashMap::new(), open: None, live: Live::default(), helper };
     let Ok(file) = File::open(path) else { return reader.session };
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        reader.line(&line);
+    let (mut file, mut line) = (BufReader::with_capacity(READ_AT_ONCE, file), String::new());
+    while file.read_line(&mut line).is_ok_and(|n| n > 0) {
+        reader.line(line.trim_end_matches(['\r', '\n']));
+        line.clear();
     }
     reader.session.server_chars = reader.live.peak;
     reader.session
@@ -455,18 +460,26 @@ fn joined(found: Vec<Option<Session>>, dated: &[(PathBuf, Stamp)]) -> Vec<Sessio
     chats.into_iter().map(with_helpers).collect()
 }
 
-fn read_all(paths: &[&Path]) -> Vec<Session> {
-    let size = paths.len().div_ceil(WORKERS).max(1);
+/// Reads the files with a few threads, the biggest first: the chats of today are the biggest and stand next to each other.
+fn read_all(files: &[(&Path, u64)]) -> Vec<Session> {
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|i| Reverse(files[*i].1));
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        while let Some(i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+            done.push((*i, read_file(files[*i].0)));
+        }
+        done
+    };
+    let mut found = vec![Session::default(); files.len()];
     thread::scope(|scope| {
-        let parts: Vec<_> = paths
-            .chunks(size)
-            .map(|part| (part.len(), scope.spawn(move || part.iter().map(|p| read_file(p)).collect::<Vec<_>>())))
-            .collect();
-        parts
-            .into_iter()
-            .flat_map(|(len, part)| part.join().unwrap_or_else(|_| vec![Session::default(); len]))
-            .collect()
-    })
+        let parts: Vec<_> = (0..WORKERS.min(files.len())).map(|_| scope.spawn(work)).collect();
+        for (i, one) in parts.into_iter().flat_map(|part| part.join().unwrap_or_default()) {
+            found[i] = one;
+        }
+    });
+    found
 }
 
 pub fn scan(claude: &Path, cache_dir: Option<&Path>, now: u64) -> Vec<Session> {
@@ -479,7 +492,7 @@ pub fn scan_days(claude: &Path, cache_dir: Option<&Path>, now: u64, days: u64) -
     let mut cache = Cache::open(cache_dir);
     let mut found: Vec<Option<Session>> = dated.iter().map(|(path, stamp)| cache.get(path, *stamp)).collect();
     let missing: Vec<usize> = (0..dated.len()).filter(|i| found[*i].is_none()).collect();
-    let paths: Vec<&Path> = missing.iter().map(|i| dated[*i].0.as_path()).collect();
+    let paths: Vec<(&Path, u64)> = missing.iter().map(|i| (dated[*i].0.as_path(), dated[*i].1.1)).collect();
     for (i, fresh) in missing.iter().copied().zip(read_all(&paths)) {
         cache.put(&dated[i].0, dated[i].1, &fresh);
         found[i] = Some(fresh);
@@ -572,6 +585,25 @@ pub mod tests {
         assert_eq!((s.server_chars["iris"], s.server_chars["plugin_wisply_wisply"]), (23, 10));
         assert_eq!(s.models["sonnet"], "claude-sonnet-5-5");
         assert_eq!((s.listing.len(), s.headless), (2, false));
+    }
+
+    #[test]
+    fn every_file_keeps_its_place_though_the_biggest_is_read_first() {
+        let dir = std::env::temp_dir().join(format!("wisply-lean-order-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let files: Vec<(PathBuf, u64)> = (1..=9)
+            .map(|n: u64| {
+                let usage = format!(r#""input_tokens":{n},"output_tokens":5"#);
+                let path = dir.join(format!("{n}.jsonl"));
+                fs::write(&path, assistant("m1", "claude-opus-5-5", "high", &usage, "") + "\r\n").unwrap();
+                (path, n % 4)
+            })
+            .collect();
+        let asked: Vec<(&Path, u64)> = files.iter().map(|(path, size)| (path.as_path(), *size)).collect();
+        let read: Vec<u64> = read_all(&asked).iter().map(|s| s.reqs[0].ctx).collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(read, (1..=9).collect::<Vec<u64>>());
+        assert!(read_all(&[]).is_empty());
     }
 
     #[test]
