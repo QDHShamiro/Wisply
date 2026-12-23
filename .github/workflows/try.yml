@@ -48,7 +48,8 @@ jobs:
       - name: Lint what changed
         run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
       - name: Tests of what changed
-        run: cargo test --locked --profile ci -p wisply --bins -- setup:: doctor::
+        run: |
+          cargo test --locked --profile ci -p wisply --bins -- setup:: doctor::
       - name: Build
         run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
       - uses: actions/setup-node@v7
