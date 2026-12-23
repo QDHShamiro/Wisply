@@ -403,6 +403,9 @@ fn strict_page(r: &mut Run, url: &str) {
         e && o.contains("Error: boom") && o.contains(" -> try: ")
     });
     r.step("js syntax error there answers at once", &["js", "1 +"], |o, e| e && o.contains("SyntaxError"));
+    r.step("read on a strict page", &["text"], |o, e| !e && o.contains("Strict page"));
+    r.step("click on a strict page", &["click", "Strict button"], ok);
+    r.step("strict click landed", &["expect", "Strict clicked"], ok);
 }
 
 #[cfg(test)]
