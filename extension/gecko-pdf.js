@@ -6,6 +6,7 @@ const MARGIN = 18;
 const PT = 0.75; // points per CSS pixel at 96 dpi
 const MAX_PAGES = 100;
 const CUT_UP = 0.15; // how much of a sheet a cut may move up to miss a line
+const TAIL = 80; // CSS pixels of empty page end that get no sheet of their own
 const SHOT_WIDTH = 1240; // pixels across the sheet, about 150 dpi
 const SHOT_BYTES = 340000;
 const ALL_BYTES = 36000000; // a message to the computer ends at 64 MB, base64 included
@@ -34,7 +35,7 @@ export async function print(tabId, params) {
       pages.push(pageOf(page, sheet, from, to, await shoot(tabId, page.width, from, to, budget)));
     }
     const data = base64(writePdf({ title: page.title, width: sheet.wide, height: sheet.high, pages }));
-    const short = sheet.slices[sheet.slices.length - 1][1] < page.height;
+    const short = sheet.slices.length === MAX_PAGES && sheet.slices[MAX_PAGES - 1][1] < page.height;
     return short ? { data, note: "stopped after " + MAX_PAGES + " pages, the page goes on" } : { data };
   } finally {
     if (bare) await chrome.scripting.removeCSS(bare).catch(() => {});
@@ -237,6 +238,8 @@ export function cuts(height, slice, blocks) {
     out.push([from, to]);
     from = to;
   }
+  const [last, end] = out[out.length - 1];
+  if (out.length > 1 && end === height && end - last < TAIL && !blocks.some(([, bottom]) => bottom > last)) out.pop();
   return out;
 }
 
