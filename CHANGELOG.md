@@ -34,6 +34,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- A web page could steer Wisply into another tab: a dialog or a download named "new tab t7 opened from t5" counted as
+  the browser's own message. Only the browser's own words count now.
 - Opera and Vivaldi: Wisply knows its own tabs there. It told them from yours only by their coloured tab group, and
   neither browser offers groups the way Chrome does, so every page Wisply opened counted as yours. It now keeps its own
   list wherever a browser has no such groups.

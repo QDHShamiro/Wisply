@@ -333,6 +333,7 @@ async function route(cmd, a, tab) {
       T.paint("red");
       return {};
     case "reload-extension":
+      C.detachAll();   // Firefox: the pages get their own functions back first
       setTimeout(() => chrome.runtime.reload(), 100);
       return { out: "reloading extension" };
     case "ping":
