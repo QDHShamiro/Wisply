@@ -5,14 +5,19 @@ use crate::material::{Material, lin_to_srgb};
 use crate::pipeline::Model;
 use std::fmt::Write;
 
-fn color_of(m: &Material) -> String {
-    let c = match m.preset {
+/// Colour of a material as sRGB 0..1 (formats without textures).
+pub fn srgb_of(m: &Material) -> [f32; 3] {
+    match m.preset {
         Some(p) if m.textured => match &m.spec.base {
             crate::scene::MatBase::Preset { color: Some(c), .. } => *c,
             _ => m.spec.tint.unwrap_or(p.c1),
         },
         _ => [lin_to_srgb(m.base[0]), lin_to_srgb(m.base[1]), lin_to_srgb(m.base[2])],
-    };
+    }
+}
+
+fn color_of(m: &Material) -> String {
+    let c = srgb_of(m);
     let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     format!("#{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]))
 }

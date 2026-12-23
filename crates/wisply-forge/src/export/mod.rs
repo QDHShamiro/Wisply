@@ -1,9 +1,13 @@
-//! Exporters (GLB, FBX, OBJ+MTL, STL, 3MF) and their readers for the round-trip tests.
+//! Exporters (GLB, FBX, OBJ+MTL, STL, 3MF, STEP) and their readers for the round-trip tests.
 
 pub mod fbx;
 pub mod glb;
 pub mod json;
 pub mod obj;
+pub mod step;
+mod step_exact;
+mod step_facet;
+pub mod step_read;
 pub mod stl;
 pub mod threemf;
 pub mod zip;
@@ -14,8 +18,9 @@ use crate::pipeline::Model;
 use crate::tex::Tex;
 use std::path::Path;
 
-/// Write `model` to `path`; the format comes from the extension.
-pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<(), String> {
+/// Write `model` to `path`; the format comes from the extension. Returns a warning, if any.
+pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<Option<String>, String> {
+    let mut warn = None;
     let ext = crate::pipeline::ext_of(path);
     let bytes = match ext.as_str() {
         "glb" => glb::write(model, texs),
@@ -31,9 +36,15 @@ pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<(), Str
         }
         "stl" => stl::write(model),
         "3mf" => threemf::write(model),
+        "step" | "stp" => {
+            let (bytes, w) = step::write(model);
+            warn = w;
+            bytes
+        }
         _ => return Err(format!("unknown format '.{ext}'")),
     };
-    std::fs::write(path, bytes).map_err(|e| e.to_string())
+    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    Ok(warn)
 }
 
 pub fn stem(p: &Path) -> String {

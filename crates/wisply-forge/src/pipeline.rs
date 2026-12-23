@@ -39,6 +39,8 @@ pub struct Model {
     pub shift: V3,
     /// `--bake`: lightmap UVs and baked ambient occlusion
     pub lightmap: Option<std::sync::Arc<crate::bake::Lightmap>>,
+    /// the scene behind the mesh, kept for STEP outputs (exact surfaces)
+    pub cad: Option<std::sync::Arc<Scene>>,
 }
 
 impl Model {
@@ -335,11 +337,14 @@ pub fn write_outs(file: &str, model: &Model, texs: &[Option<crate::tex::Tex>], o
     for o in outs {
         let res = crate::export::write(model, texs, o);
         match res {
-            Ok(()) => r.written.push(o.to_string_lossy().replace('\\', "/")),
+            Ok(warn) => {
+                r.written.push(o.to_string_lossy().replace('\\', "/"));
+                r.diags.extend(warn.map(|w| format!("{file}:1:1: warn: {w}")));
+            }
             Err(e) => {
                 r.ok = false;
                 r.diags.push(format!(
-                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf)",
+                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf step)",
                     file,
                     o.display()
                 ));
@@ -649,13 +654,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None }
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None }
 }
 
-/// Bodies of a part as raw shells with their body index (for the material). SDF output gets
-/// its triangles assigned to the nearest add-body.
 /// Longest side of the whole scene (from the primitive bounds of all add-bodies).
-fn scene_size(scene: &Scene) -> f32 {
+pub fn scene_size(scene: &Scene) -> f32 {
     let mut b = Aabb::EMPTY;
     for p in &scene.parts {
         for body in p.bodies.iter().filter(|b| b.op == Op::Add) {
@@ -673,7 +676,8 @@ pub fn mesh_part_groups(part: &Part, unit: f32) -> (Vec<(usize, Raw, bool)>, Vec
     mesh_part_groups_with(part, unit, MeshOpts::default())
 }
 
-/// [`mesh_part_groups`] with style/LOD options.
+/// [`mesh_part_groups`] with style/LOD options: bodies of a part as raw shells with their body
+/// index (for the material). SDF output gets its triangles assigned to the nearest add-body.
 pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usize, Raw, bool)>, Vec<Diag>) {
     let mut warns = Vec::new();
     let det = detail_f(part.detail) * mo.detail;
@@ -827,6 +831,9 @@ fn compact(r: &mut Raw) {
 /// Short statistics of a GLB file.
 pub fn info(p: &Path) -> Result<String, String> {
     let data = std::fs::read(p).map_err(|e| e.to_string())?;
+    if matches!(ext_of(p).as_str(), "step" | "stp") {
+        return crate::export::step_read::info(p, &data);
+    }
     let g = crate::export::glb::read(&data)?;
     Ok(format!(
         "{} nodes={} tris={} mats={} textures={} size={}x{}x{} bytes={}",

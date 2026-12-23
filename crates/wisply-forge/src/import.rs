@@ -534,7 +534,7 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
     if f.meshes.iter().any(|m| m.odd_scale) {
         done.push("applied node transforms (scale 1, no mirroring)".into());
     }
-    let model = Model { name: "fixed".into(), nodes, mats, bounds, shift: V3::ZERO, lightmap: None };
+    let model = Model { name: "fixed".into(), nodes, mats, bounds, shift: V3::ZERO, lightmap: None, cad: None };
     (model, done)
 }
 

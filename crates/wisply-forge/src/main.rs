@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf ...] [--png out.png] [--check] [--json]
+    "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step ...] [--png out.png] [--check] [--json]
                           [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
@@ -18,7 +18,7 @@ const USAGE: &str =
                         --bake 0 = off)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
-       wisply-forge info file.glb
+       wisply-forge info file.glb|step
        wisply-forge doctor file.glb|obj [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
        wisply-forge mats | morphs";
 
