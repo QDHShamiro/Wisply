@@ -143,7 +143,7 @@ pub fn tables(db: &mut Db) -> Result<Vec<Table>, No> {
     let rows = match db.kind() {
         Some(Kind::Postgres) => db.run(POSTGRES, COLUMNS_MAX)?.rows,
         Some(Kind::Mysql) => db.run(MYSQL, COLUMNS_MAX)?.rows,
-        None => {
+        _ => {
             let mut all = Vec::new();
             for row in db.run(SQLITE_TABLES, COLUMNS_MAX)?.rows {
                 let [Some(name), Some(view)] = row.as_slice() else { continue };
@@ -207,7 +207,7 @@ pub fn indexes(db: &mut Db, t: &Table) -> Vec<String> {
  from information_schema.statistics where table_schema = database() and table_name = {name}
  group by index_name, non_unique order by index_name"
         ),
-        None => format!(
+        _ => format!(
             r#"select l.name, l."unique", (select group_concat(coalesce(name, 'expression'), ', ') from pragma_index_info(l.name))
  from pragma_index_list({name}) l"#
         ),

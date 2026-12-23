@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub enum Kind {
     Postgres,
     Mysql,
+    Redis,
 }
 
 impl Kind {
@@ -14,6 +15,7 @@ impl Kind {
         match self {
             Kind::Postgres => "Postgres",
             Kind::Mysql => "MySQL",
+            Kind::Redis => "Redis",
         }
     }
 
@@ -21,6 +23,7 @@ impl Kind {
         match self {
             Kind::Postgres => 5432,
             Kind::Mysql => 3306,
+            Kind::Redis => 6379,
         }
     }
 
@@ -31,6 +34,8 @@ impl Kind {
             Some(Kind::Postgres)
         } else if low.contains("mysql") || low.contains("mariadb") {
             Some(Kind::Mysql)
+        } else if ["redis", "valkey", "keydb", "dragonfly"].contains(&low.as_str()) {
+            Some(Kind::Redis)
         } else {
             None
         }
@@ -133,6 +138,7 @@ pub fn parse(url: &str, base: &Path) -> Option<Target> {
     let kind = match scheme.as_str() {
         "postgres" | "postgresql" => Kind::Postgres,
         "mysql" | "mariadb" | "mysql2" => Kind::Mysql,
+        "redis" | "rediss" | "valkey" | "valkeys" => Kind::Redis,
         _ => return None,
     };
     let rest = rest.strip_prefix("//")?;
@@ -153,16 +159,24 @@ pub fn parse(url: &str, base: &Path) -> Option<Target> {
         user: decoded(user),
         password: Secret(decoded(password)),
         db: decoded(db.trim_end_matches('/')),
-        tls: Tls::Prefer,
+        tls: match scheme.as_str() {
+            "rediss" | "valkeys" => Tls::Verify,
+            _ if kind == Kind::Redis => Tls::Off,
+            _ => Tls::Prefer,
+        },
     };
     for (key, value) in query.split('&').filter_map(|p| p.split_once('=')) {
         let value = decoded(value);
         match key.to_lowercase().replace(['-', '_'], "").as_str() {
             "user" | "username" => s.user = value,
             "password" => s.password = Secret(value),
+            "sslcertreqs" if value == "none" => s.tls = Tls::Require,
             "sslmode" | "ssl" | "tls" | "sslaccept" | "usessl" | "requiressl" => s.tls = tls(&value).unwrap_or(s.tls),
             _ => {}
         }
+    }
+    if kind == Kind::Redis && s.db.parse::<u16>().is_err() {
+        s.db = "0".into();
     }
     Some(Target::Server(s))
 }
@@ -203,7 +217,11 @@ mod tests {
         assert!(s.here());
         assert_eq!(server("postgresql+asyncpg://u@[::1]:5433/x").host, "::1");
         assert_eq!(server("mariadb://u:p@h").db, "");
-        assert!(parse("redis://localhost:6379", Path::new("/p")).is_none());
+        let redis = server("redis://:x@localhost");
+        assert_eq!((redis.port, redis.db.as_str(), redis.tls), (6379, "0", Tls::Off));
+        assert_eq!(server("rediss://u:x@h:7000/3").label(), "u@h:7000/3");
+        assert_eq!(server("rediss://h?ssl_cert_reqs=none").tls, Tls::Require);
+        assert!(parse("mongodb://localhost", Path::new("/p")).is_none());
         assert!(parse("https://example.com", Path::new("/p")).is_none());
         assert!(parse("postgres://u@h:port/x", Path::new("/p")).is_none());
         assert!(parse("sqlite::memory:", Path::new("/p")).is_none());

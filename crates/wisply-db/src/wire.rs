@@ -79,25 +79,40 @@ impl Wire {
 
     pub fn take(&mut self, n: usize) -> Result<Vec<u8>, No> {
         while self.buf.len() - self.at < n {
-            if self.at > 0 {
-                self.buf.drain(..self.at);
-                self.at = 0;
-            }
-            let old = self.buf.len();
-            self.buf.resize(old + CHUNK.max(n - old), 0);
-            let got = match &mut self.line {
-                Some(Line::Plain(t)) => t.read(&mut self.buf[old..]),
-                Some(Line::Tls(t)) => t.read(&mut self.buf[old..]),
-                None => Err(std::io::ErrorKind::NotConnected.into()),
-            };
-            self.buf.truncate(old + *got.as_ref().unwrap_or(&0));
-            if got.map_err(|e| lost(&e))? == 0 {
-                return Err(No::new("the server closed the connection", "try again"));
-            }
+            self.more()?;
         }
         let out = self.buf[self.at..self.at + n].to_vec();
         self.at += n;
         Ok(out)
+    }
+
+    /// Everything up to the next line end, without it.
+    pub fn line(&mut self) -> Result<Vec<u8>, No> {
+        loop {
+            if let Some(len) = self.buf[self.at..].windows(2).position(|w| w == b"\r\n") {
+                let out = self.take(len)?;
+                self.at += 2;
+                return Ok(out);
+            }
+            self.more()?;
+        }
+    }
+
+    fn more(&mut self) -> Result<(), No> {
+        self.buf.drain(..self.at);
+        self.at = 0;
+        let old = self.buf.len();
+        self.buf.resize(old + CHUNK, 0);
+        let got = match &mut self.line {
+            Some(Line::Plain(t)) => t.read(&mut self.buf[old..]),
+            Some(Line::Tls(t)) => t.read(&mut self.buf[old..]),
+            None => Err(std::io::ErrorKind::NotConnected.into()),
+        };
+        self.buf.truncate(old + *got.as_ref().unwrap_or(&0));
+        if got.map_err(|e| lost(&e))? == 0 {
+            return Err(No::new("the server closed the connection", "try again"));
+        }
+        Ok(())
     }
 
     /// Encrypts the line. `Verify` wants a valid certificate, else one that nobody signed only means that a password

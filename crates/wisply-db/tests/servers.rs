@@ -66,6 +66,38 @@ fn mariadb_answers() {
 }
 
 #[test]
+#[ignore = "needs a Redis"]
+fn redis_answers() {
+    let url = env("WISPLY_DB_REDIS");
+    let is = |words: &[&str], said: &str| assert_eq!(ask(&url, words).unwrap(), said, "{words:?}");
+    let all = ask(&url, &[]).unwrap();
+    assert!(
+        all.starts_with("Redis ") && all.contains("/0, 8 keys\nplayer:*:name (2) string\nlog (1) stream\n"),
+        "{all}"
+    );
+    is(&["player:*"], "player:1 hash\nplayer:1:name string\nplayer:2:name string");
+    let hidden = "(password hidden, --show only when the user asks for it)";
+    is(&["player:1"], &format!("player:1 hash (3)\ncoins: 3\nname: Ann\npassword: ***\n{hidden}"));
+    is(&["queue"], "queue list (4)\nvalue\na\nb\nc\n(the first 3, --max N for more)");
+    is(&["online"], "online set (1)\nvalue\nAnn");
+    is(&["top"], "top zset (2)\nmember | score\nBob | 5\nAnn | 3");
+    is(&["log"], "log stream (1)\nid: 1-1\nentry: text=hi token=***");
+    let motd = ask(&url, &["motd"]).unwrap();
+    assert!(motd.starts_with("motd string (11 bytes, ends in ") && motd.ends_with(")\nvalue\nhello there"), "{motd}");
+    is(&["hget", "player:1", "name"], "name\nAnn");
+    is(&["hmget player:1 name password"], &format!("name: Ann\npassword: ***\n{hidden}"));
+    is(&["GET", "player:1:name"], "player:1:name\nAnn");
+    is(&["lrange queue 0 -1"], "queue\na\nb\nc\n(the first 3 rows, --max N for more)");
+
+    let no = |words: &[&str]| ask(&url, words).unwrap_err();
+    assert!(no(&["set", "motd", "x"]).what.contains("only reads"));
+    assert!(no(&["hget", "motd", "x"]).next.contains("any type"));
+    assert!(no(&["play"]).next.contains("player:1"));
+    let wrong = ask(&url.replacen(":secret", ":wrong", 1), &[]).unwrap_err();
+    assert!(wrong.next.contains("password") && !wrong.what.contains(":wrong"), "{wrong:?}");
+}
+
+#[test]
 #[ignore = "needs a MySQL"]
 fn mysql_answers() {
     let url = env("WISPLY_DB_MYSQL");

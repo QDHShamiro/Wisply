@@ -12,7 +12,7 @@ const CHARS: usize = 8000;
 
 pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let cwd = Path::new(c.val("project").unwrap_or(&ctx.cwd)).to_path_buf();
-    let max = c.val("max").map(str::parse).transpose();
+    let max = c.val("max").map(str::parse::<usize>).transpose();
     let ask = Ask {
         cwd: &cwd,
         root: &wisply_db::root_of(&cwd),

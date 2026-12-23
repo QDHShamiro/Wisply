@@ -9,7 +9,7 @@ const CELL: usize = 200;
 const ONE_CELL: usize = 4000;
 /// Above this the overview leaves out the types, then the columns.
 const OVERVIEW: usize = 7000;
-const HIDDEN: &str = "***";
+pub const HIDDEN: &str = "***";
 const SECRETS: &[&str] = &[
     "password",
     "passwd",
@@ -53,7 +53,7 @@ fn place(target: &Target) -> String {
 
 pub fn list(all: &[Source]) -> String {
     if all.is_empty() {
-        return "no database in this project's files and settings\n-> wisply db <file.db | postgres://user:password@host/name | mysql://...>".into();
+        return "no database in this project's files and settings\n-> wisply db <file.db | postgres://user:password@host/name | mysql://... | redis://...>".into();
     }
     let mut out: Vec<String> = all
         .iter()
@@ -152,7 +152,7 @@ pub fn table(t: &Table, indexes: &[String], rows: &str) -> String {
     out.join("\n")
 }
 
-fn secret(head: &str) -> bool {
+pub fn secret(head: &str) -> bool {
     let w = words(head);
     let joined = w.concat();
     w.iter().any(|w| SECRETS.contains(&w.as_str()))
@@ -227,7 +227,9 @@ mod tests {
 
     #[test]
     fn passwords_and_keys_stay_hidden_until_somebody_asks() {
-        for yes in ["password", "passwordHash", "user_password", "api_key", "apiKey", "refresh_token", "SALT", "pwd"] {
+        for yes in
+            ["password", "passwordHash", "user_password", "api_key", "apiKey", "refresh_token", "SALT", "user:1:token"]
+        {
             assert!(secret(yes), "{yes}");
         }
         for no in ["id", "passenger", "key", "compass", "hash", "tokens_used", "name", "bypass_until"] {

@@ -50,12 +50,14 @@ const EXAMPLES: &[&str] = &["example", "sample", "template", "dist"];
 
 /// Blocks with a host and a login that are no SQL database.
 const OTHERS: &[&str] =
-    &["redis", "mongo", "mongodb", "mail", "smtp", "rabbitmq", "rabbit", "influx", "influxdb", "ftp", "sftp", "ssh"];
+    &["mongo", "mongodb", "mail", "smtp", "rabbitmq", "rabbit", "influx", "influxdb", "ftp", "sftp", "ssh"];
 const NO_SERVER: &[&str] = &["sqlite", "sqlite3", "h2", "flatfile", "file", "yaml", "yml", "json", "local", "none"];
 
 static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(?:jdbc:)?(?:postgres(?:ql)?|mysql2?|mariadb|sqlite3?|file)(?:\+\w+)?:[^\s"'<>,;`]+"#)
-        .expect("address")
+    Regex::new(
+        r#"(?i)\b(?:jdbc:)?(?:postgres(?:ql)?|mysql2?|mariadb|rediss?|valkeys?|sqlite3?|file)(?:\+\w+)?:[^\s"'<>,;`]+"#,
+    )
+    .expect("address")
 });
 static HOLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)|%(\w+)%").expect("hole"));
@@ -155,12 +157,12 @@ struct Key {
     line: usize,
 }
 
-/// `dbHost`, `DB_HOST` and `db-host` are the same words.
+/// `dbHost`, `DB_HOST`, `db-host` and the key `db:host` are the same words.
 pub fn words(path: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut lower = false;
     for c in path.chars() {
-        if ['.', '_', '-', ' '].contains(&c) || c.is_uppercase() && lower {
+        if ['.', '_', '-', ' ', ':'].contains(&c) || c.is_uppercase() && lower {
             out.push(String::new());
         }
         lower = c.is_lowercase() || c.is_ascii_digit();
@@ -193,6 +195,7 @@ fn from_json(v: &Value, path: &str, out: &mut Vec<Key>) {
         Value::Array(a) => a.iter().take(50).for_each(|v| from_json(v, path, out)),
         Value::String(s) => one(s.clone()),
         Value::Number(n) => one(n.to_string()),
+        Value::Bool(b) => one(b.to_string()),
         _ => {}
     }
 }
@@ -356,6 +359,9 @@ fn login<'a>(
     if group.split('.').any(|w| OTHERS.contains(&w)) {
         return None;
     }
+    if flag(group, &["enabled", "enable", "use"], all) == Some(false) {
+        return None;
+    }
     let above = group.rsplit_once('.').map_or("", |(a, _)| a);
     let said = groups.get(above).and_then(|g| g.get(&Role::Type)).map(|k| k.value.to_lowercase());
     let own = value(Role::Type).map(|t| t.to_lowercase());
@@ -373,12 +379,15 @@ fn login<'a>(
         .or(match port {
             Some(5432) => Some(Kind::Postgres),
             Some(3306) => Some(Kind::Mysql),
+            Some(6379) => Some(Kind::Redis),
             _ => None,
         })
         // `storage-method: MariaDB` at the top and the login in a block `data`.
         .or_else(|| {
             set.get(&Role::Db)?;
-            let mut kinds = groups.values().filter_map(|g| g.get(&Role::Type)).filter_map(|k| Kind::named(&k.value));
+            let types = groups.values().filter_map(|g| g.get(&Role::Type));
+            // `cache.type: redis` says nothing about the tables.
+            let mut kinds = types.filter_map(|k| Kind::named(&k.value)).filter(|k| *k != Kind::Redis);
             let one = kinds.next()?;
             kinds.all(|k| k == one).then_some(one)
         })?;
@@ -392,18 +401,46 @@ fn login<'a>(
         None => ("localhost".into(), Some(opened(group, kind, all)?)),
     };
     let first = *set.values().min_by_key(|k| k.line)?;
-    let db = value(Role::Db).or_else(|| user.clone()).unwrap_or_default();
-    user.as_ref()?;
+    let redis = kind == Kind::Redis;
+    let db = if redis {
+        value(Role::Db).filter(|d| d.parse::<u16>().is_ok()).unwrap_or_else(|| "0".into())
+    } else {
+        value(Role::Db).or_else(|| user.clone()).unwrap_or_default()
+    };
+    if user.is_none() && !redis {
+        return None;
+    }
+    // Laravel writes `REDIS_PASSWORD=null` for none.
+    let password = value(Role::Password).filter(|p| !redis || p != "null");
     let server = Server {
         kind,
         port: port.unwrap_or(kind.port()),
         host,
         user: user.unwrap_or_default(),
-        password: Secret(value(Role::Password).unwrap_or_default()),
+        password: Secret(password.unwrap_or_default()),
         db,
-        tls: Tls::Prefer,
+        tls: match redis {
+            true if flag(group, &["ssl", "tls", "use.ssl", "use.tls"], all) == Some(true) => Tls::Require,
+            true => Tls::Off,
+            false => Tls::Prefer,
+        },
     };
     Some((server, first))
+}
+
+/// What a block says about one of these switches.
+fn flag(group: &str, names: &[&str], all: &[Key]) -> Option<bool> {
+    let is = |k: &&Key| {
+        let path = words(&k.shown).join(".");
+        let last = path.strip_prefix(group).map(|p| p.trim_start_matches('.'));
+        last.is_some_and(|l| names.contains(&l))
+    };
+    let said = all.iter().find(is)?.value.to_lowercase();
+    match said.as_str() {
+        "true" | "yes" | "on" | "1" => Some(true),
+        "false" | "no" | "off" | "0" => Some(false),
+        _ => None,
+    }
 }
 
 /// `5433` for `ports: - "5433:5432"` of the service this login belongs to.
@@ -444,7 +481,7 @@ mod tests {
     #[test]
     fn an_env_file_gives_its_address_and_its_login() {
         let url =
-            "# db\nDATABASE_URL=\"postgresql://app:s3cret@localhost:5432/shop?schema=public\"\nREDIS_URL=redis://x\n";
+            "# db\nDATABASE_URL=\"postgresql://app:s3cret@localhost:5432/shop?schema=public\"\nMONGO_URL=mongodb://x\n";
         is(&one(".env", url), "DATABASE_URL", "Postgres app@localhost:5432/shop", "s3cret");
         let laravel = "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=shop\nDB_USERNAME=root\nDB_PASSWORD=a#b\nMAIL_HOST=smtp\nMAIL_PORT=25\nMAIL_USERNAME=x\n";
         is(&one(".env", laravel), "DB", "MySQL root@127.0.0.1:3306/shop", "a#b");
@@ -455,7 +492,7 @@ mod tests {
 
     #[test]
     fn a_plugin_config_gives_its_block() {
-        let yml = "# storage\nstorage:\n  type: mysql # or sqlite\n  mysql:\n    host: \"db.example.com\"\n    port: 3306\n    database: 'plugins'\n    username: mc\n    password: 'p#w'\n  redis:\n    host: localhost\n    port: 6379\n    username: x\nother: 1\n";
+        let yml = "# storage\nstorage:\n  type: mysql # or sqlite\n  mysql:\n    host: \"db.example.com\"\n    port: 3306\n    database: 'plugins'\n    username: mc\n    password: 'p#w'\n  redis:\n    host: localhost\n    port: 6379\n    username: x\n    enabled: false\nother: 1\n";
         is(&one("plugins/A/config.yml", yml), "storage.mysql", "MySQL mc@db.example.com:3306/plugins", "p#w");
         let address = "storage-method: MariaDB\ndata:\n  address: localhost:3307\n  database: perms\n  username: root\n  password: ''\n  table-prefix: x\n";
         is(&one("config.yml", address), "data", "MySQL root@localhost:3307/perms", "");
@@ -463,6 +500,19 @@ mod tests {
         let typed =
             "database:\n  type: postgresql\n  address: localhost:5433\n  name: perms\n  user: root\n  password: ''\n";
         is(&one("config.yml", typed), "database", "Postgres root@localhost:5433/perms", "");
+    }
+
+    #[test]
+    fn a_redis_needs_no_user() {
+        let env =
+            "REDIS_CLIENT=phpredis\nREDIS_HOST=127.0.0.1\nREDIS_PASSWORD=null\nREDIS_PORT=6380\nCACHE_DRIVER=redis\n";
+        is(&one(".env", env), "REDIS", "Redis 127.0.0.1:6380/0", "");
+        is(&one(".env", "REDIS_URL=redis://:p@h:7000/2\n"), "REDIS_URL", "Redis h:7000/2", "p");
+        let yml = "redis:\n  enabled: true\n  host: localhost\n  password: 'a b'\n  database: 1\n";
+        is(&one("config.yml", yml), "redis", "Redis localhost:6379/1", "a b");
+        assert!(found("config.yml", &yml.replace("true", "false")).is_empty(), "this one is not in use");
+        let cache = "cache:\n  type: redis\ndb:\n  host: h\n  user: u\n  database: d\n";
+        assert!(found("config.yml", cache).is_empty(), "nothing says what kind `db` is");
     }
 
     #[test]

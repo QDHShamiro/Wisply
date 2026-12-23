@@ -78,6 +78,8 @@ const SAME: &[(&str, &str)] = &[
     ("sqlite3", "db"),
     ("psql", "db"),
     ("mysql", "db"),
+    ("redis", "db"),
+    ("redis-cli", "db"),
 ];
 
 const GUESS: &[(&str, &str)] = &[

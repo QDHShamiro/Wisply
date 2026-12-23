@@ -110,3 +110,13 @@ fn a_question_without_an_end_is_stopped() {
     let no = p.ask(&["with recursive x(n) as (select 1 union all select n + 1 from x) select count(*) from x"]);
     assert_eq!(no.unwrap_err().what, "the question took longer than 15 s");
 }
+
+#[test]
+fn a_redis_next_to_the_tables_leaves_no_doubt_what_a_question_is_for() {
+    let p = Project::new("both");
+    Connection::open(p.0.join("data/shop.db")).unwrap().execute_batch(SHOP).unwrap();
+    fs::write(p.0.join(".env"), "REDIS_URL=redis://localhost:6379/1\n").unwrap();
+    let list = p.ask(&[]).unwrap();
+    assert!(list.starts_with("1 REDIS_URL  Redis localhost:6379/1  .env:1\n2 data/shop.db  SQLite "), "{list}");
+    assert_eq!(p.ask(&["select tag from clans"]).unwrap(), "tag\nRED");
+}

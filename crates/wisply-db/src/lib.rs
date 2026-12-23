@@ -6,6 +6,7 @@ mod find;
 mod lite;
 mod my;
 mod pg;
+mod redis;
 mod schema;
 mod show;
 mod sql;
@@ -139,6 +140,13 @@ fn listed(word: &str, all: &[Source]) -> Result<Option<Target>, No> {
     Ok(if let [one] = near.as_slice() { Some(one.target.clone()) } else { None })
 }
 
+/// The only database a `select` can be meant for: a Redis next to it has no tables.
+fn tables_of(all: &[Source]) -> Option<Target> {
+    let redis = |t: &Target| matches!(t, Target::Server(s) if s.kind == Kind::Redis);
+    let with: Vec<&Source> = all.iter().filter(|s| !redis(&s.target)).collect();
+    if let [one] = with.as_slice() { Some(one.target.clone()) } else { None }
+}
+
 pub fn run(ask: &Ask<'_>) -> Result<String, No> {
     let first = ask.words.first().map(String::as_str).unwrap_or_default();
     let asks = sql::asks(first);
@@ -150,8 +158,9 @@ pub fn run(ask: &Ask<'_>) -> Result<String, No> {
     if first.is_empty() {
         return Ok(show::list(&all));
     }
-    let given = if asks { None } else { listed(first, &all)? };
+    let given = if asks { tables_of(&all) } else { listed(first, &all)? };
     let (target, rest) = match (given, all.as_slice()) {
+        (Some(t), _) if asks => (t, ask.words),
         (Some(t), _) => (t, &ask.words[1..]),
         // The only database of a project needs no name.
         (None, [one]) => (one.target.clone(), ask.words),
@@ -164,6 +173,11 @@ pub fn run(ask: &Ask<'_>) -> Result<String, No> {
 }
 
 fn on(ask: &Ask<'_>, target: &Target, rest: &[String]) -> Result<String, No> {
+    if let Target::Server(s) = target
+        && s.kind == Kind::Redis
+    {
+        return redis::on(ask, s, rest);
+    }
     match rest {
         [] => overview(target),
         [word] if word.trim().contains(char::is_whitespace) => question(ask, target, word),
