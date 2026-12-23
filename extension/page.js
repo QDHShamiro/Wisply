@@ -175,7 +175,9 @@
       const u = new URL(href, location.href);
       if (u.protocol === "javascript:") return "";
       const yt = /(^|\.)youtube\.com$/.test(u.hostname);
-      for (const k of [...u.searchParams.keys()]) {
+      const keys = [];
+      u.searchParams.forEach((_, k) => keys.push(k));   // Firefox lets no content script walk keys()
+      for (const k of keys) {
         if (/^(utm_|fbclid|gclid|dclid|msclkid|yclid|twclid|ttclid|mc_|igshid|_hsenc|_hsmi|mkt_tok)/i.test(k) || (yt && /^(pp|si|feature)$/.test(k))) u.searchParams.delete(k);
         else if (/^((access|id|refresh|auth)_?token|token|code|sig|signature|key|api_?key|secret|password|passwd|pass|pwd|pw|otp|x-amz-(signature|credential|security-token)|x-goog-(signature|credential))$/i.test(k)) u.searchParams.set(k, "***");
       }
@@ -278,6 +280,16 @@
       if (hit.shadowRoot && hit.shadowRoot.contains(el)) return null;
     }
     return hit;
+  }
+
+  // A low bar at an edge (cookie note, sticky header, chat button) hides what lies under it only until the page scrolls.
+  function bar(el) {
+    const low = (el.ownerDocument.defaultView || window).innerHeight / 3;
+    for (let n = el; n && n.getBoundingClientRect().height < low; n = n.parentElement) {
+      const p = getComputedStyle(n).position;
+      if (p === "fixed" || p === "sticky") return true;
+    }
+    return false;
   }
 
   function describe(el) {
@@ -386,8 +398,14 @@
         b = el.getBoundingClientRect();
       }
     }
+    let hit = covered(el, b);
+    // The host of a shadow root says nothing about the bar inside it, so that one is tried as well.
+    if (hit && !(opts && opts.noScroll) && (hit.shadowRoot || bar(hit))) {
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      b = el.getBoundingClientRect();
+      hit = covered(el, b);
+    }
     const o2 = frameOffset(el.ownerDocument);
-    const hit = covered(el, b);
     return {
       x: Math.round(b.left + o2.x + b.width / 2),
       y: Math.round(b.top + o2.y + b.height / 2),
@@ -442,5 +460,5 @@
     return out;
   }
 
-  globalThis.__lt = { S, get, ref, roleOf, nameOf, hintOf, clean, trunc, q, describe, covered, frameOffset, rect, candidates, line, INTERACTIVE, CONTROL, ITEM, LANDMARK, mediaState, where, walk, flushAnimations };
+  globalThis.__lt = { S, get, ref, roleOf, nameOf, hintOf, clean, trunc, q, describe, covered, bar, frameOffset, rect, candidates, line, INTERACTIVE, CONTROL, ITEM, LANDMARK, mediaState, where, walk, flushAnimations };
 })();

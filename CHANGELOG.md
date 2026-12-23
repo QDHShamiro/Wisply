@@ -15,6 +15,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply config browser_tabs <n>` limits how many tabs Wisply's own hidden browser keeps open (0 = no limit, the
   default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
   took over stay. A command for a closed tab names the limit and the address to open again.
+- Firefox and its relatives (LibreWolf, Zen, Floorp, Waterfox): `wisply net` with the answers of the calls, `console`,
+  `dialog accept`/`dismiss` for alert, confirm and prompt, `proof` films and `js` on pages with a strict content policy.
+  All of that needed a Chromium browser before.
 
 ### Changed
 
@@ -26,9 +29,31 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   four times, a page without captions is not asked for them again, and the text in the pictures is read while the sound
   is still being worked on. An older copy is exchanged by itself after the next link, never while a game runs.
 - When a video site stops working, Wisply looks for a newer yt-dlp by itself, at most once a day, and tries again.
+- `wisply selftest` also checks `drag`, `console`, `cookies` and `pdf`, and keeps the whole answer of every failed check
+  in `~/.wisply/out/selftest-fails.txt`.
 
 ### Fixed
 
+- A web page could steer Wisply into another tab: a dialog or a download named "new tab t7 opened from t5" counted as
+  the browser's own message. Only the browser's own words count now.
+- Opera and Vivaldi: Wisply knows its own tabs there. It told them from yours only by their coloured tab group, and
+  neither browser offers groups the way Chrome does, so every page Wisply opened counted as yours. It now keeps its own
+  list wherever a browser has no such groups.
+- Firefox: `wisply record` keeps the clicks and keys Wisply makes itself, and an open dialog of a page no longer stops
+  every command that follows.
+- Vivaldi is named Vivaldi, not Chrome, and `wisply setup opera` finds Opera's page of extensions.
+- Vivaldi: opening a page in a new tab no longer hangs. Its debugger is silent until a tab has its first page, and Wisply
+  waited for the debugger before it loaded one.
+- Vivaldi: what the first page of a new tab loads shows up in `wisply net`. Its silent debugger had missed exactly that
+  page, so a new tab there now gets a blank page first.
+- `wisply keep` handed tabs over in every connected browser when you typed it in a plain terminal; now only the browser
+  that has the tab lets go of it.
+- yt-dlp and ffmpeg are installed also when GitHub refuses more questions from your network (60 an hour are free, and
+  everyone behind one address shares them).
+- What lies under a cookie note, a header that stays on top or a chat button is shown again, and a click scrolls it out
+  from under it. `snap` had left such links and buttons out without a word, and a click on one failed.
+- `wisply net` no longer lists what the browser's own extensions load inside a page (Vivaldi has one that does).
+- Taking your logins over into Wisply's own browser no longer leaves an empty tab open there.
 - A message typed while Claude works no longer sets the clock of the running task back to zero.
 - What is said in a TikTok comes from the video itself. The sound track that TikTok lists beside it is only the song
   under the clip, and Wisply had taken that one for the voice.

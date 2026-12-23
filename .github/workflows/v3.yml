@@ -160,6 +160,7 @@ jobs:
         with:
           name: setup-evidence
           path: ~/.wisply/out/
+          include-hidden-files: true
           retention-days: 7
       - name: Close Edge before the selftest
         if: runner.os == 'Windows' && steps.build.outcome == 'success'

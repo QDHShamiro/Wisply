@@ -4,6 +4,7 @@ import * as G from "./gecko.js";
 export const CDP = !!(globalThis.chrome && chrome.debugger && chrome.debugger.sendCommand);
 export const missing = G.missing;
 const attached = new Map();
+const SILENT_MS = 400;
 const dialogs = new Map();
 const logs = new Map();
 const nets = new Map();
@@ -41,9 +42,14 @@ function emit(kind, tabId, data) {
 }
 
 export function send(tabId, method, params) {
-  if (!CDP) return G.send(tabId, method, params);
-  const call = chrome.debugger.sendCommand({ tabId }, method, params || {});
+  const call = CDP ? chrome.debugger.sendCommand({ tabId }, method, params || {}) : G.send(tabId, method, params);
   return method === "Runtime.evaluate" ? untilDialog(tabId, call) : call;
+}
+
+// What happens in the tabs: fn(tabId, method, params), with the debugger's own names and fields in Firefox as well.
+export function onDebug(fn) {
+  if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => fn(src.tabId, method, params));
+  else G.listen(fn);
 }
 
 function untilDialog(tabId, call) {
@@ -63,16 +69,18 @@ function untilDialog(tabId, call) {
   });
 }
 
+// false when the browser kept silent: what the tab loads next may go unseen.
 export async function attach(tabId) {
   const now = Date.now();
   const a = attached.get(tabId);
   if (a) {
     a.last = now;
-    return;
+    return true;
   }
   if (!CDP) {
     attached.set(tabId, { last: now, runtime: false });
-    return;
+    await Promise.race([G.attach(tabId).catch(() => {}), new Promise((r) => setTimeout(r, SILENT_MS))]);
+    return true;
   }
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
@@ -81,10 +89,15 @@ export async function attach(tabId) {
     if (!/already attached/i.test(m)) throw new Error("cannot control this tab (" + m + ")");
   }
   attached.set(tabId, { last: now, runtime: false });
-  await send(tabId, "Page.enable").catch(() => {});
-  await send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
-  await send(tabId, "Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 2000000 }).catch(() => {});
-  await send(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: WEBMCP_HOOK }).catch(() => {});
+  // Vivaldi's debugger answers a new tab only once it has a page, so nobody waits for these longer than a moment.
+  const calls = [
+    ["Page.enable"],
+    ["Emulation.setFocusEmulationEnabled", { enabled: true }],
+    ["Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 2000000 }],
+    ["Page.addScriptToEvaluateOnNewDocument", { source: WEBMCP_HOOK }],
+  ];
+  const told = Promise.all(calls.map(([method, params]) => send(tabId, method, params).catch(() => {}))).then(() => true);
+  return Promise.race([told, new Promise((r) => setTimeout(() => r(false), SILENT_MS))]);
 }
 
 export function netList(tabId) {
@@ -92,7 +105,6 @@ export function netList(tabId) {
 }
 
 export async function netBody(tabId, requestId) {
-  if (!CDP) throw G.missing("net");
   await attach(tabId);
   return send(tabId, "Network.getResponseBody", { requestId });
 }
@@ -122,15 +134,15 @@ export async function answerDialog(tabId, accept, text) {
   try {
     await send(tabId, "Page.handleJavaScriptDialog", params);
   } finally {
-    dialogs.delete(tabId);
+    if (CDP) dialogs.delete(tabId);   // in Firefox the next dialog of the page may already be here
   }
 }
 
 export async function enableConsole(tabId) {
-  if (!CDP) throw G.missing("console");
   await attach(tabId);
   const a = attached.get(tabId);
-  if (a && !a.runtime) {
+  // Firefox is asked every time: what still waits in the page comes along.
+  if (a && (!a.runtime || !CDP)) {
     a.runtime = true;
     if (!logs.has(tabId)) logs.set(tabId, []);
     await send(tabId, "Runtime.enable");
@@ -156,8 +168,7 @@ function push(tabId, line) {
   logs.set(tabId, list);
 }
 
-if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
-  const tabId = src.tabId;
+onDebug((tabId, method, params) => {
   if (method === "Page.javascriptDialogOpening") {
     dialogs.set(tabId, { type: params.type, message: params.message, prompt: params.defaultPrompt });
     emit("dialog", tabId, params);
@@ -176,7 +187,8 @@ if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
-    if (m === "GET" && /json/i.test(mime) && params.response.status < 400) {
+    // Only what the page itself loads: an extension of Vivaldi's own does that inside the page as well.
+    if (m === "GET" && /json/i.test(mime) && params.response.status < 400 && /^https?:/i.test(params.response.url)) {
       const list = nets.get(tabId) || [];
       list.push({ id: params.requestId, url: params.response.url, status: params.response.status, size: 0 });
       if (list.length > 30) list.shift();
@@ -196,6 +208,7 @@ if (CDP) chrome.debugger.onDetach.addListener((src) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  if (!CDP) G.detach(tabId);
   attached.delete(tabId);
   dialogs.delete(tabId);
   logs.delete(tabId);
@@ -208,11 +221,21 @@ export function sweep() {
     if (now - a.last > IDLE_MS && !dialogs.has(tabId)) {
       attached.delete(tabId);
       if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
+      else G.detach(tabId);
     }
   }
 }
 
 export function detachAll() {
-  if (CDP) for (const tabId of attached.keys()) chrome.debugger.detach({ tabId }).catch(() => {});
+  for (const tabId of attached.keys()) {
+    if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
+    else G.detach(tabId);
+  }
   attached.clear();
+}
+
+if (!CDP) {
+  G.start();
+  // A window the page opens: the dialogs and calls of its first moments count as well.
+  chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => void (attached.has(d.sourceTabId) && attach(d.tabId)));
 }

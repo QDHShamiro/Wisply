@@ -405,9 +405,8 @@ fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
         "cookies-import" => {
             let rows = a.get("cookies").and_then(Value::as_array).cloned().unwrap_or_default();
             let count = rows.len();
-            if b.tabs().is_empty() {
-                b.new_tab(Some(GROUP.to_string()))?;
-            }
+            // Cookies go in through a page. The spare one does; a tab of its own stayed open, empty, afterwards.
+            b.send(Ev::Warm);
             b.send(Ev::Cookies(rows));
             Ok(json!(format!("ok ({count} cookies)")))
         }
