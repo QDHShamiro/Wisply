@@ -15,9 +15,11 @@ fn answer(script: &str) -> String {
 
 #[test]
 fn a_cut_moves_up_to_the_next_gap_but_only_a_little() {
-    let got = answer("JSON.stringify(cuts(3000, 1000, [[950, 1020], [930, 960], [1700, 2100]]))");
+    let got = answer("JSON.stringify(cuts(3000, 1000, [[950, 1020], [930, 960], [1700, 2100], [2950, 2960]]))");
     assert_eq!(got, "[[0,930],[930,1930],[1930,2930],[2930,3000]]");
     assert_eq!(answer("String(cuts(1000000, 1000, []).length)"), "100");
+    // A few empty pixels at the end of the page get no sheet of their own.
+    assert_eq!(answer("JSON.stringify(cuts(2030, 1000, []))"), "[[0,1000],[1000,2000]]");
 }
 
 #[test]
