@@ -164,7 +164,24 @@
   // What `open` prints once the page is loaded.
   async function opened(a) {
     const L = lt();
-    const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
+    // Trial: a trace of the page every 25 ms and what it lists at some of those times.
+    const probe = { url: location.href, snaps: [], trace: [] };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const t0 = Date.now();
+    const sel = "a[href],button,input,select,textarea,summary,h1,h2,h3,h4,dialog,iframe,[role],[onclick],[tabindex]";
+    const tick = () => {
+      probe.trace.push([Date.now() - t0, globalThis.__probe ? __probe().news : 0, document.querySelectorAll(sel).length, document.readyState === "complete" ? 1 : 0, document.body ? document.body.innerText.length : 0]);
+      if (Date.now() - t0 < 2600) setTimeout(tick, 25);
+    };
+    tick();
+    for (const at of [0, 80, 160, 250, 350, 450, 600, 800, 1000, 1250, 1500, 2000]) {
+      await sleep(Math.max(0, at - (Date.now() - t0)));
+      const t = Date.now() - t0;
+      const s = await quiet(() => L.snap({ force: true, say: true }));
+      probe.snaps.push({ t, lines: (s && s.lines) || [] });
+    }
+    await sleep(Math.max(0, 2650 - (Date.now() - t0)));
+    const calm = probe;
     if (a.quiet) return { out: header(here()) };
     const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);

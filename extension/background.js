@@ -133,15 +133,28 @@ async function openTab(a, tab) {
   }
   lap("load");
   if (a.lap) a.lap.add("commit@ " + nav.at.c + ", dcl@ " + nav.at.d);
-  // Trial: what the page lists and how often it changed, at times after it was readable.
-  const probe = { url: a.url, at: [] };
+  // Trial: a trace of the page every 25 ms and what it lists at some of those times.
+  const probe = { url: a.url, snaps: [], trace: [] };
+  const run = async (func) => ((await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func }).catch(() => [null]))[0] || {}).result;
+  await page(tabId, "act.settle", [0, 0], 0, 8000).catch(() => {});
+  await run(() => {
+    const sel = "a[href],button,input,select,textarea,summary,h1,h2,h3,h4,dialog,iframe,[role],[onclick],[tabindex]";
+    const t0 = (globalThis.__t0 = Date.now()), out = (globalThis.__tr = []);
+    const tick = () => {
+      out.push([Date.now() - t0, __probe().news, document.querySelectorAll(sel).length, document.readyState === "complete" ? 1 : 0, (document.body ? document.body.innerText.length : 0)]);
+      if (Date.now() - t0 < 2600) setTimeout(tick, 25);
+    };
+    tick();
+  });
   const t1 = Date.now();
-  for (const at of [0, 50, 100, 150, 200, 300, 400, 500, 650, 800, 1000, 1250, 1500, 2000, 3000]) {
+  for (const at of [0, 80, 160, 250, 350, 450, 600, 800, 1000, 1250, 1500, 2000]) {
     await T.sleep(Math.max(0, at - (Date.now() - t1)));
-    const [r] = await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: () => (globalThis.__probe ? __probe() : null) }).catch(() => [null]);
-    const s = await page(tabId, "snap", [{ force: true }]).catch(() => null);
-    probe.at.push({ at, real: Date.now() - t1, p: r && r.result, lines: (s && s.lines) || [] });
+    const t = await run(() => Date.now() - globalThis.__t0);
+    const s = await page(tabId, "snap", [{ force: true, say: true }]).catch(() => null);
+    probe.snaps.push({ t, lines: (s && s.lines) || [] });
   }
+  await T.sleep(Math.max(0, 2650 - (Date.now() - t1)));
+  probe.trace = await run(() => globalThis.__tr);
   const calm = null;
   lap("settle");
   let t = await chrome.tabs.get(tabId);
