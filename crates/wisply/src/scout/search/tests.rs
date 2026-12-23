@@ -137,6 +137,23 @@ fn the_helper_can_ask_for_lines_and_for_an_outline() {
 }
 
 #[test]
+fn what_the_map_finds_is_shown_as_code_once() {
+    let root = project("mapped", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP)]);
+    let mut search = Search::new(&root, "").unwrap();
+    let map = ["src/http.rs:2 retry", "src/cache.rs:6 sweep, 10 load", "gone.rs:3 x", "src/cache.rs:900 y"];
+    let map = map.map(String::from);
+    let one = search.mapped(&map, 1);
+    assert!(one.starts_with("== src/http.rs:1-6\n1: /// Asks again") && !one.contains("== src/cache.rs"), "{one}");
+    assert!(one.ends_with(&format!("== closest names per file\n{}", map.join("\n"))), "{one}");
+    let two = search.mapped(&map, 5);
+    assert!(
+        two.starts_with("== src/cache.rs:") && two.contains("cache.retain") && !two.contains("== src/http"),
+        "{two}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn the_list_of_files_stays_short() {
     let root = project(
         "names",

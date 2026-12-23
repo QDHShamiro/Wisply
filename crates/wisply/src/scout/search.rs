@@ -51,6 +51,8 @@ const NAMES_ROOM: usize = 9_000;
 const SHOWN_MAX: usize = 24;
 const FIRST_CODE: usize = 5;
 const FIRST_NAMES: usize = 24;
+/// Room for the code of the places the map finds closest, in characters.
+const MAP_ROOM: usize = 9_000;
 /// Definitions shown of a file that is named after a word of the question.
 const NAMESAKE_LINES: usize = 14;
 /// Functions of one file that may stand before the best of the other files.
@@ -76,6 +78,8 @@ static TEST: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RANGE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([\w./\\@+-]+\.\w+):(\d+)(?:-(\d+))?$").expect("range pattern"));
+/// A line of the code map: `src/a.rs:5 retry, 9 Seen.read`.
+static MAPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+) ").expect("map line pattern"));
 static CONSTANT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Z][A-Z0-9_]{2,}\b").expect("name pattern"));
 
 /// One thing a search looks for: the start of a word in a text made plain, or a pattern in the text as it is.
@@ -453,6 +457,35 @@ impl Search {
             out.push_str(&self.outline_of(&[file], NAMESAKE_LINES));
         }
         out
+    }
+
+    /// The lines of the code map, and before them the code at the best `most` of them that was not shown yet.
+    pub fn mapped(&mut self, map: &[String], most: usize) -> String {
+        let (mut code, mut used) = (Vec::new(), 0);
+        for line in map {
+            if code.len() >= most {
+                break;
+            }
+            let Some(caps) = MAPPED.captures(line) else { continue };
+            let Some(file) = self.files.iter().position(|f| *f == caps[1]) else { continue };
+            let at = caps[2].parse::<usize>().unwrap_or(0).wrapping_sub(1);
+            if at >= self.lines(file).len() {
+                continue;
+            }
+            let span = block::around(self.lines(file), at);
+            if self.seen.contains(&(file, span)) {
+                continue;
+            }
+            let text = self.show(&Ranked { file, span, lines: vec![at], kinds: 0 }, 40, 2);
+            let chars = text.chars().count();
+            if used + chars <= MAP_ROOM {
+                used += chars;
+                code.push(text);
+                self.seen.insert((file, span));
+            }
+        }
+        code.push(format!("== closest names per file\n{}", map.join("\n")));
+        code.join("\n\n")
     }
 
     /// The best functions the words hit as code, more by name. A question that shares fewer than two words with the

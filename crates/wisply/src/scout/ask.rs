@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::flash;
 use super::place::Place;
 use super::search::{LINES_MAX, Search};
 use crate::codemode::shell;
@@ -24,14 +25,17 @@ const ERR_BYTES: u64 = 16 * 1024;
 const ERR_CHARS: usize = 300;
 /// How often the helper may ask to see more code before it has to answer.
 const LOOKS: u32 = 3;
+/// So many places the code map finds are shown as code: at first, and for each time the helper asks it again.
+const MAP_CODE: (usize, usize) = (5, 3);
 
 /// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
 pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
 with numbered lines.
 
-Message 1 has the question, the files, the first hits of a plain word search and the names a code map finds closest \
-to the question. Both can be wrong or incomplete; a name that fits the question is worth a look.
+Message 1 has the question, the files, the first hits of a plain word search and what a code map finds closest in \
+meaning: the code of its best places and the names of more. Both can be wrong or incomplete; a name or a file that fits \
+the question is worth a look.
 When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
@@ -39,6 +43,7 @@ config keys the way a programmer of this project would write them, several varia
 everyday words
 - path:start-end to see these lines
 - file: path to see what a file or folder holds
+- ask: what the code does, in other words than the question (the code map finds it by meaning)
 Ask for everything you may need at once; at most 3 times.
 
 Answer in exactly this format:
@@ -97,10 +102,36 @@ pub struct Got {
 }
 
 /// The first message of a talk: the question and all Wisply found for it without a model.
-fn opening(question: &str, names: &str, hits: &str, hints: &[String], within: &str) -> String {
-    let hints: Vec<&str> = hints.iter().map(String::as_str).filter(|h| h.starts_with(within)).collect();
-    let map = if hints.is_empty() { String::new() } else { format!("\n\nCode map:\n{}", hints.join("\n")) };
+fn opening(question: &str, names: &str, hits: &str, map: &str) -> String {
+    let map = if map.is_empty() { String::new() } else { format!("\n\nCode map:\n{map}") };
     format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{map}")
+}
+
+/// What the code map found below the folder the question is about, with some of its code.
+fn mapped(search: &mut Search, mut found: Vec<String>, within: &str, code: usize) -> String {
+    found.retain(|line| line.starts_with(within));
+    if found.is_empty() { String::new() } else { search.mapped(&found, code) }
+}
+
+/// The words of a line that asks the code map.
+pub(super) fn in_words(line: &str) -> Option<&str> {
+    let (kind, words) = line.trim_start_matches([' ', '-', '*', '`']).split_once(':')?;
+    let words = words.trim_matches([' ', '`', '"']);
+    (kind.eq_ignore_ascii_case("ask") && !words.is_empty()).then_some(words)
+}
+
+/// What the helper asked for: the code map answers what is said in words, the search the rest.
+fn look(search: &mut Search, lines: &[&str], within: &str, map: impl Fn(&str) -> Vec<String>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for words in lines.iter().filter_map(|l| in_words(l)) {
+        out.push(mapped(search, map(words), within, MAP_CODE.1));
+    }
+    let rest: Vec<&str> = lines.iter().copied().filter(|l| in_words(l).is_none()).collect();
+    if !rest.is_empty() {
+        out.push(search.look(&rest));
+    }
+    out.retain(|text| !text.is_empty());
+    if out.is_empty() { "No hits.".into() } else { out.join("\n\n") }
 }
 
 /// The code map hints, as they follow the question.
@@ -290,8 +321,10 @@ fn converse(
     let (mut end, mut used) = ("none", None);
     if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
         let names = search.names();
-        let _ = input.send(message(&opening(question, &names, &hits, &near, &place.within)));
-        match talk(&mut |lines| search.look(lines), &input, &live.told, until) {
+        let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
+        let _ = input.send(message(&opening(question, &names, &hits, &map)));
+        let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
+        match talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until) {
             Ok(searches) => {
                 end = "answered";
                 if let Ok(mut seen) = live.seen.lock() {

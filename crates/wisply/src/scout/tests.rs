@@ -371,6 +371,16 @@ fn a_shortened_path_counts_when_only_one_file_ends_with_it() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn the_helper_can_ask_the_map_in_other_words() {
+    for line in ["ask: limits how often a site is asked", "- `Ask: limits how often a site is asked`"] {
+        assert_eq!(ask::in_words(line), Some("limits how often a site is asked"));
+    }
+    for line in ["ask:", "asked: again", "src/ask.rs:12-20", "fn ask", "file: src/ask.rs"] {
+        assert_eq!(ask::in_words(line), None, "{line}");
+    }
+}
+
 struct Pipe(mpsc::Sender<String>);
 
 impl Write for Pipe {

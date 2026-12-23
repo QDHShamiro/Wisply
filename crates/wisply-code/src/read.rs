@@ -12,7 +12,7 @@ use super::comments;
 use super::docs::{PART, extract_text, is_text};
 use super::extract::{CONST, Def, Reader, Ref, extract};
 use super::index::{MAX_BYTES, Times, reader_for};
-use super::model::{self, Sum};
+use super::model::{self, DIMS, Sum};
 use super::words::{bag, split_ident, usual};
 
 const MOST_THREADS: usize = 8;
@@ -115,7 +115,7 @@ struct Ways<'a> {
 
 impl<'a> Ways<'a> {
     fn new(path: &str, rows: Vec<&'a str>) -> Ways<'a> {
-        let mut sum = Sum::default();
+        let mut sum = [0.0; DIMS];
         // Folders every file of a project shares say nothing about one of them.
         let own = path.rsplit_once('.').map_or(path, |(stem, _)| stem).replace("crates/", "").replace("/src/", " ");
         model::add(&spoken(&own), &mut sum);
@@ -130,7 +130,7 @@ impl<'a> Ways<'a> {
         let lines = if def.kind == CONST { 1 } else { (def.end - def.line + 1).clamp(0, WAY_LINES) };
         for (at, row) in self.rows.iter().enumerate().skip(first).take(lines as usize) {
             let line = self.known.entry(at).or_insert_with(|| {
-                let mut line = Sum::default();
+                let mut line = [0.0; DIMS];
                 model::add(row, &mut line);
                 line
             });
