@@ -44,7 +44,10 @@ export function reset(tabId) {
     const view = views.get(tabId);
     if (!view) return {};
     views.delete(tabId);
+    const before = await inner(tabId).catch(() => null);
     await quietly(() => moveBack(tabId, view));
+    // The answer waits for the page: the next command would still read the old size.
+    if (before) await changed(tabId, before).catch(() => {});
     return {};
   });
 }
