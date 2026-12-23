@@ -35,7 +35,7 @@ function version(k, home) {
 
 function connected(v) {
   for (let i = 0; i < 120; i++) {
-    if (/^browser .*\| ext /m.test(run(v, ["status"]))) return true;
+    if ((MODE === "own" ? /^browser .*\| ext /m : new RegExp(`^browser ${MODE === "windows" ? "chrome" : "brave"} .*\\| ext `, "m")).test(run(v, ["status"]))) return true;
     sleep(500);
   }
   return false;
@@ -86,6 +86,7 @@ function useWindows(v) {
   run(v, ["reload-extension"]);
   sleep(2000);
   if (!connected(v)) throw new Error("no extension after reload in " + v.k);
+  say(run(v, ["browser", "use", "chrome"]));
 }
 
 const results = [];
@@ -148,7 +149,7 @@ fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(results, null, 1));
 for (const v of [A, B]) {
   const log = path.join(v.state, "open-steps.log");
-  if (fs.existsSync(log)) say(`steps ${v.k}:\n` + fs.readFileSync(log, "utf8"));
+  if (fs.existsSync(log)) fs.copyFileSync(log, path.join(out, `steps-${v.k}.log`));
 }
 if (MODE === "windows") kill();
 for (const v of [A, B]) run(v, ["stop"]);

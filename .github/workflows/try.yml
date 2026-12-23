@@ -67,9 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: windows, os: windows-latest, browser: chrome }
           - { mode: brave, os: ubuntu-24.04, browser: brave }
-          - { mode: own, os: ubuntu-24.04, browser: brave }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -105,6 +103,7 @@ jobs:
         run: bash scripts/ci-real.sh install ${{ matrix.browser }}
       - name: Measure
         shell: bash
+        env: { ROUNDS: "2" }
         run: node .github/try-bench.mjs ${{ matrix.mode }}
       - uses: actions/upload-artifact@v7
         if: always()
