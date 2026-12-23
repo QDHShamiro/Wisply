@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::check::{self, Key, Place, Said};
 use super::flash::{self, Def, Map};
-use super::{Search, TIMEOUT, around, ask, memory, parse, search, stats};
+use super::{NEAR_SHOWN, Search, TIMEOUT, around, ask, memory, parse, search, stats, without_helper};
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_string()).collect()
@@ -469,4 +469,15 @@ fn a_named_folder_is_searched_alone_and_its_paths_start_at_the_project() {
     assert!(src.told("x").starts_with("in ") && src.told("x").ends_with(":\nx"), "the caller stands somewhere else");
     assert_ne!(all.asked("where"), src.asked("where"), "one kept answer each");
     let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn without_a_helper_the_code_map_stands_in_and_says_so() {
+    let near: Vec<String> = (1..=20).map(|n| format!("src/f{n}.rs:{n} name{n}")).collect();
+    let text = without_helper("the claude helper failed: weekly limit", &near, "").unwrap();
+    assert!(text.starts_with("NO ANSWER: the claude helper failed: weekly limit\n"), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("  src/")).count(), NEAR_SHOWN);
+    assert!(text.contains("\n  src/f1.rs:1 name1\n"), "{text}");
+    assert_eq!(without_helper("why", &near, "docs"), None, "nothing in the folder that was asked for");
+    assert_eq!(without_helper("why", &[], ""), None);
 }
