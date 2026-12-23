@@ -133,7 +133,16 @@ async function openTab(a, tab) {
   }
   lap("load");
   if (a.lap) a.lap.add("commit@ " + nav.at.c + ", dcl@ " + nav.at.d);
-  const calm = await page(tabId, "act.settle", [300, SETTLE_MAX_MS, 0, 150], 0, 8000).catch(() => null);
+  // Trial: what the page lists and how often it changed, at times after it was readable.
+  const probe = { url: a.url, at: [] };
+  const t1 = Date.now();
+  for (const at of [0, 50, 100, 150, 200, 300, 400, 500, 650, 800, 1000, 1250, 1500, 2000, 3000]) {
+    await T.sleep(Math.max(0, at - (Date.now() - t1)));
+    const [r] = await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: () => (globalThis.__probe ? __probe() : null) }).catch(() => [null]);
+    const s = await page(tabId, "snap", [{ force: true }]).catch(() => null);
+    probe.at.push({ at, real: Date.now() - t1, p: r && r.result, lines: (s && s.lines) || [] });
+  }
+  const calm = null;
   lap("settle");
   let t = await chrome.tabs.get(tabId);
   if (nav.error && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(nav.error)) throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
@@ -153,7 +162,8 @@ async function openTab(a, tab) {
     }
   }
   if (res.error) return header(tabId, { title: t.title, url: t.url }) + "\n" + res.error;
-  return Object.assign(withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res), { calm });
+  const made = withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res);
+  return Object.assign(typeof made === "string" ? { out: made } : made, { calm: probe });
 }
 
 async function history(kind, tab) {
