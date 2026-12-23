@@ -423,9 +423,18 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("close kept tab", &["close", decoy, "--force"], ok);
 }
 
+/// Seen twice on a Mac and never again in 590 tries: this says what the page looked like.
+const LAID_OUT: &str = "JSON.stringify([location.href, document.readyState, matchMedia('print').matches, innerWidth, \
+     innerHeight, ...[...document.querySelectorAll('h1,button')].map((e) => { const r = e.getBoundingClientRect(); \
+     return [e.tagName, r.x, r.y, r.width, r.height, e.checkVisibility()] })])";
+
 /// A page whose policy refuses `eval`.
 fn strict_page(r: &mut Run, url: &str) {
-    r.step("open a strict page", &["open", url], |o, e| !e && o.contains("Strict page"));
+    let out = r.step("open a strict page", &["open", url], |o, e| !e && o.contains("Strict page"));
+    if !out.contains("Strict page") {
+        let probe = run(r.d, r.ctx, &["js", LAID_OUT]);
+        r.row(format!("DIAG {:<26} | {probe}", "page without its heading"));
+    }
     r.step("snap on a strict page", &["snap"], |o, e| !e && o.contains("button \"Strict button\""));
     r.step("js on a strict page", &["js", "document.title"], |o, _| o.trim() == "Strict");
     r.step("js sees the page's variables there", &["js", "pageVar.list.map(x => x * 2)"], |o, _| o.trim() == "[2,4,6]");

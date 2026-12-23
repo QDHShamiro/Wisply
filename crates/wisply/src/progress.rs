@@ -363,7 +363,7 @@ fn busy(home: &Path, event: &Value, key: &str, now: u64) -> Option<u64> {
     asked::live(Path::new(event["transcript_path"].as_str()?), prompt, now).then_some(since)
 }
 
-fn switched(file: &Path, key: &str) -> Option<bool> {
+pub fn switched(file: &Path, key: &str) -> Option<bool> {
     serde_json::from_slice::<Value>(&fs::read(file).ok()?).ok()?[key].as_bool()
 }
 

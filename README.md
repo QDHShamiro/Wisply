@@ -380,6 +380,20 @@ says what it would cost and that `/clear` is cheaper. Send it again and it goes 
 background sessions, headless runs and bare commands are never held back. `wisply config coldcache off` turns it off.
 The status line shows the same number: `$0.08/step` while the cache is warm, `cold $1.58` once it expired.
 
+### Helpers that wait cheaper
+
+The prompt cache of a helper (subagent) lives five minutes. A build or test it waits on for longer makes it pay its whole
+context again. Wisply ends that wait after four minutes: Claude Code moves the command to the background, where it runs
+on, and the helper is back while its context is still cached. Your own chat keeps its cache for an hour and is not
+touched. `wisply config helper_wait off` turns it off. Claude Code only, as no other AI tells a hook which helper calls.
+
+### Shorter summaries
+
+When a chat gets too long, Claude Code sums it up and sends that summary again with every request that follows. Wisply asks
+for about half the length: your requests, rules, numbers, paths and open points stay word for word, code and the story of
+solved errors go. Measured with Haiku 5.5, two runs each: 43 % shorter, 18 of 18 questions about the chat right with and
+without it. What you write after `/compact` comes first. `wisply config short_summary off` turns it off. Claude Code only.
+
 ## Sonnet codes, Opus advises
 
 Running everything on the biggest model is expensive. One command sets up a cheaper split for Claude Code:
@@ -438,6 +452,7 @@ Every request sends the skill list, the text of every tool and your memory files
 its share of the cost:
 
 ```
+wisply lean spent            # where your tokens went, helpers included (or: spent 3 for three days)
 wisply lean                  # read-only: what could go, and what it costs you now
 wisply lean apply skills     # one group: skills, connectors, tools, effort, compact, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)

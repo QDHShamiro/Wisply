@@ -1,3 +1,4 @@
+mod brief;
 mod browsers;
 mod call;
 mod client;
@@ -44,6 +45,7 @@ mod v2;
 #[cfg(windows)]
 mod voice;
 mod waitfor;
+mod waits;
 
 use std::env;
 use std::process::ExitCode;

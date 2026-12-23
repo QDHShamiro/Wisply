@@ -128,6 +128,8 @@ fn defaults() -> Map<String, Value> {
         ("coach", json!(true)),
         ("coldcache", json!(true)),
         ("quickstatus", json!(true)),
+        ("helper_wait", json!(true)),
+        ("short_summary", json!(true)),
         ("auto", json!(true)),
         ("auto_port", json!(47851)),
         ("auto_pick", json!(true)),

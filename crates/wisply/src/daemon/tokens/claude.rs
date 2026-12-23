@@ -241,7 +241,11 @@ fn report(sessions: &[Vec<Req>], days: i64) -> String {
     s.ctxs.sort_unstable();
     let ctx = s.ctx as f64;
     let mut lines = vec![
-        format!("{title}: {} requests in {} sessions (subagents not counted)", commas(s.requests), s.sessions),
+        format!(
+            "{title}: {} requests in {} sessions (without helpers; with them: wisply lean spent)",
+            commas(s.requests),
+            s.sessions
+        ),
         format!(
             "context read: {} tokens, ~{} per request (half of all requests above {})",
             short(ctx),
@@ -255,7 +259,7 @@ fn report(sessions: &[Vec<Req>], days: i64) -> String {
             pct(s.out as f64 * W_OUT)
         ),
         format!(
-            "output {} tokens: ~{}% thinking. Claude Code keeps thinking in the context, so later requests read it again",
+            "output {} tokens, ~{}% of them thinking. Claude Code keeps thinking in the context, so later requests read it again",
             short(s.out as f64),
             (100 * s.think).div_euclid(s.out.max(1))
         ),
