@@ -29,6 +29,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
+        docs <library>[@version] [\"question\"] [--from npm|pip|cargo|maven|go] [--max N] [--offline] (in your project's version)
 apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w3>   clip [set \"text\"]   shot w3|screen --seconds 10 (mp4)
         snap|click|type|press|scroll|drag|read|shot ... w3 (or app:Name)   wait \"text\" --on app [--gone]
 chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply <w5|\"@Name\"> \"text\" [--wait] [--yes]

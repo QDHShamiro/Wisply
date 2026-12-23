@@ -12,7 +12,7 @@ More than one step = one `wisply codemode --file x.js` (MCP: `code`): look, deci
 
 ## Cheapest first
 1. `Wisply skill|routine fits ...` in the prompt, or done before: `wisply run <name or words> k=v`. Orders (send, play, open): `wisply go "schreib Anna hi"`, `--dry` previews.
-2. Public page: `read <url> [-q "question"]` (no browser, PDFs). Question: `research "q" "q en"`. Data: `fetch <url> --pick a.b`, `net`.
+2. Public page: `read <url> [-q "question"]` (no browser, PDFs). Question: `research "q" "q en"`. Library or API: `docs <library> "question"` (the version of this project). Data: `fetch <url> --pick a.b`, `net`.
 3. `open <url> -f "a|b"` finds, `--text` reads, plain is the first look.
 4. `-f "word"` on an action shows its result: `click "Merge" -f merged`. Then `snap -f`, `text -f`, `shot` last. A repeated `snap` lists changes (`--full` all).
 5. Waiting: `wait "text" --reload 15s --timeout 10m`, CI: `wait ci`, a command: `wait until "cmd"`. Never a sleep loop.

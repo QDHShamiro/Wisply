@@ -94,7 +94,7 @@ pub const WEB_ONLY: &[&str] = &[
     "cookies",
     "storage",
 ];
-const MORE: &[&str] = &["read", "research", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
+const MORE: &[&str] = &["read", "research", "docs", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
     "more",
     "peek",

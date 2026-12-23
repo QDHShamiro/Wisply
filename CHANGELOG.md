@@ -33,6 +33,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   weekly plan limit is used. With a key and a monthly budget of yours (`credits key openai --clipboard`, `credits budget
   openai 20`, `credits on openai`) the runs that Wisply starts use that credit first and your plan after it. Without a
   budget no key is ever used, sessions you start by hand are never touched.
+- `wisply docs <library> "question"`: what the documentation of a library says, in the version your project uses. It reads
+  the files npm, cargo, pip, Maven, Gradle or Go already keep on your PC, else the package from its registry, and asks
+  the library's own site (`llms.txt`) when those do not answer. No key and no AI model.
 - Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides

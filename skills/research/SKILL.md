@@ -5,6 +5,7 @@ description: Answers web questions with `wisply research` (10 engines, best pass
 
 # Research
 
+0. How to use a library: `wisply docs <library> "question"` first, it answers in the version this project uses, often without the network.
 1. `wisply research "question" "same in English"`: two wordings in one call. It lists up to 5 sources with date and the passages around your words, then what several of them say.
 2. Enough: answer and name the source URLs. Not enough:
    - one source: `wisply read <url> -q "question"` (the parts that fit) or `-f "word|other"` (the lines); PDFs too, no login

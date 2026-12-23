@@ -10,6 +10,7 @@ mod claude;
 pub(crate) mod config;
 mod ctx;
 mod desk;
+mod docs;
 mod doctor;
 mod ext;
 mod flow;
