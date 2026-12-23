@@ -56,6 +56,9 @@ const COMMON: &[&str] = &[
 /// A method can be called by its name alone in the type that has it.
 const BARE_CALLS: &[&str] = &["java", "kotlin", "scala", "csharp", "cpp", "swift", "dart", "ruby"];
 
+/// Here a dot reaches a member and never into a module.
+const DOT_IS_MEMBER: &[&str] = &["rust", "c", "cpp", "php"];
+
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("pattern")
 }
@@ -161,6 +164,9 @@ pub enum Kind {
     Local { page: usize, fun: usize },
 }
 
+/// Variables with their type: where, the variable, the type.
+type Typed = Vec<(usize, String, String)>;
+
 /// A definition, by its page and its number there.
 pub type At = (usize, usize);
 
@@ -171,6 +177,8 @@ pub fn def(pages: &[Page], at: At) -> &Found {
 pub fn kind_of(pages: &[Page], at: At) -> Kind {
     let d = def(pages, at);
     match d.what {
+        // Its name is the one of the type.
+        What::Method if d.maker => Kind::Free,
         What::Method | What::Field => Kind::Member,
         What::Variable => Kind::Local { page: at.0, fun: d.inside.unwrap_or(WHOLE_FILE) },
         _ => Kind::Free,
@@ -205,11 +213,12 @@ fn homes(pages: &[Page], name: &str) -> usize {
 /// The definitions that are one thing together: overloads, a method and the ones that override it, a variable that
 /// is declared twice in its function.
 pub fn groups(pages: &[Page], picks: &[At]) -> Vec<Vec<At>> {
+    let makes = |a: &Found, b: &Found| a.maker && b.what == What::Type && b.start <= a.start && a.end <= b.end;
     let same = |a: At, b: At| {
         let (x, y) = (def(pages, a), def(pages, b));
         match (kind_of(pages, a), kind_of(pages, b)) {
             (Kind::Local { page: p, fun: f }, Kind::Local { page: q, fun: g }) => p == q && f == g,
-            (Kind::Free, Kind::Free) => a.0 == b.0 && x.parent == y.parent,
+            (Kind::Free, Kind::Free) => a.0 == b.0 && (x.parent == y.parent || makes(x, y) || makes(y, x)),
             (Kind::Member, Kind::Member) if kin(pages[a.0].lang) != kin(pages[b.0].lang) => false,
             (Kind::Member, Kind::Member) if x.parent == y.parent => a.0 == b.0 || homes(pages, &x.parent) < 2,
             (Kind::Member, Kind::Member) => linked(pages, &x.parent, &y.parent),
@@ -266,7 +275,7 @@ pub struct Aim<'a> {
     /// The same for other things of this name and sort.
     others: HashSet<String>,
     alone: bool,
-    typed: RefCell<HashMap<usize, Vec<(usize, String, String)>>>,
+    typed: RefCell<HashMap<usize, Typed>>,
 }
 
 fn modules_of(page: &Page) -> Vec<String> {
@@ -444,7 +453,7 @@ impl<'a> Aim<'a> {
             Role::Both(_) | Role::Plain => {}
         }
         if let Some(last) = id.before.last() {
-            return self.reached(page, id, last, what);
+            return self.reached(at, id, last, what);
         }
         if (id.leads && what != What::Type) || (id.typed && what != What::Type) || self.is_hidden(page, id) {
             return Says::Other;
@@ -453,8 +462,12 @@ impl<'a> Aim<'a> {
     }
 
     /// `store::load`, `store.load`: only with the name of its module before it.
-    fn reached(&self, page: &Page, id: &Id, last: &str, what: What) -> Says {
+    fn reached(&self, at: usize, id: &Id, last: &str, what: What) -> Says {
+        let page = &self.pages[at];
         let sure = if self.alone { Says::Sure } else { Says::Unsure };
+        if !id.path && (DOT_IS_MEMBER.contains(&page.lang) || self.is_variable(at, id, last)) {
+            return Says::Other;
+        }
         if self.modules.contains(last) && !self.others.contains(last) {
             return Says::Sure;
         }
@@ -480,6 +493,13 @@ impl<'a> Aim<'a> {
         // `dev.shop.Store` in Java, `Outer.Inner`.
         let whole = what == What::Type && page.text.get(id.start..id.end).is_some() && self.owned.words.contains(last);
         if alias || whole { sure } else { Says::Other }
+    }
+
+    /// `store.load()` after `store = Store()`: the variable, also where a module has the same name. Go's types are
+    /// read loosely, so there the project has to have the type.
+    fn is_variable(&self, at: usize, id: &Id, word: &str) -> bool {
+        let known = |of: &String| self.pages[at].lang != "go" || homes(self.pages, of) > 0;
+        self.type_of(at, id, word).is_some_and(|of| known(&of))
     }
 
     /// Is it one of the types that have this member, or one that takes it over from them?
@@ -578,8 +598,8 @@ impl<'a> Aim<'a> {
     }
 }
 
-/// Every variable whose type the file names: where, the variable, the type.
-fn types_in(page: &Page) -> Vec<(usize, String, String)> {
+/// Every variable whose type the file names.
+fn types_in(page: &Page) -> Typed {
     let mut out = Vec::new();
     let mut add = |at: usize, name: &str, of: &str| {
         let of = last_word(of);
