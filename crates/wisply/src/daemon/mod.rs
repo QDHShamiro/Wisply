@@ -402,6 +402,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     let _ = link.send(&bytes);
     drop(link);
     if res.stop {
+        media::tools::end_helpers();
         process::exit(0);
     }
 }
