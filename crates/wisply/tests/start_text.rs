@@ -15,7 +15,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
 /// Characters of startup, resume, compact and clear for this home with release 5.9.0's code, and the most they may
 /// have now.
 const BEFORE: [usize; 4] = [4167, 4167, 4194, 6581];
-const BUDGET: [usize; 4] = [4000, 2400, 4200, 5200];
+const BUDGET: [usize; 4] = [3600, 2050, 3650, 5250];
 
 const GLOBAL_PINS: [&str; 10] = [
     "Answer in German when the user writes German",
@@ -350,6 +350,7 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
             assert!(text.contains(task), "{name} misses the to-do {task}: {text}");
         }
     }
+    assert!(compact.contains("\n  - src/export.rs") && clear.contains("\n  - src/export.rs"), "{compact}\n{clear}");
     // A resumed session has the rules for how to work above; every other start says them.
     for (name, text) in [("startup", &startup), ("compact", &compact), ("clear", &clear)] {
         for rule in ["Several steps go in one call: ", "wisply scout \"<question", "Answers to the user: "] {

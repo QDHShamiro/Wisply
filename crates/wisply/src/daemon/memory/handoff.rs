@@ -41,6 +41,7 @@ enum Next {
 /// How much of each part a handoff keeps.
 struct Room {
     goal: usize,
+    latest: usize,
     requests: usize,
     request: usize,
     answers: usize,
@@ -57,6 +58,7 @@ struct Room {
 
 const ALL: Room = Room {
     goal: 260,
+    latest: 260,
     requests: 4,
     request: 140,
     answers: 5,
@@ -72,6 +74,7 @@ const ALL: Room = Room {
 };
 const AFTER_CLEAR: Room = Room {
     goal: 200,
+    latest: 200,
     requests: 2,
     request: 100,
     answers: 3,
@@ -85,7 +88,7 @@ const AFTER_CLEAR: Room = Room {
     commands: 3,
     command: 100,
 };
-const AFTER_SUMMARY: Room = Room { goal: 160, requests: 0, answers: 3, answer: 100, ..ALL };
+const AFTER_SUMMARY: Room = Room { goal: 120, latest: 160, requests: 0, answers: 2, answer: 80, ..ALL };
 
 pub struct Early {
     pub title: String,
@@ -141,7 +144,7 @@ fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
     line(GOAL, goal, room.goal, &mut out);
     bullets("Requests since then:", newest(&between, room.requests), room.request, &mut out);
     if !is_goal(latest) {
-        line(LATEST, latest, room.goal, &mut out);
+        line(LATEST, latest, room.latest, &mut out);
     }
     bullets("Your answers to questions:", &answers, QUESTION_CHARS + room.answer + 4, &mut out);
     if next == Next::Summary {
@@ -160,6 +163,15 @@ fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
     }
     let text = out.join("\n");
     if text.chars().count() <= HARD_CAP { text } else { text.chars().take(HARD_CAP).collect() }
+}
+
+/// Files under the session's own folder are named from there: whoever reads this works in that folder.
+pub fn from_folder(text: &str, cwd: &str) -> String {
+    let root = cwd.trim_end_matches(['/', '\\']);
+    if root.is_empty() {
+        return text.to_string();
+    }
+    text.replace(&format!("  - {root}/"), "  - ").replace(&format!("  - {root}\\"), "  - ")
 }
 
 pub fn from_transcript(path: &Path, todos: &[String]) -> String {
@@ -249,7 +261,7 @@ fn slot(cwd: &str) -> String {
 
 pub fn save_cleared(home: &Path, cwd: &str, sid: &str, transcript: &Path) {
     let told = compose(&ledger::advance(home, sid, transcript, None), &[], Next::Cleared);
-    save(home, &slot(cwd), &told.replacen(HEAD, CLEAR_HEAD, 1));
+    save(home, &slot(cwd), &from_folder(&told, cwd).replacen(HEAD, CLEAR_HEAD, 1));
 }
 
 pub fn take_cleared(home: &Path, cwd: &str) -> Option<String> {
