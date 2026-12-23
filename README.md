@@ -1121,7 +1121,8 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 
 - Firefox has no `debugger` extension API: Wisply clicks and types there with page events, not real input. A few pages
   tell the two apart. Its add-on is loaded as a temporary one for now
-  ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
+  ([docs/browsers.md](docs/browsers.md)). Safari is
+  steered on a Mac without any add-on, with a few limits (same page). No iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.
 - Linux: everything works on X11 and is tested there on every push. Under Wayland the basics work (AT-SPI, ydotool,

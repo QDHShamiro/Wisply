@@ -12,6 +12,8 @@ use wisply_pc::{Pc, notify, plat};
 use super::{Daemon, Out, game};
 
 const OFF_CHECK: Duration = Duration::from_secs(10);
+/// A look costs some 14 ms of CPU. Only a running game that Wisply makes room for needs one at every tick.
+const CALM_TICKS: u64 = 2;
 
 static PC: OnceLock<Mutex<Pc>> = OnceLock::new();
 
@@ -21,6 +23,11 @@ fn make(home: &Path) -> Mutex<Pc> {
 
 fn lock(home: &Path) -> MutexGuard<'static, Pc> {
     PC.get_or_init(|| make(home)).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn nap(cfg: &Config, playing: &str) -> Duration {
+    let ticks = if cfg.act && !playing.is_empty() { 1 } else { CALM_TICKS };
+    Duration::from_secs(cfg.tick_secs.saturating_mul(ticks))
 }
 
 pub fn start(home: PathBuf) {
@@ -37,7 +44,7 @@ pub fn start(home: PathBuf) {
             if tick.is_err() {
                 eprintln!("wisply pc: a check failed, see the panic above");
             }
-            thread::sleep(Duration::from_secs(cfg.tick_secs));
+            thread::sleep(nap(&cfg, &playing));
         }
     });
 }
@@ -91,4 +98,18 @@ pub fn facts(home: &Path) -> Facts {
 
 pub fn sample(home: &Path) -> Option<wisply_pc::model::Sample> {
     lock(home).last.as_ref().map(|v| v.sample.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_game_that_wisply_makes_room_for_is_watched_at_every_tick() {
+        let mut cfg = Config { act: true, tick_secs: 5, ..Config::default() };
+        assert_eq!(nap(&cfg, "minecraft").as_secs(), 5);
+        assert_eq!(nap(&cfg, "").as_secs(), 10);
+        cfg.act = false;
+        assert_eq!(nap(&cfg, "minecraft").as_secs(), 10);
+    }
 }

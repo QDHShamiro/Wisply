@@ -24,6 +24,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   pages with a strict content policy. All of that needed another browser before.
 - `wisply drag` moves cards that use the browser's own drag and drop (boards, sortable lists, upload areas), also to a
   target outside the window.
+- Safari on a Mac: `wisply browser use safari` steers the Safari you already use, with its logins and without an add-on.
+  Safari and macOS ask for permission once. What Apple does not allow from outside (`pdf`, frames of another site,
+  hidden cookies) is listed in [docs/browsers.md](docs/browsers.md).
 - `wisply setup firefox` installs the add-on signed by Mozilla when the release has one: it stays after a restart and
   updates by itself. `wisply doctor` says which of the two kinds is in use.
 
@@ -40,6 +43,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   single-file program unpacks itself again at every start. The page of a video is read once or twice instead of up to
   four times, a page without captions is not asked for them again, and the text in the pictures is read while the sound
   is still being worked on. An older copy is exchanged by itself after the next link, never while a game runs.
+- Wisply needs less CPU while nothing happens: it looks at the PC every 10 s instead of every 5 s unless it is making
+  room for a game, and the listener for the phone app looks 3 times a second instead of 33 when nobody calls.
 - When a video site stops working, Wisply looks for a newer yt-dlp by itself, at most once a day, and tries again.
 - `wisply selftest` also checks `drag`, `console`, `cookies` and `pdf`, and keeps the whole answer of every failed check
   in `~/.wisply/out/selftest-fails.txt`.
