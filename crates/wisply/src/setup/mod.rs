@@ -520,10 +520,11 @@ fn missing(name: &str, found: &[&str]) -> Option<String> {
     }
     let page = crate::browsers::page(&name);
     Some(if name == "safari" {
-        format!(
-            "{name} does not work with Wisply: it needs a Chromium browser (Brave, Chrome, Edge, Opera, Vivaldi ...) \
-             or Firefox"
-        )
+        if cfg!(target_os = "macos") {
+            format!("safari needs no extension: wisply browser use safari ({})", crate::browsers::SAFARI_ONCE)
+        } else {
+            "safari runs on a Mac only".into()
+        }
     } else if crate::browsers::get(&name).is_some() {
         format!("{name} was not found on this computer: install it, or if it is there, load the extension at {page}")
     } else {
@@ -659,7 +660,8 @@ mod tests {
         assert_eq!(missing("brave", &found), None);
         assert_eq!(missing("Edge", &found), None);
         assert!(missing("opera-gx", &found).unwrap().contains("opera://extensions/"));
-        assert!(missing("safari", &found).unwrap().contains("does not work"));
+        let safari = if cfg!(target_os = "macos") { "wisply browser use safari" } else { "on a Mac only" };
+        assert!(missing("safari", &found).unwrap().contains(safari));
         assert!(missing("firefox", &found).unwrap().contains("about:debugging"));
         assert!(missing("thorium", &found).unwrap().contains("chrome://extensions/"));
     }

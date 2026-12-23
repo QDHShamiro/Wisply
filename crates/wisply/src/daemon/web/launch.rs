@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use wisply_core::{Call, Fail};
 
-use super::super::hosts::{Host, OWN};
+use super::super::hosts::{Host, OWN, SAFARI};
 use super::super::{Daemon, config};
 use super::{secs, wake};
 
@@ -16,6 +16,7 @@ const BROWSER_START_WAIT: f64 = 20.0;
 // A virus scanner can hold a program file it has never seen for well over
 // ten seconds on its first start, which is every start after an update.
 const OWN_START_WAIT: f64 = 45.0;
+const SAFARI_START_WAIT: f64 = 15.0;
 const RUNNING_WAIT: f64 = 6.0;
 // The extension of an open browser looks for the daemon every 30 seconds.
 const SILENT_AFTER: f64 = 35.0;
@@ -83,7 +84,9 @@ pub fn none_line(d: &Daemon) -> String {
             lacks => ("connected", "no screen here, so no window can open", lacks),
         }
     } else if own_ready(d) {
-        ("open", "Wisply's own starts by itself when it is needed", None)
+        let safari = safari_here(&browser_pref(d));
+        let why = if safari { "Safari" } else { "Wisply's own" };
+        return format!("browser none open ({why} starts by itself when it is needed)");
     } else if let Some(name) = wake::asleep(&browser_pref(d)) {
         return format!("browser none connected ({name} is open, the next web command wakes its extension)");
     } else {
@@ -95,7 +98,36 @@ pub fn none_line(d: &Daemon) -> String {
 
 fn own_ready(d: &Daemon) -> bool {
     let pref = browser_pref(d);
-    (pref == "auto" || pref == OWN) && !no_screen() && !own_failed() && own_exe().is_some()
+    let own = (pref == "auto" || pref == OWN) && !no_screen() && !own_failed();
+    (own || safari_here(&pref)) && own_exe().is_some()
+}
+
+fn safari_here(pref: &str) -> bool {
+    cfg!(target_os = "macos") && pref == SAFARI
+}
+
+fn no_mac() -> Fail {
+    Fail::hint("Safari runs on a Mac only", "wisply browser use auto")
+}
+
+/// Safari takes no extension: the program of Wisply's own browser steers it from outside.
+fn safari(d: &Daemon) -> Result<Arc<Host>, Fail> {
+    if !safari_here(SAFARI) {
+        return Err(no_mac());
+    }
+    let find = || d.hosts.branded(SAFARI);
+    if let Some(host) = find() {
+        return Ok(host);
+    }
+    let _one_start = STARTING.lock();
+    if let Some(host) = find() {
+        return Ok(host);
+    }
+    let exe =
+        own_exe().ok_or_else(|| Fail::hint("the part of Wisply that steers Safari is missing", "wisply setup"))?;
+    crate::spawn::detached(&exe, &["--safari"], exe.parent().unwrap_or(d.home.as_path()), &d.home.join("daemon.log"));
+    wait_host(SAFARI_START_WAIT, find)
+        .ok_or_else(|| Fail::hint("the part of Wisply that steers Safari did not start", "wisply doctor"))
 }
 
 fn own_failed() -> bool {
@@ -148,12 +180,15 @@ wisply browser show | hide | use <name>|auto | list | add <name> <exe> [extensio
             Ok("ok (hidden)".into())
         }
         "list" => {
-            let lines: Vec<String> = browsers::order()
+            let mut lines: Vec<String> = browsers::order()
                 .iter()
                 .map(|n| {
                     format!("{n}: {}", browser_exe(n).map_or("not found".to_string(), |p| p.display().to_string()))
                 })
                 .collect();
+            if safari_here(SAFARI) {
+                lines.push("safari: needs no extension (wisply browser use safari)".into());
+            }
             Ok(lines.join("\n"))
         }
         "add" => {
@@ -172,14 +207,18 @@ wisply browser show | hide | use <name>|auto | list | add <name> <exe> [extensio
         }
         "use" => {
             let name = c.pos.get(1).map(|n| n.to_lowercase()).unwrap_or_default();
-            if name != "auto" && name != OWN && !browsers::order().contains(&name.as_str()) {
+            if name == SAFARI && !safari_here(&name) {
+                return Err(no_mac());
+            }
+            if !["auto", OWN, SAFARI].contains(&name.as_str()) && !browsers::order().contains(&name.as_str()) {
                 return Err(Fail::hint(
                     "browser use needs a name",
                     format!("one of: auto, {OWN}, {}", browsers::order().join(", ")),
                 ));
             }
             config::command(&d.home, &["browser".to_string(), name.clone()])?;
-            Ok(format!("ok (browser = {name})"))
+            let once = if name == SAFARI { format!("\n{}", browsers::SAFARI_ONCE) } else { String::new() };
+            Ok(format!("ok (browser = {name}){once}"))
         }
         "login" => Err(Fail::hint("login is its own command", "wisply login (or wisply login list)")),
         other => Err(Fail::hint(
@@ -206,6 +245,9 @@ pub fn ensure_host(d: &Daemon) -> Result<Arc<Host>, Fail> {
         && let Some(host) = own_host(d, &[])
     {
         return Ok(host);
+    }
+    if pref == SAFARI {
+        return safari(d);
     }
     if pref == OWN {
         return Err(no_own(d.hosts.other().map(|h| h.brand.clone()).as_deref()));
