@@ -59,7 +59,8 @@ const ASK_NOISE: &str = "the and for with from this that into over under not are
 const LINKS: &[&str] = &[
     "before", "after", "when", "while", "with", "for", "of", "from", "in", "by", "using", "that", "which", "so", "to",
 ];
-const LINKED: f32 = 0.6;
+const LINKED: f32 = 0.8;
+const MOST_TERMS: usize = 24;
 
 static ASK_STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| ASK_NOISE.split_whitespace().collect());
 static STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| NOISE.split_whitespace().collect());
@@ -178,7 +179,7 @@ pub fn query_terms(text: &str) -> Vec<(String, f32)> {
             }
         }
     }
-    terms.truncate(10);
+    terms.truncate(MOST_TERMS);
     terms
 }
 

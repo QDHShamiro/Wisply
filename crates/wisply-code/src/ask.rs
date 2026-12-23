@@ -16,6 +16,8 @@ const OUTLINE_MAX: usize = 80;
 const SIG: usize = 110;
 const BODY_MAX: i64 = 150;
 const EMBED_LINES: i64 = 30;
+/// The kind of a Markdown heading.
+pub(crate) const SECTION: &str = "section";
 pub const MEANT: &[&str] = &[
     "function",
     "method",
@@ -75,6 +77,16 @@ pub(crate) fn syms(db: &Connection, sql: &str, args: impl rusqlite::Params) -> r
 pub(crate) fn place(s: &Sym) -> String {
     let within = if s.parent.is_empty() { String::new() } else { format!(" in {}", s.parent) };
     format!("  {}:{} {} {}{within}", s.path, s.line, s.kind, s.name)
+}
+
+/// One file of an answer: `path:12 load, 40 Store.save`.
+fn row(names: &[&Sym]) -> String {
+    let named = names.iter().map(|s| match s.parent.as_str() {
+        parent if !parent.is_empty() && s.kind != SECTION => format!("{} {parent}.{}", s.line, s.name),
+        _ => format!("{} {}", s.line, s.name),
+    });
+    let path = names.first().map_or("", |s| s.path.as_str());
+    format!("  {path}:{}", named.collect::<Vec<_>>().join(", "))
 }
 
 impl Index {
@@ -303,16 +315,13 @@ impl Index {
     }
 
     pub fn by_name(&mut self, text: &str, why: &str) -> rusqlite::Result<String> {
-        let hits = self.lex()?.search(text, LIMIT as usize);
-        if hits.is_empty() {
+        let files = self.lex()?.search(text);
+        if files.is_empty() {
             return Ok(format!("{why}; no names contain those words either"));
         }
-        let mut lines = vec![format!("{why}, names with those words:")];
-        lines.extend(hits.iter().map(|s| place(s)));
-        Ok(lines.join(
-            "
-",
-        ))
+        let mut lines = vec![format!("{why}, per file the lines of its names:")];
+        lines.extend(files.iter().map(|names| row(names)));
+        Ok(lines.join("\n"))
     }
 
     pub fn meant_total(&self) -> rusqlite::Result<i64> {
