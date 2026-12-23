@@ -162,8 +162,8 @@ const run = (ms) => {
         for (const t of timers) if (t && clock >= t.next) (t.next += t.every), t.f();
     }
 };
-const wait = (quiet, max, first) => {
-    const p = __lt.read.settle(quiet, max, first);
+const wait = (quiet, max, first, loaded, live) => {
+    const p = __lt.read.settle(quiet, max, first, loaded, live);
     while (!p.value) run(5);
     return p.value.ms + (p.value.changed ? " changed" : " calm");
 };
@@ -272,6 +272,15 @@ fn what_an_action_sets_in_motion_is_waited_for() {
     assert_eq!(after_two_seconds(class, ACTION), "150 changed", "another kind of change of the moving element");
     let again = "every(50, 5, 1000, () => attr(it, 'style')); every(50, 4505, 4900, () => attr(it, 'style'))";
     assert_eq!(after_two_seconds(again, &format!("run(2500); {ACTION}")), "475 changed", "a pause starts it anew");
+}
+
+#[test]
+fn a_loaded_page_needs_less_calm() {
+    let open = "wait(300, 1500, 0, 50, true)";
+    assert_eq!(after_two_seconds("", open), "50 calm");
+    let loads = "document.readyState = 'interactive'; setInterval(() => (document.readyState = 'complete'), 100)";
+    assert_eq!(after_two_seconds("", &format!("{loads}; {open}")), "150 calm", "counted from the load on");
+    assert_eq!(after_two_seconds("", &format!("{loads}; wait(300, 1500, 0, 50)")), "300 calm", "only if asked for");
 }
 
 #[test]
