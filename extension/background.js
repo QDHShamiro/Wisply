@@ -95,7 +95,6 @@ function laps() {
     done.push(name + " " + Math.round(n - t));
     t = n;
   };
-  lap.add = (s) => done.push(s);
   lap.text = () => done.join(", ");
   return lap;
 }
@@ -119,6 +118,7 @@ async function openTab(a, tab) {
   lap("tab");
   await C.attach(tabId).catch(() => {});
   lap("attach");
+  const went = performance.now();
   const going = T.navigate(tabId, a.url, LOAD_MS, LOADING_WAIT_MS);
   going.catch(() => {});
   let nav;
@@ -132,30 +132,7 @@ async function openTab(a, tab) {
     }
   }
   lap("load");
-  if (a.lap) a.lap.add("commit@ " + nav.at.c + ", dcl@ " + nav.at.d);
-  // Trial: a trace of the page every 25 ms and what it lists at some of those times.
-  const probe = { url: a.url, snaps: [], trace: [] };
-  const run = async (func) => ((await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func }).catch(() => [null]))[0] || {}).result;
-  await page(tabId, "act.settle", [0, 0], 0, 8000).catch(() => {});
-  await run(() => {
-    const sel = "a[href],button,input,select,textarea,summary,h1,h2,h3,h4,dialog,iframe,[role],[onclick],[tabindex]";
-    const t0 = (globalThis.__t0 = Date.now()), out = (globalThis.__tr = []);
-    const tick = () => {
-      out.push([Date.now() - t0, __probe().news, document.querySelectorAll(sel).length, document.readyState === "complete" ? 1 : 0, (document.body ? document.body.innerText.length : 0)]);
-      if (Date.now() - t0 < 2600) setTimeout(tick, 25);
-    };
-    tick();
-  });
-  const t1 = Date.now();
-  for (const at of [0, 80, 160, 250, 350, 450, 600, 800, 1000, 1250, 1500, 2000]) {
-    await T.sleep(Math.max(0, at - (Date.now() - t1)));
-    const t = await run(() => Date.now() - globalThis.__t0);
-    const s = await page(tabId, "snap", [{ force: true, say: true }]).catch(() => null);
-    probe.snaps.push({ t, lines: (s && s.lines) || [] });
-  }
-  await T.sleep(Math.max(0, 2650 - (Date.now() - t1)));
-  probe.trace = await run(() => globalThis.__tr);
-  const calm = null;
+  const calm = await calmOnOpen(tabId, performance.now() - went);
   lap("settle");
   let t = await chrome.tabs.get(tabId);
   if (nav.error && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(nav.error)) throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
@@ -175,8 +152,24 @@ async function openTab(a, tab) {
     }
   }
   if (res.error) return header(tabId, { title: t.title, url: t.url }) + "\n" + res.error;
-  const made = withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res);
-  return Object.assign(typeof made === "string" ? { out: made } : made, { calm: probe });
+  return withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res);
+}
+
+// `open` answers about 2 s after it was asked, however lively the page is, but gives it 0.4 s after it could be read.
+const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 600;
+
+// A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while.
+// Without chrome.debugger nobody sees what it fetches, so such a browser gives it 150 ms.
+async function calmOnOpen(tabId, spent) {
+  const max = Math.max(LEAST_MS, Math.min(SETTLE_MAX_MS, OPEN_MS - spent));
+  let ms = 0, changed = false;
+  for (;;) {
+    const calm = await page(tabId, "act.settle", [300, max - ms, 0, C.CDP ? 50 : 150, true], 0, 8000).catch(() => null);
+    if (!calm) return null;
+    ms += calm.ms;
+    changed = changed || calm.changed;
+    if (ms >= Math.min(max - 30, FETCHING_MS) || !C.busy(tabId)) return { ms, changed, max };
+  }
 }
 
 async function history(kind, tab) {

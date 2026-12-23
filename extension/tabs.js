@@ -294,12 +294,12 @@ export async function groupTabs(label) {
 }
 
 export function watchNav(tabId) {
-  const st = { started: false, committed: false, dcl: false, done: false, error: null, spa: false, at: {}, t: Date.now() };
+  const st = { started: false, committed: false, dcl: false, done: false, error: null, spa: false };
   const mine = (d) => d.tabId === tabId && d.frameId === 0;
   const on = {
     onBeforeNavigate: (d) => { if (mine(d)) st.started = true; },
-    onCommitted: (d) => { if (mine(d)) { st.started = true; st.committed = true; st.at.c = Date.now() - st.t; } },
-    onDOMContentLoaded: (d) => { if (mine(d)) { st.dcl = true; st.at.d = Date.now() - st.t; } },
+    onCommitted: (d) => { if (mine(d)) { st.started = true; st.committed = true; } },
+    onDOMContentLoaded: (d) => { if (mine(d)) st.dcl = true; },
     onCompleted: (d) => { if (mine(d)) { st.dcl = true; st.done = true; } },
     onErrorOccurred: (d) => { if (mine(d) && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(d.error)) { st.error = d.error; st.dcl = true; st.done = true; } },
     onHistoryStateUpdated: (d) => { if (mine(d)) st.spa = true; },

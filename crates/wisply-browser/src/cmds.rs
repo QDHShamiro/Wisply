@@ -352,6 +352,7 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     lap("tab", &mut at);
     let url = with_scheme(s(a, "url"));
     let watch = tab.watch();
+    let went = Instant::now();
     if !b.send(Ev::Load { tab: tab.id, url: url.clone() }) {
         return Err("the browser is closing".into());
     }
@@ -365,7 +366,10 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     if now.starts_with("chrome-error:") || (!st.started && !st.dcl && !st.spa) {
         return Err(format!("load failed: the page did not load ({})", short(&url, 60)));
     }
-    let mut res = match b.call(&tab, "fmt.opened", json!([a]), LOAD_MS + LOADING_WAIT_MS) {
+    // How long the page took to be readable: a slow one gets less time to become calm.
+    let mut ask = a.clone();
+    ask["waited"] = json!(went.elapsed().as_millis() as u64);
+    let mut res = match b.call(&tab, "fmt.opened", json!([ask]), LOAD_MS + LOADING_WAIT_MS) {
         Err(e) if e.starts_with("dialog open") => return Ok(held(tab.dialog_line().unwrap_or(e))),
         other => other?,
     };
