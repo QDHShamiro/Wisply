@@ -29,6 +29,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 - When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
   opened it again, and the flat one reloaded the whole window.
+### Fixed
+
+- `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
+  any more, `token = ...` still is.
 
 ## [6.1.0] - 2026-12-23
 
