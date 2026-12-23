@@ -220,7 +220,14 @@ fn words_prompt(job: &Job, title: &str, heard: &Heard) -> Option<String> {
 
 /// The answer of a cloud model: a stored one, else from the captions, else from the video itself. `None` when none of
 /// this can be done, so that the frames have to do.
-fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<String>>, Fail> {
+/// `known` is the page of an attempt before, `Some(None)` when it could not be read: it is not waited for twice.
+fn asked(
+    home: &Path,
+    job: &Job,
+    dir: &Path,
+    ways: &Ways,
+    mut known: Option<Option<Value>>,
+) -> Result<Option<Vec<String>>, Fail> {
     let g = gemini::gemini(home)?;
     let shape = format!("{:?}|{:?}|{:?}|{}|{:?}", job.lo, job.hi, job.fps, job.text, job.lang);
     let memo = dir.join(format!("{ANSWER}{:016x}.txt", crate::hook::fnv(&[&prompt_of(job), &shape, &g.model])));
@@ -237,7 +244,6 @@ fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<S
     };
     // only the loading is done one after the other: the model answers many questions at once
     let folder = gate(dir);
-    let mut known = None;
     if ways.words {
         let loaded = {
             let _busy = lock(&folder);
@@ -353,7 +359,7 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let mut notes = Vec::new();
     let ways = ways(job);
     if ways.words || ways.video {
-        match asked(home, job, &dir, &ways) {
+        match asked(home, job, &dir, &ways, None) {
             Ok(Some(lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
                 return Ok(Done { lines, sheet: None });
@@ -379,7 +385,7 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let known_shut = spare && shut(job, &dir);
     let mut done = if known_shut { Err(super::tools::wall_fail()) } else { load() };
     if let Some(why) = done.as_ref().err().filter(|_| spare).map(|f| f.msg.clone()) {
-        match asked(home, job, &dir, &Ways { words: false, video: true }) {
+        match asked(home, job, &dir, &Ways { words: false, video: true }, Some(scenes::stored_meta(job, &dir))) {
             Ok(Some(mut lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
                 lines.push(format!("! no frames ({why}): Gemini opened the link by itself"));
