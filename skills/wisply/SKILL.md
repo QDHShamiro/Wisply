@@ -1,6 +1,6 @@
 ---
 name: wisply
-description: Drives the user's logged-in browser and desktop apps (read, click, type, forms, chats, video), runs many steps as one script, replays routines, keeps a local memory and code map. Use for any web or desktop UI task, past work and code search.
+description: Drives the user's logged-in browser and desktop apps (read, click, type, forms, chats) and has a code map. Use for any web or desktop UI task and to search code.
 ---
 
 # Wisply

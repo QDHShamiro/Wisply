@@ -33,11 +33,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   weekly plan limit is used. With a key and a monthly budget of yours (`credits key openai --clipboard`, `credits budget
   openai 20`, `credits on openai`) the runs that Wisply starts use that credit first and your plan after it. Without a
   budget no key is ever used, sessions you start by hand are never touched.
+- Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
+  is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
 
 ### Changed
 
+- `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
+  `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
   fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
   `wisply memory before` shows the rest.
