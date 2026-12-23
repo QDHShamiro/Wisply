@@ -1,12 +1,11 @@
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_json::Value;
+use wisply_memory::rows;
 
 use crate::daemon::doctor::ai::grade::signature;
 use crate::daemon::doctor::ai::sessions::{codex_failed, open};
 
-const MAX_LINE: usize = 3_000_000;
 const EDITS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const SHELLS: [&str; 2] = ["Bash", "PowerShell"];
 const READERS: [&str; 9] = ["cat", "sed", "head", "tail", "less", "nl", "type", "get-content", "bat"];
@@ -139,22 +138,22 @@ pub fn steps(path: &Path, codex: bool) -> (Vec<Step>, String) {
     let mut out = Vec::new();
     let mut cwd = String::new();
     let Some(reader) = open(path) else { return (out, cwd) };
-    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+    rows(reader, |line| {
         let wanted = if codex {
             line.contains("call") || line.contains("session_meta")
         } else {
             line.contains("tool_use") || line.contains("tool_result")
         };
-        if line.len() > MAX_LINE || !wanted {
-            continue;
+        if !wanted {
+            return;
         }
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
         if codex {
             codex_line(&v, &mut out, &mut cwd);
         } else {
             claude_line(&v, &mut out);
         }
-    }
+    });
     (out, cwd)
 }
 

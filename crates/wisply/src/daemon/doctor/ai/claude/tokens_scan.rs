@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+use wisply_memory::rows;
 
 use super::Env;
 use super::tokens_cache::Cache;
@@ -12,7 +12,6 @@ use crate::daemon::doctor::ai::grade::{Tally, week};
 
 pub const WINDOW_DAYS: u64 = 14;
 const DAY: u64 = 86_400;
-const MAX_LINE: usize = 3_000_000;
 const REQUEST_KEY: &str = "\"requestId\":\"";
 const TOOL_USE: &str = "\"type\":\"tool_use\"";
 const IS_ERROR: &str = "\"is_error\":true";
@@ -92,27 +91,24 @@ fn legacy_hook(a: &Value, scan: &mut TokenScan) {
 fn read_file(path: &PathBuf, scan: &mut TokenScan) {
     let Ok(file) = File::open(path) else { return };
     let mut requests: HashMap<String, u64> = HashMap::new();
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        if line.len() > MAX_LINE {
-            continue;
-        }
+    rows(file, |line| {
         if line.contains("\"type\":\"assistant\"") {
             scan.tally.calls += line.matches(TOOL_USE).count();
             if let Some(at) = line.find(REQUEST_KEY) {
                 let id = &line[at + REQUEST_KEY.len()..];
                 let slot = requests.entry(id.split('"').next().unwrap_or("").to_string()).or_default();
-                *slot = (*slot).max(usage(&line));
+                *slot = (*slot).max(usage(line));
             }
         }
         if line.contains(IS_ERROR) && line.contains("\"type\":\"user\"") {
-            failures(&line, &mut scan.tally);
+            failures(line, &mut scan.tally);
         }
         let hook = line.contains("hook_success") && LEGACY.iter().any(|t| line.contains(t));
-        let entry = if hook { serde_json::from_str::<Value>(&line).ok() } else { None };
+        let entry = if hook { serde_json::from_str::<Value>(line).ok() } else { None };
         if let Some(a) = entry.as_ref().and_then(|e| e.get("attachment")) {
             legacy_hook(a, scan);
         }
-    }
+    });
     scan.tally.tokens = requests.values().sum();
     scan.tally.sessions = usize::from(!requests.is_empty());
 }
