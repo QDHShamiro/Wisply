@@ -146,16 +146,15 @@ fn names_are_the_code_words_of_a_question() {
 fn defs_read_the_code_map_reply() {
     let reply =
         "defined:\n  src/a.rs:12 fn read_event in Seen\n  src/b.rs:3 fn read_event\ncalled from:\n  src/c.rs:9 fn x";
-    let exact = flash::defs(reply, true);
+    let exact = flash::defs(reply);
     assert_eq!(exact.len(), 2);
     assert_eq!(
         exact[0],
         Def { path: "src/a.rs".into(), line: 12, kind: "fn".into(), name: "read_event".into(), parent: "Seen".into() }
     );
-    assert_eq!(flash::defs(reply, false).len(), 3);
-    assert!(flash::defs("no exact match, close names:\n  src/a.rs:1 fn read", true).is_empty());
-    let near = flash::defs("closest by name and body, names with those words:\n  src/a.rs:5 fn retry", false);
-    assert_eq!(near[0].name, "retry");
+    assert!(flash::defs("no exact match, close names:\n  src/a.rs:1 fn read").is_empty());
+    let near = flash::listed("closest by name, per file the lines of its names:\n  src/a.rs:5 retry, 9 Seen.read\n");
+    assert_eq!(near, ["src/a.rs:5 retry, 9 Seen.read"]);
 }
 
 #[test]
@@ -193,9 +192,10 @@ fn the_code_map_answers_alone_only_a_clear_where_question() {
     let typed = flash::names("where is Proxy::retry");
     let two = map(vec![def(3, "Proxy"), def(3, "Other")]);
     assert!(flash::answer("where is Proxy::retry", &typed, &two, &root).is_some(), "the type picks one");
-    let hints =
-        flash::hints(&Map { exact: vec![("retry".into(), vec![def(3, "Proxy")])], near: vec![def(3, "Proxy")] });
-    assert_eq!(hints, ["src/proxy.rs:3 fn retry in Proxy"]);
+    let twice = vec![def(3, "Proxy"), def(3, "Proxy")];
+    let near = vec!["src/ask.rs:7 again".to_string()];
+    let hints = flash::hints(&Map { exact: vec![("retry".into(), twice)], near });
+    assert_eq!(hints, ["src/proxy.rs:3 fn retry in Proxy", "src/ask.rs:7 again"]);
     fs::remove_dir_all(&root).unwrap();
 }
 

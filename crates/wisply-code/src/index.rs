@@ -13,7 +13,7 @@ use tree_sitter_language_pack::{PackConfig, configure, download, get_language};
 use super::docs::is_text;
 use super::extract::Reader;
 use super::find::Lex;
-use super::read::{Got, Pace, Page, Todo, by_folder, read};
+use super::read::{Got, Named, Pace, Page, Todo, by_folder, read};
 
 const LANGS: &[(&str, &str)] = &[
     ("java", "java"),
@@ -75,10 +75,10 @@ const LOOSE: &[&str] = &["-o", "--exclude-standard"];
 const ASK_GIT: usize = 30;
 /// After a checkpoint the log file of a map shrinks back to this size.
 const WAL_KEEP: i64 = 1_048_576;
-const SCHEMA: &str = "
-create table if not exists files(path text primary key, mtime real, lang text, lines integer);
+pub(crate) const SCHEMA: &str = "
+create table if not exists files(path text primary key, mtime real, lang text, lines integer, head text default '');
 create table if not exists symbols(id integer primary key, path text, name text, low text, kind text, line integer,
-  end_line integer, parent text, sig text, bag text default '');
+  end_line integer, parent text, sig text, bag text default '', doc text default '');
 create index if not exists symbols_low on symbols(low);
 create index if not exists symbols_path on symbols(path);
 create table if not exists refs(path text, name text, low text, line integer, caller text);
@@ -87,7 +87,8 @@ create index if not exists refs_path on refs(path);
 create table if not exists vecs(id integer primary key, v blob);
 create table if not exists meta(k text primary key, v text);
 ";
-const BAG_VERSION: &str = "1";
+/// Counts up when a file gives other words than before, so every map reads its files once more.
+const BAG_VERSION: &str = "2";
 
 static FAILED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -150,7 +151,9 @@ impl Index {
         db.pragma_update(None, "synchronous", "normal")?;
         db.execute_batch(SCHEMA)?;
         let _ = db.execute("alter table symbols add column bag text default ''", []);
+        let _ = db.execute("alter table symbols add column doc text default ''", []);
         let _ = db.execute("alter table files add column blob text default ''", []);
+        let _ = db.execute("alter table files add column head text default ''", []);
         let version: Option<String> = db.query_row("select v from meta where k = 'bag'", [], |r| r.get(0)).ok();
         if version.as_deref() != Some(BAG_VERSION) {
             db.execute("delete from files", [])?;
@@ -355,17 +358,31 @@ fn forget(db: &Connection, rel: &str) -> rusqlite::Result<()> {
 fn write(db: &Connection, rel: &str, lang: &str, page: &Page, blob: &str) -> rusqlite::Result<()> {
     forget(db, rel)?;
     let mut symbol = db.prepare_cached(
-        "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag, doc)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?;
-    for (d, words) in &page.defs {
-        symbol.execute(params![rel, d.name, d.name.to_lowercase(), d.kind, d.line, d.end, d.parent, d.sig, words])?;
+    for Named { def: d, bag, doc } in &page.defs {
+        symbol.execute(params![
+            rel,
+            d.name,
+            d.name.to_lowercase(),
+            d.kind,
+            d.line,
+            d.end,
+            d.parent,
+            d.sig,
+            bag,
+            doc
+        ])?;
     }
     let mut call = db.prepare_cached("insert into refs(path, name, low, line, caller) values (?1, ?2, ?3, ?4, ?5)")?;
     for r in &page.refs {
         call.execute(params![rel, r.name, r.name.to_lowercase(), r.line, r.caller])?;
     }
-    db.prepare_cached("insert or replace into files(path, mtime, lang, lines, blob) values (?1, ?2, ?3, ?4, ?5)")?
-        .execute(params![rel, page.mtime, lang, page.lines, blob])?;
+    db.prepare_cached(
+        "insert or replace into files(path, mtime, lang, lines, blob, head) values (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![rel, page.mtime, lang, page.lines, blob, page.head])?;
     Ok(())
 }
 

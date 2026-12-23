@@ -1,4 +1,5 @@
 mod ask;
+mod comments;
 mod docs;
 mod extract;
 mod find;

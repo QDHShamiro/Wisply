@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
+- `wisply code "what it does"` and the hints for `wisply scout` find more: a name is also found by the comment above it,
+  and a file whose path, first comment and names fit the question lifts what is in it. On 149 questions from real chats
+  the answer holds the right file for 48 % instead of 38 % and the right place in it for 44 % instead of 25 %, in the
+  same 13 ms. The answer has one line per file, `path:12 load, 40 Store.save`. Every map reads its files once
+  more after the update.
 - Reading old Claude Code chats (`wisply lean`, `wisply doctor`, the memory and the coach) skips the rows nobody asks
   for: copies of requests and files by their first bytes, long tool output by its ends. In a sample of 249 chats
   (2.2 GB) that is 82 % of the bytes.

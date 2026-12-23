@@ -10,7 +10,7 @@ use crate::daemon::Daemon;
 
 pub const NAME: &str = "strip_ansi";
 const ASK: &str = "remove colour escape codes from terminal output";
-const WHY: &str = "closest by name and body";
+const WHY: &str = "closest by name, comment and body";
 const MIN_WORD: usize = 5;
 const TEST_FILE: &str = "tests.rs";
 const MANIFEST: &str = "[package]\nname = \"squeeze\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";

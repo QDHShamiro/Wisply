@@ -72,7 +72,9 @@ fn secure_finds_a_key_a_known_hole_joined_sql_and_unsafe_patterns() {
     let (code, out) = home.run(&["secure", &at]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("config.yml:1 Google API key (AIza…)"), "{out}");
-    assert!(out.contains("requirements.txt:1 requests 2.19.0 has ") && out.contains("update to 2."), "{out}");
+    // The known holes come from osv.dev; a machine without a network must say so instead.
+    let hole = out.contains("requirements.txt:1 requests 2.19.0 has ") && out.contains("update to 2.");
+    assert!(hole || out.contains("! dependencies not checked: osv.dev not reachable"), "{out}");
     assert!(out.contains("high   Db.java:1 SQL built from joined text -> use a PreparedStatement"), "{out}");
     assert!(
         out.contains("app.py:2 unsafe deserialization (pickle)") && out.contains("app.py:3 debug mode is on"),
