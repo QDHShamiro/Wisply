@@ -74,13 +74,17 @@ impl Home {
     }
 
     fn run(&self, cwd: &Path, args: &[&str]) -> String {
+        self.run_as("s1", cwd, args)
+    }
+
+    fn run_as(&self, sid: &str, cwd: &Path, args: &[&str]) -> String {
         let out = Command::new(EXE)
             .args(args)
             .current_dir(cwd)
             .env("WISPLY_HOME", &self.0)
             .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &self.0)
             .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
-            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .env("CLAUDE_CODE_SESSION_ID", sid)
             .env_remove("MSYSTEM")
             .stdin(Stdio::null())
             .output()
@@ -324,7 +328,8 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
         v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         v.to_string()
     };
-    let start = |sid: &str, source: &str| home.run(&cwd, &["hook", "start", &data(sid, json!({"source": source}))]);
+    let start =
+        |sid: &str, source: &str| home.run_as(sid, &cwd, &["hook", "start", &data(sid, json!({"source": source}))]);
     let startup = start("s1", "startup");
     let resume = start("s1", "resume");
     home.run(&cwd, &["hook", "compact", &data("s1", json!({"trigger": "auto"}))]);
@@ -363,7 +368,7 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
     }
     assert!(compact.contains("\n  - src/export.rs"), "{compact}");
     assert!(clear.starts_with("Before /clear: ") && !clear.contains("src/export.rs"), "{clear}");
-    let go_on = home.run(&cwd, &["suggest", &data("s2", json!({"prompt": "mach da weiter"}))]);
+    let go_on = home.run_as("s2", &cwd, &["suggest", &data("s2", json!({"prompt": "mach da weiter"}))]);
     for told in ["\n  - src/export.rs", TODOS[0], "Open: the refund mail still shows"] {
         assert!(go_on.contains(told), "the first message misses {told}: {go_on}");
     }

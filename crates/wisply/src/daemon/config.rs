@@ -355,7 +355,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),
