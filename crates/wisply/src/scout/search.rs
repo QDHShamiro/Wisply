@@ -66,6 +66,8 @@ const NAMESAKE_LINES: usize = 14;
 /// Functions of one file that may stand before the best of the other files.
 const PER_FILE: (usize, usize) = (3, 5);
 const SHOWN_CHARS: usize = 180;
+/// A function with fewer lines is shown whole.
+const WHOLE: usize = 40;
 const LONG_BLOCK: usize = 120;
 const HEADER_LINES: usize = 30;
 
@@ -164,6 +166,7 @@ struct Shown {
     text: String,
 }
 
+#[derive(Clone)]
 pub struct Search {
     root: PathBuf,
     pub files: Vec<String>,
@@ -563,7 +566,7 @@ impl Search {
         }
         let (mut shown, mut used) = (Vec::new(), 0);
         for r in ranked.iter().take(code) {
-            let one = self.show(r, 40, 2);
+            let one = self.show(r, WHOLE, 2);
             let chars = one.text.chars().count();
             if used + chars <= FIRST_ROOM {
                 used += chars;
@@ -596,6 +599,7 @@ impl Search {
             }
         }
         named.retain(|name| !name.is_empty());
+        self.seen.extend(ranges.iter().map(|shown| (shown.file, shown.span)));
         let mut used: usize = ranges.iter().map(|s: &Shown| s.text.chars().count()).sum();
         let mut out = vec![self.with_called(&ranges)];
         for name in &named {
@@ -628,6 +632,25 @@ impl Search {
         out.push(self.with_called(&shown));
         out.retain(|text| !text.is_empty());
         if out.is_empty() { "No hits.".into() } else { out.join("\n\n") }
+    }
+
+    /// These lines of a file were shown, all of them.
+    pub fn showed(&self, path: &str, start: usize, end: usize) -> bool {
+        let whole = |span: &Span| span.head.is_none() || span.end - span.start < WHOLE;
+        let holds = |span: &Span| whole(span) && span.start < start && end <= span.end + 1;
+        self.seen.iter().any(|(file, span)| self.files[*file] == path && holds(span))
+    }
+
+    /// The text speaks of a code file of the project, and nothing of it was shown.
+    pub fn unread(&self, text: &str) -> bool {
+        let names =
+            text.split(|c: char| !c.is_alphanumeric() && !"_-./".contains(c)).map(|name| name.trim_matches('.'));
+        names.filter(|name| name.contains('.') && is_code(name)).any(|name| {
+            let end = format!("/{name}");
+            let mut files = (0..self.files.len()).filter(|i| self.files[*i] == name || self.files[*i].ends_with(&end));
+            let read = |file: usize| self.seen.iter().any(|(seen, _)| *seen == file);
+            files.next().is_some_and(|first| !read(first) && !files.any(read))
+        })
     }
 
     fn is_known(&self, name: &str) -> bool {

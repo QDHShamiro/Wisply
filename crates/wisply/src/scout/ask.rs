@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use super::check::{self, Said};
 use super::flash;
 use super::pair::{self, Pair};
 use super::place::Place;
-use super::search::{LINES_MAX, Search};
+use super::search::{Found, LINES_MAX, Search};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
 
@@ -33,16 +33,21 @@ const MAP_CODE: (usize, usize) = (8, 3);
 const NAMED_FILES: usize = 12;
 const NAMES_WAIT: Duration = Duration::from_millis(600);
 
-/// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
-pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
+/// The rules for a helper that talks with `search`: this, how it starts, and the rest; the answer shape is what
+/// `check::verify` reads.
+const SCOUT: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
-with numbered lines.
-
-First you get the question and say it in other words, so the search finds more. The next message has the \
-question, the files, the first hits of a plain word search, the functions that hold the words you expect in the code, \
-and what a code map finds closest in meaning: the code of its best places and the names of more. All of it can be wrong \
-or incomplete; a name or a file that fits the question is worth a look.
-When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
+with numbered lines.";
+const WORDS_FIRST: &str = "First you get the question and say it in other words, so the search finds more. The next \
+message has the question, the files, the first hits of a plain word search, the functions that hold the words you \
+expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
+All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
+const ANSWERS_FIRST: &str = "You get the question, what a plain word search and a code map find for it, and the \
+answers of two helpers that saw this and more, with the code of their places. They differ or one of them guessed: \
+either can be right, and both can be wrong or have read the question in another way than it is meant. Decide by the \
+code, not by them; a name or a file that fits the question better than their places is worth a look.";
+const TALK: &str =
+    "When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
 config keys the way a programmer of this project would write them, several variants, the most telling first, no \
@@ -216,6 +221,8 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
 enum Way {
     /// Talks with Wisply's search and has no tools; the model it runs on.
     Talk(&'static str),
+    /// The same, but it starts with two answers instead of the question in other words.
+    Judge(&'static str),
     Tools,
     Codex,
 }
@@ -223,6 +230,15 @@ enum Way {
 impl Way {
     fn by(self) -> &'static str {
         if self == Self::Codex { "codex" } else { "claude" }
+    }
+
+    /// The model and how it starts, for one that talks.
+    fn talks(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Talk(model) => Some((model, WORDS_FIRST)),
+            Self::Judge(model) => Some((model, ANSWERS_FIRST)),
+            Self::Tools | Self::Codex => None,
+        }
     }
 }
 
@@ -235,12 +251,13 @@ fn command(way: Way, exe: &Path, root: &Path) -> Command {
             .arg("-");
         return cmd;
     }
-    let model = if let Way::Talk(model) = way { model } else { "haiku" };
+    let model = way.talks().map_or("haiku", |(model, _)| model);
     cmd.args(["-p", "--model", model, "--effort", "low", "--output-format", "stream-json", "--verbose"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET_USD]);
-    if let Way::Talk(_) = way {
-        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt", TALK]);
+    if let Some((_, first)) = way.talks() {
+        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt"]);
+        cmd.arg(format!("{SCOUT}\n\n{first}\n{TALK}"));
         cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
     } else {
         cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
@@ -279,7 +296,7 @@ fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Resul
     helper::clean_env(home, &mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
     let own = home.join("scout");
-    let talks = matches!(way, Way::Talk(_)) && std::fs::create_dir_all(&own).is_ok();
+    let talks = way.talks().is_some() && std::fs::create_dir_all(&own).is_ok();
     cmd.current_dir(if talks { &own } else { root })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -362,78 +379,137 @@ fn talk(
     Err("lost")
 }
 
+/// One question. What every helper needs for it is looked up once: the closest names, the files, and what the words of
+/// the question hit.
+pub(super) struct Quest<'a> {
+    pub home: &'a Path,
+    pub place: &'a Place,
+    pub exe: &'a Path,
+    pub question: &'a str,
+    pub until: Instant,
+    hints: &'a (dyn Fn() -> Vec<String> + Sync),
+    near: OnceLock<Vec<String>>,
+    search: OnceLock<Option<Search>>,
+    hits: OnceLock<Found>,
+}
+
+impl Quest<'_> {
+    fn near(&self) -> Vec<String> {
+        self.near.get_or_init(self.hints).clone()
+    }
+
+    fn search(&self) -> Option<Search> {
+        self.search.get_or_init(|| Search::new(&self.place.root, &self.place.within)).clone()
+    }
+
+    fn hits(&self) -> &Found {
+        self.hits.get_or_init(|| self.search().map(|search| search.find(self.question)).unwrap_or_default())
+    }
+
+    /// What the code map finds for other words.
+    fn near_to(&self, words: &str) -> Vec<String> {
+        flash::near(self.home, &self.place.root, words, flash::until())
+    }
+}
+
+/// The answer of a helper that talked.
+pub(super) struct Talked {
+    pub seen: Seen,
+    pub search: Search,
+    /// The message with all Wisply found before the helper asked for anything, and the search as it was then.
+    pub opening: String,
+    pub start: Search,
+}
+
 /// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
 /// when it gave no answer that way and should search by itself.
-pub(super) fn converse(
-    home: &Path,
-    place: &Place,
-    exe: &Path,
-    model: &'static str,
-    question: &str,
-    hints: &(impl Fn() -> Vec<String> + Sync),
-    until: Instant,
-) -> Result<Option<(Seen, Search)>, String> {
+pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talked>, String> {
+    let place = quest.place;
     // It takes a moment to start, and the files are listed meanwhile.
-    let mut live = start(home, &place.root, Way::Talk(model), exe, String::new())?;
-    let (mut end, mut used) = ("none", None);
-    if let (Some(mut search), Some(input)) = (Search::new(&place.root, &place.within), live.input.take()) {
-        let (tell, early) = mpsc::channel();
-        let (hits, first) = thread::scope(|s| {
-            let hits = s.spawn(|| search.find(question));
-            let first = s.spawn(move || {
-                let found = hints();
-                let _ = tell.send(found.clone());
-                found
-            });
-            // The helper is still starting, so this wait costs nothing.
-            let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
-            let _ = input.send(message(&in_other_words(question, &search.languages(), &search.intro(), &names)));
-            (hits.join().unwrap_or_default(), first.join().unwrap_or_default())
-        });
-        let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
-        let told = reply(&live.told, until).and_then(|said| {
-            let by = flash::until_after(&first);
-            let mut near = vec![first];
-            let written = thread::scope(|s| {
-                let near_to = |words: String| s.spawn(move || flash::near(home, &place.root, &words, by));
-                let asked: Vec<_> = other_words(&said).into_iter().map(near_to).collect();
-                let written = search.find_written(line_of(&said, "CODE:").unwrap_or_default());
-                near.extend(asked.into_iter().map(|found| found.join().unwrap_or_default()));
-                written
-            });
-            let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
-            let hits = search.first(&hits, known);
-            let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
-            let written = search.written(&written);
-            let _ = input.send(message(&opening(question, &search.names(), &hits, &written, &map)));
-            talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until)
-        });
-        match told {
-            Ok(searches) => {
-                end = "answered";
-                if let Ok(mut seen) = live.seen.lock() {
-                    seen.steps = searches;
-                }
-            }
-            Err(why) => end = why,
-        }
-        used = Some(search);
-        // It waits for the next message now, so it is stopped before it starts to tidy up.
+    let mut live = start(quest.home, &place.root, Way::Talk(model), quest.exe, String::new())?;
+    let (Some(mut search), Some(input)) = (quest.search(), live.input.take()) else {
         stop(&mut live.child);
-    } else {
+        return Ok(None);
+    };
+    let (tell, early) = mpsc::channel();
+    let first = thread::scope(|s| {
+        s.spawn(|| quest.hits());
+        let first = s.spawn(move || {
+            let found = quest.near();
+            let _ = tell.send(found.clone());
+            found
+        });
+        // The helper is still starting, so this wait costs nothing.
+        let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
+        let _ = input.send(message(&in_other_words(quest.question, &search.languages(), &search.intro(), &names)));
+        first.join().unwrap_or_default()
+    });
+    let mut began = None;
+    let told = reply(&live.told, quest.until).and_then(|said| {
+        let by = flash::until_after(&first);
+        let mut near = vec![first];
+        let written = thread::scope(|s| {
+            let near_to = |words: String| s.spawn(move || flash::near(quest.home, &place.root, &words, by));
+            let asked: Vec<_> = other_words(&said).into_iter().map(near_to).collect();
+            let written = search.find_written(line_of(&said, "CODE:").unwrap_or_default());
+            near.extend(asked.into_iter().map(|found| found.join().unwrap_or_default()));
+            written
+        });
+        let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
+        let hits = search.first(quest.hits(), known);
+        let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
+        let written = search.written(&written);
+        let text = opening(quest.question, &search.names(), &hits, &written, &map);
+        let _ = input.send(message(&text));
+        began = Some((text, search.clone()));
+        talk(
+            &mut |lines| look(&mut search, lines, &place.within, |w| quest.near_to(w)),
+            &input,
+            &live.told,
+            quest.until,
+        )
+    });
+    let seen = finish(live, told)?;
+    Ok(seen.zip(began).map(|(seen, (opening, start))| Talked { seen, search, opening, start }))
+}
+
+/// The stronger helper. `told` is all it needs to know, `search` has shown what stands there, so it can answer at once
+/// or ask for more.
+pub(super) fn judge(
+    quest: &Quest,
+    model: &'static str,
+    told: &str,
+    mut search: Search,
+) -> Result<Option<(Seen, Search)>, String> {
+    let place = quest.place;
+    let mut live = start(quest.home, &place.root, Way::Judge(model), quest.exe, message(told))?;
+    let Some(input) = live.input.take() else {
         stop(&mut live.child);
-    }
-    let seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
-    match end {
-        "time" => Err("the claude helper ran out of time".into()),
-        "ended" => {
+        return Ok(None);
+    };
+    let mut look = |lines: &[&str]| look(&mut search, lines, &place.within, |w| quest.near_to(w));
+    let said = talk(&mut look, &input, &live.told, quest.until);
+    Ok(finish(live, said)?.map(|seen| (seen, search)))
+}
+
+/// Ends a helper that talked and gives its answer; nothing when it lost itself in searches.
+fn finish(mut live: Live, told: Result<u32, &'static str>) -> Result<Option<Seen>, String> {
+    // It waits for the next message now, so it is stopped before it starts to tidy up.
+    stop(&mut live.child);
+    let mut seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
+    match told {
+        Err("time") => Err("the claude helper ran out of time".into()),
+        Err("ended") => {
             let _ = live.done.recv_timeout(DRAIN);
             let said = live.err.lock().map(|e| last_line(&e)).unwrap_or_default();
             Err(format!("the claude helper ended without an answer: {said}"))
         }
-        "answered" if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
-        "answered" => Ok(used.map(|search| (seen, search))),
-        _ => Ok(None),
+        Err(_) => Ok(None),
+        Ok(_) if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
+        Ok(searches) => {
+            seen.steps = searches;
+            Ok(Some(seen))
+        }
     }
 }
 
@@ -457,15 +533,25 @@ pub fn run(
     let (by, exe) = helper::app(with)?;
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let quest = Quest {
+        home,
+        place,
+        exe: &exe,
+        question,
+        until: started + limit,
+        hints: &hints,
+        near: OnceLock::new(),
+        search: OnceLock::new(),
+        hits: OnceLock::new(),
+    };
     if by == "claude"
-        && let Some(Pair { said, seen, search, model }) =
-            pair::run(home, place, &exe, question, &hints, started + limit)?
+        && let Some(Pair { said, seen, search, model }) = pair::run(&quest)?
     {
         return Ok(Got { by, model, said, seen, ms: ms(), search: Some(search) });
     }
     let way = if by == "codex" { Way::Codex } else { Way::Tools };
     let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
-    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
+    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), || quest.near(), quest.until)?;
     let search = Search::new(&place.root, &place.within);
     let said = check::verify(&seen.answer, &place.root, search.as_ref());
     let model = if by == "codex" { "codex" } else { "haiku" };
