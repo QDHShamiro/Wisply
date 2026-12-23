@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
-use wisply_memory::rows;
 
 use super::{Env, Level, Row, row};
 
@@ -135,7 +134,7 @@ pub fn inner_times(state: &Path) -> Vec<u64> {
 fn read_file(path: &PathBuf, scan: &mut Scan) {
     let Ok(file) = File::open(path) else { return };
     let mut uses: HashMap<String, String> = HashMap::new();
-    rows(file, |line| {
+    wisply_memory::rows(file, |line| {
         let wants = line.contains("\"tool_use") || line.contains("toolDenialKind") || line.contains("\"hook_");
         if !wants {
             return;
