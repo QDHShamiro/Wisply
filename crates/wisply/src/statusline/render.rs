@@ -188,44 +188,11 @@ fn github_slot(c: &Ctx) -> Option<String> {
     Some(github_part(c.git?.pr?, c.cfg))
 }
 
-fn short_model(id: &str) -> &str {
-    [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
-        .into_iter()
-        .find(|(k, _)| id.contains(k))
-        .map_or(id, |(_, n)| n)
-}
-
-const AUTO_HERE: &str = "Wisply Auto is paused in this Remote Control session: /model sonnet or /wisply:rc off";
-
 fn model_part(c: &Ctx) -> Option<String> {
-    let arrow = if c.cfg.ascii { ">" } else { "\u{2192}" };
-    if let Some(auto) = c.input.get("wisply_auto") {
-        if auto["direct"] == true {
-            if auto["picked"] == true {
-                return Some(paint(RED, AUTO_HERE));
-            }
-            let name = text(c.input, &["model", "display_name"]).or_else(|| text(c.input, &["model", "id"]))?;
-            return Some(paint(GREY, &format!("RC{arrow}{name}")));
-        }
-        let shown = match text(auto, &["model"]) {
-            Some(id) => format!("Auto{arrow}{}", short_model(id)),
-            None => "Wisply Auto".into(),
-        };
-        return Some(paint(GREY, &shown));
-    }
     Some(paint(GREY, text(c.input, &["model", "display_name"])?))
 }
 
 fn effort_part(c: &Ctx) -> Option<String> {
-    if let Some(auto) = c.input.get("wisply_auto") {
-        if auto["direct"] == true && auto["picked"] == true {
-            return None;
-        }
-        if auto["direct"] == true {
-            return Some(paint(AMBER, text(c.input, &["effort", "level"])?));
-        }
-        return Some(paint(AMBER, text(auto, &["model"]).and_then(|_| text(auto, &["effort"]))?));
-    }
     Some(paint(AMBER, text(c.input, &["effort", "level"])?))
 }
 
@@ -354,25 +321,6 @@ mod tests {
             plain(&out),
             "feat/x* \u{2191}2 \u{2193}1 \u{b7} #41 \u{2713} \u{b7} Opus high \u{b7} \u{2501}\u{2501}\u{2501}\u{2501}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} 42% 34k \u{b7} 5h 12% resets 3h10m \u{b7} week 40% resets 2d4h"
         );
-    }
-
-    #[test]
-    fn wisply_auto_shows_the_model_and_effort_it_chose() {
-        let mut cfg = Config::defaults();
-        for part in ["context", "tokens", "limit5h", "limitweek"] {
-            cfg.set(part, false).unwrap();
-        }
-        let mut input = sample();
-        input["wisply_auto"] = json!({"model": "claude-opus-5-5", "effort": "xhigh"});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Opus xhigh");
-        input["wisply_auto"] = json!({"model": "claude-haiku-5-5", "effort": null});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Auto\u{2192}Haiku");
-        input["wisply_auto"] = json!({});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "Wisply Auto");
-        input["wisply_auto"] = json!({"direct": true, "picked": true});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), AUTO_HERE);
-        input["wisply_auto"] = json!({"direct": true, "picked": false});
-        assert_eq!(plain(&line(&input, None, NOW, &cfg)), "RC\u{2192}Opus high");
     }
 
     #[test]

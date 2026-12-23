@@ -17,6 +17,23 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
   word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
 
+### Removed
+
+- Wisply Auto, the entry in `/model` that sent every request of Claude Code through a local address and picked the model.
+  Claude Code switches Remote Control off as soon as such an address is set.
+  The first start after the update takes the address, the entry and `wisply-auto` as default model out of the Claude
+  settings and puts back an address of your own if there was one. Chats that are open during the update keep working:
+  for 14 days the old address passes their requests on unchanged. `/wisply:rc` and `wisply config auto*` are gone with it.
+
+### Fixed
+
+- `wisply stop` and an update end the ffmpeg and yt-dlp of a `wisply watch` that still runs. They worked on for nobody,
+  up to four at a time with 350 MB each. A screen recording is still finished.
+- Vivaldi: `type`, `fill`, `search` and `press` reach the page while the browser's address bar has the focus, as in a
+  fresh tab. The text, a password too, landed in the address bar, and Enter searched the web for it.
+- `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
+  any more, `token = ...` still is.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed

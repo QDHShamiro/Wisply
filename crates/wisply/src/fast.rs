@@ -106,8 +106,6 @@ fn runs_in_full(first: &str, raw: &[String]) -> bool {
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
         // The search over kept outputs needs SQLite, which only wisply-full carries.
         || (first == "more" && crate::search_wanted(raw))
-        // `rc --here` restarts the Claude above this process, which the daemon cannot see.
-        || (first == "rc" && raw.iter().any(|a| a == "--here"))
 }
 
 /// `wisply more --search "words"` (or `-s`): the search over kept outputs.
@@ -366,8 +364,7 @@ fn status_line(home: &Path, raw: &[String]) -> ExitCode {
 
 fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
     let token = wisply_proto::key_token(home)?;
-    let direct = if env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) { "direct" } else { "" };
-    let argv = ["statusline".to_string(), input.replace('\0', " "), direct.to_string()];
+    let argv = ["statusline".to_string(), input.replace('\0', " ")];
     let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
     let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
     let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };
@@ -506,15 +503,6 @@ mod tests {
         assert_eq!(answer_here(&args(&["version", "--help"])), None);
         assert_eq!(answer_here(&args(&["todo"])), None);
         assert_eq!(answer_here(&[]), None);
-    }
-
-    #[test]
-    fn a_remote_control_restart_runs_here_and_not_in_the_daemon() {
-        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        let here = args(&["rc", "--here", "--session", "abc"]);
-        assert!(runs_in_full("rc", &here));
-        assert!(runs_in_full("rc", &args(&["rc", "--here", "off"])));
-        assert!(!runs_in_full("rc", &args(&["rc"])));
     }
 
     #[test]

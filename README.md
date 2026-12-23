@@ -288,22 +288,26 @@ read, and each trip re-reads the whole chat. `wisply scout "<question>"` does th
 
 ```
 $ wisply scout "where does the job helper strip session variables before it starts claude"
-ANSWER: The helper's `clean_env` removes nine session variables (SESSION_VARS, from CLAUDECODE to
-CLAUDE_CODE_CHILD_NOTES_DIR) from the child command, and also removes ANTHROPIC_BASE_URL when it points at the local
-auto port (default 47851). It is called in `start` just before the process is spawned.
+ANSWER: The job helper removes nine Claude session variables from the child process environment in `clean_env`, which
+runs in `start` just before the helper is spawned. The names come from the `SESSION_VARS` list, and `clean_env` calls
+`env_remove` on each one.
 PLACES:
-crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to strip
-crates/wisply/src/job/helper.rs:139-152  clean_env: removes each session var, plus local ANTHROPIC_BASE_URL, sets WISPLY_JOB
-crates/wisply/src/job/helper.rs:230-237  start calls clean_env right before spawning the helper
-CODE crates/wisply/src/job/helper.rs:27-37:
-const SESSION_VARS: [&str; 9] = [
-    "CLAUDECODE",
-    ...
-];
+crates/wisply/src/job/helper.rs:138-144  clean_env: env_remove over SESSION_VARS, then sets WISPLY_JOB
+crates/wisply/src/job/helper.rs:26-36  SESSION_VARS: the nine Claude session variable names removed
+crates/wisply/src/job/helper.rs:222-229  start: calls clean_env on the command before spawning it
+CODE crates/wisply/src/job/helper.rs:138-144:
+pub(crate) fn clean_env(cmd: &mut Command, id: &str) {
+    for var in SESSION_VARS {
+        cmd.env_remove(var);
+    }
+    crate::daemon::parting::drop_old(cmd);
+    cmd.env("WISPLY_JOB", id);
+}
+CALLED FROM: crates/wisply/src/job/helper.rs:229 in start, crates/wisply/src/scout/ask.rs:243 in start
 KEY LINES:
-crates/wisply/src/job/helper.rs:140: for var in SESSION_VARS {
-crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
-(scout: haiku, 4.5 s, $0.0036, 6 searches)
+crates/wisply/src/job/helper.rs:26: const SESSION_VARS: [&str; 9] = [
+crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
+(scout: haiku, 5.5 s, $0.0025, 3 searches)
 ```
 
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
@@ -413,33 +417,7 @@ they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental
 toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
 agents cannot start; the command says so and leaves that rule to you.
 
-## Wisply Auto: the Weiche, your tasks and updates in a running session
-
-`wisply setup` sends Claude Code through a small local Weiche on `127.0.0.1:47851` (`ANTHROPIC_BASE_URL`). It passes
-every request on to Anthropic as it is, with your own login, and writes down each request **on this PC only** in
-`~/.wisply/auto/requests.jsonl`: model, effort, tokens, cost and the text of each new task, so real tasks can be played
-again later as a benchmark. Nothing is uploaded.
-
-```
-wisply auto                      # totals: requests, tasks, cost, and the same tokens on Opus and Sonnet
-wisply config auto off           # no Weiche: Claude goes straight to Anthropic again
-wisply config auto_record numbers   # keep no task text (or: off = write nothing)
-wisply config auto_pick off      # hide the "Wisply Auto" entry in /model (on by default)
-```
-
-The "Wisply Auto" entry in `/model` lets Wisply pick model and effort per task: Haiku for small chat, Sonnet with low,
-medium or high effort for everyday work, Opus with high or xhigh for hard work, never max. A plain "yes, go on" keeps
-the level of the task, failing tool calls move it up, and in a big context the model stays so the prompt cache is not
-thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus xhigh`.
-`/effort` has no auto entry (Claude Code fixes that list); with Wisply Auto picked, Wisply sets the effort itself. Its
-benchmark on real tasks has not run yet, so it only works when you choose it. If the
-Weiche cannot start, the base URL is taken out of the Claude settings again.
-
-Claude Code allows Remote Control only in a session that talks to api.anthropic.com itself, so `/remote-control`
-fails behind the Weiche. Type `/wisply:rc` instead: the same chat restarts in the same terminal straight to Anthropic
-with Remote Control on, on the model Wisply Auto chose last (the status line shows it, for example `RC→Opus 5.5`).
-Your other sessions stay on Wisply Auto, and `/wisply:rc off` brings this one back. `wisply rc` opens a separate
-Remote Control session in a new tab instead.
+## Updates in a running session
 
 When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in
 the same terminal with `claude --resume`, and the session goes on with the interrupted task (Windows; elsewhere
