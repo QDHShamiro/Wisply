@@ -341,6 +341,7 @@ async function route(cmd, a, tab) {
     case "proof-stop":
       return proofStop();
     case "config":
+      cfg.brand = a.brand || "";
       cfg.blocklist = a.blocklist || [];
       cfg.risk = a.risk || [];
       cfg.pointer = a.pointer !== false;

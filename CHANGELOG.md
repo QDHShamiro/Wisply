@@ -11,6 +11,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 - `wisply stop` and an update end the ffmpeg and yt-dlp of a `wisply watch` that still runs. They worked on for nobody,
   up to four at a time with 350 MB each. A screen recording is still finished.
+- Vivaldi: `type`, `fill`, `search` and `press` reach the page while the browser's address bar has the focus, as in a
+  fresh tab. The text, a password too, landed in the address bar, and Enter searched the web for it.
 - `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
   any more, `token = ...` still is.
 

@@ -93,6 +93,12 @@ impl Host {
         })
     }
 
+    /// The settings, and which browser this is: an extension cannot tell Vivaldi from Chrome.
+    fn configure(&self, mut settings: Value) {
+        settings["brand"] = json!(self.brand);
+        self.post("config", settings);
+    }
+
     fn send(&self, msg: &Value) -> bool {
         let _turn = lock(&self.sending);
         self.link.send(msg.to_string().as_bytes()).is_ok()
@@ -274,7 +280,7 @@ impl Hosts {
     pub fn push_config(&self, home: &Path) {
         let payload = config::payload(home);
         for host in self.all() {
-            host.post("config", payload.clone());
+            host.configure(payload.clone());
         }
     }
 
@@ -305,7 +311,7 @@ impl Hosts {
     }
 
     fn on_connect(&self, home: &Path, host: &Host) {
-        host.post("config", config::payload(home));
+        host.configure(config::payload(home));
         let outdated = host.info("ext").is_some_and(|ext| !ext.is_empty() && ext != wisply_core::ext_version(VERSION));
         if outdated
             && home.join("extension").join("manifest.json").exists()
