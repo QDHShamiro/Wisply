@@ -70,7 +70,7 @@ impl Old {
 
     fn save(&self, home: &Path) -> bool {
         let row = json!({"at": self.at, "port": self.port, "upstream": self.upstream});
-        std::fs::create_dir_all(home.join("auto")).is_ok() && wisply_core::save(&note(home), row.to_string()).is_ok()
+        std::fs::create_dir_all(home.join("auto")).is_ok() && wisply_core::save(note(home), row.to_string()).is_ok()
     }
 
     /// Chats from before the update may still be open.

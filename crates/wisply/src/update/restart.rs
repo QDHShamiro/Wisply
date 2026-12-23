@@ -189,12 +189,6 @@ pub mod sys {
         pub shell: u32,
     }
 
-    impl Target {
-        pub fn claude_pid(&self) -> u32 {
-            self.claude
-        }
-    }
-
     /// Claude (the first `claude.exe` above this process) and the shell that started it.
     pub fn find() -> Option<Target> {
         let procs = list();
@@ -300,12 +294,6 @@ pub mod sys {
     use std::path::Path;
 
     pub struct Target;
-
-    impl Target {
-        pub fn claude_pid(&self) -> u32 {
-            0
-        }
-    }
 
     pub fn find() -> Option<Target> {
         None
