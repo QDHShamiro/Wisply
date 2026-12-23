@@ -169,8 +169,11 @@ fn many_pinned_rules_push_history_out_of_the_start_and_never_a_rule() {
         .iter()
         .flat_map(|area| {
             [
-                ("", format!("The {area} page is never changed without a test that opens it on a small phone")),
-                ("Shop", format!("Numbers on the {area} page come from the database, never from the browser")),
+                ("", format!("The {area} page is never changed without a test that opens it on a small phone screen")),
+                (
+                    "Shop",
+                    format!("Numbers on the {area} page come from the database and are never computed in the browser"),
+                ),
             ]
         })
         .map(|(project, rule)| add(project, "fact", &rule, "user"))
