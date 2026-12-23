@@ -353,6 +353,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
     r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
     r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));
+    strict_page(r, &at("strict"));
     r.step("close tools tab", &["close"], ok);
     r.step("close fixture tab", &["close"], ok);
     r.step("target back to decoy", &["snap"], |o, e| !e && o.contains("Second"));
@@ -388,6 +389,23 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
         r.step("done kept the kept tab", &["tabs", "--all"], |o, _| !listed(o, &tref, true) && listed(o, decoy, false));
     }
     r.step("close kept tab", &["close", decoy, "--force"], ok);
+}
+
+/// A page whose policy refuses `eval`.
+fn strict_page(r: &mut Run, url: &str) {
+    r.step("open a strict page", &["open", url], |o, e| !e && o.contains("Strict page"));
+    r.step("snap on a strict page", &["snap"], |o, e| !e && o.contains("button \"Strict button\""));
+    r.step("js on a strict page", &["js", "document.title"], |o, _| o.trim() == "Strict");
+    r.step("js sees the page's variables there", &["js", "pageVar.list.map(x => x * 2)"], |o, _| o.trim() == "[2,4,6]");
+    r.step("js statements there", &["js", "const v = 2; v * 3"], |o, _| o.trim() == "6");
+    r.step("js await there", &["js", "await Promise.resolve(5)"], |o, _| o.trim() == "5");
+    r.step("js error there names a next step", &["js", "throw new Error('boom')"], |o, e| {
+        e && o.contains("Error: boom") && o.contains(" -> try: ")
+    });
+    r.step("js syntax error there answers at once", &["js", "1 +"], |o, e| e && o.contains("SyntaxError"));
+    r.step("read on a strict page", &["text"], |o, e| !e && o.contains("Strict page"));
+    r.step("click on a strict page", &["click", "Strict button"], ok);
+    r.step("strict click landed", &["expect", "Strict clicked"], ok);
 }
 
 #[cfg(test)]

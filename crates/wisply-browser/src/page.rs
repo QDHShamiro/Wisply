@@ -34,7 +34,7 @@ const EARLY: &[&str] = &[
     "fmt.navTail",
     "fmt.here",
 ];
-const NAVIGATED: &str = "__nav";
+pub const NAVIGATED: &str = "__nav";
 const MISSING: &str = "__missing";
 pub const GONE: &str = "page navigated during the command -> try: wisply snap";
 
@@ -91,6 +91,13 @@ pub enum Ev {
         tab: u32,
         w: f64,
         h: f64,
+    },
+    /// Code that runs from outside the page, past its policy.
+    #[cfg(not(windows))]
+    Script {
+        tab: u32,
+        id: String,
+        body: String,
     },
     #[cfg(not(windows))]
     Picture {
@@ -603,6 +610,17 @@ impl Browser {
                 Ok(v) => return Ok(v),
             }
         }
+    }
+
+    /// Runs one reading of `code` past the page's policy.
+    #[cfg(not(windows))]
+    pub fn outside(&self, tab: &Tab, code: &str, reading: &str, ms: u64) -> Answer {
+        let (id, rx) = self.wait_id(tab.id);
+        let body = crate::strict::script(&id, code, reading);
+        if !self.send(Ev::Script { tab: tab.id, id: id.clone(), body }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, ms)
     }
 
     pub fn eval(&self, tab: &Tab, js: String) {

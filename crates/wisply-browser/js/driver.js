@@ -629,14 +629,24 @@
   }
 
   async function js(code) {
+    // A page whose policy refuses eval: the host runs the code from outside instead (src/strict.rs).
+    try {
+      (0, eval)("0");
+    } catch (e) {
+      throw new Error("__strict");
+    }
+    const text = String(code);
+    return said(() => (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text))), text);
+  }
+
+  async function said(run, code) {
     let v;
     try {
-      const text = String(code);
-      v = await (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text)));
+      v = await run();
     } catch (e) {
-      const said = String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
-      const lost = lt().act.lost(said, String(code));
-      throw new Error("js: " + said + (lost ? "\n" + lost : ""));
+      const why = String((e && (e.name ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
+      const lost = lt().act.lost(why, String(code));
+      throw new Error("js: " + why + (lost ? "\n" + lost : ""));
     }
     if (v === undefined) return "undefined";
     if (typeof v === "string") return v;
@@ -798,6 +808,13 @@
     Object.defineProperty(window, "__w", { value: call, writable: false, configurable: false, enumerable: false });
   } catch (e) {
     window.__w = call;
+  }
+  // The code of a strict page comes in as a function of its own, src/strict.rs builds the call.
+  const outside = (id, code, run) => said(run, code).then((v) => reply(id, true, v), (e) => reply(id, false, e.message));
+  try {
+    Object.defineProperty(window, "__wjs", { value: outside, writable: false, configurable: false, enumerable: false });
+  } catch (e) {
+    window.__wjs = outside;
   }
   if (!TOP) {
     window.__wcall = direct;
