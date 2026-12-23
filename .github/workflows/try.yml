@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26-intel]
+        os: [ubuntu-24.04, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -72,10 +72,70 @@ jobs:
           target/ci/wisply setup --manual
           L="$HOME/.wisply/bin/wisply"
           "$L" browser use wisply
+          "$L" open https://example.com --text > /dev/null
           "$L" selftest | tee "$RUNNER_TEMP/selftest.txt"
           echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
           echo "== daemon log"; tail -60 "$HOME/.wisply/daemon.log"
           echo "::notice title=own browser ${{ matrix.os }}::$(tail -1 "$RUNNER_TEMP/selftest.txt")"
+      - name: Probe typing and more in frames
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ "$(uname -s)" = Linux ]; then export DISPLAY=:99; pgrep Xvfb > /dev/null || { Xvfb :99 -screen 0 1600x1000x24 > /dev/null 2>&1 & sleep 1; }; fi
+          L="$HOME/.wisply/bin/wisply"
+          D="$RUNNER_TEMP/probe"; mkdir -p "$D"
+          cat > "$D/probe.html" <<'PAGE'
+          <!doctype html><title>Probe</title><h1>Probe top</h1><div style="height:1400px">spacer</div>
+          <iframe style="width:520px;height:420px;border:12px solid;padding:9px" src="http://127.0.0.1:8765/inner.html"></iframe>
+          <iframe style="width:400px;height:90px" src="same.html"></iframe><div style="height:900px"></div>
+          PAGE
+          cat > "$D/inner.html" <<'PAGE'
+          <!doctype html><title>Inner</title>
+          <form onsubmit="out.textContent='sent '+this.q.value;return false"><input name="q" aria-label="Name"></form>
+          <select aria-label="Color" onchange="out.textContent='color '+this.value"><option>Red</option><option>Blue</option></select>
+          <label><input type="checkbox" onchange="out.textContent='agree '+this.checked"> Agree</label>
+          <button onclick="out.textContent='pressed by '+(event.isTrusted?'user':'script')">Press me</button>
+          <button id="out">idle</button>
+          <iframe style="width:320px;height:130px;border:5px solid" src="http://localhost:8765/deep.html"></iframe>
+          PAGE
+          cat > "$D/deep.html" <<'PAGE'
+          <!doctype html><title>Deep</title><input aria-label="Deep field" oninput="o.textContent='deep typed '+this.value">
+          <button onclick="o.textContent='deep clicked'">Deep go</button><button id="o">deep idle</button>
+          PAGE
+          echo '<!doctype html><title>Same</title><p>Same frame text</p>' > "$D/same.html"
+          "$(command -v python3 || command -v python)" -m http.server 8765 -d "$D" > /dev/null 2>&1 &
+          sleep 2
+          run() { echo "\$ wisply $*"; TIMEFORMAT='  [%Rs]'; time "$L" "$@" 2>&1 | head -30; }
+          ref() { "$L" snap --frame "$1" --full | grep -F "\"$2\"" | head -1 | cut -d' ' -f1; }
+          has() { if "$L" snap --frame "$1" --full | grep -qF "$2"; then echo "PROBE ok: $2"; else echo "PROBE BAD: $2"; "$L" snap --frame "$1" --full; fi; }
+          run open http://localhost:8765/probe.html
+          run snap
+          run snap --frame 127.0.0.1 --full
+          run type "$(ref 127.0.0.1 Name)" "hello world" --enter; has 127.0.0.1 "sent hello world"
+          run select "$(ref 127.0.0.1 Color)" Blue; has 127.0.0.1 "color Blue"
+          run check "$(ref 127.0.0.1 Agree)"; has 127.0.0.1 "agree true"
+          run click "$(ref 127.0.0.1 'Press me')"; has 127.0.0.1 "pressed by"
+          run hover "$(ref 127.0.0.1 'Press me')"
+          run type "$(ref 127.0.0.1 Name)" " again" --append; has 127.0.0.1 "hello world again"
+          run press Enter; has 127.0.0.1 "sent hello world again"
+          run type focused x
+          run snap --frame deep.html --full
+          run type "$(ref deep.html 'Deep field')" abc; has deep.html "deep typed abc"
+          run click "$(ref deep.html 'Deep go')"; has deep.html "deep clicked"
+          run shot "$(ref deep.html 'Deep go')"
+          run wait "Same frame text" --timeout 2000
+          run expect "Same frame text"
+          run expect "sent hello world again"
+          run text
+          OLD="$(ref deep.html 'Deep go')"
+          run js "document.querySelector('iframe').remove()"
+          run click "$OLD"
+          run snap --frame same.html --full
+          run open http://localhost:8765/probe.html
+          run snap --frame deep.html --full
+          run click "$(ref deep.html 'Deep go')"; has deep.html "deep clicked"
+          echo "== daemon log"; tail -30 "$HOME/.wisply/daemon.log"
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v7
