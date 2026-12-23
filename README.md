@@ -1012,6 +1012,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
+| **API credit** | `credits` (what is left, plan percent) · `credits key [claude\|openai\|gemini\|groq\|openrouter] --clipboard` · `credits budget openai 20` · `credits on [provider]` · `credits off [provider]` · `credits spent 12.50` · `credits price openai 2 10` |
 | **Status line** | `statusline on` · `statusline off` · `statusline set tokens off` · `statusline preview` · `progress 3/8 "what you are doing"` · `progress show` · `progress stats` · `statusline set german on` |
 
 <details>

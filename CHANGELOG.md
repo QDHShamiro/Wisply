@@ -29,6 +29,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   pairs a phone when Tailscale is there (`--no-phone` leaves it out).
 - `wisply setup --off` names other tools that do the same as Wisply, `--off <names>` switches them off in Claude Code.
 - `wisply mobile pair --web` shows the QR code of the web page, for a phone without the app.
+- `wisply credits`: what is left of a prepaid API credit (Claude, OpenAI, Gemini, Groq, OpenRouter) and how much of the
+  weekly plan limit is used. With a key and a monthly budget of yours (`credits key openai --clipboard`, `credits budget
+  openai 20`, `credits on openai`) the runs that Wisply starts use that credit first and your plan after it. Without a
+  budget no key is ever used, sessions you start by hand are never touched.
+- The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
+  it.
 
 ### Changed
 

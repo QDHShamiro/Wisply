@@ -25,6 +25,7 @@ const BLOCKED: &[&str] = &[
     "uninstall",
     "codemode",
     "statusline",
+    "credits",
     "hook",
     "ui",
     "update",

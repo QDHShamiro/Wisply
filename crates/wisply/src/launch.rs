@@ -16,6 +16,9 @@ pub fn main(args: &[String]) -> ExitCode {
     let mut cmd = Command::new(exe);
     cmd.args(argv);
     crate::daemon::parting::drop_old(&mut cmd);
+    if spec["credits"].as_bool().unwrap_or(false) {
+        crate::credits::apply_here(&mut cmd);
+    }
     match cmd.status() {
         Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
         Err(e) => {

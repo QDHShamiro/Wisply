@@ -72,6 +72,7 @@ const LOCAL: &[&str] = &[
     "mcp",
     "host",
     "statusline",
+    "credits",
     "version",
     "--version",
     "daemon",
