@@ -27,6 +27,25 @@ do. If you measure something different on your computer, please open an issue wi
 - `rtk log <file>` picks other lines from run to run, so its row moves each time you measure. `bench stack` asks it
   twice and says so.
 
+## 6.0.0 against 5.9.0
+
+| What | 5.9.0 | 6.0.0 | Difference |
+|---|---:|---:|---:|
+| Idle load, both running side by side on one Windows PC, 8 quiet stretches of 90 s | 0.37 % of one core | **0.26 %** | **−31 %** |
+| `open` in Wisply's own browser, 15 public pages | 1,629 ms | **1,301 ms** | **−20 %** |
+| `open` in Brave, the same pages | 1,031 ms | **969 ms** | −6 %, one page was slower |
+| Summary of a full chat, the same chat twice each (Haiku 5.5) | 12,194 characters | **6,875** | **−43 %**, 18 of 18 questions right |
+| The same in a live run of Claude Code | 7,367 characters | **5,157** | −30 %, 11 of 11 questions right |
+
+- **Short tasks did not change.** 9 of the tasks in the README, twice each: 102,560 against 96,408 tokens, 13.9 against
+  15.1 s, $0.0041 against $0.0045, 18 against 17 of 18 right. With 18 runs per side these are swings, not a gain and
+  not a loss: what 6.0.0 adds acts in long chats and while helpers wait. The wrong answer came from `wisply scout`,
+  whose code is the same in both versions.
+- **What waiting helpers save** (about 7 % of the tokens of chats that use them) is worked out from three days of real
+  chats, not measured as a before and after.
+- **The first start on a PC costs more, once.** Wisply reads the chats that are already there: about 50 s of
+  computing time in the first 8 minutes on a PC with many chats, in both versions.
+
 ## What is estimated or left out
 
 - A screenshot is counted as ~2,350 tokens and a sheet of video frames as ~518. Those are fixed estimates for
