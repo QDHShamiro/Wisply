@@ -1,7 +1,7 @@
 //! The script Wisply's own browser puts into every embedded frame on macOS and Linux
 //! (crates/wisply-browser/js/frame.js), run in QuickJS in a made-up frame.
 
-use rquickjs::{Context, Runtime};
+use rquickjs::{Context, Promise, Runtime, Value};
 
 const FRAME: &str = r##"
 const sent = [];
@@ -35,9 +35,11 @@ fn said(work: &str) -> String {
     ctx.with(|ctx| {
         let run = format!("{FRAME}\nwork.push(...{work});\n(()=>{{\n{frame}\n}})();");
         ctx.eval::<(), _>(run).unwrap();
-    });
-    while rt.execute_pending_job().unwrap() {}
-    ctx.with(|ctx| ctx.eval::<String, _>("JSON.stringify({ sent, loads })").unwrap())
+        // Waiting on a promise of our own runs what the script left in the job queue.
+        let later: Promise = ctx.eval("(async () => { for (let i = 0; i < 50; i++) await 0; })()").unwrap();
+        later.finish::<Value>().unwrap();
+        ctx.eval::<String, _>("JSON.stringify({ sent, loads })").unwrap()
+    })
 }
 
 #[test]

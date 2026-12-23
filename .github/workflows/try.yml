@@ -18,24 +18,12 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # Finds compile errors of the macOS code in about two minutes, without waiting for a Mac.
-  mac-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          rustup toolchain install stable --profile minimal --component clippy --no-self-update
-          rustup default stable
-          rustup target add x86_64-apple-darwin
-      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
-
   # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
   rust:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
