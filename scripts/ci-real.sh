@@ -118,9 +118,8 @@ connected() { "$L" status 2> /dev/null | grep -qE "^browser .*$NAME"; }
 BIN="${WISPLY_BIN:-target/ci}"
 if [ "$NAME" = safari ]; then
   "$BIN/wisply" setup --manual
-  "$L" status
-  "$HOME/.wisply/bin/wisply-browser" --safari > "$TMP/browser.log" 2>&1 &
-  for _ in $(seq 1 120); do connected && break; sleep 0.5; done
+  "$L" browser use safari
+  "$L" tabs
 elif [ -z "$EXE" ] || [ "$NAME" = firefox ]; then
   # Outside Windows nothing can press the buttons of the extensions page. Firefox takes an unsigned add-on for one
   # session only: Mozilla's own tool loads it.
