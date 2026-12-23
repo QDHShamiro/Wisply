@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
+use super::comments;
 use super::docs::{extract_text, is_text};
 use super::extract::{Def, Reader, Ref, extract};
 use super::index::{MAX_BYTES, Times, reader_for};
@@ -41,11 +42,20 @@ pub struct Todo {
     pub mtime: Option<f64>,
 }
 
+/// A name with the words of its body and of the comment above it.
+pub struct Named {
+    pub def: Def,
+    pub bag: String,
+    pub doc: String,
+}
+
 /// What a file holds.
 pub struct Page {
     pub mtime: f64,
     pub lines: i64,
-    pub defs: Vec<(Def, String)>,
+    /// The words of the comment at its top.
+    pub head: String,
+    pub defs: Vec<Named>,
     pub refs: Vec<Ref>,
 }
 
@@ -92,12 +102,11 @@ fn page(lang: &str, reader: Option<&mut Reader>, data: &[u8], mtime: f64) -> Pag
     let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let start = |line: i64| starts.get(line.max(0) as usize).copied().unwrap_or(text.len());
     let words = |d: &Def| bag(text.get(start(d.line - 1)..start(d.end.min(d.line - 1 + BAG_LINES))).unwrap_or(""));
-    let defs = defs.into_iter().map(|d| {
-        let words = words(&d);
-        (d, words)
-    });
-    let defs = defs.collect();
-    Page { mtime, lines: data.iter().filter(|b| **b == b'\n').count() as i64 + 1, defs, refs }
+    // In Markdown the marks of a comment are headings and lists.
+    let rows: Vec<&str> = if lang == "markdown" { Vec::new() } else { text.lines().collect() };
+    let defs = defs.into_iter().map(|def| Named { bag: words(&def), doc: comments::above(&rows, def.line), def });
+    let (defs, head) = (defs.collect(), comments::top(&rows));
+    Page { mtime, lines: data.iter().filter(|b| **b == b'\n').count() as i64 + 1, head, defs, refs }
 }
 
 fn look(root: &Path, t: &Todo, times: &mut Times, readers: &mut HashMap<&'static str, Option<Reader>>) -> Got {
@@ -195,7 +204,7 @@ mod tests {
         let mut seen = Vec::new();
         let pace = Pace { threads: 6, begin: || () };
         read(&dir, &list, pace, |i, got| -> Result<(), ()> {
-            seen.push((i, matches!(&got, Got::Page(p) if p.defs[0].0.name == names[i] && p.lines == 4)));
+            seen.push((i, matches!(&got, Got::Page(p) if p.defs[0].def.name == names[i] && p.lines == 4)));
             Ok(())
         })
         .unwrap();

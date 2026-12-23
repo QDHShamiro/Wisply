@@ -12,7 +12,7 @@ use super::check::{Key, Place, Said};
 
 const WORDS_MAX: usize = 8;
 const NAMES_MAX: usize = 3;
-pub const HINTS_MAX: usize = 10;
+const EXACT_MAX: usize = 10;
 /// For all look-ups of one step together; a map that is still being built goes on without the asker.
 const MAP_WAIT: Duration = Duration::from_millis(1500);
 const WHERE: [&str; 12] = [
@@ -51,7 +51,7 @@ pub struct Def {
 #[derive(Debug, Default)]
 pub struct Map {
     pub exact: Vec<(String, Vec<Def>)>,
-    pub near: Vec<Def>,
+    pub near: Vec<String>,
 }
 
 fn camel(word: &str) -> bool {
@@ -113,13 +113,13 @@ fn only_where(question: &str, parent: &str, name: &str) -> bool {
     })
 }
 
-/// Reads the definition lines of a `wisply code` reply; with `exact`, only those under `defined:`.
-pub fn defs(text: &str, exact: bool) -> Vec<Def> {
+/// The definition lines of a `wisply code <name>` reply, those under `defined:`.
+pub fn defs(text: &str) -> Vec<Def> {
     let mut out = Vec::new();
-    let mut inside = !exact;
+    let mut inside = false;
     for line in text.lines() {
         if !line.starts_with("  ") {
-            inside = if exact { line.trim() == "defined:" } else { line.trim_end().ends_with(':') };
+            inside = line.trim() == "defined:";
             continue;
         }
         if !inside {
@@ -167,31 +167,37 @@ pub fn exact(home: &Path, root: &Path, names: &[(String, String)], until: Instan
     let mut map = Map::default();
     for (_, name) in names.iter().take(NAMES_MAX) {
         if let Some(text) = ask_map(home, root, name, until) {
-            map.exact.push((name.clone(), defs(&text, true)));
+            map.exact.push((name.clone(), defs(&text)));
         }
     }
     map
 }
 
-/// The map's closest names for the whole question, as hints for the helper.
-pub fn near(home: &Path, root: &Path, question: &str, until: Instant) -> Vec<Def> {
+/// The lines under the headline of a reply, one per file.
+pub fn listed(text: &str) -> Vec<String> {
+    text.lines().filter_map(|l| l.strip_prefix("  ")).map(str::to_string).collect()
+}
+
+/// The map's closest names for the whole question, one line per file, as hints for the helper.
+pub fn near(home: &Path, root: &Path, question: &str, until: Instant) -> Vec<String> {
     let words: Vec<&str> = question.split_whitespace().collect();
     if words.len() < 2 {
         return Vec::new();
     }
-    ask_map(home, root, &words.join(" "), until).map(|text| defs(&text, false)).unwrap_or_default()
+    ask_map(home, root, &words.join(" "), until).map(|text| listed(&text)).unwrap_or_default()
 }
 
-/// Up to `HINTS_MAX` map lines for the helper, exact definitions first.
+/// What the map gives the helper: up to `EXACT_MAX` exact definitions, then the closest names.
 pub fn hints(map: &Map) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for def in map.exact.iter().flat_map(|(_, d)| d).chain(&map.near) {
+    for def in map.exact.iter().flat_map(|(_, d)| d) {
         let within = if def.parent.is_empty() { String::new() } else { format!(" in {}", def.parent) };
         let line = format!("{}:{} {} {}{within}", def.path, def.line, def.kind, def.name);
-        if !out.contains(&line) && out.len() < HINTS_MAX {
+        if !out.contains(&line) && out.len() < EXACT_MAX {
             out.push(line);
         }
     }
+    out.extend(map.near.iter().cloned());
     out
 }
 

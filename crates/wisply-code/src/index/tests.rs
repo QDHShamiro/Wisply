@@ -176,7 +176,7 @@ fn many_threads_write_the_same_map_as_one() {
         let read = index.refresh_at(|| Pace { threads, ..Pace::default() }, |read, left| told.push((read, left)));
         assert_eq!(read.unwrap(), 300);
         assert_eq!((told[0], *told.last().unwrap()), ((0, 300), (300, 0)));
-        let sql = "select id || ' ' || path || ' ' || name || ' ' || line || ' ' || bag from symbols order by id";
+        let sql = "select id || ' ' || path || ' ' || name || ' ' || line || ' ' || bag || ' ' || doc from symbols order by id";
         let mut all = index.db.prepare(sql).unwrap();
         all.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
     };
