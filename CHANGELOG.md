@@ -29,6 +29,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- While a game runs, the first code search in a small project no longer waits up to 30 seconds. Projects with more than
+  200 files to read still make room for the game.
 - When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
   opened it again, and the flat one reloaded the whole window.
 ### Fixed

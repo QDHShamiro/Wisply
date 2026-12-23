@@ -19,6 +19,7 @@ use super::super::Daemon;
 use super::smart::epoch;
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
+use crate::setup::place;
 use crate::statusline::limits;
 use tasks::{TASKS, Task};
 
@@ -41,6 +42,8 @@ const WITH: &str = "The shell has the command wisply. Where something is done in
 const USAGE: &str = "board compare | board compare start | board compare stop";
 /// The user's own rules may name Wisply, and then the side without it would not be without it.
 const NO_RULES: [&str; 2] = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"];
+/// What an installed Wisply does by itself after a tool ran: it cuts long outputs and huge files.
+const CUTS: &str = "Bash|Grep|Glob|Read|Edit";
 const SIDES: [(&str, &str); 2] = [("with", "one"), ("without", "two")];
 
 #[derive(Default)]
@@ -64,6 +67,13 @@ fn full(home: &Path, needs: f64) -> Option<String> {
         .then(|| format!("{used:.0} % of the plan is used, and it never goes over {PLAN_MAX:.0} %"))
 }
 
+/// The hook of the plugin that cuts long outputs, as settings for Claude Code.
+fn hooks(client: &Path) -> String {
+    let line = format!("\"{}\" hook post", client.to_string_lossy().replace('\\', "/"));
+    let hook = json!({"type": "command", "command": line, "timeout": 5});
+    json!({"hooks": {"PostToolUse": [{"matcher": CUTS, "hooks": [hook]}]}}).to_string()
+}
+
 fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
     let mut cmd = Command::new(exe);
     cmd.args(["-p", "--model", MODEL, "--output-format", "stream-json", "--verbose", "--setting-sources", "project"])
@@ -74,6 +84,9 @@ fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
     if with {
         cmd.args(["--append-system-prompt", WITH]);
         let own = env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+        if let Some(client) = own.as_ref().map(|dir| dir.join(place::exe_name("wisply"))).filter(|c| c.is_file()) {
+            cmd.arg("--settings").arg(hooks(&client)).env("WISPLY_HOME", home);
+        }
         let rest = env::var_os("PATH").unwrap_or_default();
         if let Ok(path) = env::join_paths(own.into_iter().chain(env::split_paths(&rest))) {
             cmd.env("PATH", path);
@@ -266,6 +279,15 @@ mod tests {
         told(98.0);
         assert!(full(&home, 0.0).is_some());
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_the_side_with_wisply_gets_its_hook() {
+        let set: Value = serde_json::from_str(&hooks(Path::new("C:\\a b\\wisply.exe"))).unwrap();
+        assert_eq!(set["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "\"C:/a b/wisply.exe\" hook post");
+        let here = env::temp_dir();
+        let without = command(Path::new("claude"), &here, &here, false);
+        assert!(!without.get_args().any(|a| a == "--settings" || a == "--append-system-prompt"));
     }
 
     #[test]
