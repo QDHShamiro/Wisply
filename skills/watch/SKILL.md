@@ -5,7 +5,7 @@ description: Watches or listens to a video (YouTube, TikTok, Shorts, Instagram, 
 
 # Watch a video
 
-One call, no browser needed for a link: `wisply watch <link|file|e40> ["question"]`. Without a question it answers with title, length, chapters, 12 scenes in one image (6 for a clip up to a minute), the text on screen and the speech as a skim with times. Open the image with your file-read tool: `wisply frames <path>`. With a question it gives only the answer: from the captions when they are enough, else from the video itself.
+One call, no browser needed for a link: `wisply watch <link|file|e40> ["question"]`, for several videos `wisply watch <link> <link> "question"` (not one call each). Without a question it answers with title, length, chapters, 12 scenes in one image (6 for a clip up to a minute), the text on screen and the speech as a skim with times. Open the image with your file-read tool: `wisply frames <path>`. With a question it gives only the answer: from the captions when they are enough, else from the video itself.
 
 ## Steps
 1. `wisply watch <link> "what do I need to know"` first. The same question again and the words of the video come from the cache (7 days, pictures 24 h).
