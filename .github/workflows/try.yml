@@ -3,7 +3,7 @@ name: try
 # A trial of one branch. Deleted before the branch is merged.
 on:
   push:
-    branches: ["feat/firefox-full"]
+    branches: ["feat/firefox-pdf"]
 
 permissions:
   contents: read
@@ -18,18 +18,13 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+
   rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
-        shell: bash
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
           rustup default stable
@@ -38,30 +33,17 @@ jobs:
         with:
           save-if: false
       - name: Linux packages
-        if: runner.os == 'Linux'
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
-      - name: Format
-        run: cargo fmt --all --check
-        continue-on-error: true
-      - name: Lint what changed
-        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
-        continue-on-error: true
-      - name: Build
-        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
-      - uses: actions/upload-artifact@v7
-        with:
-          name: programs-${{ matrix.os }}
-          path: |
-            target/ci/wisply*
-            !target/ci/*.d
-            !target/ci/*.pdb
-          retention-days: 3
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Format, lint and test what changed
+        run: |
+          cargo fmt --all --check
+          cargo clippy -p wisply --all-targets --locked -- -D warnings
+          cargo test -p wisply --locked --test pdf_writer
 
   browser:
-    needs: rust
     name: ${{ matrix.browser }} (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -77,12 +59,14 @@ jobs:
         with:
           name: programs-${{ matrix.os }}
           path: target/ci
+          run-id: 51207796541
+          github-token: ${{ github.token }}
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth fonts-noto-cjk
           chmod +x target/ci/wisply*
       - name: Install the browser
         shell: bash
@@ -93,6 +77,19 @@ jobs:
           bash scripts/ci-real.sh test ${{ matrix.browser }}; code=$?
           echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
           exit $code
+      - name: A PDF of a test page, read with poppler
+        if: always() && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils
+          export DISPLAY=:99
+          python3 .github/workflows/pdfcheck.py "$HOME/.wisply/bin/wisply" "$RUNNER_TEMP/pdf"
+      - name: Keep the PDFs and their pictures
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pdf
+          path: ${{ runner.temp }}/pdf/
+          retention-days: 3
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v7

@@ -2,13 +2,13 @@
 // gecko-watch.js holds dialogs and hears the console, gecko-net.js keeps the JSON a page loads.
 import { fire, listen } from "./gecko-bus.js";
 import { body, listenTo, unlisten } from "./gecko-net.js";
+import { print } from "./gecko-pdf.js";
 import { answerDialog, speak, start, unwatch, watch } from "./gecko-watch.js";
 
 export { listen, start };
 
 const NOOP = new Set(["Page.enable", "Emulation.setFocusEmulationEnabled", "Network.enable", "Page.addScriptToEvaluateOnNewDocument", "Page.screencastFrameAck", "DOM.getDocument"]);
 const NEEDS = {
-  "Page.printToPDF": "pdf",
   "DOM.setFileInputFiles": "upload",
   "Emulation.setDeviceMetricsOverride": "viewport",
   "Emulation.clearDeviceMetricsOverride": "viewport",
@@ -194,6 +194,8 @@ export async function send(tabId, method, params) {
       return layout(tabId);
     case "Page.captureScreenshot":
       return capture(tabId, params);
+    case "Page.printToPDF":
+      return print(tabId, params);
     case "Page.startScreencast":
       return film(tabId, params);
     case "Page.stopScreencast":
