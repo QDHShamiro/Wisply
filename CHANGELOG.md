@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-23
+
 ### Changed
 
 - `wisply code "what it does"` and the hints for `wisply scout` find more: a name is also found by the comment above it,
