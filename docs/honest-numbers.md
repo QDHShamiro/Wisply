@@ -27,6 +27,20 @@ do. If you measure something different on your computer, please open an issue wi
 - `rtk log <file>` picks other lines from run to run, so its row moves each time you measure. `bench stack` asks it
   twice and says so.
 
+## 6.1.0 against 6.0.0
+
+| What | 6.0.0 | 6.1.0 |
+|---|---:|---:|
+| `wisply code "<question>"`: the answer holds the right file, 33 different questions from real chats | 71 % | **83 %** |
+| The same: it holds the right place in it | 64 % | **68 %** |
+| 12 questions in other words than the code | 4 | **8** |
+| Rows of old chats that are skipped, by bytes, 249 chats (2.2 GB) | - | **82 %** |
+
+- **New questions are harder.** The ranking was built while looking at the 33 questions above. On 54 questions written
+  after the release was finished (30 about Wisply, 24 about ripgrep) the answer of 6.1.0 holds the right file for 78 %
+  and the right place for 63 %. 6.0.0 was not asked these.
+- **In German it finds much less:** for the same 54 questions in German the right place in 15 %.
+
 ## 6.0.0 against 5.9.0
 
 | What | 5.9.0 | 6.0.0 | Difference |
