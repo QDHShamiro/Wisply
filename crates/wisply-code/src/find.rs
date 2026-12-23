@@ -206,9 +206,9 @@ fn best(mut all: Vec<(f32, &Doc)>, files: usize) -> Vec<(f32, &Doc)> {
 }
 
 /// The names of an answer, file by file, in the order they come. Every file has one, the other places go to the names
-/// that fit best.
+/// that fit best, a constant only when it fits much better than a function.
 fn by_file<'a>(ranked: &[(f32, &'a Doc)], files: usize) -> Vec<Vec<&'a Sym>> {
-    let mut found: Vec<Vec<(f32, &Sym)>> = Vec::new();
+    let mut found: Vec<Vec<(f32, &'a Sym)>> = Vec::new();
     for (score, sym) in ranked.iter().map(|(score, d)| (*score, &d.sym)) {
         match found.iter().position(|f| f[0].1.path == sym.path) {
             Some(i) if found[i].len() < MOST_NAMES && found[i].iter().all(|(_, s)| s.name != sym.name) => {
@@ -219,15 +219,22 @@ fn by_file<'a>(ranked: &[(f32, &'a Doc)], files: usize) -> Vec<Vec<&'a Sym>> {
         }
     }
     let floor = found.first().map_or(0.0, |f| f[0].0 * FLOOR);
-    let worth = |i: usize, score: f32| score * (1.0 - LAST_FILE * i as f32 / found.len() as f32);
-    let others = found.iter().enumerate().flat_map(|(i, f)| f[1..].iter().map(move |(score, _)| (i, *score)));
-    let mut others: Vec<(f32, usize)> =
-        others.filter(|(_, score)| *score >= floor).map(|(i, score)| (worth(i, score), i)).collect();
+    let worth = |i: usize, score: f32, sym: &Sym| {
+        let kind = if CONSTS.contains(&sym.kind.as_str()) { CONST_SCALE } else { 1.0 };
+        score * kind * (1.0 - LAST_FILE * i as f32 / found.len() as f32)
+    };
+    let mut others: Vec<(f32, usize, usize)> = Vec::new();
+    for (i, file) in found.iter().enumerate() {
+        let fits = file.iter().enumerate().skip(1).filter(|(_, (score, _))| *score >= floor);
+        others.extend(fits.map(|(n, (score, sym))| (worth(i, *score, sym), i, n)));
+    }
     others.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut shown = vec![1; found.len()];
-    let places = (files * NAMES_OF_TWO).div_ceil(2).saturating_sub(found.len());
-    others.iter().take(places).for_each(|(_, i)| shown[*i] += 1);
-    found.into_iter().zip(shown).map(|(f, n)| f.into_iter().take(n).map(|(_, sym)| sym).collect()).collect()
+    others.truncate((files * NAMES_OF_TWO).div_ceil(2).saturating_sub(found.len()));
+    let shown = |i: usize, n: usize| n == 0 || others.iter().any(|(_, file, name)| (*file, *name) == (i, n));
+    let names = |(i, file): (usize, Vec<(f32, &'a Sym)>)| {
+        file.into_iter().enumerate().filter(|(n, _)| shown(i, *n)).map(|(_, (_, sym))| sym).collect()
+    };
+    found.into_iter().enumerate().map(names).collect()
 }
 
 fn split(text: &str) -> Vec<String> {
@@ -405,10 +412,9 @@ impl Lex {
     fn mean(&self, text: &str, score: &mut [f32]) {
         let most = score.iter().copied().fold(0.0, f32::max);
         let Some(asked) = model::asked(text).filter(|_| most > 0.0) else { return };
+        score.iter_mut().for_each(|s| *s *= (1.0 - MEANS) / most);
         if let Some(close) = self.ways.close(&asked) {
-            for (s, close) in score.iter_mut().zip(close) {
-                *s = (1.0 - MEANS) * *s / most + MEANS * close;
-            }
+            score.iter_mut().zip(close).for_each(|(s, close)| *s += MEANS * close);
         }
         if let Some(close) = self.called.close(&asked) {
             self.inside(score, &close);
@@ -539,6 +545,15 @@ mod tests {
         assert_eq!(shown(2).iter().sum::<usize>(), 7);
         let many = shown(8);
         assert!(many[0] == MOST_NAMES && many[1] >= 1 && many.iter().sum::<usize>() <= 28, "{many:?}");
+    }
+
+    #[test]
+    fn the_places_go_to_functions_before_constants() {
+        let names: Vec<String> = ('a'..='j').map(|c| format!("SCENE_{c}{c}")).collect();
+        let mut defs: Vec<_> = names.iter().map(|n| ("src/scene.rs", n.as_str(), "const", "cut")).collect();
+        defs.extend(["cut_scene", "scene_end"].map(|n| ("src/scene.rs", n, "function", "")));
+        let found = lex_of(&defs).search("cut a scene", 1)[0].iter().map(|s| s.kind.clone()).collect::<Vec<_>>();
+        assert_eq!(found.iter().filter(|k| *k == "function").count(), 2, "{found:?}");
     }
 
     #[test]

@@ -546,7 +546,10 @@ herunter: down
 rauf: up
 arbeiten arbeitet arbeit: work
 arbeiter: worker
+spieler spielern: player
 spiel spiele: game
+passwort passwörter: password
+foto fotos: photo picture
 welt welten: world
 figur figuren charakter: character
 gegner feind feinde: enemy
