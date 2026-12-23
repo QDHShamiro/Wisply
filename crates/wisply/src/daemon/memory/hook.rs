@@ -63,7 +63,7 @@ fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn handoff_before_compact(d: &Daemon, sid: &str, transcript: &Path, here: &str) {
+fn handoff_before_compact(d: &Daemon, sid: &str, transcript: &Path, cwd: &str, here: &str) {
     let todos = |project: &str| -> Vec<String> {
         if project.is_empty() {
             return Vec::new();
@@ -73,7 +73,7 @@ fn handoff_before_compact(d: &Daemon, sid: &str, transcript: &Path, here: &str) 
             .unwrap_or_default()
     };
     let note = super::handoff::for_compact(&d.home, sid, transcript, here, todos);
-    super::handoff::save(&d.home, sid, &note);
+    super::handoff::save(&d.home, sid, &super::handoff::from_folder(&note, cwd));
 }
 
 /// What a session leaves behind before a compact, after an answer and at its end.
@@ -83,7 +83,7 @@ fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &
     match (event, path) {
         ("compact", path) => {
             if let Some(path) = path {
-                handoff_before_compact(d, sid, path, here);
+                handoff_before_compact(d, sid, path, cwd, here);
             }
             super::index::learn_now();
         }

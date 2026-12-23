@@ -289,3 +289,14 @@ fn an_early_note_leads_with_the_latest_request_and_skips_small_talk() {
     assert!(early(&small, 1, 2).is_none());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn files_of_the_session_folder_are_named_from_there() {
+    let text = "Changed files:\n  - /work/shop/src/a.rs\n  - /work/shopping/b.rs\n  - C:\\shop\\c.rs";
+    assert_eq!(
+        from_folder(text, "/work/shop/"),
+        "Changed files:\n  - src/a.rs\n  - /work/shopping/b.rs\n  - C:\\shop\\c.rs"
+    );
+    assert!(from_folder(text, "C:\\shop").ends_with("\n  - c.rs"));
+    assert_eq!(from_folder(text, ""), text);
+}
