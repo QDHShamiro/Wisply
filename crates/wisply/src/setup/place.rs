@@ -110,10 +110,7 @@ pub fn firefox_manifest(chromium: &Value) -> Value {
         o.remove("key");
         o.remove("minimum_chrome_version");
         o.insert("manifest_version".into(), json!(2));
-        o.insert(
-            "background".into(),
-            json!({"scripts": ["gecko-first.js", "background.js"], "type": "module"}),
-        );
+        o.insert("background".into(), json!({"scripts": ["gecko-first.js", "background.js"], "type": "module"}));
         let hosts = o.remove("host_permissions");
         if let Some(Value::Array(perms)) = o.get_mut("permissions") {
             perms.retain(|p| p != "debugger");
