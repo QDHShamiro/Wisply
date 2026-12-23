@@ -90,6 +90,12 @@ jobs:
         run: |
           cargo build --locked -p wisply-task
           cargo nextest run --workspace --locked --no-tests=pass --no-fail-fast
+      - name: Real databases
+        id: db
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: bash scripts/ci-db.sh
       - name: Linux desktop through AT-SPI
         id: xdesk
         if: runner.os == 'Linux'
@@ -204,12 +210,12 @@ jobs:
       - name: Result
         if: always()
         shell: bash
-        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
+        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
       - name: Fail when a step failed
         if: always()
         shell: bash
         run: |
-          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
+          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
           case "$marks" in
             *=failure*) echo "::error title=v3 ${{ matrix.os }}::$marks"; exit 1 ;;
           esac

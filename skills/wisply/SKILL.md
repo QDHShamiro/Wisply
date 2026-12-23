@@ -30,7 +30,7 @@ Secrets never inline: `type e3 --env PASS`, `fill "Password=@secret" --env PASS`
 - Chats: `reply "@Name" "text" --wait`, `inbox "@Name"`, `unread`. `references/chats.md`
 - Video, sound: `watch url|file|e40`, `pupil watch <youtube>` (as text), `listen`. `references/video.md`
 - Routines: `! routine X can finish this` = `wisply run X`; `routine save <intent-name> [k=v]` keeps the task just done. A task that repeats: `learn "<task>"` teaches it as a checked skill. `references/routines.md`, `references/skills.md`
-- Memory, code: `recall "words"` (`recall 42` full), `remember "fact"`, `todo add "task" [--kind bug]`, `list`; in a project `code Name|"what it does"`, `scout "where/how is X done"`, `peek <files>` before reading, `refactor rename a b`. `references/memory.md`, `references/code.md`
+- Memory, code: `recall "words"` (`recall 42` full), `remember "fact"`, `todo add "task" [--kind bug]`, `list`; in a project `code Name|"what it does"`, `scout "where/how is X done"`, `peek <files>` before reading, `refactor rename a b`, `db`. `references/memory.md`, `references/code.md`
 - Build task: `pyramid "goal"` first. `references/pyramid.md`
 - Snapshots, frames, tabs, page data: `references/web.md`. Settings, tokens, `kit`, skills, `secure`, trouble: `references/system.md`. Login, form, upload, dashboard, game: `references/recipes.md`.
 

@@ -41,6 +41,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   it. Places the syntax cannot decide, comments and texts are listed and stay. `refactor replace`, `insert` and `delete`
   change a whole function by its name, a file that would no longer be valid is not written, `refactor undo` takes the
   last change back. No language server and no AI model.
+- `wisply db`: the databases a project knows, from its files and settings (`.env`, `config.yml`, Compose, JDBC addresses).
+  `db 1` shows the tables with columns and row counts, `db 1 players` one table with three rows, `db 1 "select ..."`
+  asks a question. SQLite, Postgres, MySQL and MariaDB, without another program. It only reads: every question runs in
+  a read-only transaction and ends after 15 seconds. Passwords from the settings are never printed, columns like
+  `password` or `token` stay hidden until `--show`.
 - Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides

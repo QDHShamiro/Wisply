@@ -5770,6 +5770,7 @@ dependencies = [
  "winresource",
  "wisply-code",
  "wisply-core",
+ "wisply-db",
  "wisply-hear",
  "wisply-memory",
  "wisply-pc",
@@ -5824,6 +5825,20 @@ dependencies = [
 name = "wisply-core"
 version = "6.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "wisply-db"
+version = "6.1.0"
+dependencies = [
+ "base64",
+ "md-5",
+ "regex",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
  "serde_json",
 ]
 

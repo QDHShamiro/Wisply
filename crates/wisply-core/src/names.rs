@@ -95,7 +95,7 @@ pub const WEB_ONLY: &[&str] = &[
     "storage",
 ];
 const MORE: &[&str] =
-    &["read", "research", "docs", "refactor", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
+    &["read", "research", "docs", "db", "refactor", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
     "more",
     "peek",
@@ -150,7 +150,7 @@ pub const QUIET: &[&str] = &[
 pub enum Lane {
     Main,
     Memory,
-    /// Questions about code may wait for a big project: a note never waits with them.
+    /// Questions about code or a database may wait for a big one: a note never waits with them.
     Code,
     Hook,
 }
@@ -159,7 +159,7 @@ pub fn lane(name: &str) -> Lane {
     let name = same(name).unwrap_or(name).to_lowercase();
     if HOOK_LANE.contains(&name.as_str()) {
         Lane::Hook
-    } else if ["code", "refactor"].contains(&name.as_str()) {
+    } else if ["code", "refactor", "db"].contains(&name.as_str()) {
         Lane::Code
     } else if MEMORY_LANE.contains(&name.as_str()) || MEMORY.contains(&name.as_str()) {
         Lane::Memory
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(lane("HOOK"), Lane::Hook);
         assert_eq!(lane("recall"), Lane::Memory);
         assert_eq!(lane("code"), Lane::Code);
-        assert_eq!(lane("refactor"), Lane::Code);
+        assert_eq!((lane("refactor"), lane("db")), (Lane::Code, Lane::Code));
         assert_eq!(lane("squeeze"), Lane::Memory);
         assert_eq!(lane("snap"), Lane::Main);
         assert_eq!(lane(""), Lane::Main);
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
-                    contacts cookies credits demo desktop dialog dismiss do docs doctor done downloads drag example expect \
+                    contacts cookies credits db demo desktop dialog dismiss do docs doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \

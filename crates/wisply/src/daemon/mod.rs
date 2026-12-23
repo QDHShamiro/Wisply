@@ -9,6 +9,7 @@ mod check;
 mod claude;
 pub(crate) mod config;
 mod ctx;
+mod db;
 mod desk;
 mod docs;
 mod doctor;

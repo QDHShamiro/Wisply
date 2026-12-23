@@ -71,6 +71,13 @@ const SAME: &[(&str, &str)] = &[
     ("sleep", "wait"),
     ("url", "tabs"),
     ("apps", "windows"),
+    ("sql", "db"),
+    ("database", "db"),
+    ("databases", "db"),
+    ("sqlite", "db"),
+    ("sqlite3", "db"),
+    ("psql", "db"),
+    ("mysql", "db"),
 ];
 
 const GUESS: &[(&str, &str)] = &[

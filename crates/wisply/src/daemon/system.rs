@@ -47,6 +47,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
         wiki [all] | wiki sort (files the clear drafts, joins twins) | wiki accept <n> [folder] | wiki drop <n>|empty | wiki show <n>
         pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
+        db (the databases this project knows, from its files and settings)   db <which> (tables, columns, row counts)   db <which> <table>   db <which> \"select ...\" [--max n] [--full] [--show] (reads only: SQLite, Postgres, MySQL, MariaDB; which = number, name, file or address, not needed when there is one)
         refactor rename <name|Type.name|function.variable> <new> [--file p[:line]] [--all] [--also path:line,...] [--dry] (every place that means it; doubtful ones, comments and texts are listed, not changed)
         refactor replace|insert <name> [\"code\"] [--before] (else the code comes on stdin)   refactor delete <name>   refactor undo (takes the last change back)   [--yes] skips the checks
         ui (a window: projects, notes, to-dos, graph, what each session does)
