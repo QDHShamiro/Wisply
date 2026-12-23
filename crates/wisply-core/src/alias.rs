@@ -74,6 +74,7 @@ const SAME: &[(&str, &str)] = &[
 ];
 
 const GUESS: &[(&str, &str)] = &[
+    ("rename", "refactor rename <name> <new> (every place of it in the project)"),
     ("find", "snap -f \"word\" (page), code <name> (code) or recall \"words\" (memory)"),
     ("chat", "unread (waiting chats), inbox <w5|\"@Name\"> or reply <w5|\"@Name\"> \"text\""),
     ("exec", "codemode --file x.js (shell, files and wisply steps in one call) or js <code> (JavaScript in the page)"),

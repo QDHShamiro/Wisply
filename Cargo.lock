@@ -5814,6 +5814,7 @@ version = "6.1.0"
 dependencies = [
  "regex",
  "rusqlite",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-language-pack",
  "wisply-memory",

@@ -36,6 +36,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply docs <library> "question"`: what the documentation of a library says, in the version your project uses. It reads
   the files npm, cargo, pip, Maven, Gradle or Go already keep on your PC, else the package from its registry, and asks
   the library's own site (`llms.txt`) when those do not answer. No key and no AI model.
+- `wisply refactor rename <name> <new>`: a function, type, field or variable gets its new name in every place that means
+  it. Places the syntax cannot decide, comments and texts are listed and stay. `refactor replace`, `insert` and `delete`
+  change a whole function by its name, a file that would no longer be valid is not written, `refactor undo` takes the
+  last change back. No language server and no AI model.
 - Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides

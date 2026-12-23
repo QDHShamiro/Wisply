@@ -142,6 +142,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | 💾 **Remembers** | A memory on your computer: decisions, to-dos and what happened in earlier sessions, ~500 tokens at the start of each session. |
 | 📓 **Works with Obsidian** | Your notes are a folder of plain Markdown files. Open it in Obsidian or in Wisply's own window; the AI finds the notes with `recall`. Session notes and drafts write themselves. |
 | 🗺️ **Knows your code** | A code map of every project (like Graphify, built in): who defines and calls what, an outline per file, a search by meaning, and what a change touches. Far fewer files to read. |
+| ✏️ **Changes code safely** | `refactor rename load fetch` gives a function, type, field or variable its new name in every place that means it and lists the doubtful ones. Whole functions are replaced, added or deleted by name, one command takes it back. |
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
@@ -996,6 +997,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 |---|---|
 | **Look** | `open <url>` · `snap [-f "a\|b"]` · `text` · `read <url>` (no browser) · `shot` |
 | **Library docs** | `docs <library> "question"` · `docs react@18 "useEffect cleanup"` · `--from pip` · `--offline` · `--max 8000` |
+| **Change code** | `refactor rename Store.load fetch` · `refactor replace load < new.rs` · `refactor delete load` · `refactor undo` |
 | **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` · skill `wisply:research` |
 | **Act** | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `scroll --until "text"` · `upload` |
 | **Wait** | `wait "text"` · `expect "text"` · `wait url:/x` · `wait ci [--pr N]` · `wait until "<command>" [--every 5s]` |

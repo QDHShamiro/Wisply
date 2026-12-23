@@ -343,6 +343,12 @@ fn json_str(text: &str, key: &str) -> String {
 }
 
 fn wants_stdin(argv: &[String]) -> bool {
+    let call = wisply_core::parse(argv);
+    if call.name == "refactor" {
+        let writes = matches!(call.pos.first().map(String::as_str), Some("replace" | "insert"));
+        let open = call.pos.len() == 2 || (call.pos.len() == 3 && call.pos[2] == "-");
+        return writes && open && !call.flags.contains_key("input");
+    }
     let words: Vec<&str> = argv.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     let has = |flag: &str| argv.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
     if words.first() != Some(&"think") || has("--input") {

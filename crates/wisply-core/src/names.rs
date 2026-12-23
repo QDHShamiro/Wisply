@@ -94,7 +94,8 @@ pub const WEB_ONLY: &[&str] = &[
     "cookies",
     "storage",
 ];
-const MORE: &[&str] = &["read", "research", "docs", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
+const MORE: &[&str] =
+    &["read", "research", "docs", "refactor", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
     "more",
     "peek",
@@ -158,7 +159,7 @@ pub fn lane(name: &str) -> Lane {
     let name = same(name).unwrap_or(name).to_lowercase();
     if HOOK_LANE.contains(&name.as_str()) {
         Lane::Hook
-    } else if name == "code" {
+    } else if ["code", "refactor"].contains(&name.as_str()) {
         Lane::Code
     } else if MEMORY_LANE.contains(&name.as_str()) || MEMORY.contains(&name.as_str()) {
         Lane::Memory
@@ -210,6 +211,7 @@ mod tests {
         assert_eq!(lane("HOOK"), Lane::Hook);
         assert_eq!(lane("recall"), Lane::Memory);
         assert_eq!(lane("code"), Lane::Code);
+        assert_eq!(lane("refactor"), Lane::Code);
         assert_eq!(lane("squeeze"), Lane::Memory);
         assert_eq!(lane("snap"), Lane::Main);
         assert_eq!(lane(""), Lane::Main);
@@ -270,7 +272,7 @@ mod tests {
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
-                    read recall record reload remember \
+                    read recall record refactor reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
                     status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";
