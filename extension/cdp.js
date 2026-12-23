@@ -12,7 +12,7 @@ const pending = new Map();
 // What a page is fetching right now, and when the last of it came.
 const flight = new Map();
 const landed = new Map();
-const LANDED_MS = 150, HANGS_MS = 3000;
+const LANDED_MS = 80, HANGS_MS = 3000;
 const listeners = [];
 const drags = new Map();
 const IDLE_MS = 300000;
@@ -185,7 +185,8 @@ function land(requestId) {
   const f = flight.get(requestId);
   if (!f) return;
   flight.delete(requestId);
-  landed.set(f.tabId, Date.now());
+  if (!landed.has(f.tabId)) landed.set(f.tabId, new Map());
+  landed.get(f.tabId).set(f.host, Date.now());
 }
 
 // Nobody hears any more how these requests end.
@@ -194,11 +195,21 @@ function landAll(tabId) {
   for (const [id, f] of flight) if (f.tabId === tabId) flight.delete(id);
 }
 
-// Whether code or data is on its way into the page. A request that hangs (long polling) does not count for ever.
-export function busy(tabId) {
-  const now = Date.now();
-  if (now - (landed.get(tabId) || 0) < LANDED_MS) return true;
-  for (const f of flight.values()) if (f.tabId === tabId && now - f.at < HANGS_MS) return true;
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch (e) {
+    return "";
+  }
+}
+
+// Whether code or data is on its way into the page; with `url` only what comes from that page's own server, so neither
+// ads nor statistics. A request that hangs (long polling) does not count for ever.
+export function busy(tabId, url) {
+  const now = Date.now(), host = url ? hostOf(url) : null;
+  const counts = (h) => host === null || h === host;
+  for (const [h, at] of landed.get(tabId) || []) if (counts(h) && now - at < LANDED_MS) return true;
+  for (const f of flight.values()) if (f.tabId === tabId && counts(f.host) && now - f.at < HANGS_MS) return true;
   return false;
 }
 
@@ -220,7 +231,7 @@ onDebug((tabId, method, params) => {
     push(tabId, "exception: " + String(text).split("\n")[0].slice(0, 200));
   } else if (method === "Network.requestWillBeSent") {
     if (params.type === "XHR" || params.type === "Fetch") pending.set(params.requestId, params.request.method);
-    if (["XHR", "Fetch", "Script"].includes(params.type)) flight.set(params.requestId, { tabId, at: Date.now() });
+    if (["XHR", "Fetch", "Script"].includes(params.type)) flight.set(params.requestId, { tabId, host: hostOf(params.request.url), at: Date.now() });
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
