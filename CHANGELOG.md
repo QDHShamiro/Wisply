@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply lean spent [days]` shows where the tokens of Claude Code went: chats, scripts and helpers, cache, thinking and
+  answers, model and effort, and what adds up (large contexts, summaries, waits that lost the cache, skill texts sent
+  again, long outputs). Helpers were not counted anywhere before.
+- A helper (subagent) that would wait more than four minutes for a command comes back before its five-minute cache is
+  gone; the command runs on in the background. `wisply config helper_wait off` turns it off.
 - "How long still?" while Claude works is answered at once from the turn clock: time left, step, last tool, helpers. No
   model request, and the running work is not touched. The same question sent again within 90 seconds goes to Claude.
   Works in Claude Code's terminal in German and English; `wisply config quickstatus off` turns it off.
@@ -52,6 +57,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply tokens claude` showed `[secret]` instead of the share of thinking.
 - A web page could steer Wisply into another tab: a dialog or a download named "new tab t7 opened from t5" counted as
   the browser's own message. Only the browser's own words count now.
 - Opera and Vivaldi: Wisply knows its own tabs there. It told them from yours only by their coloured tab group, and

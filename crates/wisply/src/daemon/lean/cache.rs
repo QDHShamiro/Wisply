@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::scan::{Compaction, Listed, Req, Session};
 
 const FILE: &str = "scan-cache.json";
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 pub type Stamp = (u64, u64);
 
@@ -110,6 +110,7 @@ fn decode(v: &Value) -> Option<Session> {
         headless: v.get("headless")?.as_bool()?,
         models: models.iter().filter_map(|(k, m)| Some((k.clone(), m.as_str()?.to_string()))).collect(),
         compactions: list("compactions")?.iter().map(compaction).collect::<Option<_>>()?,
+        helpers: Vec::new(),
     })
 }
 
@@ -202,6 +203,7 @@ mod tests {
                 family: 1,
                 skills: vec![("feature-god".to_string(), 8_000)],
             }],
+            helpers: Vec::new(),
         };
         let mut cache = Cache::open(Some(&dir));
         let first = stamp(&file).unwrap();

@@ -15,7 +15,7 @@ mod growth;
 pub(in crate::daemon) mod handoff;
 mod hook;
 pub mod index;
-mod insight;
+pub(super) mod insight;
 mod keep;
 pub mod learn;
 mod learner;

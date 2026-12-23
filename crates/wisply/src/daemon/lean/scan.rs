@@ -87,11 +87,20 @@ pub struct Session {
     pub headless: bool,
     pub models: BTreeMap<String, String>,
     pub compactions: Vec<Compaction>,
+    /// The helpers this chat started; filled when the transcripts are put together, not cached here.
+    pub helpers: Vec<Helper>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Helper {
+    pub reqs: Vec<Req>,
+    pub compactions: Vec<Compaction>,
 }
 
 impl Session {
-    /// What a helper of this chat used was used, although its requests are not this chat's.
-    fn add_uses(&mut self, helper: Session) {
+    /// What a helper of this chat used was used; its requests stay apart from this chat's.
+    fn add_helper(&mut self, helper: Session) {
+        self.helpers.push(Helper { reqs: helper.reqs, compactions: helper.compactions });
         let pairs = [
             (&mut self.skills_used, helper.skills_used),
             (&mut self.servers_used, helper.servers_used),
@@ -224,6 +233,7 @@ struct Reader {
     seen: HashMap<String, usize>,
     open: Option<Compaction>,
     live: Live,
+    helper: bool,
 }
 
 impl Reader {
@@ -331,7 +341,7 @@ impl Reader {
             return;
         }
         let said = line.contains(ASSISTANT);
-        if line.contains(SIDECHAIN) {
+        if line.contains(SIDECHAIN) && !self.helper {
             if said
                 && line.contains(TOOL_USE)
                 && let Ok(entry) = serde_json::from_str::<Value>(line)
@@ -341,10 +351,10 @@ impl Reader {
             }
             return;
         }
-        if line.contains(COMMAND_OPEN) {
+        if line.contains(COMMAND_OPEN) && !self.helper {
             command_names(line, &mut self.session.skills_used);
         }
-        let list = self.session.tool_chars.is_empty() && line.contains(SNAPSHOT);
+        let list = !self.helper && self.session.tool_chars.is_empty() && line.contains(SNAPSHOT);
         let wanted = list || (said && line.contains("\"usage\"")) || MARKS.iter().any(|m| line.contains(m));
         if !wanted {
             return;
@@ -376,7 +386,9 @@ impl Reader {
 }
 
 pub fn read_file(path: &Path) -> Session {
-    let mut reader = Reader { session: Session::default(), seen: HashMap::new(), open: None, live: Live::default() };
+    let helper = chat_of(path).is_some();
+    let mut reader =
+        Reader { session: Session::default(), seen: HashMap::new(), open: None, live: Live::default(), helper };
     let Ok(file) = File::open(path) else { return reader.session };
     for line in BufReader::new(file).lines().map_while(Result::ok) {
         reader.line(&line);
@@ -436,7 +448,7 @@ fn joined(found: Vec<Option<Session>>, dated: &[(PathBuf, Stamp)]) -> Vec<Sessio
     }
     let with_helpers = |(path, mut chat): (&Path, Session)| {
         for helper in helpers.remove(path).into_iter().flatten() {
-            chat.add_uses(helper);
+            chat.add_helper(helper);
         }
         chat
     };
@@ -590,8 +602,10 @@ pub mod tests {
             assert_eq!(found.len(), 2);
             let one = found.iter().find(|s| s.headless).unwrap();
             assert_eq!((one.tools_used["Bash"], one.skills_used["roblox:ui"], one.reqs.len()), (2, 1, 1));
+            let helped: Vec<_> = one.helpers.iter().flat_map(|h| &h.reqs).map(|r| (r.family, r.ctx, r.out)).collect();
+            assert_eq!(helped, [(2, 10, 5), (2, 10, 5)]);
             let two = found.iter().find(|s| !s.headless).unwrap();
-            assert_eq!((two.tools_used["Bash"], two.skills_used.len()), (1, 0));
+            assert_eq!((two.tools_used["Bash"], two.skills_used.len(), two.helpers.len()), (1, 0, 0));
         }
         let _ = fs::remove_dir_all(&root);
     }
