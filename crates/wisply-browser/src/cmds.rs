@@ -388,6 +388,19 @@ fn history(b: &Browser, tab: &Arc<Tab>, kind: Hist) -> Out {
     b.call(tab, "fmt.moved", json!([]), LOAD_MS)
 }
 
+#[cfg(windows)]
+fn put_cookies(b: &Browser, rows: Vec<Value>) -> Result<usize, String> {
+    let count = rows.len();
+    b.send(Ev::Cookies(rows));
+    Ok(count)
+}
+
+#[cfg(not(windows))]
+fn put_cookies(b: &Browser, rows: Vec<Value>) -> Result<usize, String> {
+    let took = b.native(None, crate::tools::Job::Import(rows), 60_000)?;
+    Ok(took.as_u64().unwrap_or(0) as usize)
+}
+
 fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
     match cmd {
         "config" => config(b, a),
@@ -404,10 +417,9 @@ fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
         "keep" => keep(b, a),
         "cookies-import" => {
             let rows = a.get("cookies").and_then(Value::as_array).cloned().unwrap_or_default();
-            let count = rows.len();
             // Cookies go in through a page. The spare one does; a tab of its own stayed open, empty, afterwards.
             b.send(Ev::Warm);
-            b.send(Ev::Cookies(rows));
+            let count = put_cookies(b, rows)?;
             Ok(json!(format!("ok ({count} cookies)")))
         }
         "logins" => match s(a, "do") {

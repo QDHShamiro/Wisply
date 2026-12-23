@@ -14,6 +14,7 @@ mod page;
 mod picture;
 #[cfg_attr(windows, allow(dead_code))]
 mod strict;
+mod tools;
 #[cfg(windows)]
 mod trim;
 mod url;
@@ -314,6 +315,23 @@ impl Ui {
                 }
                 None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
             },
+            #[cfg(not(windows))]
+            Ev::Native { tab, id, job } => {
+                // The jar is the same for every view.
+                let view = match job {
+                    tools::Job::Import(_) => self.views.values().next(),
+                    _ => self.views.get(&tab),
+                };
+                match view {
+                    Some(v) => {
+                        let file = self.downloads.with_file_name(format!("{id}.pdf"));
+                        let b = Arc::clone(&self.browser);
+                        tools::run(&v.webview, job, file, Box::new(move |got| b.fulfil(&id, got)));
+                    }
+                    None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
+                }
+            }
+            #[cfg(windows)]
             Ev::Cookies(rows) => {
                 if let Some(v) = self.views.values().next() {
                     for c in rows.iter().filter_map(cookie) {
@@ -584,38 +602,23 @@ mod engine {
     }
 }
 
-/// How long a copied session cookie lasts, so a login survives the browser's idle exit.
-const COOKIE_KEEP_DAYS: i64 = 14;
-
+#[cfg(windows)]
 fn cookie(row: &serde_json::Value) -> Option<wry::cookie::Cookie<'static>> {
-    use wry::cookie::{
-        Cookie, Expiration, SameSite,
-        time::{Duration, OffsetDateTime},
-    };
-    let text = |k: &str| row.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-    let flag = |k: &str| row.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    if text("name").is_empty() || text("domain").is_empty() {
-        return None;
-    }
-    let mut c = Cookie::new(text("name"), text("value"));
-    // A host-only cookie must not broaden to subdomains, so drop any leading dot.
-    let domain = if flag("hostOnly") { text("domain").trim_start_matches('.').to_string() } else { text("domain") };
-    c.set_domain(domain);
-    c.set_path(if text("path").is_empty() { "/".to_string() } else { text("path") });
-    c.set_secure(flag("secure"));
-    c.set_http_only(flag("httpOnly"));
-    c.set_same_site(match text("sameSite").as_str() {
-        "strict" => SameSite::Strict,
-        "no_restriction" => SameSite::None,
-        _ => SameSite::Lax,
+    use wry::cookie::{Cookie, Expiration, SameSite, time::OffsetDateTime};
+    let row = tools::row(row, tools::now())?;
+    let mut c = Cookie::new(row.name, row.value);
+    c.set_domain(row.domain);
+    c.set_path(row.path);
+    c.set_secure(row.secure);
+    c.set_http_only(row.http_only);
+    c.set_same_site(match row.same_site {
+        tools::Same::Strict => SameSite::Strict,
+        tools::Same::None => SameSite::None,
+        tools::Same::Lax => SameSite::Lax,
     });
-    // Keep a session cookie (no expiry) past the browser's idle exit instead of dropping
-    // it, so a login copied from the user's browser does not vanish on the next restart.
-    let until = row.get("expirationDate").and_then(serde_json::Value::as_f64);
-    let at = until
-        .and_then(|t| OffsetDateTime::from_unix_timestamp(t as i64).ok())
-        .unwrap_or_else(|| OffsetDateTime::now_utc() + Duration::days(COOKIE_KEEP_DAYS));
-    c.set_expires(Expiration::DateTime(at));
+    if let Ok(at) = OffsetDateTime::from_unix_timestamp(row.until) {
+        c.set_expires(Expiration::DateTime(at));
+    }
     Some(c)
 }
 
