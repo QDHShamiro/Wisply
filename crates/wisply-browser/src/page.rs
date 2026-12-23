@@ -35,6 +35,8 @@ const EARLY: &[&str] = &[
     "fmt.here",
 ];
 pub const NAVIGATED: &str = "__nav";
+#[cfg(not(windows))]
+pub const NO_FRAME: &str = "__noframe";
 const MISSING: &str = "__missing";
 pub const GONE: &str = "page navigated during the command -> try: wisply snap";
 
@@ -105,6 +107,14 @@ pub enum Ev {
         id: String,
         area: Option<crate::picture::Area>,
     },
+    /// Work for a frame that is waiting for some (`webframes`).
+    #[cfg(not(windows))]
+    Frame {
+        tab: u32,
+        id: String,
+        frame: String,
+        cmd: String,
+    },
     #[cfg(not(windows))]
     Native {
         tab: u32,
@@ -159,6 +169,9 @@ pub struct Tab {
     pub attached: AtomicBool,
     pub sessions: Mutex<Vec<Session>>,
     pub frames: Mutex<Vec<String>>,
+    /// The frames of the page that have reported in (WebKit).
+    #[cfg(not(windows))]
+    pub children: Mutex<Vec<String>>,
     rests: AtomicU32,
     used: Mutex<Option<Instant>>,
     starts: AtomicU64,
@@ -656,6 +669,18 @@ impl Browser {
         self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, 30_000)
     }
 
+    /// Asks one frame to run a page function; `finish` waits for what it says.
+    #[cfg(not(windows))]
+    pub fn ask_frame(&self, tab: &Tab, frame: &str, f: &str, args: &Value) -> Waiter {
+        let (id, rx) = self.wait_id(tab.id);
+        let cmd = json!({"w": id, "f": f, "a": args}).to_string();
+        self.wake(tab.id);
+        if !self.send(Ev::Frame { tab: tab.id, id: id.clone(), frame: frame.to_string(), cmd }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        Waiter { rx, id, tab: self.tab(tab.id) }
+    }
+
     /// What of the page is in view, or one part of it, as base64. The engine draws it, no debugger is needed.
     #[cfg(not(windows))]
     pub fn picture(&self, tab: &Tab, area: Option<crate::picture::Area>) -> Answer {
@@ -755,6 +780,11 @@ impl Browser {
         }
         match msg.get("ev").and_then(Value::as_str) {
             Some("commit") => {
+                #[cfg(not(windows))]
+                {
+                    lock(&t.children).clear();
+                    crate::webframes::forget(Some(tab));
+                }
                 self.fail_tab(tab, NAVIGATED);
                 t.commits.fetch_add(1, SeqCst);
             }
