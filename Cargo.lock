@@ -5812,7 +5812,6 @@ dependencies = [
 name = "wisply-code"
 version = "6.1.0"
 dependencies = [
- "half",
  "regex",
  "rusqlite",
  "tree-sitter",

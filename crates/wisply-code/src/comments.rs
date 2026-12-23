@@ -1,4 +1,5 @@
-//! The comments that say in plain words what code does: right above a name and at the top of its file.
+//! The comments that say in plain words what code does: right above a name, in Python also below it, and at the top of
+//! its file.
 
 use super::words::words_of;
 
@@ -6,6 +7,9 @@ const ABOVE: usize = 12;
 const TOP: usize = 15;
 const WORDS: usize = 48;
 const QUOTES: &str = "\"\"\"";
+/// So many lines of a Python definition may stand before what it says about itself, and so many of that are read.
+const BEFORE: usize = 40;
+const BELOW: usize = 12;
 const MARKS: &[&str] = &["///", "//!", "//", "/**", "/*", "*/", "*", "# ", "-- ", "<!--"];
 
 fn comment(row: &str) -> Option<&str> {
@@ -36,6 +40,29 @@ pub fn above(rows: &[&str], line: i64) -> String {
     }
     said.reverse();
     words(&said)
+}
+
+/// The words of the comment above a Python name and of the text in quotes its body begins with.
+pub fn python(rows: &[&str], line: i64, end: i64) -> String {
+    let first = usize::try_from(line - 1).unwrap_or(0).min(rows.len());
+    let body = &rows[first..usize::try_from(end).unwrap_or(0).clamp(first, rows.len())];
+    // The head of a definition goes on until a line ends with a colon outside of its brackets.
+    let mut open = 0i64;
+    let head = body.iter().take(BEFORE).position(|row| {
+        open += row.chars().map(|c| i64::from("([{".contains(c)) - i64::from(")]}".contains(c))).sum::<i64>();
+        open <= 0 && row.split(" #").next().is_some_and(|code| code.trim_end().ends_with(':'))
+    });
+    let said = head.map_or(&[][..], |at| &body[at + 1..]);
+    let text = said.first().and_then(|row| row.trim().trim_start_matches(['r', 'R', 'u', 'U']).strip_prefix(QUOTES));
+    let mut all = above(rows, line);
+    if let Some(text) = text {
+        let mut quoted = vec![text];
+        if !text.contains(QUOTES) {
+            quoted.extend(said[1..].iter().take(BELOW).take_while(|row| !row.trim_start().starts_with(QUOTES)));
+        }
+        all = words(&[&all, &quoted.join("\n")]);
+    }
+    all
 }
 
 /// The words of the comment a file begins with.
@@ -72,6 +99,23 @@ mod tests {
         assert_eq!(above(&["# Loads the kingdom", "def load():"], 2), "loads kingdom");
         assert_eq!(above(&["#include <a.h>", "int main() {"], 2), "");
         assert_eq!((above(&[], 1), above(&["fn a() {}"], 1), above(&["fn a() {}"], 9)), Default::default());
+    }
+
+    #[test]
+    fn a_python_name_says_below_what_it_does() {
+        let one = [
+            "def run(",
+            "    host: str = \"a:\",",
+            ") -> None:  # later",
+            "    \"\"\"Starts the server.\"\"\"",
+            "    go()",
+        ];
+        assert_eq!(python(&one, 1, 5), "starts server");
+        let more =
+            ["# Loads the kingdom", "def load():", "    r\"\"\"Reads it.", "    Slowly.", "    \"\"\"", "    hidden()"];
+        assert_eq!(python(&more, 2, 6), "loads kingdom reads slowly");
+        let none = ["def a():", "    x = 1", "    \"\"\"no comment\"\"\""];
+        assert_eq!((python(&none, 1, 3), python(&[], 1, 9), python(&["x: int"], 1, 1)), Default::default());
     }
 
     #[test]
