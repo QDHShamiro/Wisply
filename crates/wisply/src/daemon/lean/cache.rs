@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::scan::{Compaction, Listed, Req, Session};
 
 const FILE: &str = "scan-cache.json";
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 
 pub type Stamp = (u64, u64);
 

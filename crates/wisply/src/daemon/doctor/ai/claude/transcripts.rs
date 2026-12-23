@@ -8,7 +8,6 @@ use serde_json::Value;
 
 use super::{Env, Level, Row, row};
 
-const MAX_LINE: usize = 3_000_000;
 const DAY: u64 = 86_400;
 const SLOW_PER_CALL_MS: u64 = 2_000;
 const SLOW_SESSION_MS: u64 = 10_000;
@@ -135,22 +134,19 @@ pub fn inner_times(state: &Path) -> Vec<u64> {
 fn read_file(path: &PathBuf, scan: &mut Scan) {
     let Ok(file) = File::open(path) else { return };
     let mut uses: HashMap<String, String> = HashMap::new();
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        if line.len() > MAX_LINE {
-            continue;
-        }
+    wisply_memory::rows(file, |line| {
         let wants = line.contains("\"tool_use") || line.contains("toolDenialKind") || line.contains("\"hook_");
         if !wants {
-            continue;
+            return;
         }
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(entry) = serde_json::from_str::<Value>(line) else { return };
         match entry.get("type").and_then(Value::as_str) {
             Some("assistant") => tool_uses(&entry, &mut uses),
             Some("user") => denial(&entry, scan, &uses),
             Some("attachment") => hook(&entry, scan),
             _ => {}
         }
-    }
+    });
 }
 
 pub fn scan(env: &Env, limit: usize) -> Scan {
