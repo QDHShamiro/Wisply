@@ -49,6 +49,9 @@ jobs:
       - name: Lint what changed
         run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
         continue-on-error: true
+      - name: Unit tests
+        run: cargo test --locked -p wisply -p wisply-browser
+        continue-on-error: true
       - name: Build
         run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
       - uses: actions/upload-artifact@v7
