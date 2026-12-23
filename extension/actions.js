@@ -418,7 +418,14 @@ export async function drag(a, tab) {
   await point(tabId, r1.x, r1.y);
   const before = (await chrome.tabs.get(tabId)).url;
   const nav = T.watchNav(tabId);
-  await I.drag(tabId, r1, r2);
+  const aim = async () => {
+    const v = await page(tabId, "act.viewSize", []);
+    if (r2.x >= 0 && r2.y >= 0 && r2.x < v.w && r2.y < v.h) return r2;
+    const r = await page(tabId, "rect", [a.to]);
+    if (r.gone) throw new Error("a ref is gone -> try: wisply snap");
+    return r;
+  };
+  await I.drag(tabId, r1, aim);
   return after(tabId, nav, before);
 }
 

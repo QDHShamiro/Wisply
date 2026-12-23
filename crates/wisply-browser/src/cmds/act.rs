@@ -252,7 +252,15 @@ pub(super) fn drag(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     }
     let watch = tab.watch();
     let then = plain(tab, &watch, String::new());
-    input::drag(b, tab, xy(&r1), xy(&r2))?;
+    let aim = || {
+        let v = page(b, tab, "act.viewSize", json!([]))?;
+        let (x, y) = xy(&r2);
+        if x >= 0.0 && y >= 0.0 && x < num(&v, "w") && y < num(&v, "h") {
+            return Ok((x, y));
+        }
+        Ok(xy(&rect(b, tab, s(a, "to"), "is gone -> try: wisply snap")?))
+    };
+    input::drag(b, tab, xy(&r1), aim)?;
     after(b, tab, then)
 }
 

@@ -350,6 +350,14 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let part = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}""#), &tools, "e0");
     r.step("drag", &["drag", &part("Card one"), &part("Drop here")], ok);
     r.step("drag landed", &["expect", "Dropped card one"], ok);
+    r.step("drag a draggable card", &["drag", &part("Card two"), &part("Bin")], ok);
+    r.step("draggable card landed", &["expect", "Took Card two"], ok);
+    r.step("scroll to the far zone", &["scroll", "bottom"], ok);
+    let far = r.step("snap the far zone", &["snap"], |o, e| !e && o.contains("Far bin"));
+    let far = grab(r#"(?m)^(e\d+) button "Far bin""#, &far, "e0");
+    r.step("scroll back up", &["scroll", "top"], ok);
+    r.step("drag to outside the window", &["drag", &part("Card three"), &far], ok);
+    r.step("card set draggable on press landed", &["expect", "Took Card three"], ok);
     r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
     r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
     r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));

@@ -10,6 +10,7 @@ const logs = new Map();
 const nets = new Map();
 const pending = new Map();
 const listeners = [];
+const drags = new Map();
 const IDLE_MS = 300000;
 const WEBMCP_HOOK = `(() => {
   if (window.__ltWebMCP) return;
@@ -28,6 +29,14 @@ const WEBMCP_HOOK = `(() => {
   try { wrap(document.modelContext); } catch (e) {}
   try { wrap(navigator.modelContext); } catch (e) {}
 })();`;
+
+export function dragged(tabId) {
+  return drags.get(tabId) || null;
+}
+
+export function dropDragged(tabId) {
+  drags.delete(tabId);
+}
 
 export function onEvent(fn) {
   listeners.push(fn);
@@ -172,6 +181,8 @@ onDebug((tabId, method, params) => {
   if (method === "Page.javascriptDialogOpening") {
     dialogs.set(tabId, { type: params.type, message: params.message, prompt: params.defaultPrompt });
     emit("dialog", tabId, params);
+  } else if (method === "Input.dragIntercepted") {
+    drags.set(tabId, params.data);
   } else if (method === "Page.javascriptDialogClosed") {
     dialogs.delete(tabId);
   } else if (method === "Runtime.consoleAPICalled") {

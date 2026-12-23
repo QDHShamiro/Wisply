@@ -484,6 +484,25 @@ mod engine {
         unsafe { webview.webview().add_WebMessageReceived(&handler, &mut token) }
     }
 
+    /// Tells what a page drags, see `input::drag`.
+    fn drags(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
+        let b = Arc::clone(browser);
+        let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut body = PWSTR::null();
+            unsafe { args.ParameterObjectAsJson(&mut body)? };
+            b.on_drag(tab, &take_pwstr(body));
+            Ok(())
+        }));
+        let mut token = 0;
+        unsafe {
+            webview
+                .webview()
+                .GetDevToolsProtocolEventReceiver(w!("Input.dragIntercepted"))?
+                .add_DevToolsProtocolEventReceived(&handler, &mut token)
+        }
+    }
+
     fn targets(webview: &WebView, browser: &Arc<Browser>, tab: u32) -> windows::core::Result<()> {
         let core = webview.webview();
         for (name, attached) in [(w!("Target.attachedToTarget"), true), (w!("Target.detachedFromTarget"), false)] {
@@ -609,6 +628,7 @@ mod engine {
         mute(webview, muted);
         let _ = dialogs(webview, browser, tab);
         let _ = targets(webview, browser, tab);
+        let _ = drags(webview, browser, tab);
         let _ = file_pages(webview, browser, tab);
         if std::env::var_os("WISPLY_BROWSER_NOBLOCK").is_none() {
             let _ = filter(webview, browser, tab);
