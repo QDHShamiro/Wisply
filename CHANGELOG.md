@@ -14,6 +14,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   again, long outputs). Helpers were not counted anywhere before.
 - A helper (subagent) that would wait more than four minutes for a command comes back before its five-minute cache is
   gone; the command runs on in the background. `wisply config helper_wait off` turns it off.
+- The summary Claude Code writes of a long chat is asked to be about half as long, with requests, rules, numbers and paths
+  kept word for word (43 % shorter in a test, nothing asked about was lost). `wisply config short_summary off` turns it off.
 - "How long still?" while Claude works is answered at once from the turn clock: time left, step, last tool, helpers. No
   model request, and the running work is not touched. The same question sent again within 90 seconds goes to Claude.
   Works in Claude Code's terminal in German and English; `wisply config quickstatus off` turns it off.
