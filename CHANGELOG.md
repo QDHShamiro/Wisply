@@ -14,6 +14,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
   The sound of a part takes 6.5 s instead of 11 s. An older ffmpeg cannot do that; then a video of up to 15
   minutes is loaded as a whole first.
+- `wisply watch <link> --from ... --to ...` gives the times of the whole video, not some counted from the start of the
+  part, and no longer a literal `m:ss` in their place. The same for a question to `wisply listen` about a part.
 
 ## [6.1.0] - 2026-12-23
 
