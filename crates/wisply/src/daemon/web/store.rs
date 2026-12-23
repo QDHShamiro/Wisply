@@ -29,7 +29,9 @@ pub fn pdf(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         let _ = fs::create_dir_all(dir);
     }
     fs::write(&path, &bytes).map_err(|e| Fail::new(format!("cannot write {}: {e}", path.display())))?;
-    Ok(format!("ok (PDF, {} KB): {}", bytes.len().div_ceil(1024), path.display()))
+    // Firefox writes the file itself and says when it left pages out.
+    let note = msg.get("note").and_then(Value::as_str).map(|n| format!(" - {n}")).unwrap_or_default();
+    Ok(format!("ok (PDF, {} KB): {}{note}", bytes.len().div_ceil(1024), path.display()))
 }
 
 fn field<'a>(row: &'a Value, keys: &[&str]) -> Option<&'a Value> {

@@ -197,7 +197,7 @@ async function pdf(a, tab) {
   const tabId = await tabOf(tab);
   await C.attach(tabId);
   const r = await C.send(tabId, "Page.printToPDF", { printBackground: a.background !== false, landscape: !!a.landscape, preferCSSPageSize: true });
-  return { out: "ok", data: r.data };
+  return { out: "ok", data: r.data, note: r.note };
 }
 
 async function cookies(a, tab) {
