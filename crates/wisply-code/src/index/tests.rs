@@ -90,7 +90,10 @@ The balance is kept in accounts.
     .unwrap();
     fs::write(
         root.join("db/schema.sql"),
-        "create table accounts(id integer, balance real);
+        "-- Shop storage
+
+-- Coins of every player
+create table accounts(id integer, balance real);
 ",
     )
     .unwrap();
@@ -106,12 +109,14 @@ The balance is kept in accounts.
         .unwrap();
     let left = index.left;
     let found = index.by_name("saving balance", "none").unwrap();
+    let coins = index.by_name("where are the coins of a player", "none").unwrap();
     drop(index);
     let _ = fs::remove_dir_all(&base);
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(names, ["Shop", "accounts", "Saving the balance"], "{rows:?}");
-    assert_eq!((rows[1].1.as_str(), rows[1].2.as_str(), left), ("table", "sql", 0));
+    assert_eq!(names, ["Shop", "Saving the balance", "accounts"], "{rows:?}");
+    assert_eq!((rows[2].1.as_str(), rows[2].2.as_str(), left), ("table", "sql", 0));
     assert!(found.contains("Saving the balance"), "{found}");
+    assert_eq!(coins, "none, per file the lines of its names:\n  db/schema.sql:4 accounts", "the comment above it");
 }
 
 #[test]
@@ -176,7 +181,7 @@ fn many_threads_write_the_same_map_as_one() {
         let read = index.refresh_at(|| Pace { threads, ..Pace::default() }, |read, left| told.push((read, left)));
         assert_eq!(read.unwrap(), 300);
         assert_eq!((told[0], *told.last().unwrap()), ((0, 300), (300, 0)));
-        let sql = "select id || ' ' || path || ' ' || name || ' ' || line || ' ' || bag from symbols order by id";
+        let sql = "select id || ' ' || path || ' ' || name || ' ' || line || ' ' || bag || ' ' || doc from symbols order by id";
         let mut all = index.db.prepare(sql).unwrap();
         all.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap()
     };

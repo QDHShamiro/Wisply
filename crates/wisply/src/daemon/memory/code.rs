@@ -114,7 +114,7 @@ fn with_index<T>(home: &Path, root: &Path, f: impl FnOnce(&mut Index) -> Result<
 }
 
 fn meaning(index: &mut Index, text: &str) -> Result<String, String> {
-    index.by_name(text, "closest by name and body").map_err(|e| e.to_string())
+    index.by_name(text, "closest by name, comment and body").map_err(|e| e.to_string())
 }
 
 fn answer(index: &mut Index, c: &Call) -> Result<String, String> {
