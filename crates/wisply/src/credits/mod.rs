@@ -178,6 +178,8 @@ fn route_for(kind: &Kind, home: &Path, claude: &Path) -> Route {
     if a.budget - used(kind, &a, home, claude, now_secs()) <= RESERVE { Route::Spent } else { Route::Api }
 }
 
+/// What a Claude in a terminal of its own runs on.
+#[cfg(windows)]
 pub fn route(home: &Path) -> Route {
     route_for(kinds::claude(), home, &claude_home())
 }
