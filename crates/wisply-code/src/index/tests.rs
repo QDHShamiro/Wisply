@@ -90,7 +90,10 @@ The balance is kept in accounts.
     .unwrap();
     fs::write(
         root.join("db/schema.sql"),
-        "create table accounts(id integer, balance real);
+        "-- Shop storage
+
+-- Coins of every player
+create table accounts(id integer, balance real);
 ",
     )
     .unwrap();
@@ -106,12 +109,14 @@ The balance is kept in accounts.
         .unwrap();
     let left = index.left;
     let found = index.by_name("saving balance", "none").unwrap();
+    let coins = index.by_name("where are the coins of a player", "none").unwrap();
     drop(index);
     let _ = fs::remove_dir_all(&base);
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(names, ["Shop", "accounts", "Saving the balance"], "{rows:?}");
-    assert_eq!((rows[1].1.as_str(), rows[1].2.as_str(), left), ("table", "sql", 0));
+    assert_eq!(names, ["Shop", "Saving the balance", "accounts"], "{rows:?}");
+    assert_eq!((rows[2].1.as_str(), rows[2].2.as_str(), left), ("table", "sql", 0));
     assert!(found.contains("Saving the balance"), "{found}");
+    assert_eq!(coins, "none, per file the lines of its names:\n  db/schema.sql:4 accounts", "the comment above it");
 }
 
 #[test]

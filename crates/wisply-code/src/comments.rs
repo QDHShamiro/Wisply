@@ -65,8 +65,8 @@ mod tests {
 
     #[test]
     fn the_comment_above_a_name_is_read_past_its_attributes() {
-        let rust = ["let a = 1;", "/// Joins both replies.", "/// One stays.", "#[must_use]", "fn joined() {}"];
-        assert_eq!(above(&rust, 5), "joins both replies one stays");
+        let rust = ["let a = 1;", "/// Joins replies.", "/// Later wins.", "#[must_use]", "fn joined() {}"];
+        assert_eq!(above(&rust, 5), "joins replies later wins");
         assert_eq!(above(&rust, 2), "", "code above is no comment");
         assert_eq!(above(&["/**", " * Pays the player.", " */", "@Override", "void pay() {}"], 5), "pays player");
         assert_eq!(above(&["# Loads the kingdom", "def load():"], 2), "loads kingdom");

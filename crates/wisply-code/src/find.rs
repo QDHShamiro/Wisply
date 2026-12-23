@@ -397,7 +397,7 @@ mod tests {
         let lex = Lex::build(&ix.db).unwrap();
         println!("terms {:?}", query_terms(&query));
         for (t, _) in query_terms(&query) {
-            println!("  {t}: df={} syn={:?}", lex.post.get(&t).map_or(0, Vec::len), synonyms(&t));
+            println!("  {t}: df={} syn={:?}", lex.names.get(&t).map_or(0, Vec::len), synonyms(&t));
         }
         for s in lex.search(&query).into_iter().flatten() {
             println!("{}:{} {} {}", s.path, s.line, s.kind, s.name);
