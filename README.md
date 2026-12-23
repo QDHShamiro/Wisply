@@ -91,7 +91,12 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
 that yourself:
 
-**Windows** (PowerShell or Git Bash)
+**Windows, as a normal app:** download
+[Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
+is done, the window opens; later press the Windows key and type *Wisply*. It keeps itself up to date. The file has no
+paid signature, so Windows may ask once: *More info*, then *Run anyway*.
+
+**Windows** (PowerShell or Git Bash, does the same)
 
 ```
 curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
@@ -342,6 +347,16 @@ and code, and the **Blind** page where you pick between two versions in `wisply 
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
 lists the skills with runs, time and tokens saved.
+
+The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
+or press **Customize** and set colors, background, dot size, glow, motion and dust. You can also tell your AI *"make me
+a graph design like lava"*: it runs the command below, and the window shows it at once. Your designs stay on your PC in
+`~/.wisply/graph.json`.
+
+```
+wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=1.6
+wisply graph use Galaxy
+```
 
 ## Compact earlier, keep the thread
 
@@ -996,7 +1011,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
-| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
+| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) · `graph` (its designs) |
 | **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |

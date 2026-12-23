@@ -7,6 +7,7 @@ pub mod coach;
 mod coach_read;
 pub(crate) mod code;
 mod cold;
+mod compare;
 mod early;
 pub mod embed;
 mod folder;
@@ -22,6 +23,7 @@ mod learner;
 mod ledger;
 mod list;
 mod listview;
+mod looks;
 mod maps;
 mod pins;
 mod projects;
@@ -29,6 +31,7 @@ mod pyramid;
 pub mod rerank;
 pub(super) mod room;
 mod seen;
+pub(super) mod smart;
 mod stale;
 mod status;
 mod tidy;
@@ -88,6 +91,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "code" => code::code(d, ctx, c),
         "board" => board::board(d, ctx, c),
         "insight" => insight::run(d, c),
+        "graph" => looks::run(d, c),
         "pyramid" => pyramid::pyramid(d, ctx, c),
         "example" => pyramid::example(d, ctx, c),
         name => Err(super::route::later(name)),

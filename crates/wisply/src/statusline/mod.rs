@@ -5,6 +5,7 @@ mod git;
 mod github;
 pub(crate) mod install;
 mod jobs;
+pub(crate) mod limits;
 mod pc;
 pub(crate) mod proc;
 mod render;
@@ -134,6 +135,7 @@ fn draw(home: &Path, input: Value, direct: bool, inside: bool) -> String {
     }
     let input = with_auto_choice(home, input, direct);
     let time = now();
+    limits::keep(home, &input, time);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);

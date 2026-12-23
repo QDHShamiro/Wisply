@@ -137,7 +137,7 @@ impl Drop for Ending<'_> {
 }
 
 /// Behind everything else on the computer, for its processors and its disks.
-fn behind() {
+pub(super) fn behind() {
     #[cfg(windows)]
     {
         unsafe extern "system" {

@@ -12,6 +12,8 @@ pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
 mod reg;
+#[cfg(windows)]
+mod start_menu;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The daemon ends its self-test after four minutes; more than this and it hangs in one single step.
 const SELFTEST_LIMIT: Duration = Duration::from_secs(360);
 const PURGE_DIRS: &[&str] = &["out", "extension", place::GECKO_EXTENSION, "bin", "routines"];
+/// Setup for someone who double-clicked `Wisply-Setup.exe`: no self-test that moves the mouse, the window at the end.
+const APP: &str = "--app";
 const NO_BROWSER: &str = "browser none ";
 const UNLINKED: &str = "browser none connected";
 const OWN_BROWSER: &str = "browser wisply ";
@@ -40,6 +44,42 @@ const PURGE_FILES: &[&str] = &[
     SELFTEST_LOG,
     MARKER,
 ];
+
+/// `Wisply-Setup.exe` (also as `Wisply-Setup (1).exe`), opened without a command, is the setup itself.
+pub fn double_clicked(exe: &Path, args: &[String]) -> bool {
+    let name = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    args.is_empty() && name.starts_with("wisply-setup")
+}
+
+/// The setup in its own console window, which stays open on a problem, so the reason can be read.
+pub fn from_double_click(home: &Path) -> ExitCode {
+    println!("Setting up Wisply. This takes a few minutes, the window opens when it is done.\n");
+    let done = run(home, &["setup".to_string(), APP.to_string()]);
+    let window = home.join("bin").join(place::exe_name("wisply-ui"));
+    let problem = if done != ExitCode::SUCCESS {
+        "Setup did not finish, the reason is above. Start it again, or see https://github.com/QDHShamiro/Wisply/issues"
+    } else if !window.is_file() || !crate::spawn::detached(&window, &[], home, &home.join("ui.log")) {
+        "Wisply is set up, but its window is missing. Start this setup again when you are online."
+    } else {
+        return done;
+    };
+    println!("\n{problem}\nPress Enter to close.");
+    let _ = std::io::stdin().read_line(&mut String::new());
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+fn start_menu(home: &Path) {
+    let app = home.join("bin").join(place::exe_name("wisply-ui"));
+    if !app.is_file() {
+        return;
+    }
+    match start_menu::add(&app) {
+        Ok(true) => println!("Wisply is in the Start menu now: press the Windows key and type Wisply"),
+        Ok(false) => {}
+        Err(e) => println!("could not add Wisply to the Start menu: {e}"),
+    }
+}
 
 pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let first = args.first().map(String::as_str).unwrap_or("");
@@ -70,6 +110,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         _ => setup(
             home,
             flag("--manual"),
+            flag(APP),
             global,
             args.iter().skip(1).find(|a| !a.starts_with("--")).map(String::as_str),
         ),
@@ -320,7 +361,7 @@ fn selftest(home: &Path, exe: &Path) {
     let _ = installed(home, exe, &["stop"]);
 }
 
-fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
+fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
     let full = global && !manual;
     let apps = if full { agents::found() } else { Vec::new() };
     let snap = backup::Snapshot::take(if full { watched(&apps) } else { Vec::new() });
@@ -357,6 +398,8 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(None) => {}
             Err(e) => println!("could not add {} to PATH: {e}", exe.display()),
         }
+        #[cfg(windows)]
+        start_menu(home);
         let file = claude_env::settings_file();
         match claude_env::point(&file, &exe) {
             Ok(true) => println!(
@@ -422,7 +465,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("{line}");
     }
     if full {
-        selftest(home, &exe);
+        if !app {
+            selftest(home, &exe);
+        }
         println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
         now = Browsers::now(home, &exe);
     }
@@ -572,6 +617,10 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
         }
         #[cfg(windows)]
         let _ = reg::run_entry("Wisply Remote Control", None);
+        #[cfg(windows)]
+        if start_menu::remove() {
+            println!("removed Wisply from the Start menu");
+        }
         match claude::disallow(&file) {
             Ok(true) => println!("removed the Wisply allow rules from {}", file.display()),
             Ok(false) => {}
@@ -612,7 +661,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Browsers, id_line, manual_steps, missing};
+    use super::{Browsers, double_clicked, id_line, manual_steps, missing};
 
     #[test]
     fn only_a_browser_of_the_user_makes_the_manual_steps_needless() {
@@ -646,6 +695,15 @@ mod tests {
         let both = manual_steps(None, &["brave", "firefox"], "C:/x/extension");
         assert_eq!(both[1], "  1. open brave://extensions in brave");
         assert_eq!(both[4], "in firefox:");
+    }
+
+    #[test]
+    fn only_the_setup_file_without_a_command_is_a_double_click() {
+        let click = |name: &str, args: &[&str]| {
+            double_clicked(std::path::Path::new(name), &args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>())
+        };
+        assert!(click("Wisply-Setup.exe", &[]) && click("wisply-setup (1).exe", &[]));
+        assert!(!click("Wisply-Setup.exe", &["status"]) && !click("wisply.exe", &[]) && !click("wisply-full.exe", &[]));
     }
 
     #[test]

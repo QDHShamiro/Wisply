@@ -51,13 +51,14 @@ const SYSTEM: &[&str] = &[
     "fallback",
     "local-url",
     "insight",
+    "graph",
 ];
 const MEMORY: &[&str] = &[
     "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
     "pyramid", "example",
 ];
 const MEMORY_LANE: &[&str] =
-    &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
+    &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback", "graph"];
 const HOOK_LANE: &[&str] = &["suggest", "hook"];
 pub const SHARED: &[&str] = &["snap", "click", "type", "press", "shot", "scroll", "hover", "drag"];
 pub const APP_ONLY: &[&str] = &["windows", "focus", "clip", "launch"];
@@ -266,7 +267,7 @@ mod tests {
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
                     contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
-                    ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
+                    ext-reload fallback fetch fill focus forget forward frames go graph grep group headless help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record reload remember \

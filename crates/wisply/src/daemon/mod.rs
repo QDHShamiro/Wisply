@@ -284,6 +284,7 @@ pub fn serve() -> ExitCode {
     web::rest_windowless(&d);
     servers::start(d.home.clone());
     skillsync::start(d.home.clone());
+    memory::smart::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);
     let mut senders = Vec::with_capacity(LANES.len());

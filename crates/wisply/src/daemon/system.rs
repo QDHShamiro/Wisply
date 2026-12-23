@@ -46,7 +46,8 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
         wiki | wiki accept <n> [folder] | wiki drop <n> | wiki show <n> (drafts in the vault inbox)
         pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
-        ui (a window: projects, notes, to-dos, graph, what each session does)
+        ui (a window: projects, notes, to-dos, graph, what each session does; on Windows also in the Start menu as Wisply)
+        graph | graph use <name> | graph new <name> [from=<design>] look=hole|galaxy|plain colors=#ff7a1f,#ffe014 accent=#ff6a1a background=#120806 size=1 glow=1.4 motion=1 dust=1 | graph set <name> key=value | graph show|rename|delete <name> (designs of the graph in the window; a new one shows at once and stays on this PC)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
 browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|safari|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
