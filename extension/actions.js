@@ -82,9 +82,10 @@ async function dispatch(tabId, promise) {
     if (Date.now() - t0 > 15000) throw new Error("the page did not react within 15s");
     await T.sleep(20);
   }
+  const d = C.dialog(tabId);   // first: in Firefox the page call itself fails with the open dialog
+  if (d) return dialogText(d);
   await promise;
-  const d = C.dialog(tabId);
-  return d ? dialogText(d) : null;
+  return null;
 }
 
 async function point(tabId, x, y) {
