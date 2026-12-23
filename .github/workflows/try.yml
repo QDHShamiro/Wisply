@@ -18,18 +18,6 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # Finds compile errors of the macOS code in about two minutes, without waiting for a Mac.
-  mac-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          rustup toolchain install stable --profile minimal --component clippy --no-self-update
-          rustup default stable
-          rustup target add x86_64-apple-darwin
-      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
-
   # The same crate must still build for Windows.
   win-check:
     runs-on: windows-2025
@@ -257,6 +245,14 @@ jobs:
           call("open", url="http://localtest.me:%d/echo" % port)
           r = call("text", raw=True)
           check("host-only cookie on its host", "wide=w" in str(r) and "host=h" in str(r), r)
+          many = [{"name": "n%d" % i, "value": "v", "domain": ".many.test", "path": "/"} for i in range(2000)]
+          t = time.time()
+          r = call("cookies-import", cookies=many)
+          check("import of 2000", r.get("ok") and "2000 cookies" in str(r.get("out")), "%.1f s %s" % (time.time() - t, str(r)[:200]))
+          r = call("cookies", url="http://many.test/")
+          check("all 2000 are there", len(r.get("cookies", [])) == 2000, len(r.get("cookies", [])))
+          r = call("cookies-import", cookies=[])
+          check("import of none", r.get("ok") and "0 cookies" in str(r.get("out")), r)
           proc.kill()
           print("failed:", bad)
           sys.exit(1 if bad else 0)

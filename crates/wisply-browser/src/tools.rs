@@ -231,7 +231,9 @@ pub fn run(view: &WebView, job: Job, file: PathBuf, done: Done) {
                     let (open, took) = left.get();
                     let (open, took) = (open - 1, took + usize::from(got.is_ok()));
                     left.set((open, took));
-                    if let (0, Some(done)) = (open, done.take()) {
+                    if open == 0
+                        && let Some(done) = done.take()
+                    {
                         done(Ok(took.into()));
                     }
                 });
@@ -425,7 +427,9 @@ mod mac {
                     let (left, done) = (Rc::clone(&left), Rc::clone(&done));
                     let set = RcBlock::new(move || {
                         left.set(left.get() - 1);
-                        if let (0, Some(done)) = (left.get(), done.take()) {
+                        if left.get() == 0
+                            && let Some(done) = done.take()
+                        {
                             done(Ok(count.into()));
                         }
                     });
