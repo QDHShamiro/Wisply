@@ -736,10 +736,11 @@ pc 72/100 · RAM 87 % (brave 6.1 GB) · C: 18 GB free · 6 autostarts · ping 1.
   and cache folders always need your yes (`pc fix <n>`). `wisply pc off` puts everything back.
 - Game mode: while a game runs and you used the mouse or keyboard in the last 5 minutes, builds, tests and AI agents
   (not the one in front of you) get the lowest priority, background programs get quieter and the game a higher one,
-  with the high performance power plan. Builds are paused for a moment when RAM runs out. When a disk is full busy or more than 15 Mbit/s
-  come in for 10 s, the build, script or download behind it (never an AI agent itself) is paused until you stop
-  playing or step away (settings `brake`, `brake_secs`, `net_busy_mbit`, `pausable`). After 5 minutes without
-  input it relaxes, the first input brings it back. Everything is restored exactly at the end, also after a crash of
+  with the high performance power plan. Builds are paused when RAM runs out. When a disk is full busy or more than 15 Mbit/s
+  come in for 10 s, the build, script or download behind it (never an AI agent itself) is paused too (settings `brake`,
+  `brake_secs`, `net_busy_mbit`, `pausable`). A pause lasts a minute at most, then the program runs for at least 30 s
+  before the next one, and a program you open goes on at once. After 5 minutes without input it relaxes, the first
+  input brings it back. Everything is restored exactly at the end, also after a crash of
   the daemon (the state is kept in `~/.wisply/pc/mode-state.json`).
 - Disk guard (`pc on`): once an hour it looks at the system drive. Below 40 GB free it cleans by itself, only safe
   things: temp files older than a day (never folders of open programs or Claude sessions), npm/pip/cargo/gradle caches

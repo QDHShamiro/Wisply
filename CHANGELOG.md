@@ -77,6 +77,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   fresh tab. The text, a password too, landed in the address bar, and Enter searched the web for it.
 - `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
   any more, `token = ...` still is.
+- Game mode froze builds, renders and downloads for as long as you played: whatever filled a disk or the memory was
+  paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
+  program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
+  not paused by a full disk any more, because it holds the lock of the repository while it waits.
 
 ## [6.1.0] - 2026-12-23
 
