@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 
 /// In English like the names in code: the same 28 questions found their place 25 to 27 times, in German 23 to 26.
 pub const SCOUT: &str = "Where or how is something done in code: wisply scout \"<question in English>\" before any \
-                         grep or read; it returns checked file:line places. Grep or read directly only for an \
-                         exact name or a file you know.";
+                         grep or read. Grep or read directly only for an exact name or a file you know.";
 /// How to write a script is left to `wisply help codemode`: this line costs tokens in every request. The brackets
 /// name the two forms Claude Code cannot check beforehand, so it refuses them or asks the user. A big model that was
 /// only told to put everything in one call ran into that in 8 of 15 bench runs and had to call again, with the
