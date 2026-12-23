@@ -251,6 +251,33 @@ mod tests {
     }
 
     #[test]
+    fn the_file_view_has_its_own_brake_that_ends_in_off() {
+        let dir = scratch("fit");
+        let now = unix_ms();
+        let log = |t: u64, back: usize| {
+            let cut = |i| json!({"t": t, "act": "cut", "kind": "fit", "ref": format!("hr-{i:010}")}).to_string();
+            let read = |i| json!({"t": t, "act": "reload", "whole": true, "ref": format!("hr-{i:010}")}).to_string();
+            let rows: Vec<String> = (0..20).map(cut).chain((0..back).map(read)).collect();
+            fs::write(dir.join("log.jsonl"), rows.join("\n")).unwrap();
+            brake(&dir);
+        };
+        assert_eq!(fit_cap(&dir), None, "off until it is switched on");
+        fs::write(dir.join("fit-on"), "").unwrap();
+        log(now, 5);
+        assert_eq!(fit_cap(&dir), Some(FIT_CAP), "5 of 20 = 25 % is still fine");
+        log(now - WEEK_MS - 60_000, 20);
+        assert_eq!(fit_cap(&dir), Some(FIT_CAP), "older than a week does not count");
+        for cap in [Some(FIT_CAP * 2), Some(FIT_CAP * 4), None, None] {
+            log(now, 6);
+            assert_eq!(fit_cap(&dir), cap, "6 of 20 = 30 % raises");
+        }
+        assert_eq!(level(&dir), 0, "the cap of other outputs has its own level");
+        log(now, 0);
+        assert_eq!(fit_cap(&dir), Some(FIT_CAP * 4), "no reread turns it on again");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn resume_lists_the_session_outputs_still_on_disk() {
         let dir = scratch("resume");
         let rows = [
