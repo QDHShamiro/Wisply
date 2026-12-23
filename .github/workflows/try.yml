@@ -50,7 +50,7 @@ jobs:
         run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
         continue-on-error: true
       - name: Unit tests
-        run: cargo test --locked -p wisply -p wisply-browser
+        run: cargo test --locked --no-fail-fast -p wisply -p wisply-browser -p wisply-task
         continue-on-error: true
       - name: Build
         run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
@@ -84,3 +84,28 @@ jobs:
             ~/.wisply/*.log
           include-hidden-files: true
           retention-days: 3
+
+  # How the rows of the strict page behave in Firefox (its own task).
+  firefox:
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-ubuntu-24.04
+          path: target/ci
+      - name: Linux packages
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
+          chmod +x target/ci/wisply*
+      - name: Self-test in Firefox
+        shell: bash
+        run: |
+          bash scripts/ci-real.sh install firefox
+          bash scripts/ci-real.sh test firefox
+          echo "exit $?"
+          echo "== firefox rows"; grep -E "strict| there|passed$" "$RUNNER_TEMP/selftest.txt"
