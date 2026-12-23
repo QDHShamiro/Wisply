@@ -371,6 +371,16 @@ fn a_shortened_path_counts_when_only_one_file_ends_with_it() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn the_helper_can_ask_the_map_in_other_words() {
+    for line in ["ask: limits how often a site is asked", "- `Ask: limits how often a site is asked`"] {
+        assert_eq!(ask::in_words(line), Some("limits how often a site is asked"));
+    }
+    for line in ["ask:", "asked: again", "src/ask.rs:12-20", "fn ask", "file: src/ask.rs"] {
+        assert_eq!(ask::in_words(line), None, "{line}");
+    }
+}
+
 struct Pipe(mpsc::Sender<String>);
 
 impl Write for Pipe {
@@ -400,7 +410,7 @@ fn the_helper_gets_the_question_before_the_map_has_answered() {
 fn the_map_gets_two_seconds_at_most() {
     assert!(flash::until() <= Instant::now() + Duration::from_secs(2));
     let home = scratch("map-home");
-    assert_eq!(flash::ask_map(&home, &home, "retry", Instant::now()), None, "no look-up once the time is over");
+    assert_eq!(flash::ask_map(&home, &home, &["retry"], Instant::now()), None, "no look-up once the time is over");
     fs::remove_dir_all(&home).unwrap();
 }
 

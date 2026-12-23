@@ -13,6 +13,8 @@ use super::check::{Key, Place, Said};
 const WORDS_MAX: usize = 8;
 const NAMES_MAX: usize = 3;
 const EXACT_MAX: usize = 10;
+/// The helper sorts out what does not fit, so it gets the names of more files than an answer of the map has.
+const NEAR_FILES: &str = "32";
 /// For all look-ups of one step together; a map that is still being built goes on without the asker.
 const MAP_WAIT: Duration = Duration::from_millis(1500);
 const WHERE: [&str; 12] = [
@@ -144,13 +146,14 @@ pub fn until() -> Instant {
 }
 
 /// What `wisply code <words>` says, if it comes before `until`.
-pub fn ask_map(home: &Path, root: &Path, words: &str, until: Instant) -> Option<String> {
+pub fn ask_map(home: &Path, root: &Path, words: &[&str], until: Instant) -> Option<String> {
     let left = until.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return None;
     }
     let root_text = root.display().to_string();
-    let argv = vec!["code".to_string(), words.to_string(), "--project".into(), root_text];
+    let argv: Vec<String> =
+        ["code"].iter().chain(words).chain(&["--project", root_text.as_str()]).map(|w| w.to_string()).collect();
     let (home, root) = (home.to_path_buf(), root.to_path_buf());
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -166,7 +169,7 @@ pub fn ask_map(home: &Path, root: &Path, words: &str, until: Instant) -> Option<
 pub fn exact(home: &Path, root: &Path, names: &[(String, String)], until: Instant) -> Map {
     let mut map = Map::default();
     for (_, name) in names.iter().take(NAMES_MAX) {
-        if let Some(text) = ask_map(home, root, name, until) {
+        if let Some(text) = ask_map(home, root, &[name], until) {
             map.exact.push((name.clone(), defs(&text)));
         }
     }
@@ -184,7 +187,7 @@ pub fn near(home: &Path, root: &Path, question: &str, until: Instant) -> Vec<Str
     if words.len() < 2 {
         return Vec::new();
     }
-    ask_map(home, root, &words.join(" "), until).map(|text| listed(&text)).unwrap_or_default()
+    ask_map(home, root, &[&words.join(" "), "--max", NEAR_FILES], until).map(|text| listed(&text)).unwrap_or_default()
 }
 
 /// What the map gives the helper: up to `EXACT_MAX` exact definitions, then the closest names.

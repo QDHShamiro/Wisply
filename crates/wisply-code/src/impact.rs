@@ -5,12 +5,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::ask::{Sym, place, syms};
+use super::ask::{SECTION, Sym, place, syms};
+use super::docs::PART;
+use super::extract::CONST;
 use super::index::Index;
 
 const IMPACT: usize = 6;
-/// Markdown headings are in the map for finding docs, but a changed paragraph has no callers to list.
-const SECTION: &str = "section";
+/// These are in the map to be found, but a changed paragraph, setting or value has no callers to list.
+const NOT_CALLED: &[&str] = &[SECTION, PART, CONST];
 const FAMILY: &[(&str, &str)] =
     &[("kotlin", "java"), ("scala", "java"), ("typescript", "javascript"), ("tsx", "javascript"), ("cpp", "c")];
 
@@ -36,7 +38,7 @@ impl Index {
             for (a, b) in spans {
                 let inside = all
                     .iter()
-                    .filter(|s| s.kind != SECTION && s.line <= *b && s.end >= *a)
+                    .filter(|s| !NOT_CALLED.contains(&s.kind.as_str()) && s.line <= *b && s.end >= *a)
                     .min_by_key(|s| s.end - s.line);
                 if let Some(s) = inside {
                     hit.insert(s.id, s.clone());

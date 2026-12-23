@@ -4,6 +4,8 @@ use std::path::Path;
 
 use rusqlite::{Connection, Row, params};
 
+use super::docs::PART;
+use super::extract::CONST;
 use super::index::Index;
 
 const TOP: i64 = 12;
@@ -15,23 +17,8 @@ const CALLER_ROWS: i64 = 400;
 const OUTLINE_MAX: usize = 80;
 const SIG: usize = 110;
 const BODY_MAX: i64 = 150;
-const EMBED_LINES: i64 = 30;
 /// The kind of a Markdown heading.
 pub(crate) const SECTION: &str = "section";
-pub const MEANT: &[&str] = &[
-    "function",
-    "method",
-    "constructor",
-    "class",
-    "struct",
-    "enum",
-    "trait",
-    "interface",
-    "record",
-    "macro",
-    "table",
-    "view",
-];
 #[derive(Debug, Clone)]
 pub struct Sym {
     pub id: i64,
@@ -72,6 +59,14 @@ fn sym(r: &Row) -> rusqlite::Result<Sym> {
 pub(crate) fn syms(db: &Connection, sql: &str, args: impl rusqlite::Params) -> rusqlite::Result<Vec<Sym>> {
     let mut q = db.prepare(sql)?;
     q.query_map(args, sym)?.collect()
+}
+
+/// Steps and keys of settings often have the name of a function: next to code they are not what was asked for.
+fn code_first(mut all: Vec<Sym>) -> Vec<Sym> {
+    if all.iter().any(|s| s.kind != PART) {
+        all.retain(|s| s.kind != PART);
+    }
+    all
 }
 
 pub(crate) fn place(s: &Sym) -> String {
@@ -203,7 +198,7 @@ impl Index {
         let low = name.to_lowercase();
         let mut defs = syms(
             &self.db,
-            "select * from symbols where low = ?1 order by kind != 'class', path limit ?2",
+            "select * from symbols where low = ?1 order by kind = 'part', kind != 'class', path limit ?2",
             params![low, LIMIT],
         )?;
         let mut fuzzy = false;
@@ -211,7 +206,7 @@ impl Index {
             let like = format!("%{}%", low.replace('%', ""));
             defs = syms(
                 &self.db,
-                "select * from symbols where low like ?1 order by length(name), path limit ?2",
+                "select * from symbols where low like ?1 order by kind = 'part', length(name), path limit ?2",
                 params![like, LIMIT],
             )?;
             fuzzy = !defs.is_empty();
@@ -222,9 +217,11 @@ impl Index {
                 self.name()
             ));
         }
+        let defs = code_first(defs);
         let mut lines = vec![if fuzzy { "no exact match, close names:" } else { "defined:" }.to_string()];
         lines.extend(defs.iter().map(place));
-        if !fuzzy {
+        // Only a call is noted as a use, and nobody calls a value.
+        if !fuzzy && defs.iter().any(|s| s.kind != CONST && s.kind != PART) {
             lines.extend(self.callers_lines(&low, CALLERS)?);
         }
         Ok(lines.join("\n"))
@@ -266,7 +263,11 @@ impl Index {
             let list: Vec<String> = found.iter().map(|(p, _, _)| format!("  {p}")).collect();
             return Ok(format!("several files match:\n{}", list.join("\n")));
         }
-        let all = syms(&self.db, "select * from symbols where path = ?1 order by line, end_line desc", [&path])?;
+        let all = syms(
+            &self.db,
+            "select * from symbols where path = ?1 and kind <> 'const' order by line, end_line desc",
+            [&path],
+        )?;
         let mut lines = vec![format!("{path} ({count} lines, {lang}):")];
         for s in all.iter().take(OUTLINE_MAX) {
             let sig = if s.sig.is_empty() { &s.name } else { &s.sig };
@@ -284,15 +285,16 @@ impl Index {
         let (owner, short) = name.rsplit_once('.').unwrap_or(("", name));
         let q = owner.rsplit('.').next().unwrap_or("").to_lowercase();
         let found = if q.is_empty() {
-            syms(&self.db, "select * from symbols where low = ?1 order by path, line limit 6", [short.to_lowercase()])
+            syms(&self.db, "select * from symbols where low = ?1 order by kind = 'part', path, line limit 6", [short.to_lowercase()])
         } else {
             syms(
                 &self.db,
-                "select * from symbols where low = ?1 and (lower(parent) = ?2 or lower(path) like ?3 or lower(path) like ?4) order by path, line limit 6",
+                "select * from symbols where low = ?1 and (lower(parent) = ?2 or lower(path) like ?3 or lower(path) like ?4) order by kind = 'part', path, line limit 6",
                 params![short.to_lowercase(), q, format!("%/{q}.%"), format!("{q}.%")],
             )
         }
         .map_err(|e| e.to_string())?;
+        let found = code_first(found);
         let Some(s) = found.first() else {
             return Ok(format!("nothing named \"{name}\" in {} (wisply code {short} finds close names)", self.name()));
         };
@@ -314,88 +316,14 @@ impl Index {
         Ok(out.join("\n"))
     }
 
-    pub fn by_name(&mut self, text: &str, why: &str) -> rusqlite::Result<String> {
-        let files = self.lex()?.search(text);
+    /// The names that fit a question best, in at most `most` files.
+    pub fn by_name(&mut self, text: &str, why: &str, most: usize) -> rusqlite::Result<String> {
+        let files = self.lex()?.search(text, most);
         if files.is_empty() {
             return Ok(format!("{why}; no names contain those words either"));
         }
         let mut lines = vec![format!("{why}, per file the lines of its names:")];
         lines.extend(files.iter().map(|names| row(names)));
-        Ok(lines.join("\n"))
-    }
-
-    pub fn meant_total(&self) -> rusqlite::Result<i64> {
-        let kinds: Vec<String> = MEANT.iter().map(|k| format!("'{k}'")).collect();
-        self.db
-            .query_row(&format!("select count(*) from symbols where kind in ({})", kinds.join(", ")), [], |r| r.get(0))
-    }
-
-    pub fn unembedded(&self, limit: usize) -> rusqlite::Result<Vec<(i64, String)>> {
-        let kinds: Vec<String> = MEANT.iter().map(|k| format!("'{k}'")).collect();
-        let sql = format!(
-            "select s.* from symbols s left join vecs v on v.id = s.id where v.id is null and s.kind in ({}) limit ?1",
-            kinds.join(", ")
-        );
-        let todo = syms(&self.db, &sql, [limit as i64])?;
-        Ok(todo.into_iter().map(|s| (s.id, self.source_text(&s))).collect())
-    }
-
-    fn source_text(&self, s: &Sym) -> String {
-        let head =
-            format!("{} {} in {} ({})", s.kind, s.name, if s.parent.is_empty() { "-" } else { &s.parent }, s.path);
-        let Ok(text) = fs::read_to_string(self.root.join(&s.path)) else { return head };
-        let end = s.end.min(s.line - 1 + EMBED_LINES);
-        let body: Vec<&str> = text.lines().take(end as usize).skip((s.line - 1).max(0) as usize).collect();
-        format!("{head}\n{}", body.join("\n"))
-    }
-
-    pub fn save_vecs(&mut self, pairs: &[(i64, Vec<f32>)]) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
-        for (id, v) in pairs {
-            let alive: i64 = tx.query_row("select count(*) from symbols where id = ?1", [id], |r| r.get(0))?;
-            if alive > 0 {
-                tx.execute(
-                    "insert or replace into vecs(id, v) values (?1, ?2)",
-                    params![id, v.iter().flat_map(|x| half::f16::from_f32(*x).to_le_bytes()).collect::<Vec<u8>>()],
-                )?;
-            }
-        }
-        tx.commit()
-    }
-
-    pub fn meaning(&self, query: &[f32], why_none: &str) -> rusqlite::Result<String> {
-        let mut q = self.db.prepare("select id, v from vecs")?;
-        let rows: Vec<(i64, Vec<u8>)> = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        let total = self.meant_total()?;
-        if rows.is_empty() {
-            return Ok(why_none.to_string());
-        }
-        let mut scored: Vec<(f32, i64)> = rows
-            .iter()
-            .map(|(id, blob)| {
-                let dot: f32 = blob
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .zip(query)
-                    .map(|(b, q)| half::f16::from_le_bytes(*b).to_f32() * q)
-                    .sum();
-                (dot, *id)
-            })
-            .collect();
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        scored.truncate(LIMIT as usize);
-        let partial = if (rows.len() as i64) < total {
-            format!(" ({} of {total} symbols indexed so far)", rows.len())
-        } else {
-            String::new()
-        };
-        let mut lines = vec![format!("closest by meaning:{partial}")];
-        for (score, id) in scored {
-            if let Some(s) = syms(&self.db, "select * from symbols where id = ?1", [id])?.first() {
-                lines.push(format!("{} ({score:.2})", place(s)));
-            }
-        }
         Ok(lines.join("\n"))
     }
 }
@@ -467,12 +395,27 @@ mod tests {
     }
 
     #[test]
+    fn values_and_settings_do_not_stand_in_the_way_of_code() {
+        let ix = index("kinds");
+        sym(&ix, "build", "src/a.rs", "");
+        sym(&ix, "build", ".github/ci.yml", "");
+        sym(&ix, "MOST", "src/a.rs", "");
+        ix.db.execute("update symbols set kind = 'part' where path like '%.yml'", []).unwrap();
+        ix.db.execute("update symbols set kind = 'const' where name = 'MOST'", []).unwrap();
+        ix.db.execute("insert into files(path, lang, lines) values ('src/a.rs', 'rust', 9)", []).unwrap();
+        assert_eq!(ix.lookup("build").unwrap(), "defined:\n  src/a.rs:1 function build\n  no calls found");
+        assert_eq!(ix.lookup("MOST").unwrap(), "defined:\n  src/a.rs:1 const MOST");
+        let outline = ix.outline("src/a.rs").unwrap();
+        assert!(outline.contains("fn build()") && !outline.contains("MOST"), "{outline}");
+    }
+
+    #[test]
     fn names_with_several_words_beat_names_with_one() {
         let mut ix = index("names");
         sym(&ix, "save", "src/x.rs", "");
         sym(&ix, "save_note", "src/y.rs", "");
         sym(&ix, "forget_note", "src/z.rs", "");
-        let out = ix.by_name("where do we save notes", "no meaning").unwrap();
+        let out = ix.by_name("where do we save notes", "no meaning", 8).unwrap();
         let first = out.lines().nth(1).unwrap_or("");
         assert!(first.contains("save_note"), "{out}");
         assert!(is_test_path("crates/x/tests/a.rs") && !is_test_path("src/latest.rs"));
