@@ -13,9 +13,9 @@ use wisply_memory::{NewNote, Record, Store};
 const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
 
 /// Characters of startup, resume, compact and clear for this home with release 5.9.0's code, and the most they may
-/// have now.
+/// have now: at least 40 % less, after a compaction at least 30 % less.
 const BEFORE: [usize; 4] = [4167, 4167, 4194, 6581];
-const BUDGET: [usize; 4] = [3600, 2050, 3650, 5350];
+const BUDGET: [usize; 4] = [2500, 2050, 2935, 3948];
 
 const GLOBAL_PINS: [&str; 10] = [
     "Answer in German when the user writes German",
@@ -346,9 +346,20 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
             let first = rule.split(". ").next().unwrap_or(rule);
             assert!(text.contains(first), "{name} misses the pinned rule {first}: {text}");
         }
-        for task in TODOS.iter().take(if name == "compact" { 2 } else { TODOS.len() }) {
+        // A resume names every to-do; a new start names the first three and counts the rest.
+        let named = match name {
+            "compact" => 2,
+            "resume" => TODOS.len(),
+            _ => 3,
+        };
+        for task in TODOS.iter().take(named) {
             assert!(text.contains(task), "{name} misses the to-do {task}: {text}");
         }
+    }
+    for (name, text) in [("startup", &startup), ("clear", &clear)] {
+        assert!(text.contains("+5 more: wisply todo"), "{name}: {text}");
+        assert!(text.contains("Open: the refund mail still shows"), "{name}: {text}");
+        assert!(text.contains("Rust crate Shop, test: cargo test"), "{name}: {text}");
     }
     assert!(compact.contains("\n  - src/export.rs") && clear.contains("\n  - src/export.rs"), "{compact}\n{clear}");
     // A resumed session has the rules for how to work above; every other start says them.
@@ -357,12 +368,4 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
             assert!(text.contains(rule), "{name} misses {rule}: {text}");
         }
     }
-    // Why a new start cannot be 40 % shorter here: release 5.9.0 showed 10 of the 20 pinned rules, and all 20 with the
-    // to-dos, the rules for how to work and the first line are already more than 60 % of what it said.
-    let least: usize = parts(&startup)
-        .iter()
-        .filter(|(part, _)| ["header", "todos", "pins"].contains(&part.as_str()) || part.starts_with("rule: "))
-        .map(|(_, chars)| chars)
-        .sum();
-    assert!(least * 100 > BEFORE[0] * 60, "a 40 % cut is possible now, lower the budget: {least}");
 }

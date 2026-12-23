@@ -16,8 +16,8 @@ const FILES_SHORT: usize = 6;
 const HARD_CAP: usize = 5_000;
 const FRESH: Duration = Duration::from_secs(120);
 const CLEAR_SLOT: &str = "clear-";
-const HEAD: &str = "Wisply handoff, written before the compact from your transcript (no model):";
-const CLEAR_HEAD: &str = "Wisply handoff, written at /clear from the transcript of the session before (no model):";
+const HEAD: &str = "Wisply handoff from your transcript, written before the compact:";
+const CLEAR_HEAD: &str = "Wisply handoff from the transcript of the session before /clear:";
 const ROTATE_HEAD: &str =
     "Wisply handoff, written for a session rotation from the transcript of the session before (no model):";
 const TITLE: &str = "Session title: ";
@@ -73,12 +73,12 @@ const ALL: Room = Room {
     command: DECISION_CHARS,
 };
 const AFTER_CLEAR: Room = Room {
-    goal: 200,
+    goal: 180,
     latest: 200,
-    requests: 2,
+    requests: 1,
     request: 100,
-    answers: 3,
-    answer: 120,
+    answers: 2,
+    answer: 100,
     decisions: 3,
     decision: 150,
     stands: 2,
@@ -88,7 +88,7 @@ const AFTER_CLEAR: Room = Room {
     commands: 3,
     command: 100,
 };
-const AFTER_SUMMARY: Room = Room { goal: 120, latest: 160, requests: 0, answers: 2, answer: 80, ..ALL };
+const AFTER_SUMMARY: Room = Room { goal: 120, latest: 160, requests: 0, answers: 1, answer: 80, ..ALL };
 
 pub struct Early {
     pub title: String,

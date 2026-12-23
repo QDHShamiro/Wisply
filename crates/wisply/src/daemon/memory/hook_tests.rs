@@ -154,3 +154,44 @@ fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
     drop(s);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn many_pinned_rules_push_history_out_of_the_start_and_never_a_rule() {
+    let home = std::env::temp_dir().join(format!("lt-start-short-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut s = Store::open(&home).unwrap();
+    let mut add = |project: &str, kind: &str, title: &str, source: &str| {
+        let note = wisply_memory::NewNote { project, kind, title, body: title, source, session: "" };
+        s.add_note(&note).unwrap().unwrap()
+    };
+    let areas = ["tax", "cart", "login", "mail", "invoice", "search", "stock", "refund", "voucher", "report"];
+    let pins: Vec<i64> = areas
+        .iter()
+        .flat_map(|area| {
+            [
+                ("", format!("The {area} page is never changed without a test that opens it on a small phone")),
+                ("Shop", format!("Numbers on the {area} page come from the database, never from the browser")),
+            ]
+        })
+        .map(|(project, rule)| add(project, "fact", &rule, "user"))
+        .collect();
+    add("Shop", "rule", "Release branches are cut on Mondays", "vault");
+    add("Shop", "fact", "The staging server restarts at three", "user");
+    for id in pins {
+        s.pin(id, true).unwrap().unwrap();
+    }
+    for i in 1..=5 {
+        s.todo_add("Shop", &format!("Task number {i}"), "", if i == 5 { "doing" } else { "todo" }).unwrap();
+    }
+    let start = start_text(&mut s, "Shop", "").unwrap();
+    assert!(start.contains("searches 22 notes and project rules,"), "{start}");
+    assert!(start.contains("[doing] Task number 5\n") && start.contains("\n  +2 more: wisply todo"), "{start}");
+    assert!(!start.contains("Project rules:") && !start.contains("Remembered:"), "{start}");
+    assert_eq!(start.matches(" page ").count(), 20, "{start}");
+    let compact = compact_text(&mut s, "Shop", "the staging server", "").unwrap();
+    assert_eq!(compact.matches(" page ").count(), 20, "{compact}");
+    assert!(compact.contains("\nNotes for this task (wisply recall <id>): #"), "{compact}");
+    assert!(!compact.contains("restarts") && !compact.contains("Release branches"), "{compact}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&home);
+}

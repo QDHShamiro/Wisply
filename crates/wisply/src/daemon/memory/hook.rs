@@ -23,6 +23,9 @@ const NEXT_CHARS: usize = 90;
 const RULE_LINE: usize = 70;
 const NOTE_LINE: usize = 50;
 const NUMBERED_LINE: usize = 40;
+/// A start text longer than this, mostly by its pinned rules, is built short: history makes way for the rules.
+const START_ROOM: usize = 1900;
+const SHORT_TODOS: usize = 3;
 const TYPED_PREFIX: usize = 400;
 const HINT_BUDGET: Duration = Duration::from_millis(800);
 const HINT_FITS: usize = 40;
@@ -56,8 +59,8 @@ static PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s"'<>|]*"#).expect("path pattern"));
 
 /// What the user reads at the end of a task: they asked for the outcome, not for the way to it.
-const ANSWER_START: &str = "Answers to the user: the result first, then only what they must decide or check. No recap \
-                            of the steps, no offers.";
+const ANSWER_START: &str =
+    "Answers to the user: the result first, then only what they must decide or check. No recap, no offers.";
 
 fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
@@ -146,7 +149,11 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     let coach = super::coach::line(&d.home, &here);
     let lean = crate::daemon::lean::start_line(&d.home);
     let hinted = !resumed && config::on(&config::load(&d.home), "folder_hint");
-    let folder = hinted.then(|| super::folder::line(&cwd)).flatten();
+    // Next to a long text the folder line keeps what saves the most calls: the kind of project and its test command.
+    let folder = hinted.then(|| super::folder::line(&cwd)).flatten().map(|line| {
+        let long = text.chars().count() + line.chars().count() > START_ROOM;
+        if long { line.split(" | ").next().unwrap_or_default().to_string() } else { line }
+    });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
     let parts: Vec<String> = [
         cleared,
@@ -182,14 +189,32 @@ fn listed(head: &str, rows: Vec<(i64, String)>, width: usize, ids: &mut Vec<i64>
     out
 }
 
+fn crowded(lines: &[String]) -> bool {
+    lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() > START_ROOM
+}
+
 fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<String> {
     let mut ids = Vec::new();
+    let mut lines = compact_lines(s, here, goal, false, &mut ids)?;
+    if crowded(&lines) {
+        ids.clear();
+        lines = compact_lines(s, here, goal, true, &mut ids)?;
+    }
+    s.count_uses(&ids, sid, "start")?;
+    Ok(lines.join("\n"))
+}
+
+fn compact_lines(s: &mut Store, here: &str, goal: &str, short: bool, ids: &mut Vec<i64>) -> DbResult<Vec<String>> {
+    let rules = s.titles(here, true, START_RULES)?;
     let mut lines = vec![format!(
-        "Wisply after the summary ({}): wisply recall \"<words>\" searches your notes, wisply todo tracks work.",
-        if here.is_empty() { "no project" } else { here }
+        "Wisply after the summary ({}): wisply recall \"<words>\" searches your notes{}, wisply todo tracks work.",
+        if here.is_empty() { "no project" } else { here },
+        if short && !rules.is_empty() { " and project rules" } else { "" }
     )];
-    lines.extend(pins::block(s, here, &mut ids));
-    lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, RULE_LINE, &mut ids));
+    lines.extend(pinned(s, here, short, ids));
+    if !short {
+        lines.extend(listed("Project rules:", rules, RULE_LINE, ids));
+    }
     let mut notes: Vec<(i64, String)> = Vec::new();
     if !goal.trim().is_empty() {
         let hits = s.search(goal, here, GOAL_NOTES, None, 0.0)?;
@@ -205,15 +230,25 @@ fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<St
     let notes = distinct(notes, START_NOTES);
     // With a goal from the handoff the session goes on: its summary has the words, so the numbers are enough.
     if goal.trim().is_empty() {
-        lines.extend(listed("Remembered:", notes, NOTE_LINE, &mut ids));
+        lines.extend(listed("Remembered:", notes, NOTE_LINE, ids));
     } else if !notes.is_empty() {
         ids.extend(notes.iter().map(|(id, _)| *id));
-        let row: Vec<String> =
-            notes.iter().map(|(id, title)| format!("#{id} {}", oneline(title, NUMBERED_LINE))).collect();
-        lines.push(format!("Notes for this task (wisply recall <id>): {}", row.join(" | ")));
+        let row: Vec<String> = notes
+            .iter()
+            .map(
+                |(id, title)| if short { format!("#{id}") } else { format!("#{id} {}", oneline(title, NUMBERED_LINE)) },
+            )
+            .collect();
+        let between = if short { ", " } else { " | " };
+        lines.push(format!("Notes for this task (wisply recall <id>): {}", row.join(between)));
     }
-    s.count_uses(&ids, sid, "start")?;
-    Ok(lines.join("\n"))
+    Ok(lines)
+}
+
+/// The pinned rules, all of them; a short text leaves their indent out.
+fn pinned(s: &Store, here: &str, short: bool, ids: &mut Vec<i64>) -> Vec<String> {
+    let lines = pins::block(s, here, ids);
+    if short { lines.iter().map(|l| l.trim_start().to_string()).collect() } else { lines }
 }
 
 fn distinct(rows: Vec<(i64, String)>, n: usize) -> Vec<(i64, String)> {
@@ -227,8 +262,8 @@ fn distinct(rows: Vec<(i64, String)>, n: usize) -> Vec<(i64, String)> {
         .collect()
 }
 
-fn todo_lines(s: &Store, here: &str) -> DbResult<Vec<String>> {
-    let open = s.todos(Some(here).filter(|h| !h.is_empty()), true)?;
+fn todo_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
+    let mut open = s.todos(Some(here).filter(|h| !h.is_empty()), true)?;
     if open.is_empty() {
         return Ok(Vec::new());
     }
@@ -238,28 +273,39 @@ fn todo_lines(s: &Store, here: &str) -> DbResult<Vec<String>> {
         let extra = tidy.map(|t| format!(", {t}")).unwrap_or_default();
         return Ok(vec![format!("Open to-dos: {} (wisply todo --all lists them{extra})", open.len())]);
     }
-    let shown: Vec<_> = open.into_iter().take(START_TODOS).collect();
     let mut lines = vec!["Open to-dos:".to_string()];
-    lines.extend(todo_list(&shown, true).lines().map(|l| format!("  {l}")));
+    if short {
+        // What is being worked on is always named, the rest is one call away.
+        open.sort_by_key(|t| t.status != "doing");
+        let named = open.iter().filter(|t| t.status == "doing").count().clamp(SHORT_TODOS, START_TODOS);
+        lines.extend(open.iter().take(named).map(|t| format!("  {}", todo_line(t, true))));
+        if open.len() > named {
+            lines.push(format!("  +{} more: wisply todo", open.len() - named));
+        }
+    } else {
+        open.truncate(START_TODOS);
+        lines.extend(todo_list(&open, true).lines().map(|l| format!("  {l}")));
+    }
     lines.extend(tidy.map(|t| format!("  {t}")));
     Ok(lines)
 }
 
-fn header(s: &Store, here: &str) -> DbResult<String> {
+fn header(s: &Store, here: &str, rules_unlisted: bool) -> DbResult<String> {
     Ok(format!(
-        "Wisply memory ({}): wisply recall \"<words>\" searches {} notes, wisply remember \"<fact>\" keeps one, wisply \
-         todo tracks work.",
+        "Wisply memory ({}): wisply recall \"<words>\" searches {} notes{}, wisply remember \"<fact>\" keeps one, \
+         wisply todo tracks work.",
         if here.is_empty() { "no project" } else { here },
-        s.note_count()?
+        s.note_count()?,
+        if rules_unlisted { " and project rules" } else { "" }
     ))
 }
 
-/// The newest session by name; an older one matters while something in it is still open. `wisply recall` has the
-/// rest.
-fn session_lines(s: &Store, here: &str) -> DbResult<Vec<String>> {
+/// The newest session by name; an older one matters while something in it is still open. A short text names only
+/// what is still open. `wisply recall` has the rest.
+fn session_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
     let mut rows = Vec::new();
     for (i, r) in s.sessions(here, START_SESSIONS)?.into_iter().enumerate() {
-        if i > 0 && r.next.is_empty() {
+        if r.next.is_empty() && (short || i > 0) {
             continue;
         }
         let name = if r.title.is_empty() { r.summary.as_str() } else { r.title.as_str() };
@@ -274,21 +320,33 @@ fn session_lines(s: &Store, here: &str) -> DbResult<Vec<String>> {
 
 fn resume_text(s: &mut Store, here: &str, sid: &str) -> DbResult<String> {
     let mut ids = Vec::new();
-    let mut lines = vec![header(s, here)?];
-    lines.extend(todo_lines(s, here)?);
+    let mut lines = vec![header(s, here, false)?];
+    lines.extend(todo_lines(s, here, false)?);
     lines.extend(pins::block(s, here, &mut ids));
     s.count_uses(&ids, sid, "start")?;
     Ok(lines.join("\n"))
 }
 
+fn start_lines(s: &mut Store, here: &str, short: bool, ids: &mut Vec<i64>) -> DbResult<Vec<String>> {
+    let rules = s.titles(here, true, START_RULES)?;
+    let mut lines = vec![header(s, here, short && !rules.is_empty())?];
+    lines.extend(todo_lines(s, here, short)?);
+    lines.extend(session_lines(s, here, short)?);
+    lines.extend(pinned(s, here, short, ids));
+    if !short {
+        lines.extend(listed("Project rules:", rules, RULE_LINE, ids));
+        lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, NOTE_LINE, ids));
+    }
+    Ok(lines)
+}
+
 pub(super) fn start_text(s: &mut Store, here: &str, sid: &str) -> DbResult<String> {
     let mut ids = Vec::new();
-    let mut lines = vec![header(s, here)?];
-    lines.extend(todo_lines(s, here)?);
-    lines.extend(session_lines(s, here)?);
-    lines.extend(pins::block(s, here, &mut ids));
-    lines.extend(listed("Project rules:", s.titles(here, true, START_RULES)?, RULE_LINE, &mut ids));
-    lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, NOTE_LINE, &mut ids));
+    let mut lines = start_lines(s, here, false, &mut ids)?;
+    if crowded(&lines) {
+        ids.clear();
+        lines = start_lines(s, here, true, &mut ids)?;
+    }
     s.count_uses(&ids, sid, "start")?;
     let drafts = s.drafts()?;
     let today = date(now());
