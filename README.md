@@ -115,10 +115,14 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 > permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
 > For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
 > for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
-> Claude Code plugin needs Git; setup says so when Git is missing. Its self-test opens a test page and moves the mouse
+> Claude Code plugin needs Git; setup says so when Git is missing. Under `set up besides:` it lists what else it did:
+> it left skills, connectors and tools nobody used for 14 days out of every request, it loads the model for the search
+> by meaning in the background, and with Tailscale it prints a link that pairs a phone: pass that link on to the user.
+> If it names tools that do the same as Wisply, ask the user first and run its `wisply setup --off <names>` line only
+> after a yes. Its self-test opens a test page and moves the mouse
 > for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
 > line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
-> Claude Code once, and that `wisply setup --undo` puts every changed file back.
+> Claude Code once, and that `wisply setup --undo` takes all of it back.
 
 Then just ask: *"open my GitHub notifications and summarize them"*.
 
@@ -937,8 +941,19 @@ itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply
 Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
-and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test. Every
-file it changes outside `~/.wisply` is copied first: `wisply setup --undo` puts them back. `setup --manual` only copies
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.
+
+Besides that it
+- leaves skills, connectors and tools nobody used for 14 days out of every request (`wisply lean` shows them, `wisply
+  lean undo` brings them back),
+- loads the model for the search by meaning in the background, never during a game, and goes on where it stopped
+  (`--no-search` leaves it out, `wisply local status` shows how far it is). It needs 6 GB of memory,
+- prints a link that pairs a phone if this computer has Tailscale (`--no-phone` leaves it out),
+- names other tools that do the same as Wisply and cost tokens in every request. It switches none of them off by
+  itself: `wisply setup --off <names>` does.
+
+Every file it changes outside `~/.wisply` is copied first. `wisply setup --undo` puts them back, also takes back the
+model and the access for phones, and keeps what you changed in those files since. `setup --manual` only copies
 and registers (the updater uses it). `install <app>` adds the MCP server to one app setup did not find and leaves
 everything else alone; for LM Studio, Bionic and Antigravity it also copies the Wisply skill.
 

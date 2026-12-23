@@ -24,12 +24,19 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   knowledge, only you make rules. `wisply wiki drop empty` clears those that name nothing.
 - A background session of Claude Code nobody answered for seven days ends by itself: one at a time, never during a game,
   never a pinned one. Its talk stays (`claude attach <id>`), `wisply config agents_end_days 0` turns it off.
+- `wisply setup` does more by itself: it leaves out skills, connectors and tools nobody used for 14 days, loads the model
+  for the search by meaning in the background (never during a game, `--no-search` leaves it out) and prints a link that
+  pairs a phone when Tailscale is there (`--no-phone` leaves it out).
+- `wisply setup --off` names other tools that do the same as Wisply, `--off <names>` switches them off in Claude Code.
+- `wisply mobile pair --web` shows the QR code of the web page, for a phone without the app.
 
 ### Changed
 
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
   fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
   `wisply memory before` shows the rest.
+- `wisply setup --undo` takes back everything of the last setup, also the model and the access for phones. What you wrote
+  into a changed file since then stays; if both changes cannot be told apart, your version is kept as a copy.
 
 ### Removed
 

@@ -156,6 +156,12 @@ pub fn load(home: &Path) -> Map<String, Value> {
     cfg
 }
 
+/// Whether the user (or a command of theirs) wrote this key; otherwise its default holds.
+pub fn is_set(home: &Path, key: &str) -> bool {
+    let saved = fs::read_to_string(home.join("config.json")).ok();
+    saved.and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|v| v.get(key).is_some())
+}
+
 /// Drops keys of a version before from `config.json`; what the user set besides them stays as it is.
 pub fn forget(home: &Path, keys: &[&str]) {
     let path = home.join("config.json");
