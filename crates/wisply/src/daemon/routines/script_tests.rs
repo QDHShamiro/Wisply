@@ -17,12 +17,20 @@ fn scripts_hash_by_their_lines_and_fit_only_their_own_project() {
     let here = scratch("fit");
     fs::create_dir_all(here.join(".git")).unwrap();
     fs::create_dir_all(here.join("src")).unwrap();
-    let r = json!({"script": {"project": here.display().to_string()}});
+    let r = json!({"name": "tiktok-studio-schedule", "named": true, "tags": ["videos", "albion", "sofort"],
+        "script": {"project": here.display().to_string()}});
     let inside = here.join("src").display().to_string();
-    assert!(fits(2, &r, &inside));
-    assert!(!fits(1, &r, &inside));
+    let ask = |t: &str| store::words(t);
+    assert!(fits(&ask("Schedule die Videos auf TikTok"), &r, &inside));
+    assert!(!fits(&ask("Lade die Videos auf TikTok hoch"), &r, &inside), "one word of the name is not the task");
+    assert!(!fits(&ask("Videos fuer Albion, sofort"), &r, &inside), "words of the old request are not the name");
     let away = scratch("elsewhere");
-    assert!(!fits(2, &r, &away.display().to_string()));
+    assert!(!fits(&ask("Schedule die Videos auf TikTok"), &r, &away.display().to_string()));
+    let mut once = r.clone();
+    once["named"] = json!(false);
+    assert!(!fits(&ask("Schedule die Videos auf TikTok"), &once, &inside), "saved by itself and never run again");
+    once["stats"]["ok"] = json!(1);
+    assert!(fits(&ask("Schedule die Videos auf TikTok"), &once, &inside));
     let _ = fs::remove_dir_all(&away);
     assert_eq!(guess_name("await $`git status --short`"), "git-status-short");
     assert_eq!(guess_name("1 + 1"), "script");

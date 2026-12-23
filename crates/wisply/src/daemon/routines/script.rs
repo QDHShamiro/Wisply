@@ -54,8 +54,16 @@ pub fn code_of(home: &Path, name: &str) -> Option<String> {
     store::load(home, name).ok().filter(is_script).map(|r| text(&r["script"]["code"]))
 }
 
-pub fn fits(other: usize, r: &Value, cwd: &str) -> bool {
-    other >= FIT_WORDS && same_place(&text(&r["script"]["project"]), &project_of(Path::new(cwd)).display().to_string())
+/// Offered only when it was named on purpose or run again since, and when the request says most of its name. The words
+/// of the request it was saved from say nothing: with them, 301 of 694 real requests got an offer, nearly all wrong.
+pub fn fits(typed: &[String], r: &Value, cwd: &str) -> bool {
+    let proven = r["named"] == true || r["stats"]["ok"].as_u64().unwrap_or(0) > 0;
+    let name: HashSet<String> = store::words(&text(&r["name"]).replace('-', " ")).iter().map(|w| stem(w)).collect();
+    let said = typed.iter().map(|w| stem(w)).collect::<HashSet<_>>().intersection(&name).count();
+    proven
+        && said >= FIT_WORDS
+        && said * 2 > name.len()
+        && same_place(&text(&r["script"]["project"]), &project_of(Path::new(cwd)).display().to_string())
 }
 
 fn values(r: &Value) -> BTreeMap<String, String> {
