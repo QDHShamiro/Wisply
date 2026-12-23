@@ -358,6 +358,11 @@ wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=
 wisply graph use Galaxy
 ```
 
+The Intelligence page answers whether your AI works better with Wisply. It counts the errors, the repeated errors, the
+tokens per step and the looks into the memory in your own chats and makes one score per week: 100 is your first measured
+week, higher is better. "Start comparison" gives Claude Haiku eight small tasks, each once with and once without Wisply,
+and shows both results. The comparison uses a little of your Claude plan; the weekly score costs nothing.
+
 ## Compact earlier, keep the thread
 
 Long sessions get expensive because every request re-reads the whole context. `wisply lean` shows from your own
