@@ -44,7 +44,7 @@ function js(m) {
 // Safari puts a new window before the others, so the one the user had in front goes back there.
 function makeWindow(m) {
   const before = app.windows.id();
-  app.Document({ url: "about:blank" }).make();
+  app.Document({ url: m.u }).make();
   const now = app.windows.id();
   const id = now.find((x) => !before.includes(x));
   if (id === undefined) throw new Error("Safari did not open a window");
