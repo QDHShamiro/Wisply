@@ -40,6 +40,7 @@ function read(calls, id, mime, over) {
 export function listenTo(tabId) {
   if (tabs.has(tabId)) return;
   const calls = new Map();
+  const filtered = new Set();
   const stops = [];
   const at = { urls: ["<all_urls>"], types: ["xmlhttprequest"], tabId };
   // A function of its own for every tab: the same one twice is ignored.
@@ -56,10 +57,16 @@ export function listenTo(tabId) {
     const mime = (head && head.value) || "";
     fire(tabId, "Network.responseReceived", { requestId: d.requestId, response: { url: d.url, status: d.statusCode, mimeType: mime } });
     if (d.method !== "GET" || d.statusCode >= 300 || !/json/i.test(mime)) return;
+    filtered.add(d.requestId);
     read(calls, d.requestId, mime, (size) => fire(tabId, "Network.loadingFinished", { requestId: d.requestId, encodedDataLength: size }));
   }, ["blocking", "responseHeaders"]);
+  // A filtered answer tells of its end itself, with its size.
+  add("onCompleted", (d) => {
+    if (!filtered.delete(d.requestId)) fire(tabId, "Network.loadingFinished", { requestId: d.requestId, encodedDataLength: 0 });
+  });
   add("onErrorOccurred", (d) => {
     calls.delete(d.requestId);
+    filtered.delete(d.requestId);
     fire(tabId, "Network.loadingFailed", { requestId: d.requestId, errorText: d.error });
   });
   tabs.set(tabId, { calls, stop: () => stops.forEach((f) => f()) });

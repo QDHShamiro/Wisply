@@ -102,11 +102,37 @@ pub(super) fn js_text(said: &str, lost: &str) -> String {
     if lost.is_empty() { format!("js: {said}") } else { format!("js: {said}\n{lost}") }
 }
 
+/// Without a debugger the page evaluates the code itself, unless its policy refuses that.
+pub(super) fn in_page(b: &Browser, tab: &Tab, code: &str, ms: u64) -> Out {
+    match b.call(tab, "dom.js", json!([code]), ms) {
+        Err(e) if e == crate::strict::REFUSED => past_policy(b, tab, code, ms),
+        other => other,
+    }
+}
+
+#[cfg(not(windows))]
+fn past_policy(b: &Browser, tab: &Tab, code: &str, ms: u64) -> Out {
+    let mut unread = String::new();
+    for reading in crate::strict::readings(code) {
+        match b.outside(tab, code, &reading, ms) {
+            Err(e) if e.contains(crate::strict::UNREAD) && !e.starts_with("js: ") => unread = e,
+            Err(e) if e == crate::page::NAVIGATED => return Err(crate::page::GONE.into()),
+            other => return other,
+        }
+    }
+    Err(format!("js: {}", crate::strict::fault(&unread)))
+}
+
+#[cfg(windows)]
+fn past_policy(_: &Browser, _: &Tab, _: &str, _: u64) -> Out {
+    Err("js: this page forbids running code this way -> try: unset WISPLY_BROWSER_DOM".into())
+}
+
 pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "js")?;
     let code = s(a, "code");
     if !b.use_cdp {
-        return b.call(tab, "dom.js", json!([code]), 20_000);
+        return in_page(b, tab, code, 20_000);
     }
     let has = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|t| t == w);
     let repl = has("await") && !has("return");
@@ -148,7 +174,7 @@ pub(super) fn fetch(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         json!(s(a, "url"))
     );
     if !b.use_cdp {
-        let raw = b.call(tab, "dom.js", json!([expr]), 25_000).map_err(|e| e.replacen("js: ", "fetch failed: ", 1))?;
+        let raw = in_page(b, tab, &expr, 25_000).map_err(|e| e.replacen("js: ", "fetch failed: ", 1))?;
         let got: Value = raw.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
         return Ok(json!({"fetch": got}));
     }
@@ -299,19 +325,17 @@ pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> O
 }
 
 pub(super) fn pdf(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    let (background, landscape) = (a.get("background") != Some(&json!(false)), on(a, "landscape"));
     if !b.use_cdp {
-        return Err(format!("pdf needs the Windows engine -> try: {}", &USE_BRAVE[8..]));
+        let data = printed(b, tab, landscape, background)?;
+        return Ok(json!({"out": "ok", "data": data}));
     }
-    let params = json!({"printBackground": a.get("background") != Some(&json!(false)),
-                        "landscape": on(a, "landscape"), "preferCSSPageSize": true});
+    let params = json!({"printBackground": background, "landscape": landscape, "preferCSSPageSize": true});
     let r = b.cdp(tab, "Page.printToPDF", params)?;
     Ok(json!({"out": "ok", "data": r.get("data").cloned().unwrap_or(Value::Null)}))
 }
 
 pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    if !b.use_cdp {
-        return Err(format!("cookies need the Windows engine -> try: {}", &USE_BRAVE[8..]));
-    }
     let url = if s(a, "url").is_empty() { tab.url() } else { s(a, "url").to_string() };
     if !url.starts_with("http") {
         return Err(format!(
@@ -319,8 +343,32 @@ pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
             if url.is_empty() { "nothing" } else { &url }
         ));
     }
-    let r = b.cdp(tab, "Network.getCookies", json!({"urls": [url]}))?;
-    Ok(json!({"out": "ok", "url": url, "cookies": r.get("cookies").cloned().unwrap_or(json!([]))}))
+    let rows = if b.use_cdp {
+        b.cdp(tab, "Network.getCookies", json!({"urls": [url]}))?.get("cookies").cloned().unwrap_or(json!([]))
+    } else {
+        jar(b, tab, &url)?
+    };
+    Ok(json!({"out": "ok", "url": url, "cookies": rows}))
+}
+
+#[cfg(not(windows))]
+fn printed(b: &Browser, tab: &Tab, landscape: bool, background: bool) -> Out {
+    b.native(Some(tab), crate::tools::Job::Pdf { landscape, background }, 45_000)
+}
+
+#[cfg(not(windows))]
+fn jar(b: &Browser, tab: &Tab, url: &str) -> Out {
+    b.native(Some(tab), crate::tools::Job::Cookies { url: url.to_string() }, CALL_MS)
+}
+
+#[cfg(windows)]
+fn printed(_: &Browser, _: &Tab, _: bool, _: bool) -> Out {
+    Err(format!("pdf needs the debugger -> try: {}", &USE_BRAVE[8..]))
+}
+
+#[cfg(windows)]
+fn jar(_: &Browser, _: &Tab, _: &str) -> Out {
+    Err(format!("cookies need the debugger -> try: {}", &USE_BRAVE[8..]))
 }
 
 pub(super) fn shot(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {

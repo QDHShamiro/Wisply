@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::page::{Browser, CALL_MS, Tab};
+use crate::page::{Browser, CALL_MS, Tab, lock};
 
 const ALT: u32 = 1;
 const CTRL: u32 = 2;
@@ -111,8 +111,16 @@ fn parse_combo(combo: &str) -> (u32, String) {
     (mods, last.to_string())
 }
 
+#[cfg(windows)]
 fn dom(b: &Browser, tab: &Tab, f: &str, args: Value) -> Result<(), String> {
     b.call(tab, f, args, CALL_MS).map(|_| ())
+}
+
+/// Input that lands on a frame goes on into it.
+#[cfg(not(windows))]
+fn dom(b: &Browser, tab: &Tab, f: &str, args: Value) -> Result<(), String> {
+    let res = b.call(tab, f, args.clone(), CALL_MS)?;
+    crate::cmds::follow_into_frame(b, tab, f, args, res)
 }
 
 fn mouse(b: &Browser, tab: &Tab, params: Value) -> Result<(), String> {
@@ -166,18 +174,117 @@ pub fn wheel(b: &Browser, tab: &Tab, x: f64, y: f64, dy: f64) -> Result<(), Stri
     mouse(b, tab, json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}))
 }
 
-pub fn drag(b: &Browser, tab: &Tab, from: (f64, f64), to: (f64, f64)) -> Result<(), String> {
+fn between(a: (f64, f64), b: (f64, f64), f: f64) -> (f64, f64) {
+    (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+}
+
+/// `aim` answers where the target is once the drag has begun: it may have to be scrolled into the window first.
+pub fn drag(
+    b: &Browser,
+    tab: &Tab,
+    from: (f64, f64),
+    aim: impl FnOnce() -> Result<(f64, f64), String>,
+) -> Result<(), String> {
     if !b.use_cdp {
-        return Err("drag needs the Windows engine -> try: wisply browser use brave".into());
+        return page_drag(b, tab, from, aim);
     }
-    mouse(b, tab, json!({"type": "mousePressed", "x": from.0, "y": from.1, "button": "left", "clickCount": 1}))?;
-    for i in 1..=10 {
-        let f = f64::from(i) / 10.0;
-        let (x, y) = (from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f);
+    let caught = b.cdp(tab, "Input.setInterceptDrags", json!({"enabled": true})).is_ok();
+    lock(&tab.drag).take();
+    let done = debugger_drag(b, tab, from, aim, caught);
+    if done.is_err() {
+        let data = lock(&tab.drag).clone();
+        if let Some(data) = data {
+            let _ = drag_event(b, tab, "dragCancel", from, &data);
+        }
+        let _ = release(b, tab, from);
+    }
+    if caught {
+        let _ = b.cdp(tab, "Input.setInterceptDrags", json!({"enabled": false}));
+    }
+    lock(&tab.drag).take();
+    done
+}
+
+fn release(b: &Browser, tab: &Tab, at: (f64, f64)) -> Result<(), String> {
+    mouse(b, tab, json!({"type": "mouseReleased", "x": at.0, "y": at.1, "button": "left", "clickCount": 1}))
+}
+
+fn drag_event(b: &Browser, tab: &Tab, kind: &str, at: (f64, f64), data: &Value) -> Result<(), String> {
+    let params = json!({"type": kind, "x": at.0, "y": at.1, "data": data});
+    b.cdp(tab, "Input.dispatchDragEvent", params).map(|_| ())
+}
+
+fn debugger_drag(
+    b: &Browser,
+    tab: &Tab,
+    from: (f64, f64),
+    aim: impl FnOnce() -> Result<(f64, f64), String>,
+    caught: bool,
+) -> Result<(), String> {
+    let dragged = || lock(&tab.drag).clone();
+    let to_point = |(x, y): (f64, f64)| {
         mouse(b, tab, json!({"type": "mouseMoved", "x": x, "y": y, "button": "left", "buttons": 1}))?;
         thread::sleep(Duration::from_millis(16));
+        Ok::<(), String>(())
+    };
+    mouse(
+        b,
+        tab,
+        json!({"type": "mousePressed", "x": from.0, "y": from.1, "button": "left", "buttons": 1, "clickCount": 1}),
+    )?;
+    // A few pixels first: the page starts its drag while the source is still under the pointer.
+    for d in [6.0, 12.0] {
+        to_point((from.0 + d, from.1 + d))?;
     }
-    mouse(b, tab, json!({"type": "mouseReleased", "x": to.0, "y": to.1, "button": "left", "clickCount": 1}))
+    for _ in 0..10 {
+        if !caught || dragged().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let to = aim()?;
+    for i in 1..=10 {
+        if dragged().is_some() {
+            break;
+        }
+        to_point(between(from, to, f64::from(i) / 10.0))?;
+    }
+    if let Some(data) = dragged() {
+        for (kind, f) in [("dragEnter", 0.5), ("dragOver", 0.5), ("dragOver", 1.0), ("dragOver", 1.0), ("drop", 1.0)] {
+            drag_event(b, tab, kind, between(from, to, f), &data)?;
+        }
+    }
+    release(b, tab, to)
+}
+
+/// Without the debugger the page makes the events itself, one call per step, see extension/page-act.js.
+fn page_drag(
+    b: &Browser,
+    tab: &Tab,
+    from: (f64, f64),
+    aim: impl FnOnce() -> Result<(f64, f64), String>,
+) -> Result<(), String> {
+    let held = b.call(tab, "act.grab", json!([from.0, from.1]), CALL_MS)?;
+    if held.get("frame").is_some() {
+        return Err("drag inside this frame needs a Chromium browser -> try: wisply browser use brave".into());
+    }
+    if held.get("none").is_some() {
+        return Err("nothing on the page at that point -> try: wisply snap".into());
+    }
+    let carry = |(x, y): (f64, f64)| dom(b, tab, "act.carry", json!([x, y]));
+    let carried = aim().and_then(|to| {
+        for f in [0.25, 0.5, 0.75, 1.0, 1.0] {
+            carry(between(from, to, f))?;
+        }
+        Ok(to)
+    });
+    // A failed step lets go outside the window, so the page does not stay in the middle of a drag.
+    let end = *carried.as_ref().unwrap_or(&(-1.0, -1.0));
+    if carried.is_err() {
+        let _ = carry(end);
+    }
+    let dropped = dom(b, tab, "act.drop", json!([end.0, end.1]));
+    carried.and(dropped)
 }
 
 pub fn insert(b: &Browser, tab: &Tab, text: &str) -> Result<(), String> {

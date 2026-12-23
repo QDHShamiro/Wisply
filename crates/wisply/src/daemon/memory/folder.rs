@@ -17,7 +17,7 @@ const FEW: usize = 5;
 const SCAN: usize = 600;
 const BUDGET: Duration = Duration::from_millis(150);
 const BIG: u64 = 256 * 1024;
-const MAX_CHARS: usize = 700;
+const MAX_CHARS: usize = 300;
 
 struct Seen {
     files: Vec<(String, u64)>,

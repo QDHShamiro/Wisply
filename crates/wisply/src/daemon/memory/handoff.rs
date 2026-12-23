@@ -7,22 +7,17 @@ use wisply_memory::{oneline, project_of_work};
 
 use super::ledger::{self, Ledger, NOTE};
 
-const GOAL_CHARS: usize = 260;
-const LATEST_CHARS: usize = 260;
-const REQUEST_CHARS: usize = 140;
-const REQUESTS: usize = 4;
-const ANSWER_CHARS: usize = 280;
-const ANSWERS: usize = 5;
 const DECISION_CHARS: usize = 200;
 const DECISIONS: usize = 6;
 const ERROR_CHARS: usize = 160;
 const TODOS: usize = 8;
+const QUESTION_CHARS: usize = 60;
 const FILES_SHORT: usize = 6;
 const HARD_CAP: usize = 5_000;
 const FRESH: Duration = Duration::from_secs(120);
 const CLEAR_SLOT: &str = "clear-";
-const HEAD: &str = "Wisply handoff, written before the compact from your transcript (no model):";
-const CLEAR_HEAD: &str = "Wisply handoff, written at /clear from the transcript of the session before (no model):";
+const HEAD: &str = "Wisply handoff from your transcript, written before the compact:";
+const CLEAR_HEAD: &str = "Wisply handoff from the transcript of the session before /clear:";
 const ROTATE_HEAD: &str =
     "Wisply handoff, written for a session rotation from the transcript of the session before (no model):";
 const TITLE: &str = "Session title: ";
@@ -34,12 +29,66 @@ const DECIDED: &str = "Decisions and findings:";
 const GOAL_LINES: [&str; 2] = [GOAL, LATEST];
 const GOAL_QUERY: usize = 600;
 
-/// After a compact the model's own summary stands above the handoff, so progress talk, errors and commands stay out.
+/// After a compact the model's own summary stands above the handoff, so progress talk, errors, commands and the list
+/// of earlier requests stay out. After a clear nothing stands above it, but every later request reads it again.
 #[derive(Clone, Copy, PartialEq)]
 enum Next {
     Summary,
+    Cleared,
     Nothing,
 }
+
+/// How much of each part a handoff keeps.
+struct Room {
+    goal: usize,
+    latest: usize,
+    requests: usize,
+    request: usize,
+    answers: usize,
+    answer: usize,
+    decisions: usize,
+    decision: usize,
+    stands: usize,
+    errors: usize,
+    error: usize,
+    files: usize,
+    commands: usize,
+    command: usize,
+}
+
+const ALL: Room = Room {
+    goal: 260,
+    latest: 260,
+    requests: 4,
+    request: 140,
+    answers: 5,
+    answer: 220,
+    decisions: DECISIONS,
+    decision: DECISION_CHARS,
+    stands: usize::MAX,
+    errors: usize::MAX,
+    error: ERROR_CHARS,
+    files: usize::MAX,
+    commands: usize::MAX,
+    command: DECISION_CHARS,
+};
+const AFTER_CLEAR: Room = Room {
+    goal: 180,
+    latest: 200,
+    requests: 1,
+    request: 100,
+    answers: 2,
+    answer: 100,
+    decisions: 3,
+    decision: 150,
+    stands: 2,
+    errors: 2,
+    error: 100,
+    files: FILES_SHORT,
+    commands: 3,
+    command: 100,
+};
+const AFTER_SUMMARY: Room = Room { goal: 120, latest: 160, requests: 0, answers: 1, answer: 80, ..ALL };
 
 pub struct Early {
     pub title: String,
@@ -66,32 +115,46 @@ fn line(head: &str, said: &str, width: usize, out: &mut Vec<String>) {
     }
 }
 
+/// "question -> answer" with each half cut on its own: a long question must not push the answer out.
+fn answered(said: &str, width: usize) -> String {
+    match said.split_once(" -> ") {
+        Some((asked, answer)) => format!("{} -> {}", oneline(asked, QUESTION_CHARS), oneline(answer, width)),
+        None => oneline(said, width),
+    }
+}
+
 fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
+    let room = match next {
+        Next::Summary => AFTER_SUMMARY,
+        Next::Cleared => AFTER_CLEAR,
+        Next::Nothing => ALL,
+    };
     let latest = told.requests.last().map_or("", String::as_str);
     let known = [&told.goal, &told.title, &told.first].into_iter().find(|s| !s.is_empty());
     let goal = known.map_or("", String::as_str);
     let is_goal = |said: &str| ledger::without_command(said) == goal;
     let between: Vec<String> = told.requests.iter().filter(|r| !is_goal(r) && r.as_str() != latest).cloned().collect();
-    let decided = newest(&told.decided, DECISIONS);
-    let stands: Vec<String> = told.said.iter().filter(|said| !decided.contains(said)).cloned().collect();
+    let decided = newest(&told.decided, room.decisions);
+    let stands: Vec<String> = told.said.iter().filter(|said| !told.decided.contains(said)).cloned().collect();
+    let answers: Vec<String> = newest(&told.answers, room.answers).iter().map(|a| answered(a, room.answer)).collect();
     let mut out = vec![HEAD.to_string()];
-    if told.title != goal {
-        line(TITLE, &told.title, GOAL_CHARS, &mut out);
+    if next == Next::Nothing && told.title != goal {
+        line(TITLE, &told.title, room.goal, &mut out);
     }
-    line(GOAL, goal, GOAL_CHARS, &mut out);
-    bullets("Requests since then:", newest(&between, REQUESTS), REQUEST_CHARS, &mut out);
+    line(GOAL, goal, room.goal, &mut out);
+    bullets("Requests since then:", newest(&between, room.requests), room.request, &mut out);
     if !is_goal(latest) {
-        line(LATEST, latest, LATEST_CHARS, &mut out);
+        line(LATEST, latest, room.latest, &mut out);
     }
-    bullets("Your answers to questions:", newest(&told.answers, ANSWERS), ANSWER_CHARS, &mut out);
+    bullets("Your answers to questions:", &answers, QUESTION_CHARS + room.answer + 4, &mut out);
     if next == Next::Summary {
         bullets("Changed files:", newest(&told.files, FILES_SHORT), DECISION_CHARS, &mut out);
     } else {
-        bullets(DECIDED, decided, DECISION_CHARS, &mut out);
-        bullets("Where it stands:", &stands, DECISION_CHARS, &mut out);
-        bullets("Last errors:", &told.errors, ERROR_CHARS, &mut out);
-        bullets("Changed files:", &told.files, DECISION_CHARS, &mut out);
-        bullets("Commands run:", &told.commands, DECISION_CHARS, &mut out);
+        bullets(DECIDED, decided, room.decision, &mut out);
+        bullets("Where it stands:", newest(&stands, room.stands), room.decision, &mut out);
+        bullets("Last errors:", newest(&told.errors, room.errors), room.error, &mut out);
+        bullets("Changed files:", newest(&told.files, room.files), DECISION_CHARS, &mut out);
+        bullets("Commands run:", newest(&told.commands, room.commands), room.command, &mut out);
     }
     bullets("Pull requests:", &told.links, DECISION_CHARS, &mut out);
     bullets("Open to-dos:", &todos[..todos.len().min(TODOS)], DECISION_CHARS, &mut out);
@@ -100,6 +163,15 @@ fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
     }
     let text = out.join("\n");
     if text.chars().count() <= HARD_CAP { text } else { text.chars().take(HARD_CAP).collect() }
+}
+
+/// Files under the session's own folder are named from there: whoever reads this works in that folder.
+pub fn from_folder(text: &str, cwd: &str) -> String {
+    let root = cwd.trim_end_matches(['/', '\\']);
+    if root.is_empty() {
+        return text.to_string();
+    }
+    text.replace(&format!("  - {root}/"), "  - ").replace(&format!("  - {root}\\"), "  - ")
 }
 
 pub fn from_transcript(path: &Path, todos: &[String]) -> String {
@@ -188,8 +260,8 @@ fn slot(cwd: &str) -> String {
 }
 
 pub fn save_cleared(home: &Path, cwd: &str, sid: &str, transcript: &Path) {
-    let told = compose(&ledger::advance(home, sid, transcript, None), &[], Next::Nothing);
-    save(home, &slot(cwd), &told.replacen(HEAD, CLEAR_HEAD, 1));
+    let told = compose(&ledger::advance(home, sid, transcript, None), &[], Next::Cleared);
+    save(home, &slot(cwd), &from_folder(&told, cwd).replacen(HEAD, CLEAR_HEAD, 1));
 }
 
 pub fn take_cleared(home: &Path, cwd: &str) -> Option<String> {

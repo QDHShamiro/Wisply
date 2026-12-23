@@ -16,19 +16,42 @@ const TOOLS: &str = "<title>Tools</title>
 body { margin: 0; height: 3000px; }
 #spot { width: 200px; height: 90px; border: 1px solid; }
 #go { position: absolute; top: calc(100vh - 50px); left: 20px; }
+.card, .zone { width: 200px; height: 30px; border: 1px solid; }
+#far { position: absolute; top: 2600px; left: 20px; }
 #note { position: fixed; left: 0; right: 0; bottom: 0; height: 80px; background: #ddd; }
 </style>
 <button id=card>Card one</button>
 <div id=spot role=button tabindex=0>Drop here</div>
+<div id=native class=card role=button draggable=true>Card two</div>
+<div id=sort class=card role=button>Card three</div>
+<div id=bin class=zone role=button tabindex=0>Bin</div>
+<div id=far class=zone role=button tabindex=0>Far bin</div>
+<p id=said></p>
 <button id=go onclick=\"this.textContent = 'Went'\">Go there</button>
 <div id=note>A note at the bottom</div>
 <script>
 let held = false;
 document.getElementById('card').onpointerdown = () => { held = true; };
 document.getElementById('spot').onpointerup = (e) => { if (held) e.target.textContent = 'Dropped card one'; };
+document.getElementById('sort').onpointerdown = (e) => { e.target.draggable = true; };
+document.ondragstart = (e) => e.dataTransfer.setData('text/plain', e.target.textContent);
+let got = '';
+for (const zone of document.querySelectorAll('.zone')) {
+  zone.ondragover = (e) => e.preventDefault();
+  zone.ondrop = (e) => { e.preventDefault(); got = e.dataTransfer.getData('text/plain'); };
+}
+// Only a finished drag counts: SortableJS and the like end their work on dragend.
+document.ondragend = (e) => {
+  if (got && e.dataTransfer.dropEffect !== 'none') document.getElementById('said').textContent = 'Took ' + got;
+  got = '';
+};
 document.cookie = 'selftest=1';
 console.error('from the console');
 </script>";
+/// No `eval` and no inline script without the nonce, as on GitHub or X. It comes as a header, the way those send it.
+const STRICT: &str = "<!doctype html><meta charset=utf-8><title>Strict</title><h1>Strict page</h1><button>Strict button</button><script nonce=abc>window.pageVar = {list: [1, 2, 3]}; document.querySelector('button').onclick = (e) => { e.target.textContent = 'Strict clicked' }</script>";
+const STRICT_KIND: &str =
+    "text/html; charset=utf-8\r\ncontent-security-policy: default-src 'none'; script-src 'nonce-abc'";
 const ITEMS: usize = 40;
 const EXTRA: &[(&str, &str)] = &[
     (
@@ -171,6 +194,7 @@ fn route(target: &str, site: Site, visits: &AtomicUsize) -> Option<(Vec<u8>, &'s
         }
         "/" | "/index.html" => (FIXTURE.to_vec(), html),
         "/covered" => (COVERED.to_vec(), html),
+        "/strict" => (STRICT.as_bytes().to_vec(), STRICT_KIND),
         "/lookup" => (LOOKUP.to_vec(), html),
         "/doc.pdf" => (pdf("Hello Wisply PDF"), "application/pdf"),
         "/slow.js" => {
@@ -236,6 +260,7 @@ mod tests {
                 && items().contains("\"name\": \"Item 39\", \"price\": 58.5")
         );
         assert!(get(&srv.base, "/second").contains("Opened in a new tab."));
+        assert!(get(&srv.base, "/strict").contains("content-security-policy: default-src 'none'"));
         assert!(get(&srv.base, "/nope").starts_with("HTTP/1.1 404"));
         let doc = pdf("Hi");
         assert!(doc.starts_with(b"%PDF-1.4") && doc.ends_with(b"%%EOF\n"));

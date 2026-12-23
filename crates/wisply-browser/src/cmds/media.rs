@@ -56,7 +56,7 @@ pub(super) fn media_audio(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
                 let params = json!({"expression": PLAY_MARKED, "awaitPromise": true, "returnByValue": true, "userGesture": true, "timeout": 5000});
                 b.cdp(tab, "Runtime.evaluate", params).is_ok_and(|v| v.pointer("/result/value") == Some(&json!(true)))
             } else {
-                b.call(tab, "dom.js", json!([PLAY_MARKED]), 6000).is_ok_and(|v| v == json!("true"))
+                in_page(b, tab, PLAY_MARKED, 6000).is_ok_and(|v| v == json!("true"))
             };
         }
         let _ = media(b, tab, json!([r, "unmark"]), 8000);

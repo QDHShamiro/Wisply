@@ -118,16 +118,6 @@ OUT="$TMP/selftest.txt"
 grep -E "^(FAIL|SKIP)" "$OUT" | cut -c1-300 | sed "s/^/::warning title=$NAME::/"
 LAST=$(tail -1 "$OUT")
 echo "::notice title=$NAME::$LAST"
-# What a browser is known to miss today: the number only ever goes up, until all of them pass everything.
-case "$NAME" in
-  firefox) AT_LEAST=156 ;;
-  *) AT_LEAST=all ;;
-esac
-PASSED=$(echo "$LAST" | grep -oE "^[0-9]+" || echo 0)
-if [ "$AT_LEAST" != all ] && [ "$PASSED" -ge "$AT_LEAST" ]; then
-  evidence
-  exit 0
-fi
 if ! echo "$LAST" | grep -qE "^([0-9]+)/\1 passed$"; then
   evidence
   exit 1

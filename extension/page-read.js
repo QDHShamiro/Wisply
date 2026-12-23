@@ -119,8 +119,10 @@
     return { x: r.left + f.clientLeft + (parseFloat(cs.paddingLeft) || 0), y: r.top + f.clientTop + (parseFloat(cs.paddingTop) || 0) };
   }
 
-  function settle(quiet, max, waitFirst, loaded) {
-    if (loaded && document.readyState === "complete") quiet = Math.min(quiet, loaded);
+  // `loaded` is the shorter calm a page needs once it has loaded. It counts if the page had loaded when asked; with
+  // `live` also from the moment it does.
+  function settle(quiet, max, waitFirst, loaded, live) {
+    let short = !!loaded && document.readyState === "complete";
     return new Promise((resolve) => {
       const t0 = Date.now(), start = S.news;
       let last = S.news, changed = t0, seen = false;
@@ -131,6 +133,10 @@
           changed = now;
           seen = true;
         }
+        if (live && loaded && !short && document.readyState === "complete") {
+          short = true;
+          changed = now;
+        }
         if (waitFirst && !seen) {
           if (now - t0 >= waitFirst) {
             clearInterval(iv);
@@ -138,7 +144,7 @@
           }
           return;
         }
-        if (now - changed >= quiet || now - t0 >= max) {
+        if (now - changed >= (short ? Math.min(quiet, loaded) : quiet) || now - t0 >= max) {
           clearInterval(iv);
           resolve({ ms: now - t0, changed: S.news !== start });
         }

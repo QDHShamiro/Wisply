@@ -16,6 +16,8 @@ use crate::page::{Browser, CALL_MS, Ev, Hist, LOAD_MS, LOADING_WAIT_MS, Tab, Wat
 use crate::url::{page_key, short, trunc, with_scheme};
 
 use act::*;
+#[cfg(not(windows))]
+pub use frame::follow as follow_into_frame;
 pub use media::rec_step;
 use read::*;
 use tabs::*;
@@ -352,6 +354,7 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     lap("tab", &mut at);
     let url = with_scheme(s(a, "url"));
     let watch = tab.watch();
+    let went = Instant::now();
     if !b.send(Ev::Load { tab: tab.id, url: url.clone() }) {
         return Err("the browser is closing".into());
     }
@@ -365,7 +368,10 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     if now.starts_with("chrome-error:") || (!st.started && !st.dcl && !st.spa) {
         return Err(format!("load failed: the page did not load ({})", short(&url, 60)));
     }
-    let mut res = match b.call(&tab, "fmt.opened", json!([a]), LOAD_MS + LOADING_WAIT_MS) {
+    // How long the page took to be readable: a slow one gets less time to become calm.
+    let mut ask = a.clone();
+    ask["waited"] = json!(went.elapsed().as_millis() as u64);
+    let mut res = match b.call(&tab, "fmt.opened", json!([ask]), LOAD_MS + LOADING_WAIT_MS) {
         Err(e) if e.starts_with("dialog open") => return Ok(held(tab.dialog_line().unwrap_or(e))),
         other => other?,
     };
@@ -388,6 +394,19 @@ fn history(b: &Browser, tab: &Arc<Tab>, kind: Hist) -> Out {
     b.call(tab, "fmt.moved", json!([]), LOAD_MS)
 }
 
+#[cfg(windows)]
+fn put_cookies(b: &Browser, rows: Vec<Value>) -> Result<usize, String> {
+    let count = rows.len();
+    b.send(Ev::Cookies(rows));
+    Ok(count)
+}
+
+#[cfg(not(windows))]
+fn put_cookies(b: &Browser, rows: Vec<Value>) -> Result<usize, String> {
+    let took = b.native(None, crate::tools::Job::Import(rows), 60_000)?;
+    Ok(took.as_u64().unwrap_or(0) as usize)
+}
+
 fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
     match cmd {
         "config" => config(b, a),
@@ -404,10 +423,9 @@ fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
         "keep" => keep(b, a),
         "cookies-import" => {
             let rows = a.get("cookies").and_then(Value::as_array).cloned().unwrap_or_default();
-            let count = rows.len();
             // Cookies go in through a page. The spare one does; a tab of its own stayed open, empty, afterwards.
             b.send(Ev::Warm);
-            b.send(Ev::Cookies(rows));
+            let count = put_cookies(b, rows)?;
             Ok(json!(format!("ok ({count} cookies)")))
         }
         "logins" => match s(a, "do") {
