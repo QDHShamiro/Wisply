@@ -15,7 +15,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
 /// Characters of startup, resume, compact and clear for this home with release 5.9.0's code, and the most they may
 /// have now: at least 40 % less, after a compaction at least 30 % less.
 const BEFORE: [usize; 4] = [4167, 4167, 4194, 6581];
-const BUDGET: [usize; 4] = [2500, 2050, 2935, 3948];
+const BUDGET: [usize; 4] = [2500, 2050, 2935, 2750];
 
 const GLOBAL_PINS: [&str; 10] = [
     "Answer in German when the user writes German",
@@ -346,22 +346,27 @@ fn the_start_texts_of_a_used_home_stay_in_their_budget() {
             let first = rule.split(". ").next().unwrap_or(rule);
             assert!(text.contains(first), "{name} misses the pinned rule {first}: {text}");
         }
-        // A resume names every to-do; a new start names the first three and counts the rest.
+        // A resume names every to-do; a new start only counts them, they come with the first message.
         let named = match name {
             "compact" => 2,
             "resume" => TODOS.len(),
-            _ => 3,
+            _ => 0,
         };
         for task in TODOS.iter().take(named) {
             assert!(text.contains(task), "{name} misses the to-do {task}: {text}");
         }
     }
     for (name, text) in [("startup", &startup), ("clear", &clear)] {
-        assert!(text.contains("+5 more: wisply todo"), "{name}: {text}");
-        assert!(text.contains("Open: the refund mail still shows"), "{name}: {text}");
+        assert!(text.contains("\nOpen to-dos: 8 (wisply todo)\n"), "{name}: {text}");
+        assert!(!text.contains(TODOS[0]) && !text.contains("Last session"), "{name}: {text}");
         assert!(text.contains("Rust crate Shop, test: cargo test"), "{name}: {text}");
     }
-    assert!(compact.contains("\n  - src/export.rs") && clear.contains("\n  - src/export.rs"), "{compact}\n{clear}");
+    assert!(compact.contains("\n  - src/export.rs"), "{compact}");
+    assert!(clear.starts_with("Before /clear: ") && !clear.contains("src/export.rs"), "{clear}");
+    let go_on = home.run(&cwd, &["suggest", &data("s2", json!({"prompt": "mach da weiter"}))]);
+    for told in ["\n  - src/export.rs", TODOS[0], "Open: the refund mail still shows"] {
+        assert!(go_on.contains(told), "the first message misses {told}: {go_on}");
+    }
     // A resumed session has the rules for how to work above; every other start says them.
     for (name, text) in [("startup", &startup), ("compact", &compact), ("clear", &clear)] {
         for rule in ["Several steps go in one call: ", "wisply scout \"<question", "Answers to the user: "] {

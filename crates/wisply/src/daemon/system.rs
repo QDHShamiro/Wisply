@@ -493,7 +493,7 @@ mod tests {
         assert!(about("todo").is_some_and(|row| row.starts_with("todo [--all]")));
         assert!(about("group").is_some_and(|row| row.starts_with("group | group <name>")));
         assert!(about("memory").is_some_and(|row| row.starts_with("memory [learn|on|off]")));
-        assert!(about("wiki").is_some_and(|row| row.starts_with("wiki | wiki accept")));
+        assert!(about("wiki").is_some_and(|row| row.starts_with("wiki [all] | wiki sort")));
         assert!(about("kit").is_some_and(|row| row.starts_with("kit | kit add <name>")));
         assert!(about("skill").is_some_and(|row| row.starts_with("skill | skill find <words>")));
         assert!(about("wait").is_some_and(|rows| rows.contains("wait ci [--pr N") && rows.contains("wait until")));
