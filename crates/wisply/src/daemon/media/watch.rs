@@ -45,7 +45,6 @@ const ASK: &str = "Answer the question about this video completely but compactly
 example 2:41. Plain text.\nQuestion: ";
 /// The one word that says: these words are not enough.
 const PICTURE: &str = "PICTURE";
-const BY_LINK: &str = "! YouTube wants a login from this network for now: no frames, Gemini opened the link by itself";
 const ASK_WORDS: &str = "Below are the captions of a video with their times. You do not see the video. Answer the \
 question from them completely but compactly. Cite times as minutes:seconds, for example 2:41. Plain text. If the \
 question is about something that is seen, or the captions do not answer it, reply only with the word PICTURE.\n\
@@ -188,8 +187,8 @@ fn ways(job: &Job) -> Ways {
     }
 }
 
-/// True for a call that a model can still serve when YouTube lets nothing be loaded.
-fn by_link(job: &Job) -> bool {
+/// True for a call that a model can still serve when the video cannot be loaded, whatever the reason.
+pub fn by_link(job: &Job) -> bool {
     !job.frames && !job.local && job.at.is_empty() && opens(job)
 }
 
@@ -379,11 +378,11 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let spare = !ways.video && by_link(job);
     let known_shut = spare && shut(job, &dir);
     let mut done = if known_shut { Err(super::tools::wall_fail()) } else { load() };
-    if spare && done.is_err() && shut(job, &dir) {
+    if let Some(why) = done.as_ref().err().filter(|_| spare).map(|f| f.msg.clone()) {
         match asked(home, job, &dir, &Ways { words: false, video: true }) {
             Ok(Some(mut lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
-                lines.push(BY_LINK.to_string());
+                lines.push(format!("! no frames ({why}): Gemini opened the link by itself"));
                 return Ok(Done { lines, sheet: None });
             }
             Ok(None) => {}

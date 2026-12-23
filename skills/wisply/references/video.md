@@ -5,7 +5,7 @@
 - Then zoom: `--from 4:05 --to 6:00` (denser frames, all speech of that part), `--at 1:23,2:45` (those frames large enough to read code), `--text` (screen text from the real frames), `--full` (all speech).
 - With a question (`watch <link> "what does it cost?"`) only the answer comes back: from the captions when they are enough (the header says so), else from the video itself. `--text` always looks at the picture.
 - Several videos in one call run side by side: `watch <link> <link> <file> "question"`. Each has its own answer or its own error.
-- `config audio local` keeps the sound here. A question about a YouTube link may still be answered by Gemini, which gets the link and nothing else, and so may an overview while YouTube lets nothing load (it wants a login); `--local` rules that out too.
+- `config audio local` keeps the sound here. A question about a YouTube link may still be answered by Gemini, which gets the link and nothing else, and so may an overview when the video cannot be loaded (YouTube wants a login, yt-dlp fails); `--local` rules that out too.
 - Words and answers are kept for 7 days, videos and pictures for 24 h. Tutorials: read the chapters and the skim first, then `--at` the moments with code or settings.
 - `pupil watch <YouTube link>` has Gemini watch the whole video and write it down as text, no image to read: every step with its time, keys, menu path and code (`--mode steps`, the default), the gist (`--mode summary`) or both (`--mode full`), plus the notable sounds. `--focus "words"` narrows it, `--start 4:05 --end 6:00` watches one part. Needs a free key in `GEMINI_API_KEY`; takes seconds to a few minutes, the answer is kept. `pupil info <link>` and `pupil captions <link>` read title, chapters and captions without Gemini.
 

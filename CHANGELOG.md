@@ -29,13 +29,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - With `config audio local`, a question about a YouTube link may be answered by Gemini, which gets the link and nothing
   else. Own files, other links and `--local` stay as they were.
 - ffmpeg and yt-dlp work below the programs in front and only a few at a time, so that a game or a page stays smooth.
-  One that gets no computing time for 10 s while a game runs is ended, and the small preview images of the site stand
-  in for its frames.
+  An ffmpeg that gets no computing time for 10 s while a game runs is ended, and the small preview images of the site
+  stand in for its frames.
 - Sheets of phone clips are small enough to read: 24 pictures took about 55,000 tokens, now about 1,300. A clip up to a
   minute shows 6 pictures instead of 12, screen text that adds no new word is left out, a skim ends with a sentence.
 - When YouTube wants a login from the network, `wisply watch` remembers it for 10 minutes: Gemini, which
   opens the link by itself, answers at once, also without a question and with `config audio local` (not with `--local`).
-  Frames cannot be had then, and it says so. An empty page is no longer kept as the data of the video.
+  An overview does the same when the video cannot be loaded for another reason. Frames cannot be had then, and it says
+  why. An empty page is no longer kept as the data of the video.
 - The words of a video and the answers about it are kept for 7 days, videos and pictures for 24 h as before.
 
 ### Removed

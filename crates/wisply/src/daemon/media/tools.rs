@@ -21,6 +21,9 @@ const HELD: Duration = Duration::from_secs(10);
 const HELD_LIFE: Duration = Duration::from_secs(120);
 /// The helpers of `run` that work for one answer only. Nobody reads it once the daemon has ended.
 const TIED: &[&str] = &["ffmpeg", "yt-dlp"];
+/// The helper that does its work by itself. yt-dlp waits for the network and for its own helper (deno) for seconds
+/// and uses no processor time meanwhile, so standing still says nothing about it.
+const ALONE: &str = "ffmpeg";
 /// YouTube asks a network that loaded a lot for a login. That lasts a while, and each try takes seconds.
 const WALL_LIFE: Duration = Duration::from_secs(600);
 const TIED_END: Duration = Duration::from_secs(1);
@@ -386,7 +389,8 @@ enum End {
     Held,
 }
 
-fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>) -> End {
+/// `alone`: standing still means that it was stopped from outside.
+fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>, alone: bool) -> End {
     let start = Instant::now();
     let mut pulse = Pulse { used: None, since: start };
     let end = loop {
@@ -395,7 +399,7 @@ fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>) -> End {
             Ok(None) if start.elapsed() < limit && !tie.as_ref().is_some_and(Tie::ending) => {}
             _ => break End::Late,
         }
-        if tie.is_some() && pulse.still(used_time(child), Instant::now()) {
+        if alone && tie.is_some() && pulse.still(used_time(child), Instant::now()) {
             if !game::running().is_empty() {
                 break End::Held;
             }
@@ -451,7 +455,7 @@ fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<R
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start {name}: {e}")))?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
-    let done = wait(&mut child, limit, tie);
+    let done = wait(&mut child, limit, tie, name.starts_with(ALONE));
     let bytes = |h: Option<thread::JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
     let (bytes, err) = (bytes(out), String::from_utf8_lossy(&bytes(err)).into_owned());
     let out = String::from_utf8_lossy(&bytes).into_owned();
@@ -474,7 +478,7 @@ pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let mut child = cmd.spawn().map_err(failed)?;
     drop(cmd);
     let text = drain(reader);
-    let done = wait(&mut child, limit, None);
+    let done = wait(&mut child, limit, None, false);
     let bytes = text.join().unwrap_or_default();
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {

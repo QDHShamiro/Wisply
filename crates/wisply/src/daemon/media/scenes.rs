@@ -13,11 +13,13 @@ use wisply_core::Fail;
 use super::super::web::{distinct_moved, fine};
 use super::listen::{self, Heard};
 use super::tools::{self, Seg};
-use super::watch::{Job, Kind};
+use super::watch::{Job, Kind, by_link};
 
 const KEEP: &[&str] =
     &["title", "uploader", "duration", "chapters", "webpage_url", "width", "height", "language", "is_live"];
 const PROBE_WAIT: Duration = Duration::from_secs(120);
+/// A page takes 6 to 17 s. A link that a model can open by itself need not wait for a stuck one.
+const LINK_WAIT: Duration = Duration::from_secs(40);
 const FILE_PROBE_WAIT: Duration = Duration::from_secs(60);
 const VIDEO_WAIT: Duration = Duration::from_secs(300);
 const FRAME_WAIT: Duration = Duration::from_secs(90);
@@ -170,9 +172,9 @@ fn one_piece(info: &Value) -> bool {
 
 /// Reads the page and keeps it in the folder, so that the downloads after it need not read it again. Some sites
 /// (TikTok) list their captions only when they are asked for.
-fn probe_url(home: &Path, url: &str, dir: &Path) -> Result<Value, Fail> {
+fn probe_url(home: &Path, url: &str, dir: &Path, limit: Duration) -> Result<Value, Fail> {
     let args = ["-J", "--write-subs", "--no-playlist", "--no-warnings", url].map(String::from);
-    let ran = tools::run_ytdlp(home, &args, PROBE_WAIT)?;
+    let ran = tools::run_ytdlp(home, &args, limit)?;
     // a page that could not be read comes as `null`: kept, it would stand for the video for hours
     let Some(info) = serde_json::from_str::<Value>(&ran.out).ok().filter(Value::is_object) else {
         if ran.walled() {
@@ -218,7 +220,7 @@ pub fn meta_of(home: &Path, job: &Job, dir: &Path) -> Result<Value, Fail> {
         return Ok(meta);
     }
     let meta = match &job.kind {
-        Kind::Url(url) => probe_url(home, url, dir)?,
+        Kind::Url(url) => probe_url(home, url, dir, if by_link(job) { LINK_WAIT } else { PROBE_WAIT })?,
         Kind::File(file) => probe_file(home, file)?,
     };
     save(&dir.join("meta.json"), &meta);
