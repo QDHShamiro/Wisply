@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use wisply_core::{Call, Caller, CmdStat, Fail, Failure, LogView, Loop, command_stats, view};
@@ -216,7 +217,7 @@ fn report(d: &Daemon, with_sessions: bool) -> Result<String, Fail> {
     let v = view(&d.home, LAST);
     let stats = counted(v.stats());
     let apps = v.apps();
-    let whole = super::room::board(&d.home, super::room::DEFAULT_SPAN).map(|room| not_cut(&room)).unwrap_or_default();
+    let whole = left_whole(&d.home);
     if stats.is_empty() && apps.is_empty() && v.loops.is_empty() {
         return Ok(format!("insight: no wisply command in the log yet\n{whole}"));
     }
@@ -299,6 +300,10 @@ fn reason(act: &str, why: &str) -> String {
         "holdout" => "control sample, left whole to measure".into(),
         other => other.into(),
     }
+}
+
+pub fn left_whole(home: &Path) -> String {
+    super::room::board(home, super::room::DEFAULT_SPAN).map(|room| not_cut(&room)).unwrap_or_default()
 }
 
 /// Where Wisply left long outputs whole in the last days, biggest command first, from `wisply board headroom`.

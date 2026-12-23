@@ -386,7 +386,9 @@ pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 
 #[cfg(not(windows))]
 fn printed(b: &Browser, tab: &Tab, landscape: bool, background: bool) -> Out {
-    b.native(Some(tab), crate::tools::Job::Pdf { landscape, background }, 45_000)
+    let data = b.native(Some(tab), crate::tools::Job::Pdf { landscape, background }, 45_000)?;
+    let _ = b.call(tab, "fmt.onScreen", json!([1000]), 3000);
+    Ok(data)
 }
 
 #[cfg(not(windows))]

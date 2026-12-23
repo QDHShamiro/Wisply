@@ -79,6 +79,9 @@ fn lean_reads_first_and_apply_and_undo_touch_only_their_key() {
     assert!(out.contains("wisply lean apply skills (back: wisply lean undo skills)"), "{out}");
     assert!(out.contains("requests above 200k context: 0.0 %, above 400k: 0.0 %"), "{out}");
 
+    let (code, out) = home.run(&["lean", "spent"]);
+    assert_eq!((code, out.as_str()), (0, "lean spent: no Claude Code request in the last 14 days"));
+
     let (code, out) = home.run(&["lean", "apply", "skills"]);
     assert!(code == 0 && out.starts_with("set skillOverrides.idle = \"name-only\" ("), "{code} {out}");
     let now: Value = serde_json::from_str(&fs::read_to_string(home.settings()).unwrap()).unwrap();
@@ -100,7 +103,8 @@ fn lean_says_what_is_wrong_and_checks_the_texts() {
     let home = Home::new("check");
     let (code, out) = home.run(&["lean"]);
     assert!(code == 0 && out.starts_with("lean: no Claude Code session in the last 14 days under "), "{code} {out}");
-    for bad in [&["lean", "apply"][..], &["lean", "apply", "everything"], &["lean", "shrink"]] {
+    for bad in [&["lean", "apply"][..], &["lean", "apply", "everything"], &["lean", "shrink"], &["lean", "spent", "99"]]
+    {
         let (code, out) = home.run(bad);
         assert!(code == 2 && out.contains("\nusage: wisply lean [status] | apply <"), "{bad:?} {code} {out}");
     }

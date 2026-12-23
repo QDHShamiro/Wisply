@@ -489,7 +489,15 @@
     return { result: pack(r === undefined ? null : r) };
   }
 
-  const fmt = { opened, moved, snap: snapCmd, text: textCmd, navTail, sameTail, header: () => header(here()), short, here, console: consoleCmd, net: netCmd, webmcp };
+  // WebKit on a Mac goes back from paper to screen only after it reported the PDF: what is read before that is laid
+  // out for paper.
+  async function onScreen(max) {
+    const paper = matchMedia("print"), end = Date.now() + max;
+    while (paper.matches && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+    return !paper.matches;
+  }
+
+  const fmt = { onScreen, opened, moved, snap: snapCmd, text: textCmd, navTail, sameTail, header: () => header(here()), short, here, console: consoleCmd, net: netCmd, webmcp };
 
   // ---- input without a debugger ------------------------------------------
 
