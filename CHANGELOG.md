@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Removed
+
+- Wisply Auto, the entry in `/model` that sent every request of Claude Code through a local address and picked the model.
+  Claude Code switches Remote Control off as soon as such an address is set.
+  The first start after the update takes the address, the entry and `wisply-auto` as default model out of the Claude
+  settings and puts back an address of your own if there was one. Chats that are open during the update keep working:
+  for 14 days the old address passes their requests on unchanged. `/wisply:rc` and `wisply config auto*` are gone with it.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed

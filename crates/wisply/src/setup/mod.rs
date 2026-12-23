@@ -1,5 +1,4 @@
 mod agents;
-pub(crate) mod auto;
 mod backup;
 mod claude;
 pub(crate) mod claude_env;
@@ -373,7 +372,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             println!("the Wisply hooks of Claude Code start without a shell from the next session on");
         }
         let _ = installed(home, &exe, &["status"]);
-        if let Some(line) = crate::daemon::sync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
@@ -567,7 +566,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
-        if let Some(line) = crate::daemon::unsync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         #[cfg(windows)]
