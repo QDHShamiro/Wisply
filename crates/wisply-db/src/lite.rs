@@ -77,7 +77,7 @@ impl Lite {
 
     fn ask(&self, sql: &str, limit: usize) -> rusqlite::Result<Rows> {
         let mut st = self.0.prepare(sql)?;
-        let heads: Vec<String> = st.column_names().iter().map(|h| (*h).to_string()).collect();
+        let heads: Vec<String> = st.column_names().map(str::to_string).collect();
         let count = heads.len();
         let mut rows = Rows { heads, ..Rows::default() };
         let mut all = st.query([])?;
