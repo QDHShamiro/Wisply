@@ -31,6 +31,8 @@ const FIRST_WAIT: Duration = Duration::from_secs(60);
 const STEP_WAIT: Duration = Duration::from_secs(10);
 const SCRIPT_WAIT: Duration = Duration::from_secs(14);
 const LOADING_WAIT: Duration = Duration::from_secs(4);
+/// Safari loads nothing more in a tab whose dialog Wisply closed, and in new tabs beside it, for up to a minute.
+const SHUT: Duration = Duration::from_secs(90);
 /// How long a page may take to show that its dialog is closed.
 const ASKED_WAIT: Duration = Duration::from_secs(1);
 const START_WAIT: Duration = Duration::from_secs(25);
@@ -113,6 +115,8 @@ struct Safari {
     looked: Instant,
     recorded: Instant,
     listed: Option<Instant>,
+    /// The tab whose dialog was closed last, the window it was in, and when.
+    shut: Option<(u32, i64, Instant)>,
     counted: Instant,
     trace: bool,
 }
@@ -177,6 +181,7 @@ pub fn serve(home: PathBuf, dir: &Path) -> io::Result<()> {
         looked: now,
         recorded: now,
         listed: None,
+        shut: None,
         counted: now,
         trace: dir.join("trace").exists(),
     };
@@ -246,6 +251,7 @@ impl Safari {
             }
             Ev::Dialog { tab, id, .. } => {
                 let closed = self.at(tab, "hush", json!({})).map(|_| Value::Null);
+                self.shuts(tab);
                 self.b.clear_dialog(tab);
                 self.b.fulfil(&id, closed);
             }
@@ -431,14 +437,11 @@ impl Safari {
 
     fn new_tab(&mut self, id: u32) -> Result<(), String> {
         self.up(true)?;
-        let beside = self.window.and_then(|w| self.ask(json!({"c": "tab", "w": w}), STEP_WAIT).ok());
+        let beside = self.window.filter(|w| self.shut.is_none_or(|(_, shut, at)| shut != *w || at.elapsed() > SHUT));
+        let beside = beside.and_then(|w| self.ask(json!({"c": "tab", "w": w}), STEP_WAIT).ok());
         let made = match beside {
             Some(made) => made,
-            None => {
-                self.windows += 1;
-                self.ask(json!({"c": "window", "w": crate::SIZE.0, "h": crate::SIZE.1}), STEP_WAIT)
-                    .map_err(|f| f.words())?
-            }
+            None => self.new_window(BLANK)?,
         };
         let (window, at) = (made["w"].as_i64().unwrap_or(0), made["i"].as_u64().unwrap_or(0) as usize);
         self.window = Some(window);
@@ -454,6 +457,33 @@ impl Safari {
             self.b.on_load(id, false, BLANK.into());
         }
         Ok(())
+    }
+
+    fn new_window(&mut self, url: &str) -> Result<Value, String> {
+        self.windows += 1;
+        let step = json!({"c": "window", "w": crate::SIZE.0, "h": crate::SIZE.1, "u": url});
+        self.ask(step, STEP_WAIT).map_err(|fault| fault.words())
+    }
+
+    /// Notes that a dialog of this tab was closed from outside.
+    fn shuts(&mut self, id: u32) {
+        if let Some(page) = self.pages.get(&id) {
+            self.shut = Some((id, page.place.window, Instant::now()));
+        }
+    }
+
+    /// The tab goes on in a new window, where Safari loads at once.
+    fn afresh(&mut self, id: u32, url: &str) -> Result<Value, String> {
+        self.shuts(id);
+        self.close(id);
+        let made = self.new_window(url).inspect_err(|_| self.b.lost(id))?;
+        let window = made["w"].as_i64().unwrap_or(0);
+        self.window = Some(window);
+        self.tabs.insert(window, 1);
+        self.shut = self.shut.map(|(_, old, at)| (0, old, at));
+        let place = Place { window, at: 0, url: tidy(url) };
+        self.pages.insert(id, Page { current: true, place, ..Page::default() });
+        Ok(made)
     }
 
     fn close(&mut self, id: u32) {
@@ -491,7 +521,10 @@ impl Safari {
     fn load(&mut self, id: u32, url: &str) {
         self.b.on_load(id, true, url.to_string());
         self.acted = Some(Instant::now());
-        match self.at(id, "load", json!({"u": url})) {
+        let shut = self.asks(id) || self.shut.is_some_and(|(tab, _, at)| tab == id && at.elapsed() < SHUT);
+        let ours = self.b.tab(id).is_some_and(|t| !t.theirs.load(SeqCst));
+        let led = if shut && ours { self.afresh(id, url) } else { self.at(id, "load", json!({"u": url})) };
+        match led {
             Ok(_) => {
                 self.b.clear_dialog(id);
                 self.loads(id);
@@ -599,6 +632,11 @@ impl Safari {
         let name = state["tab"].as_str().unwrap_or("");
         if !name.is_empty() && name != format!("t{id}") {
             return self.sync(None).map(|()| false);
+        }
+        // A new window begins empty. That is not the page it is led to.
+        let empty = |p: &Page| p.doc == 0.0 && p.loads() && p.place.url != BLANK;
+        if js.is_empty() && state["url"] == json!(BLANK) && self.pages.get(&id).is_some_and(empty) {
+            return Ok(true);
         }
         // Another page without a name where Wisply led nobody: the user may have moved the tabs.
         if name.is_empty() && known && !going && number(&state["doc"]) != old && !way.listed {

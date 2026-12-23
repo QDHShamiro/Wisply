@@ -33,6 +33,13 @@
     (t.every ? clearInterval : clearTimeout)(t.real);
   };
 
+  // Safari works `timeOrigin` out anew each time, and it drifts: the first answer is the document's number.
+  const born = new WeakMap();
+  const doc = () => {
+    if (!born.has(document)) born.set(document, performance.timeOrigin + Math.random());
+    return born.get(document);
+  };
+
   const look = () => {
     for (const id of [...timers.keys()]) {
       try {
@@ -40,7 +47,7 @@
       } catch (e) {}
     }
     const state = {
-      doc: performance.timeOrigin,
+      doc: doc(),
       ready: document.readyState,
       url: location.href,
       title: document.title,
