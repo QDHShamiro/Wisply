@@ -43,7 +43,19 @@ const LANGS: &[(&str, &str)] = &[
     ("md", "markdown"),
     ("markdown", "markdown"),
     ("sql", "sql"),
+    ("yml", "yaml"),
+    ("yaml", "yaml"),
+    ("toml", "toml"),
+    ("sh", "shell"),
+    ("bash", "shell"),
+    ("ps1", "powershell"),
+    ("psm1", "powershell"),
+    ("css", "css"),
+    ("html", "html"),
+    ("htm", "html"),
 ];
+/// Lists of versions a program writes, like `pnpm-lock.yaml`.
+const LOCKS: &str = "-lock";
 /// Release notes repeat the same few headings (Added, Fixed) hundreds of times and are not docs to look things up in.
 const HISTORY: &[&str] = &["changelog", "changes", "history", "news", "releases"];
 const SKIP_DIRS: &[&str] = &[
@@ -78,17 +90,19 @@ const WAL_KEEP: i64 = 1_048_576;
 pub(crate) const SCHEMA: &str = "
 create table if not exists files(path text primary key, mtime real, lang text, lines integer, head text default '');
 create table if not exists symbols(id integer primary key, path text, name text, low text, kind text, line integer,
-  end_line integer, parent text, sig text, bag text default '', doc text default '');
+  end_line integer, parent text, sig text, bag text default '', doc text default '', vec blob);
 create index if not exists symbols_low on symbols(low);
 create index if not exists symbols_path on symbols(path);
 create table if not exists refs(path text, name text, low text, line integer, caller text);
 create index if not exists refs_low on refs(low);
 create index if not exists refs_path on refs(path);
-create table if not exists vecs(id integer primary key, v blob);
+create table if not exists commits(hash text primary key, title text default '', text text default '',
+  names text default '', files text default '');
 create table if not exists meta(k text primary key, v text);
+drop table if exists vecs;
 ";
 /// Counts up when a file gives other words than before, so every map reads its files once more.
-const BAG_VERSION: &str = "2";
+const BAG_VERSION: &str = "3";
 
 static FAILED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -112,7 +126,12 @@ pub fn lang_of(path: &str) -> Option<&'static str> {
     let ext = ext.to_lowercase();
     let lang = LANGS.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)?;
     let file = stem.rsplit(['/', '\\']).next().unwrap_or(stem).to_lowercase();
-    (lang != "markdown" || !HISTORY.contains(&file.as_str())).then_some(lang)
+    let noise = match lang {
+        "markdown" => HISTORY.contains(&file.as_str()),
+        "yaml" => file.ends_with(LOCKS),
+        _ => false,
+    };
+    (!noise).then_some(lang)
 }
 
 fn slug(root: &Path) -> String {
@@ -152,11 +171,14 @@ impl Index {
         db.execute_batch(SCHEMA)?;
         let _ = db.execute("alter table symbols add column bag text default ''", []);
         let _ = db.execute("alter table symbols add column doc text default ''", []);
+        let _ = db.execute("alter table symbols add column vec blob", []);
         let _ = db.execute("alter table files add column blob text default ''", []);
         let _ = db.execute("alter table files add column head text default ''", []);
         let version: Option<String> = db.query_row("select v from meta where k = 'bag'", [], |r| r.get(0)).ok();
         if version.as_deref() != Some(BAG_VERSION) {
             db.execute("delete from files", [])?;
+            // They name what the files held.
+            db.execute("delete from commits", [])?;
             db.execute("insert or replace into meta(k, v) values ('bag', ?1)", [BAG_VERSION])?;
         }
         let (path, stored) =
@@ -349,7 +371,6 @@ impl Index {
 
 /// Drops what the map holds of a file, but not that it was read.
 fn forget(db: &Connection, rel: &str) -> rusqlite::Result<()> {
-    db.prepare_cached("delete from vecs where id in (select id from symbols where path = ?1)")?.execute([rel])?;
     db.prepare_cached("delete from symbols where path = ?1")?.execute([rel])?;
     db.prepare_cached("delete from refs where path = ?1")?.execute([rel])?;
     Ok(())
@@ -358,10 +379,10 @@ fn forget(db: &Connection, rel: &str) -> rusqlite::Result<()> {
 fn write(db: &Connection, rel: &str, lang: &str, page: &Page, blob: &str) -> rusqlite::Result<()> {
     forget(db, rel)?;
     let mut symbol = db.prepare_cached(
-        "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag, doc)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "insert into symbols(path, name, low, kind, line, end_line, parent, sig, bag, doc, vec)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
-    for Named { def: d, bag, doc } in &page.defs {
+    for Named { def: d, bag, doc, way } in &page.defs {
         symbol.execute(params![
             rel,
             d.name,
@@ -372,7 +393,8 @@ fn write(db: &Connection, rel: &str, lang: &str, page: &Page, blob: &str) -> rus
             d.parent,
             d.sig,
             bag,
-            doc
+            doc,
+            way
         ])?;
     }
     let mut call = db.prepare_cached("insert into refs(path, name, low, line, caller) values (?1, ?2, ?3, ?4, ?5)")?;
@@ -387,7 +409,7 @@ fn write(db: &Connection, rel: &str, lang: &str, page: &Page, blob: &str) -> rus
 }
 
 /// Counts that the symbols changed, so whoever holds words of them builds them again.
-fn grown(db: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn grown(db: &Connection) -> rusqlite::Result<()> {
     let sql = "insert into meta(k, v) values ('grown', 1) on conflict(k) do update set v = v + 1";
     db.prepare_cached(sql)?.execute([]).map(|_| ())
 }
@@ -476,7 +498,7 @@ pub(crate) fn reader_for(lang: &str) -> Option<Reader> {
     Reader::new(&language)
 }
 
-fn git(root: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
     git_by(root, args, None)
 }
 

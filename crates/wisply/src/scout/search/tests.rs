@@ -20,6 +20,12 @@ fn span(text: &str, at: usize) -> (usize, usize, Option<usize>) {
     (start + 1, end + 1, head.map(|h| h + 1))
 }
 
+/// What a question hits, shown without a code map beside it.
+fn hit(search: &mut Search, question: &str) -> String {
+    let found = search.find(question);
+    search.first(&found, false)
+}
+
 const CACHE: &str = "//! Kept answers.\n\nconst KEEP_DAYS: u64 = 7;\n\n/// Drops answers nobody asked for lately.\n\
                      fn sweep(cache: &mut Cache) {\n    cache.retain(|a| a.age < KEEP_DAYS);\n}\n\n\
                      fn load(path: &str) {\n    open(path);\n}\n";
@@ -84,10 +90,10 @@ fn the_function_with_the_rare_words_comes_first_with_its_constants() {
     let test = "#[test]\nfn sweep_drops_answers() {\n    sweep(&mut cache_of_kept_answers());\n}\n";
     let root = project("first", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP), ("tests/cache.rs", test)]);
     let mut search = Search::new(&root, "").unwrap();
-    let first = search.first("After how many days are kept answers dropped from the cache?");
+    let first = hit(&mut search, "After how many days are kept answers dropped from the cache?");
     assert!(first.starts_with("== src/cache.rs:5-8\n3: const KEEP_DAYS: u64 = 7;\n  …\n5: /// Drops"), "{first}");
     assert!(first.contains("== tests/cache.rs:1-4") && !first.contains("fn retry"), "{first}");
-    assert_eq!(search.first("Who paints the blue elephant?"), "none");
+    assert_eq!(hit(&mut search, "Who paints the blue elephant?"), "none");
     assert!(search.look(&["sweep\\(", "retry"]).starts_with("== src/http.rs:1-6"), "the others are shown already");
     assert_eq!(search.look(&["sweep\\("]), "No hits.");
     let _ = fs::remove_dir_all(root);
@@ -111,7 +117,7 @@ fn files_named_after_the_question_are_shown_with_what_they_define() {
     assert_eq!(names::namesakes(&many[..12], &["read".into()]).len(), 8);
 
     let root = project("named", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP)]);
-    let first = Search::new(&root, "").unwrap().first("Wie lange bleibt der Cache voll?");
+    let first = hit(&mut Search::new(&root, "").unwrap(), "Wie lange bleibt der Cache voll?");
     assert!(first.starts_with("none\n\n== outline src/cache.rs\n3: const KEEP_DAYS"), "{first}");
     assert!(!first.contains("http.rs"), "{first}");
     let _ = fs::remove_dir_all(root);
@@ -133,6 +139,54 @@ fn the_helper_can_ask_for_lines_and_for_an_outline() {
     assert_eq!(search.look(&["file: src/cache.rs"]), outline);
     assert_eq!(search.look(&["src/cache.rs"]), outline);
     assert_eq!(search.look(&["src/none.rs:3-9", "elephant"]), "No hits.");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn what_the_map_finds_is_shown_as_code_once() {
+    let root = project("mapped", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP)]);
+    let mut search = Search::new(&root, "").unwrap();
+    let map = ["src/http.rs:2 retry", "src/cache.rs:6 sweep, 10 load", "gone.rs:3 x", "src/cache.rs:900 y"];
+    let map = [map.map(String::from).to_vec()];
+    let one = search.mapped(&map, 1);
+    assert!(one.starts_with("== src/http.rs:1-6\n1: /// Asks again") && !one.contains("== src/cache.rs"), "{one}");
+    let list = "== closest names per file\nsrc/http.rs\n  2 retry — Asks again after a timeout\nsrc/cache.rs  (Kept answers)\n  6 \
+                sweep — Drops answers nobody asked for lately\n  10 load\n  900 y\ngone.rs\n  3 x";
+    assert!(one.ends_with(list), "{one}");
+    let two = search.mapped(&map, 5);
+    assert!(
+        two.starts_with("== src/cache.rs:") && two.contains("cache.retain") && !two.contains("== src/http"),
+        "{two}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_short_functions_a_shown_one_calls_stand_below_it() {
+    let long: String = (1..=30).map(|i| format!("    step({i});\n")).collect();
+    let text = format!(
+        "fn close(all: Vec<Job>) {{\n    flush(&all);\n    wait_for(all);\n    other();\n}}\n\nfn wait_for(all: Vec<Job>) \
+         {{\n{long}}}\n\n/// Writes the rest.\nfn flush(all: &[Job]) {{\n    all.iter().for_each(write);\n}}\n"
+    );
+    let root = project("called", &[("src/jobs.rs", &text)]);
+    let mut search = Search::new(&root, "").unwrap();
+    let told = search.look(&["fn close"]);
+    assert!(told.contains("== src/jobs.rs:41-43  (called there)\n41: fn flush(all: &[Job]) {\n42:"), "{told}");
+    assert!(told.ends_with("== src/jobs.rs:7-38  wait_for, called there, not shown"), "{told}");
+    assert_eq!(search.look(&["fn flush"]), "No hits.", "it was shown");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn beside_a_code_map_the_words_show_less() {
+    let many: String = (1..=9).map(|i| format!("fn drop_answer_{i}() {{\n    old_answer({i});\n}}\n\n")).collect();
+    let root = project("beside", &[("src/answer.rs", &many)]);
+    let mut search = Search::new(&root, "").unwrap();
+    let found = search.find("where are old answers dropped");
+    let beside = search.first(&found, true);
+    assert_eq!((beside.matches("old_answer(").count(), beside.contains("== outline")), (2, false), "{beside}");
+    let alone = hit(&mut Search::new(&root, "").unwrap(), "where are old answers dropped");
+    assert_eq!((alone.matches("old_answer(").count(), alone.contains("== outline")), (5, true), "{alone}");
     let _ = fs::remove_dir_all(root);
 }
 

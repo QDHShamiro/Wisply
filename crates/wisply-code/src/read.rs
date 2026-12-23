@@ -9,10 +9,11 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
 use super::comments;
-use super::docs::{extract_text, is_text};
-use super::extract::{Def, Reader, Ref, extract};
+use super::docs::{PART, extract_text, is_text};
+use super::extract::{CONST, Def, Reader, Ref, extract};
 use super::index::{MAX_BYTES, Times, reader_for};
-use super::words::bag;
+use super::model::{self, DIMS, Sum};
+use super::words::{bag, split_ident, usual};
 
 const MOST_THREADS: usize = 8;
 /// So many files of one folder go to one thread at once: their neighbors lie next to them on a disk.
@@ -20,6 +21,8 @@ const CHUNK: usize = 16;
 /// So many read files may wait for the one thread that writes.
 const QUEUE: usize = 64;
 const BAG_LINES: i64 = 40;
+/// So many lines of a name go into its direction.
+const WAY_LINES: i64 = 60;
 
 /// How hard a reading works: its threads, and what each of them does first, like lowering its own priority.
 #[derive(Clone, Copy)]
@@ -42,11 +45,12 @@ pub struct Todo {
     pub mtime: Option<f64>,
 }
 
-/// A name with the words of its body and of the comment above it.
+/// A name with the words of its body and of the comment above it, and what all of that is about.
 pub struct Named {
     pub def: Def,
     pub bag: String,
     pub doc: String,
+    pub way: Vec<u8>,
 }
 
 /// What a file holds.
@@ -93,18 +97,75 @@ fn chunks(todo: &[Todo]) -> Vec<Range<usize>> {
     all
 }
 
-fn page(lang: &str, reader: Option<&mut Reader>, data: &[u8], mtime: f64) -> Page {
+/// The words of a path or a name as a person reads them: `readView` is `read view`.
+pub fn spoken(text: &str) -> String {
+    let mut words = Vec::new();
+    for run in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        split_ident(run, &mut words);
+    }
+    words.join(" ")
+}
+
+/// What the names of a file are about. Many of them share lines, so each line is looked up once.
+struct Ways<'a> {
+    rows: Vec<&'a str>,
+    path: Sum,
+    known: HashMap<usize, Sum>,
+}
+
+impl<'a> Ways<'a> {
+    fn new(path: &str, rows: Vec<&'a str>) -> Ways<'a> {
+        let mut sum = [0.0; DIMS];
+        // Folders every file of a project shares say nothing about one of them.
+        let own = path.rsplit_once('.').map_or(path, |(stem, _)| stem).replace("crates/", "").replace("/src/", " ");
+        model::add(&spoken(&own), &mut sum);
+        Ways { rows, path: sum, known: HashMap::new() }
+    }
+
+    fn of(&mut self, def: &Def, doc: &str) -> Vec<u8> {
+        let mut sum = self.path;
+        model::add(&spoken(&def.name), &mut sum);
+        model::add(doc, &mut sum);
+        let first = usize::try_from(def.line - 1).unwrap_or(0);
+        let lines = if def.kind == CONST { 1 } else { (def.end - def.line + 1).clamp(0, WAY_LINES) };
+        for (at, row) in self.rows.iter().enumerate().skip(first).take(lines as usize) {
+            let line = self.known.entry(at).or_insert_with(|| {
+                let mut line = [0.0; DIMS];
+                model::add(row, &mut line);
+                line
+            });
+            sum.iter_mut().zip(line).for_each(|(s, l)| *s += *l);
+        }
+        model::packed(&sum)
+    }
+}
+
+fn page(path: &str, lang: &str, reader: Option<&mut Reader>, data: &[u8], mtime: f64) -> Page {
+    let file = path.rsplit('/').next().unwrap_or(path);
     let (defs, refs) = match reader {
         Some(reader) => extract(reader, data),
-        None => extract_text(lang, data),
+        None => extract_text(lang, file.rsplit_once('.').map_or(file, |(stem, _)| stem), data),
     };
     let text = String::from_utf8_lossy(data);
     let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let start = |line: i64| starts.get(line.max(0) as usize).copied().unwrap_or(text.len());
-    let words = |d: &Def| bag(text.get(start(d.line - 1)..start(d.end.min(d.line - 1 + BAG_LINES))).unwrap_or(""));
+    let lines = |d: &Def, most: i64| text.get(start(d.line - 1)..start(d.end.min(d.line - 1 + most))).unwrap_or("");
+    // A list of words would answer every question.
+    let words = |d: &Def| match d.kind.as_str() {
+        CONST => String::new(),
+        PART => usual(lines(d, i64::MAX / 2)),
+        _ => bag(lines(d, BAG_LINES)),
+    };
     // In Markdown the marks of a comment are headings and lists.
     let rows: Vec<&str> = if lang == "markdown" { Vec::new() } else { text.lines().collect() };
-    let defs = defs.into_iter().map(|def| Named { bag: words(&def), doc: comments::above(&rows, def.line), def });
+    let mut ways = Ways::new(path, text.lines().collect());
+    let defs = defs.into_iter().map(|def| {
+        let doc = match lang {
+            "python" => comments::python(&rows, def.line, def.end),
+            _ => comments::above(&rows, def.line),
+        };
+        Named { bag: words(&def), way: ways.of(&def, &doc), doc, def }
+    });
     let (defs, head) = (defs.collect(), comments::top(&rows));
     Page { mtime, lines: data.iter().filter(|b| **b == b'\n').count() as i64 + 1, head, defs, refs }
 }
@@ -123,7 +184,7 @@ fn look(root: &Path, t: &Todo, times: &mut Times, readers: &mut HashMap<&'static
         return Got::NoParser;
     }
     let Ok(data) = fs::read(root.join(&t.rel)) else { return Got::Nothing };
-    Got::Page(page(t.lang, reader, &data, mtime))
+    Got::Page(page(&t.rel, t.lang, reader, &data, mtime))
 }
 
 fn work(job: &Job, out: &SyncSender<(usize, Got)>) {
