@@ -479,9 +479,7 @@ pub fn missing(home: &Path, kind: Kind) -> u64 {
 pub fn remove(home: &Path, kind: Kind) {
     let _ = fs::remove_file(model_path(home, kind));
     let users = [Kind::Llm, Kind::Embed, Kind::Rerank];
-    if kind == Kind::Asr {
-        let _ = fs::remove_dir_all(bin_dir(home, kind));
-    } else if !users.into_iter().any(|k| model_path(home, k).is_file()) {
+    if kind == Kind::Asr || !users.into_iter().any(|k| model_path(home, k).is_file()) {
         let _ = fs::remove_dir_all(bin_dir(home, kind));
     }
     if kind == Kind::Embed {

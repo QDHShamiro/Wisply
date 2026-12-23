@@ -56,7 +56,7 @@ impl Snapshot {
     /// Writes the old and the new content of every changed file to a backup folder, with the names of what else setup
     /// did. A second call brings the same folder up to date. None when nothing changed.
     pub fn keep(&mut self, home: &Path, did: &[&str]) -> Result<Option<(PathBuf, usize)>, String> {
-        let changed: Vec<(&PathBuf, &Option<Vec<u8>>, Option<Vec<u8>>)> =
+        let changed: Vec<_> =
             self.files.iter().map(|(p, old)| (p, old, fs::read(p).ok())).filter(|(_, old, new)| new != *old).collect();
         if changed.is_empty() && did.is_empty() {
             return Ok(None);
