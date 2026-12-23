@@ -31,6 +31,8 @@ const FIRST_WAIT: Duration = Duration::from_secs(60);
 const STEP_WAIT: Duration = Duration::from_secs(10);
 const SCRIPT_WAIT: Duration = Duration::from_secs(14);
 const LOADING_WAIT: Duration = Duration::from_secs(4);
+/// How long a page may take to show that its dialog is closed.
+const ASKED_WAIT: Duration = Duration::from_secs(1);
 const START_WAIT: Duration = Duration::from_secs(25);
 const LOADING: Duration = Duration::from_secs(25);
 /// How long a window that opens by itself can come from what Wisply just did in a page.
@@ -68,8 +70,21 @@ struct Page {
     done: bool,
     left: f64,
     loading: Option<Instant>,
+    /// The document that was there when `loading` began.
+    from: f64,
     /// Width and height of the page, then of the whole window.
     size: [f64; 4],
+}
+
+impl Page {
+    fn loads(&self) -> bool {
+        self.loading.is_some_and(|at| at.elapsed() < LOADING)
+    }
+
+    /// The next document is not there yet, or not done.
+    fn on_the_way(&self) -> bool {
+        self.loads() && (!self.done || self.doc == self.from)
+    }
 }
 
 /// How often a script was sent into a page already, and with what.
@@ -230,8 +245,9 @@ impl Safari {
                 self.b.fulfil(&id, taken);
             }
             Ev::Dialog { tab, id, .. } => {
+                let closed = self.at(tab, "hush", json!({})).map(|_| Value::Null);
                 self.b.clear_dialog(tab);
-                self.b.fulfil(&id, Ok(Value::Null));
+                self.b.fulfil(&id, closed);
             }
             Ev::Show(tab, front) => {
                 let Some(tab) = tab.or_else(|| self.b.target().map(|t| t.id)) else { return };
@@ -333,8 +349,8 @@ impl Safari {
         let Some(id) = at else { return Ok(()) };
         self.show_in_window(id);
         let seen = self.run(id, "");
-        // A page that cannot be read is no reason not to open another one in its tab.
-        if start { Ok(()) } else { seen }
+        // A page that cannot be read is no reason not to open another one in its tab, and `dialog` answers what it asks.
+        if start || self.asks(id) { Ok(()) } else { seen }
     }
 
     /// Safari lets a page behind others sleep. In Wisply's own window the tab at work is the one in front.
@@ -468,6 +484,7 @@ impl Safari {
     fn loads(&mut self, id: u32) {
         if let Some(page) = self.pages.get_mut(&id) {
             page.loading = Some(Instant::now());
+            page.from = page.doc;
         }
     }
 
@@ -475,7 +492,10 @@ impl Safari {
         self.b.on_load(id, true, url.to_string());
         self.acted = Some(Instant::now());
         match self.at(id, "load", json!({"u": url})) {
-            Ok(_) => self.loads(id),
+            Ok(_) => {
+                self.b.clear_dialog(id);
+                self.loads(id);
+            }
             Err(why) => {
                 self.b.note(format!("t{id}: {why}"));
                 self.b.on_load(id, false, FAILED.into());
@@ -485,8 +505,7 @@ impl Safari {
 
     fn tick(&mut self) {
         let mut tabs = self.b.asked();
-        let loading = |p: &Page| p.loading.is_some_and(|at| at.elapsed() < LOADING);
-        tabs.extend(self.pages.iter().filter(|(_, p)| loading(p)).map(|(id, _)| *id));
+        tabs.extend(self.pages.iter().filter(|(_, p)| p.loads()).map(|(id, _)| *id));
         if tabs.is_empty() && self.looked.elapsed() > CALM {
             tabs.extend(self.b.target().map(|t| t.id));
         }
@@ -494,7 +513,7 @@ impl Safari {
             self.recorded = Instant::now();
             tabs.extend(lock(&self.b.rec).tabs.iter());
         }
-        tabs.retain(|id| self.pages.contains_key(id));
+        tabs.retain(|id| self.pages.contains_key(id) && !self.asks(*id));
         tabs.sort_unstable();
         tabs.dedup();
         for id in tabs {
@@ -546,8 +565,12 @@ impl Safari {
     fn step(&mut self, id: u32, js: &str, way: &mut Way) -> Result<bool, String> {
         let Some(page) = self.pages.get(&id) else { return Err(TAB_GONE.into()) };
         let (window, old) = (page.place.window, page.doc);
-        let (loading, known) = (page.loading.is_some(), page.done);
-        let wait = if loading && !known { LOADING_WAIT } else { SCRIPT_WAIT };
+        let (going, known, asks) = (page.on_the_way(), page.done, self.asks(id));
+        let wait = match (asks, going) {
+            (true, _) => ASKED_WAIT,
+            (_, true) => LOADING_WAIT,
+            _ => SCRIPT_WAIT,
+        };
         // An answer that got lost may mean that the script ran and led to another page: then it must not run again.
         let unsure = way.lost % 2 == 1;
         let send = if unsure { "" } else { js };
@@ -569,13 +592,16 @@ impl Safari {
             thread::sleep(Duration::from_millis(40));
             return if way.lost > 4 { Err(NO_SCRIPT.into()) } else { Ok(false) };
         };
+        if asks {
+            self.b.clear_dialog(id);
+        }
         let state = heard["state"].take();
         let name = state["tab"].as_str().unwrap_or("");
         if !name.is_empty() && name != format!("t{id}") {
             return self.sync(None).map(|()| false);
         }
         // Another page without a name where Wisply led nobody: the user may have moved the tabs.
-        if name.is_empty() && known && !loading && number(&state["doc"]) != old && !way.listed {
+        if name.is_empty() && known && !going && number(&state["doc"]) != old && !way.listed {
             way.listed = true;
             self.sync(None)?;
             return Ok(false);
@@ -617,7 +643,13 @@ impl Safari {
         let Some(page) = self.pages.get_mut(&id) else { return };
         let fresh = page.doc != number(&state["doc"]);
         if fresh {
-            *page = Page { place: page.place.clone(), current: page.current, loading: page.loading, ..Page::default() };
+            *page = Page {
+                place: page.place.clone(),
+                current: page.current,
+                loading: page.loading,
+                from: page.from,
+                ..Page::default()
+            };
             page.doc = number(&state["doc"]);
             self.b.on_commit(id, js);
         }
@@ -627,6 +659,7 @@ impl Safari {
         if number(&state["left"]) > page.left {
             page.left = number(&state["left"]);
             page.loading = Some(Instant::now());
+            page.from = page.doc;
             self.b.on_load(id, true, url.clone());
         }
         if let Some(tab) = self.b.tab(id) {
@@ -668,10 +701,17 @@ impl Safari {
         self.b.on_msg(id, msg);
     }
 
+    /// Whether the page shows a dialog that waits for `wisply dialog`.
+    fn asks(&self, id: u32) -> bool {
+        self.b.tab(id).is_some_and(|t| t.dialog_line().is_some())
+    }
+
     /// The page gave no answer in time. While it loads only a dialog of its own holds it that long.
     fn held(&mut self, id: u32) -> String {
-        if self.pages.get(&id).is_some_and(|p| p.loading.is_some() && !p.done) {
-            self.b.on_dialog(id, "dialog", "the page asks something while it loads".into());
+        if self.asks(id) || self.pages.get(&id).is_some_and(Page::on_the_way) {
+            if !self.asks(id) {
+                self.b.on_dialog(id, "dialog", "the page asks something while it loads".into());
+            }
             return self.b.tab(id).and_then(|t| t.dialog_line()).unwrap_or_default();
         }
         Fault::Stuck.words()

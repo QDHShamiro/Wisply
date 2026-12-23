@@ -90,7 +90,11 @@ function body(code) {
     const cut = text.slice(0, at + 1) + "return (" + tail + "\n)";
     if (reads(cut)) return cut;
   }
-  new Async(text);
+  try {
+    new Async(text);
+  } catch (e) {
+    throw new Error(e.name + ": " + e.message);
+  }
   return text;
 }
 
@@ -110,6 +114,13 @@ const steps = {
   tab: makeTab,
   load: (m) => {
     tabOf(m).url = m.u;
+    return true;
+  },
+  // The way to a place in the same page closes what the page asks, and the page stays.
+  hush: (m) => {
+    const tab = tabOf(m);
+    const url = tab.url();
+    tab.url = url.includes("#") ? url : url + "#";
     return true;
   },
   front: (m) => {

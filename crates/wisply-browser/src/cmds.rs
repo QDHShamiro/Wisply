@@ -515,7 +515,11 @@ fn dialog(b: &Browser, tab: &Tab, a: &Value) -> Out {
     };
     b.answer_dialog(tab, accept, text.map(str::to_string))?;
     let _ = b.call(tab, "act.settle", json!([60, 600]), 3000);
-    let how = if accept { "accepted" } else { "dismissed" };
+    let how = match accept {
+        true if b.is_safari() => "closed, Safari lets Wisply say only no here:",
+        true => "accepted",
+        false => "dismissed",
+    };
     Ok(json!(format!("ok ({how} {kind} \"{}\")", trunc(&said, 60))))
 }
 

@@ -463,7 +463,8 @@
   }
 
   function consoleCmd() {
-    return logs.length ? logs.slice(-30).join("\n") : "no console errors";
+    if (logs.length) return logs.slice(-30).join("\n");
+    return LATE ? "no console errors since Wisply is in the page (Safari lets it in after the start)" : "no console errors";
   }
 
   async function netCmd(a) {
