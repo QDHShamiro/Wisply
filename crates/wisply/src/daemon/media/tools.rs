@@ -21,6 +21,8 @@ const HELD: Duration = Duration::from_secs(10);
 const HELD_LIFE: Duration = Duration::from_secs(120);
 /// The helpers of `run` that work for one answer only. Nobody reads it once the daemon has ended.
 const TIED: &[&str] = &["ffmpeg", "yt-dlp"];
+/// YouTube asks a network that loaded a lot for a login. That lasts a while, and each try takes seconds.
+const WALL_LIFE: Duration = Duration::from_secs(600);
 const TIED_END: Duration = Duration::from_secs(1);
 const ERR_CHARS: usize = 160;
 /// The page as yt-dlp read it, in the folder of a video. Its addresses hold for hours.
@@ -56,6 +58,9 @@ static LOADS: LazyLock<Slots> = LazyLock::new(|| Slots::new(cores() / 3));
 /// The helpers that were stopped from outside, and when.
 static STOPPED_HELPERS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
+/// When YouTube last asked for a login.
+static WALL: Mutex<Option<Instant>> = Mutex::new(None);
+
 static TIES: Ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
 
 pub type Seg = (f64, String);
@@ -70,6 +75,10 @@ pub struct Ran {
 impl Ran {
     pub fn why(&self) -> String {
         last_line(&self.err)
+    }
+
+    pub fn walled(&self) -> bool {
+        !self.ok && self.err.contains("not a bot")
     }
 }
 
@@ -326,6 +335,32 @@ fn lower(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// True while YouTube wants a login from this network.
+pub fn walled() -> bool {
+    WALL.lock().is_ok_and(|wall| wall.is_some_and(|at| at.elapsed() < WALL_LIFE))
+}
+
+fn walled_since(asked: Instant) -> bool {
+    WALL.lock().is_ok_and(|wall| wall.is_some_and(|at| at >= asked))
+}
+
+fn note_wall(ran: &Ran) {
+    if let Ok(mut wall) = WALL.lock() {
+        if ran.walled() {
+            *wall = Some(Instant::now());
+        } else if ran.ok {
+            *wall = None;
+        }
+    }
+}
+
+pub fn wall_fail() -> Fail {
+    Fail::hint(
+        "YouTube wants a login from this network for now, so the video cannot be loaded",
+        "ask about it: wisply watch <link> \"question\" (Gemini opens the link by itself, needs its key), or wisply listen <link> (captions in the browser)",
+    )
+}
+
 fn held_fail(name: &str) -> Fail {
     Fail::new(format!("{name} got no computing time for {} s while a game runs", HELD.as_secs()))
 }
@@ -383,9 +418,18 @@ pub fn run(exe: &Path, args: &[String], limit: Duration) -> Result<Ran, Fail> {
     if tied && held_lately(&name) {
         return Err(held_fail(&name));
     }
+    let on_youtube = name.starts_with("yt-dlp") && args.iter().any(|a| super::watch::youtube(a).is_some());
+    let asked = Instant::now();
     let _slot = tied.then(|| if name.starts_with("ffmpeg") { SLOTS.take() } else { LOADS.take() });
+    if on_youtube && walled_since(asked) {
+        return Err(wall_fail());
+    }
     let tie = tied.then(|| TIES.tie());
-    run_tied(cmd, limit, tie)
+    let ran = run_tied(cmd, limit, tie)?;
+    if on_youtube {
+        note_wall(&ran);
+    }
+    Ok(ran)
 }
 
 pub fn run_cmd(cmd: Command, limit: Duration) -> Result<Ran, Fail> {
@@ -602,6 +646,19 @@ mod tests {
         assert!(ran.ok && ran.out.trim() == "-g https://example.com/v", "{}", ran.out);
         assert!(!home.join(PAGE).exists());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_login_wall_is_remembered_until_a_video_loads() {
+        let ran = |ok: bool, err: &str| Ran { ok, bytes: Vec::new(), out: String::new(), err: err.into() };
+        let asked = Instant::now();
+        note_wall(&ran(false, "ERROR: [youtube] x: Private video"));
+        assert!(!walled(), "another error is no wall");
+        note_wall(&ran(false, "ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot. Use --cookies"));
+        assert!(walled() && walled_since(asked));
+        assert!(!walled_since(Instant::now() + Duration::from_secs(1)), "a later call may try again");
+        note_wall(&ran(true, ""));
+        assert!(!walled());
     }
 
     #[test]

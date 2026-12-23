@@ -33,6 +33,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   in for its frames.
 - Sheets of phone clips are small enough to read: 24 pictures took about 55,000 tokens, now about 1,300. A clip up to a
   minute shows 6 pictures instead of 12, screen text that adds no new word is left out, a skim ends with a sentence.
+- When YouTube wants a login from the network, `wisply watch` remembers it for 10 minutes: a question goes straight to
+  Gemini, which opens the link by itself, and does not wait for yt-dlp each time. Without a question it says so and what
+  still works. An empty page is no longer kept as the data of the video.
 - The words of a video and the answers about it are kept for 7 days, videos and pictures for 24 h as before.
 
 ### Removed

@@ -232,15 +232,16 @@ fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<S
     };
     // only the loading is done one after the other: the model answers many questions at once
     let folder = gate(dir);
+    let mut known = None;
     if ways.words {
         let loaded = {
             let _busy = lock(&folder);
             match scenes::stored_words(dir) {
                 Some(h) => Some((String::new(), h)),
-                None => page(home, job, dir)?.and_then(|meta| {
+                None => known.insert(page(home, job, dir)?).as_ref().and_then(|meta| {
                     let title = meta["title"].as_str().unwrap_or("").to_string();
                     let live = meta["is_live"].as_bool() == Some(true);
-                    if live { None } else { scenes::words_of(home, job, &meta, dir).map(|h| (title, h)) }
+                    if live { None } else { scenes::words_of(home, job, meta, dir).map(|h| (title, h)) }
                 }),
             }
         };
@@ -257,7 +258,11 @@ fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<S
     }
     let part = {
         let _busy = lock(&folder);
-        let meta = page(home, job, dir)?.unwrap_or_default();
+        let meta = match known {
+            Some(meta) => meta,
+            None => page(home, job, dir)?,
+        }
+        .unwrap_or_default();
         let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
         let too_long = span > GEMINI_MAX_S && meta["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S;
         if too_long || meta["is_live"].as_bool() == Some(true) {
@@ -272,6 +277,9 @@ fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<S
 
 /// The data of the page. A link that the model opens by itself can do without it.
 fn page(home: &Path, job: &Job, dir: &Path) -> Result<Option<Value>, Fail> {
+    if opens(job) && super::tools::walled() && !dir.join("meta.json").is_file() {
+        return Ok(None);
+    }
     match scenes::meta_of(home, job, dir) {
         Ok(meta) => Ok(Some(meta)),
         Err(_) if opens(job) => Ok(None),
@@ -321,7 +329,7 @@ pub fn run_all(home: &Path, jobs: &[Job]) -> Vec<Result<Done, Fail>> {
         }
     };
     let mut done: HashMap<usize, Result<Done, Fail>> = thread::scope(|s| {
-        let runs: Vec<_> = (0..jobs.len().min(AT_ONCE)).map(|_| s.spawn(&work)).collect();
+        let runs: Vec<_> = (0..jobs.len().min(AT_ONCE)).map(|_| s.spawn(work)).collect();
         runs.into_iter().flat_map(|r| r.join().unwrap_or_default()).collect()
     });
     (0..jobs.len()).map(|i| done.remove(&i).unwrap_or_else(|| Err(Fail::new("worker stopped")))).collect()
@@ -354,7 +362,10 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
         ytdlp::modernize(home);
     }
     ledger::note(home, "video", "frames", done.is_ok(), done.as_ref().err().map_or("", |f| f.msg.as_str()));
-    let mut done = done?;
+    let mut done = done.map_err(|mut f| {
+        notes.iter().for_each(|n| f.msg = format!("{} ({n})", f.msg));
+        f
+    })?;
     done.lines.extend(notes.into_iter().map(|n| format!("! {n}")));
     Ok(done)
 }

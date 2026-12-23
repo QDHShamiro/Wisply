@@ -328,7 +328,7 @@ fn grid(n: u32, aspect: f64, width: u32) -> (u32, u32, u32) {
         }
     }
     match best {
-        Some(((0, ..), cols, tw, th)) => (cols, tw, th),
+        Some(((unfit, ..), cols, tw, th)) if unfit == 0 || aspect >= 1.0 => (cols, tw, th),
         _ => tall(n, aspect, units),
     }
 }
@@ -489,6 +489,7 @@ mod tests {
             assert!(cost(n) <= 1300, "{n} phone pictures cost {}", cost(n));
         }
         assert_eq!(cost(12), 792);
+        assert_eq!(grid(2, 16.0 / 9.0, 756).1, 756, "wide pictures keep their width");
     }
 
     #[test]

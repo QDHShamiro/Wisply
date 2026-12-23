@@ -173,8 +173,13 @@ fn one_piece(info: &Value) -> bool {
 fn probe_url(home: &Path, url: &str, dir: &Path) -> Result<Value, Fail> {
     let args = ["-J", "--write-subs", "--no-playlist", "--no-warnings", url].map(String::from);
     let ran = tools::run_ytdlp(home, &args, PROBE_WAIT)?;
-    let info: Value = serde_json::from_str(&ran.out)
-        .map_err(|_| Fail::hint(format!("could not read the video: {}", ran.why()), TRY_PAGE))?;
+    // a page that could not be read comes as `null`: kept, it would stand for the video for hours
+    let Some(info) = serde_json::from_str::<Value>(&ran.out).ok().filter(Value::is_object) else {
+        if ran.walled() {
+            return Err(tools::wall_fail());
+        }
+        return Err(Fail::hint(format!("could not read the video: {}", ran.why()), TRY_PAGE));
+    };
     let _ = wisply_core::save(dir.join(tools::PAGE), &ran.bytes);
     let mut meta: Map<String, Value> = KEEP.iter().map(|k| (k.to_string(), info[*k].clone())).collect();
     meta.insert("board".into(), board_of(&info));
@@ -613,7 +618,8 @@ fn says_more(line: &str, seen: &mut HashSet<String>, lean: bool) -> bool {
         return seen.insert(line.chars().filter(|c| c.is_alphanumeric()).collect());
     }
     let words = line.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
-    words.fold(false, |more, w| seen.insert(w.to_string()) || more)
+    // every word is noted, not only the first new one
+    words.filter(|w| seen.insert(w.to_string())).count() > 0
 }
 
 #[cfg(windows)]
