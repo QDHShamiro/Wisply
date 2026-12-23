@@ -613,6 +613,18 @@
     return el.dispatchEvent(new Kind(type, Object.assign(init, more)));
   }
 
+  // WebKit ignores writes to these two on a DataTransfer that a script made, so they are made plain values there.
+  function newData(win) {
+    const data = new win.DataTransfer();
+    data.dropEffect = "copy";
+    if (data.dropEffect !== "copy") {
+      for (const [name, value] of [["dropEffect", "none"], ["effectAllowed", "uninitialized"]]) {
+        Object.defineProperty(data, name, { value, writable: true, configurable: true });
+      }
+    } else data.dropEffect = "none";
+    return data;
+  }
+
   // Press the button. `draggable` is looked for only afterwards: SortableJS sets it in its pointerdown handler.
   function grab(x, y) {
     held = null;
@@ -630,7 +642,7 @@
     let src = go ? el : null;
     while (src && src.draggable !== true) src = up(src);
     if (src) {
-      const data = new (windowOf(src).DataTransfer)();
+      const data = newData(windowOf(src));
       if (fire(src, "dragstart", at, { buttons: 1, dataTransfer: data })) {
         Object.assign(held, { src, data });
         fire(el, "pointercancel", at, { cancelable: false });
