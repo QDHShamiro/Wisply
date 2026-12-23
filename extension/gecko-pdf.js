@@ -77,6 +77,11 @@ function scrollStep(at) {
 }
 
 function putBack(left, top) {
+  for (const [el, css, had] of window.wisplyMoved || []) {
+    el.style.cssText = css;
+    if (!had) el.removeAttribute("style");
+  }
+  delete window.wisplyMoved;
   scrollTo({ left, top, behavior: "instant" });
   for (const img of window.wisplyLazy || []) img.loading = "lazy";
   delete window.wisplyLazy;
@@ -185,7 +190,20 @@ function readPage() {
     flush();
   };
 
+  // A bar or bubble that sticks to the bottom of the window would cover text in the middle of the first sheet: it goes
+  // to the end of the page for as long as the pictures are taken.
+  const lower = (el) => {
+    const moved = window.wisplyMoved || (window.wisplyMoved = []);
+    const r = el.getBoundingClientRect();
+    if (height <= innerHeight || !el.style || r.top < innerHeight / 2 || r.top >= innerHeight) return;
+    if (moved.some(([other]) => other.contains(el)) || getComputedStyle(el).position !== "fixed") return;
+    moved.push([el, el.style.cssText, el.hasAttribute("style")]);
+    el.style.setProperty("transition", "none", "important");
+    el.style.setProperty("translate", "0 " + (height - innerHeight) + "px", "important");
+  };
+
   const look = (el, tag) => {
+    lower(el);
     if (/^(IMG|SVG|VIDEO|CANVAS|TR|BUTTON|INPUT|SELECT)$/.test(tag)) {
       const b = el.getBoundingClientRect();
       if (b.height > 0) blocks.push([b.top + scrollY, b.bottom + scrollY]);
