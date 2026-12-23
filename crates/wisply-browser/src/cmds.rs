@@ -101,7 +101,7 @@ fn tab_of(b: &Browser, requested: Option<&str>) -> Option<Arc<Tab>> {
     if let Some(t) = b.target() {
         return Some(t);
     }
-    let last = b.tabs().pop();
+    let last = b.last_own();
     b.set_target(last.as_ref().map(|t| t.id));
     last
 }
@@ -378,7 +378,8 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     lap("snap", &mut at);
     if let Some(out) = res.get("out").and_then(Value::as_str).map(str::to_string) {
         // Sign in by itself when the vault already knows this site; otherwise just point it out.
-        if let Some(extra) = crate::login::auto(b, &tab).or_else(|| crate::login::hint(b, &tab)) {
+        let known = || crate::login::auto(b, &tab).or_else(|| crate::login::hint(b, &tab));
+        if let Some(extra) = (!b.is_safari()).then(known).flatten() {
             res["out"] = json!(format!("{out}\n{extra}"));
         }
     }
@@ -541,10 +542,15 @@ pub fn popup(b: &Browser, from: u32, url: String) {
         let _ = b.cdp(&tab, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
     }
     b.send(Ev::Load { tab: tab.id, url });
+    popped(b, &src, &tab);
+}
+
+/// The work goes on in the tab that a page opened.
+pub fn popped(b: &Browser, src: &Tab, tab: &Tab) {
     b.set_target(Some(tab.id));
     {
         let mut rec = lock(&b.rec);
-        if rec.on && rec.tabs.contains(&from) {
+        if rec.on && rec.tabs.contains(&src.id) {
             rec.tabs.push(tab.id);
         }
     }
@@ -582,7 +588,23 @@ fn describe(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Optio
     Some(json!({"name": info.get("name"), "role": info.get("role"), "hint": info.get("hint")}))
 }
 
+/// Safari tells nothing by itself. What the user did there since the last command is asked for first.
+#[cfg(target_os = "macos")]
+fn look(b: &Browser, cmd: &str, requested: Option<&str>) -> Result<(), String> {
+    const OWN_BOOKS: &[&str] =
+        &["config", "abort", "reload-extension", "ping", "downloads", "cookies-import", "logins"];
+    if !b.is_safari() || OWN_BOOKS.contains(&cmd) || cmd.starts_with("record-st") {
+        return Ok(());
+    }
+    let named = requested.filter(|r| r.starts_with('t')).and_then(tab_id);
+    let inside = !NO_TAB.contains(&cmd) && !["tab", "close"].contains(&cmd);
+    let tab = named.or_else(|| b.target().map(|t| t.id)).filter(|_| inside);
+    b.look(tab, cmd == "open")
+}
+
 pub fn run(b: &Arc<Browser>, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
+    #[cfg(target_os = "macos")]
+    look(b, cmd, requested)?;
     if NO_TAB.contains(&cmd) {
         return no_tab(b, cmd, a);
     }

@@ -10,8 +10,14 @@ mod filters;
 mod host;
 mod input;
 mod login;
+#[cfg(any(target_os = "macos", test))]
+mod moved;
+#[cfg(target_os = "macos")]
+mod osa;
 mod page;
 mod picture;
+#[cfg(target_os = "macos")]
+mod safari;
 #[cfg_attr(windows, allow(dead_code))]
 mod strict;
 mod tools;
@@ -25,8 +31,8 @@ mod webframes;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, Mutex};
 
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
@@ -65,6 +71,12 @@ const MAX_TABS: usize = 24;
 pub fn bundle(tab: u32) -> String {
     let dialogs = if cfg!(windows) { "window.__wdialogs=1;" } else { "" };
     format!("window.__wtab=\"t{tab}\";{dialogs}\n{PAGE_BUNDLE}")
+}
+
+/// The same page scripts for Safari, with timers that also run while other windows cover the page.
+#[cfg(target_os = "macos")]
+pub fn safari_driver() -> String {
+    format!("((setTimeout,clearTimeout,setInterval,clearInterval)=>{{\n{PAGE_BUNDLE}\n}})(...window.__wclock);")
 }
 
 /// The recorder was written for the extension; here its messages go to the host.
@@ -221,6 +233,8 @@ impl Ui {
                     let _ = v.webview.evaluate_script(&js);
                 }
             }
+            #[cfg(target_os = "macos")]
+            Ev::Js { .. } | Ev::Look { .. } => {}
             Ev::Load { tab, url } => {
                 if let Some(v) = self.views.get(&tab) {
                     let _ = v.webview.load_url(&url);
@@ -666,6 +680,10 @@ fn main() -> wry::Result<()> {
     let home = wisply_proto::home();
     let dir = home.join("browser");
     fs::create_dir_all(&dir).map_err(io_err)?;
+    #[cfg(target_os = "macos")]
+    if args.iter().any(|a| a == "--safari") {
+        return safari::serve(home, &dir).map_err(io_err);
+    }
     let guard =
         fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock")).map_err(io_err)?;
     if guard.try_lock().is_err() {
@@ -673,7 +691,9 @@ fn main() -> wry::Result<()> {
     }
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let salt = wisply_proto::random_token().map_err(io_err)?;
-    let browser = Arc::new(Browser::new(home.clone(), event_loop.create_proxy(), salt));
+    let proxy = Mutex::new(event_loop.create_proxy());
+    let sink = Arc::new(move |ev| page::lock(&proxy).send_event(ev).is_ok());
+    let browser = Arc::new(Browser::new(home.clone(), sink, salt));
     browser.shown.store(args.iter().any(|a| a == "--show"), SeqCst);
     let mut ui = Ui {
         browser: Arc::clone(&browser),
