@@ -99,7 +99,7 @@ def words(path, pages):
     check(len(re.findall("Fuchs", said)) == 80, f"all 80 sentences whole ({len(re.findall('Fuchs', said))})")
     check("niemals sichtbar" not in said and "weit daneben" not in said, "hidden text stays out")
     check("https://example.com/ziel" in run("pdfinfo", "-url", path), "the link is a link")
-    check(len(said.split("\f")) - 1 == pages, f"text on each of the {pages} pages")
+    check(len(said.split("\f")) == pages, f"text on each of the {pages} pages")
     print(said[:900])
 
 
@@ -119,6 +119,8 @@ words(path, pages)
 run("pdftoppm", "-r", "60", "-png", path, os.path.join(out, "land"))
 path, info, pages, _, _ = pdf("bare", "--no-background")
 run("pdftoppm", "-r", "60", "-png", "-f", "1", "-l", "1", path, os.path.join(out, "bare"))
+box = run(wisply, "js", "getComputedStyle(document.querySelector('.box')).backgroundColor")
+check("232, 89, 12" in box, "no style of ours stays behind: " + box[:80])
 
 open_page("ten")
 w, h = size()

@@ -10,7 +10,10 @@ const SHOT_WIDTH = 1240; // pixels across the sheet, about 150 dpi
 const SHOT_BYTES = 340000;
 const ALL_BYTES = 36000000; // a message to the computer ends at 64 MB, base64 included
 const LAZY_MS = 1500;
-const BARE = "*,*::before,*::after{background:transparent!important;box-shadow:none!important}html{background:#fff!important}";
+// Without backgrounds, light text would vanish on the white sheet: all of it turns dark, links stay blue.
+const BARE =
+  "*,*::before,*::after{background:transparent!important;box-shadow:none!important;text-shadow:none!important;color:#000!important}" +
+  "a:any-link,a:any-link *{color:#00c!important}html{background:#fff!important}";
 
 export async function print(tabId, params) {
   const run = async (func, ...args) => {
