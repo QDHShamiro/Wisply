@@ -39,6 +39,8 @@ const WITH: &str = "The shell has the command wisply. Where something is done in
                     before any grep or read. A long log or output: <command> 2>&1 | wisply squeeze keeps the lines that \
                     matter. Several steps go in one shell call, joined by ;";
 const USAGE: &str = "board compare | board compare start | board compare stop";
+/// The user's own rules may name Wisply, and then the side without it would not be without it.
+const NO_RULES: [&str; 2] = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"];
 const SIDES: [(&str, &str); 2] = [("with", "one"), ("without", "two")];
 
 #[derive(Default)]
@@ -68,6 +70,7 @@ fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET, "--tools", TOOLS, "--allowedTools", TOOLS]);
     helper::clean_env(home, &mut cmd, DIR);
+    cmd.envs(NO_RULES.map(|name| (name, "1")));
     if with {
         cmd.args(["--append-system-prompt", WITH]);
         let own = env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));

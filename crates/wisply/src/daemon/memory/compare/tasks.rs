@@ -33,8 +33,8 @@ pub const TASKS: [Task; 8] = [
     },
     Task {
         id: "value",
-        ask: "Up to how many characters does the output of a shell command stay whole in this project, before anything is \
-              left out of it? Answer with the number.",
+        ask: "The Rust code under src shortens the output of shell commands. Up to how many characters does it keep such an \
+              output whole? Answer with the number.",
         passed: |_, said| plain(said).contains("10000"),
     },
     Task {
