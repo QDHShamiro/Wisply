@@ -1,10 +1,10 @@
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::api::{Api, BODY_MAX, Reply};
 use super::events;
@@ -15,6 +15,9 @@ const READ_WAIT: Duration = Duration::from_secs(5);
 const WRITE_WAIT: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(15);
 const ACCEPT_NAP: Duration = Duration::from_millis(30);
+/// Without a caller for `CALM_AFTER` the listener looks less often: 33 looks a second cost a sixth of an idle daemon.
+const CALM_NAP: Duration = Duration::from_millis(300);
+const CALM_AFTER: Duration = Duration::from_secs(60);
 const CONNS_MAX: usize = 64;
 const STREAMS_MAX: usize = 8;
 const TAILSCALE: &[&str] = &["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/usr/local/bin/tailscale"];
@@ -105,6 +108,10 @@ pub fn serve(api: Arc<Api>, ips: &[IpAddr], port: u16) -> Result<Server, String>
     Ok(Server { addrs, stop })
 }
 
+fn nap(quiet: Duration) -> Duration {
+    if quiet < CALM_AFTER { ACCEPT_NAP } else { CALM_NAP }
+}
+
 fn accept(
     listener: &TcpListener,
     api: &Arc<Api>,
@@ -112,9 +119,11 @@ fn accept(
     live: &Arc<AtomicUsize>,
     streams: &Arc<AtomicUsize>,
 ) {
+    let mut called = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((conn, peer)) => {
+                called = Instant::now();
                 if !allowed_ip(peer.ip()) || live.load(Ordering::SeqCst) >= CONNS_MAX {
                     continue;
                 }
@@ -129,8 +138,7 @@ fn accept(
                     live.fetch_sub(1, Ordering::SeqCst);
                 }
             }
-            Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(ACCEPT_NAP),
-            Err(_) => thread::sleep(ACCEPT_NAP),
+            Err(_) => thread::sleep(nap(called.elapsed())),
         }
     }
 }
@@ -421,6 +429,12 @@ mod tests {
         assert!((20..=25).contains(&ok) && codes.contains(&429), "{codes:?}");
         server.stop();
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_listener_looks_less_often_once_nobody_calls() {
+        assert_eq!(nap(Duration::ZERO), ACCEPT_NAP);
+        assert_eq!(nap(CALM_AFTER), CALM_NAP);
     }
 
     #[test]

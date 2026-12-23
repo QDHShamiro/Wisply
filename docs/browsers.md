@@ -57,4 +57,24 @@ Or edit `~/.wisply/browsers.toml` yourself:
     host  = ["Software\\MyBrowser"]          # optional; Windows registry key (or config folder on macOS/Linux) for native messaging
     marks = ["mybrowser"]                    # optional; words in the program name, default is the name
 
-Entries in `browsers.toml` win over built-in ones with the same name. Safari is not supported.
+Entries in `browsers.toml` win over built-in ones with the same name.
+
+## Safari
+
+Safari takes no extension from outside the App Store, so on a Mac Wisply steers it through Apple's own scripting:
+
+    wisply browser use safari
+
+Safari asks for two things once: Settings > Advanced > "Show features for web developers", then Settings > Developer >
+"Allow JavaScript from Apple Events". macOS asks once whether Wisply may control Safari. `wisply browser use auto` goes
+back to the other browsers.
+
+Reading, clicking, typing, forms, scrolling, dialogs, tabs and `js` work as in the other browsers, with the logins you
+already have in Safari. What Apple's scripting does not offer:
+
+- `pdf`: Safari makes one only from its own menu.
+- `cookies` shows what the page itself may see, not the ones hidden from scripts. Logins cannot be taken over from
+  another browser; sign in once in Safari and it stays signed in.
+- Embedded frames from another site cannot be read or clicked.
+- A picture shows the tab in front of its window, so a tab behind another one is not photographed.
+- Tabs that Wisply opens are visible in Safari's window.
