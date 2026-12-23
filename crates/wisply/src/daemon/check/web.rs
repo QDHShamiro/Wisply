@@ -100,7 +100,8 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     let fixture = base.to_string();
     r.check("sessions stay apart", |d, _| super::web2::sessions_check(d, &fixture));
     r.check("closed page reopens for reading", |d, _| super::web2::reopen_check(d, &fixture));
-    r.check("errors name the next step", |d, _| super::web2::next_step_check(d, &fixture));
+    let safari = r.safari;
+    r.check("errors name the next step", |d, _| super::web2::next_step_check(d, &fixture, safari));
     r.check("a page that always moves is fast", |d, _| super::web2::moving_check(d, &fixture));
     r.check("a loop is braked", |d, _| super::web2::brake_check(d));
     r.step("hidden text not shown", &["snap", "--all"], |o, e| {
@@ -173,8 +174,11 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     let _ = image::RgbImage::from_pixel(40, 20, image::Rgb([255, 165, 0])).save(&pic);
     let pic = pic.display().to_string();
     r.step("read an image file", &["read", &pic], |o, e| !e && o.contains("(image)") && o.contains("40x20"));
-    r.step("page changes by itself", &["js", "setTimeout(() => history.pushState({}, '', '?moved=1'), 50); 1"], ok);
-    thread::sleep(SETTLE);
+    // The page has to change after the command, and Safari takes longer to answer it.
+    let (later, rest) = if r.safari { (1500, SETTLE * 4) } else { (50, SETTLE) };
+    let moves = format!("setTimeout(() => history.pushState({{}}, '', '?moved=1'), {later}); 1");
+    r.step("page changes by itself", &["js", &moves], ok);
+    thread::sleep(rest);
     r.step("stale text click refused", &["click", "#nameless-save"], |o, e| e && o.contains("page changed"));
     r.step("next click works", &["click", "#nameless-save"], ok);
     tab_ref(&decoy)

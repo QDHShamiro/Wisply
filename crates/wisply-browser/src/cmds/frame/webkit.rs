@@ -7,10 +7,18 @@ use crate::page::{GONE, NAVIGATED, NO_FRAME};
 const WHO_MS: u64 = 700;
 
 fn ask(b: &Browser, tab: &Tab, id: &str, f: &str, args: &Value, ms: u64) -> Out {
+    #[cfg(target_os = "macos")]
+    if b.is_safari() {
+        return safari::ask(b, tab, id, f, args, ms);
+    }
     b.finish(b.ask_frame(tab, id, f, args), ms)
 }
 
 pub(super) fn all(b: &Browser, tab: &Tab) -> Result<Vec<Frame>, String> {
+    #[cfg(target_os = "macos")]
+    if b.is_safari() {
+        return safari::all(b, tab);
+    }
     let ids = lock(&tab.children).clone();
     let asked: Vec<_> = ids.iter().map(|id| b.ask_frame(tab, id, "who", &json!([]))).collect();
     let mut out = Vec::new();
@@ -34,6 +42,8 @@ pub(super) fn call(b: &Browser, tab: &Tab, fr: &Frame, f: &str, args: &Value, ms
         NAVIGATED => GONE.into(),
         NO_FRAME => format!("frame f{} is gone -> try: wisply snap", fr.fid),
         _ if f.starts_with("fmt.") || f.starts_with("dom.") => e,
+        #[cfg(target_os = "macos")]
+        _ if e.starts_with(safari::SHUT) || e == GONE => e,
         _ if e.starts_with("dialog open") || e.starts_with("page did not answer") => e,
         _ => format!("page script error: {e} -> try: wisply text or wisply shot"),
     })

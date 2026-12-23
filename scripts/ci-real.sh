@@ -145,7 +145,7 @@ fi
 [ "$NAME" = safari ] || "$L" browser use "$NAME"
 OUT="$TMP/selftest.txt"
 "$L" selftest web | tee "$OUT"
-grep -E "^(FAIL|SKIP)" "$OUT" | cut -c1-300 | sed "s/^/::warning title=$NAME::/"
+grep -E "^(FAIL|SKIP|NOT )" "$OUT" | cut -c1-300 | sed "s/^/::warning title=$NAME::/"
 LAST=$(tail -1 "$OUT")
 echo "::notice title=$NAME::$LAST"
 if ! grep -qE "^IN +$NAME$" "$OUT"; then

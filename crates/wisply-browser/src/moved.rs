@@ -8,6 +8,8 @@ pub struct Place {
     pub url: String,
 }
 
+type Same<'a> = &'a dyn Fn(&Place, &Place) -> bool;
+
 /// The place in `now` of every known tab, the surest signs first. A tab that is not in the answer is gone.
 pub fn find(known: &[(u32, Place)], now: &[Place]) -> Vec<(u32, usize)> {
     let mut found: Vec<(u32, usize)> = Vec::new();
@@ -23,7 +25,7 @@ pub fn find(known: &[(u32, Place)], now: &[Place]) -> Vec<(u32, usize)> {
         }
     }
     let blank = |p: &Place| !p.url.contains("://");
-    let signs: [&dyn Fn(&Place, &Place) -> bool; 3] =
+    let signs: [Same; 3] =
         [&|was, is| was == is, &|was, is| was.window == is.window && was.url == is.url, &|was, is| {
             was.url == is.url && !blank(was)
         }];

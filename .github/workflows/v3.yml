@@ -190,7 +190,7 @@ jobs:
         id: safari
         if: runner.os == 'macOS' && steps.build.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 12
+        timeout-minutes: 20
         shell: bash
         run: |
           bash scripts/ci-real.sh install safari

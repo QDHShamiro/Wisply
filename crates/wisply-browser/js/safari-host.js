@@ -34,7 +34,7 @@ function js(m) {
   if (m.s) text += "if(window.__w){\n" + m.s + "\n}";
   const said = app.doJavaScript(text + "}\nwindow.__wlook()", { in: tabOf(m) });
   const out = { said: typeof said === "string" ? said : null };
-  if (m.count) {
+  if (m.count || (m.busy && out.said && out.said.includes('{"w":'))) {
     out.tabs = windowOf(m).tabs.length;
     out.windows = app.windows.length;
   }
