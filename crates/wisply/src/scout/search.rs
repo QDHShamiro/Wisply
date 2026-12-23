@@ -5,6 +5,7 @@
 pub mod block;
 mod called;
 mod calls;
+mod intro;
 mod meant;
 mod names;
 #[cfg(test)]

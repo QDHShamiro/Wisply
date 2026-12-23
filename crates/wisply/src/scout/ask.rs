@@ -27,13 +27,16 @@ const ERR_CHARS: usize = 300;
 const LOOKS: u32 = 3;
 /// So many places the code map finds are shown as code: at first, and for each time the helper asks it again.
 const MAP_CODE: (usize, usize) = (8, 3);
+/// Files whose names the first turn gets, and how long it waits for them.
+const NAMED_FILES: usize = 12;
+const NAMES_WAIT: Duration = Duration::from_millis(600);
 
 /// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
 pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
 with numbered lines.
 
-First you get the question alone and say it in other words, so the search finds more. The next message has the \
+First you get the question and say it in other words, so the search finds more. The next message has the \
 question, the files, the first hits of a plain word search, the functions that hold the words you expect in the code, \
 and what a code map finds closest in meaning: the code of its best places and the names of more. All of it can be wrong \
 or incomplete; a name or a file that fits the question is worth a look.
@@ -109,13 +112,27 @@ fn opening(question: &str, names: &str, hits: &str, written: &str, map: &str) ->
     format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{written}{map}")
 }
 
+/// The names of the closest files without their lines, `src/cache.rs: load, Store.save`.
+fn names_of(found: &[String], within: &str) -> String {
+    let here = found.iter().filter(|line| line.starts_with(within)).take(NAMED_FILES);
+    let bare = |line: &String| {
+        let (path, names) = line.split_once(':')?;
+        let names = names.split(", ").map(|name| name.trim_start_matches(|c: char| c.is_ascii_digit()).trim());
+        Some(format!("{path}: {}", names.collect::<Vec<_>>().join(", ")))
+    };
+    here.filter_map(bare).collect::<Vec<_>>().join("\n")
+}
+
 /// The first turn: the question in the words of a programmer. The code map compares meanings, and the comment and the
 /// name of a function say what it does in other words than somebody who asks for it. The words of its code find what
-/// has neither, and they depend on the language.
-fn in_other_words(question: &str, languages: &str) -> String {
-    let languages = if languages.is_empty() { String::new() } else { format!("\nLanguages: {languages}") };
+/// has neither. All of them depend on what the project is and how it names things.
+fn in_other_words(question: &str, languages: &str, intro: &str, names: &str) -> String {
+    let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("{head}{text}") };
+    let languages = part("\nLanguages: ", languages);
+    let intro = part("\nThe project: ", intro);
+    let names = part("\n\nNames a first search found, maybe not the right ones:\n", names);
     format!(
-        "Question: {question}{languages}\n\nThe code comes with the next message. For the search, reply with these \
+        "Question: {question}{languages}{intro}{names}\n\nThe code comes with the next message. For the search, reply with these \
          three lines in English and nothing else:\nDOC: <the comment a programmer would write above the function that \
          does it, plain words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones \
          too, snake_case, separated by spaces>\nCODE: <6 words, calls or literals that must stand in the code of that \
@@ -345,18 +362,25 @@ fn converse(
     place: &Place,
     exe: &Path,
     question: &str,
-    hints: &impl Fn() -> Vec<String>,
+    hints: &(impl Fn() -> Vec<String> + Sync),
     until: Instant,
 ) -> Result<Option<(Seen, Search)>, String> {
     // It takes a moment to start, and the files are listed meanwhile.
     let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
     let (mut end, mut used) = ("none", None);
     if let (Some(mut search), Some(input)) = (Search::new(&place.root, &place.within), live.input.take()) {
-        let _ = input.send(message(&in_other_words(question, &search.languages())));
+        let (tell, early) = mpsc::channel();
         let (hits, first) = thread::scope(|s| {
             let hits = s.spawn(|| search.find(question));
-            let first = hints();
-            (hits.join().unwrap_or_default(), first)
+            let first = s.spawn(move || {
+                let found = hints();
+                let _ = tell.send(found.clone());
+                found
+            });
+            // The helper is still starting, so this wait costs nothing.
+            let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
+            let _ = input.send(message(&in_other_words(question, &search.languages(), &search.intro(), &names)));
+            (hits.join().unwrap_or_default(), first.join().unwrap_or_default())
         });
         let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
         let told = reply(&live.told, until).and_then(|said| {
@@ -419,7 +443,7 @@ pub fn run(
     place: &Place,
     with: &str,
     question: &str,
-    hints: impl Fn() -> Vec<String>,
+    hints: impl Fn() -> Vec<String> + Sync,
     limit: Duration,
 ) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
@@ -492,8 +516,13 @@ mod tests {
         assert_eq!(other_words(said), ["Drops answers nobody asked for after days", "drop old sweepCache expire"]);
         assert_eq!(line_of(said, "CODE:"), Some(" retain( KEEP_DAYS"));
         assert!(other_words("LOOK:\nsweep\nThe DOC: is missing\nNAMES:").is_empty());
-        assert!(in_other_words("q", "rust, go").starts_with("Question: q\nLanguages: rust, go\n\nThe code"));
-        assert!(in_other_words("q", "").starts_with("Question: q\n\nThe code"));
+        let found = ["src/view.rs:12 load, 40 Store.save", "web/app.js:3 cut"].map(String::from);
+        assert_eq!(names_of(&found, "src/"), "src/view.rs: load, Store.save");
+        let full = in_other_words("q", "rust, go", "Keeps apps open.", &names_of(&found, ""));
+        let told = "Question: q\nLanguages: rust, go\nThe project: Keeps apps open.\n\nNames a first search found, maybe \
+                    not the right ones:\nsrc/view.rs: load, Store.save\nweb/app.js: cut\n\nThe code";
+        assert!(full.starts_with(told), "{full}");
+        assert!(in_other_words("q", "", "", "").starts_with("Question: q\n\nThe code"));
     }
 
     #[test]
