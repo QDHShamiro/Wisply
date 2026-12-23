@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+
+- Vivaldi: `type`, `fill`, `search` and `press` reach the page while the browser's address bar has the focus, as in a
+  fresh tab. The text, a password too, landed in the address bar, and Enter searched the web for it.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed
