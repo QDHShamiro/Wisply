@@ -33,7 +33,7 @@ impl Search {
     /// What the README of the project says it is; empty without one.
     pub fn intro(&self) -> String {
         let read = |name: &&str| fs::read(self.root.join(name)).ok();
-        let Some(readme) = READMES.iter().find_map(|name| read(&name)) else { return String::new() };
+        let Some(readme) = READMES.iter().find_map(read) else { return String::new() };
         sentences(&String::from_utf8_lossy(&readme))
     }
 }

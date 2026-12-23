@@ -1,14 +1,15 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
-//! unchanged, the code map for a one-name "where is X", else a cheap helper: Haiku reads what Wisply's own search
-//! finds, Codex searches by itself, read-only. The places and key lines are checked against the files before they go
-//! back, together with the code of the first place and the lines that call it.
+//! unchanged, the code map for a one-name "where is X", else cheap helpers: Haiku twice, each reads what Wisply's own
+//! search finds, and Sonnet where the two differ. Codex searches by itself, read-only. The places and key lines are
+//! checked against the files before they go back, together with the code of the first place and the lines that call it.
 
 mod around;
 mod ask;
 pub(crate) mod check;
 mod flash;
 mod memory;
+mod pair;
 mod place;
 mod search;
 #[cfg(test)]
@@ -40,12 +41,13 @@ pub const TRIPS_SAVED: f64 = 4.6;
 pub const TRIP_USD: f64 = 0.105;
 
 pub const USAGE: &str = "wisply scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s]
-Finds where and how something is done in this code in one call: Wisply searches, a cheap helper (Haiku, or Codex)
-picks what answers the question, and back come file:line places and the key lines, each checked against the files,
-with the code of the first place (up to 40 lines) and its callers. A short \"where is <name>\" comes from the code map
-without AI, and an answer is kept until one of its files changes (--fresh asks again). Use it instead of a chain of
-grep/read calls; read a place it names only when its code is not shown or you want to edit it. Ask in English, like
-the names in the code. --dir searches in that folder alone; outside of a project it takes the one the question names.";
+Finds where and how something is done in this code in one call: Wisply searches, two cheap helpers (Haiku; or one
+Codex) pick what answers the question, Sonnet decides where they differ, and back come file:line places and the key
+lines, each checked against the files, with the code of the first place (up to 40 lines) and its callers. A short
+\"where is <name>\" comes from the code map without AI, and an answer is kept until one of its files changes (--fresh
+asks again). Use it instead of a chain of grep/read calls; read a place it names only when its code is not shown or
+you want to edit it. Ask in English, like the names in the code. --dir searches in that folder alone; outside of a
+project it takes the one the question names.";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ask {
@@ -154,8 +156,7 @@ fn show(text: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn helper_footer(by: &str, ms: u64, seen: &crate::job::helper::Seen, said: &Said) -> String {
-    let model = if by == "codex" { "codex" } else { "haiku" };
+fn helper_footer(model: &str, ms: u64, seen: &crate::job::helper::Seen, said: &Said) -> String {
     let spent = if seen.cost > 0.0 {
         format!("${:.4}", seen.cost)
     } else {
@@ -215,11 +216,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let search = got.search.or_else(|| Search::new(&root, &place.within));
-    let mut said = check::verify(&got.seen.answer, &root, search.as_ref());
+    let (mut said, search) = (got.said, got.search);
     around::add(&mut said, &ask.question, &root, search.as_ref());
     run.log(got.by, Some(&said), got.seen.cost);
-    let footer = helper_footer(got.by, got.ms, &got.seen, &said);
+    let footer = helper_footer(&got.model, got.ms, &got.seen, &said);
     let body = check::render(&said, "");
     let shown = show(&check::render(&said, &footer));
     if said.whole() {

@@ -36,6 +36,10 @@ const SESSION_VARS: [&str; 9] = [
     "CLAUDE_CODE_CHILD_NOTES_DIR",
 ];
 
+/// Claude Code keeps what a helper reads for an hour, and writing that costs 60 % more than for five minutes. A helper
+/// asks again within seconds.
+pub(crate) const SHORT_CACHE: (&str, &str) = ("FORCE_PROMPT_CACHING_5M", "1");
+
 /// Raised by the runner's watcher: the user asked to stop, or came back while a heavy job ran.
 #[derive(Clone, Default)]
 pub struct Flags {
@@ -148,7 +152,7 @@ pub(crate) fn clean_env(home: &Path, cmd: &mut Command, id: &str) {
             cmd.env_remove("ANTHROPIC_BASE_URL");
         }
     }
-    cmd.env("WISPLY_JOB", id);
+    cmd.env("WISPLY_JOB", id).env(SHORT_CACHE.0, SHORT_CACHE.1);
 }
 
 fn num(v: &Value) -> u64 {

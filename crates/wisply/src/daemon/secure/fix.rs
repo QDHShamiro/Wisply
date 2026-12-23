@@ -11,6 +11,7 @@ use super::report::{Report, Sev};
 use super::scan_code;
 use crate::daemon::claude::{claude_exe, clean};
 use crate::daemon::media::tools::which;
+use crate::job::helper::SHORT_CACHE;
 
 const AI_WAIT: Duration = Duration::from_secs(1800);
 const TICK: Duration = Duration::from_millis(500);
@@ -51,7 +52,7 @@ fn pick(with: Option<&str>, model: Option<&str>) -> Result<(String, Command), Fa
     match want {
         "claude" if has_claude => {
             let mut cmd = Command::new(claude);
-            clean(&mut cmd);
+            clean(&mut cmd).env(SHORT_CACHE.0, SHORT_CACHE.1);
             cmd.args(["-p", PROMPT, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep"]);
             if let Some(m) = model {
                 cmd.args(["--model", m]);

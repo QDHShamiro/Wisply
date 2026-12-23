@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::check::{self, Said};
 use super::flash;
+use super::pair::{self, Pair};
 use super::place::Place;
 use super::search::{LINES_MAX, Search};
 use crate::codemode::shell;
@@ -99,6 +101,9 @@ MISSING: none";
 /// How one run ended.
 pub struct Got {
     pub by: &'static str,
+    /// The helpers that answered, for the last line of the reply.
+    pub model: String,
+    pub said: Said,
     pub seen: Seen,
     pub ms: u64,
     /// What Wisply searched with, when it did.
@@ -209,7 +214,8 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
 /// How the helper works: it talks with `search`, or it has tools to search with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
-    Talk,
+    /// Talks with Wisply's search and has no tools; the model it runs on.
+    Talk(&'static str),
     Tools,
     Codex,
 }
@@ -229,10 +235,11 @@ fn command(way: Way, exe: &Path, root: &Path) -> Command {
             .arg("-");
         return cmd;
     }
-    cmd.args(["-p", "--model", "haiku", "--effort", "low", "--output-format", "stream-json", "--verbose"])
+    let model = if let Way::Talk(model) = way { model } else { "haiku" };
+    cmd.args(["-p", "--model", model, "--effort", "low", "--output-format", "stream-json", "--verbose"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET_USD]);
-    if way == Way::Talk {
+    if let Way::Talk(_) = way {
         cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt", TALK]);
         cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
     } else {
@@ -272,7 +279,7 @@ fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Resul
     helper::clean_env(home, &mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
     let own = home.join("scout");
-    let talks = way == Way::Talk && std::fs::create_dir_all(&own).is_ok();
+    let talks = matches!(way, Way::Talk(_)) && std::fs::create_dir_all(&own).is_ok();
     cmd.current_dir(if talks { &own } else { root })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -357,16 +364,17 @@ fn talk(
 
 /// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
 /// when it gave no answer that way and should search by itself.
-fn converse(
+pub(super) fn converse(
     home: &Path,
     place: &Place,
     exe: &Path,
+    model: &'static str,
     question: &str,
     hints: &(impl Fn() -> Vec<String> + Sync),
     until: Instant,
 ) -> Result<Option<(Seen, Search)>, String> {
     // It takes a moment to start, and the files are listed meanwhile.
-    let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
+    let mut live = start(home, &place.root, Way::Talk(model), exe, String::new())?;
     let (mut end, mut used) = ("none", None);
     if let (Some(mut search), Some(input)) = (Search::new(&place.root, &place.within), live.input.take()) {
         let (tell, early) = mpsc::channel();
@@ -450,14 +458,18 @@ pub fn run(
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if by == "claude"
-        && let Some((seen, search)) = converse(home, place, &exe, question, &hints, started + limit)?
+        && let Some(Pair { said, seen, search, model }) =
+            pair::run(home, place, &exe, question, &hints, started + limit)?
     {
-        return Ok(Got { by, seen, ms: ms(), search: Some(search) });
+        return Ok(Got { by, model, said, seen, ms: ms(), search: Some(search) });
     }
     let way = if by == "codex" { Way::Codex } else { Way::Tools };
     let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
     let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
-    Ok(Got { by, seen, ms: ms(), search: None })
+    let search = Search::new(&place.root, &place.within);
+    let said = check::verify(&seen.answer, &place.root, search.as_ref());
+    let model = if by == "codex" { "codex" } else { "haiku" };
+    Ok(Got { by, model: model.into(), said, seen, ms: ms(), search })
 }
 
 /// The helper with tools of its own. It starts up while `hints` asks the code map.
