@@ -84,6 +84,7 @@ fn defaults() -> Map<String, Value> {
         ("agents", json!(true)),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
+        ("agents_end_days", json!(7)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
         ("fallback", json!(false)),
@@ -334,6 +335,7 @@ mod tests {
             !changed
                 && all.starts_with(
                     "agents = true
+agents_end_days = 7
 agents_lock = \"\"
 agents_notify = true
 agents_resume = true

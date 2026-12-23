@@ -16,6 +16,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply read` cut. After a compaction the chat gets a list of its newest kept outputs.
 - A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
   word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
+- `wisply heard`: names that speech input writes differently each time are recognised by their sound. "Kaskader" for a
+  project "Cascada" is told to the AI once, a doubtful one as a question. `wisply heard <word> <project>` teaches one,
+  `wisply heard rm <word>` forgets it.
+- `wisply wiki sort`, also after each learned session: a draft that names a file, command or number is filed, one that
+  repeats a page is joined with it, only the doubtful ones wait, with the reason. A rule the AI drafted is filed as
+  knowledge, only you make rules. `wisply wiki drop empty` clears those that name nothing.
+- A background session of Claude Code nobody answered for seven days ends by itself: one at a time, never during a game,
+  never a pinned one. Its talk stays (`claude attach <id>`), `wisply config agents_end_days 0` turns it off.
+
+### Changed
+
+- A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
+  fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
+  `wisply memory before` shows the rest.
 
 ### Removed
 
@@ -27,6 +41,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
+  four of five guesses were ordinary words.
+- Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.
 - `wisply stop` and an update end the ffmpeg and yt-dlp of a `wisply watch` that still runs. They worked on for nobody,
   up to four at a time with 350 MB each. A screen recording is still finished.
 - Vivaldi: `type`, `fill`, `search` and `press` reach the page while the browser's address bar has the focus, as in a

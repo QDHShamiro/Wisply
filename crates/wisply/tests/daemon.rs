@@ -451,7 +451,11 @@ fn hooks_show_the_start_info_and_keep_what_the_user_says() {
             && info.contains("): wisply recall \"<words>\" searches 0 notes"),
         "{info}"
     );
-    assert!(info.contains("\nOpen to-dos:\n  to-dos:\n    #1 ship it"), "{info}");
+    assert!(info.contains("\nOpen to-dos: 1 (wisply todo)") && !info.contains("ship it"), "{info}");
+    let go_on = json!({"cwd": cwd, "session_id": "it-1", "prompt": "mach weiter"}).to_string();
+    let (_, open) = home.run(&["suggest", &go_on]);
+    assert!(open.contains("Open to-dos:\n  to-dos:\n    #1 ship it"), "{open}");
+    assert_eq!(home.run(&["suggest", &go_on]).1, "", "said once");
     let loose = json!({"cwd": std::env::temp_dir().display().to_string(), "session_id": "it-2", "source": "startup"});
     let (_, none) = home.run(&["hook", "start", &loose.to_string()]);
     assert!(none.starts_with("Wisply memory (no project)"), "{none}");

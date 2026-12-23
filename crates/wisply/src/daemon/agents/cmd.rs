@@ -21,6 +21,7 @@ const SHOWN: usize = 20;
 const NAME_SHOWN: usize = 28;
 const OLD_WAIT_S: i64 = 86_400;
 const NO_FOLDER: &str = "no folder";
+const KEPT: &str = "a stopped session keeps its talk: claude attach <id> brings it back. After 7 quiet days one ends by itself unless it is pinned (wisply config agents_end_days, 0 = never)";
 const TIDY_ASK: &str = "Nothing stopped. Do not run these lines yourself: ask the user once per folder whether the whole group stops or stays (up to 4 folders in one question), then run only the line they chose";
 
 fn short_count(n: i64) -> String {
@@ -97,7 +98,7 @@ pub fn tidy(rows: &[Row], at: i64) -> String {
             out.push(format!("  {open} of them run in a terminal window: close that window to end them"));
         }
     }
-    out.push("a stopped session keeps its talk: claude attach <id> brings it back".into());
+    out.push(KEPT.into());
     out.join("\n")
 }
 

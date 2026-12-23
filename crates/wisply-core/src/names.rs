@@ -54,7 +54,7 @@ const SYSTEM: &[&str] = &[
 ];
 const MEMORY: &[&str] = &[
     "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
-    "pyramid", "example",
+    "pyramid", "example", "heard",
 ];
 const MEMORY_LANE: &[&str] =
     &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
@@ -266,7 +266,7 @@ mod tests {
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
                     contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
-                    ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
+                    ext-reload fallback fetch fill focus forget forward frames go grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record reload remember \

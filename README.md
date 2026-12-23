@@ -232,9 +232,10 @@ vault/
   first. A misspelled name takes the closest group, and when nothing inside matches it searches every note and says so.
   The project folder a note was saved in counts as a group too. `wisply group` lists the groups, `group unstable 12 13`
   or `--match "words"` sorts older notes in, and `groups: [a, b]` in the frontmatter of a vault file sets that file's groups.
-- **Notes write themselves.** After a session a local model drafts the notes. Drafts land in `Inbox/`:
-  `wisply wiki` lists them, `wiki accept 3` files one into the right folder, `wiki drop 3` throws it away. No new drafts
-  while 30 wait, so the inbox never floods.
+- **Notes write themselves.** After a session a local model drafts the notes, and Wisply sorts them: a draft that names
+  a file, command or number goes into `Knowledge/`, one that repeats a page is joined with it, and only the doubtful
+  ones wait in `Inbox/`. `wisply wiki` lists those with the reason, `wiki accept 3` files one, `wiki drop 3` throws it
+  away, `wiki drop empty` all that name nothing. While 30 wait, only drafts that can be filed at once are written.
 - **Wikilinks and backlinks** work in the window's editor, the same `[[Note]]` syntax as in Obsidian.
 - **`open obsidian://open?vault=V&file=Note`** starts Obsidian through Wisply when you want to look at a note yourself.
 - **Session coach.** Once a session has been quiet for 10 minutes, Wisply reads its transcript (Claude Code, Codex)
@@ -756,7 +757,8 @@ addresses and paths are masked). The window has an Agents page and the status li
 `agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
 Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
 that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
-session keeps its talk (`claude attach <id>`).
+session keeps its talk (`claude attach <id>`). A background session nobody answered for seven days ends by itself,
+one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
 
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
@@ -1047,7 +1049,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Groups | `group` (list) · `group <name>` (its notes) · `group <name> 12 13` · `group <name> --match "words"` · `group <name> --drop 12` |
 | To-dos | `todo [--all]` · `todo add "task" [--kind bug\|feature\|task\|idea] [--prio high\|mid\|low] [--list x]` · `todo doing\|done\|drop\|open 12` · `todo wait 12 restart\|you` · `todo note 12 "text"` · `todo undo 12` · `todo tidy [--done 3,7] [--drop 4]` (lists to-dos with a passed date or no change for 14 days, closes only on ask) · `config list_tidy on\|off` (local model tidies open entries) |
 | Bugs | `bug add <server> "what is broken"` · `bug [server]` · `list [--warn] [--done]` · `list servers` · `list check [server]` · `list on\|off <server>` · `list log <server> <path>` · `list ignore 12` · `list accept\|reject 12` · `config servers_file <path>` |
-| Notes | `wiki` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |
+| Notes | `wiki` · `wiki sort` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |
 | Model | `memory` · `memory model` · `memory learn` · `memory lessons` · `memory tidy [--apply]` (projectless notes get a project) · `memory import claude-mem` · `config memory_api <url>` · `memory off` · `memory bench` · `memory slim [--dry\|--undo]` (Claude's project lines load only when a project comes up) |
 
 **Code map** (per project folder, kept in `~/.wisply/code`; outside a project it uses the last used one)
