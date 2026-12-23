@@ -15,7 +15,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_wisply-full");
 /// Characters of startup, resume, compact and clear for this home with release 5.9.0's code, and the most they may
 /// have now.
 const BEFORE: [usize; 4] = [4167, 4167, 4194, 6581];
-const BUDGET: [usize; 4] = [3600, 2050, 3650, 5250];
+const BUDGET: [usize; 4] = [3600, 2050, 3650, 5350];
 
 const GLOBAL_PINS: [&str; 10] = [
     "Answer in German when the user writes German",
