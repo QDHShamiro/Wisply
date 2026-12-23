@@ -724,6 +724,9 @@
     return said(() => (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text))), text);
   }
 
+  // Safari takes the script itself where the page forbids eval, and hands over its promise.
+  const told = (running, code) => said(() => running, String(code));
+
   async function said(run, code) {
     let v;
     try {
@@ -839,7 +842,7 @@
       })();
     });
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size, frameBox, focusFrame };
+  const dom = { clickAt, hover, wheel, insert, key, js, told, setFiles, login, hasLogin, accept, size, frameBox, focusFrame };
 
   // ---- calls from the host -----------------------------------------------
 

@@ -5,7 +5,8 @@ pub(super) fn tab_line(b: &Browser, t: &Tab) -> String {
     let label = group
         .map(|g| format!("L{}", g.strip_prefix("Wisply #").or_else(|| g.strip_prefix(GROUP)).unwrap_or(&g)))
         .unwrap_or_default();
-    let flags = format!("{label}{}", if b.is_target(t.id) { "*a" } else { "" });
+    let (used, seen) = (b.is_target(t.id), if b.is_safari() { t.front.load(SeqCst) } else { b.is_target(t.id) });
+    let flags = format!("{label}{}{}", if used { "*" } else { "" }, if seen { "a" } else { "" });
     let title: String = t.title().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(50).collect();
     format!("{}{}{flags} {title} - {}", t.name(), if flags.is_empty() { "" } else { " " }, short(&t.url(), 60))
 }
@@ -20,7 +21,13 @@ pub(super) fn tabs(b: &Browser, a: &Value) -> Out {
             .collect();
         return Ok(json!({"out": "", "rows": rows}));
     }
-    Ok(json!(all.iter().map(|t| tab_line(b, t)).collect::<Vec<_>>().join("\n")))
+    let listed = |t: &Tab| on(a, "all") || !t.theirs.load(SeqCst) || t.front.load(SeqCst) || b.is_target(t.id);
+    let mut lines: Vec<String> = all.iter().filter(|t| listed(t)).map(|t| tab_line(b, t)).collect();
+    let more = all.len() - lines.len();
+    if more > 0 {
+        lines.push(format!("+{more} other tabs of yours (wisply tabs --all lists them)"));
+    }
+    Ok(json!(lines.join("\n")))
 }
 
 pub(super) fn in_group(t: &Tab, label: &str) -> bool {
@@ -66,8 +73,8 @@ pub(super) fn keep(b: &Browser, a: &Value) -> Out {
 pub(super) fn close_url(b: &Browser, a: &Value) -> Out {
     let bare = |u: &str| u.split_once("://").map_or(u, |(_, r)| r).to_string();
     let path = bare(s(a, "prefix"));
-    let mut hits: Vec<Arc<Tab>> =
-        b.tabs().into_iter().filter(|t| !path.is_empty() && bare(&t.url()).starts_with(&path)).collect();
+    let ours = |t: &Tab| !t.theirs.load(SeqCst) && !path.is_empty() && bare(&t.url()).starts_with(&path);
+    let mut hits: Vec<Arc<Tab>> = b.tabs().into_iter().filter(|t| ours(t)).collect();
     hits.reverse();
     let n = if on(a, "all") { hits.len() } else { hits.len().min(1) };
     for t in hits.iter().take(n) {
@@ -83,6 +90,9 @@ pub(super) fn close(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     } else {
         tab_id(id).and_then(|n| b.tab(n)).ok_or(format!("no tab {id} -> try: wisply tabs"))?
     };
+    if tab.theirs.load(SeqCst) && !on(a, "force") {
+        return Err(format!("{} is not a Wisply tab -> add --force to close it anyway", tab.name()));
+    }
     b.close_tab(tab.id);
     let next = b.target().map(|t| format!(", target now {}", t.name())).unwrap_or_default();
     Ok(json!(format!("closed {}{next}", tab.name())))
