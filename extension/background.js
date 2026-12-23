@@ -5,6 +5,7 @@ import { mediaAudio, shot, frames } from "./media.js";
 import { SETTLE_MAX_MS, stillBusy, withKeys, snap, text, table, wait, expect } from "./read.js";
 import { withDialog } from "./pagecall.js";
 import { proofStart, proofDrain, proofStop } from "./proof.js";
+import { reset as resetView } from "./gecko-view.js";
 import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies } from "./tools.js";
 
 const HOST = "dev.qdhshamiro.wisply";
@@ -334,6 +335,8 @@ async function route(cmd, a, tab) {
     case "cleanup": {
       await T.paint("green", a.group);
       const only = Array.isArray(a.only) ? new Set(a.only.map((x) => T.rid(x)).filter((x) => x !== null)) : null;
+      // In Firefox a tab with a viewport sits in a window of its own: back first, so it counts where it belongs.
+      if (!C.CDP) for (const t of await T.groupTabs(a.group)) if (!only || only.has(t.id)) await resetView(t.id).catch(() => {});
       const tabs = (await T.groupTabs(a.group)).filter((t) => !only || only.has(t.id));
       const own = await T.ownWindows();
       const last = await chrome.windows.getLastFocused().catch(() => null);
