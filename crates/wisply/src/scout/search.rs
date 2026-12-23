@@ -3,7 +3,9 @@
 //! the helper needs no tools: it reads, names what else it wants to see, and answers.
 
 pub mod block;
+mod called;
 mod calls;
+mod meant;
 mod names;
 #[cfg(test)]
 mod tests;
@@ -48,11 +50,12 @@ pub const LINES_MAX: usize = 14;
 const ROOM: usize = 24_000;
 const FIRST_ROOM: usize = 9_000;
 const NAMES_ROOM: usize = 9_000;
+/// Room for the list of all files; more of them are only counted by folder.
+const FILES_ROOM: usize = 4_000;
 const SHOWN_MAX: usize = 24;
-const FIRST_CODE: usize = 5;
-const FIRST_NAMES: usize = 24;
-/// Room for the code of the places the map finds closest, in characters.
-const MAP_ROOM: usize = 9_000;
+/// Functions the words of the question hit, shown as code and by name: beside a code map, and without one.
+const BESIDE: (usize, usize) = (2, 12);
+const ALONE: (usize, usize) = (5, 24);
 /// Definitions shown of a file that is named after a word of the question.
 const NAMESAKE_LINES: usize = 14;
 /// Functions of one file that may stand before the best of the other files.
@@ -78,8 +81,6 @@ static TEST: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RANGE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([\w./\\@+-]+\.\w+):(\d+)(?:-(\d+))?$").expect("range pattern"));
-/// A line of the code map: `src/a.rs:5 retry, 9 Seen.read`.
-static MAPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+) ").expect("map line pattern"));
 static CONSTANT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Z][A-Z0-9_]{2,}\b").expect("name pattern"));
 
 /// One thing a search looks for: the start of a word in a text made plain, or a pattern in the text as it is.
@@ -144,11 +145,26 @@ struct Ranked {
     kinds: u32,
 }
 
+/// What the words of a question hit.
+pub struct Found {
+    words: Vec<String>,
+    ranked: Vec<Ranked>,
+}
+
+/// A piece of code as the helper sees it.
+struct Shown {
+    file: usize,
+    span: Span,
+    text: String,
+}
+
 pub struct Search {
     root: PathBuf,
     pub files: Vec<String>,
     read: HashMap<usize, Vec<String>>,
     seen: HashSet<(usize, Span)>,
+    /// Room that is left in this message for the functions the shown ones call.
+    room: usize,
 }
 
 /// `aBc` as `a_bc`, so every part of a name starts a word.
@@ -300,7 +316,13 @@ impl Search {
         // Without git the disk gives them in any order; equal hits would change places from run to run.
         files.sort_unstable();
         let code = files.iter().any(|f| is_code(f));
-        code.then(|| Self { root: root.to_path_buf(), files, read: HashMap::new(), seen: HashSet::new() })
+        code.then(|| Self {
+            root: root.to_path_buf(),
+            files,
+            read: HashMap::new(),
+            seen: HashSet::new(),
+            room: called::ROOM,
+        })
     }
 
     /// The files by folder without tests; only the folders with their number of files when that gets too long.
@@ -312,11 +334,11 @@ impl Search {
         }
         let all: Vec<String> = folders.iter().map(|(folder, names)| format!("{folder}: {}", names.join(" "))).collect();
         let all = all.join("\n");
-        if all.chars().count() <= NAMES_ROOM {
+        if all.chars().count() <= FILES_ROOM {
             return all;
         }
         let few: Vec<String> = folders.iter().map(|(folder, names)| format!("{folder} ({})", names.len())).collect();
-        cut(&few.join("\n"), NAMES_ROOM).to_string()
+        cut(&few.join("\n"), FILES_ROOM).to_string()
     }
 
     /// Runs `work` over every file on a few threads; the results keep the order of the files.
@@ -396,9 +418,7 @@ impl Search {
     }
 
     /// A function with line numbers: whole up to `whole` lines, else its head and `near` lines around each hit.
-    /// The constants it uses stand before it.
-    fn show(&mut self, r: &Ranked, whole: usize, near: usize) -> String {
-        let path = self.files[r.file].clone();
+    fn show(&mut self, r: &Ranked, whole: usize, near: usize) -> Shown {
         let lines = self.lines(r.file);
         let Span { start, end, head } = r.span;
         let end = end.min(lines.len().saturating_sub(1));
@@ -413,7 +433,15 @@ impl Search {
             keep.dedup();
             keep
         };
-        let body = numbered(lines, &keep);
+        Shown { file: r.file, span: r.span, text: self.text(r.file, r.span, &keep) }
+    }
+
+    /// The kept lines of a function; the constants it uses stand before it.
+    fn text(&mut self, file: usize, span: Span, keep: &[usize]) -> String {
+        let path = self.files[file].clone();
+        let lines = self.lines(file);
+        let (start, end) = (span.start, span.end.min(lines.len().saturating_sub(1)));
+        let body = numbered(lines, keep);
         let used: HashSet<&str> = CONSTANT.find_iter(&body).map(|m| m.as_str()).collect();
         let set = |line: &str| block::constant(line).is_some_and(|name| used.contains(name));
         let values: Vec<String> = lines
@@ -448,86 +476,62 @@ impl Search {
         format!("{path}:{}-{}  {}", start + 1, end + 1, cut(&what, 210))
     }
 
-    /// What the words of the question hit, and what the files define that are named after one of them.
-    pub fn first(&mut self, question: &str) -> String {
+    /// What the words of the question hit, best first.
+    pub fn find(&self, question: &str) -> Found {
         let words = words(question);
-        let mut out = self.hits(&words);
-        for file in names::namesakes(&self.files, &words) {
+        let wants: Vec<Want> = words.iter().cloned().map(Want::Word).collect();
+        let ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], true) };
+        Found { words, ranked }
+    }
+
+    /// The best of it for the helper. Without a code map beside it that is more, with what the files define that are
+    /// named after a word of the question.
+    pub fn first(&mut self, found: &Found, map: bool) -> String {
+        if map {
+            return self.hits(found, BESIDE);
+        }
+        let mut out = self.hits(found, ALONE);
+        for file in names::namesakes(&self.files, &found.words) {
             out.push_str("\n\n");
             out.push_str(&self.outline_of(&[file], NAMESAKE_LINES));
         }
         out
     }
 
-    /// The lines of the code map, and before them the code at the best `most` of them that was not shown yet.
-    pub fn mapped(&mut self, map: &[String], most: usize) -> String {
-        let (mut code, mut used) = (Vec::new(), 0);
-        for line in map {
-            if code.len() >= most {
-                break;
-            }
-            let Some(caps) = MAPPED.captures(line) else { continue };
-            let Some(file) = self.files.iter().position(|f| *f == caps[1]) else { continue };
-            let at = caps[2].parse::<usize>().unwrap_or(0).wrapping_sub(1);
-            if at >= self.lines(file).len() {
-                continue;
-            }
-            let span = block::around(self.lines(file), at);
-            if self.seen.contains(&(file, span)) {
-                continue;
-            }
-            let text = self.show(&Ranked { file, span, lines: vec![at], kinds: 0 }, 40, 2);
-            let chars = text.chars().count();
-            if used + chars <= MAP_ROOM {
-                used += chars;
-                code.push(text);
-                self.seen.insert((file, span));
-            }
-        }
-        code.push(format!("== closest names per file\n{}", map.join("\n")));
-        code.join("\n\n")
-    }
-
     /// The best functions the words hit as code, more by name. A question that shares fewer than two words with the
     /// best of them has found nothing.
-    fn hits(&mut self, words: &[String]) -> String {
-        let wants: Vec<Want> = words.iter().cloned().map(Want::Word).collect();
-        let ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], true) };
-        let best = ranked.iter().take(FIRST_CODE).map(|r| r.kinds).max().unwrap_or(0);
-        if best < 2.min(u32::try_from(wants.len()).unwrap_or(2)) || best == 0 {
+    fn hits(&mut self, found: &Found, (code, names): (usize, usize)) -> String {
+        let ranked = &found.ranked;
+        let best = ranked.iter().take(ALONE.0).map(|r| r.kinds).max().unwrap_or(0);
+        if best < 2.min(u32::try_from(found.words.len()).unwrap_or(2)) || best == 0 {
             return "none".into();
         }
-        let (mut code, mut used) = (Vec::new(), 0);
-        for r in &ranked[..ranked.len().min(FIRST_CODE)] {
-            let text = self.show(r, 40, 2);
-            let chars = text.chars().count();
+        let (mut shown, mut used) = (Vec::new(), 0);
+        for r in ranked.iter().take(code) {
+            let one = self.show(r, 40, 2);
+            let chars = one.text.chars().count();
             if used + chars <= FIRST_ROOM {
                 used += chars;
-                code.push(text);
                 self.seen.insert((r.file, r.span));
+                shown.push(one);
             }
         }
-        let rest: Vec<&Ranked> = ranked.iter().take(FIRST_CODE + FIRST_NAMES).collect();
-        let names: Vec<String> = rest
-            .into_iter()
-            .filter(|r| !self.seen.contains(&(r.file, r.span)))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|r| self.name_line(r))
-            .collect();
-        format!("{}\n\n== more hits, names only\n{}", code.join("\n\n"), names.join("\n"))
+        let rest = ranked.iter().take(code + names);
+        let rest: Vec<&Ranked> = rest.filter(|r| !self.seen.contains(&(r.file, r.span))).collect();
+        let names: Vec<String> = rest.into_iter().map(|r| self.name_line(r)).collect();
+        format!("{}\n\n== more hits, names only\n{}", self.with_called(&shown), names.join("\n"))
     }
 
     /// What the helper asked for: line ranges, outlines of files, and the functions its patterns hit that it has
     /// not seen yet.
     pub fn look(&mut self, asked: &[&str]) -> String {
-        let (mut patterns, mut named, mut out) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut patterns, mut named, mut ranges) = (Vec::new(), Vec::new(), Vec::new());
         for line in asked {
             let line = line.trim_matches(|c: char| " -*`\t\"'".contains(c));
             let low = line.to_lowercase().replace('\\', "/");
             if let Some(caps) = RANGE.captures(line) {
                 let (from, to) = (caps[2].parse().unwrap_or(1), caps.get(3).and_then(|m| m.as_str().parse().ok()));
-                out.extend(self.range(&caps[1].replace('\\', "/"), from, to));
+                ranges.extend(self.range(&caps[1].replace('\\', "/"), from, to));
             } else if let Some(name) = low.strip_prefix("file:") {
                 named.push(name.trim_matches([' ', '`', '/']).to_string());
             } else if low.contains('/') && self.is_known(low.trim_matches('/')) {
@@ -537,7 +541,8 @@ impl Search {
             }
         }
         named.retain(|name| !name.is_empty());
-        let mut used: usize = out.iter().map(|t: &String| t.chars().count()).sum();
+        let mut used: usize = ranges.iter().map(|s: &Shown| s.text.chars().count()).sum();
+        let mut out = vec![self.with_called(&ranges)];
         for name in &named {
             let text = self.outline(name);
             if !text.is_empty() && used < ROOM {
@@ -547,25 +552,26 @@ impl Search {
         }
         patterns.truncate(LINES_MAX);
         let ranked = if patterns.is_empty() { Vec::new() } else { self.rank(&patterns, &named, false) };
-        let mut shown = 0;
+        let mut shown: Vec<Shown> = Vec::new();
         for r in ranked {
-            if shown >= SHOWN_MAX || used > ROOM {
+            if shown.len() >= SHOWN_MAX || used > ROOM {
                 break;
             }
             if self.seen.contains(&(r.file, r.span)) {
                 continue;
             }
-            let (whole, near) = if shown < 7 { (48, 4) } else { (14, 1) };
-            let text = self.show(&r, whole, near);
-            let chars = text.chars().count();
-            if shown > 0 && used + chars > ROOM + ROOM / 7 {
+            let (whole, near) = if shown.len() < 7 { (48, 4) } else { (14, 1) };
+            let one = self.show(&r, whole, near);
+            let chars = one.text.chars().count();
+            if !shown.is_empty() && used + chars > ROOM + ROOM / 7 {
                 continue;
             }
             used += chars;
-            shown += 1;
             self.seen.insert((r.file, r.span));
-            out.push(text);
+            shown.push(one);
         }
+        out.push(self.with_called(&shown));
+        out.retain(|text| !text.is_empty());
         if out.is_empty() { "No hits.".into() } else { out.join("\n\n") }
     }
 
@@ -577,7 +583,7 @@ impl Search {
     }
 
     /// The lines of a range the helper named, with some around a single line.
-    fn range(&mut self, path: &str, from: usize, to: Option<usize>) -> Option<String> {
+    fn range(&mut self, path: &str, from: usize, to: Option<usize>) -> Option<Shown> {
         let same = |f: &&String| f.as_str() == path || f.strip_suffix(path).is_some_and(|rest| rest.ends_with('/'));
         let file = self.files.iter().position(|f| same(&f))?;
         let name = self.files[file].clone();
@@ -586,7 +592,10 @@ impl Search {
         let (from, to) = if to < from + 3 { (from.saturating_sub(6), to + 30) } else { (from, to.min(from + 160)) };
         let to = to.min(lines.len());
         let keep: Vec<usize> = (from..to).collect();
-        (from < to).then(|| format!("== {name}:{}-{to}\n{}", from + 1, numbered(lines, &keep)))
+        (from < to).then(|| {
+            let text = format!("== {name}:{}-{to}\n{}", from + 1, numbered(lines, &keep));
+            Shown { file, span: Span { start: from, end: to - 1, head: None }, text }
+        })
     }
 
     /// The definitions of a file, or of the files of a folder.

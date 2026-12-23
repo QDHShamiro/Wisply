@@ -130,6 +130,14 @@ impl Job {
 /// Ends the job even when its thread dies on the way.
 struct Ending<'a>(&'a Job);
 
+impl Ending<'_> {
+    /// The job is over, and from now on it belongs to the next one who begins it.
+    fn done(self, no_parser: usize, problem: String) {
+        self.0.end(no_parser, problem);
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
         if lock(&self.0.at).0.running {
@@ -152,7 +160,7 @@ fn behind() {
 }
 
 fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
-    let _ending = Ending(job);
+    let ending = Ending(job);
     job.empty(!wisply_code::mapped(home, root));
     let playing = !game::running().is_empty();
     if playing {
@@ -166,14 +174,14 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
     });
     match done {
         Ok(mut index) => {
-            job.end(index.left, String::new());
+            ending.done(index.left, String::new());
             // Nobody waits for the commits, and the next reading of the files goes first.
             let start = Instant::now();
             if !playing {
                 let _ = index.learn(|| start.elapsed() < LEARN && !lock(&job.at).0.running);
             }
         }
-        Err(e) => job.end(0, e.to_string()),
+        Err(e) => ending.done(0, e.to_string()),
     }
 }
 
@@ -316,5 +324,18 @@ mod tests {
         dead.begin();
         drop(Ending(&dead));
         assert!(dead.wait(MS, MS).note().unwrap().contains("the reading stopped"));
+    }
+
+    #[test]
+    fn a_reading_that_is_done_leaves_the_next_one_alone() {
+        let job = Job::default();
+        assert!(job.begin());
+        Ending(&job).done(0, String::new());
+        assert!(job.begin());
+        assert!(job.wait(MS, MS).running);
+        let ending = Ending(&job);
+        ending.done(2, "disk full".into());
+        let state = job.wait(MS, MS);
+        assert_eq!((state.running, state.no_parser, state.problem.as_str()), (false, 2, "disk full"));
     }
 }
