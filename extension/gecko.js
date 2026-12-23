@@ -1,7 +1,9 @@
 // Firefox has no chrome.debugger. What Wisply asks of it is answered here with the extension APIs Firefox does have:
-// gecko-watch.js holds dialogs and hears the console, gecko-net.js keeps the JSON a page loads.
+// gecko-watch.js holds dialogs and hears the console, gecko-net.js keeps the JSON a page loads, gecko-view.js sizes a
+// window of its own in place of a faked screen.
 import { fire, listen } from "./gecko-bus.js";
 import { body, listenTo, unlisten } from "./gecko-net.js";
+import { reset, resize } from "./gecko-view.js";
 import { answerDialog, speak, start, unwatch, watch } from "./gecko-watch.js";
 
 export { listen, start };
@@ -10,8 +12,6 @@ const NOOP = new Set(["Page.enable", "Emulation.setFocusEmulationEnabled", "Netw
 const NEEDS = {
   "Page.printToPDF": "pdf",
   "DOM.setFileInputFiles": "upload",
-  "Emulation.setDeviceMetricsOverride": "viewport",
-  "Emulation.clearDeviceMetricsOverride": "viewport",
 };
 const FRAME_MS = 250;
 const films = new Map();
@@ -29,6 +29,7 @@ export function detach(tabId) {
   unfilm(tabId);
   unlisten(tabId);
   unwatch(tabId);
+  reset(tabId).catch(() => {});
 }
 
 // Handed into the page as text, so it stands on its own: runs the code and packs what comes out like the debugger.
@@ -203,6 +204,10 @@ export async function send(tabId, method, params) {
       return answerDialog(tabId, params);
     case "Network.getResponseBody":
       return body(tabId, params.requestId);
+    case "Emulation.setDeviceMetricsOverride":
+      return resize(tabId, params);
+    case "Emulation.clearDeviceMetricsOverride":
+      return reset(tabId);
   }
   throw missing(NEEDS[method] || method);
 }
