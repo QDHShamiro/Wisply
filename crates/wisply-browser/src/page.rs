@@ -7,14 +7,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-use tao::event_loop::EventLoopProxy;
+use serde_json::{Map, Value, json};
 use wisply_proto::Link;
 
 pub const LOAD_MS: u64 = 20_000;
 pub const LOADING_WAIT_MS: u64 = 8_000;
 pub const CALL_MS: u64 = 15_000;
 const WARM_AFTER: Duration = Duration::from_millis(250);
+/// The first time macOS asks the user whether Wisply may use Safari, and Safari may have to start.
+#[cfg(target_os = "macos")]
+const LOOK_WAIT: Duration = Duration::from_secs(100);
 const REST_AT: &[u64] = &[10, 25, 40, 70];
 const IN_USE: Duration = Duration::from_secs(30);
 const LEFT_ALONE: Duration = Duration::from_secs(600);
@@ -37,6 +39,8 @@ const EARLY: &[&str] = &[
 const NAVIGATED: &str = "__nav";
 const MISSING: &str = "__missing";
 pub const GONE: &str = "page navigated during the command -> try: wisply snap";
+pub const TAB_GONE: &str = "tab is gone -> try: wisply tabs";
+pub const SAFARI: &str = "safari";
 
 pub enum Hist {
     Back,
@@ -44,10 +48,27 @@ pub enum Hist {
     Reload,
 }
 
+/// The side that owns the pages: the event loop of the own windows, or the user's Safari.
+pub type Sink = Arc<dyn Fn(Ev) -> bool + Send + Sync>;
+
 pub enum Ev {
     Eval {
         tab: u32,
         js: String,
+    },
+    /// The caller's own code. Safari takes it as a script, so a page that forbids `eval` runs it too.
+    #[cfg(target_os = "macos")]
+    Js {
+        tab: u32,
+        id: String,
+        code: String,
+    },
+    /// Reads anew which tabs are open in Safari and what is in `tab`: the user may have changed both.
+    #[cfg(target_os = "macos")]
+    Look {
+        tab: Option<u32>,
+        start: bool,
+        reply: SyncSender<Result<(), String>>,
     },
     Load {
         tab: u32,
@@ -141,6 +162,10 @@ pub struct Tab {
     pub asleep: AtomicBool,
     /// Made ahead of time and not handed out yet: no command sees it.
     pub spare: AtomicBool,
+    /// Opened by the user in their own Safari: listed, and only used when a command names it.
+    pub theirs: AtomicBool,
+    /// The tab the user has in front, where the browser is theirs.
+    pub front: AtomicBool,
     pub dialog: Mutex<Option<(String, String)>>,
     pub attached: AtomicBool,
     pub sessions: Mutex<Vec<Session>>,
@@ -291,7 +316,7 @@ pub struct Waiter {
 
 pub struct Browser {
     pub home: PathBuf,
-    proxy: Mutex<EventLoopProxy<Ev>>,
+    sink: Sink,
     pending: Mutex<HashMap<String, (u32, SyncSender<Answer>)>>,
     tabs: Mutex<BTreeMap<u32, Arc<Tab>>>,
     target: Mutex<Option<u32>>,
@@ -312,13 +337,15 @@ pub struct Browser {
     shut: Mutex<VecDeque<(u32, String)>>,
     pub opening: AtomicU32,
     pub use_cdp: bool,
+    pub brand: &'static str,
+    pub version: String,
 }
 
 impl Browser {
-    pub fn new(home: PathBuf, proxy: EventLoopProxy<Ev>, salt: String) -> Browser {
+    pub fn new(home: PathBuf, sink: Sink, salt: String) -> Browser {
         Browser {
             home,
-            proxy: Mutex::new(proxy),
+            sink,
             pending: Mutex::default(),
             tabs: Mutex::default(),
             target: Mutex::default(),
@@ -339,14 +366,21 @@ impl Browser {
             shut: Mutex::default(),
             opening: AtomicU32::new(0),
             use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
+            brand: "wisply",
+            version: String::new(),
         }
+    }
+
+    /// The pages are in the user's own Safari, not in windows of this program.
+    pub fn is_safari(&self) -> bool {
+        self.brand == SAFARI
     }
 
     pub fn send(&self, ev: Ev) -> bool {
         if let Ev::Eval { tab, .. } | Ev::Load { tab, .. } | Ev::Hist { tab, .. } | Ev::Cdp { tab, .. } = &ev {
             self.wake(*tab);
         }
-        lock(&self.proxy).send_event(ev).is_ok()
+        (self.sink)(ev)
     }
 
     fn wake(&self, id: u32) {
@@ -355,12 +389,12 @@ impl Browser {
         *lock(&tab.used) = Some(Instant::now());
         tab.rests.store(0, SeqCst);
         if tab.asleep.swap(false, SeqCst) {
-            let _ = lock(&self.proxy).send_event(Ev::Park { tab: id, on: false });
+            (self.sink)(Ev::Park { tab: id, on: false });
         }
     }
 
     pub fn rest(&self) -> bool {
-        if self.shown.load(SeqCst) {
+        if self.shown.load(SeqCst) || self.is_safari() {
             return false;
         }
         let mut rested = false;
@@ -375,7 +409,7 @@ impl Browser {
             if due.is_some_and(|after| at.elapsed() >= Duration::from_secs(after)) {
                 tab.rests.fetch_add(1, SeqCst);
                 tab.asleep.store(true, SeqCst);
-                let _ = lock(&self.proxy).send_event(Ev::Park { tab: tab.id, on: true });
+                (self.sink)(Ev::Park { tab: tab.id, on: true });
                 rested = true;
             }
         }
@@ -392,6 +426,7 @@ impl Browser {
         let seats: Vec<Seat> = self
             .tabs()
             .iter()
+            .filter(|t| !t.theirs.load(SeqCst))
             .map(|t| Seat {
                 id: t.id,
                 group: lock(&t.group).clone(),
@@ -470,11 +505,19 @@ impl Browser {
     /// Asks for the next spare a moment later, so it does not compete with the
     /// page that is loading right now.
     fn warm(&self) {
-        let proxy = lock(&self.proxy).clone();
+        if self.is_safari() {
+            return;
+        }
+        let sink = Arc::clone(&self.sink);
         thread::spawn(move || {
             thread::sleep(WARM_AFTER);
-            let _ = proxy.send_event(Ev::Warm);
+            sink(Ev::Warm);
         });
+    }
+
+    /// The tab a command without one works in. Never one the user opened.
+    pub fn last_own(&self) -> Option<Arc<Tab>> {
+        self.tabs().into_iter().rfind(|t| !t.theirs.load(SeqCst))
     }
 
     pub fn target(&self) -> Option<Arc<Tab>> {
@@ -518,11 +561,11 @@ impl Browser {
 
     pub fn close_tab(&self, id: u32) {
         lock(&self.tabs).remove(&id);
-        self.fail_tab(id, "tab is gone -> try: wisply tabs");
+        self.fail_tab(id, TAB_GONE);
         self.send(Ev::Close { tab: id });
         let mut target = lock(&self.target);
         if *target == Some(id) {
-            *target = lock(&self.tabs).values().rfind(|t| !t.spare.load(SeqCst)).map(|t| t.id);
+            *target = self.last_own().map(|t| t.id);
         }
     }
 
@@ -533,13 +576,69 @@ impl Browser {
         (id, rx)
     }
 
+    /// Safari tells nothing by itself: before a command it is asked what changed. Only `start` opens it.
+    #[cfg(target_os = "macos")]
+    pub fn look(&self, tab: Option<u32>, start: bool) -> Result<(), String> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        if !self.send(Ev::Look { tab, start, reply }) {
+            return Err("the browser is closing".into());
+        }
+        rx.recv_timeout(LOOK_WAIT)
+            .unwrap_or_else(|_| Err("Safari did not answer -> try: the same command again".into()))
+    }
+
+    /// The tabs that owe an answer.
+    #[cfg(target_os = "macos")]
+    pub fn asked(&self) -> Vec<u32> {
+        let mut tabs: Vec<u32> = lock(&self.pending).values().map(|(tab, _)| *tab).collect();
+        tabs.sort_unstable();
+        tabs.dedup();
+        tabs
+    }
+
+    /// A tab that is open already, for one Safari shows.
+    #[cfg(target_os = "macos")]
+    pub fn adopt(&self, group: Option<String>, theirs: bool) -> Arc<Tab> {
+        let id = self.next_tab.fetch_add(1, SeqCst);
+        let tab = Arc::new(Tab { id, group: Mutex::new(group), theirs: AtomicBool::new(theirs), ..Tab::default() });
+        lock(&self.tabs).insert(id, Arc::clone(&tab));
+        tab
+    }
+
+    /// Safari shows this tab no more.
+    #[cfg(target_os = "macos")]
+    pub fn lost(&self, id: u32) {
+        lock(&self.tabs).remove(&id);
+        self.fail_tab(id, TAB_GONE);
+        let mut target = lock(&self.target);
+        if *target == Some(id) {
+            *target = self.last_own().map(|t| t.id);
+        }
+    }
+
+    /// Another document is in the tab: what was asked of the old one gets no answer, `running` was asked of the new one.
+    #[cfg(target_os = "macos")]
+    pub fn on_commit(&self, tab: u32, running: &str) {
+        let Some(t) = self.tab(tab) else { return };
+        let mut pending = lock(&self.pending);
+        let old: Vec<String> = pending
+            .iter()
+            .filter(|(id, (at, _))| *at == tab && !running.contains(*id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for (_, tx) in old.iter().filter_map(|id| pending.remove(id)) {
+            let _ = tx.try_send(Err(NAVIGATED.into()));
+        }
+        t.commits.fetch_add(1, SeqCst);
+    }
+
     pub fn fulfil(&self, id: &str, answer: Answer) {
         if let Some((_, tx)) = lock(&self.pending).remove(id) {
             let _ = tx.try_send(answer);
         }
     }
 
-    fn fail_tab(&self, tab: u32, why: &str) {
+    pub fn fail_tab(&self, tab: u32, why: &str) {
         let mut pending = lock(&self.pending);
         let ids: Vec<String> = pending.iter().filter(|(_, (t, _))| *t == tab).map(|(id, _)| id.clone()).collect();
         for id in ids {
@@ -551,6 +650,13 @@ impl Browser {
 
     pub fn start(&self, tab: &Tab, f: &str, args: &Value) -> Waiter {
         let (id, rx) = self.wait_id(tab.id);
+        #[cfg(target_os = "macos")]
+        if let Some(code) = args.get(0).and_then(Value::as_str).filter(|_| f == "dom.js" && self.is_safari()) {
+            if !self.send(Ev::Js { tab: tab.id, id: id.clone(), code: code.into() }) {
+                self.fulfil(&id, Err("the browser is closing".into()));
+            }
+            return Waiter { rx, id, tab: self.tab(tab.id) };
+        }
         let wait = if EARLY.contains(&f) { LOADING_WAIT_MS } else { 0 };
         let miss =
             "function(i){try{window.ipc.postMessage(JSON.stringify({w:i,ok:false,error:'__missing'}))}catch(e){}}";
@@ -702,7 +808,12 @@ impl Browser {
     }
 
     pub fn on_ipc(&self, tab: u32, body: &str) {
-        let Ok(Value::Object(mut msg)) = serde_json::from_str::<Value>(body) else { return };
+        if let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(body) {
+            self.on_msg(tab, msg);
+        }
+    }
+
+    pub fn on_msg(&self, tab: u32, mut msg: Map<String, Value>) {
         if let Some(Value::String(id)) = msg.get("w").cloned() {
             let answer = if msg.get("ok") == Some(&Value::Bool(true)) {
                 Ok(msg.remove("result").unwrap_or(Value::Null))
@@ -732,6 +843,8 @@ impl Browser {
                 }
             }
             Some("rec") => crate::cmds::rec_step(self, tab, msg.get("step")),
+            // Safari has a keychain of its own: what the user types there is not kept a second time.
+            Some("login") if self.is_safari() => {}
             Some("login") => {
                 let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 crate::login::learned(self, &t, &field("user"), &field("pass"));

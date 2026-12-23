@@ -1,0 +1,224 @@
+name: try
+
+# A trial of one branch. Deleted before the branch is merged.
+on:
+  push:
+    branches: ["feat/safari-engine"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: try-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # Finds compile errors of the macOS code in about two minutes, without waiting for a Mac.
+  mac-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+          rustup target add x86_64-apple-darwin
+      - run: cargo fmt --all --check
+        continue-on-error: true
+      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
+
+  # What Safari lets a script do, asked before the engine relies on it.
+  trial:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - name: Pages
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t" && cd "$RUNNER_TEMP/t"
+          cat > server.py <<'PY'
+          import http.server, time
+          P = {
+            "/plain": ("<title>Plain</title><h1>Plain</h1><a id=l href='/two' target=_blank>new</a>", {}),
+            "/two": ("<title>Two</title><h1>Two</h1>", {}),
+            "/strict": ("<title>Strict</title><h1>Strict</h1>", {"Content-Security-Policy": "default-src 'none'; script-src 'none'"}),
+            "/self": ("<title>Self</title><h1>Self</h1>", {"Content-Security-Policy": "script-src 'self'"}),
+            "/trusted": ("<title>Trusted</title><h1>T</h1>", {"Content-Security-Policy": "require-trusted-types-for 'script'; trusted-types 'none'"}),
+            "/sandbox": ("<title>Sandbox</title><h1>S</h1>", {"Content-Security-Policy": "sandbox"}),
+            "/alert": ("<title>Ask</title><h1>Before</h1><script>alert('Hello from the page')</script><h1>After</h1>", {}),
+            "/confirm": ("<title>Sure</title><script>window.said=confirm('Really do it?')</script><h1>After</h1>", {}),
+            "/prompt": ("<title>Name</title><script>window.said=prompt('Your name?','Bob')</script><h1>After</h1>", {}),
+            "/leave": ("<title>Leave</title><script>addEventListener('beforeunload',e=>{e.preventDefault();e.returnValue='x'})</script><h1>L</h1>", {}),
+          }
+          class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *a): pass
+            def do_GET(self):
+              path = self.path.split("?")[0]
+              if path == "/slow": time.sleep(4)
+              body, more = P.get(path, ("<title>Other</title><h1>Other</h1>", {}))
+              if path == "/half":
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Connection", "close"); self.end_headers()
+                self.wfile.write(b"<title>Half</title><h1>First half</h1>" + b" " * 3000); self.wfile.flush(); time.sleep(4)
+                self.wfile.write(b"<h1>Second half</h1>"); self.close_connection = True; return
+              raw = body.encode()
+              self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(raw)))
+              for k, v in more.items(): self.send_header(k, v)
+              self.end_headers(); self.wfile.write(raw)
+          http.server.ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
+          PY
+          nohup python3 server.py > server.log 2>&1 &
+          cat > lib.js <<'JS'
+          const app = Application("Safari");
+          const say = (name, v) => console.log(name + ": " + JSON.stringify(v));
+          const hit = (name, f) => { const t = Date.now(); try { say(name, { v: f(), ms: Date.now() - t }); } catch (e) { say(name, { e: String(e.message || e), code: e.errorNumber, ms: Date.now() - t }); } };
+          const B = "http://127.0.0.1:8765";
+          const go = (tab, path) => { tab.url = path.includes(":") ? path : B + path; delay(1.2); };
+          const js = (tab, code) => app.doJavaScript(code, { in: tab });
+          const mine = () => { const id = Number($.NSProcessInfo.processInfo.environment.objectForKey("WIN").js); return app.windows.byId(id); };
+          ObjC.import("Foundation");
+          JS
+          cat > run.sh <<'SH'
+          # run.sh <name> <seconds> <code>
+          echo "== $1"; perl -e 'alarm shift; exec @ARGV' "$2" osascript -l JavaScript -e "$(cat "$(dirname "$0")/lib.js")" -e "$3" 2>&1; echo "-> exit $?"
+          SH
+          sleep 1; curl -s http://127.0.0.1:8765/plain; echo
+      - name: Who asks
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          sw_vers; defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+          open -g -a Safari; sleep 5
+          echo "front: $(lsappinfo info -only name "$(lsappinfo front)")"
+          bash run.sh "without permission" 8 'hit("windows", () => app.windows.id())'
+          log show --last 1m --style compact --info --debug --predicate 'process == "tccd"' 2>/dev/null | grep -iE "AppleEvents|safari" | cut -c1-600 | head -20
+          osascript -e 'tell application "Safari" to quit' & sleep 3; kill %1 2>/dev/null; killall Safari || true
+      - name: Let the script in
+        shell: bash
+        run: |
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            sudo sqlite3 "$db" "select service, client, auth_value, indirect_object_identifier from access where service in ('kTCCServiceAppleEvents','kTCCServiceAccessibility','kTCCServiceScreenCapture');" | head -40
+            for who in /bin/bash /usr/bin/osascript /opt/hca/hosted-compute-agent /opt/hca/start_hca.sh /usr/local/opt/runner/provisioner/provisioner /usr/local/opt/runner/runprovisioner.sh; do
+              for what in com.apple.Safari com.apple.systemevents; do
+                sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceAppleEvents', '$who', 1, 2, 3, 1, 0, '$what', 0, strftime('%s','now'));"
+              done
+            done
+          done
+          sudo killall tccd || true
+          open -a Safari; sleep 6; osascript -e 'tell application "Safari" to quit'; sleep 2
+          for d in com.apple.Safari "$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"; do
+            for k in AllowJavaScriptFromAppleEvents IncludeDevelopMenu; do defaults write "$d" "$k" -bool true; done
+          done
+      - name: Window
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          open -a TextEdit; sleep 3
+          front() { echo "front: $(lsappinfo info -only name "$(lsappinfo front)")"; }
+          front; open -g -a Safari; sleep 4; echo "after open -g"; front
+          bash run.sh "make a window" 20 '
+            const before = app.windows.id(); say("before", before);
+            hit("make", () => { app.Document({ url: "about:blank" }).make(); return 1; });
+            const id = app.windows.id().find((x) => !before.includes(x)); say("id", id);
+            hit("order", () => app.windows.id());
+            const w = app.windows.byId(id);
+            hit("bounds", () => w.bounds());
+            for (const width of [1280, 700, 575, 500, 390, 300]) { w.bounds = { x: 40, y: 40, width, height: 900 }; delay(0.4); hit("width " + width, () => [w.bounds().width, js(w.tabs[0], "[innerWidth, outerWidth, innerHeight, outerHeight].join()")]); }
+            w.bounds = { x: 40, y: 40, width: 1280, height: 900 };
+            console.log("WIN=" + id);' | tee win.txt
+          front
+          echo "WIN=$(grep -oE 'WIN=[0-9]+' win.txt | cut -d= -f2)" >> "$GITHUB_ENV"
+      - name: Pages that forbid scripts
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          bash run.sh "policies" 60 '
+            const t = mine().tabs[0];
+            for (const p of ["/plain", "/strict", "/self", "/trusted", "/sandbox"]) {
+              go(t, p);
+              hit(p + " plain", () => js(t, "1+1+document.title"));
+              hit(p + " eval", () => js(t, "try{eval(\"2+2\")}catch(e){String(e)}"));
+              hit(p + " Function", () => js(t, "try{new Function(\"return 5\")()}catch(e){String(e)}"));
+              hit(p + " timer", () => { js(t, "setTimeout(()=>{window.zz=7},10);0"); delay(0.3); return js(t, "window.zz"); });
+              hit(p + " async", () => { js(t, "(async()=>{await 1;window.yy=8})();0"); delay(0.3); return js(t, "window.yy"); });
+            }'
+      - name: Pages that open others
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          bash run.sh "popups" 40 '
+            const w = mine(), t = w.tabs[0];
+            const n = () => [w.tabs.length, app.windows.length, w.currentTab.index()];
+            const back = () => { while (w.tabs.length > 1) w.tabs[w.tabs.length - 1].close(); delay(0.3); };
+            go(t, "/plain");
+            hit("open", () => js(t, "String(!!window.open(\"/two\"))")); delay(0.8); hit("then", n); back();
+            hit("open in timer", () => { js(t, "setTimeout(()=>{window.r1=String(!!window.open(\"/two\"))},80);0"); delay(1); return js(t, "window.r1"); }); hit("then", n); back();
+            hit("open in promise", () => { js(t, "(async()=>{await new Promise(r=>setTimeout(r,50));window.r2=String(!!window.open(\"/two\"))})();0"); delay(1); return js(t, "window.r2"); }); hit("then", n); back();
+            hit("open after 1500 ms", () => { js(t, "setTimeout(()=>{window.r3=String(!!window.open(\"/two\"))},1500);0"); delay(2.2); return js(t, "window.r3"); }); hit("then", n); back();
+            hit("link", () => js(t, "document.querySelector(\"#l\").click()")); delay(1); hit("then", n); hit("urls", () => w.tabs.url()); back();
+            hit("popup window", () => js(t, "String(!!window.open(\"/two\",\"\",\"width=400,height=300\"))")); delay(1); hit("then", n); hit("windows", () => app.windows.id());'
+      - name: Loading, errors, sleep
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          bash run.sh "loading" 60 '
+            const w = mine(), t = w.tabs[0];
+            go(t, "/plain");
+            for (const p of ["/slow", "/half"]) {
+              t.url = B + p; const t0 = Date.now();
+              for (let i = 0; i < 12; i++) { hit(p + " " + (Date.now() - t0), () => [t.url(), t.name(), js(t, "[location.pathname,document.readyState,performance.timeOrigin,document.body?document.body.innerText.trim().slice(0,30):null].join()")]); delay(0.45); }
+            }
+            for (const u of ["http://127.0.0.1:1/", "http://nothing-here.invalid/", "file:///etc/hosts", "https://127.0.0.1:8765/"]) { t.url = u; delay(2.5); hit(u, () => [t.url(), t.name(), js(t, "[location.href,document.title,document.readyState].join(\" | \")")]); }
+            go(t, "/plain");
+            const count = "window.k=[0,0];(function f(){k[0]++;requestAnimationFrame(f)})();window.iv=setInterval(()=>{k[1]++},10);0";
+            js(t, count); delay(1); hit("in front, 1 s: frames, timers", () => js(t, "k.join()+\" hidden=\"+document.hidden"));
+            const other = app.windows.id().find((x) => x !== Number(w.id()));
+            const o = other === undefined ? (app.Document({ url: "about:blank" }).make(), app.windows[0]) : app.windows.byId(other);
+            o.bounds = { x: 0, y: 25, width: 1900, height: 1050 }; o.index = 1; delay(1.5);
+            js(t, "k[0]=0;k[1]=0;0"); delay(2); hit("covered, 2 s", () => js(t, "k.join()+\" hidden=\"+document.hidden"));
+            w.tabs.push(app.Tab({ url: "about:blank" })); w.currentTab = w.tabs[1]; delay(1);
+            js(t, "k[0]=0;k[1]=0;0"); delay(2); hit("behind another tab, 2 s", () => js(t, "k.join()+\" hidden=\"+document.hidden"));
+            w.tabs[1].close();'
+      - name: Dialogs
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"
+          bash run.sh "alert while loading" 12 'const w = mine(), t = w.tabs[0]; t.url = B + "/alert"; delay(2); hit("ids", () => app.windows.id()); hit("urls", () => w.tabs.url()); hit("name", () => t.name()); hit("bounds", () => w.bounds()); hit("script", () => js(t, "1"));'
+          screencapture -x -o "-l$WIN" dialog.png && ls -l dialog.png
+          bash run.sh "other tab meanwhile" 12 'const w = mine(); hit("new tab", () => { w.tabs.push(app.Tab({ url: B + "/two" })); return w.tabs.length; }); delay(1); hit("script there", () => js(w.tabs[w.tabs.length - 1], "document.title"));'
+          bash run.sh "what is on the screen" 60 '
+            const se = Application("System Events"); const p = se.processes.byName("Safari");
+            hit("ui windows", () => p.windows.name());
+            const walk = (e, d) => { if (d > 9) return; let kids = []; try { kids = e.uiElements(); } catch (x) { return; } for (const k of kids) { let r = "", s = "", v = "", n = "", id = ""; try { r = k.role(); } catch (x) {} if (r === "AXWebArea" || r === "AXToolbar" || r === "AXMenuBar") { console.log(" ".repeat(d) + r + " ..."); continue; } try { s = k.subrole(); } catch (x) {} try { v = String(k.value()).slice(0, 80); } catch (x) {} try { n = k.name(); } catch (x) {} console.log(" ".repeat(d) + [r, s, n, v].join(" | ")); walk(k, d + 1); } };
+            for (const w of p.windows()) { console.log("WINDOW " + w.name() + " " + w.subrole()); walk(w, 1); }'
+          bash run.sh "press it" 30 '
+            const se = Application("System Events"); const p = se.processes.byName("Safari");
+            const find = (e, d) => { if (d > 9) return null; let kids = []; try { kids = e.uiElements(); } catch (x) { return null; } for (const k of kids) { let r = ""; try { r = k.role(); } catch (x) {} if (r === "AXWebArea" || r === "AXToolbar") continue; if (r === "AXButton" && /^(OK|Close|Allow)$/.test(k.name() || k.title() || "")) return k; const f = find(k, d + 1); if (f) return f; } return null; };
+            for (const w of p.windows()) { const b = find(w, 1); if (b) { hit("press " + b.name(), () => { b.actions.byName("AXPress").perform(); return 1; }); break; } }
+            delay(1); hit("script after", () => js(mine().tabs[0], "document.title + document.body.innerText"));'
+          bash run.sh "confirm from a script" 12 'const w = mine(); while (w.tabs.length > 1) w.tabs[1].close(); const t = w.tabs[0]; go(t, "/plain"); hit("confirm", () => js(t, "String(confirm(\"From a script?\"))"));'
+          bash run.sh "close a tab that asks" 15 'const w = mine(); hit("another", () => { w.tabs.push(app.Tab({ url: B + "/two" })); return w.tabs.length; }); hit("close", () => { w.tabs[0].close(); return 1; }); delay(1); hit("urls", () => w.tabs.url());'
+      - name: Keep
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial
+          path: ${{ runner.temp }}/t/
+          retention-days: 2
+
+  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    if: false
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7

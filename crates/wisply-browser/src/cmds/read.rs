@@ -225,6 +225,12 @@ pub(super) fn upload(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 
 pub(super) fn viewport(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let (w, h) = (num(a, "width"), num(a, "height"));
+    if tab.theirs.load(SeqCst) {
+        return Err(format!(
+            "{} is in a window of yours, which keeps its size -> try: wisply open <url> --new",
+            tab.name()
+        ));
+    }
     if !b.use_cdp {
         let to = if w == 0.0 { crate::SIZE } else { (w, h) };
         b.resize(tab, to.0, to.1);
@@ -299,6 +305,9 @@ pub(super) fn clip_shot(b: &Browser, tab: &Arc<Tab>, r: &str, quality: f64) -> O
 }
 
 pub(super) fn pdf(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if b.is_safari() {
+        return Err(format!("Safari makes a pdf only from its own menu (File > Export as PDF) {USE_BRAVE}"));
+    }
     if !b.use_cdp {
         return Err(format!("pdf needs the Windows engine -> try: {}", &USE_BRAVE[8..]));
     }
@@ -308,7 +317,31 @@ pub(super) fn pdf(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     Ok(json!({"out": "ok", "data": r.get("data").cloned().unwrap_or(Value::Null)}))
 }
 
+/// Safari shows a site's cookies to nobody but the page, and the page does not see the ones meant for its server alone.
+fn page_cookies(b: &Browser, tab: &Tab, url: &str) -> Out {
+    let (at, page) = (crate::url::host(url), crate::url::host(&tab.url()));
+    if at != page {
+        return Err(format!("Safari shows the cookies of the open page only -> try: wisply open {}", short(url, 80)));
+    }
+    let said = b.call(tab, "dom.js", json!(["document.cookie"]), CALL_MS)?;
+    let rows: Vec<Value> = said
+        .as_str()
+        .unwrap_or("")
+        .split("; ")
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(name, value)| {
+            json!({"name": name, "value": value, "domain": at, "path": "/", "session": true, "httpOnly": false,
+                   "secure": url.starts_with("https:")})
+        })
+        .collect();
+    Ok(json!({"out": "ok", "url": url, "cookies": rows}))
+}
+
 pub(super) fn cookies(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
+    if b.is_safari() {
+        let url = if s(a, "url").is_empty() { tab.url() } else { s(a, "url").to_string() };
+        return page_cookies(b, tab, &url);
+    }
     if !b.use_cdp {
         return Err(format!("cookies need the Windows engine -> try: {}", &USE_BRAVE[8..]));
     }

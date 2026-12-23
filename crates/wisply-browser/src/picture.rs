@@ -13,6 +13,33 @@ pub fn within([x, y, w, h]: Area, (view_w, view_h): (f64, f64)) -> Option<Area> 
     (wide >= 1.0 && high >= 1.0).then_some([left, top, wide, high])
 }
 
+/// Where `area` of a page in Safari is in a picture of its whole window that is `wide` pixels wide. `size` is the page's
+/// width and height, then the window's. The page fills the window from the lower right corner: the toolbar is above it,
+/// perhaps the sidebar left of it.
+#[cfg(any(target_os = "macos", test))]
+pub fn cut([inner_w, inner_h, outer_w, outer_h]: [f64; 4], wide: f64, area: Option<Area>) -> Area {
+    let zoom = zoom(inner_w, outer_w);
+    let scale = wide / outer_w.max(1.0);
+    let [x, y, w, h] = area.unwrap_or([0.0, 0.0, inner_w, inner_h]).map(|v| v * zoom);
+    let (left, top) = (outer_w - inner_w * zoom, outer_h - inner_h * zoom);
+    [left + x, top + y, w, h].map(|v| (v * scale).round().max(0.0))
+}
+
+/// How far the user enlarged the page. Safari does not say it, but it has only these steps.
+#[cfg(any(target_os = "macos", test))]
+fn zoom(inner_w: f64, outer_w: f64) -> f64 {
+    const STEPS: [f64; 10] = [0.5, 0.75, 0.85, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+    let is = outer_w / inner_w.max(1.0);
+    STEPS.into_iter().find(|step| (is - step).abs() < step * 0.003).unwrap_or(1.0)
+}
+
+/// The width of a PNG picture, from its first bytes.
+#[cfg(any(target_os = "macos", test))]
+pub fn png_width(png: &[u8]) -> Option<f64> {
+    let side = png.starts_with(b"\x89PNG").then(|| png.get(16..20))??;
+    side.try_into().ok().map(|bytes| f64::from(u32::from_be_bytes(bytes)))
+}
+
 #[cfg(target_os = "linux")]
 pub fn take(view: &WebView, area: Option<Area>, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
     use cairo::{Content, Context, Surface};
@@ -71,7 +98,27 @@ pub fn take(view: &WebView, area: Option<Area>, done: impl FnOnce(Result<Vec<u8>
 
 #[cfg(test)]
 mod tests {
-    use super::within;
+    use super::{cut, png_width, within};
+
+    #[test]
+    fn the_page_is_cut_out_of_the_picture_of_its_window() {
+        let size = [1280.0, 800.0, 1280.0, 892.0];
+        assert_eq!(cut(size, 2560.0, None), [0.0, 184.0, 2560.0, 1600.0]);
+        assert_eq!(cut(size, 1280.0, Some([10.0, 20.0, 30.0, 40.0])), [10.0, 112.0, 30.0, 40.0]);
+        // The sidebar takes 200 pixels on the left.
+        assert_eq!(cut([1080.0, 800.0, 1280.0, 892.0], 1280.0, None), [200.0, 92.0, 1080.0, 800.0]);
+        // The user reads at 125 %.
+        assert_eq!(cut([1024.0, 640.0, 1280.0, 892.0], 1280.0, None), [0.0, 92.0, 1280.0, 800.0]);
+    }
+
+    #[test]
+    fn a_picture_says_how_wide_it_is() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend([0, 0, 5, 0, 0, 0, 3, 32]);
+        assert_eq!(png_width(&png), Some(1280.0));
+        assert_eq!(png_width(b"no picture"), None);
+        assert_eq!(png_width(b"\x89PNG"), None);
+    }
 
     #[test]
     fn only_what_is_in_view_gets_into_the_picture() {
