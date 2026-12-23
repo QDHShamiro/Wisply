@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use wisply_core::{Call, Fail};
 
 use super::ctx::Ctx;
+use super::hosts::SAFARI;
 use super::routines::{align, build, step_line};
 use super::system::run_one;
 use super::words::{best_only, terms, tiers};
@@ -28,6 +29,8 @@ const TAIL: usize = 180;
 const BLOCKED: &str = "_blocked";
 /// A run takes about a minute. Where every step ends at its own time limit it took far over ten.
 const LIMIT: Duration = Duration::from_secs(240);
+/// Every look into a page of Safari goes through macOS and takes many times as long.
+const SAFARI_LIMIT: Duration = Duration::from_secs(600);
 /// Every row the moment it is there: the last one shows where a run hangs.
 pub const LOG: &str = "selftest.log";
 /// The whole answers of the failed rows. A row itself has room for the start of one.
@@ -41,6 +44,7 @@ pub struct Run<'a> {
     total: usize,
     began: Instant,
     left_out: usize,
+    pub safari: bool,
 }
 
 pub fn once(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> (String, bool) {
@@ -71,7 +75,7 @@ impl<'a> Run<'a> {
     pub fn new(d: &'a Daemon, ctx: &'a mut Ctx) -> Run<'a> {
         let _ = fs::remove_file(d.home.join(LOG));
         let _ = fs::remove_file(d.home.join(FAILS));
-        Run { d, ctx, rows: Vec::new(), passed: 0, total: 0, began: Instant::now(), left_out: 0 }
+        Run { d, ctx, rows: Vec::new(), passed: 0, total: 0, began: Instant::now(), left_out: 0, safari: false }
     }
 
     fn append(&self, file: &str, text: &str) {
@@ -89,8 +93,12 @@ impl<'a> Run<'a> {
         self.rows.push(line);
     }
 
+    fn limit(&self) -> Duration {
+        if self.safari { SAFARI_LIMIT } else { LIMIT }
+    }
+
     fn late(&mut self) -> bool {
-        let late = self.began.elapsed() > LIMIT;
+        let late = self.began.elapsed() > self.limit();
         self.left_out += usize::from(late);
         late
     }
@@ -138,6 +146,20 @@ impl<'a> Run<'a> {
         self.record(name, good, t.elapsed().as_millis(), &out);
     }
 
+    /// What this browser cannot do counts neither way, as long as its answer says so and names another way.
+    pub fn cannot(&mut self, name: &str, words: &[&str], says: &str) {
+        if self.late() {
+            return;
+        }
+        let t = Instant::now();
+        let (out, err) = once(self.d, self.ctx, &argv(words));
+        if err && out.contains(says) && out.contains("-> try:") {
+            self.row(format!("NOT  {name:<26} | {}", one_line(&out, TAIL)));
+        } else {
+            self.record(name, false, t.elapsed().as_millis(), &out);
+        }
+    }
+
     pub fn diag(&mut self, words: &[&str]) {
         let (out, _) = once(self.d, self.ctx, &argv(words));
         self.row(format!("DIAG {:<26} | {}", words[0], one_line(&out, 300)));
@@ -149,7 +171,7 @@ impl<'a> Run<'a> {
 
     fn finish(mut self) -> String {
         if self.left_out > 0 {
-            let why = format!("{} s are over, {} checks were left out", LIMIT.as_secs(), self.left_out);
+            let why = format!("{} s are over, {} checks were left out", self.limit().as_secs(), self.left_out);
             self.record("time limit", false, self.began.elapsed().as_millis(), &why);
         }
         self.rows.push(format!("{}/{} passed", self.passed, self.total));
@@ -212,13 +234,19 @@ pub fn selftest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
                 "no browser connected: wisply setup"
             };
             r.skip(&format!("browser tests ({how})"));
-        } else if let Err(f) = super::web::ensure_host(d) {
-            // Without this each of the steps below would wait for a browser again.
-            r.check("a browser starts", |_, _| (false, f.text()));
         } else {
-            let srv = serve::Server::start(serve::Site::Fixture).map_err(|e| Fail::new(format!("test server: {e}")))?;
-            let decoy = web::browser(&mut r, &srv);
-            web2::browser(&mut r, &srv, &decoy);
+            match super::web::ensure_host(d) {
+                // Without this each of the steps below would wait for a browser again.
+                Err(f) => r.check("a browser starts", |_, _| (false, f.text())),
+                Ok(host) => {
+                    r.row(format!("IN   {}", host.brand));
+                    r.safari = host.brand == SAFARI;
+                    let srv = serve::Server::start(serve::Site::Fixture)
+                        .map_err(|e| Fail::new(format!("test server: {e}")))?;
+                    let decoy = web::browser(&mut r, &srv);
+                    web2::browser(&mut r, &srv, &decoy);
+                }
+            }
         }
     }
     #[cfg(windows)]

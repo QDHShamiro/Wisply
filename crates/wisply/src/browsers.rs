@@ -55,6 +55,9 @@ const WRAPPERS: &[&str] = &["cmd", "conhost", "sh", "bash", "wisply", "wisply-fu
 const DEFAULT_PAGE: &str = "chrome://extensions/";
 /// Firefox and its forks load an unpacked add-on here ("Load Temporary Add-on").
 pub const GECKO_PAGE: &str = "about:debugging#/runtime/this-firefox";
+/// Safari takes no extension from Wisply. What it wants instead, one time.
+pub const SAFARI_ONCE: &str = "once in Safari: Settings > Advanced > \"Show features for web developers\", then Settings > \
+     Developer > \"Allow JavaScript from Apple Events\"; macOS asks once whether Wisply may control Safari";
 
 const BUILTIN: &[Browser] = &[
     Browser {

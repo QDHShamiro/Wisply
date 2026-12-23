@@ -41,11 +41,14 @@ do. If you measure something different on your computer, please open an issue wi
 
 ## What Wisply cannot do
 
-- Firefox has no `debugger` extension API: clicks and keys there are page events, not real input, and pdf, net,
-  console, viewport, dialog, drag and proof video need a Chromium browser. No Safari, no iPhone.
-- macOS and Linux have had less real-world use than Windows. The selftest has 181 checks on Windows and 153 on macOS and
-  Linux. Every change is tested with Chrome on Windows and Linux. On macOS it is tested with Wisply's own browser only,
-  which passes 146 of 151, because Chrome does not answer on GitHub's Macs.
+- Firefox has no `debugger` extension API: clicks and keys there are page events, not real input, and a few pages tell
+  the two apart. No iPhone.
+- Safari (macOS) is steered through Apple's own scripting: no `pdf`, no embedded frames from another site, no taking
+  logins over, and `cookies` shows only what the page itself may see.
+- macOS and Linux have had less real-world use than Windows. The selftest has 180 checks for the web and
+  29 more for Windows apps. Brave, Chrome, Edge, Opera, Vivaldi and Firefox pass all of the web checks on Windows, Brave
+  and Firefox on Linux, and Wisply's own browser on all three systems. Safari passes the 177 that Apple's scripting allows. Chrome is not tested on macOS, because it does not
+  answer on GitHub's Macs.
 - On macOS keys go to the app in front. Clicks and typing that reach an app in the background work on Windows.
 - Under Wayland the basics work, but filming a window needs X11. OCR on Linux needs tesseract.
 - Apps running as administrator only take input when the terminal runs as administrator too.

@@ -1,5 +1,7 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+mod safari;
 #[cfg(not(windows))]
 mod webkit;
 #[cfg(not(windows))]

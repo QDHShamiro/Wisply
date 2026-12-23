@@ -171,19 +171,21 @@ async function openTab(a, tab) {
 }
 
 // `open` answers about 2 s after it was asked, however lively the page is, but gives it 0.4 s after it could be read.
-const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 600;
+const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 400, OTHERS_MS = 150;
 
-// A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while.
+// A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while,
+// shorter when only other servers still have to answer.
 // Without chrome.debugger nobody sees what it fetches, so such a browser gives it 150 ms.
 async function calmOnOpen(tabId, spent) {
   const max = Math.max(LEAST_MS, Math.min(SETTLE_MAX_MS, OPEN_MS - spent));
+  const { url } = await chrome.tabs.get(tabId);
   let ms = 0, changed = false;
   for (;;) {
     const calm = await page(tabId, "act.settle", [300, max - ms, 0, C.CDP ? 50 : 150, true], 0, 8000).catch(() => null);
     if (!calm) return null;
     ms += calm.ms;
     changed = changed || calm.changed;
-    if (ms >= Math.min(max - 30, FETCHING_MS) || !C.busy(tabId)) return { ms, changed, max };
+    if (ms >= Math.min(max - 30, FETCHING_MS) || !C.busy(tabId, ms < OTHERS_MS ? null : url)) return { ms, changed, max };
   }
 }
 
@@ -495,6 +497,14 @@ chrome.alarms.onAlarm.addListener(() => {
   C.sweep();
   if (!port) connect();
 });
+
+// Firefox: a new version waits until no page is in use, because a reload takes our functions away from under the page.
+if (!C.CDP && chrome.runtime.onUpdateAvailable) {
+  chrome.runtime.onUpdateAvailable.addListener(function renew() {
+    if (C.idle()) chrome.runtime.reload();
+    else setTimeout(renew, 5000);
+  });
+}
 
 const ready = T.restore();
 chrome.runtime.onStartup.addListener(async () => {

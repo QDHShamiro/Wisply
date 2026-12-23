@@ -49,7 +49,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         ui (a window: projects, notes, to-dos, graph, what each session does)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
-browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
+browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|safari|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
         browser list (every known browser and where it is) | browser add <name> <program> [extensions-page] (any other Chromium browser, see docs/browsers.md)
         login [url] (signs in from the vault, or opens the window so you sign in once and Wisply keeps it) | login list | login sync (copies every login from your open browser at once) | login forget <site> | login import [passwords.csv] (no file: your newest browser password export in Downloads) | login copy <url> (takes the cookies from your open browser)
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)

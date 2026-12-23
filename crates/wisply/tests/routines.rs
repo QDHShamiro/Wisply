@@ -213,8 +213,14 @@ fn a_skill_that_fits_better_hides_a_weaker_saved_script() {
     home.run(&["suggest", &json!({"prompt": "Zaehle die Zeilen der Datei vom Monat 2026-10"}).to_string()]);
     let (_, out) =
         home.run(&["codemode", "await wisply`ping`;\nawait wisply`ping`;\nreturn 'zeilen datei ' + \"2026-10\""]);
-    assert!(out.contains("saved as routine"), "{out}");
-    let ask = json!({"prompt": "Wo liegt die Datei laden-b.csv vom Monat 2026-11 hier im Ordner"}).to_string();
+    let name = out.split("saved as routine ").nth(1).and_then(|s| s.split_whitespace().next()).expect("a saved name");
+    let ask = json!({"prompt": "Zaehle die Zeilen der Datei vom Monat 2026-09"}).to_string();
+    let (_, offered) = home.run(&["suggest", &ask]);
+    assert!(!offered.contains("saved the script"), "saved by itself and never run again: {offered}");
+    let (c, out) = home.run(&["run", name, "month=2026-11"]);
+    assert_eq!(c, 0, "{out}");
+    let ask = "Suche die Datei mit den Zeilen vom Monat 2026-11: wo liegt laden-b.csv, in welchem Ordner";
+    let ask = json!({"prompt": ask}).to_string();
     let (_, offered) = home.run(&["suggest", &ask]);
     assert!(offered.contains("wisply run find-file") && !offered.contains("saved the script"), "{offered}");
     let ask = json!({"prompt": "Zaehle die Zeilen der Datei vom Monat 2026-12"}).to_string();
