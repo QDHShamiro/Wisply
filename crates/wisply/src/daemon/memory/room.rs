@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wisply_core::{Fail, local_now, local_parts, stamp_secs};
 
 pub const DEFAULT_SPAN: &str = "7";
-const USAGE: &str = "wisply board headroom [today|<days>|all]";
+const USAGE: &str = "wisply board headroom [today|<days>|all] [--text]";
 const LOGS: [&str; 2] = ["log.1.jsonl", "log.jsonl"];
 const SAVING: [&str; 3] = ["cut", "stub", "junk"];
 /// Acts that leave a long output whole: on purpose (exact, own), with no shorter form (same), out of time (slow) or as
@@ -177,6 +177,68 @@ pub fn board(home: &Path, span: &str) -> Result<Value, Fail> {
     Ok(view(&read(&home.join("headroom"), since, off), span, since, off))
 }
 
+/// `wisply board headroom --text`: the saving and the cap in three readable lines.
+pub fn text(home: &Path, span: &str) -> Result<String, Fail> {
+    let v = board(home, span)?;
+    let state = crate::kept::state(home);
+    Ok(said(&v, &fs::read_to_string(state.join("focus.json")).ok().and_then(|t| serde_json::from_str(&t).ok())))
+}
+
+fn said(v: &Value, brake: &Option<Value>) -> String {
+    let n = |k: &str| v[k].as_u64().unwrap_or(0);
+    let span = match v["span"].as_str().unwrap_or("") {
+        "all" => "all time".to_string(),
+        "today" => "today".to_string(),
+        d => format!("last {d} days"),
+    };
+    let pct = (n("saved") * 100).checked_div(n("in")).unwrap_or(0);
+    let mut out = vec![format!(
+        "headroom, {span}: {} outputs squeezed, {} -> {} chars, ~{} tokens kept out of the context ({pct} %)",
+        n("squeezed"),
+        commas(n("in")),
+        commas(n("out")),
+        commas(n("tokens"))
+    )];
+    let tools: Vec<String> = v["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(4)
+        .map(|t| format!("{} ~{}", t["name"].as_str().unwrap_or("?"), commas(t["tokens"].as_u64().unwrap_or(0))))
+        .collect();
+    if !tools.is_empty() {
+        out.push(format!("by tool: {}", tools.join(", ")));
+    }
+    let level = brake.as_ref().and_then(|b| b["level"].as_u64()).unwrap_or(0) as u8;
+    let cap = crate::kept::cap(level).map_or("off".to_string(), |c| format!("{} chars", commas(c as u64)));
+    let rereads = brake.as_ref().map_or(String::new(), |b| {
+        format!(
+            ", {} of {} capped outputs read again in full",
+            b["reread"].as_u64().unwrap_or(0),
+            b["capped"].as_u64().unwrap_or(0)
+        )
+    });
+    out.push(format!(
+        "cap level {level} ({cap}){rereads}; reloads {} %, holdouts {}, errors {}",
+        n("reload_pct"),
+        n("holdouts"),
+        n("errors")
+    ));
+    out.join("\n")
+}
+
+fn commas(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +312,18 @@ mod tests {
         assert!(since_ms("0", 10, 0).is_err() && since_ms("week", 10, 0).is_err());
         assert_eq!(stamp_of(r#"{"t":1793421188514,"sid":"x"}"#), Some(1_793_421_188_514));
         assert_eq!(stamp_of(r#"{"sid":"x"}"#), None);
+    }
+
+    #[test]
+    fn the_text_view_reads_like_a_sentence() {
+        let v = json!({"span": "7", "squeezed": 3, "in": 40_000, "out": 10_000, "saved": 30_000, "tokens": 7_500,
+                       "reload_pct": 4, "holdouts": 1, "errors": 0,
+                       "tools": [{"name": "Bash", "tokens": 7_000}, {"name": "Grep", "tokens": 500}]});
+        let text = said(&v, &Some(json!({"level": 1, "capped": 30, "reread": 2})));
+        assert!(text.contains("last 7 days: 3 outputs squeezed, 40,000 -> 10,000 chars, ~7,500 tokens"), "{text}");
+        assert!(text.contains("(75 %)") && text.contains("by tool: Bash ~7,000, Grep ~500"), "{text}");
+        assert!(text.contains("cap level 1 (8,000 chars), 2 of 30 capped outputs read again in full"), "{text}");
+        assert!(said(&v, &None).contains("cap level 0 (4,000 chars); reloads 4 %"));
+        assert!(said(&v, &Some(json!({"level": 3}))).contains("cap level 3 (off)"));
     }
 }

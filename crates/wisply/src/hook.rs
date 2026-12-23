@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wisply_proto::home;
-use wisply_squeeze::{SHORT_CHARS, Squeezed, apply, commas, extract, squeeze_command, squeeze_tool};
+use wisply_squeeze::{SHORT_CHARS, Squeezed, apply, commas, extract, focus, squeeze_command, squeeze_tool, terms};
 
 const MIN_CHARS: usize = SHORT_CHARS;
 const TEXT_TOOLS: [&str; 3] = ["Grep", "WebSearch", "WebFetch"];
@@ -218,15 +218,21 @@ fn handle(mut event: Value, paths: &Paths, started: Instant, budget: Duration) -
     } else if TEXT_TOOLS.contains(&tool) {
         text_tool(&mut event, tool, paths, started + budget, &mut entry)?
     } else {
-        if let Some(name) = kept_ref(&event["tool_input"].to_string()) {
+        let input = event["tool_input"].to_string();
+        if let Some(name) = kept_ref(&input) {
             entry.insert("act".into(), json!("reload"));
             entry.insert("ref".into(), json!(name));
+            entry.insert("whole".into(), json!(crate::kept::whole(&input)));
         }
         None
     };
     if picked > 0 {
         entry.insert("spark".into(), json!(picked));
         entry.entry("act").or_insert_with(|| json!("spark"));
+    }
+    if entry.get("act").is_some_and(|a| a == "cut") {
+        entry.insert("cwd".into(), json!(event["cwd"].as_str().unwrap_or_default()));
+        entry.insert("what".into(), json!(crate::kept::what(tool, &event["tool_input"])));
     }
     let entry = entry.contains_key("act").then(|| {
         entry.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
@@ -270,6 +276,7 @@ fn bash(
     }
     if let Some(name) = kept_ref(cmd) {
         entry.insert("ref".into(), json!(name));
+        entry.insert("whole".into(), json!(crate::kept::whole(cmd)));
         return act(entry, "reload");
     }
     if let Some((kept, why)) = untouchable(cmd) {
@@ -326,7 +333,10 @@ fn text_tool(
     let Some(text) = extract(tool, &event["tool_response"]) else { return act(entry, "shape") };
     let chars = text.chars().count();
     entry.insert("in".into(), json!(chars));
-    if kept_ref(&event["tool_input"].to_string()).is_some() {
+    let input = event["tool_input"].to_string();
+    if let Some(name) = kept_ref(&input) {
+        entry.insert("ref".into(), json!(name));
+        entry.insert("whole".into(), json!(crate::kept::whole(&input)));
         return act(entry, "reload");
     }
     if chars <= MIN_CHARS {
@@ -349,14 +359,22 @@ fn cut(
     tool: &str,
     paths: &Paths,
     entry: &mut Map<String, Value>,
-    s: Squeezed,
+    mut s: Squeezed,
     chars: usize,
 ) -> Result<Option<String>, String> {
     let name =
         format!("hr-{:010x}", quick(&[event["tool_use_id"].as_str().unwrap_or_default(), s.plain.as_str()]) >> 24);
     let file = paths.out.join(format!("{name}.txt"));
+    let focused = crate::kept::cap(crate::kept::level(&paths.state)).and_then(|cap| {
+        let intent = crate::kept::intent(tool, &event["tool_input"]);
+        let f = focus(&s.body, &intent, cap)?;
+        entry.insert("focus".into(), json!(f.hits));
+        (s.body, s.lines_out, s.chars_out) = (f.body, f.lines_out, f.chars_out);
+        Some(rest_hint(&name, &intent))
+    });
     let top = top(&s, &file);
-    let small = top.chars().count() + s.chars_out;
+    let bottom = focused.unwrap_or_default();
+    let small = top.chars().count() + s.chars_out + bottom.chars().count();
     if small >= chars {
         return act(entry, "same");
     }
@@ -369,10 +387,11 @@ fn cut(
     keep(&paths.out, &file, &s.plain).map_err(|e| format!("cannot keep the full output ({e})"))?;
     entry.insert("act".into(), json!("cut"));
     let mut updated = event["tool_response"].take();
+    let shown = top + &s.body + &bottom;
     if tool == "Bash" {
-        updated["stdout"] = Value::String(top + &s.body);
+        updated["stdout"] = Value::String(shown);
     } else {
-        apply(tool, &mut updated, &(top + &s.body));
+        apply(tool, &mut updated, &shown);
     }
     Ok(Some(answer(updated)))
 }
@@ -400,6 +419,15 @@ pub fn answer(mut updated: Value) -> String {
 /// Every tenth session gets its outputs whole, to compare the same work with and without the cuts.
 pub fn held(event: &Value) -> bool {
     fnv(&[event["session_id"].as_str().unwrap_or_default()]).is_multiple_of(HOLDOUT_EVERY)
+}
+
+/// The last line of a capped output: how to get the rest without reading it all.
+fn rest_hint(name: &str, intent: &str) -> String {
+    let words: Vec<String> = terms(intent).into_iter().take(3).collect();
+    let grep = if words.is_empty() { "error".to_string() } else { words.join("|") };
+    format!(
+        "\nwisply capped this to the parts that fit the call; the rest: wisply more {name} --grep \"{grep}\" or wisply more --search \"words\""
+    )
 }
 
 fn keep(dir: &Path, file: &Path, text: &str) -> io::Result<()> {
@@ -519,6 +547,7 @@ fn tidy(paths: &Paths) {
     }
     let _ = fs::create_dir_all(&paths.state);
     let _ = fs::write(&mark, b"");
+    crate::kept::brake(&paths.state);
     let Ok(dir) = fs::read_dir(&paths.out) else { return };
     let mut files: Vec<(SystemTime, u64, PathBuf)> = dir
         .flatten()

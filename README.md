@@ -514,12 +514,21 @@ file shows at most 6 hits plus `+N more`, and hits with an error word are never 
 WebSearch summary loses cookie banners, sign-in and footer lines, repeated lines and `utm_` tracking parameters; link
 lists keep every link once. All of it is again one `wisply more` away.
 
+What is still longer than 8,000 characters after that is capped: the top, every line with an error, the end and the parts
+that fit the words of the call stay (about 4,000 characters), each gap says how many lines it hides. Wisply counts how
+often the whole text is asked for after a cap. More than 15 % in a week doubles the cap, up to switching it off; below
+5 % it goes back. `wisply board headroom --text` shows the saving and the cap in three lines.
+
 The model gets that short version and a name for the full text. One command shows any part of it again:
 
 ```
 wisply more hr-3fa91c04de --grep "panicked"
 wisply more hr-3fa91c04de --lines 400-440
+wisply more --search "connection refused"
 ```
+
+`--search` looks through everything that was kept in this project (`--session` only this chat, `--all` everywhere), also
+through long pages from `wisply read`. After a compaction the chat gets a list of its newest kept outputs.
 
 - **Nothing is lost.** The full output is saved in `~/.wisply/headroom/out`.
 - **Honest numbers.** Every tenth session gets its output and files uncut on purpose, so you can compare the same work

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use wisply_proto::{Conn, Reply, Request};
 
+#[path = "aim.rs"]
+mod aim;
 #[path = "brief.rs"]
 mod brief;
 #[path = "filelock.rs"]
@@ -20,6 +22,9 @@ mod hook;
 mod hookform;
 #[path = "junk.rs"]
 mod junk;
+#[allow(dead_code)] // the resume, the status line and `read` use the rest in wisply-full
+#[path = "kept.rs"]
+mod kept;
 #[path = "more.rs"]
 mod more;
 #[path = "peek.rs"]
@@ -99,8 +104,15 @@ fn runs_in_full(first: &str, raw: &[String]) -> bool {
         || (first.ends_with(".json") && second == Some(GECKO_ID))
         || raw.iter().any(|a| a == "--env")
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
+        // The search over kept outputs needs SQLite, which only wisply-full carries.
+        || (first == "more" && crate::search_wanted(raw))
         // `rc --here` restarts the Claude above this process, which the daemon cannot see.
         || (first == "rc" && raw.iter().any(|a| a == "--here"))
+}
+
+/// `wisply more --search "words"` (or `-s`): the search over kept outputs.
+pub fn search_wanted(raw: &[String]) -> bool {
+    raw.iter().any(|a| a == "--search" || a == "-s" || a.starts_with("--search="))
 }
 
 /// Both binaries carry the same version, so a bare `wisply version` needs no start of wisply-full.

@@ -1,6 +1,6 @@
 use crate::junk::{self, Junk};
 use crate::readstate::{Seen, Table, append, load, normal, now_s, record, stat, state_file, valid};
-use crate::readview::{BIG_LINES, cut_view, json_like, json_view, stays_whole};
+use crate::readview::{BIG_LINES, cut_view, fit_view, json_like, json_view, stays_whole};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -98,14 +98,17 @@ enum Verdict {
     Pass,
     Stub(String, String),
     Cut(String, String),
+    /// The parts of a handwritten file that fit the task.
+    Fit(String, String),
     Junk(String, Option<String>),
-    /// The first look at a file since its text was cut, with the name of that text.
-    Back(String),
+    /// The first look at a file since its text was cut, with the name of that text and whether all of it was read.
+    Back(String, bool),
 }
 
 struct View<'a> {
     state: &'a Path,
     who: &'a Reader,
+    event: &'a Value,
     path: &'a str,
     start: u64,
     count: u64,
@@ -194,14 +197,14 @@ fn decide(v: &View) -> Verdict {
     };
     let table = load(&v.who.table);
     match (judge(v, &path, &table, (size, mtime), kind), table.kept.get(&path)) {
-        (Verdict::Pass, Some(name)) => back(&v.who.table, &path, name),
+        (Verdict::Pass, Some(name)) => back(&v.who.table, &path, name, v.asked),
         (verdict, _) => verdict,
     }
 }
 
-fn back(file: &Path, path: &str, name: &str) -> Verdict {
+fn back(file: &Path, path: &str, name: &str, whole: bool) -> Verdict {
     append(file, &[format!("K\t{path}")]);
-    Verdict::Back(name.to_string())
+    Verdict::Back(name.to_string(), whole)
 }
 
 fn judge(v: &View, path: &str, table: &Table, (size, mtime): (u64, u64), kind: Option<Junk>) -> Verdict {
@@ -217,7 +220,9 @@ fn judge(v: &View, path: &str, table: &Table, (size, mtime): (u64, u64), kind: O
     {
         if seen.cut {
             append(file, &[record(path, v.start, v.count, &fresh(false, now))]);
-            return Verdict::Pass;
+            // A part of it may have been read in between, which took the note of the cut away.
+            let name = if v.whole && !v.paged { keep(v.state, path, v.content) } else { None };
+            return name.map_or(Verdict::Pass, |name| back(file, path, &name, true));
         }
         if !v.who.stubs || v.content.len() < MIN_STUB_CHARS {
             return Verdict::Pass;
@@ -239,18 +244,19 @@ fn judge(v: &View, path: &str, table: &Table, (size, mtime): (u64, u64), kind: O
         append(file, &[record(path, v.start, v.count, &fresh(true, now))]);
         return Verdict::Junk(rarely_read(v, kind, &name), Some(name));
     }
-    if untouched && let Some((view, name)) = big_view(v, path) {
+    let view = if untouched { big_view(v, path).or_else(|| fitting(v, path)) } else { None };
+    if let Some((verdict, name)) = view {
         let mut rows = vec![record(path, v.start, v.count, &fresh(!v.who.held, now))];
         rows.extend((!v.who.held).then(|| format!("K\t{path}\t{name}")));
         append(file, &rows);
-        return Verdict::Cut(view, name);
+        return verdict;
     }
     append(file, &[record(path, v.start, v.count, &fresh(v.paged, now))]);
     Verdict::Pass
 }
 
 /// A big whole file: JSON keeps its errors and outliers, a log or a generated file its top, outline and end.
-fn big_view(v: &View, path: &str) -> Option<(String, String)> {
+fn big_view(v: &View, path: &str) -> Option<(Verdict, String)> {
     let json = json_like(v.content);
     if !v.whole || v.content.len() <= BIG_CHARS || !(json || v.count as usize >= BIG_LINES) {
         return None;
@@ -262,7 +268,19 @@ fn big_view(v: &View, path: &str) -> Option<(String, String)> {
     let name = keep(v.state, path, v.content)?;
     let view = json.then(|| json_view(v.content, &name)).flatten();
     let view = view.or_else(|| if whole { None } else { cut_view(v.content, &name) })?;
-    Some((view, name))
+    Some((Verdict::Cut(view, name.clone()), name))
+}
+
+/// A big handwritten file: the parts that fit the task, as long as the agents get along with them.
+fn fitting(v: &View, path: &str) -> Option<(Verdict, String)> {
+    if !v.whole || v.paged || json_like(v.content) || !stays_whole(path, v.content) {
+        return None;
+    }
+    let cap = crate::kept::fit_cap(v.state).filter(|cap| v.content.len() > *cap)?;
+    let words = crate::aim::words(v.event)?;
+    let name = keep(v.state, path, v.content)?;
+    let view = fit_view(v.content, &words, cap, &name, v.event["tool_name"] == "Read")?;
+    Some((Verdict::Fit(view, name.clone()), name))
 }
 
 pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>) -> Option<String> {
@@ -282,14 +300,16 @@ pub fn post_tool(state: &Path, event: &mut Value, entry: &mut Map<String, Value>
         }
         _ => return None,
     };
+    let kind = if matches!(replacement, Verdict::Fit(..)) { "fit" } else { kind };
     let (text, name, act) = match replacement {
         Verdict::Stub(t, n) => (t, Some(n), "stub"),
-        Verdict::Cut(t, n) => (t, Some(n), if who.held { "holdout" } else { "cut" }),
+        Verdict::Cut(t, n) | Verdict::Fit(t, n) => (t, Some(n), if who.held { "holdout" } else { "cut" }),
         Verdict::Junk(t, n) => (t, n, "junk"),
-        Verdict::Back(n) => {
+        Verdict::Back(n, whole) => {
             entry.insert("act".into(), json!("reload"));
             entry.insert("in".into(), json!(chars));
             entry.insert("ref".into(), json!(n));
+            entry.insert("whole".into(), json!(whole));
             return None;
         }
         Verdict::Pass => return None,
@@ -327,7 +347,7 @@ fn read(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
     let total = file["totalLines"].as_u64().unwrap_or(count);
     let asked = !ranged && start == 1;
     let whole = asked && total == count;
-    Some(decide(&View { state, who, path, start, count, content, whole, asked, total, paged: false }))
+    Some(decide(&View { state, who, event, path, start, count, content, whole, asked, total, paged: false }))
 }
 
 fn resolve(token: &str, cwd: &str) -> String {
@@ -362,7 +382,7 @@ fn again(who: &Reader, paths: &[String]) -> Option<Verdict> {
         return None;
     }
     let table = load(&who.table);
-    paths.iter().find_map(|path| Some(back(&who.table, path, table.kept.get(path)?)))
+    paths.iter().find_map(|path| Some(back(&who.table, path, table.kept.get(path)?, false)))
 }
 
 fn bash(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
@@ -375,7 +395,7 @@ fn bash(state: &Path, event: &Value, who: &Reader) -> Option<Verdict> {
     let path = resolve(&token, event["cwd"].as_str().unwrap_or_default());
     let (count, paged) = (stdout.lines().count() as u64, event["tool_response"]["persistedOutputPath"].is_string());
     let (path, start, content, total) = (path.as_str(), 1, stdout, count);
-    Some(decide(&View { state, who, path, start, count, content, whole: true, asked: true, total, paged }))
+    Some(decide(&View { state, who, event, path, start, count, content, whole: true, asked: true, total, paged }))
 }
 
 #[cfg(test)]

@@ -105,6 +105,9 @@ fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &
     }
 }
 
+/// How many kept outputs of the session the resume after a compact lists.
+const RESUME_KEPT: usize = 8;
+
 pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     if !config::on(&config::load(&d.home), "memory") {
         return Ok(String::new());
@@ -134,7 +137,9 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
             None => text,
         }
         .lines()
-        .chain(start_rules(d))
+        .map(str::to_string)
+        .chain(crate::kept::resume_lines(&crate::kept::state(&d.home), &sid, RESUME_KEPT))
+        .chain(start_rules(d).into_iter().map(str::to_string))
         .collect::<Vec<_>>()
         .join(
             "

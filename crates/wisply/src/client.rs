@@ -81,6 +81,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     }
     let rest = &args[1.min(args.len())..];
     Some(match first {
+        "more" if crate::search::wanted(rest) => crate::search::run(home, rest),
         "more" => crate::more::run(home, rest),
         "peek" => crate::peek::run(rest),
         "progress" => crate::progress::run(home, rest),
