@@ -7,6 +7,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- Outputs that are still longer than 8,000 characters after shortening are capped to about 4,000: the top, the end, every
+  line with an error and the parts that fit the words of the call. If the whole text is asked for again too often, the cap
+  doubles by itself. `wisply board headroom --text` shows how it is doing.
+- `wisply more --search "words"` searches all kept outputs of the project (`--session`, `--all`), also long pages that
+  `wisply read` cut. After a compaction the chat gets a list of its newest kept outputs.
+- A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
+  word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed
