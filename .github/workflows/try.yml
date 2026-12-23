@@ -30,7 +30,15 @@ jobs:
           rustup target add x86_64-apple-darwin
       - run: cargo fmt --all --check
         continue-on-error: true
-      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser --all-targets -- -D warnings
+      # Clippy links nothing: C files only have to look as if they were compiled.
+      - run: |
+          printf '%s\n' '#!/bin/bash' 'while [ $# -gt 0 ]; do if [ "$1" = -o ]; then : > "$2"; fi; shift; done' | sudo tee /usr/local/bin/pretend-cc
+          sudo chmod +x /usr/local/bin/pretend-cc
+      - run: cargo clippy --locked --target x86_64-apple-darwin -p wisply-browser -p wisply --all-targets --keep-going -- -D warnings
+        env:
+          CC_x86_64_apple_darwin: pretend-cc
+          CXX_x86_64_apple_darwin: pretend-cc
+          AR_x86_64_apple_darwin: ar
 
   # What Safari lets a script do, asked before the engine relies on it.
   trial:
@@ -89,17 +97,19 @@ jobs:
           SH
           sleep 1; curl -s http://127.0.0.1:8765/plain; echo
       - name: Who asks
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           sw_vers; defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
-          open -g -a Safari; sleep 5
-          echo "front: $(lsappinfo info -only name "$(lsappinfo front)")"
+          front() { echo "front: $(lsappinfo info -only name "$(lsappinfo front)")"; }
+          open -a TextEdit; sleep 4; front
+          open -g -a Safari; sleep 5; echo "after open -g, Safari was closed before"; front
           bash run.sh "without permission" 8 'hit("windows", () => app.windows.id())'
-          log show --last 1m --style compact --info --debug --predicate 'process == "tccd"' 2>/dev/null | grep -iE "AppleEvents|safari" | cut -c1-600 | head -20
-          osascript -e 'tell application "Safari" to quit' & sleep 3; kill %1 2>/dev/null; killall Safari || true
+          log show --last 1m --style compact --info --debug --predicate 'process == "tccd" AND (eventMessage CONTAINS "osascript" OR eventMessage CONTAINS "com.apple.Safari")' > tccd.txt 2>/dev/null
+          wc -l tccd.txt; grep -vE "Spotlight|dock.extra|UserNotificationCenter" tccd.txt | cut -c1-1200 | sed -n 1,25p
+          killall Safari; sleep 1
       - name: Let the script in
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
             sudo sqlite3 "$db" "select service, client, auth_value, indirect_object_identifier from access where service in ('kTCCServiceAppleEvents','kTCCServiceAccessibility','kTCCServiceScreenCapture');" | head -40
@@ -115,7 +125,7 @@ jobs:
             for k in AllowJavaScriptFromAppleEvents IncludeDevelopMenu; do defaults write "$d" "$k" -bool true; done
           done
       - name: Window
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           open -a TextEdit; sleep 3
@@ -134,7 +144,7 @@ jobs:
           front
           echo "WIN=$(grep -oE 'WIN=[0-9]+' win.txt | cut -d= -f2)" >> "$GITHUB_ENV"
       - name: Pages that forbid scripts
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           bash run.sh "policies" 60 '
@@ -148,7 +158,7 @@ jobs:
               hit(p + " async", () => { js(t, "(async()=>{await 1;window.yy=8})();0"); delay(0.3); return js(t, "window.yy"); });
             }'
       - name: Pages that open others
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           bash run.sh "popups" 40 '
@@ -163,7 +173,7 @@ jobs:
             hit("link", () => js(t, "document.querySelector(\"#l\").click()")); delay(1); hit("then", n); hit("urls", () => w.tabs.url()); back();
             hit("popup window", () => js(t, "String(!!window.open(\"/two\",\"\",\"width=400,height=300\"))")); delay(1); hit("then", n); hit("windows", () => app.windows.id());'
       - name: Loading, errors, sleep
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           bash run.sh "loading" 60 '
@@ -185,7 +195,7 @@ jobs:
             js(t, "k[0]=0;k[1]=0;0"); delay(2); hit("behind another tab, 2 s", () => js(t, "k.join()+\" hidden=\"+document.hidden"));
             w.tabs[1].close();'
       - name: Dialogs
-        shell: bash
+        shell: bash --noprofile --norc {0}
         run: |
           cd "$RUNNER_TEMP/t"
           bash run.sh "alert while loading" 12 'const w = mine(), t = w.tabs[0]; t.url = B + "/alert"; delay(2); hit("ids", () => app.windows.id()); hit("urls", () => w.tabs.url()); hit("name", () => t.name()); hit("bounds", () => w.bounds()); hit("script", () => js(t, "1"));'
@@ -213,12 +223,49 @@ jobs:
 
   # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
   rust:
-    if: false
     strategy:
       fail-fast: false
       matrix:
         os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - name: Safari is let in
+        shell: bash
+        run: bash scripts/ci-real.sh install safari
+      - name: Set up and self-test
+        timeout-minutes: 15
+        shell: bash
+        run: mkdir -p ~/.wisply/browser && touch ~/.wisply/browser/trace && bash scripts/ci-real.sh test safari
+      - name: What failed
+        if: always()
+        shell: bash --noprofile --norc {0}
+        run: |
+          cat ~/.wisply/out/selftest-fails.txt
+          echo "=== daemon.log"; grep -v "^safari " ~/.wisply/daemon.log | tail -60
+          cp "$RUNNER_TEMP/browser.log" ~/.wisply/browser.log
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence
+          path: |
+            ~/.wisply/out/
+            ~/.wisply/*.log
+          include-hidden-files: true
+          retention-days: 3
+      - name: Unit tests
+        if: always()
+        run: cargo test --locked -p wisply-browser
