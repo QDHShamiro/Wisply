@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+
+- `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
+  any more, `token = ...` still is.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed
