@@ -12,6 +12,8 @@ mod input;
 mod login;
 mod page;
 mod picture;
+#[cfg_attr(windows, allow(dead_code))]
+mod strict;
 #[cfg(windows)]
 mod trim;
 mod url;
@@ -289,6 +291,14 @@ impl Ui {
                     v.away.resize(w, h);
                 }
             }
+            #[cfg(not(windows))]
+            Ev::Script { tab, id, body } => match self.views.get(&tab) {
+                Some(v) => {
+                    let b = Arc::clone(&self.browser);
+                    strict::run(&v.webview, &body, move |why| b.fulfil(&id, Err(why)));
+                }
+                None => self.browser.fulfil(&id, Err("tab is gone -> try: wisply tabs".into())),
+            },
             #[cfg(not(windows))]
             Ev::Picture { tab, id, area } => match self.views.get(&tab) {
                 Some(v) => {

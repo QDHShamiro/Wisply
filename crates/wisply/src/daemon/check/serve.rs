@@ -29,6 +29,10 @@ document.getElementById('spot').onpointerup = (e) => { if (held) e.target.textCo
 document.cookie = 'selftest=1';
 console.error('from the console');
 </script>";
+/// No `eval` and no inline script without the nonce, as on GitHub or X. It comes as a header, the way those send it.
+const STRICT: &str = "<!doctype html><meta charset=utf-8><title>Strict</title><h1>Strict page</h1><button>Strict button</button><script nonce=abc>window.pageVar = {list: [1, 2, 3]}; document.querySelector('button').onclick = (e) => { e.target.textContent = 'Strict clicked' }</script>";
+const STRICT_KIND: &str =
+    "text/html; charset=utf-8\r\ncontent-security-policy: default-src 'none'; script-src 'nonce-abc'";
 const ITEMS: usize = 40;
 const EXTRA: &[(&str, &str)] = &[
     (
@@ -171,6 +175,7 @@ fn route(target: &str, site: Site, visits: &AtomicUsize) -> Option<(Vec<u8>, &'s
         }
         "/" | "/index.html" => (FIXTURE.to_vec(), html),
         "/covered" => (COVERED.to_vec(), html),
+        "/strict" => (STRICT.as_bytes().to_vec(), STRICT_KIND),
         "/lookup" => (LOOKUP.to_vec(), html),
         "/doc.pdf" => (pdf("Hello Wisply PDF"), "application/pdf"),
         "/slow.js" => {
@@ -236,6 +241,7 @@ mod tests {
                 && items().contains("\"name\": \"Item 39\", \"price\": 58.5")
         );
         assert!(get(&srv.base, "/second").contains("Opened in a new tab."));
+        assert!(get(&srv.base, "/strict").contains("content-security-policy: default-src 'none'"));
         assert!(get(&srv.base, "/nope").starts_with("HTTP/1.1 404"));
         let doc = pdf("Hi");
         assert!(doc.starts_with(b"%PDF-1.4") && doc.ends_with(b"%%EOF\n"));
