@@ -3,7 +3,7 @@ name: try
 # A trial of one branch. Deleted before the branch is merged.
 on:
   push:
-    branches: ["feat/firefox-full"]
+    branches: ["feat/firefox-viewport"]
 
 permissions:
   contents: read
@@ -18,50 +18,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
-  rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - name: Toolchain
-        shell: bash
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-          rustup default stable
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
-      - name: Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev ffmpeg xvfb xauth
-      - name: Format
-        run: cargo fmt --all --check
-        continue-on-error: true
-      - name: Lint what changed
-        run: cargo clippy --locked -p wisply -p wisply-browser --all-targets -- -D warnings
-        continue-on-error: true
-      - name: Build
-        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
-      - uses: actions/upload-artifact@v7
-        with:
-          name: programs-${{ matrix.os }}
-          path: |
-            target/ci/wisply*
-            !target/ci/*.d
-            !target/ci/*.pdb
-          retention-days: 3
 
   browser:
-    needs: rust
     name: ${{ matrix.browser }} (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -77,6 +35,8 @@ jobs:
         with:
           name: programs-${{ matrix.os }}
           path: target/ci
+          run-id: 51207796541
+          github-token: ${{ github.token }}
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
@@ -93,6 +53,13 @@ jobs:
           bash scripts/ci-real.sh test ${{ matrix.browser }}; code=$?
           echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
           exit $code
+      - name: A viewport through `wisply done`
+        if: always()
+        shell: bash
+        run: |
+          L="$HOME/.wisply/bin/wisply"; [ -f "$L" ] || L="$L.exe"
+          "$L" open about:blank; "$L" viewport 390x844; "$L" js "[innerWidth, innerHeight].join('x')"; "$L" tabs --all
+          "$L" viewport 5000x5000; "$L" viewport 390x844; "$L" done; "$L" tabs --all
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -103,3 +70,283 @@ jobs:
             ~/.wisply/*.log
           include-hidden-files: true
           retention-days: 3
+
+  # gecko-view.js in a real Firefox, in an add-on of its own: places, pinned, focus, no second load.
+  probe:
+    name: probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth xdotool x11-apps
+      - name: Install the browser
+        shell: bash
+        run: bash scripts/ci-real.sh install firefox
+      - name: Probe
+        shell: bash
+        run: |
+          D="$RUNNER_TEMP/probe"; mkdir -p "$D"
+          cp extension/gecko-view.js extension/tabs.js extension/gecko-first.js "$D/"
+          cat > "$D/manifest.json" <<'EOF'
+          {"manifest_version": 2, "name": "probe", "version": "1.0",
+           "background": {"scripts": ["gecko-first.js", "probe.js"], "type": "module"},
+           "permissions": ["tabs", "tabGroups", "scripting", "storage", "<all_urls>"],
+           "browser_specific_settings": {"gecko": {"id": "probe@example.com"}}}
+          EOF
+          cat > "$D/probe.js" <<'EOF'
+          import * as T from "./tabs.js";
+          import { reset, resize } from "./gecko-view.js";
+
+          const HOST = "http://127.0.0.1:8765";
+          const say = (line) => fetch(HOST + "/say", { method: "POST", body: line });
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const check = (name, ok, detail) => say((ok ? "PASS " : "FAIL ") + name + " | " + JSON.stringify(detail === undefined ? null : detail));
+          const asked = [];
+          const update = chrome.windows.update.bind(chrome.windows);
+
+          async function page(id) {
+            const [r] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => ({ w: innerWidth, h: innerHeight, born: document.documentElement.dataset.born, focus: document.hasFocus() }) });
+            return r.result;
+          }
+          const focused = async () => ((await chrome.windows.getAll()).find((w) => w.focused) || {}).id || null;
+          const tab = (id) => chrome.tabs.get(id);
+          const count = async () => (await chrome.windows.getAll()).length;
+          const front = async (id) => { await update(id, { focused: true }); await sleep(600); };
+
+          async function open(names, more) {
+            const win = await chrome.windows.create(Object.assign({ url: names.map((n) => HOST + "/page?" + n) }, more));
+            for (let i = 0; i < 100; i++) {
+              const tabs = await chrome.tabs.query({ windowId: win.id });
+              if (tabs.length === names.length && tabs.every((t) => t.status === "complete" && t.url.startsWith(HOST))) return { win: win.id, tabs: tabs.map((t) => t.id) };
+              await sleep(100);
+            }
+            throw new Error("pages did not load: " + names);
+          }
+
+          // Sizes a tab, then puts it back; says what was seen at each step.
+          async function round(name, id, width, height, looking) {
+            const before = await tab(id);
+            const born = (await page(id)).born;
+            const windows = await count();
+            const t0 = Date.now();
+            const said = await resize(id, { width, height });
+            const ms = Date.now() - t0;
+            await sleep(700);
+            const inside = await page(id);
+            const popup = await chrome.windows.get((await tab(id)).windowId);
+            check(name + ": size", inside.w === width && inside.h === height && !said.width, { inside, said, ms });
+            check(name + ": popup", popup.type === "popup", popup.type);
+            check(name + ": not loaded again", inside.born === born, [born, inside.born]);
+            if (looking) check(name + ": focus kept", (await focused()) === looking, [looking, await focused(), popup.id]);
+            const t1 = Date.now();
+            await reset(id);
+            const back = Date.now() - t1;
+            await sleep(700);
+            const after = await tab(id);
+            const now = await page(id);
+            check(name + ": back", after.windowId === before.windowId && after.index === before.index && after.pinned === before.pinned && after.active === before.active, { before: [before.windowId, before.index, before.pinned, before.active], after: [after.windowId, after.index, after.pinned, after.active], back });
+            check(name + ": popup gone", (await count()) === windows, [windows, await count()]);
+            check(name + ": same page after", now.born === born, [born, now.born]);
+            if (looking) check(name + ": focus kept after", (await focused()) === looking, [looking, await focused()]);
+          }
+
+          async function run() {
+            const one = await open(["a", "b", "c"]);
+            const [a, b, c] = one.tabs;
+            await chrome.tabs.update(a, { pinned: true });
+            const two = await open(["d"]);
+
+            await front(one.win);
+            await round("hidden tab", b, 390, 844, one.win);
+
+            await front(one.win);
+            let said = await resize(b, { width: 390, height: 844 });
+            const popup = (await tab(b)).windowId;
+            said = await resize(b, { width: 500, height: 700 });
+            await sleep(500);
+            const second = await page(b);
+            check("second size: same window", (await tab(b)).windowId === popup && second.w === 500 && second.h === 700 && !said.width, { second, said });
+            check("second size: focus kept", (await focused()) === one.win, [one.win, await focused()]);
+            await reset(b);
+            check("second size: reset", (await tab(b)).windowId === one.win && (await tab(b)).index === 1, await tab(b).then((t) => [t.windowId, t.index]));
+
+            await chrome.tabs.update(a, { active: true });
+            await front(one.win);
+            await round("pinned active tab", a, 390, 600, one.win);
+
+            await front(two.win);
+            await round("focus in another window", c, 700, 500, two.win);
+
+            // Looked at the popup itself: the focus goes home with the tab.
+            await front(one.win);
+            await resize(b, { width: 400, height: 500 });
+            await front((await tab(b)).windowId);
+            await reset(b);
+            await sleep(700);
+            check("focus on the popup: goes home", (await focused()) === one.win, [one.win, await focused()]);
+
+            for (const elsewhere of [false, true]) {
+              const name = "alone, focus " + (elsewhere ? "elsewhere" : "there");
+              const three = await open(["alone" + elsewhere], { left: 100, top: 80, width: 900, height: 700 });
+              const t = three.tabs[0];
+              const was = await chrome.windows.get(three.win);
+              await front(elsewhere ? one.win : three.win);
+              const born = (await page(t)).born;
+              await resize(t, { width: 390, height: 600 });
+              await sleep(700);
+              const in1 = await page(t);
+              check(name + ": size", in1.w === 390 && in1.h === 600, in1);
+              check(name + ": old window closed", await chrome.windows.get(three.win).then(() => false, () => true));
+              check(name + ": focus", (await focused()) === (elsewhere ? one.win : (await tab(t)).windowId), [one.win, three.win, await focused()]);
+              await reset(t);
+              await sleep(700);
+              const now = await tab(t);
+              const home = await chrome.windows.get(now.windowId, { populate: true });
+              check(name + ": own window again", home.type === "normal" && home.tabs.length === 1, [home.type, home.tabs.length]);
+              const near = ["left", "top", "width", "height"].every((k) => Math.abs(home[k] - was[k]) <= 2);
+              check(name + ": same place and size", near, { was: [was.left, was.top, was.width, was.height], now: [home.left, home.top, home.width, home.height] });
+              check(name + ": same page", (await page(t)).born === born);
+              check(name + ": focus after", (await focused()) === (elsewhere ? one.win : home.id), [one.win, home.id, await focused()]);
+              await chrome.windows.remove(home.id);
+              await sleep(300);
+            }
+
+            await front(one.win);
+            await resize(c, { width: 390, height: 500 });
+            await chrome.windows.remove((await tab(c)).windowId);
+            await sleep(500);
+            check("popup closed by the user", await reset(c).then(() => true, (e) => String(e)) === true);
+
+            const four = await open(["e", "f"]);
+            await resize(four.tabs[1], { width: 390, height: 500 });
+            await chrome.tabs.move(four.tabs[1], { windowId: four.win, index: 0 });
+            await sleep(500);
+            await reset(four.tabs[1]);
+            check("tab taken back by the user", (await tab(four.tabs[1])).index === 0, (await tab(four.tabs[1])).index);
+            said = await resize(four.tabs[1], { width: 390, height: 500 });
+            check("and sized again", !said.width && (await page(four.tabs[1])).w === 390, said);
+            await reset(four.tabs[1]);
+            await chrome.windows.remove(four.win);
+
+            await front(one.win);
+            said = await resize(b, { width: 5000, height: 5000 });
+            const big = await page(b);
+            const screenSize = [screen.width, screen.height];
+            check("too big: says what came out", said.width === big.w && said.height === big.h && big.w < 5000, { said, big, screenSize });
+            said = await resize(b, { width: 100, height: 100 });
+            const small = await page(b);
+            await say("NOTE smallest: " + JSON.stringify({ said, small }));
+            check("too small: says what came out", (small.w === 100 && small.h === 100) || (said.width === small.w && said.height === small.h), { said, small });
+            await reset(b);
+
+            const five = await open(["p", "q"], { incognito: true });
+            await front(five.win);
+            await round("private window", five.tabs[1], 390, 600, five.win);
+            await chrome.windows.remove(five.win);
+
+            if (chrome.tabs.group) {
+              const six = await open(["g", "h", "i"]);
+              const g = six.tabs[1];
+              await T.addToGroup(g, "Wisply");
+              await sleep(300);
+              const was = await tab(g);
+              await resize(g, { width: 390, height: 600 });
+              check("own tab: ours while away", (await T.groupOf(g)) === "Wisply", await T.groupOf(g));
+              await reset(g);
+              await sleep(500);
+              const now = await tab(g);
+              check("own tab: back in its group", now.groupId !== -1 && now.index === was.index && now.windowId === six.win && (await T.groupOf(g)) === "Wisply", [was.index, was.groupId, now.index, now.groupId]);
+              await chrome.windows.remove(six.win);
+            } else await say("NOTE no tab groups here");
+
+            const seven = await chrome.windows.create({ url: HOST + "/page?pop", type: "popup", width: 600, height: 500 });
+            await sleep(1500);
+            const [p] = await chrome.tabs.query({ windowId: seven.id });
+            const size = await chrome.windows.get(seven.id);
+            await resize(p.id, { width: 390, height: 400 });
+            const in7 = await page(p.id);
+            check("popup of a page: sized in place", (await tab(p.id)).windowId === seven.id && in7.w === 390 && in7.h === 400, in7);
+            await reset(p.id);
+            await sleep(500);
+            const size2 = await chrome.windows.get(seven.id);
+            check("popup of a page: size again", Math.abs(size2.width - size.width) <= 2 && Math.abs(size2.height - size.height) <= 2, [size.width, size.height, size2.width, size2.height]);
+            await chrome.windows.remove(seven.id);
+
+            // The user in another program: nothing of ours asks for the focus.
+            await front(one.win);
+            await fetch(HOST + "/blur");
+            await sleep(2500);
+            const none = await focused();
+            if (none === null) {
+              chrome.windows.update = (id, how) => (how.focused !== undefined && asked.push([id, how]), update(id, how));
+              await resize(b, { width: 390, height: 600 });
+              await sleep(700);
+              const during = await focused();
+              await reset(b);
+              await sleep(700);
+              check("no focus before: none asked for", asked.length === 0, asked);
+              await say("NOTE focused while sized: " + during + ", after: " + (await focused()));
+              chrome.windows.update = update;
+            } else await say("NOTE could not take the focus away from Firefox here: " + none);
+          }
+
+          run().catch((e) => say("FAIL probe broke | " + e.message + " " + e.stack)).then(() => say("DONE"));
+          EOF
+          cat > "$D.js" <<'EOF'
+          const http = require("node:http");
+          const { spawn } = require("node:child_process");
+          let failed = 0, passed = 0;
+          const server = http.createServer((req, res) => {
+            let body = "";
+            req.on("data", (c) => (body += c));
+            req.on("end", () => {
+              res.setHeader("Access-Control-Allow-Origin", "*");
+              if (req.url.startsWith("/page")) {
+                res.setHeader("Content-Type", "text/html");
+                res.end("<!doctype html><script>document.documentElement.dataset.born = String(Math.random())</script><title>" + req.url + "</title><p>page</p>");
+                return;
+              }
+              if (req.url === "/blur") {
+                const other = process.platform === "win32"
+                  ? spawn("powershell", ["-NoProfile", "-Command", "$p = Start-Process notepad -PassThru; Start-Sleep -Milliseconds 800; (New-Object -ComObject WScript.Shell).AppActivate($p.Id)"], { stdio: "inherit" })
+                  : spawn("bash", ["-c", "xlogo & sleep 1; xdotool search --sync --class xlogo windowfocus"], { stdio: "inherit" });
+                other.unref();
+              }
+              res.end("ok");
+              if (req.url !== "/say") return;
+              if (body === "DONE") {
+                console.log(passed + "/" + (passed + failed) + " probe checks passed");
+                process.exit(failed || !passed ? 1 : 0);
+              }
+              if (body.startsWith("PASS")) passed++;
+              if (body.startsWith("FAIL")) failed++;
+              console.log(body);
+            });
+          });
+          server.listen(8765, "127.0.0.1");
+          setTimeout(() => { console.log("probe did not end"); process.exit(1); }, 240000);
+          EOF
+          if [ "$RUNNER_OS" = Linux ]; then
+            export DISPLAY=:99
+            Xvfb :99 -screen 0 1600x1000x24 > /dev/null 2>&1 &
+            sleep 1
+            FF=$(command -v firefox)
+          else
+            FF="C:/Program Files/Mozilla Firefox/firefox.exe"
+          fi
+          node "$D.js" &
+          server=$!
+          web-ext run --source-dir "$D" --firefox "$FF" --no-input --no-reload --start-url about:blank \
+            --pref extensions.allowPrivateBrowsingByDefault=true > "$RUNNER_TEMP/browser.log" 2>&1 &
+          wait $server; code=$?
+          tail -30 "$RUNNER_TEMP/browser.log"
+          exit $code

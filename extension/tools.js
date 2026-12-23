@@ -163,16 +163,23 @@ async function viewport(a, tab) {
     }
     return false;
   };
+  let got;
   if (!a.width) {
     await C.send(tabId, "Emulation.clearDeviceMetricsOverride");
     await C.send(tabId, "Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => {});
   } else {
-    await C.send(tabId, "Emulation.setDeviceMetricsOverride", { width: a.width, height: a.height, deviceScaleFactor: 0, mobile });
+    got = await C.send(tabId, "Emulation.setDeviceMetricsOverride", { width: a.width, height: a.height, deviceScaleFactor: 0, mobile });
     await C.send(tabId, "Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 }).catch(() => {});
   }
-  if (!(await changed(250))) await T.showBriefly(tabId, () => changed(500));
+  // In Firefox the window itself has been sized by now, and the answer says what came out.
+  if (C.CDP && !(await changed(250))) await T.showBriefly(tabId, () => changed(500));
   if (!a.width) return "ok (viewport reset)";
-  return "ok (viewport " + a.width + "x" + a.height + (mobile ? ", mobile" : "") + ", until wisply viewport reset or 5 min idle)";
+  const until = ", until wisply viewport reset or 5 min idle)";
+  if (got && got.width) {
+    return "ok (viewport " + got.width + "x" + got.height + ", not " + a.width + "x" + a.height + ": this screen allows no other size" + until + " -> try: wisply viewport with a size that fits the screen";
+  }
+  // Firefox only changes the size: no touch, no mobile page.
+  return "ok (viewport " + a.width + "x" + a.height + (mobile && C.CDP ? ", mobile" : "") + until;
 }
 
 async function consoleCmd(a, tab) {

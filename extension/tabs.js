@@ -153,6 +153,12 @@ export async function addToGroup(tabId, label) {
   saveLoose();
 }
 
+// Keeps an own tab ours while it sits in a window that takes no tab groups.
+export async function hold(tabId, label) {
+  (await looseTabs())[tabId] = label;
+  saveLoose();
+}
+
 // Hands tabs over to the user.
 export async function release(ids) {
   const held = await looseTabs();
@@ -238,6 +244,15 @@ export async function ownWindows() {
   const out = new Set();
   for (const id of Object.values(await loadWins())) if (await alive(id)) out.add(id);
   return out;
+}
+
+// A window that is gone, with its tab now in a new one.
+export async function moved(from, to) {
+  const w = await loadWins();
+  for (const label of Object.keys(w)) if (w[label] === from) w[label] = to;
+  born[to] = born[from];
+  focusedAt[to] = focusedAt[from];
+  chrome.storage.local.set({ wins: w }).catch(() => {});
 }
 
 async function tabInOwnWindow(label) {
