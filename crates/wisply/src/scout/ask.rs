@@ -32,6 +32,8 @@ const MAP_CODE: (usize, usize) = (8, 3);
 /// Files whose names the first turn gets, and how long it waits for them.
 const NAMED_FILES: usize = 12;
 const NAMES_WAIT: Duration = Duration::from_millis(600);
+/// A second look that takes longer is not waited for.
+const CHECK_WAIT: Duration = Duration::from_secs(8);
 
 /// The rules for a helper that talks with `search`: this, how it starts, and the rest; the answer shape is what
 /// `check::verify` reads.
@@ -43,9 +45,20 @@ message has the question, the files, the first hits of a plain word search, the 
 expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
 All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
 const ANSWERS_FIRST: &str = "You get the question, what a plain word search and a code map find for it, and the \
-answers of two helpers that saw this and more, with the code of their places. They differ or one of them guessed: \
-either can be right, and both can be wrong or have read the question in another way than it is meant. Decide by the \
-code, not by them; a name or a file that fits the question better than their places is worth a look.";
+answers of two helpers that saw this and more, with the code of their places. They differ, one of them guessed, or a \
+check doubts them: either can be right, and both can be wrong or have read the question in another way than it is \
+meant. Decide by the code, not by them; a name or a file that fits the question better than their places is worth a \
+look.";
+/// The rules for the second look at an answer; `doubt` reads its verdict.
+const CHECK: &str = "Another AI asked a question about a code base and a quick helper answered it. You see the \
+question, the answer and the code of its places. Quick helpers often take a place that is only near: the opposite \
+case, the caller, a neighbour, one part, another kind of thing with a similar name, or code that sets up what the \
+question asks about instead of doing it.
+Read the question word by word: which thing, which action, which condition does it ask for? Then look whether the code \
+shown does exactly that.
+Reply with two lines, nothing else:
+ASKED: <what exactly is asked for, at most 12 words>
+VERDICT: FITS or DOUBT, then at most 10 words why";
 const TALK: &str =
     "When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
@@ -223,6 +236,8 @@ enum Way {
     Talk(&'static str),
     /// The same, but it starts with two answers instead of the question in other words.
     Judge(&'static str),
+    /// Says whether an answer fits its question, in one reply.
+    Check(&'static str),
     Tools,
     Codex,
 }
@@ -232,11 +247,12 @@ impl Way {
         if self == Self::Codex { "codex" } else { "claude" }
     }
 
-    /// The model and how it starts, for one that talks.
-    fn talks(self) -> Option<(&'static str, &'static str)> {
+    /// The model and its rules, for one that has no tools.
+    fn talks(self) -> Option<(&'static str, String)> {
         match self {
-            Self::Talk(model) => Some((model, WORDS_FIRST)),
-            Self::Judge(model) => Some((model, ANSWERS_FIRST)),
+            Self::Talk(model) => Some((model, format!("{SCOUT}\n\n{WORDS_FIRST}\n{TALK}"))),
+            Self::Judge(model) => Some((model, format!("{SCOUT}\n\n{ANSWERS_FIRST}\n{TALK}"))),
+            Self::Check(model) => Some((model, CHECK.to_string())),
             Self::Tools | Self::Codex => None,
         }
     }
@@ -251,13 +267,14 @@ fn command(way: Way, exe: &Path, root: &Path) -> Command {
             .arg("-");
         return cmd;
     }
-    let model = way.talks().map_or("haiku", |(model, _)| model);
+    let talks = way.talks();
+    let model = talks.as_ref().map_or("haiku", |(model, _)| *model);
     cmd.args(["-p", "--model", model, "--effort", "low", "--output-format", "stream-json", "--verbose"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET_USD]);
-    if let Some((_, first)) = way.talks() {
+    if let Some((_, rules)) = talks {
         cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt"]);
-        cmd.arg(format!("{SCOUT}\n\n{first}\n{TALK}"));
+        cmd.arg(rules);
         cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
     } else {
         cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
@@ -492,6 +509,44 @@ pub(super) fn judge(
     Ok(finish(live, said)?.map(|seen| (seen, search)))
 }
 
+/// A second look at the first answer, by a helper that starts while the others still work.
+pub(super) struct Check(Live);
+
+impl Check {
+    /// Nothing when it does not start; the answer counts without it then.
+    pub fn start(quest: &Quest, model: &'static str) -> Option<Self> {
+        start(quest.home, &quest.place.root, Way::Check(model), quest.exe, String::new()).ok().map(Self)
+    }
+
+    pub fn ask(&self, question: &str, answer: &str, code: &str) {
+        let answer = answer.split("KEY LINES").next().unwrap_or(answer).trim_end_matches(['*', '#', ' ', '\n']);
+        let text = format!("Question: {question}\n\nThe helper said:\n{answer}\n\nCode of its places:\n{code}");
+        if let Some(input) = &self.0.input {
+            let _ = input.send(message(&text));
+        }
+    }
+
+    /// Why the answer may be wrong, when it says so, and what the look cost.
+    pub fn doubt(self, until: Instant) -> (Option<String>, Seen) {
+        let until = until.min(Instant::now() + CHECK_WAIT);
+        let said = reply(&self.0.told, until);
+        let seen = finish(self.0, said.map(|_| 0)).ok().flatten().unwrap_or_default();
+        (doubt(&seen.answer), seen)
+    }
+
+    /// Ends it when nobody needs its word any more; what it cost until then.
+    pub fn drop_it(self) -> Seen {
+        finish(self.0, Ok(0)).ok().flatten().unwrap_or_default()
+    }
+}
+
+/// The reason in a verdict that doubts.
+fn doubt(reply: &str) -> Option<String> {
+    let verdict = line_of(reply, "VERDICT:")?.trim_start_matches(['*', ' ']);
+    let why = verdict.strip_prefix("DOUBT")?;
+    Some(why.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`').trim().to_string())
+}
+
 /// Ends a helper that talked and gives its answer; nothing when it lost itself in searches.
 fn finish(mut live: Live, told: Result<u32, &'static str>) -> Result<Option<Seen>, String> {
     // It waits for the next message now, so it is stopped before it starts to tidy up.
@@ -598,6 +653,15 @@ fn by_itself(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_verdict_doubts_or_not() {
+        let said = |verdict: &str| doubt(&format!("ASKED: how it stays open\nVERDICT: {verdict}"));
+        assert_eq!(said("DOUBT, it says when it closes").as_deref(), Some("it says when it closes"));
+        assert_eq!(said("**DOUBT** - `keep` is not shown").as_deref(), Some("`keep` is not shown"));
+        assert_eq!(said("FITS, no doubt"), None);
+        assert_eq!(doubt("It fits."), None, "without a verdict the two answers count");
+    }
 
     #[test]
     fn the_code_map_stands_in_the_first_message() {

@@ -676,6 +676,17 @@ impl Search {
         })
     }
 
+    /// The code of a place with a few lines before it, for somebody else than the helper.
+    pub fn excerpt(&mut self, path: &str, start: usize, end: usize) -> Option<String> {
+        let file = self.files.iter().position(|f| f == path)?;
+        let lines = self.lines(file);
+        let (from, to) = (start.saturating_sub(4), end.clamp(start + 3, start.max(1) + WHOLE + 20).min(lines.len()));
+        (from < to).then(|| {
+            let code = numbered(lines, &(from..to).collect::<Vec<_>>());
+            format!("== {path}:{}-{to}\n{code}", from + 1)
+        })
+    }
+
     /// The definitions of a file, or of the files of a folder.
     fn outline(&mut self, name: &str) -> String {
         let files: Vec<usize> = (0..self.files.len()).filter(|i| has_part(&self.files[*i], name)).take(12).collect();
