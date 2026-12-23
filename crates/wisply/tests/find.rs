@@ -11,6 +11,7 @@ const LIMIT: usize = 6;
 /// So many of the questions about code may stay without the right name.
 const MISSED: usize = 2;
 const MAX_MS: f64 = 1.0;
+const FILES: usize = 8;
 
 fn bench_home() -> Option<PathBuf> {
     std::env::var_os("WISPLY_BENCH_HOME").map(PathBuf::from).filter(|p| Path::new(p).is_dir())
@@ -98,7 +99,7 @@ fn code_questions_are_answered() {
     let mut times = Vec::new();
     for row in CODE.lines().filter(|l| !l.trim().is_empty()) {
         let [query, want] = row.split('\t').collect::<Vec<_>>()[..] else { panic!("{row}") };
-        let (out, ms) = timed(|| index.by_name(query, "closest").unwrap());
+        let (out, ms) = timed(|| index.by_name(query, "closest", FILES).unwrap());
         let found = names_of(&out);
         let rank = found.iter().position(|(path, name)| {
             want.split('|').any(|w| match w.split_once('@') {
@@ -142,5 +143,5 @@ fn peek_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap();
     let mut index = Index::open(&home, &root).unwrap();
     index.refresh().unwrap();
-    println!("{}", index.by_name(&query, "closest").unwrap());
+    println!("{}", index.by_name(&query, "closest", FILES).unwrap());
 }

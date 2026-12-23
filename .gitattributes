@@ -3,6 +3,7 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.exe binary
+*.bin binary
 *.png binary
 *.jpg binary
 *.gif binary

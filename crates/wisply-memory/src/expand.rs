@@ -41,6 +41,11 @@ static LEXICON: LazyLock<Lexicon> = LazyLock::new(|| {
     lex
 });
 
+/// The words of the memory that mean the same, German next to English.
+pub fn word_groups() -> &'static [Vec<&'static str>] {
+    &LEXICON.groups
+}
+
 const TAILS: &[&str] = &["ungen", "ung", "ing", "ed", "es", "en", "er", "s"];
 const MIN_ROOT: usize = 4;
 

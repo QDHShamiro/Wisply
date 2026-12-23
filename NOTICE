@@ -10,3 +10,6 @@ The name "Wisply" and the Wisply logo are trademarks of QDHShamiro, see TRADEMAR
 
 This product includes Defuddle (https://github.com/kepano/defuddle), MIT License,
 see extension/defuddle.LICENSE.txt.
+
+This product includes a table made from potion-code-16M-v2 (https://huggingface.co/minishlab/potion-code-16M-v2),
+MIT License, see crates/wisply-code/src/model.LICENSE.txt.

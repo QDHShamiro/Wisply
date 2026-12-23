@@ -400,7 +400,7 @@ fn the_helper_gets_the_question_before_the_map_has_answered() {
 fn the_map_gets_two_seconds_at_most() {
     assert!(flash::until() <= Instant::now() + Duration::from_secs(2));
     let home = scratch("map-home");
-    assert_eq!(flash::ask_map(&home, &home, "retry", Instant::now()), None, "no look-up once the time is over");
+    assert_eq!(flash::ask_map(&home, &home, &["retry"], Instant::now()), None, "no look-up once the time is over");
     fs::remove_dir_all(&home).unwrap();
 }
 

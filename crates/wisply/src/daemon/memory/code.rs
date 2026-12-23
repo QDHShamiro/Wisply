@@ -20,6 +20,9 @@ const KEEP_OPEN: Duration = Duration::from_secs(600);
 const ACTIVE_DAYS: f64 = 7.0;
 const IMPACT_LINES: usize = 60;
 const CODE_CHARS: usize = 6000;
+/// So many files an answer names, unless it is asked for more with `--max`.
+const FILES: usize = 8;
+const MOST_FILES: usize = 60;
 const ROOTS: &str = "roots.json";
 const BG_EVERY: Duration = Duration::from_secs(600);
 const BG_RECENT_S: f64 = 3600.0;
@@ -113,8 +116,8 @@ fn with_index<T>(home: &Path, root: &Path, f: impl FnOnce(&mut Index) -> Result<
     f(index).map_err(|e| Fail::new(format!("code map: {e}")))
 }
 
-fn meaning(index: &mut Index, text: &str) -> Result<String, String> {
-    index.by_name(text, "closest by name, comment and body").map_err(|e| e.to_string())
+fn meaning(index: &mut Index, text: &str, files: usize) -> Result<String, String> {
+    index.by_name(text, "closest by name, comment and body", files).map_err(|e| e.to_string())
 }
 
 fn answer(index: &mut Index, c: &Call) -> Result<String, String> {
@@ -130,7 +133,12 @@ fn answer(index: &mut Index, c: &Call) -> Result<String, String> {
         ("impact", 1) => index.impact(c.val("base"), c.on("tests")),
         _ => {
             let text = pos.join(" ");
-            if text.trim().contains(' ') { meaning(index, text.trim()) } else { index.lookup(text.trim()).map_err(db) }
+            let files = c.val("max").and_then(|n| n.parse().ok()).map_or(FILES, |n: usize| n.clamp(1, MOST_FILES));
+            if text.trim().contains(' ') {
+                meaning(index, text.trim(), files)
+            } else {
+                index.lookup(text.trim()).map_err(db)
+            }
         }
     }
 }

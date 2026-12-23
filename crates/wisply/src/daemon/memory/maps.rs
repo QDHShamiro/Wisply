@@ -18,6 +18,8 @@ const WAIT: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_secs(30);
 /// Nobody waits for the maps of the background: this many threads read them.
 const LATER_THREADS: usize = 2;
+/// So long the commits of a project are read at once; the rest comes after the next question.
+const LEARN: Duration = Duration::from_secs(60);
 
 static JOBS: LazyLock<Mutex<HashMap<PathBuf, Arc<Job>>>> = LazyLock::new(Mutex::default);
 
@@ -160,10 +162,17 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
     let done = Index::open(home, root).and_then(|mut index| {
         job.empty(index.is_empty()?);
         index.refresh_at(pace, |read, left| job.tell(read, left))?;
-        Ok(index.left)
+        Ok(index)
     });
     match done {
-        Ok(no_parser) => job.end(no_parser, String::new()),
+        Ok(mut index) => {
+            job.end(index.left, String::new());
+            // Nobody waits for the commits, and the next reading of the files goes first.
+            let start = Instant::now();
+            if !playing {
+                let _ = index.learn(|| start.elapsed() < LEARN && !lock(&job.at).0.running);
+            }
+        }
         Err(e) => job.end(0, e.to_string()),
     }
 }
