@@ -18,6 +18,13 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  probe:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/ci-real.sh install safari
+      - run: python3 scripts/try-safari.py
   # The name of this job and `env` above are part of the cache's key: it takes the cache of the job `rust` in v3.yml.
   rust:
     strategy:

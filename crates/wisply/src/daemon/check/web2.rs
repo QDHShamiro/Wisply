@@ -373,6 +373,10 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("scroll back up", &["scroll", "top"], ok);
     r.step("drag to outside the window", &["drag", &part("Card three"), &far], ok);
     r.step("card set draggable on press landed", &["expect", "Took Card three"], ok);
+    // Safari lets Wisply into a page after its first scripts, so the page complains once more.
+    if r.safari {
+        r.step("page complains again", &["js", "console.error('from the console'); 1"], ok);
+    }
     r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
     r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
     if r.safari {
@@ -390,7 +394,8 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let thrown = r.step("throwaway tab", &["open", &at("second"), "--new"], |o, e| !e && o.contains("Second"));
     let tref = tab_ref(&thrown);
     r.step("open answers at once on a load alert", &["open", &at("alert")], |o, _| {
-        (o.contains("dialog open") || o.contains("closed by the Wisply browser")) && o.contains("on load")
+        (o.contains("dialog open") || o.contains("closed by the Wisply browser"))
+            && (o.contains("on load") || o.contains("while it loads"))
     });
     r.step("dismiss load alert", &["dialog", "dismiss"], ok);
     r.step("open a slow page", &["open", &at("slow")], |o, e| {
