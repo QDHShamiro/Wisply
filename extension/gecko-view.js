@@ -5,7 +5,7 @@ import * as T from "./tabs.js";
 const STEP_MS = 25;
 const WAIT_MS = 500;
 const FOCUS_MS = 300;
-const LATE_MS = 100;
+const LATE_MS = 700;
 // Tab id -> where the tab came from. `from` is null for a popup the page had opened itself: it is only resized.
 const views = new Map();
 let turn = Promise.resolve();
@@ -56,18 +56,25 @@ async function focusedWindow() {
 
 const windowOf = (id) => chrome.windows.get(id).catch(() => null);
 
-// A new window (`taker`) takes the focus, and a closing one (`gone`) passes it on, both a moment after the call: wait for
-// that first. A closing window can still move it once more, so then look again.
-async function giveBack(windowId, taker, gone) {
+// A closing window passes the focus on whenever the system gets to it, and another window of Firefox may get it: the
+// first such change within a moment is undone.
+function keep(windowId) {
+  const over = () => chrome.windows.onFocusChanged.removeListener(back);
+  const back = (id) => {
+    if (id === windowId || id === chrome.windows.WINDOW_ID_NONE) return;
+    over();
+    chrome.windows.update(windowId, { focused: true }).catch(() => {});
+  };
+  chrome.windows.onFocusChanged.addListener(back);
+  setTimeout(over, LATE_MS);
+}
+
+// A new window (`taker`) takes the focus a moment after it is there: wait for that, then give it back.
+async function giveBack(windowId, taker, closing) {
   const end = Date.now() + FOCUS_MS;
-  const due = async () => (taker !== undefined && !(await windowOf(taker))?.focused) || (gone !== undefined && !!(await windowOf(gone)));
-  while (Date.now() < end && (await due())) await T.sleep(STEP_MS);
-  for (let round = 0; round < 3; round++) {
-    await chrome.windows.update(windowId, { focused: true }).catch(() => {});
-    if (gone === undefined) return;
-    await T.sleep(LATE_MS);
-    if ((await windowOf(windowId))?.focused) return;
-  }
+  while (taker !== undefined && Date.now() < end && !(await windowOf(taker))?.focused) await T.sleep(STEP_MS);
+  if (closing) keep(windowId);
+  await chrome.windows.update(windowId, { focused: true }).catch(() => {});
 }
 
 async function moveOut(tab) {
@@ -90,8 +97,8 @@ async function moveOut(tab) {
     const [stand] = await chrome.tabs.query({ active: true, windowId: win.id }).catch(() => []);
     Object.assign(view, { popup: popup.id, from: win.id, index: tab.index, pinned: tab.pinned, active: tab.active, stand: stand && stand.id });
     // A window that only held this tab is closed now: its focus stays with the tab.
-    const closed = win.tabs.length === 1 ? win.id : undefined;
-    if (focused !== null) await giveBack(focused === closed ? popup.id : focused, popup.id, closed);
+    const alone = win.tabs.length === 1;
+    if (focused !== null) await giveBack(alone && focused === win.id ? popup.id : focused, popup.id, alone);
   }
   views.set(tab.id, view);
   return view;
@@ -163,7 +170,7 @@ async function moveBack(tabId, view) {
     if (!shown || shown.id === view.stand) await chrome.tabs.update(tabId, { active: true });
   }
   // Whoever looked at the popup looks at the tab's home now.
-  if (focused !== null) await giveBack(focused === view.popup ? home.id : focused, made ? home.id : undefined, view.popup);
+  if (focused !== null) await giveBack(focused === view.popup ? home.id : focused, made ? home.id : undefined, true);
 }
 
 // The tab was alone in its window, which closed when it left: a window of its own again, same place and size.
