@@ -56,6 +56,10 @@ const SHOWN_MAX: usize = 24;
 /// Functions the words of the question hit, shown as code and by name: beside a code map, and without one.
 const BESIDE: (usize, usize) = (2, 12);
 const ALONE: (usize, usize) = (5, 24);
+/// Functions shown by name that hold the words the helper expects in the code.
+const WRITTEN: usize = 12;
+/// Languages of the project the helper is told, and the part of the files one of them needs, in percent.
+const LANGUAGES: (usize, usize) = (4, 8);
 /// Definitions shown of a file that is named after a word of the question.
 const NAMESAKE_LINES: usize = 14;
 /// Functions of one file that may stand before the best of the other files.
@@ -146,6 +150,7 @@ struct Ranked {
 }
 
 /// What the words of a question hit.
+#[derive(Default)]
 pub struct Found {
     words: Vec<String>,
     ranked: Vec<Ranked>,
@@ -208,6 +213,25 @@ fn words(question: &str) -> Vec<String> {
 /// Too common to be the name of something.
 pub fn is_common(word: &str) -> bool {
     STOP.contains(&format!(" {word} "))
+}
+
+/// The words, calls and literals the helper expects in the code, as they stand there; of `fs::remove_file` the last
+/// part too, because the code may name it without its module.
+fn code_words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |word: &str, least: usize| {
+        let known = out.iter().any(|w| w.eq_ignore_ascii_case(word));
+        if word.chars().count() >= least && word.contains(char::is_alphanumeric) && !known {
+            out.push(word.to_string());
+        }
+    };
+    let marks = |c: char| "`,;()\"'{}<>".contains(c);
+    let words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(marks)).collect();
+    words.iter().for_each(|word| add(word, 3));
+    let parts = words.iter().flat_map(|word| word.split([':', '.', '('])).map(|part| part.trim_matches(marks));
+    parts.for_each(|part| add(part, 4));
+    out.truncate(WORDS_MAX);
+    out
 }
 
 fn is_code(name: &str) -> bool {
@@ -339,6 +363,20 @@ impl Search {
         }
         let few: Vec<String> = folders.iter().map(|(folder, names)| format!("{folder} ({})", names.len())).collect();
         cut(&few.join("\n"), FILES_ROOM).to_string()
+    }
+
+    /// The languages most of the files are written in, the first one first.
+    pub fn languages(&self) -> String {
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        for path in self.files.iter().filter(|path| is_code(path)) {
+            if let Some(language) = wisply_code::lang_of(path).filter(|l| !["toml", "yaml", "markdown"].contains(l)) {
+                *count.entry(language).or_default() += 1;
+            }
+        }
+        let all: usize = count.values().sum();
+        let mut most: Vec<(&str, usize)> = count.into_iter().filter(|(_, n)| n * 100 >= all * LANGUAGES.1).collect();
+        most.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        most.iter().take(LANGUAGES.0).map(|(language, _)| *language).collect::<Vec<_>>().join(", ")
     }
 
     /// Runs `work` over every file on a few threads; the results keep the order of the files.
@@ -482,6 +520,22 @@ impl Search {
         let wants: Vec<Want> = words.iter().cloned().map(Want::Word).collect();
         let ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], true) };
         Found { words, ranked }
+    }
+
+    /// The functions that hold the words the helper expects in the code, best first.
+    pub fn find_written(&self, text: &str) -> Found {
+        let words = code_words(text);
+        let wants: Vec<Want> = words.iter().filter_map(|word| Want::pattern(&regex::escape(word))).collect();
+        let mut ranked = if wants.is_empty() { Vec::new() } else { self.rank(&wants, &[], false) };
+        ranked.retain(|r| r.span.head.is_some());
+        Found { words, ranked }
+    }
+
+    /// The best of them by name that were not shown yet.
+    pub fn written(&mut self, found: &Found) -> String {
+        let fresh = found.ranked.iter().filter(|r| !self.seen.contains(&(r.file, r.span)));
+        let best: Vec<&Ranked> = fresh.take(WRITTEN).collect();
+        best.into_iter().map(|r| self.name_line(r)).collect::<Vec<_>>().join("\n")
     }
 
     /// The best of it for the helper. Without a code map beside it that is more, with what the files define that are

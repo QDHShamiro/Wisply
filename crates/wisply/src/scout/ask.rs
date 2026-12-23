@@ -34,9 +34,9 @@ places that answer it. You have no tools. A search engine works for you and show
 with numbered lines.
 
 First you get the question alone and say it in other words, so the search finds more. The next message has the \
-question, the files, the first hits of a plain word search and what a code map finds closest in meaning: the code of its \
-best places and the names of more. Both can be wrong or incomplete; a name or a file that fits the question is worth a \
-look.
+question, the files, the first hits of a plain word search, the functions that hold the words you expect in the code, \
+and what a code map finds closest in meaning: the code of its best places and the names of more. All of it can be wrong \
+or incomplete; a name or a file that fits the question is worth a look.
 When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
@@ -103,31 +103,43 @@ pub struct Got {
 }
 
 /// The first message of a talk: the question and all Wisply found for it without a model.
-fn opening(question: &str, names: &str, hits: &str, map: &str) -> String {
-    let map = if map.is_empty() { String::new() } else { format!("\n\nCode map:\n{map}") };
-    format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{map}")
+fn opening(question: &str, names: &str, hits: &str, written: &str, map: &str) -> String {
+    let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("\n\n{head}:\n{text}") };
+    let (written, map) = (part("Functions with the words you expect", written), part("Code map", map));
+    format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{written}{map}")
 }
 
 /// The first turn: the question in the words of a programmer. The code map compares meanings, and the comment and the
-/// name of a function say what it does in other words than somebody who asks for it.
-fn in_other_words(question: &str) -> String {
+/// name of a function say what it does in other words than somebody who asks for it. The words of its code find what
+/// has neither, and they depend on the language.
+fn in_other_words(question: &str, languages: &str) -> String {
+    let languages = if languages.is_empty() { String::new() } else { format!("\nLanguages: {languages}") };
     format!(
-        "Question: {question}\n\nThe code comes with the next message. For the search, reply with these two lines in \
-         English and nothing else:\nDOC: <the comment a programmer would write above the function that does it, plain \
-         words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones too, snake_case, \
-         separated by spaces>"
+        "Question: {question}{languages}\n\nThe code comes with the next message. For the search, reply with these \
+         three lines in English and nothing else:\nDOC: <the comment a programmer would write above the function that \
+         does it, plain words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones \
+         too, snake_case, separated by spaces>\nCODE: <6 words, calls or literals that must stand in the code of that \
+         function, as written there, separated by spaces>"
     )
+}
+
+/// What stands behind `mark` in that reply.
+fn line_of<'a>(reply: &'a str, mark: &str) -> Option<&'a str> {
+    let after = |line: &'a str| {
+        let (before, words) = line.split_once(mark)?;
+        (!before.contains(char::is_alphanumeric)).then_some(words)
+    };
+    reply.lines().find_map(after)
 }
 
 /// The comment and the names of that reply, each a question for the code map.
 fn other_words(reply: &str) -> Vec<String> {
-    let after = |line: &str, mark: &str| {
-        let (before, words) = line.split_once(mark)?;
+    let bare = |words: &str| {
         let words = words.replace(|c: char| !c.is_alphanumeric(), " ");
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!before.contains(char::is_alphanumeric) && !words.is_empty()).then_some(words)
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    ["DOC:", "NAMES:"].iter().filter_map(|mark| reply.lines().find_map(|line| after(line, mark))).collect()
+    let said = ["DOC:", "NAMES:"].iter().filter_map(|mark| line_of(reply, mark));
+    said.map(bare).filter(|words| !words.is_empty()).collect()
 }
 
 /// What the code map found below the folder the question is about, with some of its code.
@@ -336,27 +348,32 @@ fn converse(
     hints: &impl Fn() -> Vec<String>,
     until: Instant,
 ) -> Result<Option<(Seen, Search)>, String> {
-    let (tell, search) = mpsc::channel();
-    let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
-    thread::spawn(move || {
-        let found = Search::new(&root, &within).map(|search| {
-            let found = search.find(&words);
-            (search, found)
-        });
-        let _ = tell.send(found);
-    });
-    let mut live = start(home, &place.root, Way::Talk, exe, message(&in_other_words(question)))?;
-    let mut near = vec![hints()];
+    // It takes a moment to start, and the files are listed meanwhile.
+    let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
     let (mut end, mut used) = ("none", None);
-    if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
+    if let (Some(mut search), Some(input)) = (Search::new(&place.root, &place.within), live.input.take()) {
+        let _ = input.send(message(&in_other_words(question, &search.languages())));
+        let (hits, first) = thread::scope(|s| {
+            let hits = s.spawn(|| search.find(question));
+            let first = hints();
+            (hits.join().unwrap_or_default(), first)
+        });
         let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
         let told = reply(&live.told, until).and_then(|said| {
-            let by = flash::until();
-            near.extend(other_words(&said).iter().map(|words| flash::near(home, &place.root, words, by)));
+            let by = flash::until_after(&first);
+            let mut near = vec![first];
+            let written = thread::scope(|s| {
+                let near_to = |words: String| s.spawn(move || flash::near(home, &place.root, &words, by));
+                let asked: Vec<_> = other_words(&said).into_iter().map(near_to).collect();
+                let written = search.find_written(line_of(&said, "CODE:").unwrap_or_default());
+                near.extend(asked.into_iter().map(|found| found.join().unwrap_or_default()));
+                written
+            });
             let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
             let hits = search.first(&hits, known);
             let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
-            let _ = input.send(message(&opening(question, &search.names(), &hits, &map)));
+            let written = search.written(&written);
+            let _ = input.send(message(&opening(question, &search.names(), &hits, &written, &map)));
             talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until)
         });
         match told {
@@ -462,15 +479,21 @@ mod tests {
 
     #[test]
     fn the_code_map_stands_in_the_first_message() {
-        assert!(opening("q", "src/ 1", "none", "the map").ends_with("First hits:\nnone\n\nCode map:\nthe map"));
-        assert!(!opening("q", "src/ 1", "none", "").contains("Code map"));
+        let full = opening("q", "src/ 1", "none", "a.rs:1-2  fn a", "the map");
+        let told = "First hits:\nnone\n\nFunctions with the words you expect:\na.rs:1-2  fn a\n\nCode map:\nthe map";
+        assert!(full.ends_with(told), "{full}");
+        assert!(opening("q", "src/ 1", "none", "", "").ends_with("First hits:\nnone"));
     }
 
     #[test]
     fn the_question_in_other_words_asks_the_map_too() {
-        let said = "**DOC:** Drops answers nobody asked for, after days.\n- NAMES: `drop_old`, sweepCache expire";
+        let said = "**DOC:** Drops answers nobody asked for, after days.\n- NAMES: `drop_old`, sweepCache expire\nCODE: \
+                    retain( KEEP_DAYS";
         assert_eq!(other_words(said), ["Drops answers nobody asked for after days", "drop old sweepCache expire"]);
+        assert_eq!(line_of(said, "CODE:"), Some(" retain( KEEP_DAYS"));
         assert!(other_words("LOOK:\nsweep\nThe DOC: is missing\nNAMES:").is_empty());
+        assert!(in_other_words("q", "rust, go").starts_with("Question: q\nLanguages: rust, go\n\nThe code"));
+        assert!(in_other_words("q", "").starts_with("Question: q\n\nThe code"));
     }
 
     #[test]

@@ -309,8 +309,10 @@ crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
 2. **Code map:** a plain where-question with one clear name ("where is `read_event` defined") is answered from the
    map, without any model.
-3. **Helper:** otherwise Wisply searches by itself, in about 0.1 s, and gives Haiku (effort low, no tools, $0.30 cap)
-   the question with the file names and the best places. Haiku answers or names what to look for next, at most three
+3. **Helper:** otherwise Haiku (effort low, no tools, $0.30 cap) first says the question in other words: the comment and
+   the names a programmer could have given the function, and words that must stand in its code. Wisply asks the code map
+   and searches the files with all of them, and gives Haiku the file names, the code of the best places with the short
+   functions they call, and what the other files are for. Haiku answers or names what to look for next, at most three
    times. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
    past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
    carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
