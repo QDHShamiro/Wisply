@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(not(windows))]
+mod webkit;
+#[cfg(not(windows))]
+pub use webkit::follow;
+
 const FRAME_WAIT: Duration = Duration::from_secs(3);
 const WORLD: &str = "wisply";
 
@@ -9,6 +14,9 @@ pub(super) struct Frame {
     id: String,
     url: String,
     root: bool,
+    /// Which child of which child of the top page it is.
+    #[cfg(not(windows))]
+    path: Vec<u64>,
 }
 
 pub(super) fn split(r: &str) -> Option<(usize, &str)> {
@@ -35,7 +43,15 @@ fn attach(b: &Browser, tab: &Tab) -> Result<(), String> {
 fn walk(node: &Value, session: &Option<String>, root: bool, keep_root: bool, out: &mut Vec<Frame>) {
     let (id, url) = (s(&node["frame"], "id"), s(&node["frame"], "url"));
     if !id.is_empty() && (!root || keep_root) {
-        out.push(Frame { fid: 0, session: session.clone(), id: id.to_string(), url: url.to_string(), root });
+        out.push(Frame {
+            fid: 0,
+            session: session.clone(),
+            id: id.to_string(),
+            url: url.to_string(),
+            root,
+            #[cfg(not(windows))]
+            path: Vec::new(),
+        });
     }
     for child in node.get("childFrames").and_then(Value::as_array).into_iter().flatten() {
         walk(child, session, false, keep_root, out);
@@ -43,6 +59,10 @@ fn walk(node: &Value, session: &Option<String>, root: bool, keep_root: bool, out
 }
 
 fn all(b: &Browser, tab: &Tab) -> Result<Vec<Frame>, String> {
+    #[cfg(not(windows))]
+    if !b.use_cdp {
+        return webkit::all(b, tab);
+    }
     attach(b, tab)?;
     let mut out = Vec::new();
     let top = b.cdp(tab, "Page.getFrameTree", json!({}))?;
@@ -53,8 +73,14 @@ fn all(b: &Browser, tab: &Tab) -> Result<Vec<Frame>, String> {
             walk(&tree["frameTree"], &inner, true, true, &mut out);
         }
     }
+    number(tab, &mut out);
+    Ok(out)
+}
+
+/// A frame keeps its number for as long as it lives.
+fn number(tab: &Tab, frames: &mut [Frame]) {
     let mut known = lock(&tab.frames);
-    for f in &mut out {
+    for f in frames {
         f.fid = match known.iter().position(|k| *k == f.id) {
             Some(at) => at + 1,
             None => {
@@ -63,7 +89,6 @@ fn all(b: &Browser, tab: &Tab) -> Result<Vec<Frame>, String> {
             }
         };
     }
-    Ok(out)
 }
 
 fn host_of(url: &str) -> String {
@@ -112,6 +137,10 @@ fn by_fid(b: &Browser, tab: &Tab, fid: usize) -> Result<Frame, String> {
 }
 
 pub(super) fn call(b: &Browser, tab: &Tab, fr: &Frame, f: &str, args: &Value, ms: u64) -> Out {
+    #[cfg(not(windows))]
+    if !b.use_cdp {
+        return webkit::call(b, tab, fr, f, args, ms);
+    }
     let sess = fr.session.as_deref();
     let made = b.cdp_in(tab, sess, "Page.createIsolatedWorld", json!({"frameId": fr.id, "worldName": WORLD}));
     let world = made.map_err(|_| format!("frame f{} is gone -> try: wisply snap", fr.fid))?;
@@ -164,6 +193,10 @@ fn root_origin(b: &Browser, tab: &Tab, session: Option<&str>, depth: u32) -> Res
 }
 
 fn origin(b: &Browser, tab: &Tab, fr: &Frame) -> Result<(f64, f64), String> {
+    #[cfg(not(windows))]
+    if !b.use_cdp {
+        return webkit::origin(b, tab, fr);
+    }
     let up = root_origin(b, tab, fr.session.as_deref(), 0)?;
     if fr.root {
         return Ok(up);
@@ -182,6 +215,10 @@ fn tag(text: &str, fid: usize) -> String {
 
 pub(super) fn page(b: &Browser, tab: &Tab, fid: usize, f: &str, args: Value, ms: u64) -> Out {
     let fr = by_fid(b, tab, fid)?;
+    #[cfg(not(windows))]
+    if !b.use_cdp && f == "act.focusFor" {
+        webkit::focus(b, tab, &fr)?;
+    }
     let mut res = call(b, tab, &fr, f, &args, ms)?;
     if res.get("x").is_some_and(Value::is_number) && res.get("y").is_some_and(Value::is_number) {
         let (ox, oy) = origin(b, tab, &fr)?;
