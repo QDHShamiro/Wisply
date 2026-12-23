@@ -1,6 +1,7 @@
 //! Markdown and SQL have no parser in the pack wisply loads, so a few patterns find their parts:
 //! headings become sections, `create table/view/index/...` become symbols, and the tables a
-//! statement reads or points to become its uses.
+//! statement reads or points to become its uses. Settings, scripts, styles and pages are cut where a person would
+//! look: at the steps and keys of YAML, the tables of TOML and the functions of a script.
 
 use std::sync::LazyLock;
 
@@ -8,8 +9,12 @@ use regex::Regex;
 
 use super::extract::{Def, Ref};
 
-pub const TEXT_LANGS: &[&str] = &["markdown", "sql"];
+pub const TEXT_LANGS: &[&str] = &["markdown", "sql", "yaml", "toml", "shell", "powershell", "css", "html"];
+/// The kind of a piece of a file that is no code of its own, like a step of a workflow.
+pub const PART: &str = "part";
 const NAME_CHARS: usize = 80;
+/// Bigger settings and pages are made by a program.
+const MOST_BYTES: usize = 200_000;
 const SIG_CHARS: usize = 160;
 /// `on <table>` names a table only in `create index` and `create trigger`; in a join it starts a condition.
 const ON_TABLE: &[&str] = &["index", "trigger"];
@@ -53,18 +58,54 @@ static USES: LazyLock<Regex> = LazyLock::new(|| {
 static BEGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bbegin\s*$|^\s*begin\b").expect("begin"));
 static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*end\b").expect("end"));
 
+static YAML: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*-\s+name:\s*(?P<a>.+?)\s*$|^(?:  )?(?P<b>[\w-]+):\s*$").expect("yaml"));
+static TOML: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[+(?P<a>[^\]]+)\]+").expect("toml"));
+static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:function\s+)?(?P<a>[\w-]+)\s*\(\)\s*\{|^(?i:function)\s+(?P<b>[\w-]+)").expect("shell")
+});
+
 pub fn is_text(lang: &str) -> bool {
     TEXT_LANGS.contains(&lang)
 }
 
-pub fn extract_text(lang: &str, data: &[u8]) -> (Vec<Def>, Vec<Ref>) {
+/// `name` is the one of the file, without its folder and ending.
+pub fn extract_text(lang: &str, name: &str, data: &[u8]) -> (Vec<Def>, Vec<Ref>) {
     let text = String::from_utf8_lossy(data);
     let lines: Vec<&str> = text.lines().collect();
     match lang {
         "markdown" => (sections(&lines), Vec::new()),
         "sql" => statements(&lines),
-        _ => (Vec::new(), Vec::new()),
+        _ if data.len() > MOST_BYTES => (Vec::new(), Vec::new()),
+        "yaml" => (parts(&lines, name, Some(&YAML)), Vec::new()),
+        "toml" => (parts(&lines, name, Some(&TOML)), Vec::new()),
+        "shell" | "powershell" => (parts(&lines, name, Some(&SHELL)), Vec::new()),
+        _ => (parts(&lines, name, None), Vec::new()),
     }
+}
+
+/// The parts of a file, each from its mark to the next one. What stands before the first has the name of the file.
+fn parts(lines: &[&str], file: &str, mark: Option<&Regex>) -> Vec<Def> {
+    let named = |line: &str| {
+        let found = mark?.captures(line)?;
+        let name = found.name("a").or_else(|| found.name("b"))?;
+        Some(clip(name.as_str().trim_matches(['\'', '"']), NAME_CHARS))
+    };
+    let mut marks: Vec<(usize, String)> =
+        lines.iter().enumerate().filter_map(|(i, l)| Some((i, named(l)?))).filter(|(_, n)| !n.is_empty()).collect();
+    if marks.first().is_none_or(|(at, _)| *at > 0) && !lines.is_empty() {
+        marks.insert(0, (0, clip(file, NAME_CHARS)));
+    }
+    let ends: Vec<usize> = marks.iter().skip(1).map(|(at, _)| *at).chain([lines.len()]).collect();
+    let part = |((at, name), end): ((usize, String), usize)| Def {
+        name,
+        kind: PART.into(),
+        line: at as i64 + 1,
+        end: end as i64,
+        parent: String::new(),
+        sig: String::new(),
+    };
+    marks.into_iter().zip(ends).map(part).collect()
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -181,7 +222,7 @@ mod tests {
     #[test]
     fn markdown_headings_become_sections_and_code_blocks_are_skipped() {
         let md = "# Wisply\nintro\n## Code map\ntext\n```sh\n# not a heading\n```\n### `wisply code path`\nmore\n## [Honest numbers](docs/h.md)\nend\n";
-        let (defs, refs) = extract_text("markdown", md.as_bytes());
+        let (defs, refs) = extract_text("markdown", "a", md.as_bytes());
         let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["Wisply", "Code map", "wisply code path", "Honest numbers"]);
         assert!(refs.is_empty());
@@ -191,9 +232,28 @@ mod tests {
     }
 
     #[test]
+    fn settings_and_scripts_are_cut_where_a_person_would_look() {
+        let got = |lang: &str, text: &str| -> Vec<(String, i64, i64)> {
+            let (defs, refs) = extract_text(lang, "file", text.as_bytes());
+            assert!(refs.is_empty() && defs.iter().all(|d| d.kind == PART));
+            defs.into_iter().map(|d| (d.name, d.line, d.end)).collect()
+        };
+        let all = |list: &[(&str, i64, i64)]| list.iter().map(|(n, a, b)| (n.to_string(), *a, *b)).collect::<Vec<_>>();
+        let flow = "on: push\njobs:\n  test:\n    steps:\n      - name: \"Run it\"\n        run: cargo test\n";
+        assert_eq!(got("yaml", flow), all(&[("file", 1, 1), ("jobs", 2, 2), ("test", 3, 4), ("Run it", 5, 6)]));
+        let toml = "[package]\nname = \"a\"\n[[bin]]\nname = \"b\"\n";
+        assert_eq!(got("toml", toml), all(&[("package", 1, 2), ("bin", 3, 4)]));
+        let shell = "set -e\nbuild() {\n  make\n}\nfunction clean {\n  rm x\n}\n";
+        assert_eq!(got("shell", shell), all(&[("file", 1, 1), ("build", 2, 4), ("clean", 5, 7)]));
+        assert_eq!(got("powershell", "Function Get-It {\n}\n"), all(&[("Get-It", 1, 2)]));
+        assert_eq!(got("css", ".a { color: red }\n.b {}\n"), all(&[("file", 1, 2)]));
+        assert!(got("html", "").is_empty() && got("css", &"a".repeat(MOST_BYTES + 1)).is_empty());
+    }
+
+    #[test]
     fn sql_creates_become_symbols_and_their_tables_become_uses() {
         let sql = "-- schema\ncreate table if not exists users(id integer primary key, name text);\nCREATE TABLE \"main\".orders(\n  id integer,\n  user_id integer references users(id) on delete cascade\n);\ncreate index orders_user on orders(user_id);\ncreate view big_orders as\n  select * from orders o join users u on u.id = o.user_id; -- from nowhere\ninsert into users values (1, 'a');\n";
-        let (defs, refs) = extract_text("sql", sql.as_bytes());
+        let (defs, refs) = extract_text("sql", "a", sql.as_bytes());
         let got: Vec<(&str, &str, i64, i64)> =
             defs.iter().map(|d| (d.name.as_str(), d.kind.as_str(), d.line, d.end)).collect();
         assert_eq!(
@@ -216,7 +276,7 @@ mod tests {
     #[test]
     fn a_function_body_with_semicolons_stays_one_statement() {
         let sql = "create function bump() returns trigger as $$\nbegin\n  update stats set n = n + 1;\n  return new;\nend;\n$$ language plpgsql;\ncreate trigger t after insert on users for each row execute function bump();\n";
-        let (defs, refs) = extract_text("sql", sql.as_bytes());
+        let (defs, refs) = extract_text("sql", "a", sql.as_bytes());
         assert_eq!((defs[0].name.as_str(), defs[0].line, defs[0].end), ("bump", 1, 6));
         assert_eq!((defs[1].name.as_str(), defs[1].kind.as_str()), ("t", "trigger"));
         assert!(refs.iter().any(|r| r.name == "stats" && r.caller == "bump"), "{refs:?}");

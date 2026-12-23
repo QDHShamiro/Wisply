@@ -16,6 +16,11 @@ const CALLS: &[&str] = &[
     "method_call",
     "method_call_expression",
 ];
+/// Where a language gives a value a name; only names in capitals count, the others are everyday variables.
+const VALUES: &[&str] =
+    &["const_item", "static_item", "variable_declarator", "const_spec", "preproc_def", "assignment", "const_element"];
+/// The kind of such a name on the map.
+pub const CONST: &str = "const";
 const CALLEE_FIELDS: &[&str] = &["name", "function", "type", "constructor", "method", "macro"];
 const NAME_KINDS: &[&str] = &["identifier", "type_identifier", "simple_identifier", "constant", "property_identifier"];
 const SIG_CHARS: usize = 160;
@@ -35,6 +40,7 @@ enum Class {
     Def,
     Impl,
     Call,
+    Value,
 }
 
 fn class_of(kind: &str) -> Class {
@@ -44,6 +50,8 @@ fn class_of(kind: &str) -> Class {
         Class::Impl
     } else if CALLS.contains(&kind) {
         Class::Call
+    } else if VALUES.contains(&kind) {
+        Class::Value
     } else {
         Class::Other
     }
@@ -96,6 +104,13 @@ fn name_of(node: Node, data: &[u8]) -> String {
     text(named, data).to_string()
 }
 
+/// `MAX_BYTES`, but not `x` or `Store`.
+fn in_capitals(name: &str) -> bool {
+    name.len() > 2
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
 /// The last word of a text, like `load` in `self.store.load`.
 fn last_word(text: &str) -> &str {
     if !text.is_ascii() {
@@ -143,22 +158,30 @@ pub fn extract(reader: &mut Reader, data: &[u8]) -> (Vec<Def>, Vec<Ref>) {
         let class = reader.classes.get(usize::from(node.kind_id())).copied().unwrap_or(Class::Other);
         let owner = || around.last().map(|(_, name)| name.clone()).unwrap_or_default();
         let line = |row: usize| row as i64 + 1;
+        let def = |name: &str, kind: &str| Def {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            line: line(node.start_position().row),
+            end: line(node.end_position().row),
+            parent: owner(),
+            sig: first_line(node, data).chars().take(SIG_CHARS).collect(),
+        };
         let inside = match class {
             Class::Other => String::new(),
             Class::Impl => callee_type(node, data),
             Class::Def => {
                 let (name, kind) = (name_of(node, data), node.kind());
                 if !name.is_empty() {
-                    defs.push(Def {
-                        name: name.clone(),
-                        kind: kind.split('_').next().unwrap_or(kind).to_string(),
-                        line: line(node.start_position().row),
-                        end: line(node.end_position().row),
-                        parent: owner(),
-                        sig: first_line(node, data).chars().take(SIG_CHARS).collect(),
-                    });
+                    defs.push(def(&name, kind.split('_').next().unwrap_or(kind)));
                 }
                 name
+            }
+            Class::Value => {
+                let name = name_of(node, data);
+                if in_capitals(&name) {
+                    defs.push(def(&name, CONST));
+                }
+                String::new()
             }
             Class::Call => {
                 let name = callee(node, data, &reader.callee);
@@ -203,8 +226,16 @@ mod tests {
             ("identifier", Class::Other),
             ("function_type", Class::Other),
             ("class_body", Class::Other),
+            ("const_item", Class::Value),
         ] {
             assert_eq!(class_of(kind), class, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_value_with_a_name_in_capitals_is_kept() {
+        for (name, kept) in [("MAX_BYTES", true), ("H264", true), ("Store", false), ("OK", false), ("_A_B", false)] {
+            assert_eq!(in_capitals(name), kept, "{name}");
         }
     }
 

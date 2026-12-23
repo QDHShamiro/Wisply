@@ -1,0 +1,658 @@
+laden: load shop store
+lädt geladen einladen: load shop
+teilen teilt geteilt: split share part
+gehört: belong hear listen
+gehören gehörig zugehörig: belong
+rechte berechtigung berechtigungen: permission right
+fehler: error bug fail
+fehlermeldung fehlermeldungen: error message
+fehlgeschlagen scheitern scheitert gescheitert: fail failed
+fehlerbehebung fehlerbehebungen: fix bugfix
+datei dateien: file
+ordner verzeichnis verzeichnisse: folder directory dir
+startet starten gestartet: start launch
+finden findet gefunden: find found
+schreiben schreibt geschrieben: write
+lesen liest gelesen: read
+öffnen öffnet geöffnet: open
+schließen schließt geschlossen: close
+speichern speichert gespeichert: save store
+speicher arbeitsspeicher gedächtnis erinnerung erinnerungen: memory
+ändern ändert geändert änderung änderungen: change edit update
+erstellen erstellt anlegen angelegt erzeugen erzeugt: create make
+kompilieren kompiliert: compile build
+prüfen prüft geprüft prüfung überprüfen: check verify
+testen getestet: test
+beenden beendet: stop exit end
+senden sendet gesendet schicken schickt geschickt verschicken verschickt: send
+empfangen empfängt: receive
+holen holt geholt abrufen abgerufen: fetch get
+herunterladen heruntergeladen herunterlädt: download
+hochladen hochgeladen: upload
+kopieren kopiert kopie kopien: copy
+verschieben verschoben: move
+umbenennen umbenannt: rename
+sortieren sortiert: sort order
+filtern gefiltert: filter
+zählen zählt gezählt zähler: count counter
+vergleichen verglichen vergleich: compare diff
+ersetzen ersetzt: replace
+einfügen eingefügt: insert paste
+auswählen ausgewählt auswahl wählen wählt gewählt: select choose pick
+klicken klickt geklickt anklicken klickbar: click
+anzeigen anzeigt angezeigt anzeige zeigen zeigt gezeigt: show display
+ausblenden verstecken versteckt: hide hidden
+zeichnen gezeichnet: draw render
+aktualisieren aktualisiert aktualisierung: update refresh
+neuladen: reload
+anmelden anmeldung anmeldungen einloggen: login signin
+abmelden abmeldung: logout
+verschlüsseln verschlüsselt verschlüsselung: encrypt encryption
+entschlüsseln entschlüsselt: decrypt
+erlauben erlaubt: allow permit
+verbieten verboten ablehnen abgelehnt: deny reject refuse
+annehmen angenommen: accept
+bestätigen bestätigt bestätigung: confirm
+melden meldet gemeldet meldung meldungen: report message
+protokollieren protokolliert protokoll protokolle loggen: log
+ausgabe ausgaben ausgeben ausgegeben: output print
+eingabe eingaben eingeben eingegeben: input enter
+eingabetaste: enter key
+absturz abstürzen abgestürzt: crash panic
+datenbank datenbanken: database db
+abfrage abfragen: query
+ergebnis ergebnisse: result
+antwort antworten antwortet beantworten beantwortet: answer response reply
+nachricht nachrichten: message
+benutzer nutzer: user
+zugriff zugang zugriffe: access
+verbindung verbindungen: connection connect
+fenster: window
+dialogfenster: dialog
+befehl befehle kommando kommandos: command
+skript skripte: script
+wert werte werten: value
+bild bilder: image picture
+musik: music
+sprachausgabe: speech tts
+spracherkennung: speech recognition asr
+sprache sprachen: language
+übersetzen übersetzt übersetzung: translate
+merken gemerkt erinnern: remember
+vergessen vergisst: forget
+installieren installiert installation: install
+deinstallieren deinstalliert: uninstall
+sicherung sicherungskopie sichern gesichert: backup save
+wiederherstellen wiederhergestellt wiederherstellung: restore recover
+veröffentlichen veröffentlicht veröffentlichung: publish release
+bereitstellen bereitgestellt: deploy provide
+kleinigkeit kleinigkeiten: chore
+klein kleine kleinen kleiner kleines: small little
+kleinste kleinsten: smallest min
+größere größeren größer: larger bigger
+größte größten: largest biggest max
+längste längsten: longest
+kürzeste kürzesten: shortest
+älteste ältesten: oldest
+schnell schnelle schneller schnellste geschwindigkeit: fast quick speed
+langsam langsame langsamer: slow
+häufigste häufigsten: common most
+aufrufen aufgerufen aufruf aufrufe: call invoke
+ausführen ausgeführt ausführung: run execute
+auslösen ausgelöst auslöst auslöser: trigger fire
+reagieren reagiert reaktion: react handle
+entscheiden entscheidet entschieden entscheidung: decide decision
+gründe: reason why cause
+begründung: reason why
+vorschau: preview
+vorschlag vorschläge vorschlagen vorschlägt: suggest suggestion
+empfehlen empfohlen empfehlung: recommend
+rückgabewert: return value
+rückgängig: undo
+anordnung anordnen: layout arrange
+ausrichtung ausrichten ausgerichtet: align alignment
+animationen: animation
+übergang übergänge: transition
+durchsichtig transparenz: transparent opacity
+sichtbar sichtbarkeit: visible
+unsichtbar: invisible hidden
+mausrad: wheel scroll
+tastenkürzel: shortcut hotkey
+enthalten enthält: contain include
+bestehen besteht: consist
+benutzen benutzt verwenden verwendet nutzen nutzt: use
+erwarten erwartet: expect
+werfen wirft geworfen: throw raise
+fangen fängt abfangen abgefangen gefangen: catch
+warten wartet gewartet: wait
+abbrechen abbricht abgebrochen abbruch: cancel abort
+kürzen kürzt gekürzt gekürztes: shorten cut truncate
+zusammenfassen zusammenfasst zusammengefasst zusammenfassung: summarize summary
+prozentual prozent anteil anteile: percent share
+verhältnis: ratio
+differenz: difference delta
+multiplizieren: multiply
+addieren hinzukommen dazu: add
+dividieren: divide
+runden gerundet: round
+schaden: damage
+waffe waffen: weapon
+rüstung: armor
+inventar: inventory
+kiste kisten truhe: chest box
+münze: coin
+münzen: coin money
+händler handel handeln: trade merchant
+kaufen kauft gekauft kauf: buy purchase
+verkaufen verkauft verkauf: sell
+preis preise: price
+kosten kostet: cost
+bezahlen bezahlt zahlung zahlungen: pay payment
+guthaben kontostand: balance
+prüfsumme: checksum hash
+schalten schaltet geschaltet: switch turn
+mitzählen: count
+andere anderen anderer anderes: other
+manchmal: sometimes
+jede jeder jedes jeden: every each
+universell universelle: universal
+hängen hängt hängengeblieben: hang stuck
+geschützte: protected
+anfang beginn anfänglich: start beginning head
+anfangen beginnen beginnt begann angefangen begonnen: start begin
+ende schluss: end tail
+letzte letzter letztes letzten zuletzt: last
+erste erster erstes ersten zuerst: first
+nächste nächster nächstes nächsten: next
+vorherige vorheriger vorherigen vorige: previous
+gliederung inhaltsverzeichnis: outline
+überblick übersicht: overview summary
+inhalt inhalte: content body
+ganz ganze ganzen ganzer gesamt gesamte gesamten vollständig: whole full entire
+voll volle vollen voller: full
+leer leere leerer: empty blank
+leeren: empty blank clear
+teil teile: part piece
+abschnitt abschnitte: section segment
+stück stücke: piece chunk
+blöcke: block
+seite seiten: page
+webseite webseiten website: page site website
+riesig riesige riesigen: huge large
+lang lange langen langer länge: long length
+kurz kurze kurzen kurzer: short brief
+kürzer kürzere: shorter compact
+breite breit: width
+tiefe tief: depth
+zurückgeben zurückgibt zurückgegeben rückgabe: return
+zurückkehren zurückkommen zurückkehrt: return back
+behalten behält beibehalten: keep retain
+bleiben bleibt geblieben übrig: remain keep rest
+rest restliche restlichen: rest remaining
+aufheben aufgehoben: keep release
+gelten gilt gültig gültige: valid apply
+ungültig ungültige: invalid
+grenze grenzen obergrenze höchstens: limit max cap
+mindestens untergrenze: minimum min
+zahl zahlen nummer nummern: number
+menge: amount quantity stock
+mengen: amount quantity
+liste listen aufzählung: list
+tabelle tabellen: table
+spalte spalten: column
+feld felder: field
+schlüssel: key
+wörterbuch: dictionary map
+karte karten: map card
+baum bäume: tree
+knoten: node
+blatt blätter: leaf sheet
+wurzel stammordner: root
+pfad pfade: path
+adresse adressen: address url
+verweis verweise verknüpfung: link reference
+namen benennen benannt: name
+bezeichnung bezeichner: label identifier
+kennung kennungen: id identifier
+art arten typ typen sorte: type kind
+klasse klassen: class
+funktion funktionen: function
+methode methoden: method
+variablen: variable
+konstante konstanten: constant
+umgebungsvariable umgebungsvariablen: environment env variable
+umgebung umgebungen: environment
+parameter argument argumente: argument parameter
+schalter: flag switch
+kommentar kommentare: comment
+quelle quellen: source
+quelldatei quelldateien quelltext quellcode: source code file
+bibliothek bibliotheken: library
+paket pakete: package
+modul baustein: module
+erweiterungen zusatz: extension plugin addon
+abhängigkeit abhängigkeiten: dependency
+schnittstelle schnittstellen: interface api
+aufrufer: caller
+vererben vererbt erben: inherit
+eigene eigener eigenes eigenen: own
+fremd fremde fremder fremden: foreign external third
+extern externe externen äußere außerhalb außen: external outside
+intern interne internen innere innerhalb innen: internal inside
+lokal lokale lokalen: local
+entfernter entfernte fern: remote
+globale: global
+öffentlich öffentliche öffentlichen: public
+privat privaten: private
+gemeinsam gemeinsame gemeinsamen: shared common
+gleich gleiche gleichen gleicher selbe dieselbe derselbe dasselbe demselben: same equal
+gleichzeitig parallel nebenläufig: parallel concurrent
+nacheinander hintereinander: sequential
+verschieden verschiedene unterschiedlich unterschied unterschiede: different difference
+unterscheiden unterscheidet unterschieden: distinguish
+ähnlich ähnliche ähnlichen: similar
+bedeutung bedeuten bedeutet: meaning semantic
+genau genaue exakt: exact
+ungefähr etwa: approximate
+wichtig wichtige wichtigen: important
+wichtigkeit priorität vorrang: priority
+notwendig nötig: necessary required
+freiwillig: optional
+vorgabe vorgaben standardwert standard: default
+vorgegeben voreingestellt: default preset
+eigenschaft eigenschaften: property attribute
+merkmal merkmale: feature
+zustand zustände status stand: state status
+statuszeile: statusline status line
+ereignis ereignisse: event
+auftrag aufträge aufgabe aufgaben: job task
+ablauf abläufe arbeitsablauf: workflow flow
+vorgang vorgänge: operation process
+prozess prozesse: process
+programm programme anwendung: program app
+werkzeug werkzeuge: tool
+dienst dienste: service
+faden fäden: thread
+warteschlange: queue
+stapel: stack batch
+regelmäßig periodisch: periodic interval
+abstand abstände intervall: interval distance gap
+häufig oft häufigkeit: often frequency
+selten seltene: rare
+einmal einmalig: once
+mehrmals mehrfach wiederholt: repeated multiple
+wiederholen wiederholung: repeat retry
+versuch versuche versuchen versucht: attempt try
+erneut nochmal wieder: again retry
+frist zeitlimit zeitüberschreitung: timeout deadline
+dauer dauern dauert: duration time
+verzögern verzögert verzögerung: delay
+verspätet spät später: late later
+früh früher frühzeitig: early sooner
+rechtzeitig: time
+jetzt aktuell aktuelle aktuellen derzeit: current now
+alt alte alten alter veraltet: old stale outdated
+frisch: fresh
+datum: date
+uhr uhrzeit: clock time
+tag tage täglich: day daily
+woche wochen wöchentlich: week weekly
+monat monate monatlich: month monthly
+jahr jahre: year
+stunde stunden: hour
+minuten: minute
+sekunde sekunden: second
+bearbeiten bearbeitet bearbeitung: edit
+verarbeiten verarbeitet verarbeitung: process handle
+behandeln behandelt behandlung: handle treat
+umgehend sofort: immediate
+umwandeln umgewandelt umwandlung verwandeln verwandelt: convert transform turn
+umrechnen umgerechnet: convert
+zusammensetzen zusammengesetzt: join put together merge
+zusammenfügen zusammengefügt verknüpfen: join combine concat
+verbinden kombinieren kombiniert: combine join
+zerlegen zerlegt zerteilen: split parse
+auswerten ausgewertet auswertung: parse evaluate
+auslesen ausgelesen: read parse
+einlesen eingelesen: read load
+schließlich endgültig: final
+ablegen: store put drop
+abgelegt: store put
+festplatte platte datenträger: disk
+zwischenspeicher zwischenspeichern: cache
+puffer puffern gepuffert: buffer
+geleert: clear empty flush
+aufräumen aufgeräumt bereinigen bereinigt: cleanup clean
+wegwerfen verwerfen verworfen: discard drop
+verlieren verloren verlust: lose lost
+fehlen fehlend fehlende fehlt: missing absent
+vorhanden existieren existiert: exist present
+verfügbar verfügbarkeit: available
+bereit: ready
+beschäftigt ausgelastet: busy
+unbenutzt unbenutzte untätig leerlauf: idle unused
+aktiv aktive aktiviert aktivieren: active enable
+inaktiv deaktiviert deaktivieren: inactive disable disabled
+einschalten eingeschaltet anschalten: enable turn on
+ausschalten ausgeschaltet abschalten abgeschaltet: disable turn off
+umschalten umgeschaltet: toggle switch
+wechseln wechsel gewechselt: switch change
+anhängen angehängt anhang anhänge: append attach attachment
+voranstellen vorangestellt: prepend prefix
+vorsilbe: prefix
+endung endungen: suffix extension
+zeichen buchstabe buchstaben: character char letter
+zeichenkette zeichenfolge: string
+wort wörter worte: word
+satz sätze: sentence
+absatz absätze: paragraph
+texte: text
+überschrift überschriften: heading headline
+leerzeichen: whitespace space
+zeilenumbruch umbruch: newline wrap
+großbuchstaben: uppercase
+kleinbuchstaben: lowercase
+großschreibung: case
+schrift schriftart: font
+farbe farben farbig: color
+schwarz: black
+weiß: white
+rot rote: red
+grün grüne: green
+blau blaue: blue
+rand ränder: border margin edge
+ecke ecken: corner
+mitte mittig zentriert: center middle
+links linke linken: left
+rechts rechten: right
+oben obere oberen: top up
+unten untere unteren: bottom down
+vorne vordergrund: front foreground
+hinten: back
+abschneiden abgeschnitten: cut truncate
+ausschneiden ausgeschnitten: cut crop
+zuschneiden zugeschnitten: crop
+verkleinern verkleinert: shrink reduce
+vergrößern vergrößert: enlarge grow
+wachsen wächst gewachsen wachstum: grow growth
+begrenzung beschränken beschränkt beschränkung einschränken: limit restrict
+drosseln gedrosselt: throttle limit
+überlasten überhäufen überlastung überfordern: flood overload
+verhindern verhindert vermeiden vermeidet vermieden: prevent avoid
+schützen geschützt schutz: protect guard
+absichern abgesichert: secure guard
+angreifer: attacker
+lücke lücken sicherheitslücke: vulnerability gap
+geheimnis geheimnisse geheim geheime: secret
+unkenntlich schwärzen geschwärzt maskieren: redact mask scrub blank
+anmeldedaten zugangsdaten: credentials login
+sitzung sitzungen: session
+konto konten: account
+rolle rollen: role
+besitzer eigentümer: owner
+kunde kunden: customer client
+mensch menschen person personen: person human
+rechner computer pc: computer machine pc
+gerät geräte: device
+bildschirm bildschirme monitor: screen display monitor
+tastatur: keyboard
+taste tasten: key button
+maus mauszeiger: mouse cursor
+zeiger: pointer cursor
+knopf knöpfe schaltfläche schaltflächen: button
+bedienelement bedienelemente steuerelement steuerung gesteuert: control
+menü menüs: menu
+symbol symbole: icon symbol
+hinweis hinweise tipp tipps: hint notice
+warnung warnungen warnen gewarnt: warning warn
+benachrichtigung benachrichtigungen benachrichtigen: notification notify
+ton töne geräusch geräusche klang: sound audio
+lautstärke: volume
+lautsprecher: speaker
+mikrofon: microphone
+kamera: camera
+szene szenen: scene
+einzelbild einzelbilder: frame
+untertitel: subtitle caption
+mitschreiben mitschrift abschrift: transcribe transcript
+sprechen gesprochen sprecher: speak speech speaker
+hören: hear listen
+sehen gesehen ansehen: see view
+schauen angucken: look watch
+beobachten beobachtet: watch observe
+bemerken bemerkt: notice detect
+erkennen erkannt erkennung: detect recognize detection
+entdecken entdeckt: discover detect
+feststellen festgestellt ermitteln ermittelt: determine detect
+herausfinden herausgefunden: find determine
+raten geraten: guess
+schätzen geschätzt schätzung: estimate
+berechnen berechnet berechnung rechnen: compute calculate
+summe summieren: sum total
+durchschnitt mittelwert: average mean
+höchste höchster maximal maximum: max highest
+niedrigste minimal minimum: min lowest
+höher hohe hohen: high higher
+hoch: high higher up
+niedrig niedrige: low
+mehr mehrere mehreren: more several multiple
+weniger wenige wenigen: fewer less few
+viel viele vielen: many much
+einzeln einzelne einzelnen einzelner einzeiner: single individual
+doppelt doppelte doppelten duplikat: duplicate double
+paar paare: pair
+einzigen einzige: only single
+bewerten bewertet bewertung: score rate rank rating
+rangfolge rangliste rang: rank ranking
+einordnen ordnen ordnet geordnet: order rank sort
+gewicht gewichtung gewichten: weight
+treffer: hit match
+übereinstimmen übereinstimmung passen passt passend passende: match fit
+passieren passiert geschehen geschieht: happen
+verfehlen verfehlt verpassen: miss
+nah nahe nächstliegend nächstliegenden nähe: near close closest
+muster: pattern
+regel regeln: rule
+bedingung bedingungen: condition
+anweisung anweisungen: instruction statement
+schleife schleifen: loop
+ausnahme ausnahmen: exception
+rückruf: callback
+rückmeldung: feedback response
+anfrage anfragen anfordern angefordert: request
+überschrieben: overwrite
+übertragen übertragung übermitteln: transfer transmit
+übergeben weitergeben weitergibt weitergegeben weiterleiten weitergeleitet: pass forward hand
+umleiten umgeleitet umleitung: redirect
+weiter fortsetzen fortgesetzt weitermachen: continue resume
+unterbrechen unterbrochen unterbrechung: interrupt
+anhält hält halten gehalten: hold stop
+folgen folgt gefolgt: follow
+führen führt geführt: lead run
+laufen läuft lief laufend laufende laufendes laufenden: run running
+hochfahren: boot start
+herunterfahren heruntergefahren: shutdown
+anmeldend autostart: autostart startup
+einrichten eingerichtet einrichtung: setup install configure
+einstellen eingestellt: set configure
+festlegen festgelegt bestimmen bestimmt: set define determine
+definieren definiert definition: define definition
+beschreiben beschreibt beschreibung: describe description
+anbieten angeboten bietet: offer suggest
+bitten bittet gebeten: ask request
+wünschen wunsch wünsche: wish request
+brauchen braucht gebraucht: need
+bekommen bekommt erhält: get receive
+nehmen nimmt genommen: take
+übernehmen übernommen: take apply adopt
+machen macht gemacht: make do
+tun tut getan: do
+anwenden angewendet anwendet: apply
+wirken wirkung auswirkung: effect
+ursache grund: cause reason
+lösung lösen gelöst: solution solve
+sparen spart gespart gesparte gesparten einsparung ersparnis: save saved saving
+verbrauch verbrauchen verbraucht: usage consumption
+kostenlos frei freie freien: free
+freigeben freigegeben freigabe: release share
+reservieren reserviert: reserve
+buchen gebucht verbuchen verbucht: book record account
+bericht berichte: report
+statistik statistiken: statistics stats
+diagramm: chart graph
+verlauf historie: history
+sitzungsverlauf gesprächsverlauf: transcript history
+gespräch gespräche unterhaltung: conversation chat
+notiz notizen: note
+eintrag einträge eintragen eingetragen: entry record
+verdichten verdichtet komprimieren komprimiert: compact compress
+packen gepackt: pack compress
+entpacken entpackt: unpack extract
+herausziehen: extract
+signieren signiert signatur unterschreiben: sign signature
+zertifikat zertifikate: certificate
+versionen fassung: version
+veraltete: outdated deprecated
+neueste neuester neuesten: latest newest
+ausliefern ausgeliefert mitgeliefert mitgelieferte mitgelieferten: ship bundled deliver
+beispiel beispiele: example
+entwurf entwürfe: draft design
+anleitung: guide manual
+hilfe helfen: help
+helfer: helper
+vertrauen vertrauenswürdig: trust trusted
+echt echte echten: real
+falsch falsche: wrong false
+richtig richtige: right correct
+wahr: true
+künstlich: artificial
+zufall zufällig zufällige: random
+sicher: safe sure
+gefahr gefährlich gefährliche: dangerous danger
+schwer schwierig: hard heavy difficult
+leicht einfach einfache: easy simple light
+schlecht schlechte: bad
+gut gute guten: good
+stark starke: strong
+schwach schwache: weak
+kalt kaltstart: cold
+heiß: hot
+netz netzwerk: network
+netzwerkfehler: network error
+leitung kanal kanäle: channel pipe
+anschluss: port
+rechenzentrum wolke: cloud
+herunter: down
+rauf: up
+arbeiten arbeitet arbeit: work
+arbeiter: worker
+spieler spielern: player
+spiel spiele: game
+passwort passwörter: password
+foto fotos: photo picture
+welt welten: world
+figur figuren charakter: character
+gegner feind feinde: enemy
+gegenstand gegenstände: item
+geld: money coin
+währung: currency
+belohnung belohnungen: reward
+stufe stufen: level tier
+punkt punkte: point score
+leben lebenspunkte: health life
+spielkarte: map
+mannschaft: team
+geschäft shop: shop store
+bestellung bestellungen: order
+rechnung rechnungen: invoice bill
+warenkorb: cart
+lieferung liefern: delivery deliver
+rabatt: discount
+steuer: tax
+steuern: tax control
+abo abonnement: subscription
+vorrat bestand: stock
+sterben stirbt: die exit
+verschwinden verschwunden: disappear
+auftauchen erscheinen erscheint: appear
+blinken: blink
+scrollen: scroll
+tippen getippt: type
+ziehen gezogen: drag pull
+fallenlassen: drop
+berühren berührung: touch
+schieben: push slide
+drücken gedrückt: press
+eingabefeld: input field
+kästchen: checkbox
+formular formulare: form
+ausfüllen ausgefüllt: fill
+absenden abschicken abgeschickt: submit send
+reiter tabs: tab
+lesezeichen: bookmark
+suchmaschine: search engine
+umfang: scope size
+bereich bereiche: area range region
+reichweite: range reach
+richtung: direction
+position lage stelle stellen: position place location
+ort orte: place location
+zusammenhang kontext: context
+umgekehrt rückwärts: reverse backward
+vorwärts: forward
+ebene ebenen: layer level
+schicht schichten: layer
+hülle: wrapper shell
+kern: core
+kopf kopfzeile: head header
+fuß fußzeile: footer
+körper: body
+kette ketten: chain
+stamm: trunk stem
+zweig zweige: branch
+änderungsliste änderungsprotokoll: changelog
+zusammenstoß konflikt konflikte: conflict
+rücksprung zurückrollen: rollback
+sperrdatei: lock file
+verwaltung verwalten verwaltet: manage management
+verwalter: manager
+regler: slider
+planer zeitplaner: scheduler
+zuhörer: listener
+sammlung: collection
+vektor vektoren bedeutungsvektoren: vector embedding
+modell modelle: model
+antwortzeit: latency
+last auslastung belastung: load usage
+speicherleck: memory leak
+engpass: bottleneck
+kürzung: truncation shorten
+bildschirmfoto: screenshot
+zwischenablage: clipboard
+papierkorb: trash recycle bin
+registrierungsdatenbank: registry
+aufgabenplanung: scheduler task
+hintergrundprozess: daemon background process
+befehlszeile kommandozeile konsole: command line console terminal
+fortschritt: progress
+fortschrittsbalken: progress bar
+gesamtzahl: total count
+kopfrechnen: math
+rückfrage nachfragen: ask question
+zustimmen zustimmung: approve consent
+genehmigen genehmigt genehmigung: approve permission
+ursprung ursprünglich ursprüngliche: origin original
+herkunft: origin source
+ersatz: fallback replacement
+notlösung rückfall ausweichen: fallback
+bevorzugen bevorzugt: prefer
+zuordnen zugeordnet zuordnung: map assign mapping
+zuweisen zugewiesen: assign
+kennzeichen markieren markiert markierung: mark flag tag
+hervorheben hervorgehoben: highlight
+stehen steht gestanden: stand
+liegen liegt: lie located
+kommen kommt gekommen: come
+gehen geht gegangen: go navigate
+besuchen besucht: visit
+navigieren: navigate

@@ -18,6 +18,8 @@ const WAIT: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_secs(30);
 /// Nobody waits for the maps of the background: this many threads read them.
 const LATER_THREADS: usize = 2;
+/// So long the commits of a project are read at once; the rest comes after the next question.
+const LEARN: Duration = Duration::from_secs(60);
 
 static JOBS: LazyLock<Mutex<HashMap<PathBuf, Arc<Job>>>> = LazyLock::new(Mutex::default);
 
@@ -128,6 +130,14 @@ impl Job {
 /// Ends the job even when its thread dies on the way.
 struct Ending<'a>(&'a Job);
 
+impl Ending<'_> {
+    /// The job is over, and from now on it belongs to the next one who begins it.
+    fn done(self, no_parser: usize, problem: String) {
+        self.0.end(no_parser, problem);
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
         if lock(&self.0.at).0.running {
@@ -150,7 +160,7 @@ pub(super) fn behind() {
 }
 
 fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
-    let _ending = Ending(job);
+    let ending = Ending(job);
     job.empty(!wisply_code::mapped(home, root));
     let playing = !game::running().is_empty();
     if playing {
@@ -160,11 +170,18 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
     let done = Index::open(home, root).and_then(|mut index| {
         job.empty(index.is_empty()?);
         index.refresh_at(pace, |read, left| job.tell(read, left))?;
-        Ok(index.left)
+        Ok(index)
     });
     match done {
-        Ok(no_parser) => job.end(no_parser, String::new()),
-        Err(e) => job.end(0, e.to_string()),
+        Ok(mut index) => {
+            ending.done(index.left, String::new());
+            // Nobody waits for the commits, and the next reading of the files goes first.
+            let start = Instant::now();
+            if !playing {
+                let _ = index.learn(|| start.elapsed() < LEARN && !lock(&job.at).0.running);
+            }
+        }
+        Err(e) => ending.done(0, e.to_string()),
     }
 }
 
@@ -307,5 +324,18 @@ mod tests {
         dead.begin();
         drop(Ending(&dead));
         assert!(dead.wait(MS, MS).note().unwrap().contains("the reading stopped"));
+    }
+
+    #[test]
+    fn a_reading_that_is_done_leaves_the_next_one_alone() {
+        let job = Job::default();
+        assert!(job.begin());
+        Ending(&job).done(0, String::new());
+        assert!(job.begin());
+        assert!(job.wait(MS, MS).running);
+        let ending = Ending(&job);
+        ending.done(2, "disk full".into());
+        let state = job.wait(MS, MS);
+        assert_eq!((state.running, state.no_parser, state.problem.as_str()), (false, 2, "disk full"));
     }
 }
