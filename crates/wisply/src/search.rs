@@ -106,7 +106,7 @@ fn metas(state: &Path) -> HashMap<String, Meta> {
     let mut out = HashMap::new();
     for name in ["log.1.jsonl", "log.jsonl"] {
         let text = fs::read_to_string(state.join(name)).unwrap_or_default();
-        for line in text.lines().filter(|l| l.contains("\"ref\"") && l.contains("\"act\":\"cut\"")) {
+        for line in text.lines().filter(|l| crate::kept::is_kept(l)) {
             let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
             let Some(r) = v["ref"].as_str() else { continue };
             let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
