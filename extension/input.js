@@ -1,11 +1,34 @@
 import { attach, send, dragged, dropDragged, CDP } from "./cdp.js";
-import { page } from "./pagecall.js";
+import { page, cfg, FRAME_REF } from "./pagecall.js";
 
 // Without the debugger (Firefox) the moves are DOM events made in the page, see page-dom.js.
-async function dom(tabId, fn, args) {
-  const r = await page(tabId, "dom." + fn, args);
+async function dom(tabId, fn, args, fid) {
+  const r = await page(tabId, "dom." + fn, args, fid);
   if (r && r.none) throw new Error(fn === "insert" ? "no text field has the focus -> try: wisply click <ref> first" : "nothing on the page at that point -> try: wisply snap");
   return r;
+}
+
+// Vivaldi draws its window itself: while its address bar has the focus, text and keys meant for a tab land there, a
+// password too, and Enter searches the web for them. A lone Shift tells whether the page hears its keys.
+async function strays(tabId, fid) {
+  if (cfg.brand !== "vivaldi") return false;
+  const ask = (fn) => page(tabId, fn, [], fid);
+  if ((await ask("act.focusedRef")).frame) return false;
+  await ask("act.armKey");
+  const shift = { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16 };
+  await send(tabId, "Input.dispatchKeyEvent", Object.assign({ type: "rawKeyDown", modifiers: 8 }, shift));
+  await send(tabId, "Input.dispatchKeyEvent", Object.assign({ type: "keyUp" }, shift));
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 60));
+    if ((await ask("act.keySeen")).seen) return false;
+  }
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [fid] }, files: ["page-dom.js"] });
+  return true;
+}
+
+function frameOf(ref) {
+  const m = FRAME_REF.exec(ref || "");
+  return m ? Number(m[1]) : 0;
 }
 
 const MODS = { alt: 1, option: 1, ctrl: 2, control: 2, strg: 2, meta: 4, cmd: 4, win: 4, super: 4, shift: 8, umschalt: 8, altgr: 3 };
@@ -76,14 +99,16 @@ export function parseCombo(combo) {
   return { mods, key: keys[keys.length - 1] };
 }
 
-export async function press(tabId, combo) {
+// `ref`: the field the key is meant for, when one is known.
+export async function press(tabId, combo, ref) {
   const { mods, key } = parseCombo(combo);
-  if (!CDP) {
+  const made = async (fid) => {
     const [k, code, vk, text] = keyDef(key);
-    await dom(tabId, "key", [{ key: k, code, vk, text, mods }]);
-    return;
-  }
+    await dom(tabId, "key", [{ key: k, code, vk, text, mods }], fid);
+  };
+  if (!CDP) return made();
   await attach(tabId);
+  if (await strays(tabId, frameOf(ref))) return made(frameOf(ref));
   const held = [];
   for (const bit of [2, 1, 4, 8]) {
     if (mods & bit) {
@@ -226,8 +251,13 @@ export async function drag(tabId, a, aim) {
   }
 }
 
-export async function insertText(tabId, text) {
+// True: the page did not hear its keys, so the text was put in inside it.
+export async function insertText(tabId, text, ref) {
   if (!CDP) return void (await dom(tabId, "insert", [text]));
   await attach(tabId);
+  if (await strays(tabId, frameOf(ref))) {
+    await dom(tabId, "insert", [text], frameOf(ref));
+    return true;
+  }
   await send(tabId, "Input.insertText", { text });
 }
