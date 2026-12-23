@@ -30,7 +30,8 @@ pub const TALK: &str = "You are a code scout: another AI asked a question about 
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
 with numbered lines.
 
-Message 1 has the question, the files and the first hits of a plain word search, which can be wrong or incomplete.
+Message 1 has the question, the files, the first hits of a plain word search and the names a code map finds closest \
+to the question. Both can be wrong or incomplete; a name that fits the question is worth a look.
 When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
@@ -93,6 +94,13 @@ pub struct Got {
     pub ms: u64,
     /// What Wisply searched with, when it did.
     pub search: Option<Search>,
+}
+
+/// The first message of a talk: the question and all Wisply found for it without a model.
+fn opening(question: &str, names: &str, hits: &str, hints: &[String], within: &str) -> String {
+    let hints: Vec<&str> = hints.iter().map(String::as_str).filter(|h| h.starts_with(within)).collect();
+    let map = if hints.is_empty() { String::new() } else { format!("\n\nCode map:\n{}", hints.join("\n")) };
+    format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{map}")
 }
 
 /// The code map hints, as they follow the question.
@@ -259,12 +267,13 @@ fn talk(
     Err("lost")
 }
 
-/// The helper without tools. `Ok(None)` when it gave no answer that way and should search by itself.
+/// The helper without tools; it starts up while the search and the code map look. `Ok(None)` when it gave no answer that way and should search by itself.
 fn converse(
     home: &Path,
     place: &Place,
     exe: &Path,
     question: &str,
+    hints: &impl Fn() -> Vec<String>,
     until: Instant,
 ) -> Result<Option<(Seen, Search)>, String> {
     let (tell, search) = mpsc::channel();
@@ -277,10 +286,11 @@ fn converse(
         let _ = tell.send(found);
     });
     let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
+    let near = hints();
     let (mut end, mut used) = ("none", None);
     if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
         let names = search.names();
-        let _ = input.send(message(&format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}")));
+        let _ = input.send(message(&opening(question, &names, &hits, &near, &place.within)));
         match talk(&mut |lines| search.look(lines), &input, &live.told, until) {
             Ok(searches) => {
                 end = "answered";
@@ -324,14 +334,14 @@ pub fn run(
     place: &Place,
     with: &str,
     question: &str,
-    hints: impl FnOnce() -> Vec<String>,
+    hints: impl Fn() -> Vec<String>,
     limit: Duration,
 ) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if by == "claude"
-        && let Some((seen, search)) = converse(home, place, &exe, question, started + limit)?
+        && let Some((seen, search)) = converse(home, place, &exe, question, &hints, started + limit)?
     {
         return Ok(Got { by, seen, ms: ms(), search: Some(search) });
     }
@@ -381,6 +391,17 @@ fn by_itself(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_code_map_stands_in_the_first_message() {
+        let hints = ["src/view.rs:9 function cut_view".to_string(), "web/app.js:3 function cut".to_string()];
+        let all = opening("q", "src/ 1", "none", &hints, "");
+        assert!(
+            all.ends_with("First hits:\nnone\n\nCode map:\nsrc/view.rs:9 function cut_view\nweb/app.js:3 function cut")
+        );
+        assert!(opening("q", "src/ 1", "none", &hints, "src/").ends_with("Code map:\nsrc/view.rs:9 function cut_view"));
+        assert!(!opening("q", "src/ 1", "none", &hints, "docs/").contains("Code map"));
+    }
 
     #[test]
     fn a_reply_that_asks_for_code_is_told_from_an_answer() {
