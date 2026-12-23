@@ -39,6 +39,10 @@ const ACTED: Duration = Duration::from_secs(2);
 const UNUSED: Duration = Duration::from_secs(60);
 const FAST: Duration = Duration::from_millis(3);
 const SLOW: Duration = Duration::from_millis(50);
+/// How long the list of all tabs counts. The tab at work says itself whether it still is the right one.
+const LISTED: Duration = Duration::from_secs(2);
+/// Asking for the number of tabs and windows takes longer than the look into the page.
+const COUNTED: Duration = Duration::from_millis(250);
 const CALM: Duration = Duration::from_millis(120);
 const RECORDED: Duration = Duration::from_millis(300);
 const ROUNDS: usize = 8;
@@ -73,6 +77,7 @@ struct Page {
 struct Way {
     driver: bool,
     lost: u32,
+    listed: bool,
 }
 
 struct Safari {
@@ -92,6 +97,8 @@ struct Safari {
     acted: Option<Instant>,
     looked: Instant,
     recorded: Instant,
+    listed: Option<Instant>,
+    counted: Instant,
     trace: bool,
 }
 
@@ -154,6 +161,8 @@ pub fn serve(home: PathBuf, dir: &Path) -> io::Result<()> {
         acted: None,
         looked: now,
         recorded: now,
+        listed: None,
+        counted: now,
         trace: dir.join("trace").exists(),
     };
     safari.run_on(&rx);
@@ -316,8 +325,12 @@ impl Safari {
             self.window = None;
             return Ok(());
         }
-        self.sync(None)?;
-        let Some(id) = tab.filter(|id| self.pages.contains_key(id)) else { return Ok(()) };
+        let mut at = tab.filter(|id| self.pages.contains_key(id));
+        if at.is_none() || self.listed.is_none_or(|when| when.elapsed() > LISTED) {
+            self.sync(None)?;
+            at = tab.filter(|id| self.pages.contains_key(id));
+        }
+        let Some(id) = at else { return Ok(()) };
         self.show_in_window(id);
         let seen = self.run(id, "");
         // A page that cannot be read is no reason not to open another one in its tab.
@@ -343,6 +356,7 @@ impl Safari {
             other => other.words(),
         })?;
         self.met = true;
+        self.listed = Some(Instant::now());
         let own = self.window;
         self.tabs.clear();
         self.windows = told["windows"].as_u64().unwrap_or(0);
@@ -532,12 +546,18 @@ impl Safari {
     fn step(&mut self, id: u32, js: &str, way: &mut Way) -> Result<bool, String> {
         let Some(page) = self.pages.get(&id) else { return Err(TAB_GONE.into()) };
         let (window, old) = (page.place.window, page.doc);
-        let wait = if page.loading.is_some() && !page.done { LOADING_WAIT } else { SCRIPT_WAIT };
+        let (loading, known) = (page.loading.is_some(), page.done);
+        let wait = if loading && !known { LOADING_WAIT } else { SCRIPT_WAIT };
         // An answer that got lost may mean that the script ran and led to another page: then it must not run again.
         let unsure = way.lost % 2 == 1;
         let send = if unsure { "" } else { js };
+        let busy = self.b.busy.load(SeqCst) > 0;
+        let count = busy && self.counted.elapsed() > COUNTED;
+        if count {
+            self.counted = Instant::now();
+        }
         let ask = json!({"c": "js", "w": window, "i": page.place.at, "t": format!("t{id}"), "s": send,
-                         "driver": way.driver, "count": self.b.busy.load(SeqCst) > 0});
+                         "driver": way.driver, "count": count, "busy": busy});
         let told = match self.ask(ask, wait) {
             Ok(told) => told,
             Err(Fault::Stuck) => return Err(self.held(id)),
@@ -554,8 +574,16 @@ impl Safari {
         if !name.is_empty() && name != format!("t{id}") {
             return self.sync(None).map(|()| false);
         }
+        // Another page without a name where Wisply led nobody: the user may have moved the tabs.
+        if name.is_empty() && known && !loading && number(&state["doc"]) != old && !way.listed {
+            way.listed = true;
+            self.sync(None)?;
+            return Ok(false);
+        }
+        // A tab the page opened is known before the command that did it has its answer.
+        let counted = self.count(id, window, &told);
         self.saw(id, &heard["said"], &state, send, way.driver);
-        self.count(id, window, &told)?;
+        counted?;
         if unsure {
             way.lost += 1;
             return Ok(self.pages.get(&id).is_none_or(|p| p.doc != old));

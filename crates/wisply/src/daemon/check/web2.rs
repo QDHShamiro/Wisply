@@ -13,6 +13,7 @@ use super::{Run, argv, once};
 
 const BRAKE_AT: usize = 5;
 const LANDED_TRIES: usize = 10;
+const SAFARI_SHUT: &str = "Safari keeps Wisply out of this frame";
 const LANDED_GAP: Duration = Duration::from_millis(150);
 /// The longest wait for a calm page after an action (extension/actions.js `after`).
 const FULL_WAIT: Duration = Duration::from_millis(1500);
@@ -72,6 +73,19 @@ fn framed_button(d: &Daemon, ctx: &mut Ctx, name: &str) -> String {
     grab(&format!(r#"(?m)^(f\d+\.e\d+) button "{name}""#), &shown, "f0.e0")
 }
 
+fn other_site_frame(r: &mut Run) {
+    let words = ["snap", "--frame", "localhost", "-f", "Frame button"];
+    if r.safari {
+        return r.cannot("snap other-site frame", &words, SAFARI_SHUT);
+    }
+    let fout = r.step("snap other-site frame", &words, |o, e| !e && has(r"(?m)^f\d+\.e\d+ button", o));
+    let fref = grab(r"(?m)^(f\d+\.e\d+) button", &fout, "f0.e0");
+    r.step("click in other-site frame", &["click", &fref], ok);
+    r.check("frame click landed", |d, ctx| {
+        landed(d, ctx, &["snap", "--frame", "localhost", "--full"], "Frame clicked")
+    });
+}
+
 /// All answers when every part is right, else the wrong ones in full.
 fn verdict(parts: &[(&str, bool, String)]) -> (bool, String) {
     let wrong: Vec<String> = parts
@@ -86,7 +100,7 @@ fn verdict(parts: &[(&str, bool, String)]) -> (bool, String) {
     (false, wrong.join(" / "))
 }
 
-pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
+pub fn next_step_check(d: &Daemon, base: &str, safari: bool) -> (bool, String) {
     let mut c = Ctx::scratch("selftest-next", "Wisply selftest n");
     run(d, &mut c, &["open", &format!("{base}covered")]);
     let covered = run(d, &mut c, &["click", "Place order"]);
@@ -99,11 +113,19 @@ pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
     let empty = run(d, &mut c, &["click", ""]);
     let script = run(d, &mut c, &["js", "document.querySelector('.total').id; document.querySelector('.sum').id"]);
     run(d, &mut c, &["open", &format!("{base}framed")]);
-    let close = framed_button(d, &mut c, "Got it");
-    run(d, &mut c, &["click", &close]);
-    let (order, again) = (framed_button(d, &mut c, "Place order"), framed_button(d, &mut c, "Show the welcome"));
-    run(d, &mut c, &["click", &again]);
-    let framed = run(d, &mut c, &["click", &order]);
+    let (framed, named) = if safari {
+        let shut = run(d, &mut c, &["snap", "--frame", "localhost"]);
+        let named = shut.contains(SAFARI_SHUT) && shut.contains("wisply open http://localhost:");
+        (shut, named)
+    } else {
+        let close = framed_button(d, &mut c, "Got it");
+        run(d, &mut c, &["click", &close]);
+        let (order, again) = (framed_button(d, &mut c, "Place order"), framed_button(d, &mut c, "Show the welcome"));
+        run(d, &mut c, &["click", &again]);
+        let covered = run(d, &mut c, &["click", &order]);
+        let named = has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &covered);
+        (covered, named)
+    };
     run(d, &mut c, &["done"]);
     verdict(&[
         ("covered", covered.contains("or a control on top:"), covered.clone()),
@@ -111,7 +133,7 @@ pub fn next_step_check(d: &Daemon, base: &str) -> (bool, String) {
         ("free", free.trim() == "Ordered", free),
         ("empty", empty.contains("the argument is empty") && has(r#"(?m)^e\d+ button "Find order"$"#, &empty), empty),
         ("script", script.contains("TypeError") && has(r"(?m)^finds nothing now: \.sum$", &script), script),
-        ("framed", has(r#"(?m)^f\d+\.e\d+ button "Got it"$"#, &framed), framed),
+        ("framed", named, framed),
     ])
 }
 
@@ -285,14 +307,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("js await expression", &["js", "await Promise.resolve('ok')"], |o, _| o.trim() == "ok");
     r.step("fetch json-less", &["fetch", &at("frame")], |o, e| !e && o.contains("200"));
     r.step("snap iframe", &["snap", "--frame", "127.0.0.1"], |o, e| !e && o.contains("Frame button"));
-    let fout = r.step("snap other-site frame", &["snap", "--frame", "localhost", "-f", "Frame button"], |o, e| {
-        !e && has(r"(?m)^f\d+\.e\d+ button", o)
-    });
-    let fref = grab(r"(?m)^(f\d+\.e\d+) button", &fout, "f0.e0");
-    r.step("click in other-site frame", &["click", &fref], ok);
-    r.check("frame click landed", |d, ctx| {
-        landed(d, ctx, &["snap", "--frame", "localhost", "--full"], "Frame clicked")
-    });
+    other_site_frame(r);
     r.step("wait sees control names", &["wait", "checks all green", "--timeout", "2000"], ok);
     r.step("filter falls back to text", &["snap", "-f", "Fact"], |o, e| {
         !e && o.contains("this text does") && o.contains("\"Fact")
@@ -360,7 +375,11 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("card set draggable on press landed", &["expect", "Took Card three"], ok);
     r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
     r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
-    r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));
+    if r.safari {
+        r.cannot("pdf of the page", &["pdf"], "Safari makes a pdf only from its own menu");
+    } else {
+        r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));
+    }
     strict_page(r, &at("strict"));
     r.step("close tools tab", &["close"], ok);
     r.step("close fixture tab", &["close"], ok);

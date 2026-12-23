@@ -195,7 +195,7 @@
     const L = lt();
     const calm = await calmOnOpen(a.waited || 0);
     if (a.quiet) return { out: header(here()) };
-    const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
+    const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length + earlier().filter((e) => e.decodedBodySize > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);
     const opts = { force: true, filter: a.filter || null, scope: a.scope || null, media: !!a.media, say: !narrow };
     let res = await snapOr(opts);
@@ -336,6 +336,35 @@
 
   const jsonType = (t) => /json/i.test(String(t || ""));
 
+  // Safari lets this script in after the page's first calls. The browser's list still names them, and what they brought
+  // is read again, from the cache where it can be, once someone asks for it.
+  const LATE = !!window.__wclock;
+  const BORN = LATE ? performance.now() : 0;
+  const rawFetch = window.fetch;
+  const taken = new Set();
+  const site = (host) => host.split(".").slice(-2).join(".");
+
+  function earlier() {
+    if (!LATE) return [];
+    const data = (e) => {
+      if (e.startTime >= BORN || taken.has(e.name) || !/^(fetch|xmlhttprequest)$/.test(e.initiatorType)) return false;
+      const u = new URL(e.name);
+      if (/log.?out|sign.?out|delete|remove|track|event/i.test(u.pathname)) return false;
+      return site(u.hostname) === site(location.hostname) && /api|json|graphql|ajax|rest|data|\/v\d/i.test(u.pathname + u.search);
+    };
+    return performance.getEntriesByType("resource").filter(data).slice(-12);
+  }
+
+  async function readEarlier() {
+    await Promise.all(earlier().map(async (e) => {
+      taken.add(e.name);
+      try {
+        const r = await rawFetch.call(window, e.name, { cache: "force-cache" });
+        if (r.ok && jsonType(r.headers.get("content-type"))) gotBody(sawCall(r.url, r.status), await r.text());
+      } catch (e) {}
+    }));
+  }
+
   function sawCall(url, status) {
     const c = { id: "n" + ++callSeq, url: String(url), status, size: 0, body: "" };
     calls.push(c);
@@ -437,7 +466,8 @@
     return logs.length ? logs.slice(-30).join("\n") : "no console errors";
   }
 
-  function netCmd(a) {
+  async function netCmd(a) {
+    await readEarlier();
     if (a.op !== "body") return { calls: calls.map((c) => ({ id: c.id, url: c.url, status: c.status, size: c.size })) };
     const hit = calls.find((c) => c.id === a.id);
     if (!hit) throw new Error("that call is gone -> try: wisply net");

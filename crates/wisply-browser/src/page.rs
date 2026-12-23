@@ -731,7 +731,7 @@ impl Browser {
                 Err(e) if e == MISSING => return Err("cannot script this page -> try: wisply open <url>".into()),
                 Err(e) if e == NAVIGATED && early && Instant::now() < end => thread::sleep(Duration::from_millis(20)),
                 Err(e) if e == NAVIGATED => return Err(GONE.into()),
-                Err(e) if f.starts_with("fmt.") || f.starts_with("dom.") => return Err(e),
+                Err(e) if ["fmt.", "dom.", "safari."].iter().any(|own| f.starts_with(own)) => return Err(e),
                 Err(e) if e.starts_with("page did not answer") || e.starts_with("tab is gone") => return Err(e),
                 Err(e) if e.starts_with("dialog open") => return Err(e),
                 Err(e) => return Err(format!("page script error: {e} -> try: wisply text or wisply shot")),

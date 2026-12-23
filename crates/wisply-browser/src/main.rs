@@ -76,7 +76,10 @@ pub fn bundle(tab: u32) -> String {
 /// The same page scripts for Safari, with timers that also run while other windows cover the page.
 #[cfg(target_os = "macos")]
 pub fn safari_driver() -> String {
-    format!("((setTimeout,clearTimeout,setInterval,clearInterval)=>{{\n{PAGE_BUNDLE}\n}})(...window.__wclock);")
+    const FRAMES: &str = include_str!("../js/safari-frame.js");
+    format!(
+        "((setTimeout,clearTimeout,setInterval,clearInterval)=>{{\n{PAGE_BUNDLE}\n;{FRAMES}\n}})(...window.__wclock);"
+    )
 }
 
 /// The recorder was written for the extension; here its messages go to the host.

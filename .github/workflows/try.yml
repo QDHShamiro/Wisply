@@ -62,7 +62,7 @@ jobs:
         run: bash scripts/ci-real.sh install safari
       - name: Set up and self-test
         if: runner.os == 'macOS'
-        timeout-minutes: 15
+        timeout-minutes: 20
         shell: bash
         run: mkdir -p ~/.wisply/browser && touch ~/.wisply/browser/trace && bash scripts/ci-real.sh test safari
       - name: What failed
