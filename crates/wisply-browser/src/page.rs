@@ -34,7 +34,9 @@ const EARLY: &[&str] = &[
     "fmt.navTail",
     "fmt.here",
 ];
-const NAVIGATED: &str = "__nav";
+pub const NAVIGATED: &str = "__nav";
+#[cfg(not(windows))]
+pub const NO_FRAME: &str = "__noframe";
 const MISSING: &str = "__missing";
 pub const GONE: &str = "page navigated during the command -> try: wisply snap";
 
@@ -92,12 +94,34 @@ pub enum Ev {
         w: f64,
         h: f64,
     },
+    /// Code that runs from outside the page, past its policy.
+    #[cfg(not(windows))]
+    Script {
+        tab: u32,
+        id: String,
+        body: String,
+    },
     #[cfg(not(windows))]
     Picture {
         tab: u32,
         id: String,
         area: Option<crate::picture::Area>,
     },
+    /// Work for a frame that is waiting for some (`webframes`).
+    #[cfg(not(windows))]
+    Frame {
+        tab: u32,
+        id: String,
+        frame: String,
+        cmd: String,
+    },
+    #[cfg(not(windows))]
+    Native {
+        tab: u32,
+        id: String,
+        job: crate::tools::Job,
+    },
+    #[cfg(windows)]
     Cookies(Vec<Value>),
     Show(Option<u32>, bool),
     Hide,
@@ -144,7 +168,12 @@ pub struct Tab {
     pub dialog: Mutex<Option<(String, String)>>,
     pub attached: AtomicBool,
     pub sessions: Mutex<Vec<Session>>,
+    /// What the page drags, told by the debugger while drags are caught.
+    pub drag: Mutex<Option<Value>>,
     pub frames: Mutex<Vec<String>>,
+    /// The frames of the page that have reported in (WebKit).
+    #[cfg(not(windows))]
+    pub children: Mutex<Vec<String>>,
     rests: AtomicU32,
     used: Mutex<Option<Instant>>,
     starts: AtomicU64,
@@ -605,6 +634,17 @@ impl Browser {
         }
     }
 
+    /// Runs one reading of `code` past the page's policy.
+    #[cfg(not(windows))]
+    pub fn outside(&self, tab: &Tab, code: &str, reading: &str, ms: u64) -> Answer {
+        let (id, rx) = self.wait_id(tab.id);
+        let body = crate::strict::script(&id, code, reading);
+        if !self.send(Ev::Script { tab: tab.id, id: id.clone(), body }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, ms)
+    }
+
     pub fn eval(&self, tab: &Tab, js: String) {
         self.send(Ev::Eval { tab: tab.id, js });
     }
@@ -631,6 +671,18 @@ impl Browser {
         self.finish(Waiter { rx, id, tab: self.tab(tab.id) }, 30_000)
     }
 
+    /// Asks one frame to run a page function; `finish` waits for what it says.
+    #[cfg(not(windows))]
+    pub fn ask_frame(&self, tab: &Tab, frame: &str, f: &str, args: &Value) -> Waiter {
+        let (id, rx) = self.wait_id(tab.id);
+        let cmd = json!({"w": id, "f": f, "a": args}).to_string();
+        self.wake(tab.id);
+        if !self.send(Ev::Frame { tab: tab.id, id: id.clone(), frame: frame.to_string(), cmd }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        Waiter { rx, id, tab: self.tab(tab.id) }
+    }
+
     /// What of the page is in view, or one part of it, as base64. The engine draws it, no debugger is needed.
     #[cfg(not(windows))]
     pub fn picture(&self, tab: &Tab, area: Option<crate::picture::Area>) -> Answer {
@@ -644,6 +696,17 @@ impl Browser {
     #[cfg(windows)]
     pub fn picture(&self, _: &Tab, _: Option<crate::picture::Area>) -> Answer {
         Err("the debugger takes the pictures on Windows".into())
+    }
+
+    /// The engine's own PDF and cookie calls, for a tab or, with `None`, for the jar all tabs share.
+    #[cfg(not(windows))]
+    pub fn native(&self, tab: Option<&Tab>, job: crate::tools::Job, ms: u64) -> Answer {
+        let at = tab.map_or(0, |t| t.id);
+        let (id, rx) = self.wait_id(at);
+        if !self.send(Ev::Native { tab: at, id: id.clone(), job }) {
+            self.fulfil(&id, Err("the browser is closing".into()));
+        }
+        self.finish(Waiter { rx, id, tab: tab.and_then(|t| self.tab(t.id)) }, ms)
     }
 
     /// Gives the page another width and height, seen or not.
@@ -676,6 +739,13 @@ impl Browser {
         if let Some(t) = self.tab(tab) {
             *lock(&t.dialog) = None;
         }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn on_drag(&self, tab: u32, params: &str) {
+        let Some(t) = self.tab(tab) else { return };
+        let Ok(mut p) = serde_json::from_str::<Value>(params) else { return };
+        *lock(&t.drag) = p.get_mut("data").map(Value::take);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -719,6 +789,11 @@ impl Browser {
         }
         match msg.get("ev").and_then(Value::as_str) {
             Some("commit") => {
+                #[cfg(not(windows))]
+                {
+                    lock(&t.children).clear();
+                    crate::webframes::forget(Some(tab));
+                }
                 self.fail_tab(tab, NAVIGATED);
                 t.commits.fetch_add(1, SeqCst);
             }

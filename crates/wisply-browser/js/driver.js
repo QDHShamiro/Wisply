@@ -155,16 +155,45 @@
   const here = () => ({ title: document.title, url: location.href });
 
   function stillBusy(calm, res) {
-    if (calm && calm.changed && calm.ms >= SETTLE_MAX_MS - 30 && res && !res.error) {
-      res.notes = (res.notes || []).concat("page still changing after " + SETTLE_MAX_MS / 1000 + " s: it may still be loading (a second snap shows only what is new)");
+    const max = (calm && calm.max) || SETTLE_MAX_MS;
+    if (calm && calm.changed && calm.ms >= max - 30 && res && !res.error) {
+      res.notes = (res.notes || []).concat("page still changing after " + Math.round(max / 100) / 10 + " s: it may still be loading (a second snap shows only what is new)");
     }
     return res;
+  }
+
+  // `open` answers about 2 s after it was asked, however lively the page is, but gives it 0.4 s after it could be read.
+  const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 600, LANDED_MS = 150, HANGS_MS = 3000;
+  // What the page is fetching right now, and when the last of it came.
+  const flight = new Set();
+  let landed = 0;
+  function fetching() {
+    const t = { at: Date.now() };
+    flight.add(t);
+    return () => {
+      flight.delete(t);
+      landed = Date.now();
+    };
+  }
+  const busy = () => Date.now() - landed < LANDED_MS || [...flight].some((t) => Date.now() - t.at < HANGS_MS);
+
+  // A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while.
+  async function calmOnOpen(spent) {
+    const max = Math.max(LEAST_MS, Math.min(SETTLE_MAX_MS, OPEN_MS - spent));
+    let ms = 0, changed = false;
+    for (;;) {
+      const calm = await quiet(() => lt().act.settle(300, max - ms, 0, 50, true));
+      if (!calm) return null;
+      ms += calm.ms;
+      changed = changed || calm.changed;
+      if (ms >= Math.min(max - 30, FETCHING_MS) || !busy()) return { ms, changed, max };
+    }
   }
 
   // What `open` prints once the page is loaded.
   async function opened(a) {
     const L = lt();
-    const calm = await quiet(() => L.act.settle(300, SETTLE_MAX_MS, 0, 150));
+    const calm = await calmOnOpen(a.waited || 0);
     if (a.quiet) return { out: header(here()) };
     const extras = (r) => Object.assign(r, { net: calls.filter((c) => c.size > 1024).length, webmcp: tools.size });
     const narrow = !!(a.filter || a.scope);
@@ -327,6 +356,8 @@
         try {
           const method = String((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
           if (method === "GET") {
+            const came = fetching();
+            p.then(came, came);
             p.then((r) => {
               try {
                 if (r.status >= 200 && r.status < 400 && jsonType(r.headers.get("content-type"))) {
@@ -353,6 +384,7 @@
     X.prototype.send = function () {
       const h = how.get(this);
       if (h && h.method === "GET") {
+        this.addEventListener("loadend", fetching(), { once: true });
         this.addEventListener("load", () => {
           try {
             if (this.status < 200 || this.status >= 400 || !jsonType(this.getResponseHeader("content-type"))) return;
@@ -446,6 +478,50 @@
     return el && el !== document.body && el !== document.documentElement ? el : null;
   }
 
+  // Where the engine gives the host no way into a frame, input that lands on one is handed back with the child
+  // it was meant for, and the host runs it there.
+  function childOf(el) {
+    if (!el || !/^I?FRAME$/.test(el.tagName)) return -1;
+    for (let i = 0; i < window.length; i++) if (window[i] === el.contentWindow) return i;
+    return -1;
+  }
+
+  // The top left corner of a frame's view: inside its border and padding.
+  function viewOf(el) {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return { x: r.left + el.clientLeft + (parseFloat(s.paddingLeft) || 0), y: r.top + el.clientTop + (parseFloat(s.paddingTop) || 0) };
+  }
+
+  function intoFrame(el, x, y) {
+    const i = childOf(el);
+    if (i < 0) return null;
+    const at = viewOf(el);
+    return { into: i, x: x - at.x, y: y - at.y };
+  }
+
+  function frameEl(i, root) {
+    for (const el of (root || document).querySelectorAll("*")) {
+      if (/^I?FRAME$/.test(el.tagName) && el.contentWindow === window[i]) return el;
+      const inner = el.shadowRoot && frameEl(i, el.shadowRoot);
+      if (inner) return inner;
+    }
+    return null;
+  }
+
+  function frameBox(i) {
+    const el = frameEl(i);
+    if (!el) throw new Error("the frame is not on the page any more -> try: wisply snap");
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    return viewOf(el);
+  }
+
+  function focusFrame(i) {
+    const el = frameEl(i);
+    if (el) el.focus({ preventScroll: true });
+    return { ok: true };
+  }
+
   const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable=""], [contenteditable="true"]';
 
   function mouse(el, type, x, y, more) {
@@ -460,6 +536,11 @@
   function clickAt(x, y, button, count) {
     const el = deepAt(x, y);
     if (!el) return { none: true };
+    const frame = intoFrame(el, x, y);
+    if (frame) {
+      el.focus({ preventScroll: true });
+      return frame;
+    }
     did = { again: () => mouse(el, "click", x, y, { detail: 1 }), at: Date.now() };
     const btn = { left: 0, middle: 1, right: 2 }[button || "left"] || 0;
     const held = { 0: 1, 1: 4, 2: 2 }[btn];
@@ -486,6 +567,8 @@
   function hover(x, y) {
     const el = deepAt(x, y);
     if (!el) return { none: true };
+    const frame = intoFrame(el, x, y);
+    if (frame) return frame;
     for (const t of ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove"]) mouse(el, t, x, y, /enter$/.test(t) ? { bubbles: false } : {});
     return { ok: true };
   }
@@ -517,6 +600,7 @@
   function insert(text) {
     const el = deepActive();
     if (!el) return { none: true };
+    if (childOf(el) >= 0) return { into: childOf(el) };
     text = String(text);
     if (textual(el)) {
       let a = el.selectionStart, b = el.selectionEnd;
@@ -566,6 +650,7 @@
   // k: { key, code, vk, text, mods } with mods bits alt 1, ctrl 2, meta 4, shift 8.
   function key(k) {
     const el = deepActive() || document.body;
+    if (childOf(el) >= 0) return { into: childOf(el) };
     did = { again: () => key(k), at: Date.now() };
     const init = { key: k.key, code: k.code, keyCode: k.vk, which: k.vk, bubbles: true, cancelable: true, composed: true, altKey: !!(k.mods & 1), ctrlKey: !!(k.mods & 2), metaKey: !!(k.mods & 4), shiftKey: !!(k.mods & 8) };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
@@ -629,14 +714,24 @@
   }
 
   async function js(code) {
+    // A page whose policy refuses eval: the host runs the code from outside instead (src/strict.rs).
+    try {
+      (0, eval)("0");
+    } catch (e) {
+      throw new Error("__strict");
+    }
+    const text = String(code);
+    return said(() => (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text))), text);
+  }
+
+  async function said(run, code) {
     let v;
     try {
-      const text = String(code);
-      v = await (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text)));
+      v = await run();
     } catch (e) {
-      const said = String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
-      const lost = lt().act.lost(said, String(code));
-      throw new Error("js: " + said + (lost ? "\n" + lost : ""));
+      const why = String((e && (e.name ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
+      const lost = lt().act.lost(why, String(code));
+      throw new Error("js: " + why + (lost ? "\n" + lost : ""));
     }
     if (v === undefined) return "undefined";
     if (typeof v === "string") return v;
@@ -744,7 +839,7 @@
       })();
     });
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size };
+  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size, frameBox, focusFrame };
 
   // ---- calls from the host -----------------------------------------------
 
@@ -798,6 +893,13 @@
     Object.defineProperty(window, "__w", { value: call, writable: false, configurable: false, enumerable: false });
   } catch (e) {
     window.__w = call;
+  }
+  // The code of a strict page comes in as a function of its own, src/strict.rs builds the call.
+  const outside = (id, code, run) => said(run, code).then((v) => reply(id, true, v), (e) => reply(id, false, e.message));
+  try {
+    Object.defineProperty(window, "__wjs", { value: outside, writable: false, configurable: false, enumerable: false });
+  } catch (e) {
+    window.__wjs = outside;
   }
   if (!TOP) {
     window.__wcall = direct;

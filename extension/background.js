@@ -5,6 +5,7 @@ import { mediaAudio, shot, frames } from "./media.js";
 import { SETTLE_MAX_MS, stillBusy, withKeys, snap, text, table, wait, expect } from "./read.js";
 import { withDialog } from "./pagecall.js";
 import { proofStart, proofDrain, proofStop } from "./proof.js";
+import { reset as resetView } from "./gecko-view.js";
 import { net, webmcp, pageExtras, js, fetchJson, upload, dialog, downloads, viewport, consoleCmd, dismiss, pdf, cookies } from "./tools.js";
 
 const HOST = "dev.qdhshamiro.wisply";
@@ -132,6 +133,7 @@ async function openTab(a, tab) {
   lap("tab");
   await attachAwake(tabId).catch(() => {});
   lap("attach");
+  const went = performance.now();
   const going = T.navigate(tabId, a.url, LOAD_MS, LOADING_WAIT_MS);
   going.catch(() => {});
   let nav;
@@ -145,7 +147,7 @@ async function openTab(a, tab) {
     }
   }
   lap("load");
-  const calm = await page(tabId, "act.settle", [300, SETTLE_MAX_MS, 0, 150], 0, 8000).catch(() => null);
+  const calm = await calmOnOpen(tabId, performance.now() - went);
   lap("settle");
   let t = await chrome.tabs.get(tabId);
   if (nav.error && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(nav.error)) throw new Error("load failed: " + nav.error + " (" + T.short(a.url, 60) + ")");
@@ -166,6 +168,23 @@ async function openTab(a, tab) {
   }
   if (res.error) return header(tabId, { title: t.title, url: t.url }) + "\n" + res.error;
   return withKeys(formatSnap(tabId, stillBusy(calm, res), narrow ? 0 : cfg.navLines, narrow), res);
+}
+
+// `open` answers about 2 s after it was asked, however lively the page is, but gives it 0.4 s after it could be read.
+const OPEN_MS = 1800, LEAST_MS = 400, FETCHING_MS = 600;
+
+// A loaded page without news for 50 ms is calm, unless it is still fetching: then it is asked again for a while.
+// Without chrome.debugger nobody sees what it fetches, so such a browser gives it 150 ms.
+async function calmOnOpen(tabId, spent) {
+  const max = Math.max(LEAST_MS, Math.min(SETTLE_MAX_MS, OPEN_MS - spent));
+  let ms = 0, changed = false;
+  for (;;) {
+    const calm = await page(tabId, "act.settle", [300, max - ms, 0, C.CDP ? 50 : 150, true], 0, 8000).catch(() => null);
+    if (!calm) return null;
+    ms += calm.ms;
+    changed = changed || calm.changed;
+    if (ms >= Math.min(max - 30, FETCHING_MS) || !C.busy(tabId)) return { ms, changed, max };
+  }
 }
 
 async function history(kind, tab) {
@@ -349,6 +368,8 @@ async function route(cmd, a, tab) {
     case "cleanup": {
       await T.paint("green", a.group);
       const only = Array.isArray(a.only) ? new Set(a.only.map((x) => T.rid(x)).filter((x) => x !== null)) : null;
+      // In Firefox a tab with a viewport sits in a window of its own: back first, so it counts where it belongs.
+      if (!C.CDP) for (const t of await T.groupTabs(a.group)) if (!only || only.has(t.id)) await resetView(t.id).catch(() => {});
       const tabs = (await T.groupTabs(a.group)).filter((t) => !only || only.has(t.id));
       const own = await T.ownWindows();
       const last = await chrome.windows.getLastFocused().catch(() => null);

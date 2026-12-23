@@ -83,18 +83,13 @@ else
   [ -z "$EXE" ] && timeout 8 "$OWN" 2>&1 | tail -20
   STATUS=1
 fi
-# This is what `wisply setup` runs on a computer where the extension is in no browser yet. Outside Windows Wisply's own
-# browser has no debugger and leaves some checks out: OWN_LEAST is what it can do there, raise it with every step ahead.
-OWN_LEAST=144
+# This is what `wisply setup` runs on a computer where the extension is in no browser yet.
 OWN_OUT="$RUNNER_TEMP/selftest-own.txt"
 "$L" selftest | tee "$OWN_OUT"
 grep -E "^(FAIL|SKIP)" "$OWN_OUT" | sed 's/^/::warning title=selftest own browser::/' || true
 if ! tail -1 "$OWN_OUT" | grep -qE "^([0-9]+)/\1 passed$"; then
   tail -40 "$HOME/.wisply/daemon.log"
-  PASSED=$(tail -1 "$OWN_OUT" | grep -oE "^[0-9]+")
-  if [ -n "$EXE" ] || [ "${PASSED:-0}" -lt "$OWN_LEAST" ]; then
-    STATUS=1
-  fi
+  STATUS=1
 fi
 "$L" browser use auto
 exit $STATUS

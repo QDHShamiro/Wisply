@@ -9,7 +9,12 @@ const dialogs = new Map();
 const logs = new Map();
 const nets = new Map();
 const pending = new Map();
+// What a page is fetching right now, and when the last of it came.
+const flight = new Map();
+const landed = new Map();
+const LANDED_MS = 150, HANGS_MS = 3000;
 const listeners = [];
+const drags = new Map();
 const IDLE_MS = 300000;
 const WEBMCP_HOOK = `(() => {
   if (window.__ltWebMCP) return;
@@ -28,6 +33,14 @@ const WEBMCP_HOOK = `(() => {
   try { wrap(document.modelContext); } catch (e) {}
   try { wrap(navigator.modelContext); } catch (e) {}
 })();`;
+
+export function dragged(tabId) {
+  return drags.get(tabId) || null;
+}
+
+export function dropDragged(tabId) {
+  drags.delete(tabId);
+}
 
 export function onEvent(fn) {
   listeners.push(fn);
@@ -168,10 +181,33 @@ function push(tabId, line) {
   logs.set(tabId, list);
 }
 
+function land(requestId) {
+  const f = flight.get(requestId);
+  if (!f) return;
+  flight.delete(requestId);
+  landed.set(f.tabId, Date.now());
+}
+
+// Nobody hears any more how these requests end.
+function landAll(tabId) {
+  landed.delete(tabId);
+  for (const [id, f] of flight) if (f.tabId === tabId) flight.delete(id);
+}
+
+// Whether code or data is on its way into the page. A request that hangs (long polling) does not count for ever.
+export function busy(tabId) {
+  const now = Date.now();
+  if (now - (landed.get(tabId) || 0) < LANDED_MS) return true;
+  for (const f of flight.values()) if (f.tabId === tabId && now - f.at < HANGS_MS) return true;
+  return false;
+}
+
 onDebug((tabId, method, params) => {
   if (method === "Page.javascriptDialogOpening") {
     dialogs.set(tabId, { type: params.type, message: params.message, prompt: params.defaultPrompt });
     emit("dialog", tabId, params);
+  } else if (method === "Input.dragIntercepted") {
+    drags.set(tabId, params.data);
   } else if (method === "Page.javascriptDialogClosed") {
     dialogs.delete(tabId);
   } else if (method === "Runtime.consoleAPICalled") {
@@ -184,6 +220,7 @@ onDebug((tabId, method, params) => {
     push(tabId, "exception: " + String(text).split("\n")[0].slice(0, 200));
   } else if (method === "Network.requestWillBeSent") {
     if (params.type === "XHR" || params.type === "Fetch") pending.set(params.requestId, params.request.method);
+    if (["XHR", "Fetch", "Script"].includes(params.type)) flight.set(params.requestId, { tabId, at: Date.now() });
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
@@ -196,15 +233,18 @@ onDebug((tabId, method, params) => {
     }
     pending.delete(params.requestId);
   } else if (method === "Network.loadingFinished") {
+    land(params.requestId);
     const hit = (nets.get(tabId) || []).find((x) => x.id === params.requestId);
     if (hit) hit.size = params.encodedDataLength || 0;
   } else if (method === "Network.loadingFailed") {
     pending.delete(params.requestId);
+    land(params.requestId);
   }
 });
 
 if (CDP) chrome.debugger.onDetach.addListener((src) => {
   attached.delete(src.tabId);
+  landAll(src.tabId);
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -213,6 +253,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dialogs.delete(tabId);
   logs.delete(tabId);
   nets.delete(tabId);
+  landAll(tabId);
 });
 
 export function sweep() {
@@ -220,6 +261,7 @@ export function sweep() {
   for (const [tabId, a] of attached) {
     if (now - a.last > IDLE_MS && !dialogs.has(tabId)) {
       attached.delete(tabId);
+      landAll(tabId);
       if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
       else G.detach(tabId);
     }
