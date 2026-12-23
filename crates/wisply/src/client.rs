@@ -53,11 +53,6 @@ pub fn run(raw: &[String]) -> ExitCode {
     if first == "lean" {
         return crate::daemon::lean(&home, &args[1..]);
     }
-    if first == "auto" {
-        let (text, ok) = crate::daemon::auto_command(&home, &args[1..]);
-        println!("{text}");
-        return if ok { ExitCode::SUCCESS } else { ExitCode::from(2) };
-    }
     if first == "ui" {
         return open_ui(&home);
     }
@@ -81,13 +76,13 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     }
     let rest = &args[1.min(args.len())..];
     Some(match first {
+        "more" if crate::search::wanted(rest) => crate::search::run(home, rest),
         "more" => crate::more::run(home, rest),
         "peek" => crate::peek::run(rest),
         "progress" => crate::progress::run(home, rest),
         "kit" => crate::kit::run(home, rest),
         "skill" => crate::skill::run(home, rest),
         "update" => crate::update::run(home, rest),
-        "rc" if rest.iter().any(|a| a == "--here") => crate::update::rc_here(home, rest),
         "lint" | "safe" => crate::lint::run(home, rest),
         "review" | "analyze" => crate::review::run(home, rest),
         "setup" | "install" | "uninstall" => crate::setup::run(home, args),

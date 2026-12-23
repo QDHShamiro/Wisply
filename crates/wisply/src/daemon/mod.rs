@@ -1,6 +1,4 @@
 pub(crate) mod agents;
-pub(crate) mod auto;
-pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
@@ -25,6 +23,7 @@ pub(crate) mod lean;
 pub mod local;
 mod media;
 pub(crate) mod memory;
+pub(crate) mod parting;
 mod pc;
 mod phone;
 mod proof;
@@ -279,7 +278,7 @@ pub fn serve() -> ExitCode {
     local::start(d.home.clone());
     go::start(d.home.clone());
     agents::start(d.home.clone());
-    auto::start(d.home.clone());
+    parting::start(d.home.clone());
     relay::start(&d);
     web::rest_windowless(&d);
     servers::start(d.home.clone());
@@ -402,6 +401,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     let _ = link.send(&bytes);
     drop(link);
     if res.stop {
+        media::tools::end_helpers();
         process::exit(0);
     }
 }

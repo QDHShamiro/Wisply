@@ -6,10 +6,10 @@
 - `wisply log [n]` shows the last actions (typed text and secrets are never logged). `log stats` sums them up per command: runs, error rate, time, output tokens and how often a `snap` followed an action.
 - `wisply tokens [today|<days>|all] [day|week|month]` shows the tokens used and saved, grouped per day, week or month. `--stats` after any command prints its time and token estimate.
 - Big outputs are cut and the full text is saved to `~/.wisply/out/` (path printed): search that file instead of running the command again.
-- The status line shows how far the task is. With a plan tool (TodoWrite, TaskCreate, `update_plan`) that happens by itself; else say it: `wisply progress 3/8 "what you are doing"` or `wisply progress 40`, and `wisply progress clear` at the end. It shows the time left: never guess one.
+- The status line shows how far the task is. A plan tool (TodoWrite, TaskCreate, `update_plan`) does that by itself; else: `wisply progress 3/8 "what you are doing"` or `wisply progress 40`, and `wisply progress clear` at the end. It shows the time left: never guess one.
 
 ## Own tools and skills
-- A step you keep repeating by hand becomes a tool: `wisply kit add <name> "what it does" [--file script | --rust file.rs|cargo-folder] -- <program> [args]` (`{1}`..`{9}`, `{all}`, `{file}`, `{exe}` stand for arguments, the script and the built Rust program; with `--rust` the program part can be left out), then `wisply kit run <name> [args]` in every session. `wisply kit` lists them.
+- A step you keep repeating by hand becomes a tool: `wisply kit add <name> "what it does" [--file script | --rust file.rs|cargo-folder] -- <program> [args]` (`{1}`..`{9}`, `{all}`: arguments, `{file}`: the script, `{exe}`: the built Rust program; `--rust` needs no program part), then `wisply kit run <name> [args]` in every session. `wisply kit` lists them.
 - Know-how: `wisply skill find <words>` (this computer first, `--web` for GitHub), `skill get <owner/repo/path>` installs one for every AI here, `skill new` explains and builds one.
 - An answer that says "ask them first" means the user decides (deleting, AI permissions, money/accounts/keys/uploads, autostart or code from the internet): ask, and only repeat the call with `--yes` after they agreed.
 
@@ -37,12 +37,13 @@
 - Wisply notes each Claude Code session after every answer (no model) and hands that over after a compact or `/clear`. A first typed message into a session whose prompt cache expired is held back once when re-sending the context costs $0.50 or more; the same message sent again goes through, `wisply config coldcache off` turns it off. The status line segment `price` shows the context cost of the next step.
 
 ## Trouble
+- A hint says an update is ready: ask the user once; on yes `wisply update --restart <session id from the hint>` as the last step.
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
-- Something hangs: `wisply stop`; the background process starts again on the next call.
+- Something hangs: `wisply stop`; the next call starts it again.
 - Broken or offline: `wisply doctor --fix`. `wisply selftest` checks browser, desktop, chat and sessions.
 
 ## A new Claude Code session (only when the user asks)
 - `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), waits until it is ready, pastes the task. `--bg` runs it in the background.
-- `wisply rc` opens this PC's Remote Control session (home folder, `rc_name`; at sign-in: `rc_start on`). For this chat on Wisply Auto: `/wisply:rc`.
-- `--dir E:/project` picks the folder (default: the current one), `--name "Shop fix"` the tab and Remote Control name, `--model opus|sonnet|haiku|<id>` and `--effort low|medium|high|xhigh|max` set model and effort, `--no-remote` leaves Remote Control off. Without a task it only starts the session.
-- If Claude asks whether to trust the folder, Wisply stops and says so: the user answers in the terminal.
+- `wisply rc` opens this PC's Remote Control session (home folder, `rc_name`; at sign-in: `rc_start on`). For this chat: `/remote-control`.
+- `--dir E:/project` picks the folder (default: the current one), `--name "Shop fix"` the tab and Remote Control name, `--model opus|sonnet|haiku|<id>` and `--effort low|medium|high|xhigh|max` set model and effort, `--no-remote` leaves Remote Control off.
+- If Claude asks whether to trust the folder, Wisply stops and says so: the user answers there.

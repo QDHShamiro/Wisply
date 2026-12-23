@@ -43,10 +43,21 @@ pub fn stop_word(word: &str) -> bool {
     STOPS.contains(word)
 }
 
+/// `max_tokens: 4096` says how many, a secret token is never a plain number under a name in the plural.
+fn amount(key: &str, value: &str) -> bool {
+    let number = value.trim_end_matches([')', ']', '}', '.', '%', 'k', 'M']);
+    key.to_lowercase().contains("tokens")
+        && number.starts_with(|c: char| c.is_ascii_digit())
+        && number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '_'))
+}
+
 pub fn scrub(text: &str) -> String {
     let mut out = text.to_string();
     for rx in SECRETS.iter() {
         let hit = rx.replace_all(&out, |m: &Captures| {
+            if m.get(1).is_some_and(|key| amount(key.as_str(), &m[0][key.len()..])) {
+                return m[0].to_string();
+            }
             format!("{}[secret]{}", m.get(1).map_or("", |g| g.as_str()), m.get(2).map_or("", |g| g.as_str()))
         });
         if let Cow::Owned(changed) = hit {
@@ -134,6 +145,20 @@ mod tests {
         let plain = "e17 button \"Send\"
 e18 link \"Docs\" -> https://example.com/docs?page=2";
         assert_eq!(scrub(plain), plain);
+    }
+
+    #[test]
+    fn a_number_of_tokens_is_no_secret() {
+        for plain in
+            ["agents_rotate_tokens = 100000", "max_tokens: 4096, n", "(tokens=54.5M)", "Input-Tokens: 1_200_000."]
+        {
+            assert_eq!(scrub(plain), plain);
+        }
+        for hidden in
+            ["token = 100000", "tokens: 12ab34cd", "tokens = kkkk", "password_tokens = \"abc123\"", "pwd=20261223"]
+        {
+            assert!(scrub(hidden).contains("[secret]"), "{hidden}");
+        }
     }
 
     #[test]

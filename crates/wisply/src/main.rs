@@ -1,3 +1,4 @@
+mod aim;
 mod brief;
 mod browsers;
 mod call;
@@ -12,6 +13,7 @@ mod hookform;
 mod host;
 mod job;
 mod junk;
+mod kept;
 mod kit;
 #[cfg(windows)]
 mod launch;
@@ -33,6 +35,7 @@ mod readview;
 mod review;
 mod risk;
 mod scout;
+mod search;
 mod setup;
 mod skill;
 mod spawn;
