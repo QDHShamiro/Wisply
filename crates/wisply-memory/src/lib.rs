@@ -34,7 +34,7 @@ pub use bench::{
     paired, questions, rows_json, rows_of, sums,
 };
 pub use board::{Card, Graph, Node, Run, links};
-pub use expand::{near, stem_word};
+pub use expand::{fold, near, stem_word, word_groups};
 pub use family::root as family_root;
 pub use groups::{BY_USER, BY_VAULT, GroupCount, closest as closest_group, group_name, group_names};
 pub use growth::DayCount;

@@ -1,6 +1,8 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use std::sync::LazyLock;
+use wisply_memory::fold;
 pub use wisply_memory::near;
 
 const BAG_WORDS: usize = 64;
@@ -64,17 +66,31 @@ const MOST_TERMS: usize = 24;
 
 static ASK_STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| ASK_NOISE.split_whitespace().collect());
 static STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| NOISE.split_whitespace().collect());
-static SYN: LazyLock<HashMap<String, Vec<usize>>> = LazyLock::new(|| {
-    let mut map: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, group) in GROUPS.iter().enumerate() {
-        for w in group.split_whitespace() {
-            map.entry(stem(w)).or_default().push(i);
+
+/// Words that mean the same: the ones code likes to swap, and the everyday ones of the memory in German and English.
+struct Alike {
+    groups: Vec<Vec<String>>,
+    of: HashMap<String, Vec<usize>>,
+}
+
+static ALIKE: LazyLock<Alike> = LazyLock::new(|| {
+    let own = GROUPS.iter().map(|g| g.split_whitespace().map(stem).collect::<Vec<String>>());
+    let memory = wisply_memory::word_groups().iter().map(|g| g.iter().map(|w| stem(w)).collect());
+    let groups: Vec<Vec<String>> = own.chain(memory).collect();
+    let mut of: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, group) in groups.iter().enumerate() {
+        for word in group {
+            // Also as somebody without umlauts writes it.
+            for key in [word.clone(), fold(word)] {
+                let known = of.entry(key).or_default();
+                if known.last() != Some(&i) {
+                    known.push(i);
+                }
+            }
         }
     }
-    map
+    Alike { groups, of }
 });
-static MEMBERS: LazyLock<Vec<Vec<String>>> =
-    LazyLock::new(|| GROUPS.iter().map(|g| g.split_whitespace().map(stem).collect()).collect());
 
 fn strippable(root: &str, tail: &str) -> bool {
     let n = root.chars().count();
@@ -109,6 +125,27 @@ pub fn stem(word: &str) -> String {
 
 pub fn noise(word: &str) -> bool {
     word.chars().count() < MIN_WORD || STOP.contains(word) || wisply_memory::stop_word(word)
+}
+
+/// How many letters each part of a joined word needs, and how often the project uses each part on its own.
+const PART: usize = 3;
+const USED: u32 = 4;
+const ENDINGS: &[&str] = &["ing", "ed", "er", "s", "es", "ly", "able", "ion"];
+
+/// The words written as one of which both parts are words the project uses, like `readview`. `used` says how often.
+pub fn joined(used: &HashMap<String, u32>) -> HashMap<String, [String; 2]> {
+    let often = |part: &str| used.get(part).copied().filter(|n| *n >= USED);
+    let parts = |word: &str| {
+        let cuts = (PART..=word.len() - PART).filter_map(|at| {
+            let (a, b) = word.split_at(at);
+            let sure = often(a)?.min(often(b)?) as usize * a.len().min(b.len());
+            (!noise(a) && !wisply_memory::stop_word(b)).then_some((sure, a, b))
+        });
+        cuts.max().map(|(_, a, b)| [a.to_string(), b.to_string()])
+    };
+    let whole = |word: &str| ENDINGS.iter().any(|e| word.strip_suffix(e).is_some_and(|root| used.contains_key(root)));
+    let long = used.keys().filter(|w| w.is_ascii() && w.len() > 2 * PART && !whole(w));
+    long.filter_map(|w| Some((w.clone(), parts(w)?))).collect()
 }
 
 pub fn split_ident(run: &str, out: &mut Vec<String>) {
@@ -157,6 +194,21 @@ pub fn bag(text: &str) -> String {
     words_of(text, BAG_WORDS).join(" ")
 }
 
+/// The words a longer text uses most, the first ones first among those it uses alike.
+pub fn usual(text: &str) -> String {
+    let mut parts = Vec::new();
+    for run in text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|r| !r.is_empty()) {
+        split_ident(run, &mut parts);
+    }
+    let mut count: HashMap<&str, (usize, usize)> = HashMap::new();
+    for (i, word) in parts.iter().enumerate().filter(|(_, w)| !noise(w)) {
+        count.entry(word).or_insert((0, i)).0 += 1;
+    }
+    let mut all: Vec<(&str, (usize, usize))> = count.into_iter().collect();
+    all.sort_unstable_by_key(|(_, (times, first))| (Reverse(*times), *first));
+    all.into_iter().take(BAG_WORDS).map(|(word, _)| word).collect::<Vec<_>>().join(" ")
+}
+
 pub fn query_terms(text: &str) -> Vec<(String, f32)> {
     let mut seen = HashSet::new();
     let mut terms = Vec::new();
@@ -184,10 +236,10 @@ pub fn query_terms(text: &str) -> Vec<(String, f32)> {
 }
 
 pub fn synonyms(term: &str) -> Vec<&'static str> {
-    let Some(groups) = SYN.get(term) else { return Vec::new() };
+    let Some(groups) = ALIKE.of.get(term).or_else(|| ALIKE.of.get(&fold(term))) else { return Vec::new() };
     let mut out: Vec<&'static str> = Vec::new();
     for g in groups {
-        for m in &MEMBERS[*g] {
+        for m in &ALIKE.groups[*g] {
             if m != term && !out.contains(&m.as_str()) {
                 out.push(m.as_str());
             }
@@ -201,6 +253,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_text_is_told_by_the_words_it_uses_most() {
+        assert_eq!(usual("cargo build; cargo test --the test, cargo"), "cargo test build");
+        assert_eq!(usual("a 1 ;"), "");
+    }
+
+    #[test]
+    fn a_joined_word_falls_into_parts_the_project_uses() {
+        let used =
+            [("read", 9), ("view", 5), ("readview", 1), ("viewed", 7), ("reader", 4), ("rare", 1), ("rareview", 2)];
+        let joined = joined(&used.map(|(w, n)| (w.to_string(), n)).into());
+        assert_eq!(joined.get("readview"), Some(&["read".to_string(), "view".to_string()]));
+        assert_eq!(joined.len(), 1, "{joined:?}");
+    }
+
+    #[test]
     fn identifiers_split_and_stems_agree() {
         let mut out = Vec::new();
         split_ident("addNote_toHTMLPage2", &mut out);
@@ -209,6 +276,10 @@ mod tests {
             assert_eq!(stem(a), stem(b), "{a} {b}");
         }
         assert!(synonyms(&stem("save")).contains(&"writ") && synonyms("scrub").contains(&"strip"));
+        for german in ["passwort", "löschen", "loeschen"] {
+            let same = synonyms(&stem(german));
+            assert!(same.contains(&"password") || same.contains(&"delet"), "{german}: {same:?}");
+        }
         assert!(near("refresh", "refrsh") && near("prewarm", "prewram") && !near("refresh", "resume"));
         assert_eq!(query_terms("where do we save notes"), [(stem("save"), 1.0), (stem("notes"), 1.0)]);
     }

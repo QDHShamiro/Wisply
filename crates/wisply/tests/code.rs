@@ -47,7 +47,9 @@ fn the_code_map_finds_definitions_callers_outlines_and_bodies() {
     let at = project.display().to_string();
     let (code, out) = home.run(&["code", "--project", &at]);
     assert!(
-        code == 0 && out.contains("1 rust files (6 lines)") && out.contains("entry points: src/main.rs:1"),
+        code == 0
+            && out.contains("1 rust files (6 lines), 1 toml files (3 lines)")
+            && out.contains("entry points: src/main.rs:1"),
         "{out}"
     );
     let (code, out) = home.run(&["code", "helper", "--project", &at]);

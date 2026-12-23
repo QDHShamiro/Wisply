@@ -108,8 +108,8 @@ create table accounts(id integer, balance real);
         .collect::<Result<_, _>>()
         .unwrap();
     let left = index.left;
-    let found = index.by_name("saving balance", "none").unwrap();
-    let coins = index.by_name("where are the coins of a player", "none").unwrap();
+    let found = index.by_name("saving balance", "none", 8).unwrap();
+    let coins = index.by_name("where are the coins of a player", "none", 8).unwrap();
     drop(index);
     let _ = fs::remove_dir_all(&base);
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
@@ -200,11 +200,11 @@ fn words_are_built_again_when_another_connection_read_a_file() {
     fs::write(root.join("a.md"), "# Saving the balance\n").unwrap();
     let mut asked = Index::open(&home, &root).unwrap();
     asked.refresh().unwrap();
-    assert!(asked.by_name("saving balance", "none").unwrap().contains("Saving the balance"));
+    assert!(asked.by_name("saving balance", "none", 8).unwrap().contains("Saving the balance"));
     fs::write(root.join("b.md"), "# Loading the kingdom\n").unwrap();
     let mut other = Index::open(&home, &root).unwrap();
     assert_eq!(other.refresh().unwrap(), 1);
-    let found = asked.by_name("loading kingdom", "none").unwrap();
+    let found = asked.by_name("loading kingdom", "none", 8).unwrap();
     let count =
         |i: &Index| i.db.query_row("select v from meta where k = 'grown'", [], |r| r.get::<_, String>(0)).unwrap();
     let before = count(&other);
