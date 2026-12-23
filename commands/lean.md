@@ -1,10 +1,10 @@
 ---
 description: Make Claude Code cheaper from your own last 14 days (idle skills, connectors and tools, effort, compact window, long texts)
 disable-model-invocation: true
-argument-hint: "[apply <group> | undo [group] | report | check]"
+argument-hint: "[spent [days] | apply <group> | undo [group] | report | check]"
 ---
 Run `wisply lean $ARGUMENTS` and show its output unchanged in a code block.
-Without arguments it only reads. Its line `groups with a setting to change: ...` names the groups that have something
+`spent` shows where the tokens went; it only reads, so stop after it. Without arguments it only reads too. Its line `groups with a setting to change: ...` names the groups that have something
 to apply. For each of them ask the user yes or no, one question per group, and say in one sentence what changes (for
 `tools`: what stops working without them, it stands in brackets behind each one). On yes run
 `wisply lean apply <group>` and show its `set ...` and `added ...` lines. A group that is not named there gets no

@@ -4,6 +4,7 @@ mod model;
 mod plan;
 mod report;
 mod scan;
+mod spent;
 mod state;
 mod tools;
 mod tune;
@@ -28,9 +29,11 @@ const ALL: &str = "all";
 const SETTINGS: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, tune::EFFORT, tune::COMPACT];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
-const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|effort|compact|texts|all>... | undo [group...|all] | report | check | measure";
+const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|effort|compact|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
 const BACK: &str =
     "undo all: wisply lean undo   undo one group: wisply lean undo <group>   after a week: wisply lean report";
+
+const SPENT_DAYS: &str = "lean spent: which days? 1 to 14, for example: wisply lean spent 3";
 
 type Done = Result<(Vec<String>, bool), String>;
 
@@ -350,6 +353,11 @@ fn with(home: &Path, command: &str, rest: &[String]) -> Done {
         "apply" => (apply(home, &seen, rest)?, true),
         "report" => (report::lines(&seen.sessions, &State::load(home).baseline, seen.now), true),
         "check" => checked(&seen),
+        "spent" => {
+            let days = spent::days(rest.first()).ok_or(SPENT_DAYS)?;
+            let whole = crate::daemon::memory::insight::left_whole(home);
+            (spent::lines(&seen.sessions, days, seen.now, &whole), true)
+        }
         "measure" => (vec![measure(home, &seen)?], true),
         _ => (status(&seen, &State::load(home)), true),
     })
@@ -363,7 +371,7 @@ fn route(home: &Path, args: &[String]) -> Done {
     }
     match command {
         "undo" => undo(home, rest).map(|lines| (lines, true)),
-        "status" | "apply" | "report" | "check" | "measure" => with(home, command, rest),
+        "status" | "apply" | "spent" | "report" | "check" | "measure" => with(home, command, rest),
         _ => Err(format!("lean: no command {command}\n{USAGE}")),
     }
 }

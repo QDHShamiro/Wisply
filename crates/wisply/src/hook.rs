@@ -102,7 +102,8 @@ pub fn post() {
             .or_else(|| crate::prewarn::hint(&root, event))
             .or_else(|| crate::reads::other_event(&paths.state, event))
             .or_else(|| crate::goalbrake::hint(&root, event));
-        if let Some(text) = joined(text, ours.map(|o| o.render())) {
+        let text = joined(text, ours.map(|o| o.render()));
+        if let Some(text) = crate::waits::with(&root, event, text) {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.as_bytes());
             let _ = out.flush();
