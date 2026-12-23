@@ -111,6 +111,8 @@ pub struct Found {
     pub end: usize,
     /// The function it lies in, by its number in `Page::funs`.
     pub inside: Option<usize>,
+    /// A constructor with the name of its type: `Dog() {}` in `class Dog`.
+    pub maker: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,9 +373,11 @@ impl Walk<'_> {
 
     fn define(&mut self, what: What, node: Node, name: Node, parent: String) {
         self.named.insert(name.start_byte(), self.page.defs.len());
+        let maker = what == What::Method && self.page.text.get(name.byte_range()) == Some(parent.as_str());
         self.page.defs.push(Found {
             what,
             parent,
+            maker,
             line: name.start_position().row + 1,
             start: node.start_byte(),
             end: node.end_byte(),

@@ -351,19 +351,16 @@ pub fn delete(ask: &Ask) -> Result<String, No> {
     let own_lines =
         text[line..top].trim().is_empty() && (rest.is_empty() || rest.starts_with("//") || rest.starts_with('#'));
     let range = if own_lines {
-        // One of the two gaps around it goes with it.
+        // The smaller one of the two gaps around it goes with it.
         let blank = |from: usize| {
             let end = text[from..].find('\n').map(|i| from + i + 1)?;
             text[from..end].trim().is_empty().then_some(end)
         };
-        let above = line == 0
-            || text[..line].trim_end_matches([' ', '\t']).ends_with("\n\n")
-            || text[..line].ends_with("\r\n\r\n");
-        let opens = text[..line].trim_end().ends_with(['{', ':', '(', '[']);
+        let opens = line == 0 || text[..line].trim_end().ends_with(['{', ':', '(', '[']);
+        let above = text[..line].lines().rev().take_while(|l| l.trim().is_empty()).count();
         let mut end = line_end;
-        while (above || opens)
-            && let Some(next) = blank(end)
-        {
+        for _ in 0..if opens { usize::MAX } else { above } {
+            let Some(next) = blank(end) else { break };
             end = next;
         }
         let last = text[end..].trim_start().starts_with(['}', ')', ']']) || text[end..].trim().is_empty();

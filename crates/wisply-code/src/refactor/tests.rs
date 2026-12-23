@@ -206,6 +206,9 @@ fn a_java_class_takes_its_file_along() {
     assert_eq!(p.changed("app/Main.java", main), ["dog.noise();"]);
     let no = p.rename("toString", "text").unwrap_err();
     assert!(no.what.contains("which is not in this project"), "{no:?}");
+    let now = p.read("zoo/Dog.java");
+    replace(&p.ask("Dog.Dog"), "public Dog() {\n    super();\n}").unwrap();
+    assert_eq!(p.read("zoo/Dog.java"), now.replace("public Dog() {}", "public Dog() {\n        super();\n    }"));
 }
 
 #[test]
