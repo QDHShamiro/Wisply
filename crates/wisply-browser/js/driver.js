@@ -628,11 +628,17 @@
     return new Async(text);
   }
 
-  async function js(code) {
+  function js(code) {
+    const text = String(code);
+    const start = async () => (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text)));
+    return told(start(), text);
+  }
+
+  // What a script came to, as text. Safari takes the script itself where the page forbids eval, and hands over its promise.
+  async function told(running, code) {
     let v;
     try {
-      const text = String(code);
-      v = await (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text)));
+      v = await running;
     } catch (e) {
       const said = String((e && (e.stack ? e.name + ": " + e.message : e.message)) || e).split("\n")[0];
       const lost = lt().act.lost(said, String(code));
@@ -744,7 +750,7 @@
       })();
     });
 
-  const dom = { clickAt, hover, wheel, insert, key, js, setFiles, login, hasLogin, accept, size };
+  const dom = { clickAt, hover, wheel, insert, key, js, told, setFiles, login, hasLogin, accept, size };
 
   // ---- calls from the host -----------------------------------------------
 
