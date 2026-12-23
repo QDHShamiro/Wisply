@@ -387,6 +387,13 @@ context again. Wisply ends that wait after four minutes: Claude Code moves the c
 on, and the helper is back while its context is still cached. Your own chat keeps its cache for an hour and is not
 touched. `wisply config helper_wait off` turns it off. Claude Code only, as no other AI tells a hook which helper calls.
 
+### Shorter summaries
+
+When a chat gets too long, Claude Code sums it up and sends that summary again with every request that follows. Wisply asks
+for about half the length: your requests, rules, numbers, paths and open points stay word for word, code and the story of
+solved errors go. Measured with Haiku 5.5, two runs each: 43 % shorter, 18 of 18 questions about the chat right with and
+without it. What you write after `/compact` comes first. `wisply config short_summary off` turns it off. Claude Code only.
+
 ## Sonnet codes, Opus advises
 
 Running everything on the biggest model is expensive. One command sets up a cheaper split for Claude Code:

@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use wisply_proto::{Conn, Reply, Request};
 
+#[path = "brief.rs"]
+mod brief;
 #[path = "filelock.rs"]
 mod filelock;
 #[path = "goalbrake.rs"]

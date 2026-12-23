@@ -1,3 +1,4 @@
+mod brief;
 mod browsers;
 mod call;
 mod client;
