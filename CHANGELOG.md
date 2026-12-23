@@ -18,12 +18,24 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Firefox and its relatives (LibreWolf, Zen, Floorp, Waterfox): `wisply net` with the answers of the calls, `console`,
   `dialog accept`/`dismiss` for alert, confirm and prompt, `proof` films and `js` on pages with a strict content policy.
   All of that needed a Chromium browser before.
+- Firefox and its relatives: `viewport`, `pdf` and `drag`. The size comes from a window of its own for that tab, the PDF
+  is a picture of the page per A4 sheet with its text and links over it, so it can be searched and copied.
+- Wisply's own browser on macOS and Linux: embedded frames, `pdf`, `cookies`, taking logins over, `drag`, and `js` on
+  pages with a strict content policy. All of that needed another browser before.
+- `wisply drag` moves cards that use the browser's own drag and drop (boards, sortable lists, upload areas), also to a
+  target outside the window.
+- `wisply setup firefox` installs the add-on signed by Mozilla when the release has one: it stays after a restart and
+  updates by itself. `wisply doctor` says which of the two kinds is in use.
 
 ### Changed
 
 - Clicks, keys and typing on a page where something always moves (a clock, a ticker, a playing video) answer after about
   0.1 s of calm instead of the full 1.5 s, and after 0.5 s instead of 3.5 s when nothing visible changed. What was moving
   long before the action no longer counts; whatever the action sets in motion is still waited for.
+- `open` answers as soon as the page is calm and has nothing left to load, instead of after a fixed 0.3 s of calm, and
+  about 2 s after it was asked at the latest.
+- What Wisply tells the AI at a session start, after /clear and after a compaction is a third to a half shorter. Every
+  pinned rule is listed now; with many of them, history makes way instead of rules.
 - `wisply watch` and `wisply listen` get to work sooner. Wisply's own yt-dlp is now the unpacked build, because the
   single-file program unpacks itself again at every start. The page of a video is read once or twice instead of up to
   four times, a page without captions is not asked for them again, and the text in the pictures is read while the sound

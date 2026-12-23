@@ -268,6 +268,8 @@ export function sweep() {
   }
 }
 
+export const idle = () => attached.size === 0;
+
 export function detachAll() {
   for (const tabId of attached.keys()) {
     if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});

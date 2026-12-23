@@ -228,7 +228,8 @@ jobs:
         with:
           node-version: "22"
       - name: web-ext
-        run: npm install -g --no-fund --no-audit web-ext
+        # A fixed version: the next step hands it the keys.
+        run: npm install -g --no-fund --no-audit web-ext@10.10.0
       - name: Lint and sign
         env:
           AMO_KEY: ${{ secrets.AMO_KEY }}

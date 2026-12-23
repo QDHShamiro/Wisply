@@ -496,6 +496,14 @@ chrome.alarms.onAlarm.addListener(() => {
   if (!port) connect();
 });
 
+// Firefox: a new version waits until no page is in use, because a reload takes our functions away from under the page.
+if (!C.CDP && chrome.runtime.onUpdateAvailable) {
+  chrome.runtime.onUpdateAvailable.addListener(function renew() {
+    if (C.idle()) chrome.runtime.reload();
+    else setTimeout(renew, 5000);
+  });
+}
+
 const ready = T.restore();
 chrome.runtime.onStartup.addListener(async () => {
   await ready;

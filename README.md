@@ -1119,8 +1119,8 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 | `cannot script this page` (brave://, Web Store) | `wisply snap w1 --web` controls the browser window instead |
 | Something hangs | `wisply stop`; the next call starts fresh |
 
-- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, and pdf, net, console,
-  viewport, dialog, drag and proof video need a Chromium browser. Its add-on is loaded as a temporary one for now
+- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, not real input. A few pages
+  tell the two apart. Its add-on is loaded as a temporary one for now
   ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.

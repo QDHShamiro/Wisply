@@ -10,8 +10,7 @@ debugger for Wisply:
 
 - Clicks and typing are page events, as in Firefox. `viewport` changes the size, without touch.
 - A page that asks "Really delete?" hears "cancel" at once. `wisply dialog accept` does the click again and says yes.
-- `js` stops on pages whose Content Security Policy forbids running code.
-- Embedded frames, pdf, cookies and drag need another browser. The answer says so.
+- Embedded frames, `pdf`, `cookies`, `drag` and `js` on pages with a strict Content Security Policy work.
 
 ## Browsers with the extension
 
@@ -33,9 +32,11 @@ for Firefox. Then, in Firefox:
 Firefox removes a temporary add-on when it closes, so do this again after a restart (until a signed build is out).
 
 Firefox has no debugger API for extensions, so Wisply clicks and types there with page events instead of real input.
-Reading, snap, click, type, fill, press, scroll, hover, shot, js, fetch, cookies, storage, upload and tabs work.
-These need a Chromium browser and say so: pdf, net, console, viewport, dialog, drag, proof video.
-`js` and `fetch` also stop on pages whose Content Security Policy forbids running code.
+Every command works, these a little differently:
+
+- `viewport` puts the tab into a window of its own with that size, without touch. `wisply viewport reset` puts it back.
+- `pdf` is a picture of the page per A4 sheet, with the page's text and links over it.
+- `drag` inside a frame of another site needs a Chromium browser. The answer says so.
 
 ## Add your own browser
 
