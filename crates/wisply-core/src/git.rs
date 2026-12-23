@@ -13,7 +13,7 @@ pub fn git() -> Command {
     static FOUND: OnceLock<Option<(PathBuf, OsString)>> = OnceLock::new();
     let found = FOUND.get_or_init(|| {
         let path = env::var_os("PATH").filter(|_| cfg!(windows))?;
-        let git = real_git(&mut env::split_paths(&path))?;
+        let git = real_git(env::split_paths(&path))?;
         // A filter like git-lfs lies next to it, and the program we leave out puts that folder on the PATH.
         let more = env::join_paths(env::split_paths(&path).chain(git.parent().map(PathBuf::from))).ok()?;
         Some((git, more))
@@ -25,7 +25,7 @@ pub fn git() -> Command {
     cmd
 }
 
-fn real_git(path: &mut dyn Iterator<Item = PathBuf>) -> Option<PathBuf> {
+fn real_git(mut path: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     let first = path.find(|dir| dir.join("git.exe").is_file())?;
     let base = first.parent()?;
     REAL.iter().map(|dir| base.join(dir).join("bin").join("git.exe")).find(|git| git.is_file())
@@ -45,11 +45,11 @@ mod tests {
             base.join(dir)
         };
         let (empty, cmd, alone) = (base.join("none"), put("Git/cmd"), put("shims/bin"));
-        assert_eq!(real_git(&mut [empty.clone(), cmd.clone()].into_iter()), None);
+        assert_eq!(real_git([empty.clone(), cmd.clone()].into_iter()), None);
         let real = put("Git/ucrt64/bin");
-        assert_eq!(real_git(&mut [empty, cmd.clone()].into_iter()), Some(real.join("git.exe")));
-        assert_eq!(real_git(&mut [alone, cmd].into_iter()), None, "the first git on the PATH is the one that counts");
-        assert_eq!(real_git(&mut [real].into_iter()), None, "the real one is on the PATH itself");
+        assert_eq!(real_git([empty, cmd.clone()].into_iter()), Some(real.join("git.exe")));
+        assert_eq!(real_git([alone, cmd].into_iter()), None, "the first git on the PATH is the one that counts");
+        assert_eq!(real_git([real].into_iter()), None, "the real one is on the PATH itself");
         let _ = fs::remove_dir_all(&base);
         assert!(git().arg("--version").output().is_ok_and(|o| o.status.success()));
     }
