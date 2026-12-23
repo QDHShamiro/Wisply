@@ -102,16 +102,20 @@ pub fn copy_extension(home: &Path, root: Option<&Path>) -> io::Result<Option<Str
     Ok(extension_id(&manifest))
 }
 
-/// The same extension for Firefox: an add-on id instead of a key, background scripts instead of a
-/// service worker, and no debugger permission (Firefox has none, gecko.js covers what it can).
+/// The same extension for Firefox: an add-on id instead of a key, and manifest v2, because its page in the
+/// background stays and can hold a request, which gecko.js needs in place of the debugger Firefox does not have.
 pub fn firefox_manifest(chromium: &Value) -> Value {
     let mut m = chromium.clone();
     if let Some(o) = m.as_object_mut() {
         o.remove("key");
         o.remove("minimum_chrome_version");
-        o.insert("background".into(), json!({"scripts": ["background.js"], "type": "module"}));
+        o.insert("manifest_version".into(), json!(2));
+        o.insert("background".into(), json!({"scripts": ["gecko-first.js", "background.js"], "type": "module"}));
+        let hosts = o.remove("host_permissions");
         if let Some(Value::Array(perms)) = o.get_mut("permissions") {
             perms.retain(|p| p != "debugger");
+            perms.extend([json!("webRequest"), json!("webRequestBlocking")]);
+            perms.extend(hosts.iter().filter_map(Value::as_array).flatten().cloned());
         }
         o.insert(
             "browser_specific_settings".into(),
@@ -340,16 +344,18 @@ mod tests {
     }
 
     #[test]
-    fn the_firefox_manifest_has_an_add_on_id_and_no_service_worker() {
+    fn the_firefox_manifest_is_version_two_with_an_add_on_id_and_no_service_worker() {
         let manifest: Value =
             serde_json::from_str(&fs::read_to_string("../../extension/manifest.json").unwrap()).unwrap();
         let fox = firefox_manifest(&manifest);
         assert_eq!(fox["browser_specific_settings"]["gecko"]["id"], GECKO_ID);
-        assert_eq!(fox["background"], json!({"scripts": ["background.js"], "type": "module"}));
+        assert_eq!(fox["manifest_version"], 2);
+        assert_eq!(fox["background"], json!({"scripts": ["gecko-first.js", "background.js"], "type": "module"}));
         assert!(fox.get("key").is_none() && fox.get("minimum_chrome_version").is_none());
         let perms = fox["permissions"].as_array().unwrap();
         assert!(!perms.contains(&json!("debugger")) && perms.contains(&json!("nativeMessaging")));
-        assert_eq!(fox["host_permissions"], manifest["host_permissions"]);
+        assert!(["webRequest", "webRequestBlocking", "<all_urls>"].iter().all(|p| perms.contains(&json!(p))));
+        assert!(fox.get("host_permissions").is_none());
     }
 
     #[test]

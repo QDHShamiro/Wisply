@@ -90,8 +90,10 @@
 
   // Outside Windows, Wisply's own browser clicks and types with page events: those are steps too.
   const own = typeof OWN_EVENTS !== "undefined" && OWN_EVENTS;
+  // In Firefox too, there page-dom.js knows which events are Wisply's.
+  const ours = (e) => own || !!(globalThis.__lt && globalThis.__lt.dom && globalThis.__lt.dom.made.has(e));
   const on = (type, fn) => document.addEventListener(type, (e) => {
-    if (active && (e.isTrusted || own)) fn(e);
+    if (active && (e.isTrusted || ours(e))) fn(e);
   }, true);
 
   on("click", (e) => {

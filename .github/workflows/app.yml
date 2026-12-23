@@ -1,7 +1,9 @@
 name: app
 
 on:
+  # A branch with a pull request is built once, by the pull request.
   push:
+    branches: [main]
     paths:
       - "app/**"
       - ".github/workflows/app.yml"

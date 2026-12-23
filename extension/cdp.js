@@ -42,9 +42,14 @@ function emit(kind, tabId, data) {
 }
 
 export function send(tabId, method, params) {
-  if (!CDP) return G.send(tabId, method, params);
-  const call = chrome.debugger.sendCommand({ tabId }, method, params || {});
+  const call = CDP ? chrome.debugger.sendCommand({ tabId }, method, params || {}) : G.send(tabId, method, params);
   return method === "Runtime.evaluate" ? untilDialog(tabId, call) : call;
+}
+
+// What happens in the tabs: fn(tabId, method, params), with the debugger's own names and fields in Firefox as well.
+export function onDebug(fn) {
+  if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => fn(src.tabId, method, params));
+  else G.listen(fn);
 }
 
 function untilDialog(tabId, call) {
@@ -74,6 +79,7 @@ export async function attach(tabId) {
   }
   if (!CDP) {
     attached.set(tabId, { last: now, runtime: false });
+    await Promise.race([G.attach(tabId).catch(() => {}), new Promise((r) => setTimeout(r, SILENT_MS))]);
     return true;
   }
   try {
@@ -99,7 +105,6 @@ export function netList(tabId) {
 }
 
 export async function netBody(tabId, requestId) {
-  if (!CDP) throw G.missing("net");
   await attach(tabId);
   return send(tabId, "Network.getResponseBody", { requestId });
 }
@@ -129,15 +134,15 @@ export async function answerDialog(tabId, accept, text) {
   try {
     await send(tabId, "Page.handleJavaScriptDialog", params);
   } finally {
-    dialogs.delete(tabId);
+    if (CDP) dialogs.delete(tabId);   // in Firefox the next dialog of the page may already be here
   }
 }
 
 export async function enableConsole(tabId) {
-  if (!CDP) throw G.missing("console");
   await attach(tabId);
   const a = attached.get(tabId);
-  if (a && !a.runtime) {
+  // Firefox is asked every time: what still waits in the page comes along.
+  if (a && (!a.runtime || !CDP)) {
     a.runtime = true;
     if (!logs.has(tabId)) logs.set(tabId, []);
     await send(tabId, "Runtime.enable");
@@ -163,8 +168,7 @@ function push(tabId, line) {
   logs.set(tabId, list);
 }
 
-if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
-  const tabId = src.tabId;
+onDebug((tabId, method, params) => {
   if (method === "Page.javascriptDialogOpening") {
     dialogs.set(tabId, { type: params.type, message: params.message, prompt: params.defaultPrompt });
     emit("dialog", tabId, params);
@@ -204,6 +208,7 @@ if (CDP) chrome.debugger.onDetach.addListener((src) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  if (!CDP) G.detach(tabId);
   attached.delete(tabId);
   dialogs.delete(tabId);
   logs.delete(tabId);
@@ -216,11 +221,21 @@ export function sweep() {
     if (now - a.last > IDLE_MS && !dialogs.has(tabId)) {
       attached.delete(tabId);
       if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
+      else G.detach(tabId);
     }
   }
 }
 
 export function detachAll() {
-  if (CDP) for (const tabId of attached.keys()) chrome.debugger.detach({ tabId }).catch(() => {});
+  for (const tabId of attached.keys()) {
+    if (CDP) chrome.debugger.detach({ tabId }).catch(() => {});
+    else G.detach(tabId);
+  }
   attached.clear();
+}
+
+if (!CDP) {
+  G.start();
+  // A window the page opens: the dialogs and calls of its first moments count as well.
+  chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => void (attached.has(d.sourceTabId) && attach(d.tabId)));
 }

@@ -175,7 +175,9 @@
       const u = new URL(href, location.href);
       if (u.protocol === "javascript:") return "";
       const yt = /(^|\.)youtube\.com$/.test(u.hostname);
-      for (const k of [...u.searchParams.keys()]) {
+      const keys = [];
+      u.searchParams.forEach((_, k) => keys.push(k));   // Firefox lets no content script walk keys()
+      for (const k of keys) {
         if (/^(utm_|fbclid|gclid|dclid|msclkid|yclid|twclid|ttclid|mc_|igshid|_hsenc|_hsmi|mkt_tok)/i.test(k) || (yt && /^(pp|si|feature)$/.test(k))) u.searchParams.delete(k);
         else if (/^((access|id|refresh|auth)_?token|token|code|sig|signature|key|api_?key|secret|password|passwd|pass|pwd|pw|otp|x-amz-(signature|credential|security-token)|x-goog-(signature|credential))$/i.test(k)) u.searchParams.set(k, "***");
       }
