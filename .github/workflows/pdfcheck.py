@@ -136,6 +136,10 @@ for k, sheet in enumerate(said.split("\f")):
         at = [i for i, l in enumerate(lines) if bar in l]
         if at:
             print(f"sheet {k + 1}: '{bar}' is line {at[0] + 1} of {len(lines)}")
+check(said.find("Hinweis unten fest") > said.find("Absatz 40:") > 0, "the bar at the bottom comes after the text")
+check(said.find("Leiste oben fest") < said.find("Absatz 01:"), "the bar at the top comes before the text")
+left = run(wisply, "js", "const f = document.querySelectorAll('.f')[1]; f.getAttribute('style') + ' ' + getComputedStyle(f).translate")
+check("null none" in left, "the bottom bar is back where it was: " + left[:80])
 
 open_page("ten")
 w, h = size()
