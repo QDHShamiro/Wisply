@@ -1,4 +1,4 @@
-import { attach, send, CDP } from "./cdp.js";
+import { attach, send, dragged, dropDragged, CDP } from "./cdp.js";
 import { page } from "./pagecall.js";
 
 // Without the debugger (Firefox) the moves are DOM events made in the page, see page-dom.js.
@@ -149,18 +149,81 @@ export async function wheel(tabId, x, y, dy) {
   await send(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy });
 }
 
-export async function drag(tabId, a, b) {
-  if (!CDP) throw new Error("drag needs the Chromium debugger, which Firefox does not have -> try: wisply browser use brave (or any Chromium browser)");
-  await attach(tabId);
-  await send(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: a.x, y: a.y, button: "left", clickCount: 1 });
-  const steps = 10;
-  for (let i = 1; i <= steps; i++) {
-    const x = a.x + ((b.x - a.x) * i) / steps;
-    const y = a.y + ((b.y - a.y) * i) / steps;
-    send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left", buttons: 1 }).catch(() => {});
-    await new Promise((r) => setTimeout(r, 16));
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
+
+// The drag the page started, once the debugger has told of it (it is caught, so the system never gets it).
+async function caughtDrag(tabId, ms) {
+  for (let t = 0; t < ms && !dragged(tabId); t += 10) await nap(10);
+  return dragged(tabId);
+}
+
+// Without the debugger the page makes the events itself, one call per step, see page-act.js.
+async function pageDrag(tabId, a, aim) {
+  const g = await page(tabId, "act.grab", [a.x, a.y]);
+  if (g.frame) throw new Error("drag inside this frame needs a Chromium browser -> try: wisply browser use brave");
+  if (g.none) throw new Error("nothing on the page at that point -> try: wisply snap");
+  let end = { x: -1, y: -1 };
+  try {
+    const b = await aim();
+    for (const f of [0.25, 0.5, 0.75, 1, 1]) {
+      const p = between(a, b, f);
+      await page(tabId, "act.carry", [p.x, p.y]);
+    }
+    end = b;
+  } finally {
+    // A failed step lets go outside the window, so the page does not stay in the middle of a drag.
+    if (end.x < 0) await page(tabId, "act.carry", [end.x, end.y]).catch(() => {});
+    await page(tabId, "act.drop", [end.x, end.y]);
   }
-  await send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: b.x, y: b.y, button: "left", clickCount: 1 });
+}
+
+// `aim` answers where the target is once the drag has begun: it may have to be scrolled into the window first.
+export async function drag(tabId, a, aim) {
+  if (!CDP) return pageDrag(tabId, a, aim);
+  await attach(tabId);
+  const caught = await send(tabId, "Input.setInterceptDrags", { enabled: true }).then(() => true, () => false);
+  dropDragged(tabId);
+  const mouse = (type, p, more) => send(tabId, "Input.dispatchMouseEvent", Object.assign({ type, x: p.x, y: p.y, button: "left" }, more));
+  // Not awaited: a hidden tab answers a move late.
+  const move = (p) => mouse("mouseMoved", p, { buttons: 1 }).catch(() => {});
+  let done = false;
+  let at = a;
+  try {
+    await mouse("mousePressed", a, { buttons: 1, clickCount: 1 });
+    // A few pixels first: the page starts its drag while the source is still under the pointer.
+    for (const d of [6, 12]) {
+      move({ x: a.x + d, y: a.y + d });
+      await nap(16);
+    }
+    let data = caught ? await caughtDrag(tabId, 100) : null;
+    const b = await aim();
+    if (!data) {
+      for (let i = 1; i <= 10 && !dragged(tabId); i++) {
+        at = between(a, b, i / 10);
+        move(at);
+        await nap(16);
+      }
+      data = dragged(tabId);
+    }
+    if (data) {
+      for (const [type, f] of [["dragEnter", 0.5], ["dragOver", 0.5], ["dragOver", 1], ["dragOver", 1], ["drop", 1]]) {
+        const p = between(a, b, f);
+        await send(tabId, "Input.dispatchDragEvent", { type, x: p.x, y: p.y, data });
+      }
+    }
+    at = b;
+    await mouse("mouseReleased", b, { buttons: 0, clickCount: 1 });
+    done = true;
+  } finally {
+    if (!done) {
+      const data = dragged(tabId);
+      if (data) await send(tabId, "Input.dispatchDragEvent", { type: "dragCancel", x: at.x, y: at.y, data }).catch(() => {});
+      await mouse("mouseReleased", at, { buttons: 0, clickCount: 1 }).catch(() => {});
+    }
+    if (caught) await send(tabId, "Input.setInterceptDrags", { enabled: false }).catch(() => {});
+    dropDragged(tabId);
+  }
 }
 
 export async function insertText(tabId, text) {
