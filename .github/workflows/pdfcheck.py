@@ -44,6 +44,9 @@ page("ten", '<style>body{font:16px/1.4 sans-serif;margin:20px;background:linear-
      "{for(let j=0;j<5;j++)h+='<p>Zeile '+(++i)+': %s</p>';a.innerHTML=h}a.style.height=(innerHeight*10-40)+'px';"
      "a.style.overflow='hidden'</script>" % (text * 2))
 page("huge", '<p>Anfang</p><div style="height:260000px;background:linear-gradient(#fff,#abc)"></div><p>Ganz unten</p>')
+page("fixed", '<style>body{font:18px/1.5 sans-serif;margin:30px}.f{position:fixed;left:0;right:0;background:#335;color:#fff;padding:14px}</style>'
+     '<div class="f" style="top:0">Leiste oben fest</div><div style="height:60px"></div>' + paragraphs +
+     '<div class="f" style="bottom:0">Hinweis unten fest</div>')
 
 server = subprocess.Popen([sys.executable, "-m", "http.server", "8765", "--bind", "127.0.0.1", "--directory", site],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -121,6 +124,18 @@ path, info, pages, _, _ = pdf("bare", "--no-background")
 run("pdftoppm", "-r", "60", "-png", "-f", "1", "-l", "1", path, os.path.join(out, "bare"))
 box = run(wisply, "js", "getComputedStyle(document.querySelector('.box')).backgroundColor")
 check("232, 89, 12" in box, "no style of ours stays behind: " + box[:80])
+
+open_page("fixed")
+w, h = size()
+path, info, pages, _, _ = pdf("fixed")
+run("pdftoppm", "-r", "60", "-png", path, os.path.join(out, "fixed"))
+said = run("pdftotext", "-layout", path, "-")
+for k, sheet in enumerate(said.split("\f")):
+    lines = [l.strip()[:40] for l in sheet.splitlines() if l.strip()]
+    for bar in ("Leiste oben fest", "Hinweis unten fest"):
+        at = [i for i, l in enumerate(lines) if bar in l]
+        if at:
+            print(f"sheet {k + 1}: '{bar}' is line {at[0] + 1} of {len(lines)}")
 
 open_page("ten")
 w, h = size()
