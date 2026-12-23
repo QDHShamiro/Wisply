@@ -119,7 +119,7 @@ fn poll(d: &Daemon, ctxs: &mut Contexts, mut wait: Wait) -> Option<Wait> {
     wait.req.cut += mem::take(&mut ctx.cut);
     let (out, code) = match polled {
         Ok(Ok(None)) if !last => {
-            wait.pending.due = Instant::now() + wait.pending.interval;
+            wait.pending.again();
             return Some(wait);
         }
         Ok(Ok(text)) => (text.unwrap_or_default(), 0),

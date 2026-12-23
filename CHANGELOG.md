@@ -16,6 +16,24 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply read` cut. After a compaction the chat gets a list of its newest kept outputs.
 - A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
   word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
+- `wisply watch <link> <link> <file> "question"` watches several videos side by side, up to eight at a time. Each has its
+  own answer or its own error.
+
+### Changed
+
+- `wisply watch <link> "question"` answers from the captions first and looks at the video only when they are not enough.
+  Only the answer comes back, no longer the skim and the screen text behind it (`--full` still gives them).
+- Questions about several videos no longer wait for each other: only loading the same video is done one after the other,
+  and Gemini is asked up to 8 times a minute instead of once every 7 seconds. When its model is used up or busy, the
+  next free one goes on.
+- With `config audio local`, a question about a YouTube link may be answered by Gemini, which gets the link and nothing
+  else. Own files, other links and `--local` stay as they were.
+- ffmpeg and yt-dlp work below the programs in front and only a few at a time, so that a game or a page stays smooth.
+  One that gets no computing time for 10 s while a game runs is ended, and the small preview images of the site stand
+  in for its frames.
+- Sheets of phone clips are small enough to read: 24 pictures took about 55,000 tokens, now about 1,300. A clip up to a
+  minute shows 6 pictures instead of 12, screen text that adds no new word is left out, a skim ends with a sentence.
+- The words of a video and the answers about it are kept for 7 days, videos and pictures for 24 h as before.
 
 ### Removed
 

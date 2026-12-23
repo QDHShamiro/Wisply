@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,9 +11,14 @@ use regex::{Captures, Regex};
 use wisply_core::Fail;
 
 use super::super::doctor::ytdlp as copy;
+use super::super::game;
 
 const FFMPEG_SPOTS: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 const TICK: Duration = Duration::from_millis(50);
+const FIRST_TICK: Duration = Duration::from_millis(2);
+/// A helper that does not work at all for this long while a game runs was stopped from outside.
+const HELD: Duration = Duration::from_secs(10);
+const HELD_LIFE: Duration = Duration::from_secs(120);
 /// The helpers of `run` that work for one answer only. Nobody reads it once the daemon has ended.
 const TIED: &[&str] = &["ffmpeg", "yt-dlp"];
 const TIED_END: Duration = Duration::from_secs(1);
@@ -43,6 +48,13 @@ static NOISE: LazyLock<Regex> = LazyLock::new(|| {
 static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|\b\d{1,2}(?::[0-5]\d){1,2}\b"#).expect("time"));
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+
+/// One ffmpeg takes several cores, so only some work at once, however many videos are watched.
+static SLOTS: LazyLock<Slots> = LazyLock::new(|| Slots::new(cores() / 3));
+/// Each yt-dlp starts a Python of its own.
+static LOADS: LazyLock<Slots> = LazyLock::new(|| Slots::new(cores() / 3));
+/// The helpers that were stopped from outside, and when.
+static STOPPED_HELPERS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 static TIES: Ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
 
@@ -226,19 +238,139 @@ pub fn end_helpers() {
     TIES.end(TIED_END);
 }
 
-fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>) -> Option<bool> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if start.elapsed() < limit && !tie.as_ref().is_some_and(Tie::ending) => thread::sleep(TICK),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
+fn cores() -> usize {
+    thread::available_parallelism().map_or(4, usize::from)
+}
+
+struct Slots {
+    left: Mutex<usize>,
+    freed: Condvar,
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    fn new(most: usize) -> Slots {
+        Slots { left: Mutex::new(most.clamp(2, 6)), freed: Condvar::new() }
     }
+
+    fn take(&self) -> Option<Slot<'_>> {
+        let mut left = self.left.lock().ok()?;
+        while *left == 0 {
+            left = self.freed.wait(left).ok()?;
+        }
+        *left -= 1;
+        Some(Slot(self))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut left) = self.0.left.lock() {
+            *left += 1;
+        }
+        self.0.freed.notify_one();
+    }
+}
+
+/// Whether a helper still works, told from the processor time it has used.
+struct Pulse {
+    used: Option<u64>,
+    since: Instant,
+}
+
+impl Pulse {
+    fn still(&mut self, used: Option<u64>, now: Instant) -> bool {
+        if used.is_none() || used != self.used {
+            (self.used, self.since) = (used, now);
+            return false;
+        }
+        now.saturating_duration_since(self.since) >= HELD
+    }
+}
+
+#[cfg(windows)]
+fn used_time(child: &Child) -> Option<u64> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetProcessTimes(
+            process: *mut c_void,
+            made: *mut u64,
+            ended: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let (mut made, mut ended, mut kernel, mut user) = (0, 0, 0, 0);
+    let ok = unsafe { GetProcessTimes(child.as_raw_handle(), &mut made, &mut ended, &mut kernel, &mut user) };
+    (ok != 0).then_some(kernel + user)
+}
+
+#[cfg(not(windows))]
+fn used_time(_: &Child) -> Option<u64> {
+    None
+}
+
+/// Below the programs in front, so that a game or a page stays smooth.
+fn lower(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL: u32 = 0x0000_4000;
+        cmd.creation_flags(NO_WINDOW | BELOW_NORMAL);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+fn held_fail(name: &str) -> Fail {
+    Fail::new(format!("{name} got no computing time for {} s while a game runs", HELD.as_secs()))
+}
+
+/// True when this helper was stopped a moment ago and the game still runs: asking again would only wait.
+fn held_lately(name: &str) -> bool {
+    let lately =
+        STOPPED_HELPERS.lock().is_ok_and(|seen| seen.iter().any(|(n, at)| n == name && at.elapsed() < HELD_LIFE));
+    lately && !game::running().is_empty()
+}
+
+fn note_held(name: &str) {
+    if let Ok(mut seen) = STOPPED_HELPERS.lock() {
+        seen.retain(|(n, _)| n != name);
+        seen.push((name.to_string(), Instant::now()));
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum End {
+    Done(bool),
+    Late,
+    Held,
+}
+
+fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>) -> End {
+    let start = Instant::now();
+    let mut pulse = Pulse { used: None, since: start };
+    let end = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return End::Done(status.success()),
+            Ok(None) if start.elapsed() < limit && !tie.as_ref().is_some_and(Tie::ending) => {}
+            _ => break End::Late,
+        }
+        if tie.is_some() && pulse.still(used_time(child), Instant::now()) {
+            if !game::running().is_empty() {
+                break End::Held;
+            }
+            pulse.since = Instant::now();
+        }
+        thread::sleep((start.elapsed() / 10).clamp(FIRST_TICK, TICK));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    end
 }
 
 /// Runs a program for one answer: ffmpeg and yt-dlp end with the daemon. One that writes a file the user keeps, as
@@ -247,7 +379,12 @@ pub fn run(exe: &Path, args: &[String], limit: Duration) -> Result<Ran, Fail> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
     let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let tie = TIED.iter().any(|t| name.starts_with(t)).then(|| TIES.tie());
+    let tied = TIED.iter().any(|t| name.starts_with(t));
+    if tied && held_lately(&name) {
+        return Err(held_fail(&name));
+    }
+    let _slot = tied.then(|| if name.starts_with("ffmpeg") { SLOTS.take() } else { LOADS.take() });
+    let tie = tied.then(|| TIES.tie());
     run_tied(cmd, limit, tie)
 }
 
@@ -262,7 +399,11 @@ fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<R
     let exe = Path::new(cmd.get_program());
     let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    if tie.is_some() {
+        lower(&mut cmd);
+    } else {
+        crate::v2::hide(&mut cmd);
+    }
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start {name}: {e}")))?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
@@ -271,8 +412,12 @@ fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<R
     let (bytes, err) = (bytes(out), String::from_utf8_lossy(&bytes(err)).into_owned());
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
-        Some(ok) => Ok(Ran { ok, bytes, out, err }),
-        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Done(ok) => Ok(Ran { ok, bytes, out, err }),
+        End::Late => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Held => {
+            note_held(&name);
+            Err(held_fail(&name))
+        }
     }
 }
 
@@ -289,8 +434,8 @@ pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let bytes = text.join().unwrap_or_default();
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
-        Some(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
-        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Done(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
+        _ => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
     }
 }
 
@@ -396,6 +541,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_helper_without_any_work_is_noticed() {
+        let start = Instant::now();
+        let mut pulse = Pulse { used: None, since: start };
+        assert!(!pulse.still(Some(5), start));
+        assert!(!pulse.still(Some(5), start + HELD / 2));
+        assert!(!pulse.still(Some(6), start + HELD), "it has worked meanwhile");
+        assert!(!pulse.still(Some(6), start + HELD * 3 / 2));
+        assert!(pulse.still(Some(6), start + HELD * 2));
+        assert!(!pulse.still(None, start + HELD * 9), "a system that does not tell stops nothing");
+    }
+
+    #[test]
+    fn only_some_ffmpeg_work_at_once() {
+        let slots = Slots::new(1);
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _slot = slots.take();
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(5));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert!(most.into_inner() <= 2);
+        assert_eq!(*slots.left.lock().unwrap(), 2);
+    }
 
     #[test]
     fn a_stored_page_counts_for_hours_only() {

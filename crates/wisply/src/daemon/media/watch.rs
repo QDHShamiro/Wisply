@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -14,12 +15,18 @@ use super::super::channels::ledger;
 use super::super::doctor::ytdlp;
 use super::super::hosts::lock;
 use super::super::web::sheet;
-use super::gemini;
+use super::gemini::{self, Gemini};
 use super::listen::Heard;
-use super::scenes::{self, Tile};
+use super::scenes::{self, Seen, Tile};
 use super::tools::{clock, moved, noise, times_in};
 
-const CACHE_HOURS: u64 = 24;
+/// Videos and pictures are big and quickly made again; the words and the answers cost calls.
+const KEEP_FILES: Duration = Duration::from_secs(24 * 3600);
+const KEEP_WORDS: Duration = Duration::from_secs(7 * 24 * 3600);
+const AT_ONCE: usize = 8;
+const WORDS_S: f64 = 10.0;
+const WORDS_MIN: usize = 15;
+const SKIM_LEAST: usize = 60;
 const SKIM_CHARS: usize = 2400;
 const FULL_CHARS: usize = 12000;
 const TEXT_CHARS: usize = 1200;
@@ -30,11 +37,18 @@ const SKIM_ROW: usize = 150;
 const SKIM_CUT: usize = 140;
 const OVERLAP_WORDS: usize = 12;
 const CHAPTERS: usize = 15;
+const ANSWER: &str = "answer-";
 const DESCRIBE: &str = "Describe this video for someone who cannot see or hear it. Plain text, no tables. Sections: \
 Summary (2-3 sentences). Scenes: one line each, starting with its time as minutes:seconds, for example 2:41. \
 Text on screen: the important text with its time. Speech: the key things said with their time. Under 350 words.";
 const ASK: &str = "Answer the question about this video completely but compactly. Cite times as minutes:seconds, for \
 example 2:41. Plain text.\nQuestion: ";
+/// The one word that says: these words are not enough.
+const PICTURE: &str = "PICTURE";
+const ASK_WORDS: &str = "Below are the captions of a video with their times. You do not see the video. Answer the \
+question from them completely but compactly. Cite times as minutes:seconds, for example 2:41. Plain text. If the \
+question is about something that is seen, or the captions do not answer it, reply only with the word PICTURE.\n\
+Question: ";
 /// How far a time may lie outside the part and still belong to it.
 const SLACK_S: f64 = 2.0;
 
@@ -62,8 +76,11 @@ pub struct Job {
     pub full: bool,
     pub text: bool,
     pub lang: Option<String>,
+    /// Nothing but words goes to a cloud model.
     pub local: bool,
-    pub count: usize,
+    /// The sound stays on this PC.
+    pub local_audio: bool,
+    pub count: Option<usize>,
     pub question: Option<String>,
     pub fps: Option<f64>,
     pub frames: bool,
@@ -97,7 +114,7 @@ fn short(url: &str) -> String {
     rest.strip_prefix("www.").unwrap_or(rest).chars().take(70).collect()
 }
 
-fn source(job: &Job) -> String {
+pub fn source(job: &Job) -> String {
     match &job.kind {
         Kind::Url(url) => short(url),
         Kind::File(file) => file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -106,14 +123,34 @@ fn source(job: &Job) -> String {
 
 fn prune(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else { return };
-    let limit = Duration::from_secs(CACHE_HOURS * 3600);
     for entry in entries.flatten() {
-        let old =
-            entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
-        if old.is_some_and(|age| age > limit) {
+        let changed = entry.metadata().and_then(|m| m.modified()).ok();
+        let Some(age) = changed.and_then(|t| SystemTime::now().duration_since(t).ok()) else { continue };
+        if age > KEEP_WORDS {
             let _ = fs::remove_dir_all(entry.path());
+        } else if age > KEEP_FILES {
+            drop_files(&entry.path());
         }
     }
+}
+
+/// Empties the folder of a video down to its words and answers.
+fn drop_files(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == scenes::WORDS || name.starts_with(ANSWER) {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+    }
+}
+
+/// The lock for a folder or for one answer. Who wants the same thing at the same time waits and finds it there.
+fn gate(path: &Path) -> Arc<Mutex<()>> {
+    let mut gates = lock(&BOXES);
+    gates.retain(|_, g| Arc::strong_count(g) > 1);
+    gates.entry(path.to_path_buf()).or_default().clone()
 }
 
 /// Tells the model that it gets a part only. Without it the times count from the start of the part now and then.
@@ -133,22 +170,122 @@ fn whole_times(text: String, lo: f64, hi: Option<f64>) -> String {
     if from_part { moved(&text, lo) } else { text }
 }
 
-fn by_gemini(home: &Path, job: &Job, dir: &Path) -> Result<Vec<String>, Fail> {
-    let g = gemini::gemini(home)?;
-    let ask = job.question.as_deref().map_or(DESCRIBE.to_string(), |q| format!("{ASK}{}", wisply_memory::scrub(q)));
-    let prompt = part_note(job.lo, job.hi) + &ask;
-    let shape = format!("{:?}|{:?}|{:?}|{}", job.lo, job.hi, job.fps, job.text);
-    let memo = dir.join(format!("answer-{:016x}.txt", crate::hook::fnv(&[&prompt, &shape, &g.model])));
-    let head = format!("[watch] {}", source(job));
-    if let Ok(text) = fs::read_to_string(&memo) {
-        return Ok(vec![head, format!("answer (Gemini {}, cached):", g.model), text]);
+/// What a cloud model may be asked with.
+#[derive(Debug, PartialEq)]
+struct Ways {
+    words: bool,
+    video: bool,
+}
+
+/// When the sound has to stay here, a model may still open a YouTube link by itself: nothing is sent but the link.
+fn ways(job: &Job) -> Ways {
+    let plain = !job.frames && !job.local && job.at.is_empty();
+    let asks = job.question.is_some();
+    Ways {
+        words: plain && asks && !job.text && job.fps.is_none(),
+        video: plain && (!job.local_audio || asks && opens(job)),
     }
+}
+
+/// True for a link that the model opens by itself.
+fn opens(job: &Job) -> bool {
+    matches!(&job.kind, Kind::Url(url) if youtube(url).is_some())
+}
+
+fn prompt_of(job: &Job) -> String {
+    let ask = job.question.as_deref().map_or(DESCRIBE.to_string(), |q| format!("{ASK}{}", wisply_memory::scrub(q)));
+    part_note(job.lo, job.hi) + &ask
+}
+
+fn wants_picture(answer: &str) -> bool {
+    answer.trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(PICTURE)
+}
+
+/// The question with the title and the words of the video, or `None` when hardly anything is said.
+fn words_prompt(job: &Job, title: &str, heard: &Heard) -> Option<String> {
+    let question = job.question.as_deref()?;
+    let said = paragraphs(&heard.segs, job.lo.unwrap_or(0.0), job.hi, WORDS_S);
+    if said.iter().map(|(_, p)| p.split_whitespace().count()).sum::<usize>() < WORDS_MIN {
+        return None;
+    }
+    let said: Vec<String> = said.iter().map(|(t, p)| format!("{} {p}", clock(*t))).collect();
+    let note = part_note(job.lo, job.hi);
+    Some(format!("{note}{ASK_WORDS}{}\n\nTitle: {title}\n{}", wisply_memory::scrub(question), said.join("\n")))
+}
+
+/// The answer of a cloud model: a stored one, else from the captions, else from the video itself. `None` when none of
+/// this can be done, so that the frames have to do.
+fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<String>>, Fail> {
+    let g = gemini::gemini(home)?;
+    let shape = format!("{:?}|{:?}|{:?}|{}|{:?}", job.lo, job.hi, job.fps, job.text, job.lang);
+    let memo = dir.join(format!("{ANSWER}{:016x}.txt", crate::hook::fnv(&[&prompt_of(job), &shape, &g.model])));
+    let same = gate(&memo);
+    let _same = lock(&same);
+    let head = format!("[watch] {}", source(job));
+    if let Some((by, text)) = fs::read_to_string(&memo).ok().as_deref().and_then(|t| t.split_once('\n')) {
+        return Ok(Some(vec![head, format!("answer ({by}, cached):"), text.to_string()]));
+    }
+    let told = |a: gemini::Answer, from: &str, text: String| {
+        let by = format!("Gemini {}{from}", a.model);
+        let _ = fs::write(&memo, format!("{by}\n{text}"));
+        Ok(Some(vec![head.clone(), format!("answer ({by}, {} tokens, call {} today):", a.tokens, a.calls), text]))
+    };
+    // only the loading is done one after the other: the model answers many questions at once
+    let folder = gate(dir);
+    if ways.words {
+        let loaded = {
+            let _busy = lock(&folder);
+            match scenes::stored_words(dir) {
+                Some(h) => Some((String::new(), h)),
+                None => page(home, job, dir)?.and_then(|meta| {
+                    let title = meta["title"].as_str().unwrap_or("").to_string();
+                    let live = meta["is_live"].as_bool() == Some(true);
+                    if live { None } else { scenes::words_of(home, job, &meta, dir).map(|h| (title, h)) }
+                }),
+            }
+        };
+        if let Some(prompt) = loaded.and_then(|(title, heard)| words_prompt(job, &title, &heard)) {
+            let a = g.ask(home, vec![json!({"text": prompt})], false)?;
+            if !wants_picture(&a.text) {
+                let text = a.text.clone();
+                return told(a, " from the captions, --text looks at the picture", text);
+            }
+        }
+    }
+    if !ways.video {
+        return Ok(None);
+    }
+    let part = {
+        let _busy = lock(&folder);
+        let meta = page(home, job, dir)?.unwrap_or_default();
+        let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
+        let too_long = span > GEMINI_MAX_S && meta["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S;
+        if too_long || meta["is_live"].as_bool() == Some(true) {
+            return Ok(None);
+        }
+        video_part(home, job, dir, &g, &meta)?
+    };
+    let a = g.ask(home, vec![part, json!({"text": prompt_of(job)})], job.text)?;
+    let text = whole_times(a.text.clone(), job.lo.unwrap_or(0.0), job.hi);
+    told(a, "", text)
+}
+
+/// The data of the page. A link that the model opens by itself can do without it.
+fn page(home: &Path, job: &Job, dir: &Path) -> Result<Option<Value>, Fail> {
+    match scenes::meta_of(home, job, dir) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(_) if opens(job) => Ok(None),
+        Err(f) => Err(f),
+    }
+}
+
+fn video_part(home: &Path, job: &Job, dir: &Path, g: &Gemini, meta: &Value) -> Result<Value, Fail> {
     let mut part = match &job.kind {
         Kind::Url(url) if youtube(url).is_some() => gemini::linked(None, &youtube(url).unwrap_or_default()),
         kind => {
             let path = match kind {
                 Kind::File(file) => file.clone(),
-                Kind::Url(_) => scenes::download(home, job, &scenes::meta_of(home, job, dir)?, dir)?,
+                Kind::Url(_) => scenes::download(home, job, meta, dir)?,
             };
             g.file_part(&path, mime(&path), &dir.join("gemini-file.json"))?
         }
@@ -166,10 +303,28 @@ fn by_gemini(home: &Path, job: &Job, dir: &Path) -> Result<Vec<String>, Fail> {
     if !cut.is_empty() {
         part["video_metadata"] = Value::Object(cut);
     }
-    let a = g.ask(home, vec![part, json!({"text": prompt})], job.text)?;
-    let text = whole_times(a.text, job.lo.unwrap_or(0.0), job.hi);
-    let _ = fs::write(&memo, &text);
-    Ok(vec![head, format!("answer (Gemini {}, {} tokens, call {} today):", g.model, a.tokens, a.calls), text])
+    Ok(part)
+}
+
+/// Several videos side by side, each with its own result, in the order of the call.
+pub fn run_all(home: &Path, jobs: &[Job]) -> Vec<Result<Done, Fail>> {
+    if let [job] = jobs {
+        return vec![run(home, job)];
+    }
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut mine = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(job) = jobs.get(i) else { return mine };
+            mine.push((i, run(home, job)));
+        }
+    };
+    let mut done: HashMap<usize, Result<Done, Fail>> = thread::scope(|s| {
+        let runs: Vec<_> = (0..jobs.len().min(AT_ONCE)).map(|_| s.spawn(&work)).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap_or_default()).collect()
+    });
+    (0..jobs.len()).map(|i| done.remove(&i).unwrap_or_else(|| Err(Fail::new("worker stopped")))).collect()
 }
 
 pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
@@ -177,25 +332,23 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     prune(&root);
     let dir = root.join(format!("{:016x}", crate::hook::fnv(&[&job.key])));
     fs::create_dir_all(&dir).map_err(|e| Fail::new(format!("cannot use {} ({e})", dir.display())))?;
-    let gate = lock(&BOXES).entry(dir.clone()).or_default().clone();
-    let _busy = lock(&gate);
     let mut notes = Vec::new();
-    let span = job.hi.unwrap_or(f64::MAX) - job.lo.unwrap_or(0.0);
-    let too_long = span > GEMINI_MAX_S
-        && scenes::meta_of(home, job, &dir).is_ok_and(|m| m["duration"].as_f64().unwrap_or(0.0) > GEMINI_MAX_S);
-    let live = scenes::meta_of(home, job, &dir).is_ok_and(|m| m["is_live"].as_bool() == Some(true));
-    if !job.frames && !job.local && job.at.is_empty() && !too_long && !live {
-        match by_gemini(home, job, &dir) {
-            Ok(lines) => {
+    let ways = ways(job);
+    if ways.words || ways.video {
+        match asked(home, job, &dir, &ways) {
+            Ok(Some(lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
                 return Ok(Done { lines, sheet: None });
             }
+            Ok(None) => {}
             Err(f) => {
                 ledger::note(home, "video", "gemini", false, &f.msg);
                 notes.push(format!("Gemini: {}; frames + transcript instead", f.text().trim_start_matches("err: ")))
             }
         }
     }
+    let folder = gate(&dir);
+    let _busy = lock(&folder);
     let done = frames_and_words(home, job, &dir);
     if matches!(job.kind, Kind::Url(_)) {
         ytdlp::modernize(home);
@@ -207,9 +360,9 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
 }
 
 /// The frames with the text on them. It is read right after they are there, beside the work on the sound.
-fn with_text((tiles, readable, how): (Vec<Tile>, bool, &'static str)) -> (Vec<Tile>, Vec<String>, &'static str) {
-    let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
-    (tiles, text, how)
+fn with_text(job: &Job, seen: Seen) -> (Seen, Vec<String>) {
+    let text = if seen.readable { scenes::read_text(&seen.tiles, !job.full && !job.text) } else { Vec::new() };
+    (seen, text)
 }
 
 fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
@@ -220,13 +373,13 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let live = dur <= 0.0 && meta["is_live"].as_bool() == Some(true);
     let (heard, seen) = if live {
         match scenes::live_capture(home, job, dir) {
-            Ok((tiles, heard)) => (heard, Ok(with_text((tiles, true, "live")))),
+            Ok((tiles, heard)) => (heard, Ok(with_text(job, Seen { tiles, readable: true, how: "live", note: None }))),
             Err(f) => (Err(Fail::new(f.text().trim_start_matches("err: "))), Err(f)),
         }
     } else {
         thread::scope(|s| {
             let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
-            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi).map(with_text));
+            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi).map(|s| with_text(job, s)));
             let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
             (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
         })
@@ -234,7 +387,10 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let mut notes = Vec::new();
     let heard = heard.map_err(|f| notes.push(format!("sound: {}", f.text().trim_start_matches("err: ")))).ok();
     let (tiles, text, how) = match seen {
-        Ok(got) => got,
+        Ok((seen, text)) => {
+            notes.extend(seen.note.map(|n| format!("frames: {n}")));
+            (seen.tiles, text, seen.how)
+        }
         Err(f) => {
             notes.push(format!("frames: {}", f.text().trim_start_matches("err: ")));
             (Vec::new(), Vec::new(), "")
@@ -248,6 +404,12 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
             context.extend(text.iter().cloned());
         }
         match super::listen::ask_text(home, q, &context, std::time::Instant::now()) {
+            // the words behind the answer are only repeated when all of them are wanted
+            Ok(answer) if !job.full => {
+                let notes = done.lines.split_off(1).into_iter().filter(|l| l.starts_with("! "));
+                done.lines.push(answer);
+                done.lines.extend(notes);
+            }
             Ok(answer) => done.lines.insert(1, answer),
             Err(f) => done.lines.push(format!("! question: {}", f.text().trim_start_matches("err: "))),
         }
@@ -286,6 +448,20 @@ pub fn paragraphs(segs: &[(f64, String)], lo: f64, hi: Option<f64>, window: f64)
     out
 }
 
+/// The start of a paragraph: whole sentences when one ends in time, else whole words.
+fn opening(p: &str) -> String {
+    if p.chars().count() <= SKIM_CUT {
+        return p.to_string();
+    }
+    let head: String = p.chars().take(SKIM_CUT).collect();
+    let ends = head.char_indices().zip(head.chars().skip(1));
+    let end = ends.filter(|((_, c), next)| matches!(c, '.' | '!' | '?') && next.is_whitespace()).last();
+    match end.map(|((i, _), _)| i + 1).filter(|end| *end >= SKIM_LEAST) {
+        Some(end) => head[..end].to_string(),
+        None => format!("{} ...", head.rsplit_once(' ').map_or(head.as_str(), |(a, _)| a)),
+    }
+}
+
 pub fn transcript(segs: &[(f64, String)], lo: f64, hi: Option<f64>, budget: usize) -> (String, Option<f64>) {
     let paras = paragraphs(segs, lo, hi, PARAGRAPH_S);
     let text: Vec<String> = paras.iter().map(|(t, p)| format!("{} {p}", clock(*t))).collect();
@@ -295,18 +471,8 @@ pub fn transcript(segs: &[(f64, String)], lo: f64, hi: Option<f64>, budget: usiz
     }
     let span = (paras[paras.len() - 1].0 - paras[0].0).max(1.0);
     let window = (span / (budget / SKIM_ROW).max(4) as f64).max(PARAGRAPH_S);
-    let rows: Vec<String> = paragraphs(segs, lo, hi, window)
-        .into_iter()
-        .map(|(t, p)| {
-            let cut = if p.chars().count() <= SKIM_CUT {
-                p
-            } else {
-                let head: String = p.chars().take(SKIM_CUT).collect();
-                format!("{} ...", head.rsplit_once(' ').map_or(head.as_str(), |(a, _)| a))
-            };
-            format!("{} {cut}", clock(t))
-        })
-        .collect();
+    let rows: Vec<String> =
+        paragraphs(segs, lo, hi, window).into_iter().map(|(t, p)| format!("{} {}", clock(t), opening(&p))).collect();
     (rows.join("\n"), Some(window))
 }
 
@@ -350,6 +516,7 @@ fn compose(
         let kind = match how {
             "storyboard" => "scenes from the video's preview images",
             "at" => "frames at the asked times",
+            "previews" => "small preview images",
             "live" => "frame of the live stream, taken just now",
             _ => "scenes",
         };
@@ -380,19 +547,13 @@ fn compose(
             _ => (lo, hi),
         };
         let (said, window) = transcript(&h.segs, lo, hi, budget);
-        let skim = window
-            .map(|w| format!("; skim: start of every {}; all of it: --full or --from/--to", clock(w)))
-            .unwrap_or_default();
+        let skim = window.map(|w| format!("; skim: start of every {}, all: --full", clock(w))).unwrap_or_default();
         lines.push(format!("transcript ({}, {}{skim}):", h.lang, h.engine));
         lines.push(if said.is_empty() { "(no speech: only music or silence)".into() } else { said });
     }
     lines.extend(notes.into_iter().map(|n| format!("! {n}")));
     if job.lo.is_none() && job.hi.is_none() && job.at.is_empty() {
-        let src = match &job.kind {
-            Kind::Url(url) => url.clone(),
-            Kind::File(_) => source(job),
-        };
-        lines.push(format!("closer: wisply watch \"{src}\" --from 1:00 --to 2:00 | exact frames: --at 1:23,2:45"));
+        lines.push("closer: --from 1:00 --to 2:00 | exact frames: --at 1:23,2:45".into());
     }
     Done { lines, sheet: picture }
 }
@@ -413,6 +574,84 @@ mod tests {
         assert_eq!(whole_times("0:04 end".into(), 0.0, None), "0:04 end");
         assert_eq!(part_note(None, None), "");
         assert!(part_note(Some(90.0), None).starts_with("You get only the part from 1:30 to the end of"));
+    }
+
+    fn job(target: &str, question: Option<&str>) -> Job {
+        let kind = if target.contains("://") { Kind::Url(target.into()) } else { Kind::File(PathBuf::from(target)) };
+        Job {
+            kind,
+            key: target.into(),
+            lo: None,
+            hi: None,
+            at: Vec::new(),
+            full: false,
+            text: false,
+            lang: None,
+            local: false,
+            local_audio: false,
+            count: None,
+            question: question.map(String::from),
+            fps: None,
+            frames: false,
+        }
+    }
+
+    #[test]
+    fn a_question_goes_to_the_words_first_and_sound_that_stays_here_is_never_sent() {
+        let (tube, tok) = ("https://youtu.be/abcdefgh", "https://www.tiktok.com/@a/video/1");
+        let way = |words, video| Ways { words, video };
+        assert_eq!(ways(&job(tube, Some("why?"))), way(true, true));
+        assert_eq!(ways(&job(tube, None)), way(false, true));
+        assert_eq!(ways(&Job { text: true, ..job(tube, Some("why?")) }), way(false, true));
+        assert_eq!(ways(&Job { frames: true, ..job(tube, Some("why?")) }), way(false, false));
+        assert_eq!(ways(&Job { local: true, local_audio: true, ..job(tube, Some("why?")) }), way(false, false));
+        let quiet = |target: &str, q: Option<&str>| ways(&Job { local_audio: true, ..job(target, q) });
+        assert_eq!(quiet(tube, Some("why?")), way(true, true), "only the link goes out");
+        assert_eq!(quiet(tube, None), way(false, false));
+        assert_eq!(quiet(tok, Some("why?")), way(true, false));
+        assert_eq!(quiet("clip.mp4", Some("why?")), way(true, false));
+    }
+
+    #[test]
+    fn the_words_are_asked_only_when_something_is_said() {
+        let heard =
+            |text: &str| Heard { segs: vec![(65.0, text.into())], lang: "en".into(), engine: "captions".into() };
+        let asks = job("https://youtu.be/abcdefgh", Some("what is the price?"));
+        assert!(words_prompt(&asks, "Shop", &heard("[Music]")).is_none());
+        assert!(words_prompt(&asks, "Shop", &heard("too few words")).is_none());
+        let prompt = words_prompt(&asks, "Shop", &heard(&"word ".repeat(WORDS_MIN))).unwrap();
+        assert!(
+            prompt.contains("Question: what is the price?") && prompt.contains("Title: Shop\n1:05 word"),
+            "{prompt}"
+        );
+        assert!(words_prompt(&Job { hi: Some(30.0), ..asks }, "Shop", &heard(&"word ".repeat(40))).is_none());
+        assert!(wants_picture("PICTURE") && wants_picture(" **PICTURE**."));
+        assert!(!wants_picture("The picture shows a price of 5 at 1:05"));
+    }
+
+    #[test]
+    fn old_videos_go_but_their_words_and_answers_stay() {
+        let dir = std::env::temp_dir().join(format!("wisply-drop-{}", std::process::id()));
+        fs::create_dir_all(dir.join("a-all")).unwrap();
+        for name in ["video.mp4", "meta.json", scenes::WORDS, "answer-1.txt", "a-all/x.ogg"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        drop_files(&dir);
+        let mut left: Vec<String> =
+            fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, vec!["answer-1.txt", scenes::WORDS]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_skim_ends_with_a_sentence_when_one_ends() {
+        let rest = " and more words that go on".repeat(8);
+        let first = "This is a first sentence that is long enough to be kept here.";
+        assert_eq!(opening(&format!("{first}{rest}")), first);
+        assert!(opening(&format!("Short. {rest}")).ends_with(" ..."));
+        assert!(opening(&format!("version 2.5{rest}")).ends_with(" ..."));
+        assert_eq!(opening("all of it"), "all of it");
     }
 
     #[test]
