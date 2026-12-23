@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-23
+
 ### Added
 
 - The graph has designs, switched right in it: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. "Customize" makes
