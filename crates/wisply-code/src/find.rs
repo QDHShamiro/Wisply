@@ -3,6 +3,9 @@
 //! Every name is scored by its own words, the comment above it and the words of its body, and by how well the rest of
 //! its file fits, because a question often says what the file is about and not what the function is called. The commits
 //! that changed it say what it is for in the words of people, and the model finds what shares no word at all.
+//!
+//! The files are put in order first. Then the places of the answer go to the names that fit best, so a file that is
+//! surely right shows many of them and one that may be right shows one.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,8 +13,9 @@ use rusqlite::Connection;
 
 use super::ask::{SECTION, Sym, is_test_path};
 use super::history::{Past, Tally};
-use super::model::{self, DIMS};
-use super::words::{joined, near, query_terms, split_ident, stem, synonyms, words_of};
+use super::model::{self, DIMS, Sum};
+use super::read::spoken;
+use super::words::{Term, joined, near, query_terms, split_ident, stem, synonyms, words_of};
 
 const W_NAME: f32 = 3.0;
 const W_PATH: f32 = 2.0;
@@ -31,21 +35,34 @@ const STRICTEST: f32 = 2.0;
 /// A word with a typo against the word itself, and one that means the same.
 const TYPO: f32 = 0.7;
 const SAME: f32 = 0.5;
+/// An English word for a German one of the question.
+const TOLD: f32 = 0.7;
 /// What the commits say against what stands in the code, and how far such a word counts as met.
 const PAST: f32 = 0.5;
 const PAST_MET: f32 = 0.7;
 /// The part of the model in the score; the words have the rest.
 const MEANS: f32 = 0.3;
+/// The part a name alone has in the order inside its file: a long body says much that its name does not mean.
+const CALLED: f32 = 0.2;
 /// What tests and built files lose with the model, as a power of what they lose with the words.
 const MEANS_SCALE: f32 = 0.25;
 const MODULE_SCALE: f32 = 0.3;
 const TEST_SCALE: f32 = 0.05;
 const BUILT_SCALE: f32 = 0.2;
+/// A question asks for what is done, seldom for a number or a list.
+const CONST_SCALE: f32 = 0.5;
 const SIG_WORDS: usize = 16;
-const NAMES: usize = 4;
+/// Two files of an answer have this many places for names together, and one file takes no more than `MOST_NAMES`.
+const NAMES_OF_TWO: usize = 7;
+const MOST_NAMES: usize = 16;
+/// What a name in the last file of an answer loses against one in the first.
+const LAST_FILE: f32 = 0.5;
+/// Only the first name of a file may fit worse than this part of the best one.
+const FLOOR: f32 = 0.1;
 /// So many of the best names are looked at for each file of an answer.
 const LOOK: usize = 50;
 const MODULES: &[&str] = &["mod", "module", "namespace"];
+const CONSTS: &[&str] = &["const", "static", "constant", "variable", "key", "field"];
 const TEST_MODULES: &[&str] = &["test", "tests"];
 
 /// Per word the entries that hold it, each with how much the word says about it (0 to 1).
@@ -56,8 +73,31 @@ struct Doc {
     sym: Sym,
     file: u32,
     scale: f32,
-    /// What makes its numbers from the model comparable with others; 0 without any.
-    reach: f32,
+}
+
+/// What the model says about every name, `DIMS` numbers each.
+#[derive(Default)]
+struct Ways {
+    numbers: Vec<i8>,
+    /// What makes the numbers of a name comparable with others; 0 without any.
+    reach: Vec<f32>,
+}
+
+impl Ways {
+    fn push(&mut self, way: &[u8]) {
+        let long = way.iter().map(|b| f32::from(*b as i8).powi(2)).sum::<f32>().sqrt();
+        self.reach.push(if way.len() == DIMS && long > 0.0 { 1.0 / long } else { 0.0 });
+        self.numbers.extend(way.iter().map(|b| *b as i8).chain(std::iter::repeat(0)).take(DIMS));
+    }
+
+    /// How close every name is to a question, the closest one 1; nothing when none is.
+    fn close(&self, asked: &Sum) -> Option<Vec<f32>> {
+        let ways = self.numbers.as_chunks::<DIMS>().0.iter().zip(&self.reach);
+        let mut close: Vec<f32> = ways.map(|(way, reach)| (model::along(way, asked) * reach).max(0.0)).collect();
+        let closest = close.iter().copied().fold(0.0, f32::max);
+        close.iter_mut().for_each(|c| *c /= closest);
+        (closest > 0.0).then_some(close)
+    }
 }
 
 pub struct Lex {
@@ -67,8 +107,9 @@ pub struct Lex {
     file_count: usize,
     vocab: Vec<String>,
     past: Past,
-    /// The numbers of the model, `DIMS` for each name.
-    ways: Vec<i8>,
+    /// What the model says about all a name stands for, and about the name alone.
+    ways: Ways,
+    called: Ways,
 }
 
 /// The best value every entry got for one word of the question.
@@ -164,17 +205,27 @@ fn best(mut all: Vec<(f32, &Doc)>, files: usize) -> Vec<(f32, &Doc)> {
     all
 }
 
-/// The names of an answer, file by file, in the order they come.
+/// The names of an answer, file by file, in the order they come. Every file has one, the other places go to the names
+/// that fit best.
 fn by_file<'a>(ranked: &[(f32, &'a Doc)], files: usize) -> Vec<Vec<&'a Sym>> {
-    let mut out: Vec<Vec<&Sym>> = Vec::new();
-    for sym in ranked.iter().map(|(_, d)| &d.sym) {
-        match out.iter().position(|f| f[0].path == sym.path) {
-            Some(i) if out[i].len() < NAMES && out[i].iter().all(|s| s.name != sym.name) => out[i].push(sym),
-            None if out.len() < files => out.push(vec![sym]),
+    let mut found: Vec<Vec<(f32, &Sym)>> = Vec::new();
+    for (score, sym) in ranked.iter().map(|(score, d)| (*score, &d.sym)) {
+        match found.iter_mut().find(|f| f[0].1.path == sym.path) {
+            Some(f) if f.len() < MOST_NAMES && f.iter().all(|(_, s)| s.name != sym.name) => f.push((score, sym)),
+            None if found.len() < files => found.push(vec![(score, sym)]),
             _ => {}
         }
     }
-    out
+    let floor = found.first().map_or(0.0, |f| f[0].0 * FLOOR);
+    let worth = |i: usize, score: f32| score * (1.0 - LAST_FILE * i as f32 / found.len() as f32);
+    let others = found.iter().enumerate().flat_map(|(i, f)| f[1..].iter().map(move |(score, _)| (i, *score)));
+    let mut others: Vec<(f32, usize)> =
+        others.filter(|(_, score)| *score >= floor).map(|(i, score)| (worth(i, score), i)).collect();
+    others.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut shown = vec![1; found.len()];
+    let places = (files * NAMES_OF_TWO).div_ceil(2).saturating_sub(found.len());
+    others.iter().take(places).for_each(|(_, i)| shown[*i] += 1);
+    found.into_iter().zip(shown).map(|(f, n)| f.into_iter().take(n).map(|(_, sym)| sym).collect()).collect()
 }
 
 fn split(text: &str) -> Vec<String> {
@@ -195,7 +246,8 @@ impl Lex {
             "select id, path, name, low, kind, line, end_line, parent, sig, bag, doc, vec from symbols order by id",
         )?;
         let mut rows = q.query([])?;
-        let (mut read, mut ways): (Vec<Read>, Vec<i8>) = (Vec::new(), Vec::new());
+        let mut read: Vec<Read> = Vec::new();
+        let (mut ways, mut called) = (Ways::default(), Ways::default());
         let mut used: HashMap<String, u32> = HashMap::new();
         while let Some(r) = rows.next()? {
             let opt = |i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
@@ -211,9 +263,10 @@ impl Lex {
                 sig: opt(8)?,
             };
             let (bag, doc, way) = (opt(9)?, opt(10)?, r.get::<_, Option<Vec<u8>>>(11)?.unwrap_or_default());
-            let long = way.iter().map(|b| f32::from(*b as i8).powi(2)).sum::<f32>().sqrt();
-            let reach = if way.len() == DIMS && long > 0.0 { 1.0 / long } else { 0.0 };
-            ways.extend(way.into_iter().map(|b| b as i8).chain(std::iter::repeat(0)).take(DIMS));
+            ways.push(&way);
+            let mut alone = [0.0; DIMS];
+            model::add(&spoken(&sym.name), &mut alone);
+            called.push(&model::packed(&alone));
             let (named, folders) = (split(&sym.name), split(without_ending(&sym.path)));
             let own = named.iter().chain(&folders).map(String::as_str).chain(doc.split_whitespace());
             for word in own.collect::<HashSet<&str>>() {
@@ -223,7 +276,7 @@ impl Lex {
                     used.insert(word.to_string(), 1);
                 }
             }
-            read.push(Read { sym, bag, doc, named, folders, reach });
+            read.push(Read { sym, bag, doc, named, folders });
         }
         let joined = joined(&used);
         let apart = |mut words: Vec<String>| {
@@ -233,7 +286,7 @@ impl Lex {
         };
         let (mut docs, mut names): (Vec<Doc>, Postings) = (Vec::with_capacity(read.len()), HashMap::new());
         let (mut at, mut inside): (HashMap<String, u32>, Vec<Terms>) = (HashMap::new(), Vec::new());
-        for Read { sym, bag, doc, named, folders, reach } in read {
+        for Read { sym, bag, doc, named, folders } in read {
             let (named, folders, test) = (apart(named), apart(folders), is_test(&sym));
             let file = *at.entry(sym.path.clone()).or_insert_with(|| {
                 let mut terms = Terms::new();
@@ -257,20 +310,24 @@ impl Lex {
             }
             let scale = if test { TEST_SCALE } else { 1.0 }
                 * if is_built(&sym.path) { BUILT_SCALE } else { 1.0 }
-                * if MODULES.contains(&sym.kind.as_str()) { MODULE_SCALE } else { 1.0 };
-            let reach = if scale < 1.0 { reach * scale.powf(MEANS_SCALE) } else { reach };
-            docs.push(Doc { sym, file, scale, reach });
+                * if MODULES.contains(&sym.kind.as_str()) { MODULE_SCALE } else { 1.0 }
+                * if CONSTS.contains(&sym.kind.as_str()) { CONST_SCALE } else { 1.0 };
+            if scale < 1.0 {
+                ways.reach[docs.len()] *= scale.powf(MEANS_SCALE);
+                called.reach[docs.len()] *= scale.powf(MEANS_SCALE);
+            }
+            docs.push(Doc { sym, file, scale });
         }
         let vocab = names.keys().cloned().collect();
         let file_count = inside.len();
-        let mut called: Vec<HashMap<&str, Vec<u32>>> = vec![HashMap::new(); file_count];
+        let mut known: Vec<HashMap<&str, Vec<u32>>> = vec![HashMap::new(); file_count];
         for (i, d) in docs.iter().enumerate() {
-            called[d.file as usize].entry(d.sym.name.as_str()).or_default().push(i as u32);
+            known[d.file as usize].entry(d.sym.name.as_str()).or_default().push(i as u32);
         }
-        let named = |file: u32, name: &str| called[file as usize].get(name).map_or(&[][..], Vec::as_slice);
+        let named = |file: u32, name: &str| known[file as usize].get(name).map_or(&[][..], Vec::as_slice);
         let past = Past::load(db, |path| at.get(path).copied(), named)?;
-        drop(called);
-        Ok(Lex { docs, names, files: weighed(inside), file_count, vocab, past, ways })
+        drop(known);
+        Ok(Lex { docs, names, files: weighed(inside), file_count, vocab, past, ways, called })
     }
 
     /// The names that fit best, one list for each of at most `files` files, the best file first.
@@ -281,11 +338,14 @@ impl Lex {
         let (mut names, mut files) = (Best::new(self.docs.len()), Best::new(self.file_count));
         let (mut past_names, mut past_files) = (Tally::new(self.docs.len()), Tally::new(self.file_count));
         let mut asked = 0.0f32;
-        for (term, weight) in &terms {
+        for Term { word: term, weight, english } in &terms {
             let known = self.names.get(term.as_str());
             let mut words: Vec<(&str, f32)> = vec![(term.as_str(), 1.0)];
-            words.extend(synonyms(term).into_iter().map(|s| (s, SAME)));
-            if known.is_none() {
+            words.extend(english.iter().map(|e| (e.as_str(), TOLD)));
+            if english.is_empty() {
+                words.extend(synonyms(term).into_iter().map(|s| (s, SAME)));
+            }
+            if known.is_none() && english.is_empty() {
                 words.extend(self.vocab.iter().filter(|v| near(term, v)).map(|v| (v.as_str(), TYPO)));
             }
             // A rare synonym says no more than the word that was asked.
@@ -343,13 +403,28 @@ impl Lex {
     fn mean(&self, text: &str, score: &mut [f32]) {
         let most = score.iter().copied().fold(0.0, f32::max);
         let Some(asked) = model::asked(text).filter(|_| most > 0.0) else { return };
-        let ways = self.ways.as_chunks::<DIMS>().0.iter().zip(&self.docs);
-        let close: Vec<f32> = ways.map(|(way, d)| model::along(way, &asked) * d.reach).collect();
-        let closest = close.iter().copied().fold(0.0, f32::max);
-        if closest > 0.0 {
+        if let Some(close) = self.ways.close(&asked) {
             for (s, close) in score.iter_mut().zip(close) {
-                *s = (1.0 - MEANS) * *s / most + MEANS * (close / closest).max(0.0);
+                *s = (1.0 - MEANS) * *s / most + MEANS * close;
             }
+        }
+        if let Some(close) = self.called.close(&asked) {
+            self.inside(score, &close);
+        }
+    }
+
+    /// Puts the names of each file in a new order by how close they are themselves. The best one of a file gets the
+    /// score the best one had, so the order of the files stays.
+    fn inside(&self, score: &mut [f32], close: &[f32]) {
+        let (mut before, mut after) = (vec![0.0f32; self.file_count], vec![0.0f32; self.file_count]);
+        for ((s, close), d) in score.iter_mut().zip(close).zip(&self.docs).filter(|((s, _), _)| **s > 0.0) {
+            let file = d.file as usize;
+            before[file] = before[file].max(*s);
+            *s = (1.0 - CALLED) * *s + CALLED * close;
+            after[file] = after[file].max(*s);
+        }
+        for (s, d) in score.iter_mut().zip(&self.docs).filter(|(s, _)| **s > 0.0) {
+            *s *= before[d.file as usize] / after[d.file as usize];
         }
     }
 }
@@ -361,7 +436,6 @@ struct Read {
     doc: String,
     named: Vec<String>,
     folders: Vec<String>,
-    reach: f32,
 }
 
 /// The words of every file as postings; in a long one a single mention says less.
@@ -443,9 +517,35 @@ mod tests {
         defs.extend([("src/text.rs", "cut", "function", "frames"), ("src/video/scenes.rs", "cut", "method", "frames")]);
         let lex = lex_of(&defs);
         let found = lex.search("cut the scenes of a video into frames", FILES);
-        assert_eq!((found[0][0].path.as_str(), found[0].len()), ("src/video/scenes.rs", NAMES));
+        assert_eq!(found[0][0].path, "src/video/scenes.rs");
+        assert_eq!(found[0].iter().take(3).map(|s| s.name.as_str()).collect::<Vec<_>>(), ["cut", "scenes", "video"]);
         assert_eq!(found[0].iter().filter(|s| s.name == "cut").count(), 1, "the same name counts once");
         assert_eq!((found.len(), found[1][0].path.as_str()), (2, "src/text.rs"));
+    }
+
+    #[test]
+    fn the_places_of_an_answer_go_to_the_names_that_fit_best() {
+        let numbered = |path: &'static str, word: &str, n: usize| -> Vec<(&'static str, String)> {
+            (0..n).map(|i| (path, format!("{word}{}", "abcdefghijklmnopqrstuvwxyz".split_at(i + 1).0))).collect()
+        };
+        let mut defs = numbered("src/scene.rs", "cut_scene_", 20);
+        defs.extend(numbered("src/other.rs", "scene_", 20));
+        let defs: Vec<_> = defs.iter().map(|(path, name)| (*path, name.as_str(), "function", "")).collect();
+        let lex = lex_of(&defs);
+        let shown = |files| lex.search("cut a scene", files).iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(shown(1), [4]);
+        assert_eq!(shown(2).iter().sum::<usize>(), 7);
+        let many = shown(8);
+        assert!(many[0] == MOST_NAMES && many[1] >= 1 && many.iter().sum::<usize>() <= 28, "{many:?}");
+    }
+
+    #[test]
+    fn a_constant_stands_behind_the_function_that_does_it() {
+        let lex = lex_of(&[
+            ("src/text.rs", "LINE_CHARS", "const", ""),
+            ("src/text.rs", "cut_line", "function", "chars longer"),
+        ]);
+        assert_eq!(names(&lex, "where is a line cut to its chars")[0], "cut_line");
     }
 
     #[test]
@@ -502,7 +602,7 @@ mod tests {
         let ix = crate::index::Index::open(std::path::Path::new(&home), &root).unwrap();
         let lex = Lex::build(&ix.db).unwrap();
         println!("terms {:?}", query_terms(&query));
-        for (t, _) in query_terms(&query) {
+        for Term { word: t, .. } in query_terms(&query) {
             println!("  {t}: df={} syn={:?}", lex.names.get(&t).map_or(0, Vec::len), synonyms(&t));
         }
         for s in lex.search(&query, FILES).into_iter().flatten() {

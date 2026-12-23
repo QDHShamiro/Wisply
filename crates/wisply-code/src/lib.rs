@@ -3,6 +3,7 @@ mod comments;
 mod docs;
 mod extract;
 mod find;
+mod german;
 mod history;
 mod impact;
 mod index;

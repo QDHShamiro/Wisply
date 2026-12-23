@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use super::german;
+
 pub const DIMS: usize = 64;
 const DATA: &[u8] = include_bytes!("model.bin");
 const HEAD: usize = 12;
@@ -11,7 +13,7 @@ const HEAD: usize = 12;
 const ROW: usize = 4 + DIMS;
 /// Longer words are keys and hashes, not language.
 const LONGEST_WORD: usize = 100;
-/// So many English words stand in for one the table does not know.
+/// So many English words stand in for a German one.
 const STAND_INS: usize = 2;
 const ACCENTS: &[(&str, char)] =
     &[("äáàâãå", 'a'), ("öóòôõ", 'o'), ("üúùû", 'u'), ("éèêë", 'e'), ("íìîï", 'i'), ("ç", 'c'), ("ñ", 'n')];
@@ -41,20 +43,10 @@ static MODEL: LazyLock<Model> = LazyLock::new(|| {
     Model { rows, first, inner, longest }
 });
 
-/// Words of other languages the table does not know, with English ones of the same meaning.
-static STANDS_FOR: LazyLock<HashMap<String, Vec<&'static str>>> = LazyLock::new(|| {
-    let known = |word: &str| MODEL.first.contains_key(word.to_lowercase().as_str());
-    let mut all = HashMap::new();
-    for group in wisply_memory::word_groups() {
-        let english: Vec<&'static str> = group.iter().copied().filter(|w| known(w)).take(STAND_INS).collect();
-        for word in group.iter().filter(|w| !english.is_empty() && !known(w)) {
-            let low = word.to_lowercase();
-            all.entry(wisply_memory::fold(&low)).or_insert_with(|| english.clone());
-            all.entry(low).or_insert_with(|| english.clone());
-        }
-    }
-    all
-});
+/// Whether the table has a word as one token.
+pub fn known(word: &str) -> bool {
+    MODEL.first.contains_key(word.to_lowercase().as_str())
+}
 
 impl Model {
     /// Adds the tokens of a word; one it cannot put together from its tokens says nothing.
@@ -119,13 +111,16 @@ pub fn packed(sum: &Sum) -> Vec<u8> {
 /// The direction of a question, of length 1.
 pub fn asked(question: &str) -> Option<Sum> {
     let mut sum = [0.0; DIMS];
+    let in_german = german::asked(question);
     for word in question.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()) {
-        let low = word.to_lowercase();
-        let known = MODEL.first.contains_key(low.as_str());
-        match STANDS_FOR.get(&low).or_else(|| STANDS_FOR.get(&wisply_memory::fold(&low)).filter(|_| !known)) {
-            Some(english) => english.iter().for_each(|w| add(w, &mut sum)),
-            None => add(word, &mut sum),
+        if in_german && german::small(&word.to_lowercase()) {
+            continue;
         }
+        let english = if in_german { german::english(word) } else { Vec::new() };
+        if english.is_empty() {
+            add(word, &mut sum);
+        }
+        english.iter().take(STAND_INS).for_each(|w| add(w, &mut sum));
     }
     let long = sum.iter().map(|v| v * v).sum::<f32>().sqrt();
     (long > 0.0).then(|| sum.map(|v| v / long))

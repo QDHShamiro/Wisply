@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 use wisply_memory::fold;
 pub use wisply_memory::near;
 
+use super::german;
+
 const BAG_WORDS: usize = 64;
 const MIN_WORD: usize = 3;
 const SUFFIXES: &[&str] = &["ing", "ed", "es", "ion", "ly", "s"];
@@ -19,6 +21,7 @@ const GROUPS: &[&str] = &[
     "save write store persist insert add put record keep dump flush commit",
     "strip remove scrub cut sanitize redact mask erase clean trim filter",
     "delete remove forget drop erase discard purge clear",
+    "ansi escape color colour",
     "secret key password passwd pwd token credential auth apikey private",
     "changed modified dirty update updated mutated touched stale mtime",
     "index refresh scan crawl reindex rescan sync walk",
@@ -209,7 +212,17 @@ pub fn usual(text: &str) -> String {
     all.into_iter().take(BAG_WORDS).map(|(word, _)| word).collect::<Vec<_>>().join(" ")
 }
 
-pub fn query_terms(text: &str) -> Vec<(String, f32)> {
+/// A word of a question.
+#[derive(Debug, PartialEq)]
+pub struct Term {
+    pub word: String,
+    pub weight: f32,
+    /// What it is in English, when the question is in German.
+    pub english: Vec<String>,
+}
+
+pub fn query_terms(text: &str) -> Vec<Term> {
+    let in_german = german::asked(text);
     let mut seen = HashSet::new();
     let mut terms = Vec::new();
     let mut parts = Vec::new();
@@ -225,9 +238,14 @@ pub fn query_terms(text: &str) -> Vec<(String, f32)> {
             if w.chars().count() < MIN_WORD || ASK_STOP.contains(w.as_str()) || wisply_memory::stop_word(&w) {
                 continue;
             }
-            let s = stem(&w);
-            if seen.insert(s.clone()) {
-                terms.push((s, if linked { LINKED } else { 1.0 }));
+            if in_german && german::small(&w) {
+                continue;
+            }
+            let word = stem(&w);
+            if seen.insert(word.clone()) {
+                let weight = if linked { LINKED } else { 1.0 };
+                let english = if in_german { german::english(&w) } else { Vec::new() };
+                terms.push(Term { word, weight, english: english.into_iter().map(stem).collect() });
             }
         }
     }
@@ -281,6 +299,10 @@ mod tests {
             assert!(same.contains(&"password") || same.contains(&"delet"), "{german}: {same:?}");
         }
         assert!(near("refresh", "refrsh") && near("prewarm", "prewram") && !near("refresh", "resume"));
-        assert_eq!(query_terms("where do we save notes"), [(stem("save"), 1.0), (stem("notes"), 1.0)]);
+        let plain = |word: &str| Term { word: stem(word), weight: 1.0, english: Vec::new() };
+        assert_eq!(query_terms("where do we save notes"), [plain("save"), plain("notes")]);
+        let german = query_terms("wo wird das Passwort gelöscht");
+        assert_eq!(german.len(), 2, "{german:?}");
+        assert!(german[0].english.contains(&stem("password")) && german[1].english.contains(&stem("delete")));
     }
 }
