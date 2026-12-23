@@ -148,6 +148,11 @@ OUT="$TMP/selftest.txt"
 grep -E "^(FAIL|SKIP)" "$OUT" | cut -c1-300 | sed "s/^/::warning title=$NAME::/"
 LAST=$(tail -1 "$OUT")
 echo "::notice title=$NAME::$LAST"
+if ! grep -qE "^IN +$NAME$" "$OUT"; then
+  echo "::error title=$NAME::the self-test ran in another browser: $(grep -E '^IN ' "$OUT" || echo none)"
+  evidence
+  exit 1
+fi
 if ! echo "$LAST" | grep -qE "^([0-9]+)/\1 passed$"; then
   evidence
   exit 1
