@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-23
+
 ### Added
 
 - `wisply lean spent [days]` shows where the tokens of Claude Code went: chats, scripts and helpers, cache, thinking and
