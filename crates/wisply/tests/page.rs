@@ -344,6 +344,16 @@ fn a_draggable_card_is_dropped_with_its_data_and_told_the_end() {
 }
 
 #[test]
+fn the_end_is_told_where_the_engine_keeps_drop_effect_shut() {
+    // Like WebKit: on a DataTransfer made by a script both setters do nothing.
+    let script = "for (const [k, v] of [['dropEffect', 'none'], ['effectAllowed', 'uninitialized']]) \
+                  Object.defineProperty(DataTransfer.prototype, k, { get: () => v, set() {} }); \
+                  card.draggable = true; gives(card); takes(zone); let effect; \
+                  card.on.dragend = (e) => (effect = e.dataTransfer.dropEffect); move(10, 150); effect";
+    assert_eq!(board(script), "copy");
+}
+
+#[test]
 fn draggable_set_on_pointerdown_counts() {
     let script = "card.on.pointerdown = () => (card.draggable = true); gives(card); takes(zone); \
                   move(10, 150); String(zone.got)";

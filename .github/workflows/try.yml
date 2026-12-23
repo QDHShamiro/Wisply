@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -75,6 +75,7 @@ jobs:
           - { os: windows-latest, browser: firefox }
           - { os: ubuntu-24.04, browser: own }
           - { os: windows-latest, browser: own }
+          - { os: macos-26-intel, browser: own }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -139,7 +140,8 @@ jobs:
           $PY -m http.server 8765 --bind 127.0.0.1 -d trial >/dev/null 2>&1 &
           sleep 2
           ref() { echo "$1" | grep -oE "^e[0-9]+ button \"$2\"" | head -1 | cut -d' ' -f1; }
-          try() { if out=$(timeout 60 "$L" "$@" 2>&1); then echo "PASS $*"; else echo "FAIL $* :: $out"; trial=1; fi; }
+          T=$(command -v timeout || command -v gtimeout || true)
+          try() { if out=$(${T:+$T 60} "$L" "$@" 2>&1); then echo "PASS $*"; else echo "FAIL $* :: $out"; trial=1; fi; }
           trial=0
           S=$("$L" open http://127.0.0.1:8765/tools.html --new); echo "$S"
           try drag "$(ref "$S" 'Card one')" "$(ref "$S" 'Drop here')"
