@@ -15,7 +15,7 @@
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
   <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
-  <img src="https://img.shields.io/badge/selftest-180%2F180-111111?style=flat-square" alt="180/180 selftest">
+  <img src="https://img.shields.io/badge/selftest-209%2F209-111111?style=flat-square" alt="209/209 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 

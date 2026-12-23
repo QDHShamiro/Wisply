@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const THIN: &str = env!("CARGO_BIN_EXE_wisply");
 const FULL: &str = env!("CARGO_BIN_EXE_wisply-full");
@@ -10,6 +11,16 @@ fn dir(tag: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Windows holds on to a program for a moment after it ended (the virus scanner reads it): try again, never fail.
+fn clear(dir: &std::path::Path) {
+    for _ in 0..30 {
+        if fs::remove_dir_all(dir).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn exe(dir: &std::path::Path, stem: &str) -> PathBuf {
@@ -44,7 +55,7 @@ fn a_missing_full_client_is_reported_once_and_never_loops() {
     }
     let (code, out, err) = run(&thin, &home, &["version"]);
     assert_eq!((code, out.as_str()), (0, env!("CARGO_PKG_VERSION")), "a bare version needs no wisply-full: {err}");
-    fs::remove_dir_all(&dir).unwrap();
+    clear(&dir);
 }
 
 #[test]
@@ -57,5 +68,5 @@ fn the_small_client_hands_the_rest_to_the_full_one() {
     // A bare `version` is answered by the small client itself; with one more word it goes to wisply-full.
     let (code, out, _) = run(&thin, &home, &["version", "-v"]);
     assert_eq!((code, out.as_str()), (0, env!("CARGO_PKG_VERSION")));
-    fs::remove_dir_all(&dir).unwrap();
+    clear(&dir);
 }
