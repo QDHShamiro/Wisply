@@ -26,16 +26,17 @@ const ERR_CHARS: usize = 300;
 /// How often the helper may ask to see more code before it has to answer.
 const LOOKS: u32 = 3;
 /// So many places the code map finds are shown as code: at first, and for each time the helper asks it again.
-const MAP_CODE: (usize, usize) = (5, 3);
+const MAP_CODE: (usize, usize) = (8, 3);
 
 /// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
 pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
 with numbered lines.
 
-Message 1 has the question, the files, the first hits of a plain word search and what a code map finds closest in \
-meaning: the code of its best places and the names of more. Both can be wrong or incomplete; a name or a file that fits \
-the question is worth a look.
+First you get the question alone and say it in other words, so the search finds more. The next message has the \
+question, the files, the first hits of a plain word search and what a code map finds closest in meaning: the code of its \
+best places and the names of more. Both can be wrong or incomplete; a name or a file that fits the question is worth a \
+look.
 When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
@@ -107,10 +108,32 @@ fn opening(question: &str, names: &str, hits: &str, map: &str) -> String {
     format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{map}")
 }
 
+/// The first turn: the question in the words of a programmer. The code map compares meanings, and the comment and the
+/// name of a function say what it does in other words than somebody who asks for it.
+fn in_other_words(question: &str) -> String {
+    format!(
+        "Question: {question}\n\nThe code comes with the next message. For the search, reply with these two lines in \
+         English and nothing else:\nDOC: <the comment a programmer would write above the function that does it, plain \
+         words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones too, snake_case, \
+         separated by spaces>"
+    )
+}
+
+/// The comment and the names of that reply, each a question for the code map.
+fn other_words(reply: &str) -> Vec<String> {
+    let after = |line: &str, mark: &str| {
+        let (before, words) = line.split_once(mark)?;
+        let words = words.replace(|c: char| !c.is_alphanumeric(), " ");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!before.contains(char::is_alphanumeric) && !words.is_empty()).then_some(words)
+    };
+    ["DOC:", "NAMES:"].iter().filter_map(|mark| reply.lines().find_map(|line| after(line, mark))).collect()
+}
+
 /// What the code map found below the folder the question is about, with some of its code.
-fn mapped(search: &mut Search, mut found: Vec<String>, within: &str, code: usize) -> String {
-    found.retain(|line| line.starts_with(within));
-    if found.is_empty() { String::new() } else { search.mapped(&found, code) }
+fn mapped(search: &mut Search, mut answers: Vec<Vec<String>>, within: &str, code: usize) -> String {
+    answers.iter_mut().for_each(|found| found.retain(|line| line.starts_with(within)));
+    search.mapped(&answers, code)
 }
 
 /// The words of a line that asks the code map.
@@ -122,9 +145,10 @@ pub(super) fn in_words(line: &str) -> Option<&str> {
 
 /// What the helper asked for: the code map answers what is said in words, the search the rest.
 fn look(search: &mut Search, lines: &[&str], within: &str, map: impl Fn(&str) -> Vec<String>) -> String {
+    search.turn();
     let mut out: Vec<String> = Vec::new();
     for words in lines.iter().filter_map(|l| in_words(l)) {
-        out.push(mapped(search, map(words), within, MAP_CODE.1));
+        out.push(mapped(search, vec![map(words)], within, MAP_CODE.1));
     }
     let rest: Vec<&str> = lines.iter().copied().filter(|l| in_words(l).is_none()).collect();
     if !rest.is_empty() {
@@ -276,6 +300,14 @@ fn message(text: &str) -> String {
     format!("{}\n", json!({"type": "user", "message": {"role": "user", "content": text}}))
 }
 
+/// The next reply of the helper, or why there is none.
+fn reply(told: &mpsc::Receiver<String>, until: Instant) -> Result<String, &'static str> {
+    told.recv_timeout(until.saturating_duration_since(Instant::now())).map_err(|e| match e {
+        mpsc::RecvTimeoutError::Timeout => "time",
+        mpsc::RecvTimeoutError::Disconnected => "ended",
+    })
+}
+
 /// Shows the helper what it asks for until its reply is the answer; says how many searches that took.
 fn talk(
     look: &mut impl FnMut(&[&str]) -> String,
@@ -285,11 +317,7 @@ fn talk(
 ) -> Result<u32, &'static str> {
     let mut searches = 1;
     for round in 1..=LOOKS + 1 {
-        let left = until.saturating_duration_since(Instant::now());
-        let reply = told.recv_timeout(left).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => "time",
-            mpsc::RecvTimeoutError::Disconnected => "ended",
-        })?;
+        let reply = reply(told, until)?;
         let Some(lines) = asked(&reply) else { return Ok(searches) };
         searches += u32::try_from(lines.len()).unwrap_or(0);
         let now = if round >= LOOKS { "\n\nAnswer now." } else { "" };
@@ -298,7 +326,8 @@ fn talk(
     Err("lost")
 }
 
-/// The helper without tools; it starts up while the search and the code map look. `Ok(None)` when it gave no answer that way and should search by itself.
+/// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
+/// when it gave no answer that way and should search by itself.
 fn converse(
     home: &Path,
     place: &Place,
@@ -310,21 +339,27 @@ fn converse(
     let (tell, search) = mpsc::channel();
     let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
     thread::spawn(move || {
-        let found = Search::new(&root, &within).map(|mut search| {
-            let first = search.first(&words);
-            (search, first)
+        let found = Search::new(&root, &within).map(|search| {
+            let found = search.find(&words);
+            (search, found)
         });
         let _ = tell.send(found);
     });
-    let mut live = start(home, &place.root, Way::Talk, exe, String::new())?;
-    let near = hints();
+    let mut live = start(home, &place.root, Way::Talk, exe, message(&in_other_words(question)))?;
+    let mut near = vec![hints()];
     let (mut end, mut used) = ("none", None);
     if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
-        let names = search.names();
-        let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
-        let _ = input.send(message(&opening(question, &names, &hits, &map)));
         let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
-        match talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until) {
+        let told = reply(&live.told, until).and_then(|said| {
+            let by = flash::until();
+            near.extend(other_words(&said).iter().map(|words| flash::near(home, &place.root, words, by)));
+            let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
+            let hits = search.first(&hits, known);
+            let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
+            let _ = input.send(message(&opening(question, &search.names(), &hits, &map)));
+            talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until)
+        });
+        match told {
             Ok(searches) => {
                 end = "answered";
                 if let Ok(mut seen) = live.seen.lock() {
@@ -432,6 +467,13 @@ mod tests {
     }
 
     #[test]
+    fn the_question_in_other_words_asks_the_map_too() {
+        let said = "**DOC:** Drops answers nobody asked for, after days.\n- NAMES: `drop_old`, sweepCache expire";
+        assert_eq!(other_words(said), ["Drops answers nobody asked for after days", "drop old sweepCache expire"]);
+        assert!(other_words("LOOK:\nsweep\nThe DOC: is missing\nNAMES:").is_empty());
+    }
+
+    #[test]
     fn only_what_the_map_finds_below_the_folder_is_told() {
         let root = std::env::temp_dir().join(format!("wisply-ask-map-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
@@ -439,9 +481,9 @@ mod tests {
             .unwrap();
         let found = ["src/view.rs:1 cut_view", "web/app.js:3 cut"].map(String::from).to_vec();
         let mut search = Search::new(&root, "").unwrap();
-        assert_eq!(mapped(&mut search, found.clone(), "docs/", 2), "");
+        assert_eq!(mapped(&mut search, vec![found.clone()], "docs/", 2), "");
         let all = look(&mut search, &["ask: how long a view may be", "ask: again"], "src/", |_| found.clone());
-        assert!(all.contains("let most = 40;") && all.contains("src/view.rs:1 cut_view"), "{all}");
+        assert!(all.contains("let most = 40;") && all.contains("src/view.rs\n  1 cut_view"), "{all}");
         assert!(!all.contains("web/app.js"), "{all}");
         assert_eq!(all.matches("let most = 40;").count(), 1, "code comes once: {all}");
         assert_eq!(look(&mut search, &["ask: nothing"], "docs/", |_| Vec::new()), "No hits.");
