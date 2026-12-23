@@ -427,13 +427,25 @@ mod tests {
 
     #[test]
     fn the_code_map_stands_in_the_first_message() {
-        let hints = ["src/view.rs:9 function cut_view".to_string(), "web/app.js:3 function cut".to_string()];
-        let all = opening("q", "src/ 1", "none", &hints, "");
-        assert!(
-            all.ends_with("First hits:\nnone\n\nCode map:\nsrc/view.rs:9 function cut_view\nweb/app.js:3 function cut")
-        );
-        assert!(opening("q", "src/ 1", "none", &hints, "src/").ends_with("Code map:\nsrc/view.rs:9 function cut_view"));
-        assert!(!opening("q", "src/ 1", "none", &hints, "docs/").contains("Code map"));
+        assert!(opening("q", "src/ 1", "none", "the map").ends_with("First hits:\nnone\n\nCode map:\nthe map"));
+        assert!(!opening("q", "src/ 1", "none", "").contains("Code map"));
+    }
+
+    #[test]
+    fn only_what_the_map_finds_below_the_folder_is_told() {
+        let root = std::env::temp_dir().join(format!("wisply-ask-map-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/view.rs"), "pub fn cut_view() -> usize {\n    let most = 40;\n    most\n}\n")
+            .unwrap();
+        let found = ["src/view.rs:1 cut_view", "web/app.js:3 cut"].map(String::from).to_vec();
+        let mut search = Search::new(&root, "").unwrap();
+        assert_eq!(mapped(&mut search, found.clone(), "docs/", 2), "");
+        let all = look(&mut search, &["ask: how long a view may be", "ask: again"], "src/", |_| found.clone());
+        assert!(all.contains("let most = 40;") && all.contains("src/view.rs:1 cut_view"), "{all}");
+        assert!(!all.contains("web/app.js"), "{all}");
+        assert_eq!(all.matches("let most = 40;").count(), 1, "code comes once: {all}");
+        assert_eq!(look(&mut search, &["ask: nothing"], "docs/", |_| Vec::new()), "No hits.");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
