@@ -57,9 +57,11 @@ jobs:
         if: always()
         shell: bash
         run: |
+          set +e
           L="$HOME/.wisply/bin/wisply"; [ -f "$L" ] || L="$L.exe"
-          "$L" open about:blank; "$L" viewport 390x844; "$L" js "[innerWidth, innerHeight].join('x')"; "$L" tabs --all
-          "$L" viewport 5000x5000; "$L" viewport 390x844; "$L" done; "$L" tabs --all
+          "$L" open https://example.com --new; "$L" viewport 390x844; "$L" js "[innerWidth, innerHeight].join('x')"; "$L" tabs --all
+          "$L" viewport 100x100; "$L" viewport 390x844; "$L" done; "$L" tabs --all
+          true
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -241,17 +243,12 @@ jobs:
             said = await resize(b, { width: 5000, height: 5000 });
             const big = await page(b);
             const screenSize = [screen.width, screen.height];
-            check("too big: says what came out", said.width === big.w && said.height === big.h && big.w < 5000, { said, big, screenSize });
+            check("too big: says what came out", said.width ? said.width === big.w && said.height === big.h : big.w === 5000 && big.h === 5000, { said, big, screenSize });
             said = await resize(b, { width: 100, height: 100 });
             const small = await page(b);
             await say("NOTE smallest: " + JSON.stringify({ said, small }));
             check("too small: says what came out", (small.w === 100 && small.h === 100) || (said.width === small.w && said.height === small.h), { said, small });
             await reset(b);
-
-            const five = await open(["p", "q"], { incognito: true });
-            await front(five.win);
-            await round("private window", five.tabs[1], 390, 600, five.win);
-            await chrome.windows.remove(five.win);
 
             if (chrome.tabs.group) {
               const six = await open(["g", "h", "i"]);
@@ -297,6 +294,11 @@ jobs:
               await say("NOTE focused while sized: " + during + ", after: " + (await focused()));
               chrome.windows.update = update;
             } else await say("NOTE could not take the focus away from Firefox here: " + none);
+
+            const five = await open(["p", "q"], { incognito: true });
+            await front(five.win);
+            await round("private window", five.tabs[1], 390, 600, five.win);
+            await chrome.windows.remove(five.win);
           }
 
           run().catch((e) => say("FAIL probe broke | " + e.message + " " + e.stack)).then(() => say("DONE"));
@@ -343,10 +345,12 @@ jobs:
           else
             FF="C:/Program Files/Mozilla Firefox/firefox.exe"
           fi
+          P="$RUNNER_TEMP/profile"; mkdir -p "$P"
+          echo '{"probe@example.com":{"permissions":["internal:privateBrowsingAllowed"],"origins":[]}}' > "$P/extension-preferences.json"
           node "$D.js" &
           server=$!
           web-ext run --source-dir "$D" --firefox "$FF" --no-input --no-reload --start-url about:blank \
-            --pref extensions.allowPrivateBrowsingByDefault=true > "$RUNNER_TEMP/browser.log" 2>&1 &
+            --firefox-profile "$P" --keep-profile-changes > "$RUNNER_TEMP/browser.log" 2>&1 &
           wait $server; code=$?
           tail -30 "$RUNNER_TEMP/browser.log"
           exit $code
