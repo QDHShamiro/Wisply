@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -51,15 +51,20 @@ jobs:
         run: |
           cargo test --locked --profile ci -p wisply --bins -- setup:: doctor::
       - name: Build
+        if: runner.os == 'Linux'
         run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
       - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
         with:
           node-version: "22"
       - name: web-ext
+        if: runner.os == 'Linux'
         run: npm install -g --no-fund --no-audit web-ext
       - name: The release script, lint only
+        if: runner.os == 'Linux'
         run: bash scripts/firefox.sh target/ci/wisply-full "$RUNNER_TEMP/lint"
       - name: The release script against a stand-in for addons.mozilla.org
+        if: runner.os == 'Linux'
         run: |
           cat > "$RUNNER_TEMP/amo.mjs" <<'EOF'
           import http from "node:http";
@@ -117,6 +122,7 @@ jobs:
           bash scripts/firefox.sh target/ci/wisply-full "$RUNNER_TEMP/nokeys" sign | grep "^::"
           test -z "$(ls "$RUNNER_TEMP/nokeys")"
       - name: wisply setup firefox, without and with a signed add-on
+        if: runner.os == 'Linux'
         run: |
           which firefox; firefox --version
           W="$PWD/target/ci/wisply-full"
@@ -129,6 +135,7 @@ jobs:
           cat setup2.log
           grep -q "has the signed Wisply add-on" setup2.log
       - name: Is the Defuddle bundle reproducible?
+        if: runner.os == 'Linux'
         continue-on-error: true
         run: |
           mkdir "$RUNNER_TEMP/df" && cp scripts/firefox-source/entry.js "$RUNNER_TEMP/df/" && cd "$RUNNER_TEMP/df"
