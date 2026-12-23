@@ -3,10 +3,14 @@
 use std::f64::consts::PI;
 use std::path::Path;
 use wisply_forge::export::{step, step_read::Check, step_read::check};
-use wisply_forge::pipeline::{self, Model};
+use wisply_forge::pipeline::{self, Model, Quality};
 
 fn model(name: &str, src: &str) -> Model {
-    let opts = pipeline::BuildOpts { outs: vec!["x.step".into()], ..Default::default() };
+    model_in(name, src, Quality::Normal)
+}
+
+fn model_in(name: &str, src: &str, quality: Quality) -> Model {
+    let opts = pipeline::BuildOpts { outs: vec!["x.step".into()], quality, ..Default::default() };
     let (b, diags) = wisply_forge::extras::build_seeded(&format!("{name}.forge"), src, &opts, 0);
     let m = b.unwrap_or_else(|| panic!("{name}: {diags:?}")).model;
     assert!(m.cad.is_some());
@@ -23,7 +27,7 @@ fn read(name: &str, m: &Model) -> Check {
 fn mesh_volume(m: &Model) -> f64 {
     let mut v = 0.0;
     for (_, p) in m.world_prims() {
-        for t in p.idx.chunks_exact(3) {
+        for t in p.idx.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|k| p.pos[t[k] as usize].arr().map(|x| x as f64 * 1000.0));
             v += a[0] * (b[1] * c[2] - b[2] * c[1])
                 + a[1] * (b[2] * c[0] - b[0] * c[2])
@@ -132,7 +136,8 @@ fn shapes_keep_their_exact_surfaces() {
     let mut bad = Vec::new();
     for (line, faces, volume) in shapes() {
         let src = format!("model t\npart a mat=red\n  {line}\n");
-        let m = model(line, &src);
+        // the fine mesh: a coarse circle is up to 1.2 % smaller than the exact one
+        let m = model_in(line, &src, Quality::Photo);
         let c = match check(&step::write(&m).0) {
             Ok(c) => c,
             Err(e) => {
@@ -222,7 +227,8 @@ fn the_checker_finds_broken_files() {
         1
     )));
     assert!(broken(&|s| s.replacen(&first("ADVANCED_FACE"), &first("ADVANCED_FACE").replace(".T.", ".F."), 1)));
-    assert!(broken(&|s| s.replacen(&first("ORIENTED_EDGE"), &first("ORIENTED_EDGE").replace(".T.", ".F."), 1)));
+    assert!(first("ORIENTED_EDGE").contains(".F."));
+    assert!(broken(&|s| s.replacen(&first("ORIENTED_EDGE"), &first("ORIENTED_EDGE").replace(".F.", ".T."), 1)));
     assert!(broken(&|s| s[..s.len() / 2].to_string()));
     for junk in
         ["", "ISO-10303-21;", "ISO-10303-21;DATA;#1=", "ISO-10303-21;DATA;#1=A(((((;", "ISO-10303-21;DATA;#1=A('"]

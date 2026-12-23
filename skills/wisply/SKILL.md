@@ -28,7 +28,6 @@ Secrets never inline: `type e3 --env PASS`, `fill "Password=@secret" --env PASS`
 ## More
 - Apps: `snap app:spotify` or `launch spotify`, then `click d5|"Save"`, `type`, `press`, `read app:spotify` (OCR); `--on web` back. `references/apps.md`
 - Chats: `reply "@Name" "text" --wait`, `inbox "@Name"`, `unread`. `references/chats.md`
-- 3D models (props, characters, game assets, printing): `wisply forge build x.forge -o x.fbx --png x.png`, look at the PNG; skill `forge`.
 - Video, sound: `watch url|file|e40`, `pupil watch <youtube>` (as text), `listen`. `references/video.md`
 - Routines: `! routine X can finish this` = `wisply run X`; `routine save <intent-name> [k=v]` keeps the task just done. A task that repeats: `learn "<task>"` teaches it as a checked skill. `references/routines.md`, `references/skills.md`
 - Memory, code: `recall "words"` (`recall 42` full), `remember "fact"`, `todo add "task" [--kind bug]`, `list`; in a project `code Name|"what it does"`, `scout "where/how is X done"`, `peek <files>` before reading. `references/memory.md`

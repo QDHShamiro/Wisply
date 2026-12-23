@@ -517,7 +517,8 @@ impl File {
         if sum[0] * sign <= 0.0 {
             return Err("its area is negative".into());
         }
-        Ok([sum[0] * sign, sum[1] * sign / 3.0])
+        // the loop of a flipped face already runs the other way round, so its volume has the right sign
+        Ok([sum[0] * sign, sum[1] / 3.0])
     }
 
     /// Volume of a shell; problems are noted.

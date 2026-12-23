@@ -249,7 +249,8 @@ mod forge_tests {
         let done = forge::call_with(&args, Some(&exe), &dir);
         let (text, err) = said(&done);
         assert!(!err, "{text}");
-        let line = text.lines().next().unwrap();
+        // Windows quotes a path like C:\Users\RUNNER~1 for the fake .cmd
+        let line = text.lines().next().unwrap().replace('"', "");
         assert!(line.starts_with("forge-args: build "), "{line}");
         assert!(line.contains(".forge -o x.fbx x.glb --png x.png"), "{line}");
         let source = line.split(' ').nth(2).unwrap();
