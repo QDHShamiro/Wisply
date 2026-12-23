@@ -15,6 +15,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply config browser_tabs <n>` limits how many tabs Wisply's own hidden browser keeps open (0 = no limit, the
   default). Over it the longest unused tabs of any session close; a tab in use, one with an open dialog and one you
   took over stay. A command for a closed tab names the limit and the address to open again.
+- Firefox and its relatives (LibreWolf, Zen, Floorp, Waterfox): `wisply net` with the answers of the calls, `console`,
+  `dialog accept`/`dismiss` for alert, confirm and prompt, `proof` films and `js` on pages with a strict content policy.
+  All of that needed a Chromium browser before.
 
 ### Changed
 
@@ -34,6 +37,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Opera and Vivaldi: Wisply knows its own tabs there. It told them from yours only by their coloured tab group, and
   neither browser offers groups the way Chrome does, so every page Wisply opened counted as yours. It now keeps its own
   list wherever a browser has no such groups.
+- Firefox: `wisply record` keeps the clicks and keys Wisply makes itself, and an open dialog of a page no longer stops
+  every command that follows.
 - Vivaldi is named Vivaldi, not Chrome, and `wisply setup opera` finds Opera's page of extensions.
 - Vivaldi: opening a page in a new tab no longer hangs. Its debugger is silent until a tab has its first page, and Wisply
   waited for the debugger before it loaded one.
