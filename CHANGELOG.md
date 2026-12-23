@@ -7,6 +7,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+
+- Reading old Claude Code chats (`wisply lean`, `wisply doctor`, the memory and the coach) skips the rows nobody asks
+  for: copies of requests and files by their first bytes, long tool output by its ends. In a sample of 249 chats
+  (2.2 GB) that is 82 % of the bytes.
+
+### Fixed
+
+- `wisply lean` counted most skills and slash commands twice, because the copies of requests repeat them.
+
 ## [6.0.0] - 2026-12-23
 
 ### Added

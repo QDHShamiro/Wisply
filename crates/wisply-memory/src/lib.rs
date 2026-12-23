@@ -17,6 +17,7 @@ mod pins;
 mod project;
 pub mod projects;
 mod rank;
+mod rows;
 mod start;
 mod store;
 mod text;
@@ -47,6 +48,7 @@ pub use pages::{WIKI_KINDS, render as render_page, safe_name, template, write_dr
 pub use pins::PIN_MAX;
 pub use project::{know, project_of, root_of};
 pub use rank::{mentions, snippet, terms, words};
+pub use rows::{READ_AT_ONCE, raw_rows, rows, side_row};
 pub use start::{Counts, DRAFTS_MAX, Session};
 pub use store::{Hit, NewNote, Note, Store, VEC_DIM, date, day, now};
 pub use text::{fact, fts_query, oneline, scrub, short, similar, stop_word};

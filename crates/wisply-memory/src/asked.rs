@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::rows::{READ_AT_ONCE, own_row};
 use super::text::scrub;
 use super::transcript::{REMINDER, Style, TAG, truthy, user_text};
 
@@ -91,7 +92,7 @@ pub(super) fn asked(d: &Value) -> String {
 }
 
 pub fn typed_in(path: &Path, from: u64, to: u64) -> std::io::Result<(String, String)> {
-    let mut file = BufReader::new(File::open(path)?);
+    let mut file = BufReader::with_capacity(READ_AT_ONCE, File::open(path)?);
     let start = from.saturating_sub(1);
     file.seek(SeekFrom::Start(start))?;
     let (mut at, mut raw) = (start, Vec::new());
@@ -106,6 +107,9 @@ pub fn typed_in(path: &Path, from: u64, to: u64) -> std::io::Result<(String, Str
             break;
         }
         at += n as u64;
+        if own_row(&raw) {
+            continue;
+        }
         let Ok(line) = std::str::from_utf8(&raw) else { continue };
         if !line.contains(QUEUED_ROW) && (!line.contains(USER_ROW) || line.contains(TOOL_ROW)) {
             continue;
