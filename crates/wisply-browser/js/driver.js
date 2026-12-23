@@ -489,8 +489,8 @@
     return { result: pack(r === undefined ? null : r) };
   }
 
-  // WebKit on a Mac goes back from paper to screen only after it reported the PDF: what is read or opened before
-  // that is laid out for paper, and headings and paragraphs are missing.
+  // WebKit on a Mac goes back from paper to screen only after it reported the PDF: what is read before that is laid
+  // out for paper.
   async function onScreen(max) {
     const paper = matchMedia("print"), end = Date.now() + max;
     while (paper.matches && Date.now() < end) await new Promise((r) => setTimeout(r, 5));

@@ -61,8 +61,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
-- Wisply's own browser on a Mac: a page opened right after `wisply pdf` could come without its headings and text, because
-  WebKit was still in its print layout. `pdf` now answers when the page is back on screen.
+- Wisply's own browser on a Mac: `wisply pdf` answers when the page is back from its print layout, so the next command
+  does not meet a page laid out for paper.
 - `wisply tokens claude` showed `[secret]` instead of the share of thinking.
 - A web page could steer Wisply into another tab: a dialog or a download named "new tab t7 opened from t5" counted as
   the browser's own message. Only the browser's own words count now.
