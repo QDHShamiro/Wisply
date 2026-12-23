@@ -30,7 +30,7 @@ document.cookie = 'selftest=1';
 console.error('from the console');
 </script>";
 /// No `eval` and no inline script without the nonce, as on GitHub or X. It comes as a header, the way those send it.
-const STRICT: &str = "<!doctype html><meta charset=utf-8><title>Strict</title><h1>Strict page</h1><button>Strict button</button><script nonce=abc>window.pageVar = {list: [1, 2, 3]}</script>";
+const STRICT: &str = "<!doctype html><meta charset=utf-8><title>Strict</title><h1>Strict page</h1><button>Strict button</button><script nonce=abc>window.pageVar = {list: [1, 2, 3]}; document.querySelector('button').onclick = (e) => { e.target.textContent = 'Strict clicked' }</script>";
 const STRICT_KIND: &str =
     "text/html; charset=utf-8\r\ncontent-security-policy: default-src 'none'; script-src 'nonce-abc'";
 const ITEMS: usize = 40;
