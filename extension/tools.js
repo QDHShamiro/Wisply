@@ -3,7 +3,6 @@ import * as T from "./tabs.js";
 import { page, guard, tabOf, trunc, hint } from "./actions.js";
 
 async function net(a, tab) {
-  if (!C.CDP) throw C.missing("net");
   const tabId = await tabOf(tab);
   const list = C.netList(tabId);
   if (a.op !== "body") return { calls: list.map((x) => ({ id: x.id, url: x.url, status: x.status, size: x.size })) };
@@ -29,7 +28,8 @@ async function webmcp(a, tab) {
 
 async function pageExtras(tabId) {
   const bigJson = C.netList(tabId).filter((x) => x.size > 1024).length;
-  const tools = await C.evaluate(tabId, "window.__ltWebMCP ? window.__ltWebMCP.size : 0").catch(() => 0);
+  // Only the debugger can put the WebMCP hook into a page.
+  const tools = C.CDP ? await C.evaluate(tabId, "window.__ltWebMCP ? window.__ltWebMCP.size : 0").catch(() => 0) : 0;
   return { net: bigJson, webmcp: tools || 0 };
 }
 

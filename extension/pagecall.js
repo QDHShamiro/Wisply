@@ -150,6 +150,8 @@ async function guard(tabId, what) {
   const tab = await chrome.tabs.get(tabId);
   const b = blockedHost(tab.url || tab.pendingUrl || "");
   if (b) throw new Error("blocked: " + b + " is read-only for wisply (" + what + ") - edit ~/.wisply/blocklist.txt to change");
+  // In Firefox an action needs no debugger, but the dialog it may open has to be heard.
+  if (!C.CDP) await C.attach(tabId);
   return tab;
 }
 

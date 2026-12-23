@@ -21,10 +21,17 @@
     return el && el !== document.body && el !== document.documentElement ? el : null;
   }
 
+  // The recorder keeps the user's events and these, not the ones a page makes itself.
+  const made = new WeakSet();
+  function fire(el, event) {
+    made.add(event);
+    return el.dispatchEvent(event);
+  }
+
   function mouse(el, type, x, y, more) {
     const init = Object.assign({ bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, buttons: 0 }, more || {});
     const Kind = /^pointer/.test(type) && window.PointerEvent ? PointerEvent : MouseEvent;
-    return el.dispatchEvent(new Kind(type, Object.assign(init, Kind === MouseEvent ? {} : { pointerId: 1, pointerType: "mouse", isPrimary: true })));
+    return fire(el, new Kind(type, Object.assign(init, Kind === MouseEvent ? {} : { pointerId: 1, pointerType: "mouse", isPrimary: true })));
   }
 
   const FINAL = { 0: "click", 1: "auxclick", 2: "contextmenu" };
@@ -71,7 +78,7 @@
 
   function wheel(x, y, dy) {
     const el = deepAt(x, y) || document.body;
-    const go = el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, deltaY: dy, deltaMode: 0 }));
+    const go = fire(el, new WheelEvent("wheel", { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, deltaY: dy, deltaMode: 0 }));
     if (go) scrollerAt(x, y).scrollBy({ top: dy, behavior: "instant" });
     return { ok: true };
   }
@@ -96,17 +103,17 @@
         if (/^(email|number)$/i.test(el.type) && document.execCommand("insertText", false, text)) return { ok: true };
         a = b = el.value.length;
       }
-      if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }))) return { ok: true };
+      if (!fire(el, new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }))) return { ok: true };
       setNative(el, el.value.slice(0, a) + text + el.value.slice(b));
       try {
         el.setSelectionRange(a + text.length, a + text.length);
       } catch (e) {}
-      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text }));
+      fire(el, new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text }));
       return { ok: true };
     }
     if (el.isContentEditable) {
       if (document.execCommand("insertText", false, text)) return { ok: true };
-      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
+      fire(el, new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
       return { ok: true };
     }
     return { none: true };
@@ -124,7 +131,7 @@
     try {
       el.setSelectionRange(a, a);
     } catch (e) {}
-    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: forward ? "deleteContentForward" : "deleteContentBackward" }));
+    fire(el, new InputEvent("input", { bubbles: true, composed: true, inputType: forward ? "deleteContentForward" : "deleteContentBackward" }));
   }
 
   function tabNext(back) {
@@ -170,13 +177,13 @@
   function key(k) {
     const el = deepActive() || document.body;
     const init = { key: k.key, code: k.code, keyCode: k.vk, which: k.vk, bubbles: true, cancelable: true, composed: true, altKey: !!(k.mods & 1), ctrlKey: !!(k.mods & 2), metaKey: !!(k.mods & 4), shiftKey: !!(k.mods & 8) };
-    const go = el.dispatchEvent(new KeyboardEvent("keydown", init));
+    const go = fire(el, new KeyboardEvent("keydown", init));
     if (go && !(k.mods & 7)) {
       const act = DEFAULTS[k.key];
       if (act) act(el, k);
       else if (k.text && k.text !== "\r") insert(k.text);
     } else if (go && k.mods === 2 && /^a$/i.test(k.key) && textual(el)) el.select();
-    el.dispatchEvent(new KeyboardEvent("keyup", init));
+    fire(el, new KeyboardEvent("keyup", init));
     return { ok: true, prevented: !go };
   }
 
@@ -187,5 +194,5 @@
     return { cssVisualViewport: view, cssLayoutViewport: { pageX: scrollX, pageY: scrollY, clientWidth: innerWidth, clientHeight: innerHeight }, cssContentSize: { x: 0, y: 0, width: s.scrollWidth, height: s.scrollHeight } };
   }
 
-  L.dom = { clickAt, hover, wheel, insert, key, metrics };
+  L.dom = { made, clickAt, hover, wheel, insert, key, metrics };
 })();

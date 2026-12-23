@@ -1,0 +1,102 @@
+name: browsers
+
+# Every browser Wisply names is set up here the way a user does it, one computer each, and runs the whole self-test.
+on:
+  push:
+    branches: ["main"]
+    paths: ["crates/**", "extension/**", "scripts/ci-real.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/browsers.yml"]
+  pull_request:
+    paths: ["crates/**", "extension/**", "scripts/ci-real.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/browsers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browsers-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # The name of this job is part of the cache's key: it takes the cache of the job `rust` in v3.yml.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Build
+        run: cargo build --profile ci --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-${{ matrix.os }}
+          path: |
+            target/ci/wisply*
+            !target/ci/*.d
+            !target/ci/*.pdb
+          retention-days: 3
+
+  browser:
+    needs: rust
+    name: ${{ matrix.browser }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        browser: [brave, chrome, edge, opera, vivaldi, firefox]
+        include:
+          - { os: ubuntu-24.04, browser: firefox }
+          - { os: ubuntu-24.04, browser: brave }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs-${{ matrix.os }}
+          path: target/ci
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
+          chmod +x target/ci/wisply*
+      - name: Install the browser
+        shell: bash
+        run: bash scripts/ci-real.sh install ${{ matrix.browser }}
+      - name: Set up and self-test
+        shell: bash
+        run: bash scripts/ci-real.sh test ${{ matrix.browser }}
+      - name: Keep the evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.browser }}-${{ matrix.os }}
+          path: |
+            ~/.wisply/out/
+            ~/.wisply/*.log
+          # .wisply is a hidden folder: without this nothing is kept.
+          include-hidden-files: true
+          retention-days: 3

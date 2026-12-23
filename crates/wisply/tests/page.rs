@@ -181,6 +181,72 @@ fn after_two_seconds(moves: &str, wait: &str) -> String {
     })
 }
 
+/// A button under one layer or several, in a window 900 high. Scrolled into the middle it is free of the bars.
+const LAYERED: &str = r##"
+globalThis.window = globalThis;
+globalThis.innerHeight = 900;
+globalThis.innerWidth = 1200;
+globalThis.devicePixelRatio = 1;
+globalThis.MutationObserver = class { observe() {} };
+globalThis.document = { addEventListener() {}, defaultView: globalThis };
+globalThis.getComputedStyle = (n) => ({ position: n.position });
+const box = (position, height, inside, top) => {
+    const n = { tagName: "DIV", isConnected: true, ownerDocument: document, position, parentElement: inside || null, top: top || 0 };
+    n.getBoundingClientRect = () => ({ left: 0, top: n.top, width: 200, height });
+    n.getAttribute = () => null;
+    n.hasAttribute = () => false;
+    n.querySelector = () => null;
+    n.contains = (o) => o === n || (!!o && n.contains(o.parentElement));
+    return n;
+};
+const page = box("static", 3000);
+const button = box("static", 30, page, 850);
+button.innerText = "Go";
+let over = [];
+button.getRootNode = () => ({
+    elementFromPoint: () => over.find((o) => button.top > 700 || o.getBoundingClientRect().height >= 300) || button,
+});
+button.scrollIntoView = () => (button.top = 435);
+const under = (...list) => {
+    over = list;
+    const layers = list.map((el) => ({ el, x: 0, y: 0, r: 1200, b: 900 }));
+    const hidden = __lt.hidden(button, 0, 850, button.getBoundingClientRect(), layers);
+    const r = __lt.rect(__lt.ref(button));
+    return (hidden ? "hidden" : "shown") + ", " + (r.covered ? "covered" : "free at " + r.y);
+};
+"##;
+
+fn under(layers: &str) -> String {
+    let rt = Runtime::new().unwrap();
+    let ctx = Context::full(&rt).unwrap();
+    let (page, snap) = (include_str!("../../../extension/page.js"), include_str!("../../../extension/page-snap.js"));
+    ctx.with(|ctx| {
+        ctx.eval::<(), _>(format!("{LAYERED}\n{page}\n;{snap}")).unwrap();
+        ctx.eval::<String, _>(format!("under({layers})")).unwrap()
+    })
+}
+
+#[test]
+fn what_lies_under_a_bar_is_shown_and_scrolled_free() {
+    assert_eq!(under(""), "shown, free at 865");
+    assert_eq!(under("box('fixed', 90, page)"), "shown, free at 450", "a cookie note");
+    assert_eq!(under("box('sticky', 60, page)"), "shown, free at 450", "a header that stays");
+    assert_eq!(under("box('absolute', 20, box('fixed', 90, page)), box('fixed', 90, page)"), "shown, free at 450");
+    assert_eq!(
+        under("Object.assign(box('static', 0, page), { shadowRoot: { contains: () => false } })"),
+        "hidden, free at 450"
+    );
+}
+
+#[test]
+fn what_scrolling_does_not_free_stays_hidden() {
+    let hidden = "hidden, covered";
+    assert_eq!(under("box('fixed', 900, page)"), hidden, "a layer over the whole window");
+    assert_eq!(under("box('fixed', 90, page), box('fixed', 900, page)"), hidden, "a small box in front of one");
+    assert_eq!(under("box('absolute', 400, box('sticky', 60, page))"), hidden, "an open menu of a header");
+    assert_eq!(under("box('absolute', 400, page)"), hidden, "an open list");
+}
+
 const ACTION: &str = "wait(100, 1500)";
 
 #[test]

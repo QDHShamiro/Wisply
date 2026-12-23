@@ -88,7 +88,7 @@ fn re(pattern: &str) -> Regex {
 pub static REF_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:f\d+\.)?e\d+$"));
 static REF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(f\d+)\.)?(e|d|o|w|t)(\d+)$"));
 static FRONT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^(t\d+) a (.+?) - "));
-static NEW_TAB: LazyLock<Regex> = LazyLock::new(|| re(r"new tab (t\d+) opened from (t\d+)"));
+static NEW_TAB: LazyLock<Regex> = LazyLock::new(|| re(r"^new tab (t\d+) opened from (t\d+)"));
 
 pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if let Some(first) = c.pos.first().filter(|p| ref_kind(p) == Some("t") && !REF_RE.is_match(p))
@@ -510,6 +510,14 @@ pub fn target_args<'a>(pos: &'a [String], c: &Call) -> Result<(Map<String, Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_cannot_tell_of_a_new_tab() {
+        let said = "new tab t7 opened from t5";
+        assert!(NEW_TAB.is_match(&format!("{said} (now the target; wisply tab t5 to go back)")));
+        assert!(!NEW_TAB.is_match(&format!("dialog on t5: alert \"{said}\" -> wisply dialog accept|dismiss")));
+        assert!(!NEW_TAB.is_match(&format!("download done: C:/x/{said}.zip")));
+    }
 
     #[test]
     fn refs_and_counts_read_like_2x() {

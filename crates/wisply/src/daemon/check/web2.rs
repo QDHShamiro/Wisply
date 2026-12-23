@@ -176,6 +176,25 @@ fn focus_probe(r: &Run) -> String {
     }
 }
 
+/// Wisply's tabs in the browsers next to the tested one: `done` closes those as well.
+fn elsewhere(r: &Run) -> String {
+    let Ok(tested) = super::super::web::ensure_host(r.d) else { return String::new() };
+    let mut open = Vec::new();
+    for host in r.d.hosts.alive().into_iter().filter(|h| h.brand != tested.brand) {
+        let Ok(v) = host.call("tabs", json!({}), None, Duration::from_secs(5), None) else { continue };
+        let said = v.as_str().or_else(|| v["out"].as_str()).unwrap_or_default();
+        open.extend(said.lines().filter(|l| own_tab(l)).map(|l| format!("{} {l}", host.brand)));
+    }
+    open.join(" / ")
+}
+
+/// A line of `wisply tabs` about a tab of Wisply's own: `t4 L*a Title - address`.
+fn own_tab(line: &str) -> bool {
+    line.split(' ')
+        .nth(1)
+        .is_some_and(|f| f.starts_with('L') && f[1..].chars().all(|c| c.is_ascii_digit() || "*a".contains(c)))
+}
+
 pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let base = srv.base.as_str();
     let at = |p: &str| format!("{base}{p}");
@@ -323,6 +342,18 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("proof stop", &["proof", "stop"], |o, e| !e && o.contains("proof saved") && o.contains("1 step,"));
     r.step("proof start again", &["proof", "start"], |o, e| !e && o.contains("proving"));
     r.step("proof cancel", &["proof", "cancel"], |o, e| !e && o.contains("nothing kept"));
+    let tools = r.step("snap shows what lies under a bar", &["open", &at("tools"), "--new"], |o, e| {
+        !e && o.contains("button \"Go there\"")
+    });
+    r.step("click scrolls it out from under the bar", &["click", "Go there"], ok);
+    r.step("click under the bar landed", &["expect", "Went"], ok);
+    let part = |name: &str| grab(&format!(r#"(?m)^(e\d+) button "{name}""#), &tools, "e0");
+    r.step("drag", &["drag", &part("Card one"), &part("Drop here")], ok);
+    r.step("drag landed", &["expect", "Dropped card one"], ok);
+    r.step("console names the page's error", &["console"], |o, e| !e && o.contains("from the console"));
+    r.step("cookies of the page", &["cookies"], |o, e| !e && o.contains("selftest"));
+    r.step("pdf of the page", &["pdf"], |o, e| !e && o.contains("ok (PDF"));
+    r.step("close tools tab", &["close"], ok);
     r.step("close fixture tab", &["close"], ok);
     r.step("target back to decoy", &["snap"], |o, e| !e && o.contains("Second"));
     r.step("keep hands tab over", &["keep", decoy], |o, e| !e && o.contains("kept 1 tab"));
@@ -343,8 +374,10 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     let lit = Regex::new(r"(?m)^(t\d+) L\d*[*a]* ")
         .map(|re| re.captures_iter(&tabs).filter_map(|c| c.get(1)).any(|m| m.as_str() != tref));
     let launched = r.ctx.desk.get("launched").and_then(|v| v.as_object()).is_some_and(|m| !m.is_empty());
-    if lit.unwrap_or(true) || launched {
-        r.skip("done closes tabs (other Wisply tabs or launched apps are open)");
+    let next_door = elsewhere(r);
+    if lit.unwrap_or(true) || launched || !next_door.is_empty() {
+        let what = if next_door.is_empty() { "other Wisply tabs or launched apps" } else { &next_door };
+        r.skip(&format!("done closes tabs (also open: {what})"));
         r.step("close throwaway tab", &["close", &tref], ok);
     } else {
         let probe = focus_probe(r);
@@ -360,6 +393,16 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_tabs_are_told_from_the_users() {
+        assert!(own_tab("t4 L*a Fixture - 127.0.0.1:5000"));
+        assert!(own_tab("t12 L Second - 127.0.0.1:5000/second"));
+        assert!(own_tab("t9 L2* Third"));
+        assert!(!own_tab("t3 a Login - example.com"));
+        assert!(!own_tab("t3 Lists of things - example.com"));
+        assert!(!own_tab(""));
+    }
 
     #[test]
     fn a_failed_check_shows_only_the_wrong_answers() {
