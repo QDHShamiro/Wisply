@@ -22,6 +22,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Firefox: `viewport reset` answers once the page has its old size back. Before, the next command could still see the small one.
 - `wisply lean` counted most skills and slash commands twice, because the copies of requests repeat them.
 - `wisply scout` gives its helper the closest names of the code map again. Since 5.8.0 only the fallback way got them, so a
   question in other words than the code could miss the place.
