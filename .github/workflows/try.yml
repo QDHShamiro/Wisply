@@ -150,10 +150,10 @@ jobs:
           mkdir "$RUNNER_TEMP/df" && cp scripts/firefox-source/entry.js "$RUNNER_TEMP/df/" && cd "$RUNNER_TEMP/df"
           want="$GITHUB_WORKSPACE/extension/defuddle.js"
           wc -c "$want"; sha256sum "$want"
-          for d in 0.19.4 0.19.3; do
-            npm install --no-fund --no-audit --silent "defuddle@$d"
-            for v in 1.3.9 1.3.11 1.3.12 1.3.13 1.3.14 1.4.0 1.4.1 1.4.2; do
-              npx -y "bun@$v" build entry.js --minify --format=iife --target=browser --outfile=out.js >/dev/null || continue
-              if cmp -s out.js "$want"; then echo "SAME defuddle $d bun $v"; else echo "differs defuddle $d bun $v $(wc -c < out.js)"; fi
-            done
-          done
+          npm install --no-fund --no-audit --silent defuddle@0.19.4
+          npx -y bun@1.3.14 build entry.js --minify --format=iife --target=browser --outfile=out.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: defuddle
+          path: ${{ runner.temp }}/df/out.js
+          retention-days: 1
