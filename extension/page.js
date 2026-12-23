@@ -58,7 +58,6 @@
   };
   for (const type of ["input", "change"]) document.addEventListener(type, typed, true);
 
-  globalThis.__probe = () => ({ muts: S.muts, news: S.news, ready: document.readyState, els: document.getElementsByTagName("*").length });
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 3) + "..." : s);
   const q = (s) => s.replace(/"/g, "'");

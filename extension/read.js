@@ -3,10 +3,12 @@ import { cfg, page, formatSnap, header, tabOf } from "./actions.js";
 
 const FRAME_WAIT_MS = 3000;
 const SETTLE_MAX_MS = 1500;
-const BUSY_NOTE = "page still changing after " + SETTLE_MAX_MS / 1000 + " s: it may still be loading (a second snap shows only what is new)";
+const busyNote = (ms) => "page still changing after " + Math.round(ms / 100) / 10 + " s: it may still be loading (a second snap shows only what is new)";
 
+// `calm.max` is how long was waited at most, where that was not the usual.
 function stillBusy(calm, res) {
-  if (calm && calm.changed && calm.ms >= SETTLE_MAX_MS - 30 && res && !res.error) res.notes = (res.notes || []).concat(BUSY_NOTE);
+  const max = (calm && calm.max) || SETTLE_MAX_MS;
+  if (calm && calm.changed && calm.ms >= max - 30 && res && !res.error) res.notes = (res.notes || []).concat(busyNote(max));
   return res;
 }
 function withKeys(out, res) {

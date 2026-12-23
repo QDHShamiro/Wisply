@@ -9,6 +9,10 @@ const dialogs = new Map();
 const logs = new Map();
 const nets = new Map();
 const pending = new Map();
+// What a page is fetching right now, and when the last of it came.
+const flight = new Map();
+const landed = new Map();
+const LANDED_MS = 150, HANGS_MS = 3000;
 const listeners = [];
 const IDLE_MS = 300000;
 const WEBMCP_HOOK = `(() => {
@@ -162,6 +166,21 @@ function push(tabId, line) {
   logs.set(tabId, list);
 }
 
+function land(requestId) {
+  const f = flight.get(requestId);
+  if (!f) return;
+  flight.delete(requestId);
+  landed.set(f.tabId, Date.now());
+}
+
+// Whether code or data is on its way into the page. A request that hangs (long polling) does not count for ever.
+export function busy(tabId) {
+  const now = Date.now();
+  if (now - (landed.get(tabId) || 0) < LANDED_MS) return true;
+  for (const f of flight.values()) if (f.tabId === tabId && now - f.at < HANGS_MS) return true;
+  return false;
+}
+
 if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
   const tabId = src.tabId;
   if (method === "Page.javascriptDialogOpening") {
@@ -179,6 +198,7 @@ if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
     push(tabId, "exception: " + String(text).split("\n")[0].slice(0, 200));
   } else if (method === "Network.requestWillBeSent") {
     if (params.type === "XHR" || params.type === "Fetch") pending.set(params.requestId, params.request.method);
+    if (["XHR", "Fetch", "Script"].includes(params.type)) flight.set(params.requestId, { tabId, at: Date.now() });
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
@@ -191,10 +211,12 @@ if (CDP) chrome.debugger.onEvent.addListener((src, method, params) => {
     }
     pending.delete(params.requestId);
   } else if (method === "Network.loadingFinished") {
+    land(params.requestId);
     const hit = (nets.get(tabId) || []).find((x) => x.id === params.requestId);
     if (hit) hit.size = params.encodedDataLength || 0;
   } else if (method === "Network.loadingFailed") {
     pending.delete(params.requestId);
+    land(params.requestId);
   }
 });
 
@@ -207,6 +229,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   dialogs.delete(tabId);
   logs.delete(tabId);
   nets.delete(tabId);
+  landed.delete(tabId);
+  for (const [id, f] of flight) if (f.tabId === tabId) flight.delete(id);
 });
 
 export function sweep() {
