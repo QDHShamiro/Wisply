@@ -19,8 +19,12 @@ pub const PAGE: &str = "sub.info.json";
 const PAGE_LIFE: Duration = Duration::from_secs(3 * 3600);
 const FETCH_WAIT: Duration = Duration::from_secs(30);
 const START_WAIT: Duration = Duration::from_secs(20);
+pub const PIECES: &str = "-request_size";
+/// 8 frames of a 10 s part: 256 KB 6 to 7 s, 1 MB 10 s, 4 MB over 14 s.
+pub const PIECE_BYTES: &str = "262144";
 
 static STARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BOUNDED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("tag"));
 static CUE: LazyLock<Regex> =
@@ -87,6 +91,20 @@ pub fn starts(exe: &Path) -> bool {
         seen.push(exe.to_path_buf());
     }
     ok
+}
+
+/// True when this ffmpeg can ask a server for one piece after the other (`-request_size`, newer versions only). Without
+/// it a stream is asked for as a whole, which YouTube slows down so far that no picture arrives.
+pub fn bounded(ffmpeg: &Path) -> bool {
+    let Ok(mut seen) = BOUNDED.lock() else { return false };
+    if let Some((_, can)) = seen.iter().find(|(p, _)| p == ffmpeg) {
+        return *can;
+    }
+    let args = ["-hide_banner", "-h", "protocol=https"].map(String::from);
+    let Ok(ran) = run(ffmpeg, &args, START_WAIT) else { return false };
+    let can = ran.out.contains(PIECES);
+    seen.push((ffmpeg.to_path_buf(), can));
+    can
 }
 
 /// A yt-dlp on PATH that does not start, so Wisply uses its own copy instead.

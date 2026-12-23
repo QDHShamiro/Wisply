@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+
+- `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
+  without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
+  one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
+  The sound of a part takes 6.5 s instead of 11 s. An older ffmpeg cannot do that; then a video of up to 15
+  minutes is loaded as a whole first.
+
 ## [6.1.0] - 2026-12-23
 
 ### Changed

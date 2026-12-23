@@ -151,9 +151,19 @@ pub fn fetch_audio(
     let mut args: Vec<String> = ["-f", SOUND_FORMAT, "--no-playlist", "--quiet", "--no-warnings", "-o", out.as_str()]
         .map(String::from)
         .to_vec();
-    if (lo.is_some() || hi.is_some()) && tools::ffmpeg(home).is_some() {
+    if (lo.is_some() || hi.is_some())
+        && let Some(ffmpeg) = tools::ffmpeg(home)
+    {
         let end = hi.map_or("inf".to_string(), |h| h.to_string());
         args.extend(["--download-sections".into(), format!("*{}-{end}", lo.unwrap_or(0.0))]);
+        if super::watch::youtube(url).is_some() && tools::bounded(&ffmpeg) {
+            let pieces = format!("ffmpeg_i:{} {}", tools::PIECES, tools::PIECE_BYTES);
+            let quick = [args.as_slice(), &["--downloader-args".to_string(), pieces]].concat();
+            let _ = tools::run_on(home, page, url, &quick, AUDIO_WAIT);
+            if let Some(got) = first_file(dir, "audio.") {
+                return Ok(got);
+            }
+        }
     }
     let ran = tools::run_on(home, page, url, &args, AUDIO_WAIT)?;
     first_file(dir, "audio.").ok_or_else(|| Fail::new(format!("could not download the audio: {}", ran.why())))
