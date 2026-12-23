@@ -98,7 +98,7 @@ fn chunks(todo: &[Todo]) -> Vec<Range<usize>> {
 }
 
 /// The words of a path or a name as a person reads them: `readView` is `read view`.
-fn spoken(text: &str) -> String {
+pub fn spoken(text: &str) -> String {
     let mut words = Vec::new();
     for run in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
         split_ident(run, &mut words);
@@ -160,7 +160,10 @@ fn page(path: &str, lang: &str, reader: Option<&mut Reader>, data: &[u8], mtime:
     let rows: Vec<&str> = if lang == "markdown" { Vec::new() } else { text.lines().collect() };
     let mut ways = Ways::new(path, text.lines().collect());
     let defs = defs.into_iter().map(|def| {
-        let doc = comments::above(&rows, def.line);
+        let doc = match lang {
+            "python" => comments::python(&rows, def.line, def.end),
+            _ => comments::above(&rows, def.line),
+        };
         Named { bag: words(&def), way: ways.of(&def, &doc), doc, def }
     });
     let (defs, head) = (defs.collect(), comments::top(&rows));
