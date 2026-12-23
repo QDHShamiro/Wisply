@@ -78,3 +78,6 @@ already have in Safari. What Apple's scripting does not offer:
 - Embedded frames from another site cannot be read or clicked.
 - A picture shows the tab in front of its window, so a tab behind another one is not photographed.
 - Tabs that Wisply opens are visible in Safari's window.
+- A dialog that opens while its page still loads can only be closed, which means no, and its text cannot be read. Safari
+  then loads nothing in that tab for up to a minute, so Wisply opens the next address in a new window.
+- `console` knows a page's errors from the moment Wisply is in it, not the ones before.
