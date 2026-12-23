@@ -37,6 +37,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   long before the action no longer counts; whatever the action sets in motion is still waited for.
 - `open` answers as soon as the page is calm and has nothing left to load, instead of after a fixed 0.3 s of calm, and
   about 2 s after it was asked at the latest.
+- `wisply selftest` names the browser it ran in.
 - What Wisply tells the AI at a session start, after /clear and after a compaction is a third to a half shorter. Every
   pinned rule is listed now; with many of them, history makes way instead of rules.
 - `wisply watch` and `wisply listen` get to work sooner. Wisply's own yt-dlp is now the unpacked build, because the

@@ -212,13 +212,18 @@ pub fn selftest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
                 "no browser connected: wisply setup"
             };
             r.skip(&format!("browser tests ({how})"));
-        } else if let Err(f) = super::web::ensure_host(d) {
-            // Without this each of the steps below would wait for a browser again.
-            r.check("a browser starts", |_, _| (false, f.text()));
         } else {
-            let srv = serve::Server::start(serve::Site::Fixture).map_err(|e| Fail::new(format!("test server: {e}")))?;
-            let decoy = web::browser(&mut r, &srv);
-            web2::browser(&mut r, &srv, &decoy);
+            match super::web::ensure_host(d) {
+                // Without this each of the steps below would wait for a browser again.
+                Err(f) => r.check("a browser starts", |_, _| (false, f.text())),
+                Ok(host) => {
+                    r.row(format!("IN   {}", host.brand));
+                    let srv = serve::Server::start(serve::Site::Fixture)
+                        .map_err(|e| Fail::new(format!("test server: {e}")))?;
+                    let decoy = web::browser(&mut r, &srv);
+                    web2::browser(&mut r, &srv, &decoy);
+                }
+            }
         }
     }
     #[cfg(windows)]
