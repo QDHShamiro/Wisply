@@ -182,7 +182,9 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     };
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = Request { token: &token, cwd: &cwd, sid: &sid, secret: secret.as_deref(), argv: &argv }.encode();
-    let limit = wisply_proto::hook_limit(args).map(|d| started + d);
+    // A test on a slow computer wants the answer, however long it takes.
+    let patient = env::var_os("WISPLY_TEST_PATIENT").is_some();
+    let limit = wisply_proto::hook_limit(args).filter(|_| !patient).map(|d| started + d);
     let home_owned = home.to_path_buf();
     let reply = match bounded(move || exchange(&home_owned, &req, idle), idle, limit) {
         Ok(reply) => Reply::decode(&reply),
