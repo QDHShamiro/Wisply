@@ -6,7 +6,7 @@ on:
     branches: ["release/dry-run"]
     paths: [".github/workflows/release.yml", "mcpb/**"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "scripts/firefox*"]
 
 permissions:
   contents: read
@@ -206,6 +206,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "Wisply $GITHUB_REF_NAME" --notes-file notes.md
+
+  # The add-on for Firefox, signed by Mozilla. A job of its own after the release: Mozilla's check can take long,
+  # and "Re-run job" then adds the file to the release that is already out.
+  firefox:
+    needs: [build, release]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.release.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-x64
+          path: dist
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: web-ext
+        run: npm install -g --no-fund --no-audit web-ext
+      - name: Lint and sign
+        env:
+          AMO_KEY: ${{ secrets.AMO_KEY }}
+          AMO_SECRET: ${{ secrets.AMO_SECRET }}
+        run: |
+          chmod +x dist/wisply-linux-x64
+          bash scripts/firefox.sh dist/wisply-linux-x64 firefox ${{ github.ref_type == 'tag' && 'sign' || '' }}
+      - uses: actions/attest-build-provenance@v3
+        if: hashFiles('firefox/wisply-firefox.xpi') != ''
+        with:
+          subject-path: firefox/*
+      - name: Add the files to the release
+        if: hashFiles('firefox/wisply-firefox.xpi') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" firefox/* --clobber
 
   # The published release, set up with the very line the README gives, on computers that never saw Wisply.
   fresh:

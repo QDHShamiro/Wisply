@@ -33,10 +33,9 @@ use super::{Daemon, Out, STOPPED};
 
 pub use clean::{cleanup_now, done, keep};
 pub use data::pystr;
-#[cfg(windows)]
-pub use launch::browser_exe;
 pub use launch::{
-    any_browser, command as browser, ensure_host, installed_browsers, no_screen, none_line, pick, rest_windowless,
+    any_browser, browser_exe, command as browser, ensure_host, installed_browsers, no_screen, none_line, pick,
+    rest_windowless,
 };
 pub use login::command as login;
 pub use read::{browser_js, fetch_page, read, wants as wants_read};
