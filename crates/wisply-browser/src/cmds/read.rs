@@ -102,11 +102,37 @@ pub(super) fn js_text(said: &str, lost: &str) -> String {
     if lost.is_empty() { format!("js: {said}") } else { format!("js: {said}\n{lost}") }
 }
 
+/// Without a debugger the page evaluates the code itself, unless its policy refuses that.
+pub(super) fn in_page(b: &Browser, tab: &Tab, code: &str, ms: u64) -> Out {
+    match b.call(tab, "dom.js", json!([code]), ms) {
+        Err(e) if e == crate::strict::REFUSED => past_policy(b, tab, code, ms),
+        other => other,
+    }
+}
+
+#[cfg(not(windows))]
+fn past_policy(b: &Browser, tab: &Tab, code: &str, ms: u64) -> Out {
+    let mut unread = String::new();
+    for reading in crate::strict::readings(code) {
+        match b.outside(tab, code, &reading, ms) {
+            Err(e) if e.contains(crate::strict::UNREAD) && !e.starts_with("js: ") => unread = e,
+            Err(e) if e == crate::page::NAVIGATED => return Err(crate::page::GONE.into()),
+            other => return other,
+        }
+    }
+    Err(format!("js: {}", crate::strict::fault(&unread)))
+}
+
+#[cfg(windows)]
+fn past_policy(_: &Browser, _: &Tab, _: &str, _: u64) -> Out {
+    Err("js: this page forbids running code this way -> try: unset WISPLY_BROWSER_DOM".into())
+}
+
 pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "js")?;
     let code = s(a, "code");
     if !b.use_cdp {
-        return b.call(tab, "dom.js", json!([code]), 20_000);
+        return in_page(b, tab, code, 20_000);
     }
     let has = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|t| t == w);
     let repl = has("await") && !has("return");
@@ -148,7 +174,7 @@ pub(super) fn fetch(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         json!(s(a, "url"))
     );
     if !b.use_cdp {
-        let raw = b.call(tab, "dom.js", json!([expr]), 25_000).map_err(|e| e.replacen("js: ", "fetch failed: ", 1))?;
+        let raw = in_page(b, tab, &expr, 25_000).map_err(|e| e.replacen("js: ", "fetch failed: ", 1))?;
         let got: Value = raw.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
         return Ok(json!({"fetch": got}));
     }
