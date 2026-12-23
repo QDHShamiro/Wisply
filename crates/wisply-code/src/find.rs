@@ -210,8 +210,10 @@ fn best(mut all: Vec<(f32, &Doc)>, files: usize) -> Vec<(f32, &Doc)> {
 fn by_file<'a>(ranked: &[(f32, &'a Doc)], files: usize) -> Vec<Vec<&'a Sym>> {
     let mut found: Vec<Vec<(f32, &Sym)>> = Vec::new();
     for (score, sym) in ranked.iter().map(|(score, d)| (*score, &d.sym)) {
-        match found.iter_mut().find(|f| f[0].1.path == sym.path) {
-            Some(f) if f.len() < MOST_NAMES && f.iter().all(|(_, s)| s.name != sym.name) => f.push((score, sym)),
+        match found.iter().position(|f| f[0].1.path == sym.path) {
+            Some(i) if found[i].len() < MOST_NAMES && found[i].iter().all(|(_, s)| s.name != sym.name) => {
+                found[i].push((score, sym));
+            }
             None if found.len() < files => found.push(vec![(score, sym)]),
             _ => {}
         }
