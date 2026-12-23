@@ -80,8 +80,7 @@ fn lean_reads_first_and_apply_and_undo_touch_only_their_key() {
     assert!(out.contains("requests above 200k context: 0.0 %, above 400k: 0.0 %"), "{out}");
 
     let (code, out) = home.run(&["lean", "spent"]);
-    assert!(code == 0 && out.starts_with("Claude Code, last 14 days: 10 requests, helpers included"), "{code} {out}");
-    assert!(out.contains("\n  100 %  your chats: 10 requests"), "{out}");
+    assert_eq!((code, out.as_str()), (0, "lean spent: no Claude Code request in the last 14 days"));
 
     let (code, out) = home.run(&["lean", "apply", "skills"]);
     assert!(code == 0 && out.starts_with("set skillOverrides.idle = \"name-only\" ("), "{code} {out}");
