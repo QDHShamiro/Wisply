@@ -312,3 +312,60 @@ fn a_downloaded_library_comes_back_the_same_from_its_file() {
     assert!(p[0].text.starts_with("one") && p[0].text.ends_with("end"));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_method_is_named_after_itself_and_not_after_what_it_returns() {
+    let java = "/** Moves the entity. */\ndefault java.util.concurrent.@NotNull CompletableFuture<Boolean> teleportAsync(final @NotNull Location loc) {\n}\n\n/** All of them. */\npublic Map<String, List<Item>> itemsByName();\n";
+    let names: Vec<String> = parts::of("Entity.java", java).into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["teleportAsync", "itemsByName"]);
+    let ts = "/** Picks one. */\nexport declare function pick<T extends object>(from: T): T;\n/** A list. */\nexport interface Box<T> extends Base<T> {\n";
+    let names: Vec<String> = parts::of("a.d.ts", ts).into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["pick", "Box"]);
+}
+
+fn part(place: &str, name: &str, text: &str) -> Part {
+    Part { place: place.into(), name: name.into(), text: text.into() }
+}
+
+#[test]
+fn the_name_with_more_of_the_asked_words_comes_first() {
+    let doc = "Loads the chunk and then moves the entity there when the chunk is ready, without a pause of the server";
+    let mut all = vec![
+        part("Close.java:84", "TELEPORT", "TELEPORT\nPlayer is teleported"),
+        part("Entity.java:279", "teleportAsync", &format!("Future<Boolean> teleportAsync(Location to)\n{doc}")),
+        part("Server.java:9", "getAsyncScheduler", "AsyncScheduler getAsyncScheduler()\nGets the async scheduler"),
+    ];
+    all.extend(
+        (0..40).map(|i| part("Other.java:1", &format!("other{i}"), &format!("void other{i}()\nSomething else {i}"))),
+    );
+    for question in ["teleportAsync", "teleport async", "teleport a player async"] {
+        assert_eq!(choose(&all, question, 4000).keep[0].0, 1, "{question}");
+    }
+}
+
+#[test]
+fn the_same_words_are_shown_once_and_other_forms_by_their_signature() {
+    let doc = "Teleports this entity to the given place and keeps its passengers when the flag for them is set";
+    let all = vec![
+        part("README.md", "Teleport", &format!("# Teleport\n\n{doc}, as the guide says")),
+        part("lib.rs", "Teleport", &format!("{doc}, as the guide says")),
+        part("Entity.java:1", "teleport", &format!("boolean teleport(Location to)\n{doc}")),
+        part("Entity.java:9", "teleport", &format!("boolean teleport(Location to, Cause why)\n{doc}")),
+    ];
+    let keep = choose(&all[..2], "teleport entity", 4000).keep;
+    assert_eq!(keep.len(), 1, "{keep:?}");
+    let keep = choose(&all[2..], "teleport entity", 4000).keep;
+    assert_eq!(keep.iter().filter(|k| k.1 == 0).count(), 1, "{keep:?}");
+}
+
+#[test]
+fn a_namesake_loses_against_the_known_library() {
+    // Downloads in a month: react on npm, PyPI and crates.io.
+    let mut react = [(Kind::Npm, 1.2e9), (Kind::Pip, 20_919.0), (Kind::Cargo, 9.0)];
+    by_fame(&mut react, Some(Kind::Cargo));
+    assert_eq!(react[0].0, Kind::Npm);
+    // Both are used: the one for the project's language comes first.
+    let mut redis = [(Kind::Npm, 3e7), (Kind::Pip, 1e8), (Kind::Cargo, 4e6)];
+    by_fame(&mut redis, Some(Kind::Cargo));
+    assert_eq!(redis[0].0, Kind::Cargo);
+}

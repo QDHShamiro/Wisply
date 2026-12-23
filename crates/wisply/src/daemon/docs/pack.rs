@@ -90,6 +90,25 @@ pub fn latest(kind: Kind, name: &str) -> Result<String, String> {
     }
 }
 
+/// How often a library was downloaded in a month, so the known one wins over a namesake.
+pub fn loads(kind: Kind, name: &str) -> f64 {
+    let ask = |url: String| if safe(name) { json(&url).unwrap_or_default() } else { Value::Null };
+    let n = match kind {
+        Kind::Npm => ask(format!("https://api.npmjs.org/downloads/point/last-month/{name}"))["downloads"].as_f64(),
+        Kind::Pip => {
+            let name = name.to_lowercase();
+            ask(format!("https://pypistats.org/api/packages/{name}/recent"))["data"]["last_month"].as_f64()
+        }
+        Kind::Cargo => {
+            // crates.io counts 90 days.
+            let page = ask(format!("https://crates.io/api/v1/crates/{name}"));
+            page["crate"]["recent_downloads"].as_f64().map(|n| n / 3.0)
+        }
+        Kind::Maven | Kind::Go => None,
+    };
+    n.unwrap_or(0.0)
+}
+
 /// Where the index of crates.io keeps a crate.
 fn index_path(name: &str) -> String {
     let n = name.to_lowercase();

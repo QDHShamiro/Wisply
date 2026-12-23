@@ -28,6 +28,10 @@ const ROOM_MAX: usize = 40_000;
 const PARTS: usize = 8;
 /// A part this much weaker than the best one is left out.
 const WEAK: f64 = 0.4;
+/// Two parts that share this many of their words say the same.
+const SAME: f64 = 0.8;
+/// A namesake in another registry has to be this much better known than the one for the project's own language.
+const HOME_BONUS: f64 = 100.0;
 /// With less than this share of the question answered, the library's site is asked too.
 const COVERED: f64 = 0.6;
 const READ_WAIT: Duration = Duration::from_secs(6);
@@ -124,6 +128,10 @@ pub fn answer(home: &Path, cwd: &Path, stores: &Stores, ask: &Ask) -> Result<Str
     );
     for (i, room) in found.keep {
         let p = &all[i];
+        if room == 0 {
+            out.push_str(&format!("\n\n[{}] the same for\n{}", p.place, p.text.lines().next().unwrap_or("")));
+            continue;
+        }
         let name = if p.text.contains(p.name.as_str()) { String::new() } else { format!(" · {}", p.name) };
         out.push_str(&format!("\n\n[{}{name}]\n{}", p.place, cut(&p.text, room)));
     }
@@ -182,7 +190,8 @@ fn cut_list(heads: &[&str], room: usize) -> String {
 }
 
 struct Found {
-    /// The chosen parts, best first, with the characters each may take.
+    /// The chosen parts, best first, with the characters each may take. None: another form of a name that is
+    /// already there with the same words, so its signature is enough.
     keep: Vec<(usize, usize)>,
     covered: f64,
 }
@@ -201,20 +210,49 @@ fn words_of(name: &str) -> String {
     out
 }
 
+/// The words of a name or a question to compare them by, endings left out.
+fn stems(text: &str) -> HashSet<String> {
+    let low = words_of(text).to_lowercase();
+    low.split_whitespace().filter(|w| w.len() > 2).map(|w| w.chars().take(6).collect()).collect()
+}
+
+/// Every three words in a row.
+fn shape(text: &str) -> HashSet<String> {
+    let low = text.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.len() < 3 { HashSet::from([words.join(" ")]) } else { words.windows(3).map(|w| w.join(" ")).collect() }
+}
+
+fn says_the_same(a: &HashSet<String>, b: &HashSet<String>) -> bool {
+    a.intersection(b).count() as f64 >= a.len().min(b.len()).max(1) as f64 * SAME
+}
+
 fn choose(all: &[Part], question: &str, room: usize) -> Found {
     let texts: Vec<(String, String)> =
         all.iter().map(|p| (format!("{} {}", p.name, words_of(&p.name)), p.text.clone())).collect();
-    let (scores, covered) = web::rank_parts(texts, question);
+    let split = words_of(question);
+    let plain = if split.split_whitespace().eq(question.split_whitespace()) { question } else { split.as_str() };
+    let (scores, covered) = web::rank_parts(texts, plain);
+    let wanted = stems(question);
     let asked: HashSet<String> = question
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|w| w.len() > 2)
         .map(str::to_lowercase)
         .collect();
+    let held = |p: &Part| {
+        let own = stems(p.name.rsplit('.').next().unwrap_or(""));
+        (own.intersection(&wanted).count(), own.len())
+    };
+    let most = (0..all.len()).filter(|&i| scores[i] > 0.0).map(|i| held(&all[i]).0).max().unwrap_or(0);
     let weigh = |i: usize| {
         let (p, low) = (&all[i], all[i].place.to_lowercase());
         let last = p.name.rsplit('.').next().unwrap_or("").to_lowercase();
         let mut s = scores[i];
-        if asked.contains(&last) {
+        // `teleportAsync` answers "teleport async" better than a `TELEPORT` that is only one of the two.
+        let (held, own) = held(p);
+        if held == most && held > 1 {
+            s *= if held == own { 2.5 } else { 1.3 };
+        } else if most < 2 && asked.contains(&last) {
             s *= 1.5;
         }
         if ["changelog", "changes", "history", "release", "migrat", "upgrad"].iter().any(|w| low.contains(w))
@@ -231,15 +269,23 @@ fn choose(all: &[Part], question: &str, room: usize) -> Found {
     order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal).then(a.1.cmp(&b.1)));
     let best = order.first().map_or(0.0, |o| o.0);
     let mut keep = Vec::new();
-    let mut texts = HashSet::new();
+    let mut shown: Vec<(usize, HashSet<String>)> = Vec::new();
     let mut left = room;
     for (score, i) in order {
         if score < best * WEAK || keep.len() == PARTS || left < 200 {
             break;
         }
-        if !texts.insert(all[i].text.as_str()) {
+        let shape = shape(&all[i].text);
+        if let Some((twin, _)) = shown.iter().find(|(_, s)| says_the_same(s, &shape)) {
+            let first = |i: usize| all[i].text.lines().next().unwrap_or("");
+            let form = !all[i].name.is_empty() && all[i].name == all[*twin].name && first(i) != first(*twin);
+            if form && first(i).contains('(') {
+                keep.push((i, 0));
+                left -= first(i).chars().count().min(left);
+            }
             continue;
         }
+        shown.push((i, shape));
         let size = all[i].text.chars().count().min(left);
         keep.push((i, size));
         left -= size;
@@ -281,25 +327,32 @@ fn open(home: &Path, cwd: &Path, stores: &Stores, ask: &Ask) -> Result<Book, Fai
         at: Vec::new(),
         repos: Vec::new(),
     };
-    let first = guess.map(|k| read(home, lib(k), true));
-    match first {
-        Some(Ok(book)) => return Ok(book),
-        Some(Err(e)) if only.is_some() => return Err(e),
-        _ => {}
+    if let Some(kind) = only.or(guess.filter(|k| matches!(k, Kind::Maven | Kind::Go))) {
+        match read(home, lib(kind), true) {
+            Err(_) if only.is_none() => {}
+            done => return done,
+        }
     }
     let known = registries(&name, guess);
-    let Some(kind) = known.first() else {
-        return Err(Fail::hint(
+    let mut failed = None;
+    for (at, kind) in known.iter().enumerate() {
+        match read(home, lib(*kind), true) {
+            Ok(mut book) => {
+                let others: Vec<String> = known.iter().skip(at + 1).map(|k| format!("--from {}", k.word())).collect();
+                if !others.is_empty() {
+                    book.lib.from.push_str(&format!("; also {}", others.join(", ")));
+                }
+                return Ok(book);
+            }
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    Err(failed.unwrap_or_else(|| {
+        Fail::hint(
             format!("no library {name} in this project or on npm, PyPI and crates.io"),
             "Java: group:artifact, Go: the module path",
-        ));
-    };
-    let mut book = read(home, lib(*kind), true)?;
-    if known.len() > 1 {
-        let others = known[1..].iter().map(|k| format!("--from {}", k.word())).collect::<Vec<_>>().join(", ");
-        book.lib.from.push_str(&format!("; also {others}"));
-    }
-    Ok(book)
+        )
+    }))
 }
 
 fn by_name(name: &str) -> Option<Kind> {
@@ -322,17 +375,25 @@ fn by_question(question: &str) -> Option<Kind> {
         .find_map(Kind::named)
 }
 
-/// Which registries know this name, asked at the same time.
-fn registries(name: &str, not: Option<Kind>) -> Vec<Kind> {
-    let kinds = [Kind::Npm, Kind::Pip, Kind::Cargo];
-    thread::scope(|s| {
-        let jobs: Vec<_> = kinds
-            .iter()
-            .filter(|k| Some(**k) != not)
-            .map(|k| (*k, s.spawn(move || pack::latest(*k, name).is_ok())))
-            .collect();
-        jobs.into_iter().filter_map(|(k, j)| j.join().unwrap_or(false).then_some(k)).collect()
-    })
+/// The registries that know this name, asked at the same time: the best known library first, and the one for the
+/// project's own language before a namesake elsewhere.
+fn registries(name: &str, own: Option<Kind>) -> Vec<Kind> {
+    let mut found: Vec<(Kind, f64)> = thread::scope(|s| {
+        let jobs = [Kind::Npm, Kind::Pip, Kind::Cargo].map(|k| {
+            let loads = s.spawn(move || pack::loads(k, name));
+            (k, s.spawn(move || pack::latest(k, name).is_ok()), loads)
+        });
+        jobs.into_iter()
+            .filter_map(|(k, there, loads)| there.join().unwrap_or(false).then(|| (k, loads.join().unwrap_or(0.0))))
+            .collect()
+    });
+    by_fame(&mut found, own);
+    found.into_iter().map(|(k, _)| k).collect()
+}
+
+fn by_fame(found: &mut [(Kind, f64)], own: Option<Kind>) {
+    let fame = |(k, n): &(Kind, f64)| if Some(*k) == own { (n + 1.0) * HOME_BONUS } else { *n };
+    found.sort_by(|a, b| fame(b).total_cmp(&fame(a)));
 }
 
 fn read(home: &Path, mut lib: Lib, online: bool) -> Result<Book, Fail> {

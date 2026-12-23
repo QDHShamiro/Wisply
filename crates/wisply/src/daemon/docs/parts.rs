@@ -7,6 +7,7 @@ use super::super::web;
 
 /// A comment longer than this is split at its paragraphs.
 const LONG: usize = 1500;
+const NAME: usize = 80;
 /// A signature ends after this many lines at the latest.
 const SIGNATURE: usize = 10;
 const SKIP_DIRS: &[&str] = &[
@@ -112,8 +113,13 @@ fn chapters(place: &str, text: &str, out: &mut Vec<Part>) {
         web::chapters(&text)
             .into_iter()
             .filter(|(_, t)| t.chars().filter(|c| c.is_alphanumeric()).count() > 20)
-            .map(|(name, text)| Part { place: place.into(), name, text }),
+            .map(|(name, text)| Part { place: place.into(), name: one_line(&name), text }),
     );
+}
+
+/// A heading that runs over several lines, as its first one.
+fn one_line(name: &str) -> String {
+    name.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(NAME).collect()
 }
 
 /// Pictures and page layout at the top of a README.
@@ -315,6 +321,26 @@ fn signature(lines: &[&str], i: &mut usize) -> String {
     cut.chars().take(500).collect()
 }
 
+/// A signature up to its first bracket, colon or equals sign, without what stands in `<...>`:
+/// `CompletableFuture<Boolean> teleportAsync(` is named after the method, not after what it returns.
+fn head_of(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c {
+            '<' => {
+                depth += 1;
+                out.push(' ');
+            }
+            '>' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            '(' | '=' | '{' | ':' => break,
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The name a signature declares: the word before the first bracket, colon or equals sign.
 fn name_of(signature: &str) -> String {
     const WORDS: &[&str] = &[
@@ -366,9 +392,7 @@ fn name_of(signature: &str) -> String {
         None => signature,
     };
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let head: &str = text.split(['(', '=', '{', ':']).next().unwrap_or("");
-    let head =
-        if text.starts_with("pub") || !head.contains('<') { head } else { head.split('<').next().unwrap_or(head) };
+    let head = head_of(text);
     let mut names: Vec<&str> = head.split(|c| !word(c)).filter(|w| !w.is_empty() && !WORDS.contains(w)).collect();
     // `class Foo extends Bar`, `pub struct Foo<T>`: the first word is the name; in `int size(` it is the last.
     let first = ["struct ", "enum ", "trait ", "type ", "class ", "interface ", "fn ", "function ", "record "]
