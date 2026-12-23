@@ -33,8 +33,6 @@ const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tool
 const BACK: &str =
     "undo all: wisply lean undo   undo one group: wisply lean undo <group>   after a week: wisply lean report";
 
-const SPENT_DAYS: &str = "lean spent: which days? 1 to 14, for example: wisply lean spent 3";
-
 type Done = Result<(Vec<String>, bool), String>;
 
 pub fn short(n: u64) -> String {
@@ -354,7 +352,7 @@ fn with(home: &Path, command: &str, rest: &[String]) -> Done {
         "report" => (report::lines(&seen.sessions, &State::load(home).baseline, seen.now), true),
         "check" => checked(&seen),
         "spent" => {
-            let days = spent::days(rest.first()).ok_or(SPENT_DAYS)?;
+            let days = spent::days(rest.first()).ok_or_else(|| format!("lean: spent takes 1 to 14 days\n{USAGE}"))?;
             let whole = crate::daemon::memory::insight::left_whole(home);
             (spent::lines(&seen.sessions, days, seen.now, &whole), true)
         }
