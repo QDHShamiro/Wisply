@@ -279,6 +279,10 @@ pub fn pick(book: &Book, ask: &Ask) -> Result<Vec<At>, No> {
         };
     } else if all.iter().any(|at| def(pages, *at).what != What::Variable) {
         all.retain(|at| def(pages, *at).what != What::Variable);
+        // A bare name means the type, `Dog.Dog` its constructor.
+        if all.iter().any(|at| def(pages, *at).what == What::Type) {
+            all.retain(|at| !def(pages, *at).maker);
+        }
     }
     if !all.is_empty() {
         return Ok(all);
