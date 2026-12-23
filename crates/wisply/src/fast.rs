@@ -336,7 +336,12 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
     };
     let buf = match got {
         Got::Reply(buf) => buf,
-        Got::Full => return full(raw, pass, limit),
+        // The command may have done its work already: sent again, a click or a message would happen twice.
+        Got::Gone if idle.is_none() && !silent => {
+            eprintln!("wisply: the daemon closed the connection, see {}", home.join("daemon.log").display());
+            return ExitCode::from(1);
+        }
+        Got::Gone | Got::Full => return full(raw, pass, limit),
     };
     if let Some((argv, rest)) = wisply_proto::handoff(&Reply::decode(&buf).out) {
         let code = full(&argv, None, None);
@@ -375,6 +380,8 @@ fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
 
 enum Got {
     Reply(Vec<u8>),
+    /// The daemon took the command and ended before it answered.
+    Gone,
     Full,
 }
 
@@ -382,7 +389,7 @@ fn ask_daemon(home: &Path, req: &[u8], idle: Option<&str>, deadline: Instant) ->
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Got::Reply(buf),
-            Ok(_) => return Got::Full,
+            Ok(_) => return Got::Gone,
             Err(Conn::Busy) if Instant::now() < deadline => thread::sleep(BUSY_WAIT),
             Err(Conn::Busy) => return Got::Full,
             Err(Conn::Missing) => {
