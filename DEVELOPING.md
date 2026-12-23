@@ -190,7 +190,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace                 # unit + integration tests (fake browser, setup in a temp home)
 claude plugin validate .
 wisply doctor                        # 0 problems (memory/errors warnings depend on the PC and the log)
-wisply selftest                      # 181/181 on Windows, 153/153 on Linux, 153 checks on macOS (a SKIP line when other Wisply tabs are open or you used the mouse)
+wisply selftest                      # 209/209 on Windows, 180/180 on Linux and macOS (a SKIP line when other Wisply tabs are open or you used the mouse)
 wisply bench
 wisply bench --real                  # compare tokens with the last run
 wisply bench stack                   # every job by hand, with Wisply and with rtk/graphify when installed; README table: --md

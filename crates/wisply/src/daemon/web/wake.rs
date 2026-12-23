@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use wisply_core::Fail;
 
-use super::super::hosts::{Host, OWN, lock};
+use super::super::hosts::{Host, OWN, SAFARI, lock};
 use super::super::{Daemon, game};
 use super::launch::{LOAD_IT, no_screen, running, usual, wait_host};
 use super::secs;
@@ -64,7 +64,7 @@ pub fn woken(d: &Daemon, name: &str, find: &dyn Fn() -> Option<Arc<Host>>) -> bo
 
 /// The browser that the next web command would wake.
 pub fn asleep(pref: &str) -> Option<&'static str> {
-    let (name, exe) = usual(pref).filter(|_| pref != OWN && !no_screen())?;
+    let (name, exe) = usual(pref).filter(|_| ![OWN, SAFARI].contains(&pref) && !no_screen())?;
     let tried = since(&lock(&OPENED), name).is_some_and(|ago| ago < AGAIN);
     let there = !tried && running(&exe) && matches!(look(name), Seen::On { page: true, .. });
     (there && game::running().is_empty()).then_some(name)

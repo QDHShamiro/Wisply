@@ -26,13 +26,13 @@ fn connect(b: &Browser) -> Option<Link> {
     }
 }
 
-fn hello(token: &str) -> Value {
+fn hello(b: &Browser, token: &str) -> Value {
     let epoch = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
     json!({
         "type": "hello",
         "token": token,
-        "brand": "wisply",
-        "browserVersion": wry::webview_version().unwrap_or_default(),
+        "brand": b.brand,
+        "browserVersion": if b.is_safari() { b.version.clone() } else { wry::webview_version().unwrap_or_default() },
         "origin": "wisply-browser",
         "hostpid": process::id(),
         "focused": false,
@@ -71,7 +71,7 @@ fn answer(b: &Arc<Browser>, msg: Map<String, Value>) {
 fn serve(b: &Arc<Browser>) {
     let Some(token) = wisply_proto::key_token(&b.home) else { return };
     let Some(link) = connect(b) else { return };
-    if link.send(hello(&token).to_string().as_bytes()).is_err() {
+    if link.send(hello(b, &token).to_string().as_bytes()).is_err() {
         return;
     }
     let link = Arc::new(link);
@@ -87,7 +87,9 @@ fn idle(b: &Arc<Browser>) {
     loop {
         thread::sleep(IDLE_TICK);
         let quiet = lock(&b.last).elapsed() > IDLE_EXIT;
-        if quiet && b.busy.load(SeqCst) == 0 && !b.shown.load(SeqCst) {
+        // In Safari the user sees Wisply's tabs: they stay until the session that opened them ends.
+        let seen = b.is_safari() && b.tabs().iter().any(|t| lock(&t.group).is_some());
+        if quiet && !seen && b.busy.load(SeqCst) == 0 && !b.shown.load(SeqCst) {
             b.send(Ev::Quit);
             thread::sleep(Duration::from_secs(3));
             process::exit(0);

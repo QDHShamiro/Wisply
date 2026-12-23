@@ -15,7 +15,7 @@
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
   <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
-  <img src="https://img.shields.io/badge/selftest-181%2F181-111111?style=flat-square" alt="181/181 selftest">
+  <img src="https://img.shields.io/badge/selftest-209%2F209-111111?style=flat-square" alt="209/209 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 
@@ -1119,9 +1119,10 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 | `cannot script this page` (brave://, Web Store) | `wisply snap w1 --web` controls the browser window instead |
 | Something hangs | `wisply stop`; the next call starts fresh |
 
-- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, and pdf, net, console,
-  viewport, dialog, drag and proof video need a Chromium browser. Its add-on is loaded as a temporary one for now
-  ([docs/browsers.md](docs/browsers.md)). No Safari, no iPhone.
+- Firefox has no `debugger` extension API: Wisply clicks and types there with page events, not real input. A few pages
+  tell the two apart. Its add-on is loaded as a temporary one for now
+  ([docs/browsers.md](docs/browsers.md)). Safari is
+  steered on a Mac without any add-on, with a few limits (same page). No iPhone.
 - macOS: the terminal needs Accessibility and Screen Recording in System Settings > Privacy & Security; `setup` says
   when one is missing. Keys go to the app in front.
 - Linux: everything works on X11 and is tested there on every push. Under Wayland the basics work (AT-SPI, ydotool,

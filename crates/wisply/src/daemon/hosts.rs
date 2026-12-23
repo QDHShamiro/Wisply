@@ -137,6 +137,7 @@ impl Host {
 }
 
 pub const OWN: &str = "wisply";
+pub const SAFARI: &str = "safari";
 
 // A browser started by `wisply headless` (it reports HeadlessChrome, or runs from Wisply's own
 // Chrome folder) holds no sign-ins of the user.
@@ -298,7 +299,7 @@ impl Hosts {
         host.alive.store(false, Ordering::SeqCst);
         host.fail_all(&json!({"ok": false, "error": "browser disconnected"}));
         lock(&self.list).retain(|h| !Arc::ptr_eq(h, &host));
-        if host.brand != OWN {
+        if ![OWN, SAFARI].contains(&host.brand.as_str()) {
             *lock(&self.left) = Some(Instant::now());
         }
     }

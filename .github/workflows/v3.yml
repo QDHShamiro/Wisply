@@ -185,8 +185,18 @@ jobs:
           rm -rf ~/.wisply ~/.claude ~/.claude.json
           target/ci/wisply setup < /dev/null
           bash scripts/ci-fresh.sh
+      # The only step that moves the user's Safari settings of this computer, so it comes last.
+      - name: Selftest in Safari
+        id: safari
+        if: runner.os == 'macOS' && steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          bash scripts/ci-real.sh install safari
+          bash scripts/ci-real.sh test safari
       - name: Where the self-test stood
-        if: steps.fresh.outcome == 'failure' || steps.selftest.outcome == 'failure'
+        if: steps.fresh.outcome == 'failure' || steps.selftest.outcome == 'failure' || steps.safari.outcome == 'failure'
         continue-on-error: true
         shell: bash
         run: |
@@ -195,12 +205,12 @@ jobs:
       - name: Result
         if: always()
         shell: bash
-        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }}"
+        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
       - name: Fail when a step failed
         if: always()
         shell: bash
         run: |
-          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }}"
+          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
           case "$marks" in
             *=failure*) echo "::error title=v3 ${{ matrix.os }}::$marks"; exit 1 ;;
           esac
