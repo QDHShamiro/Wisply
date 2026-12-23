@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_memory::{Condensed, condense, decisive, oneline, typed_in};
+use wisply_memory::{Condensed, READ_AT_ONCE, condense, decisive, oneline, typed_in};
 
 pub(super) const TAIL_BYTES: u64 = 1_000_000;
 const HEAD_BYTES: u64 = 400_000;
@@ -164,7 +164,7 @@ fn tail_offset(path: &Path) -> std::io::Result<u64> {
     if size <= TAIL_BYTES {
         return Ok(0);
     }
-    let mut file = BufReader::new(File::open(path)?);
+    let mut file = BufReader::with_capacity(READ_AT_ONCE, File::open(path)?);
     file.seek(SeekFrom::Start(size - TAIL_BYTES))?;
     let mut skipped = Vec::new();
     let n = file.read_until(b'\n', &mut skipped)?;

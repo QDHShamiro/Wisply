@@ -1,13 +1,13 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::Value;
 use wisply_core::stamp_secs;
+use wisply_memory::{raw_rows, side_row};
 
 use super::cache::{self, Cache, Stamp};
 
@@ -17,9 +17,7 @@ pub const FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 pub const OTHER: usize = FAMILIES.len();
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const NO_EFFORT: usize = EFFORTS.len();
-const MAX_LINE: usize = 3_000_000;
 const WORKERS: usize = 4;
-const READ_AT_ONCE: usize = 256 * 1024;
 const MCP_PREFIX: &str = "mcp__";
 const NAME_MAX: usize = 80;
 const STAMP_LEN: usize = 19;
@@ -29,18 +27,16 @@ const SIDECHAIN: &str = "\"isSidechain\":true";
 const ASSISTANT: &str = "\"type\":\"assistant\"";
 const TOOL_USE: &str = "\"type\":\"tool_use\"";
 const SNAPSHOT: &str = "\"prompt_snapshot\"";
+const USER_ROW: &str = "\"type\":\"user\",\"message\":{";
+const SUMMARY: &str = "\"isCompactSummary\":true";
+/// Bytes at each end of a long row that hold its own fields.
+const EDGE: usize = 4096;
 const HEADLESS: &str = "sdk-cli";
 /// `<chat>/subagents/...` holds the transcripts of the helpers of `<chat>.jsonl`.
 const HELPERS: &str = "subagents";
 const HELPER_DEPTH: usize = 3;
-const MARKS: [&str; 6] = [
-    "compact_boundary",
-    "\"isCompactSummary\":true",
-    "skill_listing",
-    "deferred_tools_delta",
-    "mcp_instructions_delta",
-    "invoked_skills",
-];
+const MARKS: [&str; 6] =
+    ["compact_boundary", SUMMARY, "skill_listing", "deferred_tools_delta", "mcp_instructions_delta", "invoked_skills"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Req {
@@ -339,10 +335,24 @@ impl Reader {
         }
     }
 
-    fn line(&mut self, line: &str) {
-        if line.len() > MAX_LINE {
-            return;
+    /// A long row of the user is tool output or a pasted text: only its ends are looked at, unless it is a summary.
+    fn row(&mut self, raw: &[u8]) {
+        if raw.len() > 2 * EDGE {
+            let head = String::from_utf8_lossy(&raw[..EDGE]);
+            let tail = String::from_utf8_lossy(&raw[raw.len() - EDGE..]);
+            if head.contains(USER_ROW) && !head.contains(SUMMARY) && !tail.contains(SUMMARY) {
+                if !self.helper && !side_row(raw) {
+                    command_names(&head, &mut self.session.skills_used);
+                }
+                return;
+            }
         }
+        if let Ok(line) = std::str::from_utf8(raw) {
+            self.line(line);
+        }
+    }
+
+    fn line(&mut self, line: &str) {
         let said = line.contains(ASSISTANT);
         if line.contains(SIDECHAIN) && !self.helper {
             if said
@@ -393,11 +403,7 @@ pub fn read_file(path: &Path) -> Session {
     let mut reader =
         Reader { session: Session::default(), seen: HashMap::new(), open: None, live: Live::default(), helper };
     let Ok(file) = File::open(path) else { return reader.session };
-    let (mut file, mut line) = (BufReader::with_capacity(READ_AT_ONCE, file), String::new());
-    while file.read_line(&mut line).is_ok_and(|n| n > 0) {
-        reader.line(line.trim_end_matches(['\r', '\n']));
-        line.clear();
-    }
+    raw_rows(file, |raw| reader.row(raw));
     reader.session.server_chars = reader.live.peak;
     reader.session
 }
@@ -585,6 +591,30 @@ pub mod tests {
         assert_eq!((s.server_chars["iris"], s.server_chars["plugin_wisply_wisply"]), (23, 10));
         assert_eq!(s.models["sonnet"], "claude-sonnet-5-5");
         assert_eq!((s.listing.len(), s.headless), (2, false));
+    }
+
+    #[test]
+    fn a_long_row_of_the_user_counts_by_its_ends() {
+        let path = std::env::temp_dir().join(format!("wisply-lean-long-{}.jsonl", std::process::id()));
+        let long = "x".repeat(3 * EDGE);
+        let user = |text: &str, more: &str| format!(r#"{{"type":"user","message":{{"content":"{text}"}}{more}}}"#);
+        let quoted = "<command-name>/quoted</command-name>";
+        let lines = [
+            user(&format!("<command-name>/goal</command-name>{long}"), ""),
+            user(&format!("{long}{quoted}{long}"), ""),
+            user(&format!("<command-name>/side</command-name>{long}"), "").replacen('{', r#"{"isSidechain":true,"#, 1),
+            format!(r#"{{"type":"api-request-blob","message":"{quoted}"}}"#),
+            r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":9}}"#
+                .into(),
+            user(&long, r#","isCompactSummary":true"#),
+            assistant("m1", "claude-opus-5-5", "high", r#""input_tokens":10,"output_tokens":5"#, ""),
+        ];
+        fs::write(&path, lines.join("\n")).unwrap();
+        let s = read_file(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(s.skills_used, BTreeMap::from([("goal".to_string(), 1)]));
+        assert_eq!(s.compactions[0].summary, (long.len() as u64 + 2) / 4);
+        assert_eq!((s.reqs.len(), s.reqs[0].compacted), (1, true));
     }
 
     #[test]

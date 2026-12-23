@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::asked::asked;
 use super::project::{fold, project_of};
+use super::rows::{READ_AT_ONCE, own_row, side_row};
 use super::text::scrub;
 
 pub const CHUNK_CHARS: usize = 24_000;
@@ -230,7 +231,7 @@ pub fn condense(path: &Path, offset: u64, limit: Option<usize>) -> std::io::Resu
 
 pub fn condense_as(path: &Path, offset: u64, limit: Option<usize>, style: Style) -> std::io::Result<Condensed> {
     let limit = limit.unwrap_or(CHUNK_CHARS * CHUNKS);
-    let mut file = BufReader::new(File::open(path)?);
+    let mut file = BufReader::with_capacity(READ_AT_ONCE, File::open(path)?);
     file.seek(SeekFrom::Start(offset))?;
     let mut out = Condensed { end: offset, ..Condensed::default() };
     let (mut parts, mut size, mut raw) = (Vec::new(), 0usize, Vec::new());
@@ -244,6 +245,9 @@ pub fn condense_as(path: &Path, offset: u64, limit: Option<usize>, style: Style)
             break;
         }
         out.end += raw.len() as u64;
+        if own_row(&raw) || side_row(&raw) {
+            continue;
+        }
         let Ok(d) = serde_json::from_slice::<Value>(&raw) else { continue };
         let kind = d.get("type").and_then(Value::as_str).unwrap_or("");
         if kind == "ai-title" {
