@@ -41,8 +41,8 @@ do. If you measure something different on your computer, please open an issue wi
 
 ## What Wisply cannot do
 
-- Firefox has no `debugger` extension API: clicks and keys there are page events, not real input, and pdf, net,
-  console, viewport, dialog, drag and proof video need a Chromium browser. No Safari, no iPhone.
+- Firefox has no `debugger` extension API: clicks and keys there are page events, not real input, and a few pages tell
+  the two apart. No Safari, no iPhone.
 - macOS and Linux have had less real-world use than Windows. The selftest has 180 checks on Windows and 152 on macOS and
   Linux. Every change is tested with Chrome on Windows and Linux. On macOS it is tested with Wisply's own browser only,
   which passes 146 of 151, because Chrome does not answer on GitHub's Macs.
