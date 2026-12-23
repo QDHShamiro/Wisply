@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::RefCell;
+use std::fs;
 
 fn run(line: &str) -> (Value, Vec<String>, Option<String>) {
     let seen = RefCell::new((Vec::new(), None));
@@ -148,9 +149,9 @@ fn protocol_answers_like_the_2x_server() {
     assert_eq!(ok[0]["id"], 4);
     let wrong = one(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"other"}}"#);
     assert_eq!(wrong[0]["error"]["code"], -32602);
-    assert_eq!(wrong[0]["error"]["message"], "unknown tool 'other', the only tool is wisply");
+    assert_eq!(wrong[0]["error"]["message"], "unknown tool 'other', the tools are wisply and forge");
     let unnamed = one(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{}}"#);
-    assert_eq!(unnamed[0]["error"]["message"], "tools/call needs the tool name: wisply");
+    assert_eq!(unnamed[0]["error"]["message"], "tools/call needs the tool name: wisply or forge");
     assert_eq!(one(r#"{"jsonrpc":"2.0","id":6,"method":"nope"}"#)[0]["error"]["code"], -32601);
     assert_eq!(one(r#"{"jsonrpc":"2.0","id":7,"method":"resources/list"}"#)[0]["result"]["resources"], json!([]));
     assert_eq!(one("{not json")[0]["error"]["code"], -32700);
@@ -221,4 +222,73 @@ fn only_the_claude_code_plugin_gets_the_short_instructions() {
     }
     assert!(short.len() < 340, "{}", short.len());
     assert!(full.starts_with(INSTRUCTIONS) && full.contains("run setup") && full.contains("pyramid"));
+}
+
+mod forge_tests {
+    use super::*;
+    use crate::forge::tests::{fake, scratch};
+
+    #[test]
+    fn the_forge_tool_is_listed_with_its_four_parameters() {
+        let call = |_: &[String], _: Option<&str>| reply_text("ok", false);
+        let tools = answer(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, false, &call);
+        let forge = &tools[0]["result"]["tools"][1];
+        assert_eq!(forge["name"], "forge");
+        for key in ["code", "path", "out", "png"] {
+            assert!(forge["inputSchema"]["properties"].get(key).is_some(), "{key}");
+        }
+        assert_eq!(forge["inputSchema"]["properties"]["out"]["type"], "array");
+        assert!(forge["description"].as_str().unwrap().len() < 260);
+    }
+
+    #[test]
+    fn code_goes_to_a_temp_file_and_the_reply_is_the_result_line_and_the_png_path() {
+        let dir = scratch("mcp-code");
+        let exe = fake(&dir, 0);
+        let args = json!({"code": "part box 1 1 1", "out": ["x.fbx", "x.glb"], "png": true});
+        let done = forge::call_with(&args, Some(&exe), &dir);
+        let (text, err) = said(&done);
+        assert!(!err, "{text}");
+        let line = text.lines().next().unwrap();
+        assert!(line.starts_with("forge-args: build "), "{line}");
+        assert!(line.contains(".forge -o x.fbx x.glb --png x.png"), "{line}");
+        let source = line.split(' ').nth(2).unwrap();
+        assert_eq!(fs::read_to_string(source).unwrap(), "part box 1 1 1");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_path_is_used_as_it_is_and_png_false_leaves_the_flag_out() {
+        let dir = scratch("mcp-path");
+        let exe = fake(&dir, 0);
+        let done = forge::call_with(&json!({"path": "chair.forge", "png": false}), Some(&exe), &dir);
+        assert_eq!(said(&done), ("forge-args: build chair.forge", false));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_png_path_is_added_when_the_exe_made_the_picture() {
+        let dir = scratch("mcp-png");
+        let exe = fake(&dir, 0);
+        let png = dir.join("chair.png");
+        fs::write(&png, "png").unwrap();
+        let done = forge::call_with(&json!({"path": dir.join("chair.forge").to_str().unwrap()}), Some(&exe), &dir);
+        let (text, err) = said(&done);
+        assert!(!err);
+        assert!(text.lines().last().unwrap().starts_with("png: ") && text.ends_with("chair.png"), "{text}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn errors_are_flagged_and_missing_input_or_exe_is_one_short_line() {
+        let dir = scratch("mcp-err");
+        let bad = fake(&dir, 2);
+        let done = forge::call_with(&json!({"path": "a.forge"}), Some(&bad), &dir);
+        assert!(said(&done).1);
+        let none = forge::call_with(&json!({}), Some(&bad), &dir);
+        assert!(said(&none).1 && said(&none).0.starts_with("err: give code"));
+        let gone = forge::call_with(&json!({"code": "x"}), None, &dir);
+        assert_eq!(said(&gone), (crate::forge::missing(), true));
+        let _ = fs::remove_dir_all(dir);
+    }
 }

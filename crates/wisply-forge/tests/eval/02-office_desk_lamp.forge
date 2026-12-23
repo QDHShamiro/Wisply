@@ -1,0 +1,15 @@
+model desk_lamp
+let arm = 0.26
+part base mat=paint(#2a2a2a)
+  cyl 0.09 0.02 at 0 0.01 0 round 0.004
+  cyl 0.03 0.06 at 0 0.05 0 round 0.006
+part arm mat=steel_brushed
+  cyl 0.011 0.28 at 0 0.16 0 round 0.004
+  sphere 0.018 at 0 0.28 0
+  cyl 0.01 arm at 0.1125 0.345 0 rot 0 0 -60 round 0.004
+  sphere 0.016 at 0.225 0.41 0
+part shade mat=paint(#2a6ab0)
+  cone 0.07 0.022 0.12 at 0.25 0.38 0 rot 0 0 -120 round 0.004
+  torus 0.022 0.004 at 0.25 0.38 0 rot 0 0 -120
+part bulb mat=lamp
+  sphere 0.028 at 0.25 0.36 0
