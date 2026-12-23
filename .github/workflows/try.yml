@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -72,8 +72,11 @@ jobs:
         include:
           - { os: windows-latest, browser: chrome }
           - { os: ubuntu-24.04, browser: firefox }
+          - { os: windows-latest, browser: firefox }
+          - { os: ubuntu-24.04, browser: own }
+          - { os: windows-latest, browser: own }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -86,16 +89,75 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
-          chmod +x target/ci/wisply*
       - name: Install the browser
+        if: matrix.browser != 'own'
         shell: bash
         run: bash scripts/ci-real.sh install ${{ matrix.browser }}
-      - name: Set up and self-test
+      - name: Self-test, then the drag trial
         shell: bash
         run: |
-          bash scripts/ci-real.sh test ${{ matrix.browser }}; code=$?
-          echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
-          exit $code
+          [ "$RUNNER_OS" = Windows ] && E=.exe || E=
+          [ "$RUNNER_OS" = Windows ] || chmod +x target/ci/wisply*
+          L="$HOME/.wisply/bin/wisply$E"
+          code=0
+          if [ "${{ matrix.browser }}" = own ]; then
+            if [ "$RUNNER_OS" = Linux ]; then export DISPLAY=:99; Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 & sleep 1; fi
+            target/ci/wisply$E setup --manual
+            "$L" browser use wisply
+            "$L" selftest web | tee selftest.txt
+            tail -1 selftest.txt | grep -qE "^([0-9]+)/\1 passed$" || code=1
+          else
+            bash scripts/ci-real.sh test ${{ matrix.browser }} || code=$?
+            [ "$RUNNER_OS" = Linux ] && export DISPLAY=:99
+          fi
+          echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt" || true
+          echo "== drag trial"
+          [ "$RUNNER_OS" = Windows ] && PY=python || PY=python3
+          mkdir -p trial
+          $PY - <<'PY'
+          src = open("crates/wisply/src/daemon/check/serve.rs", encoding="utf-8").read()
+          page = src.split('const TOOLS: &str = "', 1)[1].split('";', 1)[0].replace('\\"', '"')
+          open("trial/tools.html", "w").write(page)
+          open("trial/deep.html", "w").write("""<title>Deep</title>
+          <div id=host></div><iframe src=inner.html width=400 height=200></iframe><p id=said></p>
+          <script>
+          const root = document.getElementById('host').attachShadow({ mode: 'open' });
+          root.innerHTML = '<div role=button draggable=true style="width:200px;height:30px">Shadow card</div><div role=button style="width:200px;height:40px">Shadow bin</div>';
+          const [card, bin] = root.children;
+          card.ondragstart = (e) => e.dataTransfer.setData('text/plain', 'shadow');
+          bin.ondragover = (e) => e.preventDefault();
+          bin.ondrop = (e) => { e.preventDefault(); document.getElementById('said').textContent = 'Took ' + e.dataTransfer.getData('text/plain'); };
+          </script>""")
+          open("trial/inner.html", "w").write("""<div role=button draggable=true style="width:200px;height:30px">Frame card</div><div role=button style="width:200px;height:40px">Frame bin</div>
+          <script>
+          const [card, bin] = document.querySelectorAll('div');
+          card.ondragstart = (e) => e.dataTransfer.setData('text/plain', 'frame');
+          bin.ondragover = (e) => e.preventDefault();
+          bin.ondrop = (e) => { e.preventDefault(); parent.document.getElementById('said').textContent = 'Took ' + e.dataTransfer.getData('text/plain'); };
+          </script>""")
+          PY
+          $PY -m http.server 8765 --bind 127.0.0.1 -d trial >/dev/null 2>&1 &
+          sleep 2
+          ref() { echo "$1" | grep -oE "^e[0-9]+ button \"$2\"" | head -1 | cut -d' ' -f1; }
+          try() { if out=$(timeout 60 "$L" "$@" 2>&1); then echo "PASS $*"; else echo "FAIL $* :: $out"; trial=1; fi; }
+          trial=0
+          S=$("$L" open http://127.0.0.1:8765/tools.html --new); echo "$S"
+          try drag "$(ref "$S" 'Card one')" "$(ref "$S" 'Drop here')"
+          try expect "Dropped card one"
+          try drag "$(ref "$S" 'Card two')" "$(ref "$S" 'Bin')"
+          try expect "Took Card two"
+          try scroll bottom
+          F=$("$L" snap); echo "$F"
+          try scroll top
+          try drag "$(ref "$S" 'Card three')" "$(ref "$F" 'Far bin')"
+          try expect "Took Card three"
+          D=$("$L" open http://127.0.0.1:8765/deep.html); echo "$D"
+          try drag "$(ref "$D" 'Shadow card')" "$(ref "$D" 'Shadow bin')"
+          try expect "Took shadow"
+          try drag "$(ref "$D" 'Frame card')" "$(ref "$D" 'Frame bin')"
+          try expect "Took frame"
+          echo "== trial $trial selftest $code"
+          exit $((code + trial))
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -106,35 +168,3 @@ jobs:
             ~/.wisply/*.log
           include-hidden-files: true
           retention-days: 3
-
-  own:
-    needs: rust
-    name: own (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: programs-${{ matrix.os }}
-          path: target/ci
-      - name: Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libxkbcommon0 libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg xvfb xauth
-          chmod +x target/ci/wisply*
-      - name: Self-test in Wisply's own browser
-        shell: bash
-        run: |
-          [ "$RUNNER_OS" = Windows ] && E=.exe || E=
-          target/ci/wisply$E setup --manual
-          L="$HOME/.wisply/bin/wisply$E"
-          "$L" browser use wisply
-          "$L" selftest web | tee selftest.txt
-          echo "== whole answers of the red rows"; cat "$HOME/.wisply/out/selftest-fails.txt"
-          tail -1 selftest.txt | grep -qE "^([0-9]+)/\1 passed$"
