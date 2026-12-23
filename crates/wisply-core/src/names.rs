@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
-                    contacts cookies credits demo desktop dialog dismiss do doctor done downloads drag example expect \
+                    contacts cookies credits demo desktop dialog dismiss do docs doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \

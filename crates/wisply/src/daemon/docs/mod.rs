@@ -510,7 +510,7 @@ fn keep(file: &Path, about: &guide::About, parts: &[Part]) {
         text.push_str(&format!("{MARK}{} | {}\n{}", p.place, p.name, p.text.replace("\n@@ ", "\n @@ ")));
     }
     let _ = fs::create_dir_all(dir);
-    let _ = wisply_core::save(file.to_path_buf(), &text);
+    let _ = wisply_core::save(file, &text);
     let mut old: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()

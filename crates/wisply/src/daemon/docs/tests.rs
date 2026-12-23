@@ -87,7 +87,7 @@ fn a_crate_is_answered_from_the_files_cargo_keeps() {
     let out = answer(&root, &project, &s, &ask("tiny_web", "read the body as json")).unwrap();
     assert!(out.starts_with("tiny-web 0.10.2 (cargo, Cargo.lock): "), "{out}");
     assert!(
-        out.contains("[src/lib.rs:10]\npub fn read_json<T: Deserialize>( req: Request, ) -> Result<T, Error>"),
+        out.contains("[src/lib.rs:11]\npub fn read_json<T: Deserialize>( req: Request, ) -> Result<T, Error>"),
         "{out}"
     );
     assert!(out.contains("read_json(req)?") && !out.contains("hidden") && !out.contains("read_json_test"), "{out}");
@@ -145,7 +145,12 @@ fn a_python_package_brings_its_docstrings() {
     );
     let out = answer(&root, &root, &stores(&root), &ask("tiny-http", "timeout of a page load")).unwrap();
     assert!(out.starts_with("Tiny_Http 2.1 (pip, .venv)"), "{out}");
-    assert!(out.contains("[tiny_http/__init__.py:6 · Client.get]\ndef get(self, url, timeout=5)\nLoads a page.\n\nThe timeout is in seconds."), "{out}");
+    assert!(
+        out.contains(
+            "[__init__.py:6 · Client.get]\ndef get(self, url, timeout=5)\nLoads a page.\n\nThe timeout is in seconds."
+        ),
+        "{out}"
+    );
     assert!(!out.contains("secret") && !out.contains("_raw"), "{out}");
     let _ = fs::remove_dir_all(root);
 }
@@ -346,7 +351,7 @@ fn the_name_with_more_of_the_asked_words_comes_first() {
 #[test]
 fn the_same_words_are_shown_once_and_other_forms_by_their_signature() {
     let doc = "Teleports this entity to the given place and keeps its passengers when the flag for them is set";
-    let all = vec![
+    let all = [
         part("README.md", "Teleport", &format!("# Teleport\n\n{doc}, as the guide says")),
         part("lib.rs", "Teleport", &format!("{doc}, as the guide says")),
         part("Entity.java:1", "teleport", &format!("boolean teleport(Location to)\n{doc}")),

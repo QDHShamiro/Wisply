@@ -152,9 +152,12 @@ pub fn split_version(word: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// Looks for a library in one folder of a project.
+type Look = fn(&Path, &str, &Stores) -> Option<Lib>;
+
 /// The library as the project around `cwd` uses it, nearest folder first.
 pub fn in_project(cwd: &Path, name: &str, only: Option<Kind>, stores: &Stores) -> Option<Lib> {
-    let looks: &[(Kind, fn(&Path, &str, &Stores) -> Option<Lib>)] =
+    let looks: &[(Kind, Look)] =
         &[(Kind::Npm, npm), (Kind::Cargo, cargo), (Kind::Maven, maven), (Kind::Pip, pip), (Kind::Go, go)];
     for dir in cwd.ancestors().take(UP) {
         for (kind, look) in looks {
