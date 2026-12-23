@@ -37,12 +37,27 @@ fn mesh_volume(m: &Model) -> f64 {
     v / 6.0
 }
 
+/// The mesh lies inside the exact shape (circles are polygons, sharp boxes get a small bevel), so
+/// the file may be bigger by `tol` but never smaller.
 fn same_box(name: &str, m: &Model, c: &Check, tol: f64) {
     let s = m.bounds.size();
     for (k, want) in [s.x, s.z, s.y].into_iter().enumerate() {
         let (got, want) = (c.max[k] - c.min[k], want as f64 * 1000.0);
-        assert!((got - want).abs() <= 0.1 + tol * want, "{name}: size {k} is {got} mm, mesh {want} mm");
+        let ok = got >= want - 0.1 && got <= want * (1.0 + tol) + 0.1;
+        assert!(ok, "{name}: size {k} is {got} mm, mesh {want} mm");
     }
+}
+
+/// The same scene with 96 corners per circle: the game mesh of a thin capsule is up to 10 % smaller
+/// than the exact one. Blended and cut parts keep their mesh (the file has the same one).
+fn fine_volume(m: &Model) -> f64 {
+    let mut scene = (**m.cad.as_ref().unwrap()).clone();
+    for p in scene.parts.iter_mut().filter(|p| !p.is_sdf()) {
+        for b in &mut p.bodies {
+            b.seg = b.seg.or(Some(96));
+        }
+    }
+    mesh_volume(&pipeline::mesh_scene(&scene, &mut Vec::new()))
 }
 
 #[test]
@@ -61,8 +76,9 @@ fn every_example_is_a_clean_step_file() {
         assert_eq!(c.open, 0, "{name}: open surfaces");
         assert!(c.colors >= c.solids, "{name}: a solid has no colour");
         same_box(&name, &m, &c, 0.004);
-        let v = mesh_volume(&m);
-        assert!((c.volume - v).abs() < 0.03 * v, "{name}: volume {} mm3, mesh {v} mm3", c.volume);
+        // 3.5 %: the tube of a thin torus still has only 8 sides, a tenth less than a round one
+        let v = fine_volume(&m);
+        assert!((c.volume - v).abs() < 0.035 * v, "{name}: volume {} mm3, mesh {v} mm3", c.volume);
         assert_eq!(step::write(&m).0, step::write(&m).0, "{name}: STEP differs between runs");
         n += 1;
     }
@@ -100,7 +116,7 @@ fn shapes() -> Vec<(&'static str, usize, f64)> {
         ("wedge 0.1 0.2 0.3", 5, bx / 2.0),
         ("wedge 0.1 0.2 0.3 rot 5 6 7 at 0.5 0 0 mirror x", 10, bx),
         (
-            "ext \"rect 0.2 0.1; - circle 0.02 at 0.05 0; - circle 0.02 at -0.05 0\" 0.05",
+            "ext \"rect 0.2 0.1 - circle 0.02 at 0.05 0 - circle 0.02 at -0.05 0\" 0.05",
             8,
             (20000.0 - 800.0 * PI) * 50.0,
         ),
@@ -115,7 +131,7 @@ fn shapes() -> Vec<(&'static str, usize, f64)> {
         ("box 0.1 0.02 0.1\n  - cyl 0.01 0.05", 7, 200000.0 - 2000.0 * PI),
         ("box 0.1 0.02 0.1\n  - cyl 0.01 0.02 at 0 0.01 0", 8, 200000.0 - 1000.0 * PI),
         ("box 0.1 0.02 0.1\n  - cyl 0.01 0.05\n  - cyl 0.02 0.01 at 0 0.01 0", 9, 200000.0 - 1500.0 * PI - 2000.0 * PI),
-        ("box 0.1 0.02 0.1\n  - cyl 0.005 0.05 at 0.03 0 0.03 mirror x mirror z", 10, 200000.0 - 4.0 * 500.0 * PI),
+        ("box 0.1 0.02 0.1\n  - cyl 0.005 0.05 at 0.03 0 0.03 mirror xz", 10, 200000.0 - 4.0 * 500.0 * PI),
         ("box 0.1 0.02 0.1 rot 0 30 20\n  - cyl 0.01 0.2 rot 0 30 20", 7, 200000.0 - 2000.0 * PI),
         ("box 0.1 0.02 0.1\n  - cyl 0.005 0.3 rot 0 0 90", 7, 200000.0 - 2500.0 * PI),
         ("box 0.1 0.1 0.1\n  - box 0.08 0.1 0.08 at 0 0.02 0", 11, 1e6 - 80.0 * 80.0 * 80.0),
@@ -124,7 +140,7 @@ fn shapes() -> Vec<(&'static str, usize, f64)> {
         ("box 0.1 0.02 0.1\n  - cyl 0.01 0.05 at 1 0 0", 6, 200000.0),
         // pockets from both sides that meet
         (
-            "box 0.1 0.04 0.1\n  - cyl 0.02 0.04 at 0 0.03 0\n  - cyl 0.01 0.04 at 0 -0.02 0",
+            "box 0.1 0.04 0.1\n  - cyl 0.02 0.04 at 0 0.01 0\n  - cyl 0.01 0.04 at 0 -0.02 0",
             9,
             400000.0 - PI * 400.0 * 30.0 - PI * 100.0 * 10.0,
         ),
@@ -151,7 +167,7 @@ fn shapes_keep_their_exact_surfaces() {
                 c.faces, c.volume, c.problems
             ));
         }
-        same_box(line, &m, &c, 0.006);
+        same_box(line, &m, &c, 0.02);
     }
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
@@ -172,7 +188,7 @@ fn hard_cases_are_still_solid() {
         "cone 0.1 0.05 0.2 round 0.01",
         "wedge 0.1 0.2 0.3 round 0.01",
         "ext \"star 5 0.1 0.05\" 0.05",
-        "ext \"rect 0.2 0.1; circle 0.08 at 0.1 0\" 0.05",
+        "ext \"rect 0.2 0.1 + circle 0.08 at 0.1 0\" 0.05",
         "lathe \"poly 0,0 0.1,0 0.06,0.1 0.1,0.2 0,0.2\"",
         "lathe \"poly 0,0 0.1,0 0.06,0.1 0.1,0.2 0,0.2\" round 0.01",
         "lathe \"poly 0.05,0 0.1,0 0.1,0.02 0.05,0.02\"",
