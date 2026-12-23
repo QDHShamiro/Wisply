@@ -85,7 +85,7 @@ else
 fi
 # This is what `wisply setup` runs on a computer where the extension is in no browser yet. Outside Windows Wisply's own
 # browser has no debugger and leaves some checks out: OWN_LEAST is what it can do there, raise it with every step ahead.
-OWN_LEAST=144
+OWN_LEAST=152
 OWN_OUT="$RUNNER_TEMP/selftest-own.txt"
 "$L" selftest | tee "$OWN_OUT"
 grep -E "^(FAIL|SKIP)" "$OWN_OUT" | sed 's/^/::warning title=selftest own browser::/' || true
