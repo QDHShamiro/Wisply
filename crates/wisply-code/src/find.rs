@@ -127,8 +127,8 @@ fn without_ending(path: &str) -> &str {
 fn by_file<'a>(ranked: &[(f32, &'a Doc)], files: usize) -> Vec<Vec<&'a Sym>> {
     let mut out: Vec<Vec<&Sym>> = Vec::new();
     for sym in ranked.iter().take(LOOK).map(|(_, d)| &d.sym) {
-        match out.iter_mut().find(|f| f[0].path == sym.path) {
-            Some(names) if names.len() < NAMES && names.iter().all(|s| s.name != sym.name) => names.push(sym),
+        match out.iter().position(|f| f[0].path == sym.path) {
+            Some(i) if out[i].len() < NAMES && out[i].iter().all(|s| s.name != sym.name) => out[i].push(sym),
             None if out.len() < files => out.push(vec![sym]),
             _ => {}
         }
