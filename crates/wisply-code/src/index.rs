@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::channel;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -504,7 +504,7 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
 
 /// What git prints; nothing when it is not done by `until`.
 fn git_by(root: &Path, args: &[&str], until: Option<Instant>) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(args);
     cmd.env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]

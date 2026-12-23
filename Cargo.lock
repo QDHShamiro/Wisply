@@ -5816,6 +5816,7 @@ dependencies = [
  "rusqlite",
  "tree-sitter",
  "tree-sitter-language-pack",
+ "wisply-core",
  "wisply-memory",
 ]
 

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use super::files::{self, Ignore, Kind};
 use super::report::{Hit, Meta, Report, Sev};
@@ -100,7 +100,7 @@ pub fn rule_hits(src: &Source, ignore: &Ignore) -> Vec<Hit> {
 }
 
 fn git_files(root: &Path) -> Option<Vec<String>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"])
         .arg(root)
         .args(["ls-files", "-z", "-co", "--exclude-standard"])
