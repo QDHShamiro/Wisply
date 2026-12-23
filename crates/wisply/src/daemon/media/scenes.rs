@@ -205,19 +205,23 @@ fn probe_file(home: &Path, path: &Path) -> Result<Value, Fail> {
         "height": size.as_ref().map(|m| n(m, 2) as i64), "audio": ran.err.contains("Audio:"), "at": wisply_memory::now()}))
 }
 
+/// The data that an earlier call has read. An empty page, as a blocked link left it before, does not count.
+pub fn stored_meta(job: &Job, dir: &Path) -> Option<Value> {
+    load(&dir.join("meta.json")).filter(|m| {
+        let fresh = wisply_memory::now() - m["at"].as_f64().unwrap_or(0.0) <= STREAM_S;
+        matches!(job.kind, Kind::File(_)) || fresh && !(m["title"].is_null() && m["duration"].is_null())
+    })
+}
+
 pub fn meta_of(home: &Path, job: &Job, dir: &Path) -> Result<Value, Fail> {
-    let path = dir.join("meta.json");
-    let old = load(&path).filter(|m| {
-        matches!(job.kind, Kind::File(_)) || wisply_memory::now() - m["at"].as_f64().unwrap_or(0.0) <= STREAM_S
-    });
-    if let Some(meta) = old {
+    if let Some(meta) = stored_meta(job, dir) {
         return Ok(meta);
     }
     let meta = match &job.kind {
         Kind::Url(url) => probe_url(home, url, dir)?,
         Kind::File(file) => probe_file(home, file)?,
     };
-    save(&path, &meta);
+    save(&dir.join("meta.json"), &meta);
     Ok(meta)
 }
 

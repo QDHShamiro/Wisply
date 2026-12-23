@@ -45,6 +45,7 @@ const ASK: &str = "Answer the question about this video completely but compactly
 example 2:41. Plain text.\nQuestion: ";
 /// The one word that says: these words are not enough.
 const PICTURE: &str = "PICTURE";
+const BY_LINK: &str = "! YouTube wants a login from this network for now: no frames, Gemini opened the link by itself";
 const ASK_WORDS: &str = "Below are the captions of a video with their times. You do not see the video. Answer the \
 question from them completely but compactly. Cite times as minutes:seconds, for example 2:41. Plain text. If the \
 question is about something that is seen, or the captions do not answer it, reply only with the word PICTURE.\n\
@@ -187,6 +188,11 @@ fn ways(job: &Job) -> Ways {
     }
 }
 
+/// True for a call that a model can still serve when YouTube lets nothing be loaded.
+fn by_link(job: &Job) -> bool {
+    !job.frames && !job.local && job.at.is_empty() && opens(job)
+}
+
 /// True for a link that the model opens by itself.
 fn opens(job: &Job) -> bool {
     matches!(&job.kind, Kind::Url(url) if youtube(url).is_some())
@@ -275,9 +281,14 @@ fn asked(home: &Path, job: &Job, dir: &Path, ways: &Ways) -> Result<Option<Vec<S
     told(a, "", text)
 }
 
+/// True when YouTube wants a login and nothing of this video is known from before.
+fn shut(job: &Job, dir: &Path) -> bool {
+    super::tools::walled() && scenes::stored_meta(job, dir).is_none()
+}
+
 /// The data of the page. A link that the model opens by itself can do without it.
 fn page(home: &Path, job: &Job, dir: &Path) -> Result<Option<Value>, Fail> {
-    if opens(job) && super::tools::walled() && !dir.join("meta.json").is_file() {
+    if opens(job) && shut(job, dir) {
         return Ok(None);
     }
     match scenes::meta_of(home, job, dir) {
@@ -355,13 +366,36 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
             }
         }
     }
-    let folder = gate(&dir);
-    let _busy = lock(&folder);
-    let done = frames_and_words(home, job, &dir);
-    if matches!(job.kind, Kind::Url(_)) {
-        ytdlp::modernize(home);
+    let load = || {
+        let folder = gate(&dir);
+        let _busy = lock(&folder);
+        let done = frames_and_words(home, job, &dir);
+        if matches!(job.kind, Kind::Url(_)) {
+            ytdlp::modernize(home);
+        }
+        ledger::note(home, "video", "frames", done.is_ok(), done.as_ref().err().map_or("", |f| f.msg.as_str()));
+        done
+    };
+    let spare = !ways.video && by_link(job);
+    let known_shut = spare && shut(job, &dir);
+    let mut done = if known_shut { Err(super::tools::wall_fail()) } else { load() };
+    if spare && done.is_err() && shut(job, &dir) {
+        match asked(home, job, &dir, &Ways { words: false, video: true }) {
+            Ok(Some(mut lines)) => {
+                ledger::note(home, "video", "gemini", true, "");
+                lines.push(BY_LINK.to_string());
+                return Ok(Done { lines, sheet: None });
+            }
+            Ok(None) => {}
+            Err(f) => {
+                ledger::note(home, "video", "gemini", false, &f.msg);
+                notes.push(format!("Gemini: {}", f.text().trim_start_matches("err: ")));
+            }
+        }
+        if known_shut {
+            done = load();
+        }
     }
-    ledger::note(home, "video", "frames", done.is_ok(), done.as_ref().err().map_or("", |f| f.msg.as_str()));
     let mut done = done.map_err(|mut f| {
         notes.iter().for_each(|n| f.msg = format!("{} ({n})", f.msg));
         f
@@ -621,6 +655,31 @@ mod tests {
         assert_eq!(quiet(tube, None), way(false, false));
         assert_eq!(quiet(tok, Some("why?")), way(true, false));
         assert_eq!(quiet("clip.mp4", Some("why?")), way(true, false));
+    }
+
+    #[test]
+    fn a_blocked_link_may_be_opened_by_the_model_unless_all_stays_here() {
+        let tube = "https://youtu.be/abcdefgh";
+        assert!(by_link(&Job { local_audio: true, ..job(tube, None) }));
+        assert!(!by_link(&Job { local: true, ..job(tube, None) }));
+        assert!(!by_link(&Job { frames: true, ..job(tube, None) }), "a model gives no frames");
+        assert!(!by_link(&job("https://www.tiktok.com/@a/video/1", None)));
+        assert!(!by_link(&job("clip.mp4", None)));
+    }
+
+    #[test]
+    fn an_empty_page_is_not_taken_for_the_video() {
+        let dir = std::env::temp_dir().join(format!("wisply-meta-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let tube = job("https://youtu.be/abcdefgh", None);
+        let kept = |title: Value| {
+            let meta = json!({"title": title, "duration": null, "at": wisply_memory::now()});
+            fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+            scenes::stored_meta(&tube, &dir).is_some()
+        };
+        assert!(!kept(Value::Null));
+        assert!(kept(json!("Shop")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

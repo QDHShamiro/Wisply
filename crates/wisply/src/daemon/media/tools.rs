@@ -357,7 +357,7 @@ fn note_wall(ran: &Ran) {
 pub fn wall_fail() -> Fail {
     Fail::hint(
         "YouTube wants a login from this network for now, so the video cannot be loaded",
-        "ask about it: wisply watch <link> \"question\" (Gemini opens the link by itself, needs its key), or wisply listen <link> (captions in the browser)",
+        "wisply watch <link> \"question\" without --frames, --at and --local (Gemini opens the link by itself, needs its key), or wisply listen <link> (captions in the browser)",
     )
 }
 
