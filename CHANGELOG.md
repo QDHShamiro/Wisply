@@ -37,6 +37,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Vivaldi is named Vivaldi, not Chrome, and `wisply setup opera` finds Opera's page of extensions.
 - Vivaldi: opening a page in a new tab no longer hangs. Its debugger is silent until a tab has its first page, and Wisply
   waited for the debugger before it loaded one.
+- Vivaldi: what the first page of a new tab loads shows up in `wisply net`. Its silent debugger had missed exactly that
+  page, so a new tab there now gets a blank page first.
 - `wisply keep` handed tabs over in every connected browser when you typed it in a plain terminal; now only the browser
   that has the tab lets go of it.
 - yt-dlp and ffmpeg are installed also when GitHub refuses more questions from your network (60 an hour are free, and

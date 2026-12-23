@@ -64,16 +64,17 @@ function untilDialog(tabId, call) {
   });
 }
 
+// false when the browser kept silent: what the tab loads next may go unseen.
 export async function attach(tabId) {
   const now = Date.now();
   const a = attached.get(tabId);
   if (a) {
     a.last = now;
-    return;
+    return true;
   }
   if (!CDP) {
     attached.set(tabId, { last: now, runtime: false });
-    return;
+    return true;
   }
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
@@ -89,8 +90,8 @@ export async function attach(tabId) {
     ["Network.enable", { maxTotalBufferSize: 8000000, maxResourceBufferSize: 2000000 }],
     ["Page.addScriptToEvaluateOnNewDocument", { source: WEBMCP_HOOK }],
   ];
-  const told = Promise.all(calls.map(([method, params]) => send(tabId, method, params).catch(() => {})));
-  await Promise.race([told, new Promise((r) => setTimeout(r, SILENT_MS))]);
+  const told = Promise.all(calls.map(([method, params]) => send(tabId, method, params).catch(() => {}))).then(() => true);
+  return Promise.race([told, new Promise((r) => setTimeout(() => r(false), SILENT_MS))]);
 }
 
 export function netList(tabId) {

@@ -107,6 +107,20 @@ async function open(a, tab) {
   return Object.assign(typeof res === "string" ? { out: res } : res, extras, { created: a.created, steps: a.lap.text() });
 }
 
+// Vivaldi puts no page behind an empty new tab, so its debugger wakes only with the first one and misses the calls that
+// page makes while it loads. An empty page of its own goes first there.
+const EMPTY_PAGE = "data:text/html,";
+let sleepy = false;
+
+async function attachAwake(tabId) {
+  const blank = await chrome.tabs.get(tabId).then((t) => (t.pendingUrl || t.url || "about:blank") === "about:blank", () => false);
+  if (blank && sleepy) await T.navigate(tabId, EMPTY_PAGE, SETTLE_MAX_MS);
+  const told = await C.attach(tabId).catch(() => true);
+  if (told || !blank || sleepy) return;
+  sleepy = true;
+  await T.navigate(tabId, EMPTY_PAGE, SETTLE_MAX_MS);
+}
+
 async function openTab(a, tab) {
   const lap = a.lap || (() => {});
   let tabId = a.new ? null : await tabOf(tab, false);
@@ -116,7 +130,7 @@ async function openTab(a, tab) {
   } else T.setTarget(tabId);
   a.tabId = tabId;
   lap("tab");
-  await C.attach(tabId).catch(() => {});
+  await attachAwake(tabId).catch(() => {});
   lap("attach");
   const going = T.navigate(tabId, a.url, LOAD_MS, LOADING_WAIT_MS);
   going.catch(() => {});
