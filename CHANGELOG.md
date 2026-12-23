@@ -16,6 +16,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Fixed
 
 - `wisply lean` counted most skills and slash commands twice, because the copies of requests repeat them.
+- `wisply scout` gives its helper the closest names of the code map again. Since 5.8.0 only the fallback way got them, so a
+  question in other words than the code could miss the place.
 
 ## [6.0.0] - 2026-12-23
 
