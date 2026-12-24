@@ -1,0 +1,9 @@
+model mushroom
+part stem mat=mushroom ~0.02
+  cyl 0.03 0.13 at 0 0.065 0
+  sphere 0.042 scale 1 0.5 1 at 0 0.015 0
+part cap mat=paint(#c21a12) rough=0.45 round 0.01
+  lathe "poly 0,0.12 0.125,0.12 0.12,0.145 0.105,0.17 0.08,0.19 0.045,0.205 0,0.21"
+part dots mat=paint(#f4f0e6)
+  sphere 0.013 scale 1 0.35 1 at 0 0.206 0 ring 5 0.045 rot 0 0 -20
+  sphere 0.012 scale 1 0.35 1 at 0 0.179 0 ring 8 0.095 rot 0 0 -40

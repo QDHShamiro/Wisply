@@ -9,6 +9,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 
@@ -20,7 +21,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
-- `wisply stop` and the hooks no longer report an error while the daemon is just closing.
 
 ## [6.1.1] - 2026-12-23
 

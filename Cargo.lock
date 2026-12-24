@@ -5844,6 +5844,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wisply-forge"
+version = "6.1.1"
+dependencies = [
+ "flate2",
+ "image",
+ "png",
+ "rayon",
+ "ttf-parser",
+ "winresource",
+]
+
+[[package]]
 name = "wisply-hear"
 version = "6.1.1"
 dependencies = [

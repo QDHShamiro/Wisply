@@ -1,0 +1,6 @@
+model crate
+let s = 0.5
+part box mat=pine wear=0.3 dirt=0.3 round 0.003
+  box s-0.04 s-0.04 s-0.04 at 0 s/2 0
+  box s 0.09 s at 0 0.045 0 rep 3 0 0.2 0
+  box 0.06 s 0.06 at s/2-0.03 s/2 s/2-0.03 mirror xz
