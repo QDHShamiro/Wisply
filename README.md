@@ -127,12 +127,12 @@ each one by hand, with Wisply and with the single-purpose tool, and checks that 
 
 | Job | Usually | With Wisply | Measured (`wisply bench stack`) |
 |---|---|---|---|
-| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 258–279 tokens instead of ~2,561 (screenshot + text) |
-| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 123 tokens instead of 7,289 (the whole notes file) |
-| Find code | a code map (like graphify) | `code` | 44 tokens, 5/5 facts; graphify 57 tokens, 1/5 |
-| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](docs/headroom.md) | 593 tokens; `rtk err` 738, both 9/9 facts |
+| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 326–341 tokens instead of ~2,564 (screenshot + text) |
+| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 156 tokens instead of 7,289 (the whole notes file) |
+| Find code | a code map (like graphify) | `code` | 54 tokens, 6/6 facts; graphify 57 tokens, 1/6 |
+| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](docs/headroom.md) | 602 tokens; `rtk err` 738, both 9/9 facts |
 | Watch videos | a video tool | `frames` | 648 tokens instead of ~14,100 (6 screenshots) |
-| Research | a research tool | `research` | ~1,418 tokens instead of 20,473 (the pages it read) |
+| Research | a research tool | `research` | 156–213 tokens instead of 9,255–10,217 (the pages it read) |
 
 Where another tool is still shorter, and what was not measured: [Honest numbers](docs/honest-numbers.md).
 

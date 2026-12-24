@@ -49,6 +49,8 @@ first line says so and the two closest are shown.
    inside the length limit: words by weight and rarity, a word only in the heading or title counts less, bonus for code
    (technical question), numbers (amount) and the year asked for, minus for menus, cookie lines and questions. A page fits
    when the run covers 60 % of the question. Copies of the same passage are shown once.
+   For an error message the fix counts more than the error: a command or code after a sentence that says what to do gets a
+   bonus, text and program output that only repeat the error lose, and data blocks for machines (JSON-LD) are left out.
 5. **Second round** when fewer pages fit than wanted (deep always): fewer words, and words that several good pages share.
 6. **Google in the user's browser**, in a background tab, only when nothing fits, or when no search engine
    answered and a single page fits, and a browser is there. What was found before is reported if Google brings nothing.

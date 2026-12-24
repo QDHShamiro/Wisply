@@ -114,11 +114,16 @@ crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
    stand in its code. Wisply asks the code map and searches the files with all of them, and gives back the file names,
    the code of the best places with the short functions they call, and what the other files are for. The helper answers
    or names what to look for next, at most three times. A third helper checks the first answer against the code of its
-   places. Where the two name different places or the third one doubts, Sonnet decides: it reads both answers, the code
+   places, and the answer stands when it fits. If that settles nothing, Sonnet decides: it reads both answers, the code
    of their places and only the names of the rest. At a usage limit scout lists the closest names of the code map and
    says so. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
    past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
    carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
+
+Claude Code takes seconds to start and answers at once when it runs. So while you work on code, Wisply keeps up to three
+helpers ready: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB
+of memory to spare. One that waits costs nothing, each works for one question, and all have the sign-in of the one who
+asks. `wisply config scout_ready off` turns that off.
 
 With `--dir <folder>` the search stays in that folder. Asked from outside of a project, scout takes the project that the
 question names and puts `in <folder>:` above the answer.
@@ -131,10 +136,10 @@ steps in one call. `wisply tokens` counts the answers and estimates the round tr
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 98
 questions about code (30 hard ones about Wisply, 24 about ripgrep, 44 that were never used to improve scout) a right
-place was in the answer 97 times: 30 of 30, 24 of 24 and 43 of 44. That took 9.1 s (median, nine of ten under 17 s) and
-$0.015 on average; Sonnet was needed for one question in four and is most of the cost. Your AI reads only the answer,
-about 430 tokens. In 298 searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9
-calls. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+place was in the answer 94 times: 29 of 30, 23 of 24 and 42 of 44. That took 6.6 s (median, nine of ten under 17 s) and
+$0.013 on average; Sonnet was needed for one question in five. Your AI reads only the answer, about 330 tokens. In 298
+searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9 calls. A code map answer
+takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
 took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first (6.1.0, one helper).
 
 ### The window
