@@ -230,15 +230,15 @@ onDebug((tabId, method, params) => {
     const text = (d.exception && d.exception.description) || d.text || "exception";
     push(tabId, "exception: " + String(text).split("\n")[0].slice(0, 200));
   } else if (method === "Network.requestWillBeSent") {
-    if (params.type === "XHR" || params.type === "Fetch") pending.set(params.requestId, params.request.method);
+    if (params.type === "XHR" || params.type === "Fetch") pending.set(params.requestId, { method: params.request.method, at: Date.now() });
     if (["XHR", "Fetch", "Script"].includes(params.type)) flight.set(params.requestId, { tabId, host: hostOf(params.request.url), at: Date.now() });
   } else if (method === "Network.responseReceived") {
     const m = pending.get(params.requestId);
     const mime = (params.response && params.response.mimeType) || "";
     // Only what the page itself loads: an extension of Vivaldi's own does that inside the page as well.
-    if (m === "GET" && /json/i.test(mime) && params.response.status < 400 && /^https?:/i.test(params.response.url)) {
+    if (m && m.method === "GET" && /json/i.test(mime) && params.response.status < 400 && /^https?:/i.test(params.response.url)) {
       const list = nets.get(tabId) || [];
-      list.push({ id: params.requestId, url: params.response.url, status: params.response.status, size: 0 });
+      list.push({ id: params.requestId, url: params.response.url, status: params.response.status, size: 0, at: m.at });
       if (list.length > 30) list.shift();
       nets.set(tabId, list);
     }
@@ -256,6 +256,12 @@ onDebug((tabId, method, params) => {
 if (CDP) chrome.debugger.onDetach.addListener((src) => {
   attached.delete(src.tabId);
   landAll(src.tabId);
+});
+
+// A new page: the browser lets go of the answers the last one got.
+chrome.webNavigation.onCommitted.addListener((d) => {
+  if (d.frameId !== 0 || !nets.has(d.tabId)) return;
+  nets.set(d.tabId, nets.get(d.tabId).filter((x) => x.at >= d.timeStamp));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

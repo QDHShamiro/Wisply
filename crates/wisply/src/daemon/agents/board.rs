@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -14,6 +16,8 @@ use super::transcript::{Stats, stats_all};
 use crate::daemon::claude::{claude_in, claude_out, log_tail};
 
 const FRESH: Duration = Duration::from_secs(4);
+/// Enough to know in which folders the sessions work.
+const KNOWN: Duration = Duration::from_secs(60);
 const LINE_MAX: usize = 140;
 const NAME_MAX: usize = 60;
 const TAIL_LINE_MAX: usize = 200;
@@ -25,6 +29,7 @@ struct Snap {
 }
 
 static SNAP: Mutex<Option<Snap>> = Mutex::new(None);
+static ASKING: AtomicBool = AtomicBool::new(false);
 /// The last rows with a number for what they were made from: hiding secrets in 200 names and texts is the costly part.
 static MADE: Mutex<Option<HashMap<String, (u64, Row)>>> = Mutex::new(None);
 
@@ -122,6 +127,22 @@ pub fn snapshot(force: bool) -> Result<Vec<Row>, Fail> {
     let rows = fetch()?;
     *SNAP.lock().unwrap_or_else(PoisonError::into_inner) = Some(Snap { at: Instant::now(), rows: rows.clone() });
     Ok(rows)
+}
+
+/// The rows of the last look without waiting: asking Claude Code takes seconds on a busy PC. Old ones are asked for again
+/// in the background, once at a time.
+pub fn known() -> Vec<Row> {
+    let (rows, old) = {
+        let guard = SNAP.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().map_or((Vec::new(), true), |s| (s.rows.clone(), s.at.elapsed() >= KNOWN))
+    };
+    if old && !ASKING.swap(true, Ordering::AcqRel) {
+        thread::spawn(|| {
+            let _ = snapshot(true);
+            ASKING.store(false, Ordering::Release);
+        });
+    }
+    rows
 }
 
 pub fn tail(row: &Row) -> Vec<String> {

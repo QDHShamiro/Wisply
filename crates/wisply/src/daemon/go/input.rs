@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::super::desk::clip_get;
-use super::super::media::transcribe;
+use super::super::media::{stays_here, transcribe};
 use super::assist::{self, VK_DOWN, VK_TAB, VK_UP};
 use super::draw::{self, BOX_H, BOX_W, TIP_H};
 use super::later::spawn_go;
@@ -359,7 +359,7 @@ fn heard(home: &Path) -> Result<String, String> {
         .collect();
     let path = env::temp_dir().join(format!("wisply-go-{}.wav", std::process::id()));
     fs::write(&path, wav(&pcm)).map_err(|e| format!("cannot write the recording ({e})"))?;
-    let result = transcribe(home, &path, Some(VOICE_LANG), false);
+    let result = transcribe(home, &path, Some(VOICE_LANG), stays_here(home));
     let _ = fs::remove_file(&path);
     let said = result.map_err(|f| f.text())?.segs.iter().map(|(_, t)| t.trim()).collect::<Vec<_>>().join(" ");
     let said = clean(said.trim(), "");

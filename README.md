@@ -205,6 +205,17 @@ fixes and open points. Wisply first boils the log down to your messages, edits, 
 reads a fraction of it and does not repeat notes it already has. Search works by words and meaning, in any language. Everything stays in one SQLite file in
 `~/.wisply/memory`; keys and passwords are cut out before anything is stored.
 
+### Nothing you did is lost
+
+Every chat with its code and pictures, every code mode script with what it printed (failed ones too) and every saved
+output goes into one packed file that only grows. Claude Code removes its transcripts after 30 days; the copy stays.
+Measured on 854 real chat files with their pictures (859 MB): 156 MB packed, 82 % less, and every file came back byte
+for byte, apart from the passwords and keys that are cut out.
+`wisply archive find "<words>"` searches it, `wisply archive get <n>` gives a file back whole, and when a `recall`
+finds no note, matches from the archive are shown with it. Passwords and keys are cut out first. It stays on this PC
+(`wisply archive move <folder>` picks another disk, `wisply archive pack` packs at once what otherwise shrinks in the
+background, `wisply config archive off` stops keeping).
+
 ### Images and video
 
 <p align="center">
@@ -332,11 +343,16 @@ crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
    stand in its code. Wisply asks the code map and searches the files with all of them, and gives back the file names,
    the code of the best places with the short functions they call, and what the other files are for. The helper answers
    or names what to look for next, at most three times. A third helper checks the first answer against the code of its
-   places. Where the two name different places or the third one doubts, Sonnet decides: it reads both answers, the code
+   places, and the answer stands when it fits. If that settles nothing, Sonnet decides: it reads both answers, the code
    of their places and only the names of the rest. At a usage limit scout lists the closest names of the code map and
    says so. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
    past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
    carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
+
+Claude Code takes seconds to start and answers at once when it runs. So while you work on code, Wisply keeps up to three
+helpers ready: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB
+of memory to spare. One that waits costs nothing, each works for one question, and all have the sign-in of the one who
+asks. `wisply config scout_ready off` turns that off.
 
 With `--dir <folder>` the search stays in that folder. Asked from outside of a project, scout takes the project that the
 question names and puts `in <folder>:` above the answer.
@@ -349,10 +365,10 @@ steps in one call. `wisply tokens` counts the answers and estimates the round tr
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 98
 questions about code (30 hard ones about Wisply, 24 about ripgrep, 44 that were never used to improve scout) a right
-place was in the answer 97 times: 30 of 30, 24 of 24 and 43 of 44. That took 9.1 s (median, nine of ten under 17 s) and
-$0.015 on average; Sonnet was needed for one question in four and is most of the cost. Your AI reads only the answer,
-about 430 tokens. In 298 searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9
-calls. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+place was in the answer 94 times: 29 of 30, 23 of 24 and 42 of 44. That took 6.6 s (median, nine of ten under 17 s) and
+$0.013 on average; Sonnet was needed for one question in five. Your AI reads only the answer, about 330 tokens. In 298
+searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9 calls. A code map answer
+takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
 took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first (6.1.0, one helper).
 
 ### The window
@@ -803,14 +819,32 @@ one at a time and never during a game; a pinned one stays (`wisply config agents
 - Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
   `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
   (`wisply config agents_notify off`) and appear on the phone feed.
-- Agents on the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address) in the phone browser; it pairs once and shows the same Agents page as `wisply ui`. Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
+- On the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
+  it pairs once. Four tabs, all in the browser, no app needed:
+  - **Sessions**: the Agents page of `wisply ui`, with answers, a new task in any of your projects, and reading aloud.
+  - **Questions**: when Claude Code asks for a permission or has a question, it shows up here too, with the exact command
+    or change. Allow, always allow, deny and say what to do instead, or pick an answer. The dialog on the PC stays
+    usable, whoever answers first wins, and only an exact yes allows something. Keys are masked. Without a paired phone
+    nothing leaves the session; `wisply config phone_permit off` turns it off. Plans (`ExitPlanMode`) are answered on
+    the PC only: a hook there would switch off Claude Code's own plan view.
+  - **Screen**: see the PC, tap, drag, scroll, zoom, or use the phone as a touchpad and keyboard; lock, volume, media,
+    restart (asks twice) and the programs in `phone_apps`.
+  - **Files**: your Downloads, Desktop, Documents, Pictures and projects. Look at a file, save it on the phone, or send
+    files to the PC (`Downloads/Wisply`, or the open folder), up to 1 GB, never over a file that is there. Hidden files,
+    keys and Wisply's own folder are left out.
+  - Every text field has a microphone: the PC writes down what you say (the same speech-to-text as `wisply watch`), you
+    read it and send it. Browsers give a page the microphone only over HTTPS (a relay, or `tailscale serve`); without
+    it the phone's own recorder hands over the recording.
+- Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
 - Phone API: `wisply mobile pair [--name handy]` shows a QR code (and a PNG) for the Wisply app; `mobile list`,
   `mobile revoke <name>`, `mobile status`, `mobile off`. The server answers only on `127.0.0.1` and Tailscale
   addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`; `phone_bind` can add more of those, never `0.0.0.0`), port
   `phone_port` (47841). Every call needs the device token (`Authorization: Bearer`), 20 requests per second per token;
   without a valid token the answer is always `401`. The pairing code works once for 10 minutes; only a hash of
   each token is stored. Endpoints: `GET /v1/agents`, `/v1/agents/{id}`, `/v1/status`, `/v1/events` (server-sent
-  events), `POST /v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/pair`.
+  events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
+  `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
+  `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.
 
 ## The numbers
 
@@ -1152,7 +1186,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
+memory database, the archive (`kept\`), your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and

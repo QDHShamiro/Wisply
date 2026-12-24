@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 ## [6.1.1] - 2026-12-23
 
@@ -45,12 +50,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
   names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
   map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
-  the ten closest files. On 98 questions a right place is in the answer 97 times. On the 30 hard ones about
-  Wisply itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 9.1 s (median) and
-  $0.015, with 6.1.0 the hard ones took 5.2 s and $0.004: it asked one helper.
-- Two helpers (Haiku) now answer a `wisply scout` question at the same time. What they agree on is taken together. A third
-  one checks the first answer against the code of its places meanwhile. Sonnet decides where the two name different
-  places or the third one doubts; it reads both answers, the code of their places and only the names of the rest.
+  the ten closest files. On 98 questions a right place is in the answer 94 times. On the 30 hard ones about Wisply
+  itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 6.6 s (median) and $0.013; the
+  one helper of 6.1.0 took 5.2 s and $0.004.
+- Two helpers (Haiku) now answer a `wisply scout` question at the same time. A third one checks the first answer against
+  the code of its places as soon as it is there, and when it fits, nobody waits for more. Sonnet decides only when that
+  settles nothing; it reads both answers, the code of their places and only the names of the rest.
+- While you work on code, Wisply keeps up to three helpers ready, so that `wisply scout` does not wait for Claude Code to
+  start: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB of
+  memory to spare. A helper that waits costs nothing. `wisply config scout_ready off` turns it off.
+- `wisply scout` and the code map read the file list, the ignored files and the last commit from the git folder
+  themselves. Starting git for each took up to a second on a busy PC.
 - Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
   answer. Before, it only failed.
 - The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,
@@ -134,9 +144,22 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
+- The phone page does what needed the app so far, in the browser of any phone: `wisply mobile pair` prints the link.
+  - Permissions and questions of Claude Code show up on the phone with the exact command or change. Allow, always allow,
+    deny with a word on what to do instead, or pick an answer. The dialog on the PC stays usable and whoever answers
+    first wins (`wisply config phone_permit off` turns it off).
+  - The screen of the PC with tap, drag, scroll and zoom, a touchpad, a keyboard, and lock, volume and media buttons.
+  - Files both ways, up to 1 GB, going on after a gap in the connection: your own folders and projects, without hidden
+    and secret files.
+  - Speak instead of typing: the PC writes it down, you send it. Answers can be read aloud.
+  - A new task in one of your projects.
 
 ### Changed
 
+- The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
+  back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
+  Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
+  316 MB after 200 seconds; a page is back in 0.5 to 1.7 seconds.
 - `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
   `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
@@ -155,6 +178,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
+  computer speaks.
+- `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
+  showed before, whose answers the browser had already let go.
 - The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
   own priority at the start stayed at normal.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
@@ -181,6 +208,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
   program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
   not paused by a full disk any more, because it holds the lock of the repository while it waits.
+- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service first.
 
 ## [6.1.0] - 2026-12-23
 

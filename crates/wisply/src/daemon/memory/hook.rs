@@ -166,10 +166,20 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
     let tests = (!resumed).then(|| crate::webtest::start_line(&d.home, Path::new(&cwd))).flatten();
-    let parts: Vec<String> = [cleared, Some(text), folder, tests, coach, lean, rules, crate::update::notice(&d.home)]
-        .into_iter()
-        .flatten()
-        .collect();
+    let parts: Vec<String> = [
+        cleared,
+        Some(text),
+        folder,
+        tests,
+        coach,
+        lean,
+        crate::archive::start_line(&d.home),
+        rules,
+        crate::update::notice(&d.home),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     Ok(parts.join("\n"))
 }
 
