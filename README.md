@@ -1043,6 +1043,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |

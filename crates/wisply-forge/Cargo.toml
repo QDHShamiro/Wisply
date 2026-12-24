@@ -1,0 +1,26 @@
+[package]
+name = "wisply-forge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Wisply Forge: text to game-ready 3D models (GLB, FBX, OBJ, STL, 3MF)"
+
+[dependencies]
+flate2.workspace = true
+png = "0.18"
+rayon = "1"
+image.workspace = true
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[build-dependencies]
+winresource.workspace = true
+
+[lib]
+name = "wisply_forge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wisply-forge"
+path = "src/main.rs"
