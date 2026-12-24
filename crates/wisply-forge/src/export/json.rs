@@ -56,7 +56,7 @@ pub fn esc(s: &str) -> String {
 pub fn parse(s: &str) -> Result<J, String> {
     let b = s.as_bytes();
     let mut i = 0;
-    let v = val(b, &mut i)?;
+    let v = val(b, &mut i, 0)?;
     ws(b, &mut i);
     if i != b.len() {
         return Err(format!("trailing data at {i}"));
@@ -70,7 +70,10 @@ fn ws(b: &[u8], i: &mut usize) {
     }
 }
 
-fn val(b: &[u8], i: &mut usize) -> Result<J, String> {
+fn val(b: &[u8], i: &mut usize, depth: usize) -> Result<J, String> {
+    if depth > 200 {
+        return Err("JSON nests too deep".into());
+    }
     ws(b, i);
     let Some(&c) = b.get(*i) else {
         return Err("unexpected end".into());
@@ -92,7 +95,7 @@ fn val(b: &[u8], i: &mut usize) -> Result<J, String> {
                     return Err(format!("':' expected at {i}"));
                 }
                 *i += 1;
-                v.push((k, val(b, i)?));
+                v.push((k, val(b, i, depth + 1)?));
                 ws(b, i);
                 match b.get(*i) {
                     Some(b',') => *i += 1,
@@ -113,7 +116,7 @@ fn val(b: &[u8], i: &mut usize) -> Result<J, String> {
                 return Ok(J::Arr(v));
             }
             loop {
-                v.push(val(b, i)?);
+                v.push(val(b, i, depth + 1)?);
                 ws(b, i);
                 match b.get(*i) {
                     Some(b',') => *i += 1,

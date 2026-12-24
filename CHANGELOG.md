@@ -63,6 +63,8 @@ nobody used for 14 days; with all of them left in, 7.0 needs as many tokens as 6
 - Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
   `use NAME at x y z` places it in a new scene. Finished models are never deleted.
 - Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
+- Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
+  colors and textures. Damaged files give a message instead of a crash.
 - The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
   below the new one.
 - `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of
