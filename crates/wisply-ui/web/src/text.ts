@@ -41,7 +41,7 @@ export const T = {
     none: "No projects yet. Wisply fills this as Claude works.",
     more: (n: number) => `Show ${n.toLocaleString("en-US")} more`,
     counts: (notes: number, todos: number, sessions: number) =>
-      [`${notes} notes`, todos ? `${todos} open to-dos` : "", `${sessions} sessions`].filter(Boolean),
+      [notes === 1 ? "1 note" : `${notes} notes`, todos ? (todos === 1 ? "1 open to-do" : `${todos} open to-dos`) : "", sessions === 1 ? "1 session" : `${sessions} sessions`].filter(Boolean),
   },
   project: {
     tabs: { notes: "Notes", todos: "To-dos", sessions: "Sessions", graph: "Graph" },
@@ -664,7 +664,7 @@ export const T = {
   learning: {
     title: "Learning now",
     off: "Learning from sessions is off.",
-    idle: (queued: number) => (queued ? `${queued} sessions wait to be learned` : "Nothing waits to be learned."),
+    idle: (queued: number) => (queued ? (queued === 1 ? "1 session waits to be learned" : `${queued} sessions wait to be learned`) : "Nothing waits to be learned."),
     now: (part: number, via: string) => `part ${part || 1}${via ? ` · ${via}` : ""}`,
     added: (n: number) => (n === 1 ? "1 new note" : `${n} new notes`),
     nothing: (n: number) => (n === 1 ? "1 chat read, nothing new in it" : `${n} chats read, nothing new in them`),

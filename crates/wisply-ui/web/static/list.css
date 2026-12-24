@@ -10,7 +10,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .listing .filters { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .listing .filters input[type="search"] { width: 240px; }
 
-.work { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; font-size: 12.5px; }
+.work { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-height: 64px; overflow: hidden; margin: 4px 0 6px; font-size: 12.5px; }
 .work .label { color: var(--muted); font-weight: 500; margin-right: 2px; }
 .work .run { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; padding: 3px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
 .work .run > * { flex: none; white-space: nowrap; }
