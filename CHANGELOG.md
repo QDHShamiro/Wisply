@@ -10,8 +10,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14
-and 26 %), 54 of 54 answers right instead of 52. On the 17 of them never used while building it: 29 % and 15 %. That holds after
-`wisply setup` or `wisply lean` has left out the skills, connectors and tools nobody used for 14 days.
+and 26 %), 54 of 54 answers right instead of 52. On the 17 of them never used while building it: 29 % and 15 %. That holds
+after `wisply setup` or `wisply lean` has left out the tools and skills of Claude Code nobody used for 14 days; with all of
+them left in, 7.0 needs as many tokens as 6.1. Time was not compared. Details: `docs/numbers.md`.
 
 ### Added
 
