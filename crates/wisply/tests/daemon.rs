@@ -598,18 +598,18 @@ fn quick_single_calls_bring_the_code_mode_tip_every_time() {
         home.run_as(sid, args).1.contains(tip)
     };
     assert!(!(1..=6).any(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)));
-    assert!(!(1..=6).any(|_| home.run(&["wait", "1"]).1.contains(tip)), "one chain is one step");
-    let said: Vec<bool> = (1..=6).map(|_| apart("s", &["wait", "1"])).collect();
+    assert!(!(1..=6).any(|_| home.run(&["wait", "1ms"]).1.contains(tip)), "one chain is one step");
+    let said: Vec<bool> = (1..=6).map(|_| apart("s", &["wait", "1ms"])).collect();
     assert_eq!(said, vec![false, false, true, false, false, true]);
     let Some(token) = wisply_proto::key_token(&home.0) else { panic!("no key") };
     let mark = json!({"token": token, "argv": ["codemode", "mark"], "sid": "cm"}).to_string();
-    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1"])));
+    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1ms"])));
     let Ok(reply) = wisply_proto::exchange_once(&home.0, mark.as_bytes()) else { panic!("no daemon") };
     let reply: Value = serde_json::from_slice(&reply).unwrap();
     assert_eq!(reply["out"], "ok");
-    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1"])));
-    let ui: Vec<bool> = (0..3).map(|_| apart("ui", &["wait", "1"])).collect();
+    assert!(!(1..=2).any(|_| apart("cm", &["wait", "1ms"])));
+    let ui: Vec<bool> = (0..3).map(|_| apart("ui", &["wait", "1ms"])).collect();
     assert_eq!(ui, vec![false, false, true]);
     assert_eq!(home.run(&["config", "codemode", "off"]).0, 0);
-    assert!(!(1..=8).any(|_| home.run_as("off", &["wait", "1"]).1.contains(tip)));
+    assert!(!(1..=8).any(|_| home.run_as("off", &["wait", "1ms"]).1.contains(tip)));
 }

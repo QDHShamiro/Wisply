@@ -38,7 +38,10 @@ pub fn spec(c: &Call) -> Result<Map<String, Value>, Fail> {
     Ok(s)
 }
 
-/// `1500`, `300ms`, `2s` or `1.5 min` in milliseconds.
+/// Nobody waits for two milliseconds: a bare number this small counts seconds, as `sleep 2` does.
+const SECONDS_BELOW: f64 = 100.0;
+
+/// `1500`, `300ms`, `2s`, `2` or `1.5 min` in milliseconds.
 fn span_ms(text: &str) -> Option<u64> {
     let low = text.to_lowercase();
     let m = TIME.captures(&low)?;
@@ -47,6 +50,7 @@ fn span_ms(text: &str) -> Option<u64> {
         Some("s" | "sec" | "second" | "seconds") => 1000.0,
         Some("m" | "min" | "minute" | "minutes") => 60_000.0,
         Some("h") => 3_600_000.0,
+        None if n < SECONDS_BELOW => 1000.0,
         _ => 1.0,
     };
     Some((n * unit) as u64)
@@ -183,6 +187,9 @@ mod tests {
         assert_eq!(spec(&call_of(&["wait", "css:.ok"])).unwrap()["css"], ".ok");
         assert_eq!(spec(&call_of(&["wait", "e12"])).unwrap()["ref"], "e12");
         for (word, ms) in [("1500", 1500), ("300ms", 300), ("2s", 2000), ("1.5s", 1500), ("1 min", 60_000)] {
+            assert_eq!(spec(&call_of(&["wait", word])).unwrap()["ms"], ms, "{word}");
+        }
+        for (word, ms) in [("2", 2000), ("0", 0), ("99", 99_000), ("100", 100), ("50ms", 50)] {
             assert_eq!(spec(&call_of(&["wait", word])).unwrap()["ms"], ms, "{word}");
         }
         assert_eq!(spec(&call_of(&["wait", "3s", "--gone"])).unwrap()["text"], "3s");
