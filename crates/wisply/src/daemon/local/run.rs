@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::conf::{self, Settings, index, settings};
 use super::plan::{self, Budget, Live};
 use super::state::{self, Slot, State};
-use super::{Kind, Why, get, sys};
+use super::{Kind, Why, fill, get, sys};
 use crate::daemon::game;
 
 const START_WAIT: Duration = Duration::from_secs(30);
@@ -301,6 +301,7 @@ pub fn start(home: PathBuf) {
         loop {
             thread::sleep(CHECK);
             let _ = std::panic::catch_unwind(|| tick(&home));
+            fill::tick(&home);
         }
     });
 }
@@ -320,6 +321,11 @@ pub fn status(home: &Path) -> String {
     let lines = super::KINDS
         .into_iter()
         .map(|kind| {
+            if kind == Kind::Embed
+                && let Some(how) = fill::progress(home)
+            {
+                return format!("embed: loads in the background, {how} (wisply local rm stops it)");
+            }
             if !get::installed(home, kind) {
                 return format!("{}: not installed (wisply local get)", kind.label());
             }
@@ -360,6 +366,7 @@ pub fn wipe(home: &Path, yes: bool) -> Result<String, String> {
     if !yes {
         return Ok(format!("local: would delete {} ({size} MB), run again with --yes", dir.display()));
     }
+    fill::call_off(home);
     stop_all(home);
     fs::remove_dir_all(&dir).map_err(|e| format!("cannot delete {} ({e})", dir.display()))?;
     Ok(format!("local: deleted {} ({size} MB)", dir.display()))

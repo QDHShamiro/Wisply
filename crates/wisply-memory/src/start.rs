@@ -58,6 +58,13 @@ impl Store {
         rows.collect()
     }
 
+    /// The projects with at least this many notes.
+    pub fn projects_from(&self, notes: i64) -> rusqlite::Result<Vec<String>> {
+        let mut stmt =
+            self.db.prepare("select project from notes where project != '' group by project having count(*) >= ?1")?;
+        stmt.query_map([notes], |r| r.get(0))?.collect()
+    }
+
     pub fn sessions(&self, project: &str, limit: usize) -> rusqlite::Result<Vec<Session>> {
         let mut sql = String::from(SESSIONS);
         if !project.is_empty() {

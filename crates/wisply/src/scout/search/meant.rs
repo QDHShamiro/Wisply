@@ -8,17 +8,22 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::called::PLAIN;
 use super::{Search, Shown, block, cut, header};
 
 /// Files taken from one answer of the map, files in the list, and names of one file.
 const TAKEN: usize = 16;
 const FILES: usize = 48;
 const NAMES: usize = 4;
+/// So many of the first files say what else they define, in so many characters each: the map often finds the right
+/// file and the wrong function of it.
+const MORE_FILES: usize = 10;
+const MORE_CHARS: usize = 400;
 /// How much the first places of an answer count above the next ones; a small number counts them much more.
 const EVEN: usize = 3;
 /// Room for the code of the closest places and for the list, in characters.
 const CODE_ROOM: usize = 9_000;
-const LIST_ROOM: usize = 8_000;
+const LIST_ROOM: usize = 10_500;
 /// Lines shown of one place.
 const LINES: usize = 40;
 const FILE_CHARS: usize = 140;
@@ -94,6 +99,24 @@ fn doc(lines: &[String], at: usize) -> String {
     sentence(&below.map(String::as_str).collect::<Vec<_>>(), NAME_CHARS)
 }
 
+/// The functions of a file that are not `told` yet, by name, without its tests.
+fn others(lines: &[String], told: &[&str]) -> String {
+    let code = lines.iter().take_while(|l| !l.starts_with("mod tests {") && !l.starts_with("mod test {"));
+    let mut names: Vec<&str> = Vec::new();
+    let mut chars = 0;
+    for name in code.filter(|l| block::is_function(l)).filter_map(|l| block::name(l)) {
+        if told.contains(&name) || names.contains(&name) || PLAIN.contains(&name) {
+            continue;
+        }
+        chars += name.chars().count() + 1;
+        if chars > MORE_CHARS {
+            break;
+        }
+        names.push(name);
+    }
+    names.join(" ")
+}
+
 impl Search {
     /// What the map found, asked in several ways: the code of the best `most` places that was not shown yet, then all
     /// names by file.
@@ -132,7 +155,8 @@ impl Search {
         if shown.is_empty() { names } else { format!("{}\n\n{names}", self.with_called(&shown)) }
     }
 
-    /// `path  (what the file is for)` and below it `line name — what it does`, the file of the best place first.
+    /// `path  (what the file is for)` and below it `line name — what it does`, the file of the best place first. The
+    /// first files name their other functions too.
     fn named(&mut self, near: &[Near]) -> String {
         let mut files: Vec<(&str, Vec<&Near>)> = Vec::new();
         for place in near {
@@ -142,7 +166,7 @@ impl Search {
             }
         }
         let mut out = String::new();
-        for (path, places) in files.into_iter().take(FILES) {
+        for (i, (path, places)) in files.into_iter().take(FILES).enumerate() {
             let lines = match self.files.iter().position(|f| f == path) {
                 Some(file) => self.lines(file),
                 None => &[],
@@ -152,11 +176,19 @@ impl Search {
             if !says.is_empty() {
                 let _ = write!(part, "  ({says})");
             }
-            for place in places.into_iter().take(NAMES) {
+            for place in places.iter().take(NAMES) {
                 let at = place.line.wrapping_sub(1);
                 let says = if at < lines.len() { doc(lines, at) } else { String::new() };
                 let says = if says.is_empty() { says } else { format!(" — {says}") };
                 let _ = write!(part, "\n  {} {}{says}", place.line, place.name);
+            }
+            if i < MORE_FILES {
+                let last = |place: &&Near| place.name.rsplit(['.', ':']).next().unwrap_or_default().to_string();
+                let told: Vec<String> = places.iter().take(NAMES).map(last).collect();
+                let more = others(lines, &told.iter().map(String::as_str).collect::<Vec<_>>());
+                if !more.is_empty() {
+                    let _ = write!(part, "\n  also: {more}");
+                }
             }
             if out.chars().count() + part.chars().count() > LIST_ROOM {
                 break;

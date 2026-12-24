@@ -1,12 +1,14 @@
 mod agents;
-pub(crate) mod auto;
 mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+mod doubles;
+mod extras;
 pub(crate) mod firefox;
 pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
+mod merge;
 mod migrate;
 pub(crate) mod models;
 pub(crate) mod place;
@@ -94,7 +96,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         return models_only(&args[at + 1..]);
     }
     if first == "setup" && flag("--undo") {
-        return undo(home);
+        return answer("--undo", undo(home));
+    }
+    if let Some(at) = args.iter().position(|a| a == "--off") {
+        return answer("--off", doubles::command(home, &args[at + 1..]));
     }
     let global = flag("--register") || wisply_proto::home_var().is_none();
     if first == "setup"
@@ -109,8 +114,12 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         "install" => install(home, args.get(1).map(String::as_str).unwrap_or(""), global),
         _ => setup(
             home,
-            flag("--manual"),
-            flag(APP),
+            Wants {
+                manual: flag("--manual"),
+                app: flag(APP),
+                search: !flag("--no-search"),
+                phone: !flag("--no-phone"),
+            },
             global,
             args.iter().skip(1).find(|a| !a.starts_with("--")).map(String::as_str),
         ),
@@ -153,47 +162,43 @@ fn from_release(home: &Path, args: &[String]) -> Option<ExitCode> {
     }
 }
 
-fn undo(home: &Path) -> ExitCode {
-    match backup::undo(home) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("wisply setup --undo: {e}");
-            ExitCode::from(1)
-        }
-    }
-}
-
-fn compact_only(rest: &[String]) -> ExitCode {
-    let size: Vec<String> = rest.iter().take(1).cloned().collect();
-    match compact::command(&claude_env::settings_file(), &size) {
+fn answer(what: &str, done: Result<String, String>) -> ExitCode {
+    match done {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("wisply setup --compact: {e}");
+            eprintln!("wisply setup {what}: {e}");
             ExitCode::from(1)
         }
     }
+}
+
+fn undo(home: &Path) -> Result<String, String> {
+    let Some(done) = backup::undo(home)? else { return Ok("nothing to undo, there is no setup backup".to_string()) };
+    let mut lines = done.lines.clone();
+    lines.extend(extras::undo(home, &done.did));
+    done.finish();
+    if lines.is_empty() {
+        lines.push("everything was back already".to_string());
+    }
+    if done.left > 0 {
+        lines.push(format!("{} earlier setup(s) can be undone too: run it again", done.left));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn compact_only(rest: &[String]) -> ExitCode {
+    let size: Vec<String> = rest.iter().take(1).cloned().collect();
+    answer("--compact", compact::command(&claude_env::settings_file(), &size))
 }
 
 fn models_only(rest: &[String]) -> ExitCode {
     if rest.first().is_some_and(|a| a == "hook") {
         return legacy_lock::hook();
     }
-    match models::command(&claude_env::settings_file(), rest) {
-        Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("wisply setup --models: {e}");
-            ExitCode::from(1)
-        }
-    }
+    answer("--models", models::command(&claude_env::settings_file(), rest))
 }
 
 fn refresh(home: &Path, global: bool) -> Result<(Option<String>, std::path::PathBuf, bool), String> {
@@ -257,9 +262,11 @@ impl Browsers {
     }
 }
 
-/// The files setup may change outside its own folder; they are copied before a change (`setup --undo`).
-fn watched(apps: &[&str]) -> Vec<PathBuf> {
+/// The files setup may change outside its own folder, and what lean remembers about them; they are copied before a
+/// change (`setup --undo`).
+fn watched(home: &Path, apps: &[&str]) -> Vec<PathBuf> {
     let mut files = vec![claude_env::settings_file(), claude::memory_file(), claude::agents_file()];
+    files.push(crate::daemon::lean::state_file(home));
     files.extend(crate::update::plugin_files());
     files.extend(apps.iter().flat_map(|name| agents::files(name)));
     files
@@ -361,10 +368,20 @@ fn selftest(home: &Path, exe: &Path) {
     let _ = installed(home, exe, &["stop"]);
 }
 
-fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
+/// What the user left on; `--manual` only copies and registers.
+struct Wants {
+    manual: bool,
+    app: bool,
+    search: bool,
+    phone: bool,
+}
+
+fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Result<(), String> {
+    let manual = wants.manual;
     let full = global && !manual;
     let apps = if full { agents::found() } else { Vec::new() };
-    let snap = backup::Snapshot::take(if full { watched(&apps) } else { Vec::new() });
+    let mut snap = backup::Snapshot::take(if full { watched(home, &apps) } else { Vec::new() });
+    let mut extras = extras::Extras::default();
     let old = wisply_proto::old_home();
     let moved = migrate::from_old(home, &old).map_err(|e| format!("could not copy {}: {e}", old.display()))?;
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
@@ -416,7 +433,7 @@ fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&st
             println!("the Wisply hooks of Claude Code start without a shell from the next session on");
         }
         let _ = installed(home, &exe, &["status"]);
-        if let Some(line) = crate::daemon::sync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
@@ -425,6 +442,7 @@ fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&st
         if full {
             claude_code(&file, home);
             ai_apps(&apps, &exe);
+            extras.save(home);
         }
     } else {
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
@@ -438,9 +456,9 @@ fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&st
     {
         println!("{access}");
     }
-    match snap.keep(home) {
+    match snap.keep(home, &[]) {
         Ok(Some((dir, n))) => {
-            println!("copied the {n} changed files to {} first ({})", dir.display(), backup::UNDO_HINT)
+            println!("copied the {n} changed files to {} first ({} puts them back)", dir.display(), backup::UNDO)
         }
         Ok(None) => {}
         Err(e) => println!("{e}"),
@@ -465,11 +483,22 @@ fn setup(home: &Path, manual: bool, app: bool, global: bool, browser: Option<&st
         println!("{line}");
     }
     if full {
-        if !app {
+        if !wants.app {
             selftest(home, &exe);
         }
         println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
         now = Browsers::now(home, &exe);
+        if wants.search {
+            extras.search(home);
+        }
+        if wants.phone {
+            extras.phone(home);
+        }
+        extras.doubles();
+        if let Err(e) = snap.keep(home, &extras.did) {
+            println!("{e}");
+        }
+        extras.show();
     }
     let (ready, dark) = (now.opens_pages(), crate::daemon::no_screen());
     if ready {
@@ -612,7 +641,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
-        if let Some(line) = crate::daemon::unsync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         #[cfg(windows)]

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::thread;
 
@@ -85,7 +85,7 @@ pub fn fnmatch(name: &str, glob: &str) -> bool {
 }
 
 fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["ls-files", "-z", "-co", "--exclude-standard", "."]);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
     crate::v2::hide(&mut cmd);

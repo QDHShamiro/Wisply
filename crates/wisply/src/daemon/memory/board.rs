@@ -391,6 +391,9 @@ fn unlearn(d: &Daemon, c: &Call) -> Result<Value, Fail> {
 }
 
 pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
+    if c.pos.first().is_some_and(|w| w == "headroom") && c.on("text") {
+        return super::room::text(&d.home, c.pos.get(1).map_or(super::room::DEFAULT_SPAN, String::as_str));
+    }
     if let Some(out) = super::listview::board(d, ctx, c).or_else(|| super::seen::board(d, c)) {
         return Ok(out?.to_string());
     }

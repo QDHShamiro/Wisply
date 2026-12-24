@@ -1,6 +1,6 @@
 ---
 name: anti-ai-slop
-description: Makes sites, apps, documents, texts, images and videos that do not look AI-made, checked with `wisply slop`. Use to build or rework a page, UI, report, deck, sheet, README, mail or post, for "deslop", "looks generic", "KI-Look weg", "klingt nach ChatGPT", and for launch checks (app security, leaked keys, Supabase or Firebase rules, slow sites).
+description: Makes sites, apps, documents, texts and images that do not look AI-made, checked with `wisply slop`. Use to build or rework a page, UI, report, deck, README, mail or post, for "deslop", "looks generic", "klingt nach ChatGPT", and for launch checks (security, leaked keys, slow sites).
 ---
 
 # Anti AI slop

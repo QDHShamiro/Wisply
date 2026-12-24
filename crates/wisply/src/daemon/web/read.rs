@@ -80,7 +80,7 @@ pub fn read(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         && let Some(page) = github::parse(one)
     {
         match github::read(&d.home, &page) {
-            Ok(text) => return Ok(capped(d, ctx, &text, "read", None, chars)),
+            Ok(text) => return Ok(kept_page(d, ctx, &text, one, chars)),
             Err(e) => lead = format!("! github: {} (read the page instead)\n", e.text()),
         }
     }
@@ -121,7 +121,22 @@ fn read_one(
         text = super::focus::focus(d, &page.title, &text, q);
     }
     let top = format!("[read] {} - {} ({})", head(&page.title, 70), head(&page.place, 90), page.how);
-    Ok(capped(d, ctx, &format!("{top}\n{text}"), "read", None, chars))
+    Ok(kept_page(d, ctx, &format!("{top}\n{text}"), &page.place, chars))
+}
+
+/// A page longer than the cap is also kept with the outputs, so `wisply more --search` finds it later.
+fn kept_page(d: &Daemon, ctx: &mut Ctx, full: &str, what: &str, chars: usize) -> String {
+    let shown = capped(d, ctx, full, "read", None, chars);
+    if full.chars().count() <= chars {
+        return shown;
+    }
+    let what: String = what.chars().take(160).collect();
+    match crate::kept::keep_text(&d.home, full, "read", &what, &ctx.cwd, &ctx.sid, shown.chars().count()) {
+        Some(r) => {
+            format!("{shown}\nthe whole page: wisply more {r} --grep \"word\", or wisply more --search \"words\"")
+        }
+        None => shown,
+    }
 }
 
 fn gated(got: &Got) -> bool {
@@ -168,7 +183,7 @@ fn browser(d: &Daemon, ctx: &mut Ctx, url: &str, c: &Call, chars: usize, why: &s
         body = super::focus::focus(d, url, &body, q);
     }
     let top = format!("[read] {} (in the browser: {})", head(url, 90), head(why, 120));
-    Ok(capped(d, ctx, &format!("{top}\n{body}"), "read", None, chars))
+    Ok(kept_page(d, ctx, &format!("{top}\n{body}"), url, chars))
 }
 
 pub struct Fetched {

@@ -7,6 +7,9 @@ const OUTLINE_MAX: usize = 60;
 const OUTLINE_MIN: usize = 3;
 const RUN_MIN: usize = 3;
 const LINE_MAX: usize = 100;
+/// A longer line in a shown part is minified text or data, not code.
+const PART_LINE_MAX: usize = 300;
+const GAP_NAMES: usize = 8;
 const CUT_MAX_SHARE: usize = 60;
 pub const BIG_LINES: usize = 150;
 /// A file up to this size stays whole: nearly every outline of a smaller one was followed by reading the file.
@@ -39,8 +42,12 @@ pub fn stays_whole(path: &str, content: &str) -> bool {
 }
 
 fn clip(line: &str) -> String {
+    clip_to(line, LINE_MAX)
+}
+
+fn clip_to(line: &str, max: usize) -> String {
     let t = line.trim_end();
-    if t.chars().count() <= LINE_MAX { t.to_string() } else { t.chars().take(LINE_MAX).collect::<String>() + "..." }
+    if t.chars().count() <= max { t.to_string() } else { t.chars().take(max).collect::<String>() + "..." }
 }
 
 fn shape(line: &str) -> String {
@@ -57,14 +64,17 @@ fn shape(line: &str) -> String {
 
 pub fn whole_outline(content: &str) -> Vec<String> {
     let lines: Vec<&str> = content.lines().collect();
-    outline(&lines, 0, 0)
+    outline(&lines, 0, lines.len())
 }
 
-fn outline(lines: &[&str], head: usize, tail: usize) -> Vec<String> {
+/// What the lines `[from, to)` define, with the line numbers of the file.
+fn outline(lines: &[&str], from: usize, to: usize) -> Vec<String> {
     let hits: Vec<(usize, &str)> = lines
         .iter()
         .enumerate()
-        .filter(|(i, l)| *i >= head && *i + tail < lines.len() && OUTLINE.is_match(l))
+        .take(to)
+        .skip(from)
+        .filter(|(_, l)| OUTLINE.is_match(l))
         .map(|(i, l)| (i + 1, l.trim()))
         .collect();
     let mut out = Vec::new();
@@ -114,7 +124,7 @@ pub fn cut_view(content: &str, name: &str) -> Option<String> {
     if total < BIG_LINES {
         return None;
     }
-    let outline = outline(&lines, HEAD, TAIL);
+    let outline = outline(&lines, HEAD, total - TAIL);
     if outline.len() < OUTLINE_MIN && !outline.iter().any(|o| o.split(':').next().is_some_and(|h| h.contains('-'))) {
         return None;
     }
@@ -137,9 +147,70 @@ pub fn cut_view(content: &str, name: &str) -> Option<String> {
     (out.len() * 100 < content.len() * CUT_MAX_SHARE).then_some(out)
 }
 
+/// The parts of a handwritten file that fit what the agent is after, as they stand in the file, and at each gap what
+/// was left out there. `numbered`: the tool counts the lines of its answer, so its numbers are not those of the file.
+pub fn fit_view(content: &str, words: &[String], cap: usize, name: &str, numbered: bool) -> Option<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let parts = wisply_squeeze::fitting(&lines, words, cap)?;
+    let counted =
+        if numbered { " The numbers on the left count this view, the real ones stand at each gap." } else { "" };
+    let mut out = format!(
+        "[wisply] {} lines (~{} tokens), shown are the parts that fit the task.{counted} For another part: Read with offset/limit or Grep. Whole text: Read it again, or wisply more {name}.\n",
+        lines.len(),
+        content.len() / 4
+    );
+    let mut at = 0;
+    for (from, to) in parts {
+        if from > at {
+            out.push_str(&gap(&lines, at, from));
+        }
+        for line in &lines[from..to] {
+            out.push_str(&clip_to(line, PART_LINE_MAX));
+            out.push('\n');
+        }
+        at = to;
+    }
+    if at < lines.len() {
+        out.push_str(&gap(&lines, at, lines.len()));
+    }
+    (out.len() * 100 < content.len() * CUT_MAX_SHARE).then_some(out)
+}
+
+fn gap(lines: &[&str], from: usize, to: usize) -> String {
+    let mut names = outline(lines, from, to);
+    let more = names.len().saturating_sub(GAP_NAMES);
+    names.truncate(GAP_NAMES);
+    let more = if more > 0 { format!(" | {more} more") } else { String::new() };
+    let named = if names.is_empty() { String::new() } else { format!(": {}{more}", names.join(" | ")) };
+    format!("... lines {}-{to} left out{named}\n", from + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fitting_function_stays_word_for_word_and_gaps_name_the_rest() {
+        let mut body = String::from("//! Orders.\n\n");
+        for i in 0..150 {
+            let what = ["load", "store", "print", "count", "check"][i % 5];
+            body.push_str(&format!(
+                "fn {what}_{i}(input: &str) -> usize {{\n    let total = input.len() + {i};\n    total\n}}\n\n"
+            ));
+        }
+        let wanted =
+            "fn refund(order: &Order) -> Money {\n    // coupons are lost here\n    order.paid - order.fee\n}\n";
+        body.insert_str(body.find("fn load_75").unwrap(), &format!("{wanted}\n"));
+        let words = ["refund".to_string(), "coupons".to_string()];
+        let view = fit_view(&body, &words, 2000, "hr-1", true).unwrap();
+        assert!(view.contains(wanted), "{view}");
+        assert!(view.contains("numbers on the left") && view.contains("wisply more hr-1"), "{view}");
+        let from = body[..body.find("fn refund").unwrap()].lines().count();
+        assert!(view.contains(&format!("-{from} left out: L")), "the gap ends right before the part: {view}");
+        assert!(!fit_view(&body, &words, 2000, "hr-1", false).unwrap().contains("numbers on the left"));
+        assert!(fit_view(&body, &["nowhere".into()], 2000, "hr-1", true).is_none());
+        assert!(fit_view(&body, &words, 100_000, "hr-1", true).is_none());
+    }
 
     fn file() -> String {
         let mut l: Vec<String> = vec!["import os".into(), "class Inventory:".into()];
