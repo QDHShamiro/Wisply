@@ -34,6 +34,7 @@ pub struct Facts<'a> {
     pub now: u64,
     pub total: Units,
     pub enough: bool,
+    pub spare_memory: bool,
 }
 
 pub struct Group {
@@ -305,7 +306,8 @@ pub mod tests {
     }
 
     pub fn facts<'a>(sessions: &'a [Session], settings: &'a Map<String, Value>) -> Facts<'a> {
-        Facts { sessions, settings, now: NOW, total: measured(sessions), enough: enough(sessions, NOW) }
+        let (total, enough) = (measured(sessions), enough(sessions, NOW));
+        Facts { sessions, settings, now: NOW, total, enough, spare_memory: false }
     }
 
     fn settings(text: &str) -> Map<String, Value> {

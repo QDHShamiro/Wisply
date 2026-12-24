@@ -40,7 +40,7 @@ pub use launch::{
     rest_windowless,
 };
 pub use login::command as login;
-pub use read::{browser_js, fetch_page, read, wants as wants_read};
+pub use read::{browser_js, fetch_page, html_text, read, wants as wants_read};
 #[cfg(test)]
 pub use shot::fitted;
 #[cfg(windows)]

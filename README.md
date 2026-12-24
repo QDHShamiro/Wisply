@@ -153,7 +153,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
-| 🔎 **Researches by itself** | `research "question"` asks 10 search engines and sites at once, reads the best pages and returns the passages that answer it, with links. No AI model, ~1,500 tokens. |
+| 🔎 **Researches by itself** | `research "question"` asks the web and, where it fits, Stack Overflow, GitHub, Wikipedia, crates.io, npm or PyPI at once, reads the best pages and returns the sentences that answer it, with links. No AI model, at most 1,500 characters. |
 | 🎞️ **Watches videos** | Chapters, speech, the text on screen and 12 scenes in one image. |
 | 🔍 **Thinks without AI** | `wisply think` checks code, web, texts and images with rules that fit the project and your own CLAUDE.md rules, fixes what is safe, proves it with your build and keeps a blind A/B for you. |
 | 🧹 **Cleans up** | When the AI finishes its reply, what it opened closes again and your window comes back. |
@@ -479,7 +479,7 @@ its share of the cost:
 ```
 wisply lean spent            # where your tokens went, helpers included (or: spent 3 for three days)
 wisply lean                  # read-only: what could go, and what it costs you now
-wisply lean apply skills     # one group: skills, connectors, tools, effort, compact, cache, texts, or all
+wisply lean apply skills     # one group: skills, connectors, tools, helpers, memory, effort, compact, cache, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)
 wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
 wisply lean report           # after a week: start load and cost per request, before and after
@@ -494,6 +494,11 @@ wisply lean report           # after a week: start load and cost per request, be
   their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never
   called go to `permissions.deny` (PowerShell: its own switch, Bash stays), each named with what stops working without
   it. Core tools like Read, Edit, Bash or Agent are never on that list.
+- **helpers**: Claude Code also describes every kind of helper (subagent) it can start, about 800 tokens for the three
+  that few people use: `web-fetch`, `Plan` and `statusline-setup`. The ones you never started go to `permissions.deny`.
+  `Explore`, `general-purpose` and your own helpers stay.
+- **memory**: Claude Code explains its own note files in every request, about 890 tokens, also when there is no note.
+  While no project has one and Wisply's memory is on, `autoMemoryEnabled` goes off.
 - **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
 - **cache**: writing into the one-hour cache costs 2 times the input price, into the five-minute cache 1.25 times; a
@@ -1063,7 +1068,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Change code** | `refactor rename Store.load fetch` · `refactor replace load < new.rs` · `refactor delete load` · `refactor undo` |
 | **Databases** | `db` · `db 1` · `db 1 players` · `db 1 "select name from players" --max 100` · `db shop.sqlite` · `db redis "player:*"` |
 | **Page tests** | `test start login localhost:3000` · `test stop` · `test run` · `test accept login` · `test show login` |
-| **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` · skill `wisply:research` |
+| **Research** | `research "question" "same in English"` · `--quick` · `--deep` · `--site github.com` · `--since 2026` · `--fresh` · skill `wisply:research` |
 | **Act** | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `scroll --until "text"` · `upload` |
 | **Wait** | `wait "text"` · `expect "text"` · `wait url:/x` · `wait ci [--pr N]` · `wait until "<command>" [--every 5s]` |
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
@@ -1224,7 +1229,7 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 
 ## What's new
 
-- **Next** `wisply research` (10 search engines, no AI, reports saved to your vault), `wisply think` (finds, fixes
+- **Next** `wisply research` (web, code and package sites, no AI, reports saved to your vault), `wisply think` (finds, fixes
   and proves improvements in code, web pages, texts and images without an AI model) and `wisply codemode` (many
   shell, file and wisply steps in one call for every AI, only the result comes back).
 - **3.0** Lighting is now **Wisply**. One Rust program: no Python, no venv, the MCP server takes ~12 MB per session

@@ -1,5 +1,7 @@
 mod cache;
 mod check;
+mod helpers;
+mod memory;
 mod model;
 mod plan;
 mod report;
@@ -16,6 +18,7 @@ use std::thread;
 
 use serde_json::{Map, Value};
 
+pub(crate) use self::memory::MEMORY;
 use self::plan::{Facts, Group};
 use self::scan::{DAY, Session, WINDOW_DAYS};
 use self::state::{Change, State};
@@ -26,11 +29,12 @@ use crate::setup::claude_env;
 const LEAN: &str = "lean";
 const TEXTS: &str = "texts";
 const ALL: &str = "all";
-const SETTINGS: [&str; 6] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, tune::EFFORT, tune::COMPACT, tune::CACHE];
-const IDLE: [&str; 3] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS];
+const SETTINGS: [&str; 8] =
+    [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY, tune::EFFORT, tune::COMPACT, tune::CACHE];
+const IDLE: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
-const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|effort|compact|cache|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
+const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
 const BACK: &str =
     "undo all: wisply lean undo   undo one group: wisply lean undo <group>   after a week: wisply lean report";
 
@@ -77,6 +81,7 @@ struct Seen {
     settings: Map<String, Value>,
     sessions: Vec<Session>,
     now: u64,
+    spare_memory: bool,
 }
 
 impl Seen {
@@ -89,7 +94,8 @@ impl Seen {
         let settings = claude_env::load(&file)?;
         let now = ctx::now() as u64;
         let sessions = scan::scan(&env.claude, Some(&state::dir(home)), now);
-        Ok(Seen { env, file, settings, sessions, now })
+        let spare_memory = memory::spare(&env, home);
+        Ok(Seen { env, file, settings, sessions, now, spare_memory })
     }
 
     fn facts(&self) -> Facts<'_> {
@@ -99,12 +105,22 @@ impl Seen {
             now: self.now,
             total: model::measured(&self.sessions),
             enough: plan::enough(&self.sessions, self.now),
+            spare_memory: self.spare_memory,
         }
     }
 }
 
 fn groups(f: &Facts) -> Vec<Group> {
-    vec![plan::skills(f), plan::connectors(f), tools::tools(f), tune::effort(f), tune::compact(f), tune::cache(f)]
+    vec![
+        plan::skills(f),
+        plan::connectors(f),
+        tools::tools(f),
+        helpers::helpers(f),
+        memory::memory(f),
+        tune::effort(f),
+        tune::compact(f),
+        tune::cache(f),
+    ]
 }
 
 fn header(f: &Facts) -> String {
@@ -258,7 +274,7 @@ fn apply(home: &Path, seen: &Seen, wanted: &[String]) -> Result<Vec<String>, Str
     Ok(out)
 }
 
-/// How many idle skills, connectors and tools setup took out of every request, by group. Nothing that was used in the
+/// How many idle skills, connectors, tools and helpers setup took out of every request, by group. Nothing that was used in the
 /// last 14 days is touched; effort and compact size stay the user's choice.
 pub(crate) fn save_idle(home: &Path) -> Result<Vec<(&'static str, usize)>, String> {
     idle_of(home, &Seen::look(home)?)
@@ -424,7 +440,8 @@ mod tests {
         let file = env.claude.join("settings.json");
         fs::write(&file, settings).unwrap();
         let settings = claude_env::load(&file).unwrap();
-        (root, Seen { env, file, settings, sessions: busy("git-flow", "plugin_wisply_wisply"), now: NOW })
+        let sessions = busy("git-flow", "plugin_wisply_wisply");
+        (root, Seen { env, file, settings, sessions, now: NOW, spare_memory: false })
     }
 
     fn reread(seen: Seen) -> Seen {
