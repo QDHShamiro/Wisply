@@ -90,6 +90,7 @@ pub const PRESETS: &[Preset] = &[
     p("oak", "light oak wood, fine grain", Kind::Wood, 0xb48a5a, 0x8a6238, 0.6, 0.0, 0.8, 0.1),
     p("oak_old", "aged dark oak, worn and scratched", Kind::Wood, 0x7a5434, 0x4a3020, 0.7, 0.0, 0.8, 0.45),
     p("pine", "pale pine with knots", Kind::Wood, 0xd9b27c, 0xa87a44, 0.65, 0.0, 0.8, 0.1),
+    p("spruce", "pale spruce, fine straight grain", Kind::Wood, 0xe0bf8a, 0xb98f56, 0.55, 0.0, 0.3, 0.05),
     p("walnut", "dark walnut", Kind::Wood, 0x5c3b26, 0x3a2216, 0.55, 0.0, 0.8, 0.1),
     p("birch", "pale birch", Kind::Wood, 0xe2cba0, 0xc0a478, 0.6, 0.0, 0.8, 0.05),
     p("cherry", "reddish cherry wood", Kind::Wood, 0x9a5634, 0x6a3420, 0.5, 0.0, 0.8, 0.1),
@@ -181,8 +182,8 @@ pub const PRESETS: &[Preset] = &[
     p("denim", "blue denim", Kind::Linen, 0x34507a, 0x22344e, 0.92, 0.0, 0.15, 0.1),
     p("velvet", "soft velvet (colour: velvet(#6a1a2a))", Kind::Wool, 0x6a1a2a, 0x3a0a14, 0.98, 0.0, 0.3, 0.0),
     p("canvas", "heavy canvas", Kind::Linen, 0xb8a888, 0x988a6a, 0.95, 0.0, 0.25, 0.1),
-    p("leather", "brown leather", Kind::Leather, 0x6a3e24, 0x4a2a18, 0.55, 0.0, 0.4, 0.2),
-    p("leather_black", "black leather", Kind::Leather, 0x262322, 0x141210, 0.5, 0.0, 0.4, 0.15),
+    p("leather", "brown leather", Kind::Leather, 0x6a3e24, 0x4a2a18, 0.55, 0.0, 0.12, 0.2),
+    p("leather_black", "black leather", Kind::Leather, 0x262322, 0x141210, 0.5, 0.0, 0.12, 0.15),
     // ceramics, tiles
     p("tiles_white", "white ceramic tiles with grout", Kind::Tiles, 0xeeeeea, 0x9a968e, 0.25, 0.0, 0.6, 0.1),
     p("tiles_blue", "blue ceramic tiles", Kind::Tiles, 0x3a6a9a, 0xc8c4bc, 0.25, 0.0, 0.6, 0.1),

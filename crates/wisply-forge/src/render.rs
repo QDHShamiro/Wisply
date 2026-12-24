@@ -117,6 +117,15 @@ impl Shadow {
 }
 
 /// Rasterize a screen triangle; calls `f(x, y, bary, depth)` per covered pixel centre.
+/// Distance along the view at a pixel. In perspective its inverse is what runs straight across the picture:
+/// without that a long board lets the things behind it through.
+fn depth_at(persp: bool, q: &[(f32, f32, f32)], b: [f32; 3], z: f32) -> f32 {
+    if !persp || q.iter().any(|q| q.2 < 1e-4) {
+        return z;
+    }
+    1.0 / (b[0] / q[0].2 + b[1] / q[1].2 + b[2] / q[2].2)
+}
+
 fn raster(q: &[(f32, f32, f32)], w: usize, h: usize, mut f: impl FnMut(usize, usize, [f32; 3], f32)) {
     let (a, b, c) = (q[0], q[1], q[2]);
     let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
@@ -422,7 +431,7 @@ fn render_view(
         }
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
         raster(&q, w, h, |x, y, b, z| {
-            let i = y * w + x;
+            let (i, z) = (y * w + x, depth_at(cam.persp, &q, b, z));
             if z < g[i].depth {
                 g[i] = G { depth: z, tri: ti as u32, b };
             }
@@ -547,7 +556,7 @@ fn render_view(
         let t = &tris[ti];
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
         raster(&q, w, h, |x, y, b, z| {
-            let i = y * w + x;
+            let (i, z) = (y * w + x, depth_at(cam.persp, &q, b, z));
             if z >= g[i].depth {
                 return;
             }
@@ -962,5 +971,29 @@ mod tone_tests {
         for y in [0.0f32, 0.01, 0.1, 0.4, 0.8, 0.95] {
             assert!((super::aces(super::untone(y) * 0.9) - y).abs() < 1e-3, "y {y}");
         }
+    }
+
+    #[test]
+    fn long_boards_hide_what_is_behind_them() {
+        // the depth of every pixel equals the distance at which its ray meets the board
+        let cam = super::look(crate::math::v3(0.6, 0.9, 1.0), crate::math::v3(0.0, 0.0, 0.0), true, 0.4);
+        let t = [crate::math::v3(-2.0, 0.0, 0.7), crate::math::v3(2.0, 0.0, 0.7), crate::math::v3(0.0, 0.0, -9.0)];
+        let q: Vec<(f32, f32, f32)> = t
+            .iter()
+            .map(|&p| {
+                let (x, y, z) = cam.project(p);
+                ((x * 0.5 + 0.5) * 200.0, (0.5 - y * 0.5) * 200.0, z)
+            })
+            .collect();
+        assert!(q.iter().all(|q| q.2 > 0.1));
+        let mut seen = 0;
+        super::raster(&q, 200, 200, |x, y, b, z| {
+            let (nx, ny) = ((x as f32 + 0.5) / 100.0 - 1.0, 1.0 - (y as f32 + 0.5) / 100.0);
+            let d = cam.fwd + cam.right * (nx * cam.scale) + cam.up * (ny * cam.scale);
+            let true_z = -cam.eye.y / d.y;
+            assert!((super::depth_at(true, &q, b, z) / true_z - 1.0).abs() < 2e-3, "{x} {y}");
+            seen += 1;
+        });
+        assert!(seen > 1000, "{seen}");
     }
 }

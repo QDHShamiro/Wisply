@@ -73,7 +73,7 @@ Options (on the same line): `tint=#rrggbb scale=2 wear=0.3
 dirt=0.3 age=0.5 rough=0.6 metal=0 emit=2 tex=1024`. Coloured presets: `mat paint(#3060a0)`, `mat neon(#ff2a6a)`.
 Plain colour: `mat #c83a2a` or `mat red rough=0.6`. Own texture: `mat "albedo.png" normal="n.png"`.
 Presets (`wisply-forge mats` lists all 87):
-- wood: oak oak_old pine walnut birch cherry mahogany plywood driftwood
+- wood: oak oak_old pine spruce walnut birch cherry mahogany plywood driftwood
 - metal: steel_brushed steel_rusty rust iron gunmetal chrome aluminum copper brass bronze gold silver
 - stone: concrete brick marble marble_black stone granite sandstone asphalt plaster
 - plastic: plastic plastic_red/blue/green/yellow/white/black/grey/orange plastic_glossy rubber silicone

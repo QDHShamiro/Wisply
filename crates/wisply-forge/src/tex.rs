@@ -279,6 +279,28 @@ impl Nz {
     fn n(&self, u: f32, v: f32, f: usize, oct: usize, s: usize) -> f32 {
         self.fbm(u, v, f, f, oct, s)
     }
+    /// Rounded cells, `f` per tile and slightly uneven: distance to the nearest and to the second
+    /// centre (in cells) and a random value of the cell.
+    fn grains(&self, u: f32, v: f32, f: i64, s: u32) -> (f32, f32, f32) {
+        let warp = 0.35 * f as f32 / 32.0;
+        let x = u * f as f32 + (self.n(u, v, 32, 1, s as usize) - 0.5) * warp;
+        let y = v * f as f32 + (self.n(u, v, 32, 1, s as usize + 1) - 0.5) * warp;
+        let (cx, cy) = (x.floor() as i64, y.floor() as i64);
+        let (mut near, mut second, mut id) = (9.0f32, 9.0f32, 0.0);
+        for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+            let (a, b) = ((cx + i).rem_euclid(f), (cy + j).rem_euclid(f));
+            let px = (cx + i) as f32 + 0.15 + 0.7 * self.cell(a, b, s);
+            let py = (cy + j) as f32 + 0.15 + 0.7 * self.cell(a, b, s + 1);
+            let d = (px - x).hypot(py - y);
+            if d < near {
+                (second, near, id) = (near, d, self.cell(a, b, s + 2));
+            } else {
+                second = second.min(d);
+            }
+        }
+        (near, second, id)
+    }
+
     /// Per-cell random value in 0..1.
     fn cell(&self, a: i64, b: i64, s: u32) -> f32 {
         (hash3(a as u32, b as u32, s.wrapping_add(self.seed as u32)) & 0xffff) as f32 / 65535.0
@@ -316,6 +338,8 @@ struct Params {
     /// wood: growth rings on half a tile, open pores 0..1
     rings: f32,
     pores: f32,
+    /// wood sawn across the rings: straight narrow lines, whole tile
+    straight: bool,
 }
 
 fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
@@ -328,9 +352,13 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             // the sides, each ring fading into its dark late wood; over that fibres and short open pores
             let bend = 0.10 * (z.fbm(u, v, 1, 1, 2, 3) - 0.5);
             let hill = 0.5 - 0.5 * (tau * (v + bend)).cos();
-            let phase =
-                p.rings * hill + (z.fbm(u, v, 1, 4, 2, 1) - 0.5) * 5.0 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.45;
-            let (ring, f) = (phase.floor(), phase - phase.floor());
+            let phase = if p.straight {
+                p.rings * v + (z.fbm(u, v, 1, 3, 2, 1) - 0.5) * 2.4 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.35
+            } else {
+                p.rings * hill + (z.fbm(u, v, 1, 4, 2, 1) - 0.5) * 5.0 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.45
+            };
+            let f = phase - phase.floor();
+            let ring = if p.straight { phase.floor().rem_euclid(p.rings) } else { phase.floor() };
             let (dark, tint) = (z.cell(ring as i64, 1, 9), z.cell(ring as i64, 2, 9));
             let late = smoothstep(0.25, 0.93, f).powf(1.6) * (1.0 - smoothstep(0.93, 1.0, f));
             let fibre = z.fbm(u, v, 4, 128, 2, 4) - 0.5;
@@ -345,8 +373,10 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             let tone = z.fbm(u, v, 1, 4, 3, 5) - 0.5;
             let g = 0.16 + late * (0.34 + 0.4 * dark) + fibre * 0.42 + hair * 0.16 + tone * 0.5 + (tint - 0.5) * 0.12;
             t.col = mul3(mix3(c1, c2, g.clamp(0.0, 1.15)), 1.0 - 0.42 * pore);
-            t.h = 0.6 - pore * 0.35 - late * 0.04 + hair * 0.05;
-            t.rough = p.rough + late * 0.04 + pore * 0.15;
+            // varnish fills the pores: the glossier the board, the flatter it is
+            let bare = 0.12 + 0.88 * smoothstep(0.28, 0.55, p.rough);
+            t.h = 0.6 + (hair * 0.05 - pore * 0.35 - late * 0.04) * bare;
+            t.rough = p.rough + (late * 0.04 + pore * 0.15) * bare;
         }
         Kind::Bark => {
             let r = z.fbm(u, v, 4, 32, 3, 1);
@@ -367,7 +397,7 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
         }
         Kind::Metal => {
             let lo = z.n(u, v, 4, 4, 2);
-            let hi = z.n(u, v, 64, 2, 3);
+            let hi = z.n(u, v, 128, 2, 3);
             t.col = mul3(c1, 0.94 + 0.08 * lo + 0.04 * hi);
             // cast iron is uneven, polished metal is smooth: dents would show in every reflection
             let cast = smoothstep(0.35, 0.7, p.rough);
@@ -460,12 +490,14 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             }
         }
         Kind::Leather => {
-            let a = z.n(u, v, 32, 4, 1);
-            let crease = 1.0 - smoothstep(0.0, 0.08, (a - 0.5).abs());
+            // grains of about two millimetres, each a small dome, parted by thin grooves; soft folds over them
+            let (near, second, id) = z.grains(u, v, 64, 1);
+            let groove = 1.0 - smoothstep(0.02, 0.30, second - near);
             let lo = z.n(u, v, 4, 3, 2);
-            t.col = mix3(c1, c2, crease * 0.6 + (lo - 0.5) * 0.3);
-            t.h = 0.6 - crease * 0.4 + z.n(u, v, 128, 1, 3) * 0.1;
-            t.rough = p.rough + crease * 0.15;
+            let fine = z.n(u, v, 128, 1, 3);
+            t.col = mix3(c1, c2, groove * 0.55 + (lo - 0.5) * 0.3 + (id - 0.5) * 0.12);
+            t.h = 0.62 - groove * 0.26 - near * 0.10 + (fine - 0.5) * 0.06 + (lo - 0.5) * 0.15;
+            t.rough = p.rough + groove * 0.18 + (id - 0.5) * 0.05;
         }
         Kind::Skin | Kind::Dough | Kind::Cheese => {
             let blot = z.n(u, v, 4, 4, 1);
@@ -690,6 +722,7 @@ fn params(p: &Preset, m: &Material) -> Params {
         "oak" | "oak_old" | "driftwood" => (13.0, 1.0),
         "walnut" | "mahogany" => (11.0, 0.7),
         "plywood" => (10.0, 0.15),
+        "spruce" => (120.0, 0.0),
         _ => (11.0, 0.1),
     };
     let mut c1 = p.c1;
@@ -719,6 +752,7 @@ fn params(p: &Preset, m: &Material) -> Params {
         age: spec.age.unwrap_or(0.0),
         rings,
         pores,
+        straight: p.name == "spruce",
     }
 }
 
@@ -766,7 +800,14 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
                     let v = (y0 + ry) as f32 * inv;
                     for x in 0..n {
                         let u = x as f32 * inv;
-                        let par = cols.get(x).unwrap_or(par);
+                        // heat does not colour metal in straight bands: they wander a little, less at the ends
+                        let wander = if cols.is_empty() || par.metal < 0.5 {
+                            0.0
+                        } else {
+                            (z.fbm(u, v, 1, 2, 4, 51) - 0.5) * 0.34 * (u * (1.0 - u) * 6.0).min(1.0)
+                        };
+                        let at = ((u + wander).clamp(0.0, 1.0) * n as f32) as usize;
+                        let par = cols.get(at.min(n - 1)).unwrap_or(par);
                         let mut t = texel(p.kind, par, z, u, v);
                         post(&mut t, p.kind, par, z, u, v);
                         let i = ry * n + x;
