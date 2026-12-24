@@ -8,11 +8,20 @@ publish.workspace = true
 description = "Wisply Forge: text to game-ready 3D models (GLB, FBX, OBJ, STL, 3MF)"
 
 [dependencies]
+boolmesh = "0.2.3"
 flate2.workspace = true
 png = "0.18"
 rayon = "1"
 image.workspace = true
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 winresource.workspace = true

@@ -15,6 +15,7 @@ const HOOK_INPUT_MAX: u64 = 64 * 1024;
 const THINK_INPUT_MAX: u64 = 4 * 1024 * 1024;
 const START_WAIT: Duration = Duration::from_secs(12);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const CLOSED: &str = "the daemon closed the connection";
 
 fn explained(home: &Path, reply: Reply) -> (i32, String) {
     let out = wisply_proto::older_daemon(home, reply.code, &reply.out, VERSION, wisply_core::built_later)
@@ -76,6 +77,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     }
     let rest = &args[1.min(args.len())..];
     Some(match first {
+        "archive" => crate::archive::run(home, rest),
         "more" if crate::search::wanted(rest) => crate::search::run(home, rest),
         "more" => crate::more::run(home, rest),
         "peek" => crate::peek::run(rest),
@@ -190,6 +192,10 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     let home_owned = home.to_path_buf();
     let reply = match bounded(move || exchange(&home_owned, &req, idle), idle, limit) {
         Ok(reply) => Reply::decode(&reply),
+        // It was ending already and took the command with it.
+        Err(why) if first == "stop" && why == CLOSED => {
+            Reply { code: 0, image: String::new(), out: idle.unwrap_or_default().to_string() }
+        }
         Err(why) => {
             eprintln!("wisply: {why}, see {}", home.join("daemon.log").display());
             return ExitCode::from(1);
@@ -273,7 +279,9 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Ok(buf),
-            Ok(_) => return Err("the daemon closed the connection".into()),
+            // A daemon that is just ending still takes the connection: ask again until it is gone.
+            Ok(_) if idle.is_some() && Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
+            Ok(_) => return Err(CLOSED.into()),
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);
                 if !busy && !spawned {

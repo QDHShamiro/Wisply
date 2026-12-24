@@ -302,6 +302,7 @@ pub fn serve() -> ExitCode {
     relay::start(&d);
     web::rest_windowless(&d);
     servers::start(d.home.clone());
+    crate::archive::start(d.home.clone(), || !game::running().is_empty());
     skillsync::start(d.home.clone());
     memory::smart::start(d.home.clone());
     start_update(&d);

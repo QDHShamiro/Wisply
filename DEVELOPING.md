@@ -23,6 +23,7 @@ crates/wisply/src/progress.rs                `wisply progress` and the status li
 crates/wisply/assets/fixture.html            selftest page (traps: hidden injection text, modal, confirm(), cookie banner, iframe, long lists, nameless button, video)
 crates/wisply-ui/                            the window (wry), web/ is TypeScript built into web/dist
 crates/wisply-core, wisply-proto, wisply-memory, wisply-code, wisply-squeeze   argument parsing, pipe protocol, memory DB, code map, Bash-output squeeze
+crates/wisply-archive/                       the archive: chats, code mode runs and saved output, kept for good (section 8)
 extension/                                     MV3 extension (ES modules) + page scripts + vendored Defuddle
 docs/                                          README graphics (compare/how SVGs), frames-example.jpg
 .github/workflows/                             v3.yml (every push/PR, 3 systems), release.yml (tag v* -> archives, clients, mcpb, SHA256SUMS), registry.yml
@@ -157,6 +158,7 @@ Found while building 2.x (Python) and still true for the browser, Windows and Cl
 - `procs.py` lists processes with Toolhelp32 and reads command lines with `NtQueryInformationProcess(60)` (`PROCESS_QUERY_LIMITED_INFORMATION` is enough), no PowerShell/WMIC (WMIC is gone on Windows 11 24H2+). Daemon and host are two processes each (uv launcher + real interpreter, same command line): `tops()` keeps the launcher, `top_of()` walks up from the real pid. Stuck = a `done`/`suggest` client older than 60 s or any client but `mcp`/`doctor` older than 1 h; extra daemons are those not containing the daemon's pid (test daemons from `USERNAME=ltest`); orphan hosts are hosts older than 60 s not linked to a connected `hostpid`. `taskkill /T /F` on the top process.
 - The daemon prints `wisply daemon started <version> <time> pid <n>` to `daemon.log` after the pipe is open (not before: a second daemon that cannot get the pipe exits and must not hide the first one's errors); `doctor` counts tracebacks after the last marker.
 - The client reads hook JSON for `done --quiet`/`suggest` in a thread and waits at most 1 s (`HOOK_INPUT_WAIT`): with an open but silent stdin (an agent's shell) the old blocking read hung forever.
+- Research (`daemon/research/`, `docs/specs/SPEC-research.md`): `question` reads the question, `engines` asks, `pages` joins and reads, `rank` finds the passages, `kept` saves and reuses. It answers through `Out::Wait` with a worker thread, so the daemon stays free; only Google in the browser runs on the daemon. What the sources taught (12/2026): Brave answers 429 and Mojeek a captcha to a program, DuckDuckGo's `lite` page does not; Stack Overflow pages answer 403, its API gives the answers without a key; crates.io, npm and GitHub pages are script pages, so docs.rs, unpkg and the raw README are read; PyPI has no search API, only an exact name; the APIs of GitHub, Stack Overflow and Hacker News need every word, so a question gets shorter until something comes. `flat` also splits `getScheduler` into its parts, and a word matches by its start (from 5 letters), so forms of a word are found without a word list. crates.io sorted by relevance puts dead crates first, so it is asked by downloads; the newest version of a language or tool comes from endoflife.date, which has no bot check; a Rust error code goes straight to its page. A page that never names what the question is about (`SUBJECTS`: rust, minecraft, sqlite ...) or the year asked for counts less, text that only asks (`ASKING`) loses to text that answers. When no search engine answers in time, the second round asks Brave and DuckDuckGo together and reading still gets `READ_LEAST`; a hit whose page came too late counts with its search text. After about 40 searches in 90 seconds DuckDuckGo shows its bot check: measure with 20 seconds between two questions.
 - `bench stack` (`check/stack/`) measures one job per file: `log.rs` (a generated 530-line `cargo test` log), `cargo.rs` (a real `cargo test` in a generated project, 305 tests, 2 fail), `code.rs` (the squeeze crate's own sources through `include_str!`, by name and by meaning), `memory.rs` (201 generated notes in a throwaway DB), `live.rs` (page and video on the selftest page, research with `--net`). Every input is generated, so the run is the same on every computer; only the real test run, the web and the other tools' versions move. Each way to do a job is a row: by hand, Wisply, and a single-purpose tool when it is on PATH (`rtk`, `graphify`). `--alone` starts no other program (also no cargo), `--md` prints the README table.
 - A row is judged by tokens (characters / 4 + 1) and by facts: strings the answer must still contain (`Fact::text`) or a place (`Fact::place`, `file:line` in four spellings, the number must end there so `:32` does not match `:321`). The code facts are computed from the sources at run time, so they follow the squeeze crate. "by hand" in the result is the cheapest by-hand row that keeps the most facts.
 - The result line may say "better" only when Wisply keeps at least as many facts as the best other row and is more than 5 % shorter (`TIE`); within 5 % it says "equally good". A tool that is shorter because it lost facts is named as that, never as worse or better ("keeps more facts than X, X is shorter"). Rows that lost one or two facts name them. Do not soften this: hard rule 5 covers the README table that `--md` prints.
@@ -234,6 +236,7 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 - **`node --check` passes broken ES modules**: a `.js` file with `import`/`export` and a raw line break inside a string still exits 0. Check the extension as modules: copy each file to `.mjs`, then `node --check`.
 - **A Python replace turned `\n` into a real line break once more** (actions.js, 1.1.0): a heredoc typed through a tool call loses one level of backslashes, so `\\n` arrives as `\n`. The Edit tool for anything with backslashes, no exceptions.
 - **Only the fixture was tested.** A sweep over real sites (GitHub, YouTube, Wikipedia, SpigotMC, Modrinth, Hugging Face, PaperMC docs) found six output and timing problems in one hour. Repeat that sweep after bigger changes.
+- **Learned fixes carried one task to the next**: the signature of an error loses its quoted words, the fix kept its own. `click "Add record"` came back at every failed click on dash.cloudflare.com, and `click "Kategorie löschen" --yes` even answered a question meant for the user. `way()` in `memory/learn.rs` now lets only flags, placeholders and a few plain words (`down`, `screen`) through and never `--yes` or `--force`. `lessons_ways` sorts the kept ones once, the old table stays as `lessons_ways_backup`.
 
 ## 6. Failure modes
 
@@ -260,3 +263,43 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 3. Never print secrets; `--env VAR` values stay out of logs and output.
 4. Blocklisted sites stay read-only; irreversible buttons need `--yes`.
 5. Every performance number in the README is measured and reproducible (`wisply bench`, `wisply bench stack`, `wisply selftest`, transcript timestamps).
+
+## 8. The archive (`wisply archive`)
+
+Everything that may be wanted again is kept in one SQLite file, `<archive_dir>/archive.db` (default `~/.wisply/kept`,
+`wisply archive move <folder>` or config `archive_dir`). It only grows: no code path deletes from it, and nothing may be
+added that does.
+
+- **What goes in** (`sources.rs`): Claude Code, Codex and Gemini transcripts where they exist, saved output in
+  `~/.wisply/out`, Headroom's full outputs, routines, and one line per code mode run in
+  `~/.wisply/runs/<day>.jsonl` (script, arguments, output, failed runs too). A run file goes once an older day of it
+  reads back from the archive byte for byte.
+- **How it is packed** (`pieces.rs`, `store.rs`): text is cut at line ends into pieces, each piece is stored once by its
+  SHA-256 and packed with zstd; a long base64 string (an image in a chat) is stored as the bytes it stands for.
+  `get` puts a file together again. A file that only grew adds only its new end, so a running chat costs little.
+- **Two steps** (`press.rs`): `sync` writes quickly into loose 8 MB blocks (text zstd 9, pictures as they are). `press`
+  then makes them small and may be stopped at any point: full text blocks are joined to 64 MB packs (zstd 19 with a
+  64 MB window; the newest block stays loose because it still grows), and picture blocks are rewritten picture by
+  picture. The heavy work runs without a database lock; the short write checks that the block is still loose. In
+  `block.pack` 0 is loose, -1 a finished picture block, above 0 the pack it lies in at offset `at`. `data` is the last
+  column so that the small ones are read without walking the blob's overflow pages.
+- **Pictures** (`pictures.rs`, `seg.how`): 1 is JPEG through lepton, 2 is PNG. For a PNG the deflate stream is undone
+  with preflate (its corrections rebuild the very same stream), and 8-bit RGB/RGBA pixels go through lossless WebP with
+  `exact` on, since WebP otherwise throws away colours under full transparency. A picture is only stored small when
+  unpacking gives the same bytes right then; everything else stays as it was.
+- **The coder under preflate is our own** (`crates/wisply-cabac`, package name `cabac`, `[patch.crates-io]`): the one on
+  crates.io is LGPL-3.0, which does not fit into one Apache-2.0 exe, and `cargo deny` stops it. Ours has the same traits
+  and names (`vp8::VP8Writer`), written from how preflate-rs calls them. Never change how it packs once a release has
+  written archives with it: every stored PNG needs the same coder to come back. A new preflate-rs may ask for another
+  `cabac` version; then the version in our `Cargo.toml` follows, or cargo silently takes the one from crates.io (deny
+  notices).
+- **Measured** (24.12.2026, 854 real chat files): 858.8 MB became 156.4 MB (-82 %). 784 files came back byte for byte, 70
+  differed only in masked secrets, none otherwise; unpacking all took 96 s, the slowest file 8.7 s.
+- The file shrinks through `incremental_vacuum`, which only works because `auto_vacuum` is set before the first table.
+- **Secrets** are cut out before anything is written (`wisply_memory::scrub_code`). It is stricter about what counts as
+  a secret than `scrub`, so that code comes back working: a value that is a variable or a call stays. A new secret
+  pattern goes into `text.rs` with a line in its test for what must stay.
+- **Search** is SQLite FTS5 over the text of the pieces, without a second copy of the text.
+- **The daemon** looks for new files every 10 minutes on a background-priority thread, only for the default home and not
+  while a game runs. Under 10 GB free on its disk it warns (session start, `doctor`, `wisply archive`), under 2 GB it
+  stops keeping until there is room.

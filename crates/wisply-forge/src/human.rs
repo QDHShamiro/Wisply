@@ -201,6 +201,11 @@ fn asset_paths() -> Vec<PathBuf> {
     v
 }
 
+/// Length and time of the base data in use (a part of every stored person's key).
+pub fn asset_stamp() -> Option<String> {
+    asset_paths().iter().find_map(|p| std::fs::metadata(p).ok()).map(|m| crate::store::stamp(&m))
+}
+
 /// The base data, loaded once (`human.bin` next to the exe, `FORGE_HUMAN` overrides).
 pub fn asset() -> Result<&'static Asset, String> {
     static A: OnceLock<Result<Asset, String>> = OnceLock::new();

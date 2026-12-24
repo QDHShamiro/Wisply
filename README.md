@@ -210,7 +210,7 @@ The line from the [Quick start](#quick-start) is all it takes. As a plugin, from
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
+memory database, the archive (`kept\`), your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and

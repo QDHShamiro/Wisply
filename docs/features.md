@@ -18,7 +18,7 @@
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
-| 🔎 **Researches by itself** | `research "question"` asks 10 search engines and sites at once, reads the best pages and returns the passages that answer it, with links. No AI model, ~1,500 tokens. |
+| 🔎 **Researches by itself** | `research "question"` asks the web and, where it fits, Stack Overflow, GitHub, Wikipedia, crates.io, npm or PyPI at once, reads the best pages and returns the sentences that answer it, with links. No AI model, at most 1,500 characters. |
 | 🎞️ **Watches videos** | Chapters, speech, the text on screen and 12 scenes in one image. |
 | 🔍 **Thinks without AI** | `wisply think` checks code, web, texts and images with rules that fit the project and your own CLAUDE.md rules, fixes what is safe, proves it with your build and keeps a blind A/B for you. |
 | 🧹 **Cleans up** | When the AI finishes its reply, what it opened closes again and your window comes back. |

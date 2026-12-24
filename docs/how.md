@@ -49,6 +49,17 @@ fixes and open points. Wisply first boils the log down to your messages, edits, 
 reads a fraction of it and does not repeat notes it already has. Search works by words and meaning, in any language. Everything stays in one SQLite file in
 `~/.wisply/memory`; keys and passwords are cut out before anything is stored.
 
+### Nothing you did is lost
+
+Every chat with its code and pictures, every code mode script with what it printed (failed ones too) and every saved
+output goes into one packed file that only grows. Claude Code removes its transcripts after 30 days; the copy stays.
+Measured on 854 real chat files with their pictures (859 MB): 156 MB packed, 82 % less, and every file came back byte
+for byte, apart from the passwords and keys that are cut out.
+`wisply archive find "<words>"` searches it, `wisply archive get <n>` gives a file back whole, and when a `recall`
+finds no note, matches from the archive are shown with it. Passwords and keys are cut out first. It stays on this PC
+(`wisply archive move <folder>` picks another disk, `wisply archive pack` packs at once what otherwise shrinks in the
+background, `wisply config archive off` stops keeping).
+
 ### Images and video
 
 <p align="center">

@@ -10,12 +10,14 @@ let w = 0.45                    # variable; math: + - * / ^ ( ) sin cos tan sqrt
 let wood = oak tint=#a06030     # a material/colour variable: mat=wood
 part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node (own object in the export)
   SHAPE values [modifiers]      # body lines of the part (indented)
-  - SHAPE ...                   # subtract from the part (SDF mesh)
+  - SHAPE ...                   # subtract from the part (exact)
   & SHAPE ...                   # intersect with the part
 def name(a, b=0.1)              # macro; body indented (or close with `end`); b has a default
   box a b 0.1 at 0 a/2 0
 name 0.4 0.2 at 1 0 0           # call it like a shape, modifiers apply to the whole call (`name 0.4`: b=0.1)
 use "lib.forge" | use "std"     # include a file (relative; "lib:x" = ~/.wisply/forge/lib/x.forge) | built-in parts (below)
+use "chair" at 1 0 0 rot 0 90 0 # a whole model as a group (chair_seat ..): a .forge next to this file or built before;
+                                # takes at rot scale mirror rep ring mat= parent=; `wisply-forge find stuhl` lists names
 origin bottom|center|keep|x y z # default bottom
 style realistic|cartoon|horror|lowpoly   # one line for the whole model (see Style)
 env sunset|noon|studio|overcast|night|"sky.hdr" [turn=deg ev=stops nobg]  # preview light only; use it when a mood/time of day is asked
@@ -60,7 +62,7 @@ On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bod
 
 ## Combining
 - Plain lines inside a part are just added (no merge, overlap is fine, cheapest, exact).
-- `-` and `&` lines make a real boolean (meshed as SDF, sharp edges stay sharp).
+- `-` and `&` lines make a real, exact boolean: thin walls and small holes keep their size.
 - `~k` on the part line (e.g. `~0.03`) blends all bodies smoothly (organic shapes: heads, trunks, rocks).
 
 ## Materials

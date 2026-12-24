@@ -445,9 +445,7 @@ fn merge_mods(m: &mut Mods, r: Mods) {
         m.bevel = r.bevel;
     }
     m.seg = r.seg.or(m.seg);
-    if r.mirror != 0 {
-        m.mirror = r.mirror;
-    }
+    m.mirror |= r.mirror;
     m.rep = r.rep.or(m.rep);
     m.ring = r.ring.or(m.ring);
     m.mat = r.mat.or(m.mat.take());
@@ -469,6 +467,7 @@ fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
 }
 
 mod kit;
+mod place;
 
 struct Frame {
     copies: Vec<Xf>,
@@ -495,6 +494,10 @@ struct Interp<'a> {
     more_prims: Vec<Prim>,
     /// `room` waiting for its `door` / `window` lines (built at the next room or the end)
     room: Option<kit::RoomSpec>,
+    /// used models (`use "chair" at 1 0 0`) and the files on the way to this one
+    models: HashMap<String, Arc<place::Used>>,
+    groups: HashMap<String, u32>,
+    nest: place::Nest,
 }
 
 struct ScopeView<'a>(&'a [HashMap<String, f64>]);
@@ -530,6 +533,17 @@ pub fn parse_seeded(
     check_only: bool,
     seed: u32,
 ) -> Parsed {
+    parse_in(file, text, loader, check_only, seed, place::Nest::top(file))
+}
+
+fn parse_in(
+    file: &str,
+    text: &str,
+    loader: &dyn Fn(&Path) -> std::io::Result<String>,
+    check_only: bool,
+    seed: u32,
+    nest: place::Nest,
+) -> Parsed {
     let file_rc: Arc<str> = file.into();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace(['\u{a0}', '\r'], " ");
     let text = text.as_str();
@@ -561,6 +575,9 @@ pub fn parse_seeded(
         part_defaults: (0.0, 0.0, None),
         more_prims: Vec::new(),
         room: None,
+        models: HashMap::new(),
+        groups: HashMap::new(),
+        nest,
     };
     if let Ok(p) = std::fs::canonicalize(file) {
         it.used.insert(p);
@@ -1258,13 +1275,15 @@ impl Interp<'_> {
             self.use_std();
             return Ok(());
         }
+        if place::is_model(l, rel) {
+            return self.place_stmt(l, t);
+        }
         let user_lib;
         let rel = match rel.strip_prefix("lib:") {
             // own library: ~/.wisply/forge/lib/NAME.forge
             Some(n) => {
-                let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
                 let name = format!("{}.forge", n.trim_end_matches(".forge"));
-                user_lib = Path::new(&home).join(".wisply/forge/lib").join(name);
+                user_lib = crate::library::lib_dir().unwrap_or_default().join(name);
                 user_lib.to_str().unwrap_or(rel)
             }
             None => rel,
@@ -1338,6 +1357,7 @@ impl Interp<'_> {
             blend: mods.blend.unwrap_or(0.0),
             detail: mods.detail.unwrap_or(Detail::Mid),
             bodies: Vec::new(),
+            of: None,
             line: l.no,
             file: l.file.clone(),
         });
@@ -1517,6 +1537,7 @@ impl Interp<'_> {
                 blend: 0.0,
                 detail: Detail::Mid,
                 bodies: Vec::new(),
+                of: None,
                 line: l.no,
                 file: l.file.clone(),
             });
@@ -2213,7 +2234,8 @@ impl Interp<'_> {
                             }
                         };
                     }
-                    m.mirror = mask;
+                    // `mirror x mirror z` means the same as `mirror xz`
+                    m.mirror |= mask;
                     i += 2;
                 }
                 "rep" => {
@@ -2534,6 +2556,19 @@ mod tests {
     fn fences_and_leading_taper_subd_are_accepted() {
         let p = run("```forge\npart a\n  taper 0.6 cyl 0.02 0.1\n  subd 2 box 1 1 1 at 2 0 0\n```\n");
         assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+    }
+
+    #[test]
+    fn two_mirrors_on_a_line_add_up() {
+        let copies = |m: &str| {
+            let p = run(&format!("part legs\n  cyl 0.02 0.4 at 0.2 0.2 0.15 {m}\n"));
+            assert!(errs(&p).is_empty(), "{m}: {:?}", errs(&p));
+            p.scene.parts[0].bodies[0].copies.clone()
+        };
+        assert_eq!(copies("mirror x").len(), 2);
+        assert_eq!(copies("mirror xz").len(), 4);
+        assert_eq!(copies("mirror x mirror z"), copies("mirror xz"));
+        assert_eq!(copies("mirror x seg 12 mirror x").len(), 2);
     }
 
     #[test]

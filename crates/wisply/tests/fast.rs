@@ -99,3 +99,22 @@ fn a_command_the_daemon_has_taken_is_not_sent_again() {
     assert!(!home.join("daemon.log").exists(), "no second daemon was started");
     clear(&dir);
 }
+
+/// The daemon ends while a second `stop` is on its way: it takes the connection and never answers.
+#[test]
+fn a_stop_during_the_end_of_the_daemon_says_it_is_not_running() {
+    let dir = dir("ending");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("v3"), "").unwrap();
+    fs::write(home.join("key"), "0123456789abcdef0123456789abcdef").unwrap();
+    let mut daemon = Listener::bind(&home).unwrap();
+    let ending = std::thread::spawn(move || {
+        let link = daemon.accept().unwrap();
+        let _ = link.recv();
+    });
+    let (code, out, err) = run(&PathBuf::from(FULL), &home, &["stop"]);
+    ending.join().unwrap();
+    assert_eq!((code, out.as_str()), (0, "wisply daemon not running"), "{err}");
+    clear(&dir);
+}

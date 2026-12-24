@@ -606,6 +606,7 @@ pub fn refit_lathes(
             };
             let axis = xf.t + model.shift;
             done[pi] = true;
+            part.of = None;
             let mut ratio: Vec<Option<f32>> = vec![None; np];
             for (i, r) in ratio.iter_mut().enumerate() {
                 let [rx, y] = pts[i];

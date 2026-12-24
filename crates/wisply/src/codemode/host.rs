@@ -35,8 +35,8 @@ const BLOCKED: &[&str] = &[
     "claude-start",
 ];
 const OWN: &[&str] = &[
-    "more", "peek", "progress", "kit", "skill", "lint", "safe", "review", "analyze", "setup", "pupil", "headless",
-    "doctor", "lean", "squeeze", "call", "local", "test",
+    "archive", "more", "peek", "progress", "kit", "skill", "lint", "safe", "review", "analyze", "setup", "pupil",
+    "headless", "doctor", "lean", "squeeze", "call", "local", "test",
 ];
 const HOLE_OPEN: char = '\u{E000}';
 const HOLE_CLOSE: char = '\u{E001}';

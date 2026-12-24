@@ -5,12 +5,29 @@ use crate::material::{Kind, Material, Preset};
 use crate::math::{clamp01, hash3, lerp, smoothstep};
 use crate::scene::MatBase;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-/// A baked texture set. All maps are `size`×`size`, row-major, top row first.
-#[derive(Debug)]
+/// A texture set, cheap to clone. It is made as pixels or read back as PNG files; the other form
+/// is worked out when somebody asks for it.
+#[derive(Clone, Debug)]
 pub struct Tex {
     pub size: usize,
+    pub alpha: bool,
+    data: Arc<Data>,
+}
+
+#[derive(Debug)]
+struct Data {
+    glow: bool,
+    /// stands for the content: the store's name of it, else a hash of the pixels
+    id: OnceLock<String>,
+    px: OnceLock<Px>,
+    png: OnceLock<TexPng>,
+}
+
+/// The pixels of a texture set. All maps are `size`×`size`, row-major, top row first.
+#[derive(Debug, Clone)]
+pub struct Px {
     /// RGBA8 sRGB
     pub base: Vec<u8>,
     /// RGB8: R = ambient occlusion, G = roughness, B = metallic (glTF layout)
@@ -19,8 +36,6 @@ pub struct Tex {
     pub nrm: Vec<u8>,
     /// RGB8 sRGB emissive, if the material glows
     pub emit: Option<Vec<u8>>,
-    pub alpha: bool,
-    png: OnceLock<TexPng>,
 }
 
 /// Encoded PNG files of a texture set.
@@ -33,24 +48,88 @@ pub struct TexPng {
 }
 
 impl Tex {
-    /// PNG bytes, encoded once and shared by every exporter.
-    pub fn png(&self) -> &TexPng {
-        self.png.get_or_init(|| {
-            let s = self.size as u32;
-            TexPng {
-                base: encode_png(&self.base, s, s, if self.alpha { 4 } else { 3 }, true),
-                orm: encode_png(&self.orm, s, s, 3, false),
-                nrm: encode_png(&self.nrm, s, s, 3, false),
-                emit: self.emit.as_ref().map(|e| encode_png(e, s, s, 3, false)),
+    pub fn new(size: usize, alpha: bool, px: Px) -> Tex {
+        let glow = px.emit.is_some();
+        let data = Data { glow, id: OnceLock::new(), px: px.into(), png: OnceLock::new() };
+        Tex { size, alpha, data: Arc::new(data) }
+    }
+    /// A set read back from PNG files; None if one of them is not `size`×`size`.
+    pub fn from_png(size: usize, alpha: bool, png: TexPng) -> Option<Tex> {
+        let side = u32::try_from(size).ok().filter(|s| (1..=8192).contains(s))?.to_be_bytes();
+        // width and height stand at a fixed place in the first block
+        let fits = |b: &[u8]| b.get(16..20) == Some(&side[..]) && b.get(20..24) == Some(&side[..]);
+        if ![&png.base, &png.orm, &png.nrm].into_iter().chain(&png.emit).all(|b| fits(b)) {
+            return None;
+        }
+        let data = Data { glow: png.emit.is_some(), id: OnceLock::new(), px: OnceLock::new(), png: png.into() };
+        Some(Tex { size, alpha, data: Arc::new(data) })
+    }
+    /// The pixels.
+    pub fn px(&self) -> &Px {
+        self.data.px.get_or_init(|| {
+            let n = self.size * self.size;
+            // a file that cannot be read stays grey
+            let read = |b: Option<&Vec<u8>>| {
+                let got = b.and_then(|b| decode_png(std::io::Cursor::new(b)).ok());
+                got.filter(|g| g.2.len() == n * 4).map_or_else(|| [128, 128, 128, 255].repeat(n), |g| g.2)
+            };
+            let rgb = |b: Option<&Vec<u8>>| read(b).chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect();
+            let png = self.data.png.get();
+            Px {
+                base: read(png.map(|p| &p.base)),
+                orm: rgb(png.map(|p| &p.orm)),
+                nrm: rgb(png.map(|p| &p.nrm)),
+                emit: png.and_then(|p| p.emit.as_ref()).map(|e| rgb(Some(e))),
             }
         })
+    }
+    /// PNG bytes, encoded once and shared by every exporter.
+    pub fn png(&self) -> &TexPng {
+        self.data.png.get_or_init(|| {
+            let (s, px) = (self.size as u32, self.px());
+            TexPng {
+                base: encode_png(&px.base, s, s, if self.alpha { 4 } else { 3 }, true),
+                orm: encode_png(&px.orm, s, s, 3, false),
+                nrm: encode_png(&px.nrm, s, s, 3, false),
+                emit: px.emit.as_ref().map(|e| encode_png(e, s, s, 3, false)),
+            }
+        })
+    }
+    /// Do the PNG files hold every pixel (the alpha channel is only written for see-through sets)?
+    pub fn png_is_exact(&self) -> bool {
+        self.alpha || self.px().base.chunks_exact(4).all(|c| c[3] == 255)
+    }
+    /// Has it an emissive map?
+    pub fn glows(&self) -> bool {
+        self.data.glow
+    }
+    /// Give the content a name; the first one stays.
+    pub fn name(&self, id: String) {
+        let _ = self.data.id.set(id);
+    }
+    /// Equal ids mean equal content.
+    pub fn id(&self) -> &str {
+        self.data.id.get_or_init(|| {
+            let mut k = crate::store::Key::new("pixels", "");
+            let Px { base, orm, nrm, emit } = self.px();
+            k.dbg(&(self.size, self.alpha));
+            [base, orm, nrm].into_iter().chain(emit).for_each(|b| k.bytes(b));
+            k.hex()
+        })
+    }
+    /// The same set with another normal map (ignored if it has another size).
+    pub fn with_normals(self, nrm: Option<Vec<u8>>) -> Tex {
+        match nrm.filter(|n| n.len() == self.size * self.size * 3) {
+            Some(nrm) => Tex::new(self.size, self.alpha, Px { nrm, ..self.px().clone() }),
+            None => self,
+        }
     }
     /// A texture from an RGBA8 image with constant roughness/metal and a flat normal map.
     pub fn flat(size: usize, base: Vec<u8>, rough: f32, metal: f32) -> Tex {
         let to8 = |c: f32| (clamp01(c) * 255.0 + 0.5) as u8;
         let orm = [255, to8(rough), to8(metal)].repeat(size * size);
         let nrm = [128u8, 128, 255].repeat(size * size);
-        Tex { size, base, orm, nrm, emit: None, alpha: false, png: OnceLock::new() }
+        Tex::new(size, false, Px { base, orm, nrm, emit: None })
     }
     /// Nearest sample of base colour (sRGB 0..1) and roughness/metal at uv (wraps).
     pub fn sample(&self, u: f32, v: f32) -> ([f32; 3], f32, f32) {
@@ -58,8 +137,8 @@ impl Tex {
         let x = ((u - u.floor()) * n as f32) as usize % n;
         let y = ((v - v.floor()) * n as f32) as usize % n;
         let i = y * n + x;
-        let b = &self.base[i * 4..i * 4 + 3];
-        let o = &self.orm[i * 3..i * 3 + 3];
+        let b = &self.px().base[i * 4..i * 4 + 3];
+        let o = &self.px().orm[i * 3..i * 3 + 3];
         ([b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0], o[1] as f32 / 255.0, o[2] as f32 / 255.0)
     }
 }
@@ -95,6 +174,11 @@ pub fn png_grey(data: &[u8], w: usize, h: usize) -> Vec<u8> {
     encode_png(data, w as u32, h as u32, 1, false)
 }
 
+/// Encode an RGB image as PNG.
+pub fn png_rgb(data: &[u8], w: usize, h: usize) -> Vec<u8> {
+    encode_png(data, w as u32, h as u32, 3, false)
+}
+
 /// Write a grey (chan 1), RGB (chan 3) or RGBA (chan 4) image as PNG.
 pub fn write_png(p: &Path, data: &[u8], w: usize, h: usize, chan: usize) -> std::io::Result<()> {
     let bytes = encode_png(data, w as u32, h as u32, chan, false);
@@ -104,7 +188,11 @@ pub fn write_png(p: &Path, data: &[u8], w: usize, h: usize, chan: usize) -> std:
 /// Decode a PNG file to RGBA8 (size, pixels).
 pub fn read_png_rgba(p: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
-    let mut d = png::Decoder::new(std::io::BufReader::new(f));
+    decode_png(std::io::BufReader::new(f))
+}
+
+fn decode_png(src: impl std::io::BufRead + std::io::Seek) -> Result<(usize, usize, Vec<u8>), String> {
+    let mut d = png::Decoder::new(src);
     d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = d.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; r.output_buffer_size().ok_or("png too big")?];
@@ -672,7 +760,7 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
     });
     let nrm = normal_from_height(&hgt, n, kind_bump(p.kind));
     let alpha = p.kind == Kind::Glass || p.kind == Kind::Liquid;
-    Tex { size: n, base, orm, nrm, emit: if glow { Some(emit) } else { None }, alpha, png: OnceLock::new() }
+    Tex::new(n, alpha, Px { base, orm, nrm, emit: glow.then_some(emit) })
 }
 
 /// Tangent-space normal map from a tileable height field (central differences, wraps).
@@ -698,9 +786,9 @@ fn normal_from_height(h: &[f32], n: usize, strength: f32) -> Vec<u8> {
 }
 
 /// A texture loaded from the user's PNG files.
-fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> (Tex, Option<String>) {
+fn bake_custom(m: &Material, albedo: &str, normal: Option<&str>) -> (Tex, Option<String>) {
     let mut warn = None;
-    let (w, h, px) = match read_png_rgba(&dir.join(albedo)) {
+    let (w, h, px) = match read_png_rgba(Path::new(albedo)) {
         Ok(x) => x,
         Err(e) => {
             warn = Some(format!("cannot read texture \"{albedo}\": {e} - using grey"));
@@ -710,7 +798,7 @@ fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> 
     let n = w.max(h).next_power_of_two().clamp(1, 2048);
     let base = resample(w, h, &px, n);
     let alpha = base.chunks_exact(4).any(|c| c[3] < 250);
-    let nrm = match normal.map(|nm| read_png_rgba(&dir.join(nm))) {
+    let nrm = match normal.map(|nm| read_png_rgba(Path::new(nm))) {
         Some(Ok((nw, nh, npx))) => resample(nw, nh, &npx, n).chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
         Some(Err(e)) => {
             warn = Some(format!("cannot read normal map: {e} - using flat"));
@@ -720,15 +808,14 @@ fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> 
     };
     let to8 = |c: f32| (clamp01(c) * 255.0 + 0.5) as u8;
     let orm = [255, to8(m.rough), to8(m.metal)].repeat(n * n);
-    (Tex { size: n, base, orm, nrm, emit: None, alpha, png: OnceLock::new() }, warn)
+    (Tex::new(n, alpha, Px { base, orm, nrm, emit: None }), warn)
 }
 
-/// Bake all textured materials (None for plain colours). `dir` resolves custom PNG paths.
+/// Bake all textured materials (None for plain colours). Paths of own PNG files are complete here.
 /// Returns the textures plus warnings.
-pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>) {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+pub fn bake_all(mats: &[Material]) -> (Vec<Option<Tex>>, Vec<String>) {
     let todo = mats.iter().filter(|m| m.textured).count().max(1);
-    let per = (cores / todo).max(2);
+    let per = (crate::load::threads() / todo).max(2);
     let mut warns = Vec::new();
     use rayon::prelude::*;
     let out: Vec<(Option<Tex>, Option<String>)> = mats
@@ -737,21 +824,17 @@ pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>
             if !m.textured {
                 return (None, None);
             }
-            if let Some(img) = &m.image {
-                let mut t = Tex::flat(img.0, img.1.clone(), m.rough, m.metal);
-                if let Some(n) = m.image_nrm.as_deref().filter(|n| n.len() == img.0 * img.0 * 3) {
-                    t.nrm = n.clone();
-                }
-                return (Some(t), None);
+            if m.image.is_some() {
+                return (m.image.clone(), None);
             }
-            match (&m.spec.base, m.preset) {
+            crate::store::items::tex(m, || match (&m.spec.base, m.preset) {
                 (MatBase::Custom { albedo, normal }, _) => {
-                    let (t, w) = bake_custom(m, dir, albedo, normal.as_deref());
+                    let (t, w) = bake_custom(m, albedo, normal.as_deref());
                     (Some(t), w)
                 }
                 (_, Some(p)) => (Some(bake_preset(p, m, per)), None),
                 _ => (None, None),
-            }
+            })
         })
         .collect();
     let mut texs = Vec::with_capacity(out.len());
@@ -777,11 +860,11 @@ mod tests {
                 MatSpec { base: MatBase::Preset { name: p.name.into(), color: None }, tex: 64, ..Default::default() };
             let m = resolve(&spec);
             let t = bake_preset(p, &m, 2);
-            assert_eq!(t.base.len(), 64 * 64 * 4);
+            assert_eq!(t.px().base.len(), 64 * 64 * 4);
             let png = t.png();
             assert!(png.base.starts_with(&[0x89, b'P', b'N', b'G']), "{}", p.name);
             if p.kind == Kind::Neon || p.kind == Kind::Glow {
-                assert!(t.emit.is_some());
+                assert!(t.glows());
             }
         }
     }

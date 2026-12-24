@@ -193,10 +193,11 @@ impl<'a> Mips<'a> {
     fn new(t: &'a Tex) -> Mips<'a> {
         let mut lv: Vec<Level> = vec![];
         let mut n = t.size;
+        let px = t.px();
         while n > 8 && lv.len() < 7 {
             let (b, o, nr, e) = match lv.last() {
                 Some(l) => (&l.base, &l.orm, &l.nrm, l.emit.as_ref()),
-                None => (&t.base, &t.orm, &t.nrm, t.emit.as_ref()),
+                None => (&px.base, &px.orm, &px.nrm, px.emit.as_ref()),
             };
             let mut l = Level {
                 n: n / 2,
@@ -221,7 +222,10 @@ impl<'a> Mips<'a> {
     fn level(&self, k: usize) -> (usize, &[u8], &[u8], &[u8], Option<&[u8]>) {
         match k.checked_sub(1).and_then(|k| self.lv.get(k).or(self.lv.last())) {
             Some(l) if k > 0 => (l.n, &l.base, &l.orm, &l.nrm, l.emit.as_deref()),
-            _ => (self.t.size, &self.t.base, &self.t.orm, &self.t.nrm, self.t.emit.as_deref()),
+            _ => {
+                let px = self.t.px();
+                (self.t.size, &px.base, &px.orm, &px.nrm, px.emit.as_deref())
+            }
         }
     }
 }

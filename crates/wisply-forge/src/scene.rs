@@ -412,8 +412,26 @@ pub struct Part {
     pub blend: f32,
     pub detail: Detail,
     pub bodies: Vec<Body>,
+    /// a part of a used model: meshed once on its own, then only moved here
+    pub of: Option<Placed>,
     pub line: u32,
     pub file: Arc<str>,
+}
+
+/// Where the mesh of a part comes from: `part` as it is meshed in a model with the longest side
+/// `unit`, moved by `at`. The bodies of the placed part say the same shape in the new place.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub part: Arc<Part>,
+    pub unit: f32,
+    pub at: Xf,
+}
+
+impl Body {
+    /// Largest scale of any copy.
+    pub fn scale_max(&self) -> f32 {
+        self.copies.iter().map(|c| c.scale_range().1).fold(1e-6, f32::max)
+    }
 }
 
 impl Part {

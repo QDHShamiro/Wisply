@@ -134,6 +134,28 @@ fn eval_set_watertight_and_lean() {
     assert!(avg < 1592, "eval set: {avg} triangles on average");
 }
 
+/// A model built by a path with a folder finds its own pictures next to it.
+#[test]
+fn own_textures_are_found_from_any_folder() {
+    let dir = std::env::temp_dir().join(format!("forge_tex_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let red = [200u8, 30, 30].repeat(16 * 16);
+    wisply_forge::tex::write_png(&dir.join("sub/skin.png"), &red, 16, 16, 3).unwrap();
+    let src = "part tile\n  box 0.2 0.02 0.2 mat \"skin.png\"\n";
+    std::fs::write(dir.join("sub/tile.forge"), src).unwrap();
+    for (cwd, file) in [("", "sub/tile.forge"), ("sub", "tile.forge"), ("sub", "../sub/tile.forge")] {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wisply-forge"))
+            .args(["build", file, "-o", "tile.glb"])
+            .env("FORGE_HOME", dir.join("home"))
+            .current_dir(dir.join(cwd))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).to_string();
+        assert!(out.starts_with("ok tile") && !out.contains("cannot read"), "{file}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The command line flags of the ideas list, end to end through the exe.
 #[test]
 fn cli_lod_collider_variants() {
@@ -143,7 +165,7 @@ fn cli_lod_collider_variants() {
     std::fs::write(&src, "style cartoon\npart seat mat=oak\n  cyl 0.17 0.04 at 0 0.45 0\npart legs mat=steel_brushed\n  leg 0.43 0.015*(1+rnd(seed)) at 0.11 0 0 ring 3 0.11\n").unwrap();
     let exe = env!("CARGO_BIN_EXE_wisply-forge");
     let run = |args: &[&str]| {
-        let o = std::process::Command::new(exe).args(args).output().unwrap();
+        let o = std::process::Command::new(exe).args(args).env("FORGE_HOME", dir.join("home")).output().unwrap();
         String::from_utf8_lossy(&o.stdout).to_string()
     };
     let s = src.to_str().unwrap();
@@ -170,7 +192,7 @@ fn cli_lod_collider_variants() {
 #[test]
 fn grammar_is_short_and_complete() {
     let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
-    assert!(g.lines().count() <= 170, "{} lines", g.lines().count());
+    assert!(g.lines().count() <= 185 && g.len() <= 12_500, "{} lines", g.lines().count());
     for w in [
         "style realistic",
         "use \"std\"",
@@ -188,6 +210,8 @@ fn grammar_is_short_and_complete() {
         "window ",
         "scatter ",
         "doctor",
+        "use \"chair\"",
+        "wisply-forge find",
     ] {
         assert!(g.contains(w), "{w}");
     }
@@ -381,6 +405,7 @@ fn game_person_has_lods_one_rig_and_clips() {
     let exe = env!("CARGO_BIN_EXE_wisply-forge");
     let (glb, fbx_path) = (dir.join("hiker.glb"), dir.join("hiker.fbx"));
     let o = std::process::Command::new(exe)
+        .env("FORGE_HOME", dir.join("home"))
         .args([
             "build",
             src.to_str().unwrap(),
@@ -432,6 +457,7 @@ fn game_person_has_lods_one_rig_and_clips() {
     assert!(limbs > 20 && limbs < bones, "one LimbNode set: {limbs}");
     // --bake 0 / --lod 1 turn the game defaults off
     let o = std::process::Command::new(exe)
+        .env("FORGE_HOME", dir.join("home"))
         .args([
             "build",
             src.to_str().unwrap(),
