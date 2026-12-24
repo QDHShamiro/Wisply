@@ -26,6 +26,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
   clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
 - Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
+- Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
+  with soft edges, and round edges where a plate is cut.
 
 ## [6.1.1] - 2026-12-23
 
