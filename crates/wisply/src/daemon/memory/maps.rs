@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use wisply_code::{Index, Pace};
 
-use super::super::game;
+use super::super::game::{self, behind};
 
 /// So long a question waits for its project.
 const WAIT: Duration = Duration::from_secs(2);
@@ -147,19 +147,6 @@ impl Drop for Ending<'_> {
         if lock(&self.0.at).0.running {
             self.0.end(0, "the reading stopped".into());
         }
-    }
-}
-
-/// Behind everything else on the computer, for its processors and its disks.
-pub(super) fn behind() {
-    #[cfg(windows)]
-    {
-        unsafe extern "system" {
-            fn GetCurrentThread() -> isize;
-            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
-        }
-        const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
-        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
     }
 }
 

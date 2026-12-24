@@ -13,6 +13,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 
+- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `load 2.1s`.
+
+### Changed
+
+- `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
+  and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
+  program still wait until the game is closed.
+- `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
+  picks lines there, also in JSON that came as one long line.
+
 ### Fixed
 
 - `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it

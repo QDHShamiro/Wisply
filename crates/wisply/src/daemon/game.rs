@@ -77,6 +77,26 @@ pub fn running() -> String {
     sys::running()
 }
 
+/// Puts this thread behind everything else on the computer, for its processors and its disks.
+pub fn behind() {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    }
+}
+
+/// For a scan on one thread of its own: with a game running it goes on, but behind the game.
+pub fn yield_to_game() {
+    if !running().is_empty() {
+        behind();
+    }
+}
+
 #[cfg(windows)]
 mod sys {
     use std::os::windows::io::RawHandle;
