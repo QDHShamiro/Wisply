@@ -446,8 +446,8 @@ section + section { margin-top: 4px; }
 .stat.good .value, .good { color: var(--good); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
 .panel h2 { color: var(--text); font-size: 14px; }
-.key { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; margin-left: 14px; }
-.key::before { content: ""; width: 10px; height: 10px; border-radius: 3px; }
+.key:is(.saved, .used) { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; margin-left: 14px; }
+.key:is(.saved, .used)::before { content: ""; width: 10px; height: 10px; border-radius: 3px; }
 .key.saved::before { background: var(--good); }
 .key.used::before { background: var(--faint); }
 .bars { display: flex; align-items: stretch; gap: 6px; height: 200px; margin-top: 16px; }

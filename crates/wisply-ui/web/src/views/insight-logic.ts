@@ -3,7 +3,8 @@ import type { Entry, InsightCmd, Light, Side } from "../api";
 export type SortKey = "runs" | "err" | "slow" | "tokens";
 export const SORTS: SortKey[] = ["runs", "err", "slow", "tokens"];
 
-const SORT_BY: Record<SortKey, (r: InsightCmd) => number> = {
+/** What the table is sorted by; the bar of a row shows the same number. */
+export const SORT_BY: Record<SortKey, (r: InsightCmd) => number> = {
   runs: (r) => r.runs,
   err: (r) => r.err_pct,
   slow: (r) => r.avg_ms,

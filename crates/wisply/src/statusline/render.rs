@@ -9,7 +9,6 @@ use crate::progress::paint::cells;
 
 const ESC: char = '\u{1b}';
 const GREY: u8 = 245;
-const DIM: u8 = 238;
 const GREEN: u8 = 70;
 const AMBER: u8 = 136;
 const RED: u8 = 160;

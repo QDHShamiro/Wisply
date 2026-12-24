@@ -367,6 +367,7 @@ export const T = {
     runsStat: "Commands",
     errStat: "Failed",
     slowStat: "Average time",
+    slowNote: (n: number) => (n === 1 ? "of the last command" : `of the last ${n.toLocaleString("en-US")} commands`),
     tokStat: "Tokens printed",
     times: (n: number) => `${n}x`,
   },
@@ -375,7 +376,7 @@ export const T = {
     sub: "Fixes Wisply learned after a command failed and another worked. One that misses twice is dropped by itself.",
     none: "Nothing learned yet.",
     forget: "Forget",
-    score: (ups: number, downs: number) => `${ups} hits${downs ? ` · ${downs} misses` : ""}`,
+    score: (ups: number, downs: number) => `${ups} ${ups === 1 ? "hit" : "hits"}${downs ? ` · ${downs} ${downs === 1 ? "miss" : "misses"}` : ""}`,
   },
   blind: {
     title: "Blind choice",

@@ -42,7 +42,7 @@ mod tests {
         assert_eq!(plain(&part(&json!({"t": 1000, "score": 100}), 1010, false).unwrap()), "pc 100");
         assert_eq!(part(&v, 1121, false), None);
         assert_eq!(part(&json!({"score": 1}), 1, false), None);
-        assert_eq!(part(&Value::Null, 1), None);
+        assert_eq!(part(&Value::Null, 1, false), None);
     }
 
     #[test]
