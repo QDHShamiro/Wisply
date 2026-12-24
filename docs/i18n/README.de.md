@@ -38,6 +38,11 @@ Tabellen stehen in der [englischen README](../../README.md#the-numbers).
 Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie führt die Zeile für dein System aus. Du kannst
 das auch selbst tun:
 
+**Windows, als normale App:** [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe)
+herunterladen und öffnen. Danach geht das Fenster auf; später Windows-Taste drücken und *Wisply* tippen. Updates kommen
+von selbst. Die Datei hat keine bezahlte Signatur, Windows fragt deshalb vielleicht einmal: *Weitere Informationen*,
+dann *Trotzdem ausführen*.
+
 **Windows** (PowerShell oder Git Bash)
 
 ```

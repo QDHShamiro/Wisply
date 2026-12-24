@@ -8,6 +8,13 @@ pub fn detached_pid(exe: &Path, args: &[&str], dir: &Path, log: &Path) -> Option
     sys::detached(exe, args, dir, log)
 }
 
+/// A program started here gets only the handles meant for it. Without this each one also holds the output of this
+/// Wisply open, so one that hangs keeps everybody waiting who reads it.
+pub fn seal_output() {
+    #[cfg(windows)]
+    sys::seal_output();
+}
+
 #[cfg(windows)]
 mod sys {
     use std::ffi::{OsStr, c_void};
@@ -51,6 +58,7 @@ mod sys {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> RawHandle;
         fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
         fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, size: *mut usize) -> i32;
         fn UpdateProcThreadAttribute(
@@ -76,6 +84,18 @@ mod sys {
             info: *mut ProcessInfo,
         ) -> i32;
         fn CloseHandle(handle: RawHandle) -> i32;
+    }
+
+    /// Input, output and errors.
+    const STD_HANDLES: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+
+    pub fn seal_output() {
+        for which in STD_HANDLES {
+            unsafe {
+                // It refuses a handle that does not exist, and then there is nothing to pass on.
+                SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0);
+            }
+        }
     }
 
     fn wide(s: &OsStr) -> Vec<u16> {
@@ -146,6 +166,28 @@ mod sys {
             DeleteProcThreadAttributeList(list);
         }
         started
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::process::Command;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetHandleInformation(handle: RawHandle, flags: *mut u32) -> i32;
+        }
+
+        #[test]
+        fn a_program_gets_no_handle_of_ours_but_can_still_write_to_our_output() {
+            seal_output();
+            for which in STD_HANDLES {
+                let mut flags = 0;
+                let known = unsafe { GetHandleInformation(GetStdHandle(which), &mut flags) };
+                assert!(known == 0 || flags & HANDLE_FLAG_INHERIT == 0, "handle {which} still goes to every program");
+            }
+            assert!(Command::new("cmd").args(["/c", "echo written by a child"]).status().unwrap().success());
+        }
     }
 }
 

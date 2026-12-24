@@ -162,6 +162,15 @@ fn a_cut_that_would_not_pay_leaves_the_output_whole_and_says_why() {
 }
 
 #[test]
+fn a_busy_pc_still_gets_the_short_form() {
+    let paths = scratch("late");
+    let late = Instant::now().checked_sub(Duration::from_secs(3)).unwrap_or_else(Instant::now);
+    let (reply, kept) = run(&bash_event(&session(false), "npm test", &big_log()), &paths, late, Duration::ZERO);
+    assert!(kept && reply.is_some_and(|r| r.contains("wisply squeezed 601 lines")));
+    assert_eq!(logged(&paths)[0]["act"], "cut");
+}
+
+#[test]
 fn a_look_at_a_file_after_its_cut_is_logged_once_as_a_reload() {
     let paths = scratch("comeback");
     let file = paths.1.join("run.log");

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
@@ -12,6 +13,7 @@ use super::board::{self, now, resume, start_fresh, stop};
 use super::events::emit;
 use super::limit::{Change, Guard};
 use super::model::{Row, Status};
+use super::quiet;
 use super::rotate;
 use super::source::Source;
 use super::transcript::claude_home;
@@ -118,6 +120,7 @@ pub struct Gate {
     full: Option<Instant>,
     rows: Vec<Row>,
     board: (String, i64),
+    ended: HashSet<String>,
 }
 
 impl Gate {
@@ -229,6 +232,26 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
             Err(e) => log_line(home, &format!("resume {} failed: {}", w.id, e.msg)),
         }
     }
+    end_quiet(home, &cfg, gate, at);
+}
+
+/// One session per look, so a long list never starts a pile of programs at once, and none during a game.
+fn end_quiet(home: &Path, cfg: &Map<String, Value>, gate: &mut Gate, at: i64) {
+    let days = quiet::days(cfg);
+    let none = HashSet::new();
+    if quiet::overdue(&gate.rows, at, days, &none, &gate.ended).is_none() || pc::facts(home).playing {
+        return;
+    }
+    let Some(pins) = quiet::pinned(&claude_home()) else { return };
+    let Some(row) = quiet::overdue(&gate.rows, at, days, &pins, &gate.ended) else { return };
+    let name = if row.name.is_empty() { &row.dir_short } else { &row.name };
+    let said = match stop(&row.id) {
+        Ok(()) => format!("ended {} ({name}), quiet for {days} days: claude attach {} brings it back", row.id, row.id),
+        Err(e) => format!("ending {} failed: {}", row.id, e.msg),
+    };
+    log_line(home, &said);
+    let id = row.id.clone();
+    gate.ended.insert(id);
 }
 
 pub fn start(home: PathBuf) {

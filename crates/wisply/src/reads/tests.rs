@@ -472,3 +472,67 @@ fn a_hook_that_cannot_get_the_lock_in_time_keeps_its_entry() {
     assert_eq!(load(&table).seen.len(), 3, "an entry written while another hook held the file is not lost");
     assert!(crate::readstate::parts(&table).is_empty(), "the next writer folds the waiting entry in");
 }
+
+/// A long handwritten file, a chat about one function in it, and the read of the file in that chat.
+fn asked_about(dir: &Path, sid: &str) -> (Value, String) {
+    let file = dir.join("orders.rs");
+    let mut body = source("orders", 220);
+    let wanted = "pub fn refund(order: &Order) -> Money {\n    order.paid - order.coupon\n}\n\n";
+    body.insert_str(body.find("pub fn handler_110(").unwrap(), wanted);
+    fs::write(&file, &body).unwrap();
+    let chat = dir.join("chat.jsonl");
+    let ask = json!({"type": "user", "message": {"content": "why does the refund forget the coupon"}});
+    fs::write(&chat, format!("{ask}\n")).unwrap();
+    let mut event = read_event(sid, &file, &body, false);
+    event["transcript_path"] = json!(chat);
+    (event, body)
+}
+
+#[test]
+fn a_big_handwritten_file_shows_the_part_the_chat_is_about() {
+    let dir = scratch("fit");
+    let state = dir.join("headroom");
+    let sid = session(false);
+    let (event, body) = asked_about(&dir, &sid);
+    assert!(run(&state, event.clone()).0.is_none(), "off until it is switched on");
+    let _ = fs::remove_dir_all(&state);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("fit-on"), "").unwrap();
+    let (reply, entry) = run(&state, event.clone());
+    let text = text_of(&reply.unwrap());
+    assert!(text.contains("pub fn refund(order: &Order) -> Money {\n    order.paid - order.coupon\n}"), "{text}");
+    assert!(text.contains(" left out: L") && text.len() * 2 < body.len(), "{} of {}", text.len(), body.len());
+    assert_eq!((entry["act"].as_str(), entry["kind"].as_str()), (Some("cut"), Some("fit")));
+    let name = entry["ref"].clone();
+    let kept = state.join("out").join(format!("{}.txt", name.as_str().unwrap()));
+    assert_eq!(fs::read_to_string(kept).unwrap(), body);
+
+    let mut part = event.clone();
+    part["tool_input"] = json!({"file_path": event["tool_input"]["file_path"], "offset": 40, "limit": 3});
+    let lines: Vec<&str> = body.lines().skip(39).take(3).collect();
+    part["tool_response"]["file"]["content"] = json!(lines.join("\n"));
+    part["tool_response"]["file"]["startLine"] = json!(40);
+    part["tool_response"]["file"]["numLines"] = json!(3);
+    let (reply, entry) = run(&state, part);
+    assert!(reply.is_none());
+    assert_eq!((&entry["act"], &entry["ref"], &entry["whole"]), (&json!("reload"), &name, &json!(false)));
+
+    let (reply, entry) = run(&state, event);
+    assert!(reply.is_none(), "the second read gives the whole text");
+    assert_eq!((&entry["act"], &entry["ref"], &entry["whole"]), (&json!("reload"), &name, &json!(true)));
+}
+
+#[test]
+fn a_file_the_agent_changed_or_nobody_asked_about_stays_whole() {
+    let dir = scratch("fitnot");
+    let state = dir.join("headroom");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("fit-on"), "").unwrap();
+    let sid = session(false);
+    let (mut event, _) = asked_about(&dir, &sid);
+    forget(&state, &json!({"session_id": sid, "tool_name": "Edit", "tool_input": event["tool_input"]}));
+    assert!(run(&state, event.clone()).0.is_none(), "it works on this file");
+    event["session_id"] = json!((0..).map(|i| format!("t{i}")).find(|s| !crate::hook::held(&json!({"session_id": s}))));
+    event["transcript_path"] = json!("");
+    assert!(run(&state, event).0.is_none(), "without the chat nobody knows which part matters");
+}

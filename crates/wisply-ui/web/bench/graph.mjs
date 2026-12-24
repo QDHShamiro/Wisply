@@ -13,6 +13,7 @@ const DIST = args.dist ?? fileURLToPath(new URL("../dist", import.meta.url));
 const SOFT = args.gpu === "0";
 const DRAW = args.draw !== "0";
 const THEME = args.theme ?? "dark";
+const LOOK = args.look ?? "galaxy";
 const LIMIT_MS = Number(args.limit ?? 120000);
 const STEPS = new Set((args.steps ?? "pan,zoom,hover,focus,again").split(","));
 const BROWSERS = [
@@ -28,6 +29,7 @@ const BROWSERS = [
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const PULSE = JSON.stringify({ pid: 1, up: 60, working: 0, queued: 0, drafts: 0, notes: 0, problem: "" });
+const LOOKS = JSON.stringify({ active: LOOK, problem: "", designs: [{ name: LOOK, look: LOOK, colors: [], accent: "", background: "", size: 1, glow: 1, motion: 1, dust: 1, own: false }] });
 const ARRANGED = "/\\d/.test(document.querySelector('.graph .info')?.textContent ?? '')";
 const PROBE = `(() => {
   const m = (window.__m = { long: [], frames: null, script: 0, draws: 0, first: 0, renderer: "" });
@@ -156,7 +158,7 @@ async function page(nodes, site) {
   await b.send("Page.addScriptToEvaluateOnNewDocument", { source: PROBE });
   b.on("Runtime.bindingCalled", ({ payload }) => {
     const { id, argv } = JSON.parse(payload);
-    const out = argv[0] === "board" && argv[1] === "graph" ? data : argv[0] === "board" && argv[1] === "pulse" ? PULSE : "";
+    const out = argv[0] === "board" && argv[1] === "graph" ? data : argv[0] === "board" && argv[1] === "pulse" ? PULSE : argv[0] === "board" && argv[1] === "looks" ? LOOKS : "";
     const code = out || argv[0] === "theme" ? 0 : 1;
     void b.send("Runtime.evaluate", { expression: `window.lt && window.lt.done(${id}, ${code}, ${JSON.stringify(out || (code ? "err: not in the bench" : ""))})` }).catch(() => {});
   });
@@ -238,7 +240,7 @@ async function measure(nodes, site) {
   const { b, record, shot, open, close } = await page(nodes, site);
   const row = { open: await open() };
   await shot("settled");
-  const [x, y] = await b.run("(() => { const r = document.querySelector('.graph .canvas').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()");
+  const [x, y] = await b.run("(() => { const r = document.querySelector('.graph .stage').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()");
   const { pan, zoom, sweep } = hands(b, x, y);
   if (STEPS.has("pan")) row.pan = await record("pan", pan);
   if (STEPS.has("zoom")) {

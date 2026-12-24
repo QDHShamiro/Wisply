@@ -27,6 +27,7 @@ impl Home {
             .env("WISPLY_HOME", &self.0)
             .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &self.0)
             .env("CLAUDE_CODE_SESSION_ID", "it-1")
+            .env("WISPLY_TEST_PATIENT", "1")
             .env_remove("MSYSTEM")
             .stdin(Stdio::null())
             .output()

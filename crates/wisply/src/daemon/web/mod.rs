@@ -33,6 +33,7 @@ use super::{Daemon, Out, STOPPED};
 
 pub use clean::{cleanup_now, done, keep};
 pub use data::pystr;
+pub use focus::{chapters, rank_parts};
 pub use launch::{
     any_browser, browser_exe, command as browser, ensure_host, installed_browsers, no_screen, none_line, pick,
     rest_windowless,

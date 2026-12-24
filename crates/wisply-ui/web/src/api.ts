@@ -125,6 +125,13 @@ export type IntelData = {
   now: number;
 };
 
+export type SmartWeek = { week: string; score: number; sessions: number; calls: number; errors: number; again: number; tokens: number; looks: number };
+export type SmartApp = { id: string; calls: number; weeks: SmartWeek[] };
+export type Smart = { apps: SmartApp[]; at: number; now: number; counting: boolean };
+export type CompareRow = { task: string; ok: boolean; ms: number; tokens: number; steps: number; cost: number };
+export type CompareRun = { at: number; model: string; with: CompareRow[]; without: CompareRow[] };
+export type Compare = { running: boolean; stopping: boolean; done: number; total: number; why: string; plan: { pct: number; age: number } | null; blocked: string | null; runs: CompareRun[] };
+
 export type Card = { name: string; notes: number; todos: number; sessions: number; last: number; title: string };
 export type Pulse = { pid: number; up: number; working: number; queued: number; drafts: number; notes: number; problem: string };
 export type Home = Pulse & { projects: Card[] };

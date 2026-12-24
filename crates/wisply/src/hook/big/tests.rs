@@ -81,8 +81,16 @@ fn a_long_log_or_search_comes_in_short_with_the_saved_file_named() {
     let hits: String =
         (0..900).map(|i| format!("src/part{}.rs:{}:    call_{i}(alpha, beta);\n", i / 9, i + 1)).collect();
     let view = shown(&paths, &session(false), "grep -rn call_ src", &hits).expect("a short form");
-    assert!(view.starts_with("wisply squeezed 900 lines") && view.chars().count() < 13_000, "{view}");
-    assert_eq!(logged(&paths).iter().map(|e| e["why"].clone()).collect::<Vec<_>>(), ["short", "short"]);
+    assert!(view.starts_with("wisply squeezed 900 lines") && view.chars().count() < 5_000, "{view}");
+    let rows = logged(&paths);
+    assert_eq!(rows.iter().map(|e| e["why"].clone()).collect::<Vec<_>>(), ["short", "short"]);
+    let name = rows[1]["ref"].as_str().expect("a capped output has a ref");
+    assert!(view.lines().last().unwrap().contains(&format!("wisply more {name} --grep")), "{view}");
+    assert!(view.lines().next().unwrap().ends_with(&format!("{name}.txt")), "{view}");
+    assert_eq!(fs::read_to_string(paths.out.join(format!("{name}.txt"))).unwrap().trim_end(), hits.trim_end());
+    assert_eq!((&rows[1]["act"], &rows[1]["what"]), (&json!("big"), &json!("grep -rn call_ src")));
+    assert!(rows[0].get("ref").is_none() && rows[1]["shown"] == json!(view.chars().count()), "{rows:?}");
+    assert_eq!(crate::kept::session_refs(&paths.state, &session(false), 5).len(), 1);
 }
 
 #[test]
