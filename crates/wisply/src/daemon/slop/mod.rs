@@ -231,7 +231,9 @@ mod tests {
         let known: HashSet<&str> = rules::TABLE.rules.iter().map(|r| r.id).chain(checks().map(|m| m.id)).collect();
         let named = regex::Regex::new(&format!(r"`((?:{})\.[a-z0-9.-]+)`", AREAS.join("|"))).unwrap();
         let tells = include_str!("../../../../../skills/anti-ai-slop/references/tells.md");
-        let ids: Vec<&str> = named.captures_iter(tells).map(|c| c.get(1).unwrap().as_str()).collect();
+        // `launch.md` is the file beside it and no check.
+        let ids: Vec<&str> =
+            named.captures_iter(tells).map(|c| c.get(1).unwrap().as_str()).filter(|id| !id.ends_with(".md")).collect();
         assert!(ids.len() >= 20, "{ids:?}");
         for id in ids {
             assert!(known.contains(id), "the skill names {id}, which is no check");
