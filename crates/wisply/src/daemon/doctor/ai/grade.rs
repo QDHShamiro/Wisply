@@ -43,11 +43,11 @@ impl Tally {
     }
 
     fn rate(&self) -> Option<f64> {
-        (self.calls > 0).then(|| self.errors as f64 * 100.0 / self.calls as f64)
+        (self.calls > 0).then_some(self.errors as f64 * 100.0 / self.calls as f64)
     }
 
     fn per_session(&self) -> Option<f64> {
-        (self.sessions > 0 && self.tokens > 0).then(|| self.tokens as f64 / self.sessions as f64 / MEGA)
+        (self.sessions > 0 && self.tokens > 0).then_some(self.tokens as f64 / self.sessions as f64 / MEGA)
     }
 }
 
