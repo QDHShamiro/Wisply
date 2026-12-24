@@ -1,0 +1,13 @@
+# A street of different buildings: town houses, shops and homes, seen from the pavement.
+model street
+road -34,0 34,0 w=6 walk=2.4
+road 14,-20 14,0 w=5 walk=1.5
+building 9 8 3 style=town seed=2 at -23 0 -10.3
+building 9 8 2 style=shop seed=5 at -13 0 -10.3
+building 8 8 3 style=town seed=8 roof=flat at -3.6 0 -10.3
+building 8 7 2 style=house seed=4 at 5 0 -10.3
+building 9 8 4 style=town seed=12 at 25 0 -10.3
+building 10 8 2 style=shop seed=9 at -16 0 10.3 rot 0 180 0
+building 9 8 3 style=town seed=6 roof=hip at -5 0 10.3 rot 0 180 0
+building 8 8 2 style=house seed=1 at 5 0 10.3 rot 0 180 0
+camera 0 at -19 1.65 4.6 look -8 3.2 -7 fov=58

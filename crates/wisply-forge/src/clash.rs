@@ -42,8 +42,8 @@ struct Hit {
 fn points(model: &Model, node: usize) -> Vec<V3> {
     let n = &model.nodes[node];
     let at = n.pos - model.shift;
-    let tris: Vec<[V3; 3]> = n
-        .prims
+    let tris: Vec<[V3; 3]> = model
+        .prims(node)
         .iter()
         .flat_map(|p| p.mesh.idx.chunks_exact(3).map(|t| [0, 1, 2].map(|k| p.mesh.pos[t[k] as usize] + at)))
         .collect();

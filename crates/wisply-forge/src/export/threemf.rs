@@ -47,18 +47,19 @@ pub fn model_xml(model: &Model) -> String {
     x += "  </basematerials>\n";
     let mut ids = Vec::new();
     for (ni, n) in model.nodes.iter().enumerate() {
-        if n.prims.is_empty() {
+        let prims = model.prims(ni);
+        if prims.is_empty() {
             continue;
         }
         let id = ni + 2;
         ids.push(id);
-        let first = n.prims[0].mat;
+        let first = prims[0].mat;
         let _ = writeln!(
             x,
             "  <object id=\"{id}\" name=\"{}\" type=\"model\" pid=\"1\" pindex=\"{first}\">\n   <mesh>\n    <vertices>",
             xml_esc(&n.name)
         );
-        for p in &n.prims {
+        for p in prims.iter() {
             for q in &p.mesh.pos {
                 let w = to_print(*q + n.pos);
                 let _ = writeln!(x, "     <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>", g(w.x), g(w.y), g(w.z));
@@ -66,7 +67,7 @@ pub fn model_xml(model: &Model) -> String {
         }
         x += "    </vertices>\n    <triangles>\n";
         let mut base = 0u32;
-        for p in &n.prims {
+        for p in prims.iter() {
             for c in p.mesh.idx.chunks_exact(3) {
                 let _ = writeln!(
                     x,

@@ -480,4 +480,8 @@ pub struct Scene {
     pub env: Option<crate::env::EnvSpec>,
     /// `joint` and `camera` lines
     pub motion: crate::motion::Motion,
+    /// `decal` lines: pictures laid onto parts after meshing
+    pub decals: Vec<crate::decal::Decal>,
+    /// a building, road or terrain: tens of metres are meant, not a unit mistake
+    pub world: bool,
 }

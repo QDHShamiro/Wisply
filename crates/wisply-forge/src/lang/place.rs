@@ -317,7 +317,7 @@ fn bounds(sc: &Scene, unit: f32, rough: bool) -> Aabb {
             all = b.copies.iter().fold(all, |a, c| a.union(&lb.transform(c)));
         }
     }
-    for (groups, _) in crate::store::items::parts(&hard, unit, MeshOpts::default()) {
+    for (groups, _) in crate::store::items::parts(&hard, unit, MeshOpts::default(), &vec![None; hard.len()]) {
         all = groups.iter().fold(all, |a, g| a.union(&g.1.bounds()));
     }
     let tall = |at: V3, h: f32| Aabb { min: at, max: at + v3(0.0, h, 0.0) };

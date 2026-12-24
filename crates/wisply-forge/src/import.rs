@@ -693,7 +693,16 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
         let n = used.entry(name.clone()).or_default();
         *n += 1;
         let name = if *n > 1 { format!("{name}_{n}") } else { name };
-        nodes.push(Node { name, parent: None, pos: pivot, closed: c.is_closed(), prims, sdf: false, skin: None });
+        nodes.push(Node {
+            name,
+            parent: None,
+            pos: pivot,
+            closed: c.is_closed(),
+            prims,
+            sdf: false,
+            skin: None,
+            inst: None,
+        });
     }
     if f.meshes.iter().any(|m| !m.has_nrm || !m.has_uv) {
         done.push("added normals and box-projected UVs".into());

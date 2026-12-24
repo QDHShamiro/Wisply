@@ -617,7 +617,12 @@ fn render_view(
             let c = shade(&s, vx.p, v, l, 1.0, 1.0, lt);
             let fres = 0.04 + 0.96 * (1.0 - vx.n.dot(v).abs()).powi(5);
             let a = (s.alpha + fres).clamp(0.0, 1.0);
-            out[i] = out[i].mul(s.albedo.lerp(V3::splat(1.0), 0.3)).lerp(c, a);
+            // a sticker is not glass: where it is see-through, nothing changes
+            out[i] = if m.key.starts_with("decal_") {
+                out[i].lerp(c, s.alpha)
+            } else {
+                out[i].mul(s.albedo.lerp(V3::splat(1.0), 0.3)).lerp(c, a)
+            };
         });
     }
     // downsample
@@ -692,8 +697,8 @@ fn label(img: &mut [u8], w: usize, x0: usize, y0: usize, text: &str) {
 
 fn collect(model: &Model) -> Vec<Tri> {
     let mut tris = Vec::new();
-    for n in &model.nodes {
-        for p in &n.prims {
+    for (i, n) in model.nodes.iter().enumerate() {
+        for p in model.prims(i).iter() {
             let m = &p.mesh;
             let tg = crate::export::tangents(m, true);
             for c in m.idx.chunks_exact(3) {
@@ -822,8 +827,8 @@ impl<'a> Stage<'a> {
     pub fn new(model: &'a Model, texs: &'a [Option<Tex>], b: crate::math::Aabb) -> Stage<'a> {
         use rayon::prelude::*;
         let mut first = vec![0];
-        for n in &model.nodes {
-            let own: usize = n.prims.iter().map(|p| p.mesh.idx.len() / 3).sum();
+        for i in 0..model.nodes.len() {
+            let own: usize = model.source_prims(i).iter().map(|p| p.mesh.idx.len() / 3).sum();
             first.push(first[first.len() - 1] + own);
         }
         let empty = b.is_empty();

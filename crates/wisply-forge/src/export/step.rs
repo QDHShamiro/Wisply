@@ -129,19 +129,19 @@ pub fn solids(model: &Model) -> Vec<(String, Vec<Solid>)> {
             .enumerate()
             .map(|(i, p)| {
                 // photos replace materials: then the part keeps the one its mesh got
-                let own = model.nodes.get(i).and_then(|n| n.prims.first()).map_or(0, |p| p.mat);
+                let own = if i < model.nodes.len() { model.source_prims(i).first().map_or(0, |p| p.mat) } else { 0 };
                 (p.name.clone(), part_solids(p, model, own, unit, mo))
             })
             .collect();
     }
-    for n in model.nodes.iter().skip(first) {
+    for (i, n) in model.nodes.iter().enumerate().skip(first) {
         // coarser LOD copies and colliders are game data
         let lod = n.name.rsplit_once("_LOD").is_some_and(|(_, k)| k != "0" && k.parse::<u32>().is_ok());
         if lod || n.name.starts_with("UCX_") {
             continue;
         }
-        let raws: Vec<(usize, Raw)> = n
-            .prims
+        let raws: Vec<(usize, Raw)> = model
+            .prims(i)
             .iter()
             .map(|p| {
                 let pos = p.mesh.pos.iter().map(|q| *q + n.pos).collect();

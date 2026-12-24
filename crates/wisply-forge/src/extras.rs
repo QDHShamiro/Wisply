@@ -103,7 +103,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
         let mi = mat_index(&mut model, &spec);
         let (mut tris, mut count) = (0, 0);
         for (i, name) in names.iter().enumerate() {
-            let pts: Vec<V3> = model.nodes[i].prims.iter().flat_map(|p| p.mesh.pos.iter().copied()).collect();
+            let pts: Vec<V3> = model.prims(i).iter().flat_map(|p| p.mesh.pos.iter().copied()).collect();
             let raw = collider::shell(&pts, kind);
             if raw.tri.is_empty() {
                 continue;
@@ -121,6 +121,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
                 closed: true,
                 sdf: false,
                 skin: None,
+                inst: None,
             });
         }
         notes.push(format!("collider {:?} parts={count} tris={tris}", kind).to_lowercase());
@@ -170,6 +171,7 @@ fn append(model: &mut Model, m: Model, rename: impl Fn(&str) -> String) {
         }
         n.name = rename(&n.name);
         n.parent = n.parent.map(|p| p + off);
+        n.inst = n.inst.map(|c| crate::instance::Inst { of: c.of + off, ..c });
         for p in n.prims.iter_mut() {
             p.mat = remap[p.mat];
         }

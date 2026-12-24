@@ -16,9 +16,9 @@ pub fn write(model: &Model, files: &[TexFiles], stem: &str) -> (Vec<u8>, Vec<u8>
     let mut o = String::with_capacity(1 << 16);
     let _ = writeln!(o, "# Wisply Forge\nmtllib {stem}.mtl");
     let mut base = 1usize;
-    for n in &model.nodes {
+    for (i, n) in model.nodes.iter().enumerate() {
         let _ = writeln!(o, "o {}", n.name);
-        for p in &n.prims {
+        for p in model.prims(i).iter() {
             for q in &p.mesh.pos {
                 let w = *q + n.pos;
                 let _ = writeln!(o, "v {} {} {}", f(w.x), f(w.y), f(w.z));
