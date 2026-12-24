@@ -23,7 +23,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         check <ref> [off]   hover <ref>   drag <ref> <ref>   scroll [ref|up|down] [--until \"text\"]
         wait <\"text\"|url:x|ms|ref> [--gone] [--reload 15s --timeout 10m] (\"a|b\" = either)   expect <\"text\"|url:x> [--gone]
         shot [ref] [--marks] [--out page.png] (picture of the tab)   fetch <url> [--pick a.b]   js <code|--file f>
-        dismiss   viewport <WxH|reset>
+        dismiss   viewport [WxH|reset]
         upload [ref] <file>   tabs [-f x] [--all]   tab <id>   close [id]   back   forward   reload   table <ref|css>
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
         pdf [--out page.pdf] [--landscape]   cookies [url] [--values]   storage [--values] (localStorage and sessionStorage)
@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn help_names_one_command_like_2x() {
         assert!(about("tabs").is_some_and(|row| row.starts_with("upload [ref] <file>   tabs [-f x] [--all]")));
-        assert!(about("dismiss").is_some_and(|row| row.starts_with("dismiss   viewport <WxH|reset>")));
+        assert!(about("dismiss").is_some_and(|row| row.starts_with("dismiss   viewport [WxH|reset]")));
         assert!(about("shot").is_some_and(|rows| rows.contains("shot [ref] [--marks] [--out page.png]")));
         assert!(about("abort").is_some_and(|row| row.starts_with("status ")));
         assert!(about("listen").is_some_and(|row| row.starts_with("listen <link|file|e40>")));
