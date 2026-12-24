@@ -15,6 +15,8 @@ const NEAR: f64 = 0.35;
 const TEXT_SHARE: f64 = 0.3;
 const IN_HEAD: f64 = 0.6;
 const IN_TITLE: f64 = 0.35;
+const KNOWN_HEAD: f64 = 0.9;
+const KNOWN_TITLE: f64 = 0.85;
 const WIDE: usize = 420;
 const CODE_CHARS: usize = 420;
 const CODE_LINES: usize = 10;
@@ -32,6 +34,13 @@ const JUNK_COST: f64 = 0.35;
 const ASKING_COST: f64 = 0.2;
 const SHORT: usize = 140;
 const FIX_GAIN: f64 = 0.15;
+const FIX_HEAD: f64 = 0.1;
+const ACT_FAR: f64 = 0.2;
+const ECHO_COST: f64 = 0.3;
+const ECHO: f64 = 0.7;
+const ACT_GAIN: f64 = 0.3;
+const OUTPUT_COST: f64 = 0.2;
+const LABELS: f64 = 0.7;
 const LEAD_GAIN: f64 = 0.3;
 const BARE_COST: f64 = 0.3;
 const BARE: usize = 24;
@@ -63,6 +72,30 @@ static FIXES: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)\b(?:fix(?:e[sd]|ing)?|solution|solve[sd]?|resolve[sd]?|because|caused by|reason|happens (?:when|if)|you (?:need|have) to|you (?:should|must|can)|instead|make sure|try|add|change|replace|initiali[sz]e|upgrade|reinstall|lösung|behoben|ursache|weil|stattdessen)\b",
     )
 });
+static MACHINE: LazyLock<Regex> = LazyLock::new(|| re(r#""@(?:context|type|id)"|\[?\]\]\(/"#));
+static OUTPUT: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?m)^\s*(?:error(?:\[\w+\])?: |fatal: |npm (?:ERR!|error) |Traceback \(|(?:Uncaught )?[A-Z]\w*(?:Error|Exception)\b(?: \[\w+\])?: |\s+at \S+ ?\()",
+    )
+});
+static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?m)^\s*(?:[$>%] ?)?(?:sudo )?(?:npm|npx|yarn|pnpm|bun|node|pip3?|pipx?|uv|conda|python3?|py|git|cargo|rustup|go|mvn|gradle|java|apt(?:-get)?|dnf|brew|choco|winget|docker|kubectl|kill|pkill|lsof|netstat|taskkill|systemctl|chmod|chown|export|set|setx) [\w./$<-]",
+    )
+});
+static PROMISE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:this|the following|our) (?:article|tutorial|guide|post|page|section)\b|\bin this (?:article|tutorial|guide|post|section)\b|\b(?:we|you)(?:'ll|’ll| will) (?:look|cover|explore|learn|see|discuss|walk)\b|\bdieser (?:artikel|beitrag)\b",
+    )
+});
+static DO: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:^|[.:,;] |\b(?:to|you can|you should|must|and|or|then|by|is to|either) )(?:re)?(?:install|run|add|use|set|change|replace|remove|delete|pass|upgrade|update|open|switch|move|call|wrap|declare|specify|start|stop|kill|enable|disable|return|convert|installing|running|adding|using|setting|changing|passing|calling|installiere|nutze|setze|füge)\b",
+    )
+});
+static HEALS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(?:fix(?:e[sd]|ing)?|solutions?|solv(?:e|ing)|resolv(?:e|ing)|workarounds?|lösung(?:en)?|beheben)\b")
+});
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r#"!?\[([^\[\]]*)\]\((?:https?://|mailto:|#|\.{0,2}/|[\w./-]+\.(?:md|html?)\b)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)"#,
@@ -93,6 +126,7 @@ struct Unit {
     mask: u64,
     years: bool,
     fix: bool,
+    act: bool,
 }
 
 struct Terms<'a> {
@@ -100,11 +134,13 @@ struct Terms<'a> {
     wordings: Vec<Range<usize>>,
     years: Vec<&'a Word>,
     setup: bool,
+    trouble: bool,
 }
 
 struct Doc {
     title: u64,
     heads: Vec<u64>,
+    fixes: Vec<bool>,
     units: Vec<Unit>,
     topic: Vec<f64>,
 }
@@ -133,7 +169,8 @@ pub struct Ranking<'a> {
 
 impl<'a> Terms<'a> {
     fn new(q: &'a Question) -> Terms<'a> {
-        let mut out = Terms { words: Vec::new(), wordings: Vec::new(), years: Vec::new(), setup: false };
+        let mut out =
+            Terms { words: Vec::new(), wordings: Vec::new(), years: Vec::new(), setup: false, trouble: q.trouble };
         for w in &q.wordings {
             let from = out.words.len();
             out.words.extend(w.words.iter().take(MASK - from));
@@ -147,6 +184,10 @@ impl<'a> Terms<'a> {
 
     fn mask(&self, hay: &str) -> u64 {
         self.words.iter().enumerate().filter(|(_, w)| w.is_in(hay)).fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    fn says(&self, what: &Regex, text: &str) -> bool {
+        what.find_iter(text).any(|m| self.mask(&flat(m.as_str())) == 0)
     }
 
     fn share(&self, weights: &[f64], topic: &[f64], worth: impl Fn(usize) -> f64) -> f64 {
@@ -175,6 +216,15 @@ impl<'a> Terms<'a> {
     fn plain(&self) -> Vec<f64> {
         self.words.iter().map(|w| w.weight).collect()
     }
+}
+
+fn labels(text: &str) -> bool {
+    if text.ends_with(['.', '!', ':', ';', ')', '…', '`']) && !text.ends_with("(%)") {
+        return false;
+    }
+    let words = || text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric));
+    let big = words().filter(|w| w.trim_start_matches('(').starts_with(|c: char| c.is_uppercase() || c.is_numeric()));
+    big.count() as f64 >= LABELS * words().count() as f64
 }
 
 fn sentences(text: &str) -> Vec<String> {
@@ -225,7 +275,7 @@ fn code_parts(lines: &[&str]) -> Vec<String> {
 impl Doc {
     fn new(page: &Page, terms: &Terms) -> Doc {
         let title = terms.mask(&flat(&page.title));
-        let mut doc = Doc { title, heads: vec![0], units: Vec::new(), topic: Vec::new() };
+        let mut doc = Doc { title, heads: vec![0], fixes: vec![false], units: Vec::new(), topic: Vec::new() };
         let mut para = String::new();
         let mut code: Option<Vec<&str>> = None;
         for line in page.text.lines() {
@@ -252,6 +302,7 @@ impl Doc {
             if (1..=6).contains(&(t.len() - rest.len())) && rest.starts_with(' ') {
                 doc.close(&mut para, terms);
                 doc.heads.push(terms.mask(&flat(rest)));
+                doc.fixes.push(t.starts_with("##") && terms.says(&HEALS, rest));
                 continue;
             }
             let item = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "));
@@ -300,30 +351,45 @@ impl Doc {
         let size = text.chars().count();
         let hay = flat(&text);
         let mask = terms.mask(&hay);
-        if words == 0 || (kind != Kind::Code && size < 200 && mask == 0 && (words < 3 || JUNK.is_match(&text))) {
+        if words == 0
+            || (MACHINE.is_match(&text) && terms.mask(" schema json ld jsonld ") == 0)
+            || (kind != Kind::Code && size < 200 && mask == 0 && (words < 3 || JUNK.is_match(&text)))
+        {
             return;
         }
+        let echo =
+            terms.trouble && terms.share(&terms.plain(), &[], |i| f64::from(u8::from(mask & (1 << i) != 0))) >= ECHO;
         let weak = match kind {
             Kind::Code if !terms.setup && SETUP.is_match(&text) => SETUP_COST,
+            Kind::Code if echo || (terms.trouble && OUTPUT.is_match(&text)) => OUTPUT_COST,
             Kind::Code => 0.0,
             _ if words < 5 || (size < 240 && JUNK.is_match(&text)) => JUNK_COST,
-            _ if ASKING.is_match(&text) => ASKING_COST,
+            Kind::Text if labels(&text) => JUNK_COST,
+            _ if ASKING.is_match(&text) || (terms.trouble && PROMISE.is_match(&text)) => ASKING_COST,
             _ => 0.0,
         };
         let years = terms.years.iter().any(|y| y.is_in(&hay));
-        let fix = kind != Kind::Code && FIXES.is_match(&text);
-        self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years, fix });
+        let fix = kind != Kind::Code && terms.says(&FIXES, &text);
+        let healing = self.fixes.last() == Some(&true);
+        let act = weak == 0.0
+            && !echo
+            && match kind {
+                Kind::Code => healing || COMMAND.is_match(&text),
+                _ => text.contains('`') && (healing || terms.says(&DO, &text)),
+            };
+        self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years, fix, act });
     }
 
     fn best(&self, q: &Question, terms: &Terms, weights: &[f64], limit: usize, n: usize) -> Vec<Window> {
         let plain = terms.plain();
+        let (in_head, in_title) = if q.phrase.is_some() { (KNOWN_HEAD, KNOWN_TITLE) } else { (IN_HEAD, IN_TITLE) };
         let count = self.units.len().max(1) as f64;
         let defines = |u: &Unit| q.define && u.mask != 0 && DEFINES.is_match(&u.text);
         let lead = self.units.iter().position(defines);
         let mut all: Vec<Window> = Vec::new();
         for from in 0..self.units.len() {
             let (mut mask, mut size, mut weak) = (0, 0, 0.0);
-            let (mut code, mut digits, mut years, mut fix) = (false, false, false, false);
+            let (mut code, mut digits, mut years, mut fix, mut act) = (false, false, false, false, false);
             let first = &self.units[from];
             let head = self.heads[first.section];
             let mut top: Option<Window> = None;
@@ -341,9 +407,10 @@ impl Doc {
                 digits |= u.mask != 0 && NUMBER.is_match(&u.text);
                 years |= u.years;
                 fix |= u.fix;
+                act |= u.act;
                 let has = |m: u64, i: usize| m & (1 << i) != 0;
                 let text = terms.share(&plain, &[], |i| f64::from(u8::from(has(mask, i))));
-                if mask == 0 && head == 0 {
+                if mask == 0 && head == 0 && !(q.trouble && act) {
                     continue;
                 }
                 let cover = terms.share(&plain, &self.topic, |i| f64::from(u8::from(has(mask | head | self.title, i))));
@@ -351,9 +418,9 @@ impl Doc {
                     if has(mask, i) {
                         1.0
                     } else if has(head, i) {
-                        IN_HEAD
+                        in_head
                     } else if has(self.title, i) {
-                        IN_TITLE
+                        in_title
                     } else {
                         0.0
                     }
@@ -368,13 +435,22 @@ impl Doc {
                 score += 0.05 * (1.0 - from as f64 / count);
                 score += if years { 0.15 } else { 0.0 };
                 score += if code { 0.1 } else { 0.0 };
+                score -= if q.phrase.is_some() && !act && text >= ECHO { ECHO_COST } else { 0.0 };
+                score += if q.trouble && act { ACT_GAIN } else { 0.0 };
                 score += if q.trouble && fix { FIX_GAIN } else { 0.0 };
+                score += if q.trouble && self.fixes[first.section] { FIX_HEAD } else { 0.0 };
                 score -=
                     if q.phrase.as_ref().is_some_and(|p| size <= p.chars().count() + BARE) { BARE_COST } else { 0.0 };
                 score += if q.amount && digits { 0.12 } else { 0.0 };
                 score += if from == 0 || self.units[from - 1].section != first.section { 0.04 } else { 0.0 };
                 score -= if first.text.ends_with('?') || u.text.ends_with(['?', ':']) { 0.1 } else { 0.0 };
-                score -= if text < TEXT_SHARE { 0.25 } else { 0.0 };
+                score -= if text >= TEXT_SHARE {
+                    0.0
+                } else if q.trouble && act {
+                    ACT_FAR
+                } else {
+                    0.25
+                };
                 if top.is_none_or(|t| score > t.score) {
                     top = Some(Window { from, to, score, cover });
                 }
@@ -394,12 +470,12 @@ impl Doc {
         }
         for i in 0..out.len() {
             let next = out.iter().map(|o| o.from).filter(|from| *from > out[i].from).min().unwrap_or(self.units.len());
-            out[i].to = self.longer(out[i], next, limit);
+            out[i].to = self.longer(out[i], next, limit, !q.define);
         }
         out
     }
 
-    fn longer(&self, w: Window, next: usize, limit: usize) -> usize {
+    fn longer(&self, w: Window, next: usize, limit: usize, shown: bool) -> usize {
         let mut size: usize = self.units[w.from..=w.to].iter().map(|u| u.size + 1).sum();
         let mut to = w.to;
         while size < SHORT && to + 1 < next {
@@ -410,8 +486,9 @@ impl Doc {
             size += u.size + 1;
             to += 1;
         }
-        let shows = to + 1 < next && self.units[to].text.ends_with([':', ',']);
-        let code = shows.then(|| &self.units[to + 1]).filter(|u| u.kind == Kind::Code);
+        let bare = shown && self.units[w.from..=to].iter().all(|u| u.kind != Kind::Code);
+        let shows = to + 1 < next && (bare || self.units[to].text.ends_with([':', ',']));
+        let code = shows.then(|| &self.units[to + 1]).filter(|u| u.kind == Kind::Code && u.weak == 0.0);
         to + usize::from(code.is_some_and(|u| u.section == self.units[to].section && size + u.size <= limit))
     }
 
@@ -787,5 +864,43 @@ mod tests {
         ];
         let q = question("folia scheduler");
         assert_eq!(Ranking::new(&q, &pages, |_| 0.0).expand(1), ["folialib"]);
+    }
+
+    #[test]
+    fn a_line_of_labels_is_no_answer() {
+        assert!(labels("Germany Population (1950 - 2026) Yearly Population Growth Rate (%)"));
+        assert!(labels("Herbstferien 2026 Weihnachtsferien 2026 ← Alle Ferientermine Thüringen 2026"));
+        assert!(!labels("Germany has 83.6 million people"));
+        assert!(!labels("Die Herbstferien 2026 in Thüringen sind vom 12.10.2026 bis 24.10.2026."));
+        let text = "Germany Population (1950 - 2026) Yearly Population Growth Rate (%)\n\n## Now\n\nAbout 83.6 million \
+            people live in Germany, the population shrinks slowly.\n\n{\"a\": 1, \"@type\": \"Germany population 2026\"}";
+        let pages = [page("https://people.dev/germany", "Germany Population 2026", text)];
+        let q = question("population of Germany 2026");
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 260, 1);
+        assert!(quotes[0].starts_with("About 83.6 million"), "{quotes:?}");
+    }
+
+    #[test]
+    fn the_way_out_wins_over_the_printed_error() {
+        let text = "## What you see\n\n```\nerror[E0502]: cannot borrow `v` as mutable because it is also borrowed as \
+            immutable\n --> src/main.rs:4:5\n```\n\n## How to fix it\n\nFinish using the reference before you change \
+            the vector:\n\n```rust\nprintln!(\"{first}\");\nv.push(4);\n```";
+        let title = "E0502: cannot borrow `v` as mutable because it is also borrowed as immutable";
+        let pages = [page("https://rust.dev/e0502", title, text)];
+        let q = question("error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable");
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 420, 1);
+        assert!(quotes[0].starts_with("Finish using the reference") && quotes[0].contains("v.push(4)"), "{quotes:?}");
+    }
+
+    #[test]
+    fn words_of_the_error_itself_are_no_fix() {
+        let text = "You run `npm install` and npm stops with `ERESOLVE unable to resolve dependency tree`.\n\n\
+            In this guide we will look at the code ERESOLVE and fix the dependency tree npm is unable to resolve.\n\n\
+            ## Install an older project\n\nTo keep the old versions, set the flag for that install:\n\n\
+            ```\nnpm install --legacy-peer-deps\n```";
+        let q = question("npm ERR! code ERESOLVE unable to resolve dependency tree");
+        let pages = [page("https://a.dev/eresolve", "npm ERESOLVE unable to resolve dependency tree", text)];
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 260, 1);
+        assert!(quotes[0].contains("npm install --legacy-peer-deps"), "{quotes:?}");
     }
 }

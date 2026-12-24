@@ -27,6 +27,10 @@ cortos, vídeos e investigación en la web.
 | Vídeos | una herramienta de vídeo | `wisply frames` |
 | Investigación | una herramienta de investigación | `wisply research` |
 
+Además: responder desde el móvil a lo que pregunta Claude y manejar el PC desde allí, leer bases de datos, volver a
+probar tus páginas después de cada cambio, renombrar código con seguridad en todo el proyecto y crear modelos 3D a
+partir de unas líneas de texto. Todo de un vistazo (en inglés): [docs/features.md](../features.md).
+
 ## Medido
 
 Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518

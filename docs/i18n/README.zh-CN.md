@@ -26,6 +26,9 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 | 视频 | 一个视频工具 | `wisply frames` |
 | 调研 | 一个调研工具 | `wisply research` |
 
+此外还可以：在手机上回答 Claude 的提问并控制电脑、读取数据库、每次改动后自动重测网页、在整个项目里安全地重命名代码、
+用几行文字生成 3D 模型。功能一览（英文）：[docs/features.md](../features.md)。
+
 ## 实测数据
 
 查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
