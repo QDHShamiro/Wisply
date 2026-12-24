@@ -299,7 +299,12 @@ fn open(home: &Path, cwd: &Path, stores: &Stores, ask: &Ask) -> Result<Book, Fai
     let mut name = name.to_string();
     let mut only = ask.only.or_else(|| by_name(&name)).or_else(|| by_question(&ask.question));
     if let Some(mut lib) = find::in_project(cwd, &name, only, stores) {
-        if let Some(v) = version.filter(|v| lib.version.as_deref() != Some(*v)) {
+        if let Some(v) = version.filter(|v| !lib.version.as_deref().is_some_and(|have| find::fits(have, v, false))) {
+            if lib.kind == Kind::Cargo
+                && let Some(lib) = find::unpacked(stores, &lib.name, Some(v), false, "as asked")
+            {
+                return read(home, lib, ask.online);
+            }
             (lib.version, lib.from, lib.at) = (Some(v.into()), "as asked".into(), Vec::new());
         }
         return read(home, lib, ask.online);
@@ -314,6 +319,15 @@ fn open(home: &Path, cwd: &Path, stores: &Stores, ask: &Ask) -> Result<Book, Fai
         && guess.is_none_or(|k| k == Kind::Pip)
         && let Some(lib) = stores.python.iter().find_map(|s| find::in_site(s, &name, "installed Python"))
     {
+        return read(home, lib, ask.online);
+    }
+    let here = if ask.online {
+        version.is_some() && guess == Some(Kind::Cargo)
+    } else {
+        guess.is_none_or(|k| k == Kind::Cargo)
+    };
+    let from = if version.is_some() { "as asked" } else { "newest on this PC" };
+    if here && let Some(lib) = find::unpacked(stores, &name, version, false, from) {
         return read(home, lib, ask.online);
     }
     if !ask.online {
@@ -405,11 +419,8 @@ fn read(home: &Path, mut lib: Lib, online: bool) -> Result<Book, Fail> {
             return Ok(Book { about: guide::about(&files), lib, parts, whole });
         }
     }
-    if let Some(file) = lib.version.as_ref().map(|_| kept(home, &lib))
-        && let Ok(text) = fs::read_to_string(&file)
-    {
-        let (about, parts) = unpack(&text);
-        return Ok(Book { lib, parts, about, whole: show(&file) });
+    if let Some(book) = again(home, &lib) {
+        return Ok(book);
     }
     if !online {
         return Err(Fail::hint(
@@ -417,10 +428,18 @@ fn read(home: &Path, mut lib: Lib, online: bool) -> Result<Book, Fail> {
             "without --offline it is read from its registry",
         ));
     }
-    let files = pack::load(&mut lib).map_err(|e| {
-        let what = format!("{} not found on {}: {}", lib.name, lib.kind.word(), web::head(&e, 120));
-        Fail::hint(what, format!("wisply research \"{} documentation\"", lib.name))
-    })?;
+    let (name, word) = (lib.name.clone(), lib.kind.word());
+    let missing = |e: String| {
+        let what = format!("{name} not found on {word}: {}", web::head(&e, 120));
+        Fail::hint(what, format!("wisply research \"{name} documentation\""))
+    };
+    if matches!(lib.kind, Kind::Npm | Kind::Cargo) && lib.version.as_deref().is_none_or(find::short) {
+        pack::version_of(&mut lib).map_err(missing)?;
+        if let Some(book) = again(home, &lib) {
+            return Ok(book);
+        }
+    }
+    let files = pack::load(&mut lib).map_err(missing)?;
     let parts = all_parts(&files);
     if parts.is_empty() {
         return Err(Fail::hint(
@@ -432,6 +451,14 @@ fn read(home: &Path, mut lib: Lib, online: bool) -> Result<Book, Fail> {
     let file = kept(home, &lib);
     keep(&file, &about, &parts);
     Ok(Book { lib, parts, about, whole: show(&file) })
+}
+
+/// What an earlier question about this version downloaded.
+fn again(home: &Path, lib: &Lib) -> Option<Book> {
+    lib.version.as_ref()?;
+    let file = kept(home, lib);
+    let (about, parts) = unpack(&fs::read_to_string(&file).ok()?);
+    Some(Book { lib: lib.clone(), parts, about, whole: show(&file) })
 }
 
 fn show(path: &Path) -> String {

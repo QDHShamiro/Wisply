@@ -100,6 +100,45 @@ fn a_crate_is_answered_from_the_files_cargo_keeps() {
 }
 
 #[test]
+fn without_a_lock_file_the_manifest_names_the_version() {
+    let root = temp("manifest");
+    let project = root.join("app");
+    put(
+        &root,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ntiny-web = \"0.10\"\nweb2 = { package = \"big-web\", version = \"1.2\" }\nown = { path = \"../own\" }\n",
+    );
+    for v in [
+        "tiny-web-0.9.0",
+        "tiny-web-0.10.2",
+        "tiny-web-0.11.0",
+        "tiny-web-core-0.10.9",
+        "big-web-1.3.7",
+        "big-web-1.4.0",
+    ] {
+        put(&root, &format!("cargo/registry/src/index/{v}/src/lib.rs"), LIB_RS);
+    }
+    let s = stores(&root);
+    let title = |word: &str| {
+        answer(&root, &project, &s, &ask(word, "read the body as json"))
+            .map_or_else(|e| e.text(), |o| o.lines().next().unwrap_or_default().to_string())
+    };
+    assert!(title("tiny_web").starts_with("tiny-web 0.10.2 (cargo, Cargo.toml): "), "{}", title("tiny_web"));
+    assert!(title("web2").starts_with("big-web 1.4.0 (cargo, Cargo.toml): "), "{}", title("web2"));
+    assert!(title("web2@1.4").starts_with("big-web 1.4.0 (cargo, Cargo.toml): "), "{}", title("web2@1.4"));
+    assert!(title("web2@1.3").starts_with("big-web 1.3.7 (cargo, as asked): "), "{}", title("web2@1.3"));
+    assert!(title("tiny-web@0.9").starts_with("tiny-web 0.9.0 (cargo, as asked): "), "{}", title("tiny-web@0.9"));
+    assert!(title("tiny-web-core").starts_with("tiny-web-core 0.10.9 (cargo, newest on this PC): "));
+    assert!(title("tiny-web@7").contains("is not on this PC") && title("own").contains("is not on this PC"));
+    // The lock file of a workspace wins over the manifest of its member.
+    put(&root, "app/one/Cargo.toml", "[dependencies]\ntiny-web = \"0.10\"\n");
+    put(&root, "app/Cargo.lock", "[[package]]\nname = \"tiny-web\"\nversion = \"0.9.0\"\nsource = \"r\"\n");
+    let out = answer(&root, &root.join("app/one"), &s, &ask("tiny-web", "read the body as json")).unwrap();
+    assert!(out.starts_with("tiny-web 0.9.0 (cargo, Cargo.lock): "), "{out}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn an_npm_package_speaks_through_its_types() {
     let root = temp("npm");
     put(&root, "node_modules/tinystate/package.json", r#"{"version":"5.0.1","description":"State for apps"}"#);
@@ -262,6 +301,23 @@ fn versions_and_names_are_understood() {
     assert_eq!(find::newer("0.10.0", "0.9.9"), Greater);
     assert_eq!(find::newer("2.0.0-rc.1", "2.0.0"), Less);
     assert_eq!(find::newer("26.2.build.112-stable", "26.2.build.31-alpha"), Greater);
+    assert!(find::short("2.12") && find::short("3") && !find::short("2.12.1") && !find::short("3.0.0-rc.1"));
+    for (have, want, asked, wide) in [
+        ("2.12.1", "2.12", true, true),
+        ("2.13.0", "2.12", false, true),
+        ("2.1.0", "2.12", false, false),
+        ("2.120.0", "2.12", false, true),
+        ("3.6.0", "2.12", false, false),
+        ("0.33.0", "0.32", false, false),
+        ("0.32.4", "0.32.1", false, true),
+        ("1.0.0", "1.0.0", true, true),
+    ] {
+        assert_eq!((find::fits(have, want, false), find::fits(have, want, true)), (asked, wide), "{have} for {want}");
+    }
+    let all = ["2.11.0", "2.12.0", "2.12.3", "3.0.0-rc.1"].map(String::from);
+    assert_eq!(find::best(&all, Some("2.12"), false).as_deref(), Some("2.12.3"));
+    assert_eq!(find::best(&all, None, false).as_deref(), Some("2.12.3"), "one before a release comes last");
+    assert_eq!(find::best(&all, Some("3"), false).as_deref(), Some("3.0.0-rc.1"));
     assert_eq!(by_name("github.com/go-chi/chi"), Some(Kind::Go));
     assert_eq!(by_name("io.papermc.paper:paper-api"), Some(Kind::Maven));
     assert_eq!(by_name("socket.io"), None);
