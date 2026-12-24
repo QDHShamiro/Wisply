@@ -158,6 +158,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply research` with an error message asks Stack Overflow (the answers, not the page) and GitHub issues for exactly that
   message. With a language in the question it asks crates.io, npm or PyPI too and names the matching `wisply docs` call.
   Paths, addresses, e-mails and secrets in a pasted error are not sent.
+- `wisply research` with an error message shows the fix: the command or the code to change, not a page that repeats the
+  error. On the saved pages of 27 errors the answer is in the report 20 times instead of 16, in the first source 14
+  times instead of 8.
 - `wisply research --since 2026` (or `2026-06`, `30d`) takes only sources from then on. Almost the same question within 7 days
   gets the saved report, `--fresh` searches again. Google is asked only when the free sources have too little, in a background
   tab of your browser.
