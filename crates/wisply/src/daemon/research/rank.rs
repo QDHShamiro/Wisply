@@ -18,6 +18,7 @@ const IN_TITLE: f64 = 0.35;
 const WIDE: usize = 420;
 const CODE_CHARS: usize = 420;
 const CODE_LINES: usize = 10;
+const CODE_HITS: u32 = 2;
 const SAME: f64 = 0.7;
 const PER_DOMAIN: usize = 2;
 const SECOND: f64 = 0.72;
@@ -252,7 +253,10 @@ impl Doc {
                 mask |= u.mask;
                 size += u.size + 1;
                 weak += usize::from(u.weak);
-                code |= u.kind == Kind::Code || (u.text.contains('`') && u.mask != 0);
+                code |= match u.kind {
+                    Kind::Code => q.technical || u.mask.count_ones() >= CODE_HITS,
+                    _ => q.technical && u.mask != 0 && u.text.contains('`'),
+                };
                 digits |= u.mask != 0 && NUMBER.is_match(&u.text);
                 years |= u.years;
                 let has = |m: u64, i: usize| m & (1 << i) != 0;
@@ -276,7 +280,7 @@ impl Doc {
                 score -= 0.35 * weak as f64 / units + 0.05 * size as f64 / WIDE as f64;
                 score += 0.05 * (1.0 - from as f64 / count);
                 score += if years { 0.15 } else { 0.0 };
-                score += if q.technical && code { 0.1 } else { 0.0 };
+                score += if code { 0.1 } else { 0.0 };
                 score += if q.amount && digits { 0.12 } else { 0.0 };
                 score += if from == 0 || self.units[from - 1].section != first.section { 0.04 } else { 0.0 };
                 score -= if first.text.ends_with('?') || u.text.ends_with(['?', ':']) { 0.1 } else { 0.0 };
@@ -445,7 +449,7 @@ impl<'a> Ranking<'a> {
                     && w.chars().count() >= 4
                     && !stop_word(w)
                     && !w.chars().all(|c| c.is_ascii_digit())
-                    && self.terms.mask(&format!(" {w} ")) == 0
+                    && !self.terms.words.iter().any(|t| t.has_form(w))
             })
             .map(|(w, by)| {
                 let held = units.iter().filter(|u| u.contains(&format!(" {w} "))).count().max(1);

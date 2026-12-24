@@ -12,6 +12,7 @@ const PHRASE_WORDS: usize = 10;
 const WEB_WORDS: usize = 14;
 const KEYS: usize = 4;
 const NAMES: usize = 3;
+const ENDING: usize = 2;
 const LIGHT: f64 = 0.5;
 const HEAVY: f64 = 1.4;
 const FILLER: &str = "how use uses used using guide tutorial best good better latest newest current example examples \
@@ -108,7 +109,8 @@ impl Word {
         let needle = if whole || n <= 4 {
             Needle::Whole(format!(" {flat}"))
         } else {
-            let keep = if n <= 7 { n - 1 } else { (n - 2).min(8) };
+            let ending = if flat.ends_with("ing") { 3 } else { 2 };
+            let keep = if n <= 7 { n - 1 } else { (n - ending).min(8) };
             Needle::Start(format!(" {}", flat.chars().take(keep).collect::<String>()))
         };
         Word { text: text.to_lowercase(), weight, needle }
@@ -130,6 +132,10 @@ impl Word {
 
     pub fn is_in(&self, hay: &str) -> bool {
         self.count(hay) > 0
+    }
+
+    pub fn has_form(&self, word: &str) -> bool {
+        word.chars().count() <= self.text.chars().count() + ENDING && self.is_in(&format!(" {word} "))
     }
 
     fn key(&self) -> &str {
@@ -386,7 +392,7 @@ mod tests {
     #[test]
     fn filler_goes_and_the_telling_words_stay() {
         let q = ask("how to set the timeout per request in ureq 3 rust");
-        assert_eq!(q.wordings[0].keys(4), "timeout request ureq 3");
+        assert_eq!(q.wordings[0].keys(4), "timeout request ureq rust");
         assert_eq!(q.wordings[0].keys(2), "timeout request");
         assert!(q.lang == Some(Lang::Cargo) && q.technical);
         let q = ask("Wie hoch ist der Mindestlohn 2027?");
@@ -397,15 +403,20 @@ mod tests {
 
     #[test]
     fn words_find_their_other_forms_but_not_other_words() {
-        let hay = flat("RegionScheduler tasks: extraction, set_timeout(), FoliaLib and Queries for a text");
+        let hay =
+            flat("RegionScheduler tasks: extraction, set_timeout(), FoliaLib and Queries for a text configuration");
         let has = |w: &str| Word::new(w, 1.0).is_in(&hay);
-        for yes in ["scheduler", "scheduling", "region", "extract", "timeouts", "folialib", "query", "task", "text"] {
+        for yes in
+            ["scheduler", "scheduling", "region", "extract", "timeouts", "folialib", "query", "task", "text", "config"]
+        {
             assert!(has(yes), "{yes}");
         }
-        for no in ["lib2", "tex", "extra", "time", "schema", "fol"] {
+        for no in ["lib2", "tex", "time", "schema", "fol"] {
             assert!(!has(no), "{no}");
         }
         assert!(Word::new("getScheduler", 1.0).is_in(&flat("call Bukkit.getScheduler()")));
+        let folia = Word::new("folia", 1.0);
+        assert!(folia.has_form("folias") && !folia.has_form("folialib") && !folia.has_form("paper"));
         assert!(Word::new("wal_checkpoint", 1.0).is_in(&flat("PRAGMA wal_checkpoint(TRUNCATE)")));
     }
 

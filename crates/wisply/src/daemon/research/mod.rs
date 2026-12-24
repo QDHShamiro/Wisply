@@ -427,8 +427,8 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(n, k)| {
-                let tail = format!("{k} work number{n} belongs to {k} owners who {k}ly wait for {k} ticks. ").repeat(3);
-                page(n, &format!("The folia scheduler runs {k} tasks. {tail}\n\nMore {k} words."))
+                let tail = (0..30).map(|i| format!("{k}{i}")).collect::<Vec<_>>().join(" ");
+                page(n, &format!("The folia scheduler runs {k} tasks. {tail}.\n\nMore {k} words."))
             })
             .collect();
         for level in [&QUICK, &NORMAL, &DEEP] {
