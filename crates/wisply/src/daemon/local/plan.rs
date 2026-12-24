@@ -1,3 +1,4 @@
+use super::super::game::is_film;
 use super::Kind;
 
 pub const FLIGHT_MAX_S: f64 = 180.0;
@@ -67,7 +68,7 @@ pub fn budget(limit_mb: u64, running: &[Live], want: Kind, expect_mb: u64) -> Bu
 }
 
 pub fn gaming(mode: &str, playing: &str) -> bool {
-    mode != "allow" && !playing.is_empty()
+    mode != "allow" && !playing.is_empty() && !is_film(playing)
 }
 
 pub fn idle_of(kind: Kind, idle_s: u64) -> u64 {
@@ -91,13 +92,18 @@ pub fn threads(setting: i64, cores: usize) -> usize {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prio {
+    Normal,
     Low,
     Idle,
 }
 
+/// Somebody who spoke waits for the words, so speech gets a normal share of a busy computer, except while a game runs.
 pub fn priority(kind: Kind, mode: &str, playing: &str) -> Prio {
-    let idle = kind == Kind::Llm && mode == "allow" && !playing.is_empty();
-    if idle { Prio::Idle } else { Prio::Low }
+    match (kind, playing.is_empty()) {
+        (Kind::Asr, true) => Prio::Normal,
+        (Kind::Llm, false) if mode == "allow" => Prio::Idle,
+        _ => Prio::Low,
+    }
 }
 
 #[cfg(test)]
@@ -208,15 +214,18 @@ mod tests {
         assert!(gaming("pause", "javaw.exe"));
         assert!(!gaming("pause", ""));
         assert!(!gaming("allow", "javaw.exe"));
+        assert!(!gaming("pause", "fullscreen brave.exe"));
+        assert!(gaming("pause", "fullscreen hades.exe"));
         assert_eq!(priority(Kind::Llm, "allow", "javaw.exe"), Prio::Idle);
         assert_eq!(priority(Kind::Llm, "allow", ""), Prio::Low);
         assert_eq!(priority(Kind::Llm, "pause", ""), Prio::Low);
     }
 
     #[test]
-    fn speech_stays_below_normal_while_a_game_runs() {
+    fn speech_stays_below_normal_only_while_a_game_runs() {
         assert_eq!(priority(Kind::Asr, "allow", "javaw.exe"), Prio::Low);
-        assert_eq!(priority(Kind::Asr, "allow", ""), Prio::Low);
+        assert_eq!(priority(Kind::Asr, "allow", ""), Prio::Normal);
+        assert_eq!(priority(Kind::Asr, "pause", ""), Prio::Normal);
     }
 
     #[test]

@@ -24,6 +24,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
   colors and textures. Damaged files give a message instead of a crash.
 
+### Fixed
+
+- Forge cuts and joins bodies exactly. A hole in a plate now has its real edge and size, thin walls stay, and a plate with
+  many holes needs far fewer triangles. Bodies that cannot be cut exactly still go through the grid as before.
+
 ## [6.1.1] - 2026-12-23
 
 ### Added
@@ -73,6 +78,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Status lines that never got to run no longer pile up on Windows. Claude Code ends a status line as soon as the next one
+  is due; in the middle of its start that left a sleeping `wisply.exe` behind, which also held the files of old versions.
+  The daemon ends such leftovers of Wisply every ten minutes.
 - Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
   hangs no longer keeps `wisply scout` waiting for ever.
 ### Added
@@ -182,6 +190,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- A spoken "yes" of one second is written down. On this PC, without an online service, recordings under two seconds ended
+  in an error.
+- Speech-to-text on this PC no longer waits behind builds and other work: a short sentence took 7 instead of 9 seconds on a
+  busy computer. While a game runs it stays in the background as before.
+- A film in full screen no longer counts as a game for speech-to-text and the other models on this PC, so you can speak
+  from the phone while it runs. Windows and notices still stay away from the film.
+- `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
+  computer speaks.
+- `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
+  showed before, whose answers the browser had already let go.
 - The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
   own priority at the start stayed at normal.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be

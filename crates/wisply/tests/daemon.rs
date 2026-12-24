@@ -124,6 +124,17 @@ fn a_v3_home_starts_its_daemon_and_answers_like_2x() {
 }
 
 #[test]
+fn stop_is_content_with_a_daemon_that_ends_already() {
+    let home = Home::new("ending", true);
+    let (Ok(_), Ok(mut ending)) = (wisply_proto::make_key(&home.0), wisply_proto::Listener::bind(&home.0)) else {
+        panic!("no daemon")
+    };
+    let closes = thread::spawn(move || drop(ending.accept()));
+    assert_eq!(home.run(&["stop"]), (0, "wisply daemon not running".into()));
+    closes.join().unwrap();
+}
+
+#[test]
 fn the_daemon_reads_json_and_drops_wrong_tokens() {
     let home = Home::new("wire", true);
     assert_eq!(home.run(&["ping"]).1, "pong");
