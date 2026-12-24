@@ -82,7 +82,9 @@ const VALUED: &[&str] = &[
     "skip",
     "fail-on",
 ];
-const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group"];
+/// Flags one command reads in its own way: with a value, or as a plain switch.
+const OWN: &[(&str, &str, bool)] = &[("refactor", "also", true), ("refactor", "before", false)];
+const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group", "also"];
 const ALIAS: &[(&str, &str)] = &[
     ("-f", "f"),
     ("-q", "q"),
@@ -140,6 +142,10 @@ impl Call {
     }
 }
 
+fn takes_value(command: &str, key: &str) -> bool {
+    OWN.iter().find(|(c, k, _)| *c == command && *k == key).map_or_else(|| VALUED.contains(&key), |own| own.2)
+}
+
 pub fn parse(argv: &[String]) -> Call {
     let raw = argv.first().map(|a| a.to_lowercase()).unwrap_or_default();
     let name = SAME.iter().find(|(from, _)| *from == raw).map_or(raw, |(_, to)| (*to).to_string());
@@ -160,7 +166,7 @@ pub fn parse(argv: &[String]) -> Call {
         }
         match key {
             None => call.pos.push(a.to_string()),
-            Some(k) if VALUED.contains(&k) && i + 1 < argv.len() && !argv[i + 1].starts_with("--") => {
+            Some(k) if takes_value(&call.name, k) && i + 1 < argv.len() && !argv[i + 1].starts_with("--") => {
                 let val = argv[i + 1].clone();
                 call.put(k, &val);
                 i += 1;
@@ -226,6 +232,17 @@ mod tests {
         assert_eq!(call.pos, ["save", "a.md"]);
         assert_eq!([call.val("mtime"), call.val("title"), call.val("task")], [Some("17"), Some("x y"), Some("z")]);
         assert_eq!(parse(&[]), Call::default());
+    }
+
+    #[test]
+    fn a_command_can_read_a_flag_in_its_own_way() {
+        let call = parse(&argv(&["refactor", "rename", "a", "b", "--also", "x.rs:1", "--also", "y.rs"]));
+        assert_eq!((call.pos.len(), call.val("also")), (3, Some("x.rs:1,y.rs")));
+        let call = parse(&argv(&["refactor", "insert", "a", "--before", "fn b() {}"]));
+        assert_eq!((call.pos.last().map(String::as_str), call.on("before")), (Some("fn b() {}"), true));
+        let call = parse(&argv(&["remember", "--also", "a fact"]));
+        assert_eq!((call.pos.as_slice(), call.val("also")), (["a fact".to_string()].as_slice(), None));
+        assert_eq!(parse(&argv(&["log", "--before", "9"])).val("before"), Some("9"));
     }
 
     #[test]

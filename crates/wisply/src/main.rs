@@ -4,6 +4,7 @@ mod browsers;
 mod call;
 mod client;
 mod codemode;
+mod credits;
 mod daemon;
 mod filelock;
 mod goalbrake;
@@ -72,6 +73,7 @@ fn main() -> ExitCode {
             host::serve(&format!("moz-extension://{}", setup::place::GECKO_ID))
         }
         "statusline" => return statusline::run(&args[1..]),
+        "credits" => return credits::run(&args[1..]),
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "daemon" if daemon::may_serve() => return daemon::serve(),
         #[cfg(windows)]

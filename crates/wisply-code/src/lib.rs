@@ -10,6 +10,7 @@ mod index;
 mod model;
 mod path;
 mod read;
+mod refactor;
 mod tidy;
 mod words;
 
@@ -17,5 +18,6 @@ pub use ask::Sym;
 pub use extract::{Def, Ref};
 pub use index::{Index, files, lang_of, listing, mapped};
 pub use read::Pace;
+pub use refactor::{Ask, No, Rename, delete, insert, rename, replace, undo};
 pub use rusqlite::Error as DbError;
 pub use tidy::{Tidied, tidy};

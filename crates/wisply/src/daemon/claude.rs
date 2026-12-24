@@ -49,6 +49,8 @@ static READY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)shift\s*\+\s*tab|for shortcuts|bypass permissions|auto mode|accept edits").expect("ready")
 });
 #[cfg(windows)]
+static KEY_ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)custom api key|use this api key").expect("key"));
+#[cfg(windows)]
 static TRUST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)trust (the|this) (files|folder)|vertraust").expect("trust"));
 
@@ -239,6 +241,7 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
     let err = file.try_clone().map_err(|e| Fail::new(e.to_string()))?;
     let mut cmd = Command::new(claude_exe());
     clean(&mut cmd).args(&args).current_dir(folder).stdin(Stdio::null()).stdout(file).stderr(err);
+    let credits = crate::credits::apply_background(&mut cmd, &d.home);
     #[cfg(windows)]
     quiet(&mut cmd, NEW_GROUP);
     #[cfg(unix)]
@@ -254,8 +257,9 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
         ""
     };
     let head = format!(
-        "started Claude \"{name}\" in the background ({}){}, no window{worktree}",
+        "started Claude \"{name}\" in the background ({}){}{}, no window{worktree}",
         folder.display(),
+        crate::credits::note_background(credits),
         if prompt.is_empty() { "" } else { ", prompt sent" }
     );
     Ok(Out::Wait(Pending::new(TIMEOUT, BG_POLL, move |_, _, last| {
@@ -281,7 +285,7 @@ fn start_file(d: &Daemon, args: &[String]) -> Result<PathBuf, Fail> {
     let _ = fs::create_dir_all(&out_dir);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos());
     let start = out_dir.join(format!("claude-start-{}-{nanos}.json", std::process::id()));
-    let spec = serde_json::json!({"exe": claude_exe().display().to_string(), "args": args});
+    let spec = serde_json::json!({"exe": claude_exe().display().to_string(), "args": args, "credits": true});
     fs::write(&start, spec.to_string()).map_err(|e| Fail::new(format!("could not write {}: {e}", start.display())))?;
     Ok(start)
 }
@@ -295,6 +299,11 @@ fn ready(head: String, name: String) -> Out {
         if TRUST.is_match(&text) {
             return Err(Fail::new(format!(
                 "{head}, but Claude asks whether to trust this folder: the user answers in the terminal, then it starts"
+            )));
+        }
+        if KEY_ASK.is_match(&text) {
+            return Err(Fail::new(format!(
+                "{head}, but Claude asks whether to use the API key (wisply credits): the user answers Yes in the terminal once, then it starts"
             )));
         }
         if READY.is_match(&text) {
@@ -345,8 +354,12 @@ fn terminal(d: &Daemon, c: &Call, mut s: Start) -> Result<Out, Fail> {
     } else {
         format!(", prompt passed ({} chars)", s.prompt.chars().count())
     };
-    let head =
-        format!("started Claude \"{}\" in a new Windows Terminal tab ({}){remote}{sent}", s.name, s.folder.display());
+    let head = format!(
+        "started Claude \"{}\" in a new Windows Terminal tab ({}){remote}{}{sent}",
+        s.name,
+        s.folder.display(),
+        crate::credits::note(crate::credits::route(&d.home))
+    );
     Ok(ready(head, s.name))
 }
 

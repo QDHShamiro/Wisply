@@ -9,10 +9,12 @@ pub(crate) mod code;
 mod cold;
 mod early;
 pub mod embed;
+mod first;
 mod folder;
 mod group;
 mod growth;
 pub(in crate::daemon) mod handoff;
+mod heard;
 mod hook;
 pub mod index;
 pub(super) mod insight;
@@ -78,6 +80,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "forget" => forget(d, c),
         "pins" => pins::pins(d, ctx, c),
         "group" => group::group(d, c),
+        "heard" => heard::command(d, c),
         "todo" => list::todo(d, ctx, c),
         "bug" => list::bug(d, ctx, c),
         "list" => list::list(d, ctx, c),

@@ -105,6 +105,7 @@ fn draw(home: &Path, input: Value, inside: bool) -> String {
         return String::new();
     }
     let time = now();
+    crate::credits::note_plan(home, &input);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);
@@ -113,6 +114,8 @@ fn draw(home: &Path, input: Value, inside: bool) -> String {
     let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten(), cfg.ascii);
     let saved = cfg.shown("saved").then(|| saved::field(home, input["session_id"].as_str(), cfg.german)).flatten();
     let line = render::with_extra(line, saved, cfg.ascii);
+    let credits = cfg.shown("credits").then(|| crate::credits::summary(home, cfg.german, inside)).flatten();
+    let line = render::with_extra(line, credits, cfg.ascii);
     let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     render::with_task(line, task, clock, cfg.ascii)
