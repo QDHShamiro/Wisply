@@ -15,7 +15,7 @@ use super::check::{self, Said};
 use super::flash;
 use super::pair::{self, Pair};
 use super::place::Place;
-use super::search::{Found, LINES_MAX, Search};
+use super::search::{Found, LINES_MAX, Search, by_name};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
 
@@ -44,8 +44,8 @@ const WORDS_FIRST: &str = "First you get the question and say it in other words,
 message has the question, the files, the first hits of a plain word search, the functions that hold the words you \
 expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
 All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
-const ANSWERS_FIRST: &str = "You get the question, what a plain word search and a code map find for it, and the \
-answers of two helpers that saw this and more, with the code of their places. They differ, one of them guessed, or a \
+const ANSWERS_FIRST: &str = "You get the question, the names of what a plain word search and a code map find for it, \
+and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of them guessed, or a \
 check doubts them: either can be right, and both can be wrong or have read the question in another way than it is \
 meant. Decide by the code, not by them; a name or a file that fits the question better than their places is worth a \
 look.";
@@ -131,8 +131,8 @@ pub struct Got {
 /// The first message of a talk: the question and all Wisply found for it without a model.
 fn opening(question: &str, names: &str, hits: &str, written: &str, map: &str) -> String {
     let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("\n\n{head}:\n{text}") };
-    let (written, map) = (part("Functions with the words you expect", written), part("Code map", map));
-    format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{written}{map}")
+    let (names, written) = (part("Files", names), part("Functions with the words you expect", written));
+    format!("Question: {question}{names}\n\nFirst hits:\n{hits}{written}{}", part("Code map", map))
 }
 
 /// The names of the closest files without their lines, `src/cache.rs: load, Store.save`.
@@ -415,7 +415,8 @@ impl Quest<'_> {
         self.near.get_or_init(self.hints).clone()
     }
 
-    fn search(&self) -> Option<Search> {
+    /// The search as it is before it has shown anything.
+    pub fn search(&self) -> Option<Search> {
         self.search.get_or_init(|| Search::new(&self.place.root, &self.place.within)).clone()
     }
 
@@ -433,9 +434,8 @@ impl Quest<'_> {
 pub(super) struct Talked {
     pub seen: Seen,
     pub search: Search,
-    /// The message with all Wisply found before the helper asked for anything, and the search as it was then.
-    pub opening: String,
-    pub start: Search,
+    /// The question and all Wisply found before the helper asked for anything, by name.
+    pub brief: String,
 }
 
 /// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
@@ -461,7 +461,7 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
         let _ = input.send(message(&in_other_words(quest.question, &search.languages(), &search.intro(), &names)));
         first.join().unwrap_or_default()
     });
-    let mut began = None;
+    let mut brief = String::new();
     let told = reply(&live.told, quest.until).and_then(|said| {
         let by = flash::until_after(&first);
         let mut near = vec![first];
@@ -476,9 +476,8 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
         let hits = search.first(quest.hits(), known);
         let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
         let written = search.written(&written);
-        let text = opening(quest.question, &search.names(), &hits, &written, &map);
-        let _ = input.send(message(&text));
-        began = Some((text, search.clone()));
+        let _ = input.send(message(&opening(quest.question, &search.names(), &hits, &written, &map)));
+        brief = opening(quest.question, "", &by_name(&hits), &written, &by_name(&map));
         talk(
             &mut |lines| look(&mut search, lines, &place.within, |w| quest.near_to(w)),
             &input,
@@ -486,8 +485,7 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
             quest.until,
         )
     });
-    let seen = finish(live, told)?;
-    Ok(seen.zip(began).map(|(seen, (opening, start))| Talked { seen, search, opening, start }))
+    Ok(finish(live, told)?.map(|seen| Talked { seen, search, brief }))
 }
 
 /// The stronger helper. `told` is all it needs to know, `search` has shown what stands there, so it can answer at once
@@ -668,7 +666,8 @@ mod tests {
         let full = opening("q", "src/ 1", "none", "a.rs:1-2  fn a", "the map");
         let told = "First hits:\nnone\n\nFunctions with the words you expect:\na.rs:1-2  fn a\n\nCode map:\nthe map";
         assert!(full.ends_with(told), "{full}");
-        assert!(opening("q", "src/ 1", "none", "", "").ends_with("First hits:\nnone"));
+        assert_eq!(opening("q", "src/ 1", "none", "", ""), "Question: q\n\nFiles:\nsrc/ 1\n\nFirst hits:\nnone");
+        assert_eq!(opening("q", "", "none", "", ""), "Question: q\n\nFirst hits:\nnone");
     }
 
     #[test]

@@ -19,6 +19,9 @@ const STRONG: &str = "sonnet";
 const FIRST: usize = 2;
 /// Of each answer the stronger helper gets the code of so many places.
 const JUDGED: usize = 4;
+const JUDGED_LINES: usize = 80;
+/// How a helper names code it did not read as missing, against its rules.
+const UNREAD: [&str; 4] = ["not read", "not shown", "not seen", "unread"];
 /// The helper for the second look starts when the others have started, so they do not fight for the processor. No answer
 /// comes before that.
 const CHECK_AFTER: Duration = Duration::from_millis(2_200);
@@ -35,11 +38,15 @@ fn same(one: &check::Place, two: &check::Place) -> bool {
     one.path == two.path && one.start <= two.end && two.start <= one.end
 }
 
-/// Both name the same place among their first ones, and neither misses a part of the answer.
+/// Both name the same place among their first ones, and neither misses a part of the answer. When one only did not read
+/// some code, their very first place has to be the same.
 fn agree(one: &Said, two: &Said) -> bool {
-    let first = |said: &Said| said.places.iter().take(FIRST).cloned().collect::<Vec<_>>();
-    let known = first(two);
-    one.missing.is_empty() && two.missing.is_empty() && first(one).iter().any(|p| known.iter().any(|o| same(p, o)))
+    let misses = |said: &Said| !said.missing.is_empty() && !UNREAD.iter().any(|word| said.missing.contains(word));
+    if misses(one) || misses(two) {
+        return false;
+    }
+    let count = if one.missing.is_empty() && two.missing.is_empty() { FIRST } else { 1 };
+    one.places.iter().take(count).any(|p| two.places.iter().take(count).any(|o| same(p, o)))
 }
 
 /// The answer that misses nothing, with the places only the other one has below its own.
@@ -66,28 +73,30 @@ fn sum(mut all: Seen, one: &Seen) -> Seen {
     all
 }
 
-/// The code of the first places of both answers, as far as the search has not shown it.
+/// The code of the first places of both answers.
 fn code_of(answers: [&Said; 2], search: &mut Search) -> String {
     let mut asked: Vec<&check::Place> = Vec::new();
     for place in answers.iter().flat_map(|said| said.places.iter().take(JUDGED)) {
-        if !asked.iter().any(|o| same(o, place)) && !search.showed(&place.path, place.start, place.end) {
+        if !asked.iter().any(|o| same(o, place)) {
             asked.push(place);
         }
     }
     if asked.is_empty() {
         return String::new();
     }
-    let asked: Vec<String> = asked.iter().map(|p| format!("{}:{}-{}", p.path, p.start, p.end)).collect();
+    let range = |p: &&check::Place| format!("{}:{}-{}", p.path, p.start, p.end.min(p.start + JUDGED_LINES - 1));
+    let asked: Vec<String> = asked.iter().map(range).collect();
     search.turn();
     search.look(&asked.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-/// What the stronger helper starts with: all the first one had at the beginning, both answers, and why they are doubted.
-fn to_judge(opening: &str, answers: [&str; 2], doubt: &str, code: &str) -> String {
+/// What the stronger helper starts with: what the first one had at the beginning, by name, both answers with their code,
+/// and why they are doubted.
+fn to_judge(brief: &str, answers: [&str; 2], doubt: &str, code: &str) -> String {
     let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("\n\n{head}\n{text}") };
     let (doubt, code) = (part("A check doubts the first answer:", doubt), part("Code of their places:", code));
     let [one, two] = answers.map(str::trim);
-    format!("{opening}\n\nThe first helper said:\n{one}\n\nThe second helper said:\n{two}{doubt}{code}")
+    format!("{brief}\n\nThe first helper said:\n{one}\n\nThe second helper said:\n{two}{doubt}{code}")
 }
 
 type Answer = Result<Option<(Said, Talked)>, String>;
@@ -148,11 +157,12 @@ pub(super) fn run(quest: &Quest) -> Result<Option<Pair>, String> {
         None => (None, Seen::default()),
     };
     let seen = sum(sum(first.seen.clone(), &second.seen), &cost);
-    if open || doubt.is_some() {
-        let mut search = first.start;
+    if (open || doubt.is_some())
+        && let Some(mut search) = quest.search()
+    {
         let code = code_of([&one, &two], &mut search);
         let answers = [first.seen.answer.as_str(), &second.seen.answer];
-        let told = to_judge(&first.opening, answers, &doubt.unwrap_or_default(), &code);
+        let told = to_judge(&first.brief, answers, &doubt.unwrap_or_default(), &code);
         if let Ok(Some((judged, search))) = ask::judge(quest, STRONG, &told, search) {
             let said = checked(&judged.answer, &search);
             if !said.places.is_empty() {
@@ -185,11 +195,13 @@ mod tests {
         assert!(!agree(&one, &said(&[("d.rs", 1, 2), ("b.rs", 6, 8)], "")), "beside it is another place");
         assert!(!agree(&one, &said(&[("c.rs", 1, 2)], "")), "the third place is a side note");
         assert!(!agree(&one, &said(&[("a.rs", 1, 9)], "the limit")));
+        assert!(agree(&one, &said(&[("a.rs", 1, 9)], "the body of `score` was not read")));
+        assert!(!agree(&one, &said(&[("b.rs", 5, 5)], "`score` was not read")), "their first places differ");
         assert!(!agree(&one, &said(&[], "")));
     }
 
     #[test]
-    fn the_stronger_helper_gets_both_answers_and_the_code_not_shown_yet() {
+    fn the_stronger_helper_gets_both_answers_and_their_code_once() {
         let root = std::env::temp_dir().join(format!("wisply-judge-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.rs"), "pub fn put_script() -> usize {\n    let mode = 755;\n    mode\n}\n")
@@ -202,7 +214,6 @@ mod tests {
         let code = code_of([&one, &two], &mut search);
         assert_eq!((code.matches("let mode = 755;").count(), code.matches("let old = 7;").count()), (1, 1), "{code}");
         assert!(!search.unread("a.rs"), "it was shown now");
-        assert_eq!(code_of([&one, &two], &mut search), "", "nothing comes twice");
         let told = to_judge("Question: q", ["ANSWER: x\n", "ANSWER: y"], "", &code);
         assert!(
             told.starts_with("Question: q\n\nThe first helper said:\nANSWER: x\n\nThe second helper said:\nANSWER: y")

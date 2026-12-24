@@ -3,6 +3,7 @@
 //! the helper needs no tools: it reads, names what else it wants to see, and answers.
 
 pub mod block;
+mod brief;
 mod called;
 mod calls;
 mod intro;
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use regex::{Regex, RegexBuilder};
 
 use block::Span;
+pub use brief::by_name;
 pub use calls::Line;
 
 /// Code, and the files a program is set up with.
@@ -632,13 +634,6 @@ impl Search {
         out.push(self.with_called(&shown));
         out.retain(|text| !text.is_empty());
         if out.is_empty() { "No hits.".into() } else { out.join("\n\n") }
-    }
-
-    /// These lines of a file were shown, all of them.
-    pub fn showed(&self, path: &str, start: usize, end: usize) -> bool {
-        let whole = |span: &Span| span.head.is_none() || span.end - span.start < WHOLE;
-        let holds = |span: &Span| whole(span) && span.start < start && end <= span.end + 1;
-        self.seen.iter().any(|(file, span)| self.files[*file] == path && holds(span))
     }
 
     /// The text speaks of a code file of the project, and nothing of it was shown.
