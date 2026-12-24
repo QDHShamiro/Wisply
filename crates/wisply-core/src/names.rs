@@ -96,6 +96,7 @@ pub const WEB_ONLY: &[&str] = &[
 ];
 const MORE: &[&str] = &["read", "research", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
+    "archive",
     "more",
     "peek",
     "kit",
@@ -264,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
-        let want = "agents analyze back bench brain browser bug call channels check claude click clip close code codemode config console contact \
+        let want = "agents analyze archive back bench brain browser bug call channels check claude click clip close code codemode config console contact \
                     contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \

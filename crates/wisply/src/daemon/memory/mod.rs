@@ -211,7 +211,12 @@ fn recall(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     }
     match group {
         Some(raw) => group::recall(d, ctx, c, &raw, &text),
-        None => Ok(search(d, ctx, c, &text, None)?.text(&text, "")),
+        None => {
+            let found = search(d, ctx, c, &text, None)?;
+            let kept = (!found.answers()).then(|| crate::archive::recalled(&d.home, &text)).flatten();
+            let shown = found.text(&text, "");
+            Ok(kept.map_or_else(|| shown.clone(), |kept| format!("{shown}\n{kept}")))
+        }
     }
 }
 
@@ -239,6 +244,10 @@ struct Found {
 }
 
 impl Found {
+    fn answers(&self) -> bool {
+        !self.todos.is_empty() || fits(&self.hits)
+    }
+
     fn text(&self, words: &str, said: &str) -> String {
         let why = if self.why.is_empty() { String::new() } else { format!("words only, {}", self.why) };
         let note: Vec<&str> = [said, why.as_str()].into_iter().filter(|x| !x.is_empty()).collect();

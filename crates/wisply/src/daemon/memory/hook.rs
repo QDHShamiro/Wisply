@@ -161,6 +161,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         folder,
         coach,
         lean,
+        crate::archive::start_line(&d.home),
         rules,
         crate::update::notice(&d.home),
         crate::daemon::auto_notice(&d.home),

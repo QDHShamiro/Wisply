@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
+
 ### Fixed
 
 - `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden

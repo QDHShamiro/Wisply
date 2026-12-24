@@ -1,3 +1,4 @@
+mod archive;
 mod brief;
 mod browsers;
 mod call;
