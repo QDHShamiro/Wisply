@@ -1,5 +1,5 @@
 mod cargo;
-mod code;
+pub(in crate::daemon) mod code;
 mod live;
 mod log;
 mod memory;

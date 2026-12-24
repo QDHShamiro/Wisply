@@ -1,0 +1,14 @@
+model pizza
+part base mat=dough
+  cyl 0.16 0.01 at 0 0.005 0 round 0.004
+  torus 0.15 0.014 rot 90 0 0 at 0 0.012 0
+part sauce mat=tomato_sauce
+  cyl 0.148 0.004 at 0 0.012 0
+part cheese mat=cheese ~0.01
+  cyl 0.13 0.004 at 0 0.015 0
+  sphere 0.03 scale 1 0.2 1 at 0.06 0.017 0 ring 5 0.06
+part salami mat=salami round 0.002
+  cyl 0.024 0.005 at 0 0.019 0 ring 6 0.09
+  cyl 0.024 0.005 at 0 0.019 0 ring 3 0.035 rot 0 40 0
+part basil mat=leaf
+  sphere 0.012 scale 1.4 0.15 0.8 at 0 0.022 0 ring 4 0.06 rot 0 30 0

@@ -1,0 +1,12 @@
+model trash_can
+let r = 0.2
+let hb = 0.62
+part body mat=steel_brushed round 0.004
+  tube r 0.012 hb at 0 hb/2 0
+  cyl r 0.01 at 0 0.005 0
+  tube r+0.005 0.008 0.04 at 0 0.5 0
+part lid mat=steel_brushed round 0.008
+  cyl r+0.005 0.08 at 0 hb+0.04 0 round 0.01
+  - box 0.2 0.03 0.06 at 0 hb+0.05 0.19 round 0.005
+part rim mat=steel_brushed
+  tube r+0.008 0.006 0.02 at 0 hb-0.005 0

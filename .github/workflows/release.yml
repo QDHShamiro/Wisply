@@ -124,6 +124,7 @@ jobs:
           cp LICENSE NOTICE README.md "pack/$d/"
           cp "$L" "dist/${{ matrix.client }}"
           if [ "$RUNNER_OS" = Windows ]; then
+            cp "$L" dist/Wisply-Setup.exe
             (cd pack && 7z a -tzip -bso0 "../dist/$d.zip" "$d")
           else
             tar -C pack -czf "dist/$d.tar.gz" "$d"
