@@ -125,7 +125,7 @@ pub fn prim_usage(name: &str) -> &'static str {
         }
         "cable" => "cable \"x,y,z x,y,z\" r=0.006 sag=0.15, e.g. cable \"0,2.5,0 3,2.5,0\" sag=0.2",
         "text" => "text \"WORDS\" h=cap-height depth=d [font=\"x.ttf\"], e.g. text \"PIZZA\" h=0.2 depth=0.02",
-        "mesh" => "mesh \"file.glb|obj\" [pick=name] [fit=size], e.g. mesh \"crate.glb\" fit=0.5",
+        "mesh" => "mesh \"file.glb|obj|stl|3mf\" [pick=name] [fit=size] [unit=cm], e.g. mesh \"crate.glb\" fit=0.5",
         _ => "",
     }
 }
