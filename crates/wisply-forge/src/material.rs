@@ -424,14 +424,14 @@ const COLOR_WORDS: &[&str] = &[
 ];
 
 /// Resolve a written material name: exact preset, synonym, colour+base split, then a strict
-/// typo match. Returns (preset, colour, note) where note says what was changed.
+/// typo match. Returns (preset, colour, guessed): only a guess is worth a warning.
 pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
     let n = name.to_ascii_lowercase().replace(['-', ' '], "_");
     if let Some(p) = preset(&n) {
         return Some((p.name, None, false));
     }
     if let Some(s) = mat_synonym(&n) {
-        return Some((s, None, true));
+        return Some((s, None, false));
     }
     // split colour words off: white_plastic -> plastic(white), dark_red_paint -> paint(darkred)
     let parts: Vec<&str> = n.split('_').filter(|s| !s.is_empty()).collect();
@@ -455,7 +455,7 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
         let base_p = if base.is_empty() { None } else { preset(&base).map(|p| p.name).or_else(|| mat_synonym(&base)) };
         if let Some(bp) = base_p {
             if dark && col.is_none() && bp == "oak" {
-                return Some(("walnut", None, true));
+                return Some(("walnut", None, false));
             }
             if let Some(mut c) = col {
                 if dark {
@@ -464,9 +464,9 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
                 if light {
                     c = [c[0] * 0.5 + 0.5, c[1] * 0.5 + 0.5, c[2] * 0.5 + 0.5];
                 }
-                return Some((bp, Some(c), true));
+                return Some((bp, Some(c), false));
             }
-            return Some((bp, None, true));
+            return Some((bp, None, false));
         }
     }
     // strict typo match, unique best only

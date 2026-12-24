@@ -13,13 +13,13 @@ pub fn tool() -> Value {
     json!({
         "name": "forge",
         "title": "Wisply Forge: 3D models",
-        "description": "Build a 3D model (props, characters, game assets, 3D printing) from .forge code. Returns one result line and the preview PNG path; look at the PNG, then improve the code. Grammar: wisply forge grammar.",
+        "description": "Builds a 3D model from .forge text: exports plus a 2x2 PNG, look at it once no warning is left. To change a model give its path and as code only the changed blocks (part, def, let; `drop NAME` removes). Grammar: wisply forge grammar.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "description": ".forge source (written to a temp file)"},
-                "path": {"type": "string", "description": "an existing .forge file instead of code"},
-                "out": {"type": "array", "items": {"type": "string"}, "description": "export files by extension: glb fbx obj stl 3mf"},
+                "code": {"type": "string", "description": ".forge source (written to a temp file); with path: only the changed blocks"},
+                "path": {"type": "string", "description": "an existing .forge file"},
+                "out": {"type": "array", "items": {"type": "string"}, "description": "export files by extension: glb fbx obj stl 3mf step html"},
                 "png": {"type": "boolean", "description": "2x2 preview image (default true)"}
             },
             "additionalProperties": false
@@ -34,8 +34,13 @@ pub fn call(args: &Value) -> Value {
 
 pub fn call_with(args: &Value, exe: Option<&Path>, tmp: &Path) -> Value {
     let text = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let mut change = None;
     let source = match (text("code"), text("path")) {
-        (Some(code), _) => match write_code(tmp, code) {
+        (Some(code), path) => match write_code(tmp, code) {
+            Ok(file) if path.is_some() => {
+                change = Some(file.display().to_string());
+                PathBuf::from(path.unwrap_or_default())
+            }
             Ok(file) => file,
             Err(e) => return reply_text(&format!("err: cannot write the temp file ({e})"), true),
         },
@@ -54,7 +59,11 @@ pub fn call_with(args: &Value, exe: Option<&Path>, tmp: &Path) -> Value {
         .collect();
     let png = args.get("png").and_then(Value::as_bool) != Some(false);
     let png_path = outs.first().map_or_else(|| source.clone(), PathBuf::from).with_extension("png");
-    let mut argv = vec!["build".to_string(), source.display().to_string()];
+    let word = if change.is_some() { "patch" } else { "build" };
+    let mut argv = vec![word.to_string(), source.display().to_string()];
+    if let Some(c) = change {
+        argv.extend(["--with".to_string(), c]);
+    }
     if !outs.is_empty() {
         argv.push("-o".into());
         argv.extend(outs);
@@ -67,6 +76,11 @@ pub fn call_with(args: &Value, exe: Option<&Path>, tmp: &Path) -> Value {
     if png && !failed && png_path.is_file() {
         let line = done["content"][0]["text"].as_str().unwrap_or("");
         done["content"][0]["text"] = json!(format!("{line}\npng: {}", png_path.display()));
+    }
+    if text("path").is_none() {
+        // the place to send the next change to
+        let line = done["content"][0]["text"].as_str().unwrap_or("");
+        done["content"][0]["text"] = json!(format!("{line}\npath: {}", source.display()));
     }
     done
 }

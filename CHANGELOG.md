@@ -24,6 +24,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
   paid again. The command runs on in the background.
 - `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
+- Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
+- The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
+  exports only when the task needs it (`wisply-forge grammar motion`).
 
 ### Changed
 
@@ -101,9 +104,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   On "To-dos" a long status stays in its column and the times stay in one line.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
-
-### Fixed
-
 - The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
   between threw away everything since the last 32 MB.
 

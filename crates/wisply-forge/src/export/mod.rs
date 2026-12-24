@@ -1,7 +1,8 @@
-//! Exporters (GLB, FBX, OBJ+MTL, STL, 3MF, STEP) and their readers for the round-trip tests.
+//! Exporters (GLB, FBX, OBJ+MTL, STL, 3MF, STEP, HTML viewer) and their readers for the round-trip tests.
 
 pub mod fbx;
 pub mod glb;
+pub mod html;
 pub mod json;
 pub mod obj;
 pub mod step;
@@ -34,6 +35,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<Option<
             std::fs::write(path.with_extension("mtl"), mtl).map_err(|e| e.to_string())?;
             obj
         }
+        "html" => html::write(model, texs),
         "stl" => stl::write(model),
         "3mf" => threemf::write(model),
         "step" | "stp" => {

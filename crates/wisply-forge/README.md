@@ -28,7 +28,7 @@ wisply-forge mats                  # 87 material presets
 
 | | |
 |--|--|
-| Sprache / language | [grammar.md](grammar.md) (for AI system prompts, ≤150 lines) |
+| Sprache / language | [grammar.md](grammar.md) (for AI system prompts, ≤145 lines; chapters for people, animals, films ... in [grammar/](grammar)) |
 | Einheiten / units | metres, Y up, front faces +Z; FBX in cm |
 | Geometrie / geometry | exact shells, SDF (dual contouring) only for blends and curved booleans |
 | Materialien / materials | 87 PBR presets, `tint= scale= wear= dirt= age=` |

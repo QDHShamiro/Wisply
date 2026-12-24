@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>{{title}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 5h9V3h5v4h-4v2H9v3h3v2H4v-2h3V9H4z' fill='%23f08a58'/%3E%3C/svg%3E">
+<style>{{css}}</style>
+</head>
+<body>
+<canvas id="view" tabindex="0"></canvas>
+<svg id="lines" aria-hidden="true"></svg>
+<header><h1 id="name"></h1><p id="size"></p></header>
+<p id="say" role="status"></p>
+<div id="dock">
+  <section id="p-parts" hidden><div class="head"><h2></h2><button id="all"></button></div><ul id="list"></ul></section>
+  <section id="p-explode" hidden><label><span></span><input type="range" id="explode" min="0" max="1" step="0.01" value="0"></label></section>
+  <section id="p-cut" hidden><div class="seg" id="axis" role="group"></div><label><span></span><input type="range" id="cut" min="0" max="1" step="0.002" value="0.5"></label><button id="flip"></button></section>
+  <section id="p-measure" hidden><p id="dist"></p><button id="clear"></button></section>
+  <section id="p-clips" hidden><div class="seg" id="clips" role="group"></div><button id="play"></button><label><span></span><input type="range" id="time" min="0" max="1" step="0.001" value="0"></label></section>
+  <nav id="tools"></nav>
+</div>
+<script type="text/plain" id="glb">{{glb}}</script>
+<script>{{js}}</script>
+</body>
+</html>

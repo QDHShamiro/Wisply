@@ -140,13 +140,17 @@ pub struct Motion {
     /// clips in the order they were written, with their length in seconds
     pub clips: Vec<(Arc<str>, f32)>,
     pub cams: Vec<CamKey>,
+    /// `camera orbit ...`: become `cams` as soon as the size of the model is known
+    pub moves: Vec<crate::moves::CamMove>,
+    /// how far the parts get with `explode`, the camera has to see it
+    pub reach: Option<crate::math::Aabb>,
     /// `camera ... secs=8`
     pub cam_secs: Option<f32>,
 }
 
 impl Motion {
     pub fn is_empty(&self) -> bool {
-        self.joints.is_empty() && self.cams.is_empty()
+        self.joints.is_empty() && self.cams.is_empty() && self.moves.is_empty()
     }
     pub fn secs(&self, clip: &str) -> f32 {
         self.clips.iter().find(|c| &*c.0 == clip).map_or(DEFAULT_SECS, |c| c.1)

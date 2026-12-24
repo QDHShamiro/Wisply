@@ -1,7 +1,7 @@
 # winged horse on wheels, 0.3 long: it rolls, the legs trot and the wings flap
 model push_toy
 part board mat=pine
-  box 0.11 0.015 0.3 at 0 0.045 0 round 0.005
+  box 0.11 0.02 0.3 at 0 0.0425 0 round 0.005
 def axle z
   part axle mat=steel_brushed
     cyl 0.004 0.15 at 0 0.03 z rot 0 0 90
@@ -31,7 +31,7 @@ leg 0.026 -0.055 -1
 leg -0.026 -0.055 1
 def wing s
   part wing parent=horse mat=lacquer_black
-    ext "poly 0,0.03 0,-0.03 s*0.1,-0.06 s*0.13,-0.03" 0.006 at s*0.028 0.19 0 rot 90 0 s*25
-  joint wing hinge axis=z at=s*0.028,0.19,0 by=s*25*sin(720*t)
+    ext "poly 0,0.03 0,-0.03 s*0.1,-0.06 s*0.13,-0.03" 0.006 at s*0.022 0.19 0 rot 90 0 s*25
+  joint wing hinge axis=z at=s*0.022,0.19,0 by=s*25*sin(720*t)
 wing 1
 wing -1

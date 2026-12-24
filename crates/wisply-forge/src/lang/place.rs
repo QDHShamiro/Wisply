@@ -13,7 +13,7 @@ use std::io::ErrorKind;
 use std::rc::Rc;
 
 /// Parts, people and creatures of one scene after all copies.
-const MAX_PARTS: usize = 4000;
+pub(super) const MAX_PARTS: usize = 4000;
 /// A model in a model in a model ...
 const MAX_DEPTH: usize = 4;
 /// Files read for used models in one build.

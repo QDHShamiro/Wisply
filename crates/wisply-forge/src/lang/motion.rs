@@ -3,10 +3,12 @@
 use super::*;
 use crate::gear::{self, Gear, Kind};
 use crate::motion::{self, CamKey, Formula, Spot, Word};
+use crate::moves;
 
 const JOINT: &str = "joint door hinge at=left to=90 | joint drawer slide to=0.3 | joint fan spin turns=3 | joint gear_b spin with=gear_a";
 const LINK: &str = "joint rod link crank piston pin=0.03,0,0 end=0.2,0,0";
-const CAMERA: &str = "camera 0 at 2 1.5 3 look 0 0.5 0 fov=40";
+const CAMERA: &str = "camera orbit secs=6 | camera 0 at 2 1.5 3 look 0 0.5 0 fov=40";
+const EXPLODE: &str = "explode by=0.8 secs=4 (axis=y: one above the other)";
 /// Most joints and camera places of one model.
 const MAX_JOINTS: usize = 2000;
 const MAX_CAMS: usize = 500;
@@ -14,7 +16,8 @@ const MAX_CAMS: usize = 500;
 const JOINT_KEYS: &[&str] = &[
     "axis", "at", "pin", "end", "from", "to", "turns", "by", "with", "ratio", "lift", "lobes", "clip", "secs", "type",
 ];
-const CAM_KEYS: &[&str] = &["t", "at", "look", "fov", "secs"];
+const CAM_KEYS: &[&str] = &["t", "at", "look", "fov", "secs", "turn", "up", "zoom", "from"];
+const EXPLODE_KEYS: &[&str] = &["by", "axis", "secs"];
 
 /// `key=value` or `key value`, and the words before them.
 struct Args {
@@ -314,7 +317,18 @@ impl Interp<'_> {
         let t0 = l.toks[0].clone();
         if !a.pos.is_empty() {
             let t = a.pos.remove(0);
+            let word = t.s.to_ascii_lowercase();
+            if let Some(usual) = moves::usual(&word) {
+                return self.camera_move(l, &a, usual);
+            }
+            let name = word.bytes().all(|c| c.is_ascii_alphabetic()) && self.num_str(l, t.col, &t.s).is_err();
+            if name && let Some(n) = nearest(&word, moves::WORDS.iter().copied()) {
+                return Err(self.err(l, &t, format!("camera: unknown move '{}'", t.s), format!("did you mean {n}?")));
+            }
             a.opts.entry("t").or_insert((t.s, t.col));
+        }
+        if !self.scene.motion.moves.is_empty() {
+            return Err(self.err(l, &t0, "a film has either places or moves", moves::WORDS.join(" ")));
         }
         if self.scene.motion.cams.len() >= MAX_CAMS {
             return Err(self.err(l, &t0, format!("more than {MAX_CAMS} camera lines"), "use fewer, smoother moves"));
@@ -336,6 +350,67 @@ impl Interp<'_> {
         }
         let x = self.frame();
         self.scene.motion.cams.push(CamKey { t, eye: x.apply(eye), look: x.apply(look), fov });
+        Ok(())
+    }
+
+    /// `camera orbit|push|pull|rise|sink|pan|hold [turn= up= zoom= look= from= fov= secs=]`
+    fn camera_move(&mut self, l: &Line, a: &Args, usual: [f32; 3]) -> Res<()> {
+        let t0 = l.toks[0].clone();
+        if !self.scene.motion.cams.is_empty() {
+            return Err(self.err(l, &t0, "a film has either places or moves", CAMERA));
+        }
+        if self.scene.motion.moves.len() >= 64 {
+            return Err(self.err(l, &t0, "more than 64 camera moves", "use fewer, longer ones"));
+        }
+        let mut num = |key: &str, or: f32, lo: f32, hi: f32| -> Res<f32> {
+            let n = self.arg(l, a, key)?.unwrap_or(or);
+            if (lo..=hi).contains(&n) {
+                return Ok(n);
+            }
+            Err(self.err(l, &t0, format!("camera: {key}= goes from {lo} to {hi}"), CAMERA))
+        };
+        let [turn, up, zoom] = usual;
+        let turn = num("turn", turn, -3600.0, 3600.0)?;
+        let up = num("up", up, -90.0, 90.0)?;
+        let zoom = num("zoom", zoom, 0.02, 50.0)?;
+        let secs = num("secs", 4.0, 0.05, motion::MAX_SECS)?;
+        let fov = self.arg(l, a, "fov")?.map(|f| f.clamp(2.0, 150.0));
+        let from = self.arg(l, a, "from")?;
+        // `look=engine`: the middle of a part
+        let word =
+            a.opts.get("look").filter(|v| v.0.starts_with(|c: char| c.is_alphabetic()) && !v.0.contains([',', '(']));
+        let look = match word {
+            Some((name, col)) if self.num_str(l, *col, name).is_err() => {
+                let name = self.latest(name);
+                let Some(p) = self.scene.parts.iter().find(|p| p.name == name) else {
+                    let hint = "write the camera under the parts, or look=0,0.5,0";
+                    return Err(self.err(l, &t0, format!("camera: no part '{name}'"), hint));
+                };
+                Some(motion::part_box(p).center())
+            }
+            _ => self.arg_v3(l, a, "look")?.map(|p| self.frame().apply(p)),
+        };
+        self.scene.motion.moves.push(moves::CamMove { turn, up, zoom, look, from, fov, secs });
+        Ok(())
+    }
+
+    pub(super) fn explode_stmt(&mut self, l: &Line) -> Res<()> {
+        let a = self.args(l, 1, EXPLODE_KEYS, EXPLODE)?;
+        let t0 = l.toks[0].clone();
+        let first = a.pos.first().map(|t| self.num_str(l, t.col, &t.s)).transpose()?;
+        let by = self.arg(l, &a, "by")?.or(first).unwrap_or(0.8);
+        if !(0.01..=20.0).contains(&by) {
+            return Err(self.err(l, &t0, "explode: by= goes from 0.01 to 20", EXPLODE));
+        }
+        let axis = match a.opts.get("axis").map(|v| v.0.as_str()) {
+            Some("x") => Some(v3(1.0, 0.0, 0.0)),
+            Some("y") => Some(v3(0.0, 1.0, 0.0)),
+            Some("z") => Some(v3(0.0, 0.0, 1.0)),
+            Some(_) => self.arg_v3(l, &a, "axis")?.filter(|v| v.len() > 1e-6),
+            None => None,
+        };
+        let secs = self.arg(l, &a, "secs")?.map(|s| s.clamp(0.05, motion::MAX_SECS));
+        self.explode = Some(moves::Explode { by, axis, secs, once: a.once, line: l.no, file: l.file.clone() });
         Ok(())
     }
 

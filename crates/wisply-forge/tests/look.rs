@@ -9,7 +9,9 @@ fn build(src: &str) -> (Model, Vec<String>) {
 }
 
 fn clean(src: &str) -> Model {
-    let (m, d) = build(src);
+    let (m, mut d) = build(src);
+    // these shapes hang in the air so that each can be measured alone
+    d.retain(|d| !d.contains(" floats "));
     assert!(d.is_empty(), "{d:?}\n{src}");
     m
 }

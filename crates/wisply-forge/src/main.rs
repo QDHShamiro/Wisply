@@ -6,9 +6,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step ...] [--png out.png] [--check] [--json]
+    "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step|html ...] [--png out.png] [--check] [--json]
                           [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
-                          [--strip out.png] [--frames dir [fps=24] [size=1280x720] [secs=S] [depth] [mask]]
+                          [--strip out.png] [--sheet out.html] [--frames dir [fps=24] [size=1280x720] [secs=S] [depth] [mask]]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
          --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
@@ -18,13 +18,16 @@ const USAGE: &str =
          --bake [res]   lightmap UV2 + baked ambient occlusion (res x res, default 1024; GLB uv2 AO, FBX + _ao.png;
                         --bake 0 = off)
          --strip        six frames of every `joint` clip next to each other
+         --sheet        a building guide to print: drawings with sizes, parts, cut list, steps
          --frames dir   the film as 0001.png ... (all clips, the `camera` lines; depth/ and mask/ on request)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
+       wisply-forge patch file.forge [--with change.forge] [-o ...] [--png ...]
+                (only the changed blocks on stdin: part, def, let of the same name are replaced, `drop NAME` removes)
        wisply-forge info file.glb|step|stl|3mf|obj
        wisply-forge doctor file.glb|obj|stl|3mf [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
        wisply-forge find WORDS [--png]   (models built before, German or English; place one: use NAME at x y z)
-       wisply-forge grammar | mats | morphs";
+       wisply-forge grammar [human|creature|motion|rooms|photo|export] | mats | morphs";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,7 +36,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     match cmd.as_str() {
-        "build" | "stdin" | "check" => run_build(cmd, &args[1..]),
+        "build" | "stdin" | "check" | "patch" => run_build(cmd, &args[1..]),
         "info" => match args.get(1) {
             Some(f) => match wisply_forge::info(std::path::Path::new(f)) {
                 Ok(s) => {
@@ -53,10 +56,16 @@ fn main() -> ExitCode {
         "cutout" => cutout(&args[1..]),
         "find" => find(&args[1..]),
         "doctor" => doctor(&args[1..]),
-        "grammar" => {
-            print!("{}", include_str!("../grammar.md"));
-            ExitCode::SUCCESS
-        }
+        "grammar" => match wisply_forge::grammar::text(&args[1..]) {
+            Ok(t) => {
+                print!("{t}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("grammar: {e}");
+                ExitCode::from(2)
+            }
+        },
         "mats" => {
             for p in wisply_forge::material::PRESETS {
                 println!("{} - {}", p.name, p.desc);
@@ -155,6 +164,30 @@ fn cutout(args: &[String]) -> ExitCode {
     }
 }
 
+/// `patch file.forge`: the changed blocks from `--with` or stdin go into the file, which is written back.
+fn patch(file: &str, old: &str, with: Option<&str>, quiet: bool) -> Result<String, String> {
+    let change = match with {
+        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"))?,
+        None => {
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s).map_err(|e| format!("cannot read stdin: {e}"))?;
+            s
+        }
+    };
+    let (new, did) = wisply_forge::patch::apply(old, &change)?;
+    if new != old {
+        // first next to the file, then in its place: a full disk never leaves half a model
+        let tmp = format!("{file}.new");
+        std::fs::write(&tmp, &new)
+            .and_then(|()| std::fs::rename(&tmp, file))
+            .map_err(|e| format!("cannot write the file: {e}"))?;
+    }
+    if !quiet {
+        println!("{did}");
+    }
+    Ok(new)
+}
+
 fn run_build(cmd: &str, args: &[String]) -> ExitCode {
     let t0 = Instant::now();
     let mut opts = wisply_forge::BuildOpts::default();
@@ -162,6 +195,7 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
     let mut json = false;
     let mut check = cmd == "check";
     let mut png_auto = false;
+    let mut with: Option<String> = None;
     let (mut bake_set, mut lod_set) = (false, false);
     let mut i = 0;
     while i < args.len() {
@@ -210,6 +244,20 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                 }
                 _ => {
                     eprintln!("--strip needs an output .png\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--with" if cmd == "patch" => {
+                i += 1;
+                with = args.get(i).cloned();
+            }
+            "--sheet" => match args.get(i + 1) {
+                Some(p) if p.ends_with(".html") => {
+                    opts.sheet = Some(PathBuf::from(p));
+                    i += 1;
+                }
+                _ => {
+                    eprintln!("--sheet needs an output .html\n{USAGE}");
                     return ExitCode::from(2);
                 }
             },
@@ -302,6 +350,13 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         };
         match std::fs::read_to_string(&f) {
+            Ok(t) if cmd == "patch" => match patch(&f, &t, with.as_deref(), json) {
+                Ok(new) => (f, new),
+                Err(e) => {
+                    println!("{f}:1:1: error: {e}");
+                    return ExitCode::from(1);
+                }
+            },
             Ok(t) => (f, t),
             Err(e) => {
                 println!("{f}:1:1: error: cannot read file: {e} | hint: check the path");

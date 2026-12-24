@@ -90,6 +90,8 @@ pub struct BuildOpts {
     pub bake: u32,
     /// `--strip out.png`: a few frames of every clip
     pub strip: Option<PathBuf>,
+    /// `--sheet out.html`: a building guide to print
+    pub sheet: Option<PathBuf>,
     /// `--frames dir`: every frame of the film
     pub frames: Option<crate::film::Frames>,
 }
@@ -271,8 +273,9 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     r.notes = b.notes.clone();
     let needs_tex = opts.outs.iter().any(|o| {
         let e = ext_of(o);
-        e == "glb" || e == "fbx" || e == "obj"
-    }) || opts.png.is_some();
+        e == "glb" || e == "fbx" || e == "obj" || e == "html"
+    }) || opts.png.is_some()
+        || opts.sheet.is_some();
     let needs_tex = needs_tex || opts.fit.is_some() || opts.strip.is_some() || opts.frames.is_some();
     let mut texs = if needs_tex { bake(&b.model, &mut r) } else { Vec::new() };
     if needs_tex {
@@ -324,6 +327,9 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     if let Some(p) = &opts.strip {
         crate::film::strip(file, &shown, &texs, p, &mut r);
     }
+    if let Some(p) = &opts.sheet {
+        crate::guide::write(file, &shown, &texs, p, &mut r);
+    }
     if let Some(f) = &opts.frames {
         crate::film::frames(file, &shown, &texs, f, &mut r);
     }
@@ -361,7 +367,7 @@ pub fn write_outs(file: &str, model: &Model, texs: &[Option<crate::tex::Tex>], o
             Err(e) => {
                 r.ok = false;
                 r.diags.push(format!(
-                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf step)",
+                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf step html)",
                     file,
                     o.display()
                 ));
@@ -699,7 +705,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    let motion = Some(&scene.motion).filter(|m| !m.is_empty()).map(|m| std::sync::Arc::new(m.clone()));
+    let motion = Some(&scene.motion).filter(|m| !m.is_empty()).map(|m| {
+        let mut m = m.clone();
+        crate::moves::settle(&mut m, crate::math::Aabb { min: bounds.min - shift, max: bounds.max - shift });
+        std::sync::Arc::new(m)
+    });
     Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion }
 }
 

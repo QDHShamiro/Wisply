@@ -269,6 +269,23 @@ mod forge_tests {
     }
 
     #[test]
+    fn code_with_a_path_sends_only_the_change() {
+        let dir = scratch("mcp-patch");
+        let exe = fake(&dir, 0);
+        let args = json!({"path": "chair.forge", "code": "let h = 0.5", "png": false});
+        let done = forge::call_with(&args, Some(&exe), &dir);
+        let (text, err) = said(&done);
+        assert!(!err, "{text}");
+        let line = text.lines().next().unwrap().replace('"', "");
+        assert!(line.starts_with("forge-args: patch chair.forge --with "), "{line}");
+        assert_eq!(fs::read_to_string(line.split(' ').nth(4).unwrap()).unwrap(), "let h = 0.5");
+        assert!(!text.contains("path: "), "the caller knows the path: {text}");
+        let new = forge::call_with(&json!({"code": "part a", "png": false}), Some(&exe), &dir);
+        assert!(said(&new).0.lines().last().unwrap().starts_with("path: "), "{}", said(&new).0);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_png_path_is_added_when_the_exe_made_the_picture() {
         let dir = scratch("mcp-png");
         let exe = fake(&dir, 0);

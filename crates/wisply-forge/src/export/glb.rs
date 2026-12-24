@@ -4,19 +4,38 @@ use super::json::{self, J, esc};
 use crate::material::{Kind, Material};
 use crate::pipeline::Model;
 use crate::tex::Tex;
+use std::collections::HashMap;
 
 struct Bin {
     data: Vec<u8>,
     views: Vec<String>,
+    /// what is in `data`: hash of the bytes -> (offset, length, target, view)
+    seen: HashMap<u64, Vec<(usize, usize, Option<u32>, usize)>>,
+}
+
+/// Hash of a block of bytes, eight at a time.
+fn hash(bytes: &[u8]) -> u64 {
+    let mix = |h: u64, w: u64| (h.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let (words, rest) = bytes.as_chunks::<8>();
+    let h = words.iter().fold(bytes.len() as u64, |h, w| mix(h, u64::from_le_bytes(*w)));
+    rest.iter().fold(h, |h, b| mix(h, *b as u64))
 }
 
 impl Bin {
+    /// Adds a block and gives its view. The same block a second time (a detail level that is no coarser, a
+    /// repeated part) gives the first view again, so the file holds it once.
     fn push(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+        let known = self.seen.entry(hash(bytes)).or_default();
+        let same = |k: &&(usize, usize, Option<u32>, usize)| k.2 == target && &self.data[k.0..k.0 + k.1] == bytes;
+        if let Some(k) = known.iter().find(same) {
+            return k.3;
+        }
         while !self.data.len().is_multiple_of(4) {
             self.data.push(0);
         }
         let off = self.data.len();
         self.data.extend_from_slice(bytes);
+        known.push((off, bytes.len(), target, self.views.len()));
         let t = target.map(|t| format!(",\"target\":{t}")).unwrap_or_default();
         self.views.push(format!("{{\"buffer\":0,\"byteOffset\":{off},\"byteLength\":{}{t}}}", bytes.len()));
         self.views.len() - 1
@@ -122,7 +141,7 @@ fn mat_json(
 
 /// Serialize the model to GLB bytes.
 pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
-    let mut bin = Bin { data: Vec::new(), views: Vec::new() };
+    let mut bin = Bin { data: Vec::new(), views: Vec::new(), seen: HashMap::new() };
     let mut accessors: Vec<String> = Vec::new();
     let mut meshes: Vec<String> = Vec::new();
     let mut nodes: Vec<String> = Vec::new();
@@ -614,4 +633,34 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
     info.images = j.len_of("images");
     info.json = Some(j);
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_block_is_written_once() {
+        let mut b = Bin { data: Vec::new(), views: Vec::new(), seen: HashMap::new() };
+        let first = b.push(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(34962));
+        assert_eq!(b.push(&[1, 2, 3, 4, 5, 6, 7, 8, 8], Some(34962)), 1);
+        assert_eq!(b.push(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(34962)), first);
+        assert_eq!(b.push(&[1, 2, 3, 4, 5, 6, 7, 8, 9], Some(34963)), 2, "indices never share with vertices");
+        assert_eq!((b.views.len(), b.data.len()), (3, 33));
+    }
+
+    #[test]
+    fn equal_detail_levels_cost_no_extra_bytes() {
+        let size = |lod| {
+            let opts = crate::pipeline::BuildOpts { lod, ..Default::default() };
+            let src = "part a mat=paint_matte(#808080)\n  box 1 1 1 at 0 0.5 0\n";
+            let (b, _) = crate::extras::build_seeded("t.forge", src, &opts, 0);
+            let glb = write(&b.unwrap().model, &[]);
+            let json = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            glb.len() - json
+        };
+        // only the finest level has the tiny edge bevel, the coarser ones are the same box
+        assert_eq!(size(2), size(3));
+        assert!(size(1) < size(2));
+    }
 }

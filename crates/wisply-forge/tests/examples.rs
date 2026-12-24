@@ -191,8 +191,9 @@ fn cli_lod_collider_variants() {
 /// grammar.md (the prompt for AIs) stays short and documents every feature.
 #[test]
 fn grammar_is_short_and_complete() {
-    let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
-    assert!(g.lines().count() <= 185 && g.len() <= 12_500, "{} lines", g.lines().count());
+    let core = wisply_forge::grammar::text::<&str>(&[]).unwrap();
+    assert!(core.lines().count() <= 130 && core.len() <= 9_000, "{} lines, {}", core.lines().count(), core.len());
+    let g = wisply_forge::grammar::text(&["all"]).unwrap();
     for w in [
         "style realistic",
         "use \"std\"",
