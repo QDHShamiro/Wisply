@@ -32,8 +32,7 @@ const EXPAND: usize = 2;
 const CLOSEST: usize = 2;
 const WEAKER: f64 = 0.62;
 const THIN: usize = 2;
-const NO_WEB: &str =
-    "no search engine answered (bot check), only StackOverflow, GitHub, Wikipedia and package lists did";
+const NO_WEB: &str = "no search engine answered (bot check)";
 const GOOGLE: &str = "https://www.google.com/search?hl=en&q=";
 const GOOGLE_JS: &str = "[...document.querySelectorAll('a h3')].map(h => { \
     const a = h.closest('a'); const box = a.closest('[data-hveid]') || a.parentElement.parentElement; \
@@ -102,9 +101,17 @@ struct Found {
     notes: Vec<String>,
     good: usize,
     web: bool,
+    direct: Vec<&'static str>,
 }
 
 impl Found {
+    fn without_web(&self) -> String {
+        match self.direct.as_slice() {
+            [] => format!("{NO_WEB}, the other sources had nothing either"),
+            some => format!("{NO_WEB}, only {} did", some.join(", ")),
+        }
+    }
+
     fn is_thin(&self, level: &Level) -> bool {
         self.good == 0 || (!self.web && self.good < THIN.min(level.enough))
     }
@@ -204,7 +211,7 @@ fn gather(job: &Job) -> Found {
         deadline = deadline.max(Instant::now() + READ_LEAST);
     }
     if !found.web && job.base.is_none() {
-        found.notes = vec![NO_WEB.into()];
+        found.notes = vec![found.without_web()];
     }
     read(job, &mut pool, &mut found, deadline);
     if (found.good < level.enough || level.rank == DEEP.rank) && Instant::now() < deadline {
@@ -261,6 +268,9 @@ fn search(job: &Job, asks: Vec<Ask>, pool: &mut Pool, found: &mut Found) -> bool
                 if !hits.is_empty() {
                     engines::mark(&job.home, engine, false);
                     web |= engine.is_page();
+                    if !engine.is_page() && !found.direct.contains(&engine.name()) {
+                        found.direct.push(engine.name());
+                    }
                 }
                 pool.add(engine, hits, &job.q);
             }
@@ -435,6 +445,13 @@ mod tests {
             score: 0.02,
             ..Page::default()
         }
+    }
+
+    #[test]
+    fn without_a_search_engine_only_what_answered_is_named() {
+        let some = Found { direct: vec!["stackoverflow", "github"], ..Found::default() };
+        assert_eq!(some.without_web(), "no search engine answered (bot check), only stackoverflow, github did");
+        assert!(Found::default().without_web().ends_with("the other sources had nothing either"));
     }
 
     #[test]
