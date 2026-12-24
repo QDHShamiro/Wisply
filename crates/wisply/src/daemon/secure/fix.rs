@@ -11,7 +11,7 @@ use super::report::{Report, Sev};
 use super::scan_code;
 use crate::daemon::claude::{claude_exe, clean};
 use crate::daemon::media::tools::which;
-use crate::job::helper::SHORT_CACHE;
+use crate::job::helper::HELPER_ENV;
 
 const AI_WAIT: Duration = Duration::from_secs(1800);
 const TICK: Duration = Duration::from_millis(500);
@@ -22,6 +22,7 @@ const PROMPT: &str = "Read FIX.md in this folder and fix every open item in it. 
     For a secret move it to an environment variable or an ignored file and tell me in your last line that it must be rotated. \
     When you are done, tick the items in FIX.md.";
 const REMAIN: usize = 8;
+const TOOLS: &str = "Read,Edit,Write,Glob,Grep";
 
 fn git(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
@@ -42,6 +43,21 @@ fn program(name: &str) -> Option<PathBuf> {
     })
 }
 
+fn claude(exe: PathBuf, model: Option<&str>) -> Command {
+    let mut cmd = Command::new(exe);
+    clean(&mut cmd).envs(HELPER_ENV);
+    cmd.args(["-p", PROMPT, "--permission-mode", "acceptEdits", "--strict-mcp-config"]).args([
+        "--tools",
+        TOOLS,
+        "--allowedTools",
+        TOOLS,
+    ]);
+    if let Some(m) = model {
+        cmd.args(["--model", m]);
+    }
+    cmd
+}
+
 fn pick(with: Option<&str>, model: Option<&str>) -> Result<(String, Command), Fail> {
     if let Some(path) = env::var_os(TEST_AI) {
         return Ok(("test ai".into(), Command::new(path)));
@@ -51,13 +67,8 @@ fn pick(with: Option<&str>, model: Option<&str>) -> Result<(String, Command), Fa
     let want = with.unwrap_or(if has_claude { "claude" } else { "codex" });
     match want {
         "claude" if has_claude => {
-            let mut cmd = Command::new(claude);
-            clean(&mut cmd).env(SHORT_CACHE.0, SHORT_CACHE.1);
+            let mut cmd = self::claude(claude, model);
             crate::credits::apply_here(&mut cmd);
-            cmd.args(["-p", PROMPT, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep"]);
-            if let Some(m) = model {
-                cmd.args(["--model", m]);
-            }
             Ok(("claude".into(), cmd))
         }
         "codex" => {
@@ -184,5 +195,20 @@ mod tests {
         let md = fix_md(&r);
         assert!(md.contains("## high (1)\n\n- [ ] `c.yml:1` Groq key (gsk_…) -> rotate\n"), "{md}");
         assert!(md.find("## high").unwrap() < md.find("## low").unwrap());
+    }
+
+    #[test]
+    fn claude_gets_only_the_tools_it_may_use() {
+        let cmd = claude("claude".into(), Some("sonnet"));
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(String::as_str);
+        assert_eq!(
+            (after("--tools"), after("--allowedTools"), after("--model")),
+            (Some(TOOLS), Some(TOOLS), Some("sonnet"))
+        );
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+        for (name, value) in HELPER_ENV {
+            assert!(cmd.get_envs().any(|(n, v)| n == name && v == Some(value.as_ref())), "{name}");
+        }
     }
 }

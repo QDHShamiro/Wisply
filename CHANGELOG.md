@@ -9,6 +9,19 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply lean` also finds the kinds of helpers (subagents) Claude Code describes in every request though you never
+  start them, like `web-fetch` or `statusline-setup`. Setup leaves them out after 14 days without a use, which saves up
+  to 800 tokens per request. Your own helpers stay, `wisply lean undo helpers` brings the others back.
+- `wisply lean` switches off Claude Code's own memory while no project has a note in it and Wisply's memory is on: about
+  890 tokens less per request. `wisply lean undo memory` brings it back.
+
+### Changed
+
+- `wisply proof review` and `wisply secure fix` start their helper with only the tools it may use. A small test task took
+  16k to 24k tokens instead of 54k and about 5 s instead of 8 s, with the same answer.
+- Every helper Wisply starts (`scout`, `job`, reviews, fixes) skips the requests Claude Code makes beside the work: its
+  answer is there 0.3 to 0.6 s earlier, and one with tools loads 5 % fewer tokens.
+
 - `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
   packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
   whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
