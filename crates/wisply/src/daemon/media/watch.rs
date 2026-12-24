@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use image::DynamicImage;
 use regex::Regex;
@@ -16,6 +16,7 @@ use super::super::doctor::ytdlp;
 use super::super::hosts::lock;
 use super::super::web::sheet;
 use super::gemini::{self, Gemini};
+use super::halves::{self, Patience};
 use super::listen::Heard;
 use super::scenes::{self, Seen, Tile};
 use super::tools::{clock, moved, noise, times_in};
@@ -24,6 +25,12 @@ use super::tools::{clock, moved, noise, times_in};
 const KEEP_FILES: Duration = Duration::from_secs(24 * 3600);
 const KEEP_WORDS: Duration = Duration::from_secs(7 * 24 * 3600);
 const AT_ONCE: usize = 8;
+/// Agents give a call about a minute, and the shell of Claude Code ends one after two.
+const PATIENCE: Duration = Duration::from_secs(45);
+const WANTED_PATIENCE: Duration = Duration::from_secs(90);
+/// After a slow page both halves still get this long.
+const LEAST_PATIENCE: Duration = Duration::from_secs(20);
+const LATE: &str = "still loading, the same command in a minute has it";
 /// From this length on the times of the general hint are inside the video.
 const CLOSER_S: f64 = 165.0;
 const WORDS_S: f64 = 10.0;
@@ -64,11 +71,13 @@ type Gates = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
 
 static BOXES: LazyLock<Gates> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+#[derive(Clone)]
 pub enum Kind {
     Url(String),
     File(PathBuf),
 }
 
+#[derive(Clone)]
 pub struct Job {
     pub kind: Kind,
     pub key: String,
@@ -91,6 +100,8 @@ pub struct Job {
 pub struct Done {
     pub lines: Vec<String>,
     pub sheet: Option<(DynamicImage, String, usize)>,
+    /// Where the time went, for the log.
+    pub steps: Vec<(String, u64)>,
 }
 
 pub fn youtube(url: &str) -> Option<String> {
@@ -359,12 +370,14 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
     let dir = root.join(format!("{:016x}", crate::hook::fnv(&[&job.key])));
     fs::create_dir_all(&dir).map_err(|e| Fail::new(format!("cannot use {} ({e})", dir.display())))?;
     let mut notes = Vec::new();
-    let ways = ways(job);
+    let (ways, began) = (ways(job), Instant::now());
+    let model = |began: Instant| vec![("model".to_string(), millis(began.elapsed()))];
+    let mut steps = Vec::new();
     if ways.words || ways.video {
         match asked(home, job, &dir, &ways, None) {
             Ok(Some(lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
-                return Ok(Done { lines, sheet: None });
+                return Ok(Done { lines, sheet: None, steps: model(began) });
             }
             Ok(None) => {}
             Err(f) => {
@@ -372,6 +385,7 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
                 notes.push(format!("Gemini: {}; frames + transcript instead", f.text().trim_start_matches("err: ")))
             }
         }
+        steps = model(began);
     }
     let load = || {
         let folder = gate(&dir);
@@ -391,7 +405,7 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
             Ok(Some(mut lines)) => {
                 ledger::note(home, "video", "gemini", true, "");
                 lines.push(format!("! no frames ({why}): Gemini opened the link by itself"));
-                return Ok(Done { lines, sheet: None });
+                return Ok(Done { lines, sheet: None, steps: model(began) });
             }
             Ok(None) => {}
             Err(f) => {
@@ -408,7 +422,12 @@ pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
         f
     })?;
     done.lines.extend(notes.into_iter().map(|n| format!("! {n}")));
+    done.steps.extend(steps);
     Ok(done)
+}
+
+fn millis(took: Duration) -> u64 {
+    u64::try_from(took.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The frames with the text on them. It is read right after they are there, beside the work on the sound.
@@ -418,27 +437,42 @@ fn with_text(job: &Job, seen: Seen) -> (Seen, Vec<String>) {
 }
 
 fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
+    let began = Instant::now();
     let meta = scenes::meta_of(home, job, dir)?;
+    let mut steps = vec![("page".to_string(), millis(began.elapsed()))];
     let dur = meta["duration"].as_f64().unwrap_or(0.0);
     let lo = job.lo.unwrap_or(0.0).max(0.0);
     let hi = [job.hi, Some(dur)].into_iter().flatten().filter(|x| *x > 0.0).reduce(f64::min);
     let live = dur <= 0.0 && meta["is_live"].as_bool() == Some(true);
     let (heard, seen) = if live {
         match scenes::live_capture(home, job, dir) {
-            Ok((tiles, heard)) => (heard, Ok(with_text(job, Seen { tiles, readable: true, how: "live", note: None }))),
-            Err(f) => (Err(Fail::new(f.text().trim_start_matches("err: "))), Err(f)),
+            Ok((tiles, heard)) => {
+                (Some(heard), Some(Ok(with_text(job, Seen { tiles, readable: true, how: "live", note: None }))))
+            }
+            Err(f) => (Some(Err(Fail::new(f.text().trim_start_matches("err: ")))), Some(Err(f))),
         }
     } else {
-        thread::scope(|s| {
-            let heard = s.spawn(|| scenes::speech(home, job, &meta, dir, lo, hi));
-            let seen = s.spawn(|| scenes::pictures(home, job, &meta, dir, lo, hi).map(|s| with_text(job, s)));
-            let heard = heard.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")));
-            (heard, seen.join().unwrap_or_else(|_| Err(Fail::new("worker stopped"))))
-        })
+        let all = Arc::new((home.to_path_buf(), job.clone(), meta.clone(), dir.to_path_buf()));
+        let same = all.clone();
+        let sound = move || scenes::speech(&all.0, &all.1, &all.2, &all.3, lo, hi);
+        let sight = move || scenes::pictures(&same.0, &same.1, &same.2, &same.3, lo, hi).map(|s| with_text(&same.1, s));
+        let left = |all: Duration| all.saturating_sub(began.elapsed()).max(LEAST_PATIENCE);
+        let patience = Patience {
+            usual: left(PATIENCE),
+            wanted: left(WANTED_PATIENCE),
+            sound: job.question.is_some(),
+            sight: job.frames || job.text || !job.at.is_empty(),
+        };
+        let (heard, seen) =
+            halves::read((gate(&dir.join("sound")), sound), (gate(&dir.join("sight")), sight), &patience);
+        steps.extend(heard.iter().map(|(_, took)| ("sound".to_string(), millis(*took))));
+        steps.extend(seen.iter().map(|(_, took)| ("frames".to_string(), millis(*took))));
+        (heard.map(|h| h.0), seen.map(|s| s.0))
     };
     let mut notes = Vec::new();
+    let heard = heard.unwrap_or_else(|| Err(Fail::new(LATE)));
     let heard = heard.map_err(|f| notes.push(format!("sound: {}", f.text().trim_start_matches("err: ")))).ok();
-    let (tiles, text, how) = match seen {
+    let (tiles, text, how) = match seen.unwrap_or_else(|| Err(Fail::new(LATE))) {
         Ok((seen, text)) => {
             notes.extend(seen.note.map(|n| format!("frames: {n}")));
             (seen.tiles, text, seen.how)
@@ -449,6 +483,7 @@ fn frames_and_words(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
         }
     };
     let mut done = compose(job, &meta, &tiles, how, &text, heard.as_ref(), lo, hi, notes);
+    done.steps = steps;
     if let (Some(q), Some(h)) = (&job.question, heard.as_ref()) {
         let mut context = super::tools::lines_of(&h.segs, 0.0, job.lo, job.hi);
         if !text.is_empty() {
@@ -607,7 +642,7 @@ fn compose(
     if job.lo.is_none() && job.hi.is_none() && job.at.is_empty() {
         lines.push(closer(meta["duration"].as_f64().unwrap_or(0.0)));
     }
-    Done { lines, sheet: picture }
+    Done { lines, sheet: picture, steps: Vec::new() }
 }
 
 /// How to look closer, with times that this video has.

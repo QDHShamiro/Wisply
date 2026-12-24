@@ -50,6 +50,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   another window. The status line also left a small `.tmp` file in `~/.wisply` whenever Claude Code stopped it halfway;
   Wisply now removes such files.
 - `wisply watch` of a short video names times for a closer look that the video has.
+- `wisply watch` no longer holds everything back for minutes when only the sound or only the frames of a video are slow.
+  After about 45 seconds it shows what is there. The rest loads on, and the same command has it a little later.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 

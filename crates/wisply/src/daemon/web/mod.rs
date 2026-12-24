@@ -13,7 +13,7 @@ mod reserve;
 mod shot;
 mod sites;
 mod spark;
-mod steps;
+pub mod steps;
 mod store;
 mod tabkeys;
 mod tabref;

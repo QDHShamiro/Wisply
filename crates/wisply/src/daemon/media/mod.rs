@@ -1,4 +1,5 @@
 pub mod gemini;
+mod halves;
 mod listen;
 #[cfg(test)]
 mod measure;
@@ -490,6 +491,7 @@ fn failed(name: &str, why: Option<&Fail>) -> String {
 }
 
 fn shown(d: &Daemon, ctx: &mut Ctx, done: Done, chars: usize) -> Result<String, Fail> {
+    web::steps::add(&mut ctx.steps, done.steps);
     let mut lines = done.lines;
     if let Some((img, desc, at)) = done.sheet {
         let saved = web::save_sheet(d, ctx, &img, "watch")?;
