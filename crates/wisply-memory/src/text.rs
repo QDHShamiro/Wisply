@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexSet};
 
 const STOP: &str = "a an and are auf aus bei bin bis bitte can da dann das dass dem den der des die dir do doch du ein \
     eine einen einem einer er es for from für geht gib hab habe hast hat he hey hi i ich ihr im in is ist it ja kann \
@@ -62,6 +62,79 @@ pub fn scrub(text: &str) -> String {
         });
         if let Cow::Owned(changed) = hit {
             out = changed;
+        }
+    }
+    out
+}
+
+const TOKEN_SHAPES: usize = 12;
+
+#[derive(Clone, Copy)]
+enum Masks {
+    Always,
+    WithDigit,
+    Literal,
+}
+
+const IN_CODE: &[(&str, Masks)] = &[
+    (r#"(?i)((?:password|passwort|kennwort)\s+(?:ist|is)\s+\\*["'`]?)([^\s"'`,;\\]{4,})"#, Masks::WithDigit),
+    (
+        r"(?i)((?:discord(?:app)?\.com|hooks\.slack\.com|webhook\.office\.com)/(?:api/)?(?:webhooks|services)/)([A-Za-z0-9_/.%-]+)",
+        Masks::Always,
+    ),
+    (r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]{12,})", Masks::WithDigit),
+    (r#"(?i)(authorization\s*[:=]\s*(?:basic|token)\s+)([^\s"'`\\]{8,})"#, Masks::WithDigit),
+    (r#"(://[^\s:/@"'\\]+:)([^\s@/"'\\<>\[\]{}$]{3,})(@)"#, Masks::Always),
+    (
+        r"(-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\+[rn]|\s)*)([A-Za-z0-9+/=]{32,}(?:(?:\\+[rn]|\s)+[A-Za-z0-9+/=]+)*)",
+        Masks::Always,
+    ),
+    (
+        r#"(?i)((?:password|passwort|passwd|pwd|kennwort|secret|client[_-]?secret|token|access[_-]?token|auth[_-]?token|api[_-]?key|apikey|license[_-]?key|private[_-]?key)[\w-]*(?:\\*["'`])?\s*[:=]\s*(?:\\*["'`])?)([^\s"'`,;\\]{4,})"#,
+        Masks::Literal,
+    ),
+];
+
+fn code_patterns() -> impl Iterator<Item = (&'static str, Masks)> {
+    SECRET_PATTERNS.iter().take(TOKEN_SHAPES).map(|p| (*p, Masks::Always)).chain(IN_CODE.iter().copied())
+}
+
+static CODE_SET: LazyLock<RegexSet> =
+    LazyLock::new(|| RegexSet::new(code_patterns().map(|(p, _)| p)).expect("code secret set"));
+static CODE_SECRETS: LazyLock<Vec<(Regex, Masks)>> =
+    LazyLock::new(|| code_patterns().map(|(p, how)| (Regex::new(p).expect("code secret pattern"), how)).collect());
+
+fn literal(prefix: &str, value: &str) -> bool {
+    if value.starts_with(['$', '{', '<', '[', '%', '*']) || amount(prefix, value) {
+        return false;
+    }
+    if prefix.ends_with(['"', '\'', '`']) {
+        return true;
+    }
+    let env = prefix.ends_with('=') && !prefix.chars().any(|c| c.is_lowercase() || c.is_whitespace());
+    let code = value.contains(['(', ')', '.', '<', '>', '{', '}', '[', ']', ':', '&', '|', '?']);
+    !code && (env || (value.len() >= 8 && value.bytes().any(|b| b.is_ascii_digit())))
+}
+
+pub fn scrub_code(text: &str) -> Cow<'_, str> {
+    let mut out = Cow::Borrowed(text);
+    for i in CODE_SET.matches(text) {
+        let (rx, how) = &CODE_SECRETS[i];
+        let hit = rx.replace_all(&out, |m: &Captures| {
+            let prefix = m.get(1).map_or("", |g| g.as_str());
+            let value = m.get(2).map_or(&m[0], |g| g.as_str());
+            let secret = match how {
+                Masks::Always => true,
+                Masks::WithDigit => value.bytes().any(|b| b.is_ascii_digit()),
+                Masks::Literal => literal(prefix, value),
+            };
+            if !secret {
+                return m[0].to_string();
+            }
+            format!("{prefix}[secret]{}", m.get(3).map_or("", |g| g.as_str()))
+        });
+        if let Cow::Owned(changed) = hit {
+            out = Cow::Owned(changed);
         }
     }
     out
@@ -158,6 +231,36 @@ e18 link \"Docs\" -> https://example.com/docs?page=2";
             ["token = 100000", "tokens: 12ab34cd", "tokens = kkkk", "password_tokens = \"abc123\"", "pwd=20261223"]
         {
             assert!(scrub(hidden).contains("[secret]"), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn code_keeps_working_and_loses_only_real_secrets() {
+        for plain in [
+            "let token = read_token(home);",
+            "password: String, token: Option<String>,",
+            "{\"input_tokens\":123456789,\"max_tokens\": 4096}",
+            "Set the header: Bearer authentication, password is required",
+            "url = \"http://localhost:8080\",\"mail\":\"a@b.de\"",
+            "if text.contains(\"-----BEGIN PRIVATE KEY----- and more words\") {}",
+            "export TOKEN=$OTHER",
+        ] {
+            assert_eq!(scrub_code(plain), plain);
+        }
+        for (dirty, clean) in [
+            ("API_KEY=abcdefgh", "API_KEY=[secret]"),
+            ("password=hunter22!", "password=[secret]"),
+            ("{\"password\":\"x9 \"}", "{\"password\":\"x9 \"}"),
+            ("{\\\"password\\\": \\\"open sesame\\\"}", "{\\\"password\\\": \\\"[secret] sesame\\\"}"),
+            ("db = 'mysql://root:topsecretpw@localhost/db'", "db = 'mysql://root:[secret]@localhost/db'"),
+            ("key sk-proj1234567890abcdefghij.", "key [secret]."),
+            ("\"https://discord.com/api/webhooks/123/AbC-def\"}", "\"https://discord.com/api/webhooks/[secret]\"}"),
+            (
+                "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\\nabcd=\\n-----END",
+                "-----BEGIN PRIVATE KEY-----\\n[secret]\\n-----END",
+            ),
+        ] {
+            assert_eq!(scrub_code(dirty), clean);
         }
     }
 

@@ -15,8 +15,11 @@ const NAMES_MAX: usize = 3;
 const EXACT_MAX: usize = 10;
 /// The helper sorts out what does not fit, so it gets the names of more files than an answer of the map has.
 const NEAR_FILES: &str = "32";
-/// For all look-ups of one step together; a map that is still being built goes on without the asker.
-const MAP_WAIT: Duration = Duration::from_millis(1500);
+/// For all look-ups of one step together. It is longer than the daemon waits for a map it still reads, or an answer
+/// that is on its way is lost; a map that takes longer goes on without the asker.
+const MAP_WAIT: Duration = Duration::from_millis(3500);
+/// The same after a look-up that brought nothing: the map is most likely still being built.
+const SHORT_WAIT: Duration = Duration::from_millis(1000);
 const WHERE: [&str; 12] = [
     "where",
     "wo",
@@ -143,6 +146,11 @@ pub fn defs(text: &str) -> Vec<Def> {
 /// When a step that starts now stops waiting for the map.
 pub fn until() -> Instant {
     Instant::now() + MAP_WAIT
+}
+
+/// The same for the step after one that found `before`.
+pub fn until_after(before: &[String]) -> Instant {
+    if before.is_empty() { Instant::now() + SHORT_WAIT } else { until() }
 }
 
 /// What `wisply code <words>` says, if it comes before `until`.

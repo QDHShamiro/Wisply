@@ -120,7 +120,7 @@ fn the_words_of_a_prompt_decide_if_the_model_is_asked() {
 }
 
 #[test]
-fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
+fn the_start_names_every_pin_and_rule_and_counts_the_todos() {
     let home = std::env::temp_dir().join(format!("lt-start-notes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let mut s = Store::open(&home).unwrap();
@@ -147,8 +147,10 @@ fn the_start_names_three_notes_and_every_pin_rule_and_todo() {
     }
     let start = start_text(&mut s, "Shop", "").unwrap();
     let count = |text: &str, what: &str| text.matches(what).count();
-    assert_eq!(count(&start, "Fact on the"), 3, "{start}");
-    assert_eq!((count(&start, "Pinned on"), count(&start, "Rule for"), count(&start, "Repair the")), (4, 4, 8));
+    assert_eq!((count(&start, "Pinned on"), count(&start, "Rule for")), (4, 4), "{start}");
+    assert_eq!((count(&start, "Fact on the"), count(&start, "Repair the")), (0, 0), "they come when they fit: {start}");
+    assert!(start.contains("\nOpen to-dos: 8 (wisply todo)"), "{start}");
+    assert_eq!(count(&todo_lines(&s, "Shop", false).unwrap().join("\n"), "Repair the"), 8);
     let compact = compact_text(&mut s, "Shop", "", "").unwrap();
     assert_eq!((count(&compact, "Fact on the"), count(&compact, "Pinned on")), (3, 4), "{compact}");
     drop(s);
@@ -188,7 +190,9 @@ fn many_pinned_rules_push_history_out_of_the_start_and_never_a_rule() {
     }
     let start = start_text(&mut s, "Shop", "").unwrap();
     assert!(start.contains("searches 22 notes and project rules,"), "{start}");
-    assert!(start.contains("[doing] Task number 5\n") && start.contains("\n  +2 more: wisply todo"), "{start}");
+    assert!(start.contains("\nOpen to-dos: 5 (wisply todo)") && !start.contains("Task number"), "{start}");
+    let todos = todo_lines(&s, "Shop", true).unwrap().join("\n");
+    assert!(todos.contains("[doing] Task number 5\n") && todos.contains("\n  +2 more: wisply todo"), "{todos}");
     assert!(!start.contains("Project rules:") && !start.contains("Remembered:"), "{start}");
     assert_eq!(start.matches(" page ").count(), 20, "{start}");
     let compact = compact_text(&mut s, "Shop", "the staging server", "").unwrap();

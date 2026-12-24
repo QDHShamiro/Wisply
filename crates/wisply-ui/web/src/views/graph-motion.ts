@@ -16,7 +16,7 @@ const SEC = 1000;
 const MAX_STEP = 0.25;
 const TOUCH = ["pointerdown", "wheel", "touchstart"] as const;
 
-export type Wire = { live: Stage; canvas: HTMLElement; busy: () => boolean; paint: (seconds: number) => void; settle: () => void };
+export type Wire = { live: Stage; canvas: HTMLElement; busy: () => boolean; paint: (seconds: number) => void; settle: () => void; speed?: number };
 export type Motion = { own: () => boolean; poke: () => void; stop: () => void };
 
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -65,6 +65,7 @@ export const gaming: Watch = (change) => {
 export function motion(w: Wire, watch: Watch = gaming): Motion {
   const cam = w.live.getCamera();
   const pace = governor(w.live);
+  const speed = w.speed ?? 1;
   let raf = 0;
   let last = 0;
   let drift = 0;
@@ -74,7 +75,7 @@ export function motion(w: Wire, watch: Watch = gaming): Motion {
   let dead = false;
   const turn = (dt: number) => {
     own = true;
-    cam.setState({ angle: cam.angle + TURN * dt });
+    cam.setState({ angle: cam.angle + TURN * speed * dt });
     own = false;
     drift += dt;
     if (drift < SETTLE_S) return;
@@ -86,10 +87,10 @@ export function motion(w: Wire, watch: Watch = gaming): Motion {
     if (now - last < pace.gap()) return;
     const dt = Math.min(MAX_STEP, (now - last) / SEC);
     last = now;
-    clock.phase = ((now / SEC) * TWINKLE) % TAU;
+    clock.phase = ((now / SEC) * speed * TWINKLE) % TAU;
     if (now - poked > STILL_MS && !w.busy()) turn(dt);
     else w.live.scheduleRender();
-    w.paint(now / SEC);
+    w.paint((now / SEC) * speed);
   };
   const sync = () => {
     if (!dead && !document.hidden && !gamer && !still()) {

@@ -10,6 +10,7 @@ const PICK_PX = 9;
 const HUB_PX = 4;
 const COLOR = 3;
 const STAR = [1, 0.97, 0.93];
+const PALE = 0.25;
 const THREAD = [0.92, 0.92, 0.95];
 const REAL = 0.03;
 const FEW_REAL = 12;
@@ -33,7 +34,7 @@ function leaders(ranked: number[], group: string[]): number[] {
 }
 
 /** The graph in numbers: where each star sits, what is hidden and what is lit. */
-export function web(g: Net, home: Map<string, string>) {
+export function web(g: Net, home: Map<string, string>, dyed = false) {
   const keys = g.nodes();
   const index = new Map(keys.map((n, i) => [n, i]));
   const attrs = keys.map((n) => g.getNodeAttributes(n));
@@ -41,6 +42,7 @@ export function web(g: Net, home: Map<string, string>) {
   const group = keys.map((n) => home.get(n) ?? "");
   const at = arrange(group, links);
   const tint = attrs.map((a) => rgb(a.color));
+  const rest = tint.map((c) => (dyed ? c.map((v, k) => v + (STAR[k] - v) * PALE) : STAR));
   const byDegree = (a: number, b: number) => attrs[b].deg - attrs[a].deg;
   const ranked = [...keys.keys()].sort(byDegree);
   const main = new Set(ranked.slice(0, MAIN));
@@ -108,12 +110,12 @@ export function web(g: Net, home: Map<string, string>) {
       lit = from === null ? null : new Set([from, hovered ?? from, ...next]);
       near = next.sort(byDegree).slice(0, PLATES);
     },
-    /** White stars as on the website; the chosen one and its links take their group colour. */
+    /** White stars as on the website, or in the colours of the design; the chosen one and its links take their group colour. */
     stars: (): Float32Array => {
       for (let i = 0; i < keys.length; i++) {
         const on = lit?.has(i) ?? false;
         const show = hidden[i] ? 0 : !lit ? glow[i] : !on ? glow[i] * DIM : hub.has(i) ? 1 : soft(lit.size, FEW_STARS, 0.35);
-        stars.set(on ? tint[i] : STAR, i * POINT_STRIDE + COLOR);
+        stars.set(on ? tint[i] : rest[i], i * POINT_STRIDE + COLOR);
         stars[i * POINT_STRIDE + SHOW] = show;
       }
       return stars;

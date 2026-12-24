@@ -150,7 +150,7 @@ fn api(tag: &str) -> (Api, String) {
 fn call(api: &Api, auth: &str, method: &str, path: &str, body: &str) -> (u16, Value) {
     match api.handle(method, path, Some(auth), None, "p", body.as_bytes()) {
         Reply::Json(c, v) => (c, v),
-        Reply::Stream(_) => (200, Value::Null),
+        _ => (200, Value::Null),
     }
 }
 

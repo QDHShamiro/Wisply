@@ -1,10 +1,12 @@
-import { board, type GraphData } from "../api";
-import { ago, enc, go, h, mount } from "../dom";
+import { board, plain, type GraphData } from "../api";
+import { ago, enc, every, go, h, mount, pick } from "../dom";
 import { T } from "../text";
-import { KINDS, NEON, forget, packs, seed, swell, tint, type Attrs, type Kind } from "./graph-data";
+import { KINDS, NEON, PALETTE, forget, packs, puff, seed, swell, tint, type Attrs, type Kind, type Net } from "./graph-data";
+import { BASIC, active, dark, order, paint, type Design, type Look, type Looks } from "./graph-design";
+import { editor } from "./graph-editor";
 import { curtain, fit, spotlight } from "./graph-light";
 import { motion } from "./graph-motion";
-import { box, brief, nameless, spread, type Spot } from "./graph-names";
+import { box as bounds, brief, nameless, spread, type Spot } from "./graph-names";
 import { guard } from "./graph-glow";
 import { frame, idle } from "./graph-pace";
 import { scatter } from "./graph-place";
@@ -13,7 +15,6 @@ import { space } from "./graph-space";
 import { stamp, steps, upTo } from "./graph-time";
 import { crown, grow, LABEL_MIN, LABEL_SIZE, lift, rgba, stage, veil, type Crown, type Stage } from "./graph-style";
 
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const REPORT_TOP = 10;
 const LABELED = 14;
 const GRID_MS = 200;
@@ -27,17 +28,129 @@ const CROSS = 0.4;
 const PLATES = 24;
 const CENTER_MS = 350;
 const VIEW_FALLBACK = 640;
-let flat = false;
+const POLL_MS = 4000;
 
-export async function graph(view: HTMLElement, project?: string): Promise<() => void> {
-  const tones = { label: css("--g-label"), dim: css("--g-dim"), edge: css("--g-edge"), edgeOn: css("--g-edge-on"), back: css("--g-back"), backLine: css("--g-back-line"), shadow: css("--g-shadow") };
-  mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.loading));
-  const data = await board<GraphData>("graph", ...(project ? [project] : []));
-  const big = document.documentElement.dataset.theme !== "light";
-  const { g, colors, names } = seed(data, css("--g-other"), big ? NEON : undefined);
+const places = new WeakMap<GraphData, { home: Map<string, string>; at: Map<string, { x: number; y: number }> }>();
+
+/** Puts every dot in its place; another design of the same graph takes the places it already has. */
+function settle(data: GraphData, g: Net): Map<string, string> {
+  const known = places.get(data);
+  if (known) {
+    g.forEachNode((n) => g.mergeNodeAttributes(n, known.at.get(n) ?? {}));
+    return known.home;
+  }
   const home = scatter(g);
+  places.set(data, { home, at: new Map(g.mapNodes((n, a) => [n, { x: a.x, y: a.y }])) });
+  return home;
+}
+
+/** What the drawn graph needs from the view around it. */
+type Frame = {
+  picker: HTMLElement;
+  /** The editor instead of the overview, while the user changes a design. */
+  editor: () => HTMLElement | null;
+  customize: () => void;
+  /** Why this is not the look of the design. */
+  fell: boolean;
+  /** The graphics card gave up on this look. */
+  drop: (look: Look) => void;
+};
+
+/** The graph in the chosen design; follows a design that Claude or a terminal changes. */
+export async function graph(view: HTMLElement, project?: string): Promise<() => void> {
+  mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.loading));
+  const ask = () => board<Looks>("looks");
+  const [data, first] = await Promise.all([board<GraphData>("graph", ...(project ? [project] : [])), ask().catch(() => BASIC)]);
+  let looks = first;
+  let fallen: Look | null = guard.plain ? "plain" : null;
+  let editing = false;
+  let dead = false;
+  let stop = () => {};
+  const picker = h("div", { class: "design" });
+  const light = () => document.documentElement.dataset.theme === "light";
+  const design = () => active(looks, light());
+  const shape = () => (fallen && order(fallen) > order(design().look) ? fallen : design().look);
+  const key = () => JSON.stringify([design(), shape()]);
+  let drawn = "";
+
+  const refill = () => {
+    if (picker.querySelector(".pick.open")) return;
+    mount(
+      picker,
+      pick(
+        looks.designs.map((d) => ({ value: d.name, label: d.name, hint: d.own ? T.graph.design.own : undefined })),
+        design().name,
+        (name) => void tell("graph", "use", name).catch(complain),
+      ),
+      looks === BASIC ? null : h("button", { type: "button", onclick: () => customize() }, T.graph.design.customize),
+    );
+  };
+  const show = () => {
+    stop();
+    stop = () => {};
+    refill();
+    const now = design();
+    const look = shape();
+    drawn = key();
+    stop = draw(view, data, { ...now, look }, {
+      picker,
+      editor: () => (editing ? editor(looks, now, { tell, close: () => { editing = false; show(); } }) : null),
+      customize: () => customize(),
+      fell: look !== now.look,
+      drop: (failed) => {
+        if (dead) return;
+        fallen = failed === "hole" ? "galaxy" : "plain";
+        if (fallen === "plain") guard.trip();
+        show();
+      },
+    });
+  };
+  const customize = () => {
+    editing = !editing;
+    show();
+  };
+  const take = (next: Looks) => {
+    if (dead) return;
+    const list = JSON.stringify(looks);
+    looks = next;
+    if (key() !== drawn) show();
+    else if (JSON.stringify(looks) !== list) refill();
+  };
+  /** Runs a design command of the user; a new choice gives the graphics card another try. */
+  const tell = async (...argv: string[]) => {
+    await plain(...argv);
+    fallen = null;
+    guard.reset();
+    take(await ask());
+  };
+  const complain = (e: Error) => {
+    if (dead) return;
+    refill();
+    picker.append(h("span", { class: "state bad" }, e.message));
+  };
+  show();
+  const quit = every(() => ask().then(take, () => {}), POLL_MS);
+  return () => {
+    dead = true;
+    quit();
+    stop();
+  };
+}
+
+function draw(view: HTMLElement, data: GraphData, design: Design, around: Frame): () => void {
+  const lightTheme = document.documentElement.dataset.theme === "light";
+  const big = design.look !== "plain";
+  const night = design.background ? dark(design.background) : big || !lightTheme;
+  const box = h("div", { class: ["stage", night === lightTheme ? (night ? "night" : "day") : "", big ? "" : "bare", design.accent || design.background ? "dyed" : ""].filter(Boolean).join(" "), style: paint(design) });
+  const side = h("aside", {});
+  mount(view, h("div", { class: "graph" }, box, side));
+  const css = (name: string) => getComputedStyle(box).getPropertyValue(name).trim();
+  const tones = { label: css("--g-label"), dim: css("--g-dim"), edge: css("--g-edge"), edgeOn: css("--g-edge-on"), back: css("--g-back"), backLine: css("--g-back-line"), shadow: css("--g-shadow") };
+  const { g, colors, names } = seed(data, css("--g-other"), design.colors.length ? design.colors : night ? NEON : PALETTE);
+  const home = settle(data, g);
   tint(g, home, colors, rgba(tones.edge), CROSS);
-  const k = big && !guard.plain ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK)) : 1;
+  const k = big ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK), design.size) : puff(g, design.size);
+  const glowing = big ? design.glow : null;
   forget();
   const dome = big ? h("canvas", { class: "sky" }) : null;
   const stars = h("canvas", { class: "space" });
@@ -45,7 +158,6 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   const canvas = h("div", { class: "canvas" });
   const upper = h("div", { class: "canvas", style: "pointer-events:none" });
   const info = h("span", { class: "info" });
-  const side = h("aside", {});
   const hidden = new Set<Kind>();
   let orphans = false;
   const keys = g.nodes();
@@ -98,7 +210,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     place();
     plate();
     const { width, height } = live.getDimensions();
-    const view = box([[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => live.viewportToGraph({ x, y })));
+    const view = bounds([[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => live.viewportToGraph({ x, y })));
     const add = nameless(g, view, LABEL_MIN * grow(live.getCamera().ratio), filter.gone, NAME_BATCH);
     if (!add.length) return;
     for (const n of add) {
@@ -138,7 +250,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     glow = lit;
     quiet = false;
     if (lit) {
-      over ??= crown(top, upper, tones, k);
+      over ??= crown(top, upper, tones, k, glowing);
       over.setCustomBBox(live.getBBox());
       over.getCamera().setState(live.getCamera().getState());
       plate();
@@ -169,7 +281,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
         href: "#",
         onclick: (e: Event) => {
           e.preventDefault();
-          pick(n);
+          choose(n);
         },
       },
       swatch(n),
@@ -226,7 +338,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
           style: `--c:${p.color}`,
           onclick: (e: Event) => {
             e.preventDefault();
-            pick(p.hub);
+            choose(p.hub);
           },
         },
         h("span", { class: "swatch", style: dye(p.color) }),
@@ -263,13 +375,19 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     );
   };
 
+  const aside = () => {
+    const panel = around.editor();
+    if (panel) mount(side, panel);
+    else overview();
+  };
+
   const detail = (n: string) => {
     const a = g.getNodeAttributes(n);
     const links = g.neighbors(n).sort((x, y) => g.getNodeAttribute(y, "deg") - g.getNodeAttribute(x, "deg"));
     mount(
       side,
       h("div", { class: "detail" },
-        h("button", { class: "back", onclick: () => pick(null) }, `← ${T.graph.back}`),
+        h("button", { class: "back", onclick: () => choose(null) }, `← ${T.graph.back}`),
         h("h3", {}, a.label),
         h("div", { class: "meta" }, [T.graph.kinds[a.kind], a.t ? T.ago(ago(a.t)) : "", colors.has(a.cluster) ? names.get(a.cluster) : ""].filter(Boolean).join(" · ")),
         h("div", { class: "actions" },
@@ -293,14 +411,14 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     void live.getCamera().animate({ x: d.x, y: d.y, ratio: fit(reach) }, { duration: CENTER_MS });
   };
 
-  const pick = (n: string | null) => {
+  const choose = (n: string | null) => {
     focus = n;
     light();
     if (n) {
       detail(n);
       center(n);
     } else {
-      overview();
+      aside();
       deepSpace?.center(null);
     }
   };
@@ -312,10 +430,10 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     onkeydown: (e: Event) => {
       if ((e as KeyboardEvent).key !== "Enter") return;
       const w = (e.target as HTMLInputElement).value.trim().toLowerCase();
-      if (!w) return pick(null);
+      if (!w) return choose(null);
       const hits = g.filterNodes((_, a) => a.label.toLowerCase().includes(w));
       hits.sort((x, y) => Number(g.getNodeAttribute(y, "kind") === "project") - Number(g.getNodeAttribute(x, "kind") === "project") || g.getNodeAttribute(y, "deg") - g.getNodeAttribute(x, "deg"));
-      if (hits.length) pick(hits[0]);
+      if (hits.length) choose(hits[0]);
     },
   });
   const label = h("span", {}, T.graph.all);
@@ -335,32 +453,28 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     },
   });
   const deepSpace =
-    big && !flat
-      ? space(stars, tags, g, home, packs(g, colors, names), {
+    design.look === "hole"
+      ? space(stars, tags, g, home, packs(g, colors, names), design, {
           hover: (n) => {
             hover = n;
             light();
           },
-          click: (n) => pick(n),
+          click: (n) => choose(n),
           open: (n) => open(n),
-          lost: () => {
-            flat = true;
-            mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.lost));
-          },
+          lost: () => around.drop("hole"),
         })
       : null;
   orphans = loose.checked = deepSpace !== null;
+  const hint = around.fell || (design.look === "hole" && !deepSpace) ? T.graph.lost : deepSpace ? T.graph.focusSpace : T.graph.focus;
   mount(
-    view,
-    h(
-      "div",
-      { class: "graph" },
-      h("div", { class: "stage" }, deepSpace ? [stars, tags] : [dome, canvas, upper], h("div", { class: "tools" }, find, info), h("div", { class: "hint-box" }, deepSpace ? T.graph.focusSpace : T.graph.focus), t1 > t0 ? h("div", { class: "time" }, slider, label) : null),
-      side,
-    ),
+    box,
+    ...(deepSpace ? [stars, tags] : [dome, canvas, upper]),
+    h("div", { class: "tools" }, find, around.picker, info),
+    h("div", { class: "hint-box" }, hint),
+    t1 > t0 ? h("div", { class: "time" }, slider, label) : null,
   );
   const teams = packs(g, colors, names);
-  overview();
+  aside();
 
   if (deepSpace) {
     deepSpace.sift(shown);
@@ -370,16 +484,18 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
 
   let live: Stage;
   try {
-    live = stage(g, canvas, tones, k);
+    live = stage(g, canvas, tones, k, glowing);
   } catch {
-    if (k > 1) guard.pin();
-    mount(view, h("div", { class: "empty", style: "margin:24px" }, T.graph.unsupported));
+    if (big) queueMicrotask(() => around.drop("galaxy"));
+    else mount(box, h("div", { class: "empty", style: "margin:24px" }, T.graph.unsupported));
     return () => {};
   }
+  let gone = false;
   const lost = () => {
-    if (guard.plain) return;
-    guard.trip();
-    location.reload();
+    if (gone) return;
+    gone = true;
+    if (big) return around.drop("galaxy");
+    mount(box, h("div", { class: "empty", style: "margin:24px" }, T.graph.unsupported));
   };
   canvas.addEventListener("webglcontextlost", lost, true);
   upper.addEventListener("webglcontextlost", lost, true);
@@ -389,8 +505,8 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
   filter.sift(shown);
   place();
   count();
-  const heaven = dome ? sky(dome, live, { ring: css("--g-ring"), dust: css("--g-dust") }) : null;
-  const drive = big
+  const heaven = dome ? sky(dome, live, { ring: css("--g-ring"), dust: css("--g-dust") }, design.dust) : null;
+  const drive = big && design.motion > 0
     ? motion({
         live,
         canvas,
@@ -400,6 +516,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
           if (glow) over?.scheduleRender();
         },
         settle: name,
+        speed: design.motion,
       })
     : null;
   heaven?.draw();
@@ -414,7 +531,7 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     over?.getCamera().setState(state);
     hush(true);
   });
-  const cool = idle(() => (over ??= crown(top, upper, tones, k)), WARM_MS);
+  const cool = idle(() => (over ??= crown(top, upper, tones, k, glowing)), WARM_MS);
   live.on("enterNode", ({ node }) => {
     hover = node;
     light();
@@ -423,11 +540,12 @@ export async function graph(view: HTMLElement, project?: string): Promise<() => 
     hover = null;
     light();
   });
-  live.on("clickNode", ({ node }) => pick(node === focus ? null : node));
-  live.on("clickStage", () => pick(null));
+  live.on("clickNode", ({ node }) => choose(node === focus ? null : node));
+  live.on("clickStage", () => choose(null));
   live.on("doubleClickNode", ({ node }) => open(node));
 
   return () => {
+    gone = true;
     clearTimeout(grid);
     clearTimeout(rest);
     clearTimeout(naming);

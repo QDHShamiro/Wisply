@@ -132,22 +132,22 @@ export function glowRules(t: Tones, k = 1) {
   return { nodes, edges };
 }
 
-export function stageOptions(t: Tones, k = 1) {
-  const nodes = k > 1 ? { nodes: galaxy() } : {};
+export function stageOptions(t: Tones, k = 1, glow: number | null = k > 1 ? 1 : null) {
+  const nodes = glow === null ? {} : { nodes: galaxy(glow) };
   return { primitives: { ...nodes, depthLayers: ["edges", "nodes", "veil"] as ["edges", "nodes", "veil"] }, customNodeState: { ...NODE_FLAGS }, customEdgeState: { ...EDGE_FLAGS }, styles: rules(t, k), settings: settings(k) };
 }
 
-export function crownOptions(t: Tones, k = 1) {
-  const nodes = k > 1 ? { nodes: galaxy() } : {};
+export function crownOptions(t: Tones, k = 1, glow: number | null = k > 1 ? 1 : null) {
+  const nodes = glow === null ? {} : { nodes: galaxy(glow) };
   return { primitives: { ...nodes, depthLayers: ["edges", "nodes", "pin"] as ["edges", "nodes", "pin"] }, customNodeState: { ...GLOW_FLAGS }, styles: glowRules(t, k), settings: settings(k) };
 }
 
-export function stage(g: Net, canvas: HTMLElement, t: Tones, k = 1) {
-  return new Sigma(g, canvas, stageOptions(t, k));
+export function stage(g: Net, canvas: HTMLElement, t: Tones, k = 1, glow?: number | null) {
+  return new Sigma(g, canvas, stageOptions(t, k, glow));
 }
 
-export function crown(top: Glow, canvas: HTMLElement, t: Tones, k = 1) {
-  return new Sigma(top, canvas, crownOptions(t, k));
+export function crown(top: Glow, canvas: HTMLElement, t: Tones, k = 1, glow?: number | null) {
+  return new Sigma(top, canvas, crownOptions(t, k, glow));
 }
 
 export type Stage = ReturnType<typeof stage>;

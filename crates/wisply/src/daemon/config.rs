@@ -57,6 +57,7 @@ fn defaults() -> Map<String, Value> {
         ("shot_width", json!(SHOT_WIDTH)),
         ("learn", json!(true)),
         ("cleanup", json!(true)),
+        ("web_tests", json!(true)),
         ("audio", json!("auto")),
         ("whisper_api", json!("")),
         ("whisper_model", json!("whisper-1")),
@@ -82,8 +83,11 @@ fn defaults() -> Map<String, Value> {
         ("memory_files", json!("")),
         ("update", json!("auto")),
         ("agents", json!(true)),
+        ("archive", json!(true)),
+        ("archive_dir", json!("")),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
+        ("agents_end_days", json!(7)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
         ("fallback", json!(false)),
@@ -106,6 +110,7 @@ fn defaults() -> Map<String, Value> {
         ("phone_relay", json!("")),
         ("phone_roots", json!("")),
         ("phone_apps", json!("")),
+        ("phone_permit", json!(true)),
         ("calendar_feeds", json!("")),
         ("plan_hours", json!("08:00-22:00")),
         ("push", json!("off")),
@@ -130,11 +135,6 @@ fn defaults() -> Map<String, Value> {
         ("quickstatus", json!(true)),
         ("helper_wait", json!(true)),
         ("short_summary", json!(true)),
-        ("auto", json!(true)),
-        ("auto_port", json!(47851)),
-        ("auto_pick", json!(true)),
-        ("auto_upstream", json!("")),
-        ("auto_record", json!("full")),
         ("rc_name", json!("")),
         ("rc_start", json!(false)),
         ("local_ram_mb", json!(0)),
@@ -158,6 +158,24 @@ pub fn load(home: &Path) -> Map<String, Value> {
         cfg.extend(saved);
     }
     cfg
+}
+
+/// Whether the user (or a command of theirs) wrote this key; otherwise its default holds.
+pub fn is_set(home: &Path, key: &str) -> bool {
+    let saved = fs::read_to_string(home.join("config.json")).ok();
+    saved.and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|v| v.get(key).is_some())
+}
+
+/// Drops keys of a version before from `config.json`; what the user set besides them stays as it is.
+pub fn forget(home: &Path, keys: &[&str]) {
+    let path = home.join("config.json");
+    let Ok(text) = fs::read_to_string(&path) else { return };
+    let Ok(Value::Object(mut saved)) = serde_json::from_str::<Value>(&text) else { return };
+    let before = saved.len();
+    saved.retain(|k, _| !keys.contains(&k.as_str()));
+    if saved.len() != before {
+        let _ = wisply_core::save(&path, serde_json::to_string_pretty(&Value::Object(saved)).unwrap_or_default());
+    }
 }
 
 pub fn on(cfg: &Map<String, Value>, key: &str) -> bool {
@@ -286,7 +304,7 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
     fs::create_dir_all(home)
         .and_then(|()| wisply_core::save(&path, pretty))
         .map_err(|e| Fail::new(format!("cannot save {}: {e}", path.display())))?;
-    let line = match auto_changed(home, key).or_else(|| rc_changed(home, key)) {
+    let line = match rc_changed(home, key) {
         Some(more) => format!(
             "{line}
 {more}"
@@ -302,17 +320,6 @@ fn rc_changed(home: &Path, key: &str) -> Option<String> {
         return None;
     }
     Some(super::claude::autostart(home, on(&load(home), "rc_start"))).filter(|t| !t.is_empty())
-}
-
-/// A change of the Wisply Auto keys takes effect at once: the Weiche starts or the Claude settings follow.
-fn auto_changed(home: &Path, key: &str) -> Option<String> {
-    if !matches!(key, "auto" | "auto_port" | "auto_pick") {
-        return None;
-    }
-    if key != "auto_pick" {
-        super::auto::start(home.to_path_buf());
-    }
-    super::auto::sync(home)
 }
 
 #[cfg(test)]
@@ -338,18 +345,16 @@ mod tests {
             !changed
                 && all.starts_with(
                     "agents = true
+agents_end_days = 7
 agents_lock = \"\"
 agents_notify = true
 agents_resume = true
 agents_rotate = false
 agents_rotate_tokens = 100000
 agents_work = \"\"
+archive = true
+archive_dir = \"\"
 audio = \"auto\"
-auto = true
-auto_pick = true
-auto_port = 47851
-auto_record = \"full\"
-auto_upstream = \"\"
 brain = true
 browser = \"auto\""
                 ),
@@ -362,7 +367,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, auto, auto_pick, auto_port, auto_record, auto_upstream, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, archive, archive_dir, audio, brain"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),
