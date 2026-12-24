@@ -2,7 +2,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wisply_core::{Call, Fail};
 use wisply_pc::config::Config;
@@ -14,6 +14,7 @@ use super::{Daemon, Out, game};
 const OFF_CHECK: Duration = Duration::from_secs(10);
 /// A look costs some 14 ms of CPU. Only a running game that Wisply makes room for needs one at every tick.
 const CALM_TICKS: u64 = 2;
+const ABANDONED_EVERY: Duration = Duration::from_secs(600);
 
 static PC: OnceLock<Mutex<Pc>> = OnceLock::new();
 
@@ -33,7 +34,12 @@ fn nap(cfg: &Config, playing: &str) -> Duration {
 pub fn start(home: PathBuf) {
     let _ = thread::Builder::new().name("pc".into()).spawn(move || {
         drop(lock(&home));
+        let mut cleaned: Option<Instant> = None;
         loop {
+            if cleaned.is_none_or(|at| at.elapsed() >= ABANDONED_EVERY) {
+                cleaned = Some(Instant::now());
+                end_abandoned(&home);
+            }
             let cfg = Config::load(&home);
             if !cfg.enabled {
                 thread::sleep(OFF_CHECK);
@@ -48,6 +54,18 @@ pub fn start(home: PathBuf) {
         }
     });
 }
+
+/// Our own programs that were started and never ran, as a status line whose starter Claude Code ended too early.
+#[cfg(windows)]
+fn end_abandoned(home: &Path) {
+    let ended = plat::table::end_abandoned(&home.join("bin"));
+    if ended > 0 {
+        eprintln!("wisply pc: ended {ended} programs of Wisply that never got to run");
+    }
+}
+
+#[cfg(not(windows))]
+fn end_abandoned(_home: &Path) {}
 
 pub fn run(d: &Daemon, c: &Call) -> Result<Out, Fail> {
     let mut args = c.pos.clone();

@@ -14,6 +14,7 @@ use super::docs::is_text;
 use super::extract::Reader;
 use super::find::Lex;
 use super::read::{Got, Named, Pace, Page, Todo, by_folder, read};
+use super::repo::{self, Repo};
 
 const LANGS: &[(&str, &str)] = &[
     ("java", "java"),
@@ -185,6 +186,7 @@ impl Index {
             db.execute("delete from files", [])?;
             // They name what the files held.
             db.execute("delete from commits", [])?;
+            db.execute("delete from meta where k = 'learned'", [])?;
             db.execute("insert or replace into meta(k, v) values ('bag', ?1)", [BAG_VERSION])?;
         }
         let (path, stored) =
@@ -216,7 +218,7 @@ impl Index {
         // Walking a big project that was not open for long takes a slow disk many seconds, git's own list none.
         let loose = std::thread::spawn({
             let root = root.clone();
-            move || git_files(&root, LOOSE, SKIP_DIRS, &code, None)
+            move || loose(&root, &code, None)
         });
         let tracked = tracked(&root, &code);
         let mut git = tracked.is_some() && root.join(".git").exists();
@@ -566,25 +568,34 @@ fn clean_blobs(root: &Path) -> HashMap<String, String> {
 /// Which file names a listing keeps.
 type Keep<'a> = &'a dyn Fn(&str) -> bool;
 
-fn git_files(root: &Path, args: &[&str], skip: &[&str], keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
+/// What git itself lists, for a repository that `Repo` leaves to it.
+fn asked(root: &Path, args: &[&str], until: Option<Instant>) -> Option<Vec<String>> {
+    if repo::outside(root) {
+        return None;
+    }
     let names = git_by(root, &[&["ls-files", "-z"], args, &["."]].concat(), until)?;
-    Some(
-        names
-            .split('\0')
-            .filter(|n| !n.is_empty() && keep(n))
-            .filter(|n| {
-                let parts: Vec<&str> = n.split('/').collect();
-                !parts[..parts.len() - 1].iter().any(|p| skip.contains(p))
-            })
-            .map(String::from)
-            .collect(),
-    )
+    Some(names.split('\0').filter(|n| !n.is_empty()).map(String::from).collect())
+}
+
+fn wanted(mut names: Vec<String>, skip: &[&str], keep: Keep) -> Vec<String> {
+    names.retain(|name| {
+        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        keep(name) && !folder.split('/').any(|part| skip.contains(&part))
+    });
+    names
 }
 
 /// The files git keeps: it has their names in one file of its own, so this is quick on every disk.
 fn tracked(root: &Path, keep: Keep) -> Option<Vec<String>> {
     let skip: Vec<&str> = SKIP_DIRS.iter().filter(|d| !OUTPUT_DIRS.contains(d)).copied().collect();
-    git_files(root, &["-c"], &skip, keep, None)
+    let names = Repo::of(root).and_then(|repo| repo.tracked()).or_else(|| asked(root, &["-c"], None))?;
+    Some(wanted(names, &skip, keep))
+}
+
+/// The files it neither keeps nor ignores: for them the folders are walked.
+fn loose(root: &Path, keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
+    let names = Repo::of(root).and_then(|repo| repo.loose(SKIP_DIRS, until)).or_else(|| asked(root, LOOSE, until))?;
+    Some(wanted(names, SKIP_DIRS, keep))
 }
 
 /// Collects the files below `dir`; false when `until` came first.
@@ -610,11 +621,11 @@ fn walk(root: &Path, dir: &Path, keep: Keep, until: Option<Instant>, found: &mut
 }
 
 /// The files of a project that `keep` wants: from git with everything it ignores left out, else from its folders.
-/// Git walks the folders for the files it does not keep yet: what it has not found by `until` stays out.
+/// The folders are walked for the files git does not keep yet: what is not found by `until` stays out.
 /// `None` when walking a folder without git took longer than that.
 pub fn files(root: &Path, keep: Keep, until: Option<Instant>) -> Option<Vec<String>> {
     if let Some(mut all) = tracked(root, keep) {
-        all.extend(git_files(root, LOOSE, SKIP_DIRS, keep, until).unwrap_or_default());
+        all.extend(loose(root, keep, until).unwrap_or_default());
         // Git knows no file of a folder it ignores as a whole, like one package in `node_modules`.
         if !all.is_empty() || root.join(".git").exists() {
             return Some(all);

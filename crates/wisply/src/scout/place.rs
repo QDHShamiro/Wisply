@@ -15,7 +15,7 @@ const KNOWN: usize = 6;
 /// A shorter folder name is an everyday word too often.
 const NAME_CHARS: usize = 4;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub root: PathBuf,
     /// The folder `--dir` named below the root, with its `/` at the end; empty for the whole project.

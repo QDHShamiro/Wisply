@@ -1,8 +1,9 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
 //! unchanged, the code map for a one-name "where is X", else cheap helpers: Haiku twice, each reads what Wisply's own
-//! search finds, and Sonnet where the two differ. Codex searches by itself, read-only. The places and key lines are
-//! checked against the files before they go back, together with the code of the first place and the lines that call it.
+//! search finds, a third look at the first answer, and Sonnet where that doubts it. While somebody works on code they
+//! stand `ready` in the daemon. Codex searches by itself, read-only. The places and key lines are checked against the
+//! files before they go back, together with the code of the first place and the lines that call it.
 
 mod around;
 mod ask;
@@ -11,18 +12,20 @@ mod flash;
 mod memory;
 mod pair;
 mod place;
+pub(crate) mod ready;
 mod search;
 #[cfg(test)]
 mod tests;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wisply_core::Fail;
 
@@ -30,8 +33,10 @@ use check::Said;
 use search::Search;
 
 const TIMEOUT: (u64, u64, u64) = (10, 90, 300);
-/// Keeping an answer takes 0.1 s; the caller does not wait for a daemon that is busy.
-const NOTE_WAIT: Duration = Duration::from_millis(1500);
+/// The daemon keeps an answer after the caller has it. Where it cannot, the caller waits so long for the note.
+const NOTE_WAIT: (Duration, Duration) = (Duration::from_secs(30), Duration::from_millis(1500));
+/// What the daemon is asked for then.
+pub const KEEP: &str = "scout-keep";
 const NOTE_PLACES: usize = 5;
 const NOTE_CHARS: usize = 700;
 const QUESTION_CHARS: usize = 400;
@@ -134,11 +139,8 @@ fn secs(ms: u64) -> String {
 }
 
 /// The note in Wisply's memory for this question, made once and replaced when the answer changes.
-fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>) -> Option<i64> {
-    let places = check::places_text(said, NOTE_PLACES);
-    let text: String =
-        format!("Code places for \"{question}\" (wisply scout): {places}").chars().take(NOTE_CHARS).collect();
-    let mut argv = vec!["remember".to_string(), text, "--kind".into(), "code".into()];
+fn note(home: &Path, root: &Path, text: &str, old: Option<i64>, wait: Duration) -> Option<i64> {
+    let mut argv = vec!["remember".to_string(), text.to_string(), "--kind".into(), "code".into()];
     if let Some(id) = old {
         argv.extend(["--replace".into(), id.to_string()]);
     }
@@ -147,9 +149,50 @@ fn note(home: &Path, root: &Path, question: &str, said: &Said, old: Option<i64>)
     thread::spawn(move || {
         let _ = tx.send(crate::client::ask_as(&home, &argv, "", None, &root));
     });
-    let (code, reply) = rx.recv_timeout(NOTE_WAIT).ok()?.ok()?;
+    let (code, reply) = rx.recv_timeout(wait).ok()?.ok()?;
     let id = reply.split_once('#')?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok();
     if code == 0 { id } else { old }
+}
+
+/// An answer for the next time somebody asks the same.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    root: PathBuf,
+    question: String,
+    text: String,
+    files: Vec<String>,
+    note: String,
+}
+
+impl Kept {
+    fn keep(&self, home: &Path, wait: Duration) {
+        let old = memory::note_of(home, &self.root, &self.question);
+        let id = note(home, &self.root, &self.note, old, wait);
+        memory::keep(home, &self.root, &self.question, &self.text, &self.files, id, now());
+    }
+
+    /// Gives it to the daemon; nobody has to wait for the note then.
+    fn hand_over(&self, home: &Path) {
+        let line = serde_json::to_string(self).unwrap_or_default();
+        if !crate::client::tell(home, &[KEEP, &line]) {
+            self.keep(home, NOTE_WAIT.1);
+        }
+    }
+}
+
+/// `scout-keep <answer>` in the daemon, asked by scout only.
+pub fn keep_later(home: &Path, args: &[String]) -> (i32, String) {
+    let Some(kept) = args.first().and_then(|line| serde_json::from_str::<Kept>(line).ok()) else {
+        return (1, format!("{KEEP} takes an answer of scout"));
+    };
+    let home = home.to_path_buf();
+    thread::spawn(move || {
+        // They all write the same file of their project.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.keep(&home, NOTE_WAIT.0);
+    });
+    (0, String::new())
 }
 
 fn show(text: &str) -> ExitCode {
@@ -217,11 +260,14 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return show(&check::render(&said, "(scout: code map, no AI)"));
         }
     }
-    let hints = || {
-        let until = flash::until();
-        let mut map = flash::exact(home, &root, &names, until);
-        map.near = flash::near(home, &root, &ask.question, until);
-        flash::hints(&map)
+    let hints = {
+        let (home, root, question) = (home.to_path_buf(), root.clone(), ask.question.clone());
+        move || {
+            let until = flash::until();
+            let mut map = flash::exact(&home, &root, &names, until);
+            map.near = flash::near(&home, &root, &question, until);
+            flash::hints(&map)
+        }
     };
     let got = match ask::run(home, &place, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,
@@ -242,9 +288,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let body = check::render(&said, "");
     let shown = show(&check::render(&said, &footer));
     if said.whole() {
-        let old = memory::note_of(home, &root, &asked);
-        let id = note(home, &root, &ask.question, &said, old);
-        memory::keep(home, &root, &asked, &body, &said.files(), id, now());
+        let places = check::places_text(&said, NOTE_PLACES);
+        let note = format!("Code places for \"{}\" (wisply scout): {places}", ask.question);
+        let note = note.chars().take(NOTE_CHARS).collect();
+        Kept { root, question: asked, text: body, files: said.files(), note }.hand_over(home);
     }
     shown
 }
