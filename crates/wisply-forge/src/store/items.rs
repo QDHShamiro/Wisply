@@ -264,7 +264,7 @@ pub fn preview(
     make: impl FnOnce() -> (Vec<u8>, bool),
 ) -> Vec<u8> {
     let id = super::id("preview", |k| {
-        let Model { name: _, nodes, mats, bounds, shift: _, lightmap: _, cad: _, motion: _ } = model;
+        let Model { name: _, nodes, mats, bounds, shift: _, lightmap: _, cad: _, motion: _, nature: _ } = model;
         k.dbg(&(size, bounds, nodes.len(), mats.len()));
         for n in nodes {
             let Node { name: _, parent: _, pos, prims, closed: _, sdf: _, skin, inst: _ } = n;

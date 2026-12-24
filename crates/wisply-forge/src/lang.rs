@@ -517,6 +517,7 @@ mod decal;
 mod flow;
 mod kit;
 mod motion;
+mod nature;
 mod outlines;
 mod place;
 
@@ -627,6 +628,7 @@ fn parse_in(
             motion: Default::default(),
             decals: Vec::new(),
             world: false,
+            nature: Default::default(),
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -876,6 +878,12 @@ impl Interp<'_> {
             "photo" if !self.defs.contains_key("photo") => self.photo_stmt(l),
             "env" | "hdri" if !self.defs.contains_key(t0.s.as_str()) && !self.words.contains_key(t0.s.as_str()) => {
                 self.env_stmt(l)
+            }
+            "water" | "river" | "waterfall" | "shot" | "focus" | "emit" | "fog" | "clouds" | "rays" | "travel"
+            | "ride" | "plant" | "crag" | "fur" | "feathers"
+                if !self.defs.contains_key(t0.s.as_str()) && l.toks.get(1).is_none_or(|t| t.s != "=") =>
+            {
+                self.nature_stmt(l, &head)
             }
             "human" | "person" if !self.defs.contains_key(t0.s.as_str()) => self.human_stmt(l),
             "morph" if !self.defs.contains_key("morph") => self.morph_stmt(l),

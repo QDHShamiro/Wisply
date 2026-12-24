@@ -33,6 +33,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   Each one comes from one line, with a skeleton and clips to stand, walk and run.
 - Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
   stored once, so a street stays a small file.
+- Forge films have studio light, depth of field, motion blur, smoke, sparks and glow, and cuts between cameras.
 
 ### Changed
 

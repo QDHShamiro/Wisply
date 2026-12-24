@@ -188,16 +188,16 @@ fn raster(q: &[(f32, f32, f32)], w: usize, h: usize, mut f: impl FnMut(usize, us
 
 // ---------------------------------------------------------------- shading
 
-struct Surf {
-    albedo: V3,
-    rough: f32,
-    metal: f32,
-    ao: f32,
-    emit: V3,
-    alpha: f32,
-    n: V3,
+pub(crate) struct Surf {
+    pub(crate) albedo: V3,
+    pub(crate) rough: f32,
+    pub(crate) metal: f32,
+    pub(crate) ao: f32,
+    pub(crate) emit: V3,
+    pub(crate) alpha: f32,
+    pub(crate) n: V3,
     /// photo texture: its light is already in the pixels
-    baked: bool,
+    pub(crate) baked: bool,
 }
 
 /// One box-filtered level of a baked texture.
@@ -232,7 +232,7 @@ fn down(src: &[u8], n: usize, ch: usize) -> Vec<u8> {
 }
 
 impl<'a> Mips<'a> {
-    fn new(t: &'a Tex) -> Mips<'a> {
+    pub(crate) fn new(t: &'a Tex) -> Mips<'a> {
         let mut lv: Vec<Level> = vec![];
         let mut n = t.size;
         let px = t.px();
@@ -284,7 +284,7 @@ fn lin3(c: [f32; 3]) -> V3 {
     v3(srgb_to_lin(c[0]), srgb_to_lin(c[1]), srgb_to_lin(c[2]))
 }
 
-fn surface(m: &Material, tex: Option<(&Mips, f32)>, uv: [f32; 2], n: V3, t: [f32; 4]) -> Surf {
+pub(crate) fn surface(m: &Material, tex: Option<(&Mips, f32)>, uv: [f32; 2], n: V3, t: [f32; 4]) -> Surf {
     let mut s = Surf {
         albedo: v3(m.base[0], m.base[1], m.base[2]),
         rough: m.rough.clamp(0.03, 1.0),
@@ -348,7 +348,7 @@ fn env(r: V3, rough: f32) -> V3 {
     sharp.lerp(v3(0.5, 0.52, 0.55), rough * rough)
 }
 
-fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
+pub(crate) fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
     let n = if s.n.dot(v) < 0.0 { s.n * -1.0 } else { s.n };
     let nl = n.dot(l).max(0.0);
     if s.baked {
@@ -371,6 +371,9 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
     let f = fr(h.dot(v).max(0.0));
     let spec = f * (d * g / (4.0 * nv * nl.max(1e-3))).min(40.0);
     let diff = s.albedo * (1.0 - s.metal);
+    if let Some(rig) = lt.env.and_then(|e| e.rig.as_ref()) {
+        return crate::cine::render::studio(rig, s, v, [lit, lit], ssao);
+    }
     if let Some(e) = lt.env {
         // image-based light: the sun as key, the sky as ambient light and reflection
         let ao = s.ao * ssao;
@@ -393,13 +396,13 @@ fn shade(s: &Surf, p: V3, v: V3, l: V3, lit: f32, ssao: f32, lt: Light) -> V3 {
 }
 
 #[derive(Clone, Copy)]
-struct Light<'a> {
+pub(crate) struct Light<'a> {
     /// key light strength
-    key: f32,
+    pub(crate) key: f32,
     /// scales key and ambient light together
-    expo: f32,
+    pub(crate) expo: f32,
     /// image-based light of an `env` line (replaces key and ambient light)
-    env: Option<&'a crate::env::Env>,
+    pub(crate) env: Option<&'a crate::env::Env>,
 }
 
 /// Objects get a bright product-shot light that makes metal, lacquer and wood read like a studio
@@ -414,13 +417,13 @@ fn key_light(model: &Model) -> Light<'static> {
     }
 }
 
-fn aces(x: f32) -> f32 {
+pub(crate) fn aces(x: f32) -> f32 {
     let (a, b, c, d, e) = (2.51, 0.03, 2.43, 0.59, 0.14);
     ((x * (a * x + b)) / (x * (c * x + d) + e)).clamp(0.0, 1.0)
 }
 
 /// Inverse of `aces(x * 0.9)`: the linear value that the tone curve maps to `y`.
-fn untone(y: f32) -> f32 {
+pub(crate) fn untone(y: f32) -> f32 {
     let y = y.clamp(0.0, 0.98);
     let (a, b) = (2.51 - 2.43 * y, 0.03 - 0.59 * y);
     let z = (-b + (b * b + 4.0 * a * 0.14 * y).sqrt()) / (2.0 * a);
