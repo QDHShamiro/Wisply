@@ -18,6 +18,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 
+- `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
+  million tokens, up to 29,000 characters in every chat; with the smaller `skillListingBudgetFraction` it was 9,000, and
+  the skills used most kept their description. All names stay, so every skill can still be called.
 - `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
   make that cheaper; before, `wisply lean` only named the number.
 - A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not

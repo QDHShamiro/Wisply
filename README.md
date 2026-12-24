@@ -486,8 +486,9 @@ wisply lean report           # after a week: start load and cost per request, be
 ```
 
 - **skills**: own skills you did not call in 14 days keep their name but lose the description in the list
-  (`skillOverrides: name-only`); you can still call them. Skills from plugins are only reported; when a whole plugin
-  is idle, the line has the command that turns it off.
+  (`skillOverrides: name-only`); you can still call them. Skills from plugins are locked one by one; when a whole
+  plugin is idle, the line has the command that turns it off. When idle ones still fill a long list, it sets
+  `skillListingBudgetFraction`, so Claude Code keeps the descriptions of the skills you use most and the names of the rest.
 - **connectors**: if no claude.ai connector was used, `disableClaudeAiConnectors` goes on.
 - **tools**: Claude Code brings tools for workflows, `/loop`, messages between sessions, notebooks and more, and sends
   their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never

@@ -20,6 +20,13 @@ const MIN_SESSIONS: usize = 10;
 const MIN_SPAN_DAYS: u64 = 5;
 const RECENT_REQUESTS: usize = 1_000;
 const BARE: u64 = 3;
+const BUDGET: &str = "skillListingBudgetFraction";
+/// Claude Code gives the list a hundredth of the model's window, three characters a token: 6,000 with 200k, so a longer
+/// list belongs to a window of a million. When it is full, the skills used least keep only their name.
+const SMALL_LIST: u64 = 6_000;
+/// A thousandth of a window of a million tokens, in characters.
+const STEP: u64 = 3_000;
+const LEAST_STEPS: u64 = 3;
 
 pub struct Facts<'a> {
     pub sessions: &'a [Session],
@@ -129,6 +136,27 @@ fn full_name(f: &Facts, plugin: &str) -> String {
     key.map_or(plugin, String::as_str).to_string()
 }
 
+/// The descriptions of plugin skills cannot be switched off one by one, but a smaller budget for the whole list drops
+/// those of the skills used least. `chars` is the list without the idle skills of the user, `idle` what plugins waste.
+fn budget(f: &Facts, chars: u64, idle: u64) -> Option<(Change, String)> {
+    if chars <= SMALL_LIST || f.settings.contains_key(BUDGET) {
+        return None;
+    }
+    let steps = chars.saturating_sub(idle).div_ceil(STEP).max(LEAST_STEPS);
+    let saved = chars.saturating_sub(steps * STEP);
+    if saved < STEP {
+        return None;
+    }
+    let (fraction, saved) = (steps as f64 / 1_000.0, tokens(saved));
+    let line = format!(
+        "{BUDGET} {fraction} (default 0.01) leaves those skills their name, saves about {} tokens per session ({} of the cost)",
+        short(saved),
+        share(f, saved)
+    );
+    let why = "the skills used least keep only their name in the list".to_string();
+    Some((Change { group: SKILLS, path: vec![BUDGET.to_string()], after: json!(fraction), why }, line))
+}
+
 pub fn skills(f: &Facts) -> Group {
     let group = Group::new(SKILLS);
     let listing = usual_listing(f.sessions);
@@ -154,11 +182,13 @@ pub fn skills(f: &Facts) -> Group {
             share(f, saved)
         ));
     }
+    let kept = chars.saturating_sub(own.iter().map(|(_, c)| c).sum());
+    let smaller = budget(f, kept, plugins.values().map(|slot| slot.2).sum());
     for (plugin, (count, unused, chars)) in plugins.iter().filter(|(_, slot)| slot.1 > 0) {
         let way = if unused == count {
             format!("all of it off: claude plugin disable {}", full_name(f, plugin))
         } else {
-            "locked, only the whole plugin can go: /plugin".to_string()
+            "one by one they are locked, the whole plugin can go: /plugin".to_string()
         };
         let saved = short(tokens(*chars));
         group.lines.push(format!("plugin {plugin}: {unused} of {count} skills idle, about {saved} tokens ({way})"));
@@ -172,6 +202,10 @@ pub fn skills(f: &Facts) -> Group {
             why: "idle for 14 days, stays callable".to_string(),
         })
         .collect();
+    if let Some((change, line)) = smaller {
+        group.changes.push(change);
+        group.lines.push(line);
+    }
     group
 }
 
@@ -295,7 +329,7 @@ pub mod tests {
         );
         assert_eq!(
             group.lines[3],
-            "plugin remotion: 1 of 2 skills idle, about 10 tokens (locked, only the whole plugin can go: /plugin)"
+            "plugin remotion: 1 of 2 skills idle, about 10 tokens (one by one they are locked, the whole plugin can go: /plugin)"
         );
         let free = settings("{}");
         let both = skills(&facts(&sessions, &free));
@@ -310,6 +344,25 @@ pub mod tests {
         );
         let typed = busy("remotion-maps", "iris");
         assert!(skills(&facts(&typed, &free)).lines.iter().all(|l| !l.starts_with("plugin")));
+    }
+
+    #[test]
+    fn a_long_list_of_idle_plugin_skills_gets_a_smaller_budget() {
+        let mut sessions = busy("git-flow", "iris");
+        let big = |name: &str| Listed { name: name.into(), chars: 9_000, described: true };
+        sessions.iter_mut().for_each(|s| s.listing.extend([big("big:a"), big("big:b")]));
+        let group = skills(&facts(&sessions, &settings("{}")));
+        let last = group.changes.last().unwrap();
+        assert_eq!((last.path.as_slice(), &last.after), (&[BUDGET.to_string()][..], &json!(0.003)));
+        let line = group.lines.last().unwrap();
+        assert!(line.contains(" 0.003 (default 0.01)") && line.contains("saves about 2.4k tokens"), "{line}");
+        let set = settings(r#"{"skillListingBudgetFraction":0.02}"#);
+        assert!(skills(&facts(&sessions, &set)).changes.iter().all(|c| c.path[0] == "skillOverrides"));
+        sessions.iter_mut().for_each(|s| {
+            s.skills_used.insert("big:a".into(), 1);
+            s.skills_used.insert("big:b".into(), 1);
+        });
+        assert!(skills(&facts(&sessions, &settings("{}"))).changes.iter().all(|c| c.path[0] == "skillOverrides"));
     }
 
     #[test]
