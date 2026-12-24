@@ -130,7 +130,7 @@ fn start(at: &Place, rest: &[String], mut test: Test) -> Result<String, Fail> {
         if let Some((host, _)) = store::address(url).filter(|(h, _)| !test.live && !store::local(h)) {
             return Err(store::far_away(&host, &format!("wisply test start {} {url}", test.name)));
         }
-        ask(at, &["open", url])?;
+        ask(at, &["open", url, "--uncached"])?;
     }
     ask(at, &["record", "start", &test.name, "--web"])?;
     let note = json!({"project": at.project.to_string_lossy(), "test": test}).to_string();

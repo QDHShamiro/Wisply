@@ -72,6 +72,13 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
         !e && o.starts_with("ok after 1 reload")
     });
     r.step("close count tab", &["close"], ok);
+    srv.visits.store(0, Ordering::SeqCst);
+    r.step("page that may be kept", &["open", &at("kept"), "--new"], |o, e| !e && o.contains("Kept"));
+    r.step("open --uncached", &["open", &at("kept"), "--uncached"], |o, e| !e && o.contains("Kept"));
+    r.step("page and script came anew", &["js", "document.body.innerText"], |o, e| {
+        !e && o.contains("Page ") && o.contains("script ") && !o.contains("Page 1,") && !o.contains("script 2.")
+    });
+    r.step("close kept tab", &["close"], ok);
     r.step("finder page", &["open", &at("finder"), "--new"], |o, e| !e && o.contains("Finder"));
     let got = r.step("search learns the URL", &["search", "wisply"], |o, e| !e && has(OWN_SEARCH, o));
     if !has(OWN_SEARCH, &got) {

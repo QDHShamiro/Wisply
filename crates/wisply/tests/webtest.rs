@@ -97,6 +97,7 @@ fn shop(link: wisply_proto::Link, url: String, broken: Arc<AtomicBool>) {
         let page = json!({"tab": "t1", "url": url});
         let mut reply = match msg["cmd"].as_str().unwrap_or("") {
             "open" => {
+                assert_eq!(msg["args"]["uncached"], true, "a test must never look at a kept page: {msg}");
                 lines = vec!["Sign in"];
                 json!({"ok": true, "created": true, "where": page, "out": format!("opened t1 {url}")})
             }

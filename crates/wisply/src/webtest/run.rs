@@ -91,6 +91,10 @@ impl<'a> Run<'a> {
         let mut argv = step_argv(step, &BTreeMap::new());
         argv.retain(|a| a != "--yes");
         argv.push("--again".into());
+        // A server that says nothing about caching would otherwise have the page of before the change tested.
+        if argv[0] == "open" {
+            argv.push("--uncached".into());
+        }
         if !self.test.live {
             argv.push("--yes".into());
         }
@@ -316,6 +320,9 @@ mod tests {
         let own = test("http://localhost:1", false);
         let argv = Run::new(home, home, &own, until).argv(&own.steps[1]);
         assert!(argv.iter().filter(|a| *a == "--yes").count() == 1 && argv[0] == "click", "{argv:?}");
+        assert!(!argv.iter().any(|a| a == "--uncached"), "{argv:?}");
+        let first = Run::new(home, home, &own, until).argv(&own.steps[0]);
+        assert!(first[0] == "open" && first.iter().any(|a| a == "--uncached"), "{first:?}");
         let far = test("https://example.com", true);
         let argv = Run::new(home, home, &far, until).argv(&far.steps[1]);
         assert!(!argv.iter().any(|a| a == "--yes"), "{argv:?}");
