@@ -61,6 +61,9 @@ fn main() -> ExitCode {
     wisply_proto::pin_home();
     update::path_git();
     let args: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if env::current_exe().is_ok_and(|exe| setup::double_clicked(&exe, &args)) {
+        return setup::from_double_click(&wisply_proto::home());
+    }
     let first = args.first().map(String::as_str).unwrap_or("");
     if let Some(text) = own_help(&args) {
         println!("{text}");

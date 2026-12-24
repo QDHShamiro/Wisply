@@ -62,8 +62,8 @@ export function orbit(width: () => number, height: () => number) {
     fit: () => {
       if (free && !flight) dist = home();
     },
-    step: (dt: number, spin: boolean) => {
-      if (spin) azimuth -= SPIN * dt;
+    step: (dt: number, spin: number) => {
+      azimuth -= SPIN * spin * dt;
       move(1 - Math.pow(1 - DAMP, dt * FRAMES));
       advance(dt);
     },

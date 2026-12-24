@@ -7,6 +7,32 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [6.1.1] - 2026-12-23
+
+### Added
+
+- The graph has designs, switched right in it: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. "Customize" makes
+  your own with colors, background, dot size, glow, motion and dust. `wisply graph new <name> ...` does the same, so any
+  AI can make one for you; it shows at once. Your designs stay in `~/.wisply/graph.json` on your PC.
+- The Intelligence page shows whether your AI works better with Wisply: a score per week from the errors, the repeated
+  errors, the tokens per step and the looks into the memory in your own chats. 100 is your first measured week, higher is
+  better, and it may fall. Weeks stay counted after their chats are deleted. Codex, Gemini and Qwen get their own score.
+- "Start comparison" on the same page gives Claude Haiku eight small tasks, each once with and once without Wisply, and
+  shows what was solved, the tokens and the time. It runs only when you press it and not on a nearly full plan.
+- Wisply is a normal Windows app: `Wisply-Setup.exe` sets it up with a double-click, and the Start menu has an entry, also
+  after an update of an older install. `wisply ui` works as before.
+
+### Changed
+
+- The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
+  below the new one.
+
+### Fixed
+
+- While a game runs, the first code search in a small project no longer waits up to 30 seconds. Projects with more than
+  200 files to read still make room for the game.
+- When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
+  opened it again, and the flat one reloaded the whole window.
 ### Changed
 
 - `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of the
