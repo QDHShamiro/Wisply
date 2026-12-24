@@ -1,6 +1,4 @@
 pub(crate) mod agents;
-pub(crate) mod auto;
-pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
@@ -11,7 +9,9 @@ mod check;
 mod claude;
 pub(crate) mod config;
 mod ctx;
+mod db;
 mod desk;
+mod docs;
 mod doctor;
 mod ext;
 mod flow;
@@ -25,10 +25,12 @@ pub(crate) mod lean;
 pub mod local;
 mod media;
 pub(crate) mod memory;
+pub(crate) mod parting;
 mod pc;
 mod phone;
 mod proof;
 mod record;
+mod refactor;
 mod relay;
 mod repeat;
 mod research;
@@ -129,6 +131,7 @@ pub struct Pending {
     due: Instant,
     deadline: Instant,
     interval: Duration,
+    slowest: Duration,
     poll: Poll,
 }
 
@@ -138,8 +141,23 @@ impl Pending {
         interval: Duration,
         poll: impl FnMut(&Daemon, &mut Ctx, bool) -> Result<Option<String>, Fail> + Send + 'static,
     ) -> Pending {
+        Pending::soon(timeout, interval, interval, poll)
+    }
+
+    /// Asks after `first`, then at doubled distances up to `slowest`: a quick answer is not held back.
+    pub fn soon(
+        timeout: Duration,
+        first: Duration,
+        slowest: Duration,
+        poll: impl FnMut(&Daemon, &mut Ctx, bool) -> Result<Option<String>, Fail> + Send + 'static,
+    ) -> Pending {
         let now = Instant::now();
-        Pending { due: now + interval, deadline: now + timeout, interval, poll: Box::new(poll) }
+        Pending { due: now + first, deadline: now + timeout, interval: first, slowest, poll: Box::new(poll) }
+    }
+
+    fn again(&mut self) {
+        self.interval = (self.interval * 2).min(self.slowest);
+        self.due = Instant::now() + self.interval;
     }
 
     pub fn settle(mut self, d: &Daemon, ctx: &mut Ctx) -> Result<String, Fail> {
@@ -152,7 +170,7 @@ impl Pending {
             match (self.poll)(d, ctx, last)? {
                 Some(text) => return Ok(text),
                 None if last => return Err(Fail::new("did not finish in time")),
-                None => self.due = Instant::now() + self.interval,
+                None => self.again(),
             }
         }
     }
@@ -216,6 +234,7 @@ pub use memory::bench::run as memory_bench;
 #[cfg(windows)]
 pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
+pub(crate) use routines::{argv_of as step_argv, step_line, transient};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
 pub use web::{browser_exe, installed_browsers, no_screen};
@@ -279,11 +298,13 @@ pub fn serve() -> ExitCode {
     local::start(d.home.clone());
     go::start(d.home.clone());
     agents::start(d.home.clone());
-    auto::start(d.home.clone());
+    parting::start(d.home.clone());
     relay::start(&d);
     web::rest_windowless(&d);
     servers::start(d.home.clone());
+    crate::archive::start(d.home.clone(), || !game::running().is_empty());
     skillsync::start(d.home.clone());
+    memory::smart::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);
     let mut senders = Vec::with_capacity(LANES.len());
@@ -349,6 +370,13 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         let _ = link.send(&reply.encode());
         return;
     }
+    // The hook that waits for an answer from the phone, for hours if need be: it does not keep the daemon busy either.
+    if name == "hook" && fast && msg.argv.get(1).is_some_and(|w| w.starts_with("permission-")) {
+        let line = agents::permit(&d.home, &msg.argv[1..]);
+        let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
+        let _ = link.send(&reply.encode());
+        return;
+    }
     let _busy = Busy::new(d);
     let res = if name == "abort" {
         d.abort_all(lanes);
@@ -402,6 +430,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     let _ = link.send(&bytes);
     drop(link);
     if res.stop {
+        media::tools::end_helpers();
         process::exit(0);
     }
 }

@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::Value;
 
 use super::asked::asked;
@@ -50,6 +51,8 @@ static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[A-Za-z]:[\
 static PULL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("pull pattern"));
 
+static BLOB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=]{60,}").expect("blob pattern"));
+
 #[derive(Debug, Default)]
 pub struct Condensed {
     pub text: String,
@@ -68,8 +71,26 @@ pub enum Style {
     Lean,
 }
 
+const BLOB_MIN: usize = 60;
+const BLOB_RUN: usize = 24;
+
+/// A picture or a key as base64 inside a word; a long path has short parts in one case.
+fn without_blob(word: &str) -> Cow<'_, str> {
+    if word.len() < BLOB_MIN {
+        return Cow::Borrowed(word);
+    }
+    let dense = |part: &str| {
+        let has = |test: fn(&u8) -> bool| part.as_bytes().iter().any(test);
+        part.len() >= BLOB_RUN && has(u8::is_ascii_digit) && has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase)
+    };
+    BLOB.replace_all(word, |found: &Captures| match &found[0] {
+        run if run.split(['/', '+']).any(dense) => "[data]".to_string(),
+        run => run.to_string(),
+    })
+}
+
 pub fn cut(text: &str, n: usize) -> String {
-    let s = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = text.split_whitespace().map(without_blob).collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n { s } else { format!("{} …", s.chars().take(n).collect::<String>()) }
 }
 
@@ -345,6 +366,19 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn picture_data_leaves_a_line_and_paths_stay() {
+        let picture = "/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AAB";
+        assert_eq!(cut(&format!("Exit code 2 B64:{picture} and more"), 60), "Exit code 2 B64:[data] and more");
+        for whole in [
+            "C:/Users/Somebody/AppData/Local/Temp/claude/s/850062749051/scratchpad/deeper/and/deeper/still/file.txt",
+            "src/main/java/dev/example/ArenaScoreboardUpdateListenerImplementation/ScoreboardUpdateListener",
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        ] {
+            assert_eq!(cut(whole, 200), whole);
+        }
+    }
 
     #[test]
     fn transcripts_are_condensed_like_2x() {

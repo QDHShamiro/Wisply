@@ -1,0 +1,17 @@
+[package]
+name = "wisply-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+md-5 = "0.10"
+regex.workspace = true
+ring = "0.17"
+rusqlite.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+serde_json.workspace = true

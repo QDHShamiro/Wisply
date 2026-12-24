@@ -1,3 +1,4 @@
+mod focus;
 mod grep;
 mod html;
 mod json;
@@ -13,6 +14,7 @@ mod web;
 use log::Log;
 use short::Hits;
 
+pub use focus::{FOCUS_CAP, FOCUS_FROM, Focused, fitting, focus, terms};
 pub use text::commas;
 pub use tool::{apply, extract, squeeze_tool};
 

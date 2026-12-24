@@ -2,25 +2,43 @@ use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use wisply_core::Fail;
 
 use super::super::doctor::ytdlp as copy;
+use super::super::game;
 
 const FFMPEG_SPOTS: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 const TICK: Duration = Duration::from_millis(50);
+const FIRST_TICK: Duration = Duration::from_millis(2);
+/// A helper that does not work at all for this long while a game runs was stopped from outside.
+const HELD: Duration = Duration::from_secs(10);
+const HELD_LIFE: Duration = Duration::from_secs(120);
+/// The helpers of `run` that work for one answer only. Nobody reads it once the daemon has ended.
+const TIED: &[&str] = &["ffmpeg", "yt-dlp"];
+/// The helper that does its work by itself. yt-dlp waits for the network and for its own helper (deno) for seconds
+/// and uses no processor time meanwhile, so standing still says nothing about it.
+const ALONE: &str = "ffmpeg";
+/// YouTube asks a network that loaded a lot for a login. That lasts a while, and each try takes seconds.
+const WALL_LIFE: Duration = Duration::from_secs(600);
+const TIED_END: Duration = Duration::from_secs(1);
 const ERR_CHARS: usize = 160;
 /// The page as yt-dlp read it, in the folder of a video. Its addresses hold for hours.
 pub const PAGE: &str = "sub.info.json";
 const PAGE_LIFE: Duration = Duration::from_secs(3 * 3600);
 const FETCH_WAIT: Duration = Duration::from_secs(30);
 const START_WAIT: Duration = Duration::from_secs(20);
+pub const PIECES: &str = "-request_size";
+/// 8 frames of a 10 s part: 256 KB 6 to 7 s, 1 MB 10 s, 4 MB over 14 s.
+pub const PIECE_BYTES: &str = "262144";
 
 static STARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BOUNDED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("tag"));
 static CUE: LazyLock<Regex> =
@@ -31,8 +49,22 @@ static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("noise")
 });
+/// A time in an answer, or words in quotes: a clock on the screen is no time of the video.
+static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|\b\d{1,2}(?::[0-5]\d){1,2}\b"#).expect("time"));
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+
+/// One ffmpeg takes several cores, so only some work at once, however many videos are watched.
+static SLOTS: LazyLock<Slots> = LazyLock::new(|| Slots::new(cores() / 3));
+/// Each yt-dlp starts a Python of its own.
+static LOADS: LazyLock<Slots> = LazyLock::new(|| Slots::new(cores() / 3));
+/// The helpers that were stopped from outside, and when.
+static STOPPED_HELPERS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// When YouTube last asked for a login.
+static WALL: Mutex<Option<Instant>> = Mutex::new(None);
+
+static TIES: Ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
 
 pub type Seg = (f64, String);
 
@@ -46,6 +78,10 @@ pub struct Ran {
 impl Ran {
     pub fn why(&self) -> String {
         last_line(&self.err)
+    }
+
+    pub fn walled(&self) -> bool {
+        !self.ok && self.err.contains("not a bot")
     }
 }
 
@@ -87,6 +123,20 @@ pub fn starts(exe: &Path) -> bool {
         seen.push(exe.to_path_buf());
     }
     ok
+}
+
+/// True when this ffmpeg can ask a server for one piece after the other (`-request_size`, newer versions only). Without
+/// it a stream is asked for as a whole, which YouTube slows down so far that no picture arrives.
+pub fn bounded(ffmpeg: &Path) -> bool {
+    let Ok(mut seen) = BOUNDED.lock() else { return false };
+    if let Some((_, can)) = seen.iter().find(|(p, _)| p == ffmpeg) {
+        return *can;
+    }
+    let args = ["-hide_banner", "-h", "protocol=https"].map(String::from);
+    let Ok(ran) = run(ffmpeg, &args, START_WAIT) else { return false };
+    let can = ran.out.contains(PIECES);
+    seen.push((ffmpeg.to_path_buf(), can));
+    can
 }
 
 /// A yt-dlp on PATH that does not start, so Wisply uses its own copy instead.
@@ -158,42 +208,264 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     })
 }
 
-fn wait(child: &mut Child, limit: Duration) -> Option<bool> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if start.elapsed() < limit => thread::sleep(TICK),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+/// What the end of the daemon has to know about its helpers.
+struct Ties {
+    ending: AtomicBool,
+    running: AtomicUsize,
+}
+
+/// One helper that ends with the daemon, counted from before its start until it is gone.
+struct Tie<'a>(&'a Ties);
+
+impl Ties {
+    fn tie(&self) -> Tie<'_> {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        Tie(self)
+    }
+
+    /// Ends the helpers and waits until they are gone, at most `limit`.
+    fn end(&self, limit: Duration) {
+        self.ending.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        while self.running.load(Ordering::SeqCst) > 0 && start.elapsed() < limit {
+            thread::sleep(Duration::from_millis(5));
         }
     }
 }
 
+impl Tie<'_> {
+    fn ending(&self) -> bool {
+        self.0.ending.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Tie<'_> {
+    fn drop(&mut self) {
+        self.0.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The last thing the daemon does: without it an ffmpeg works on for nobody, with hundreds of MB.
+pub fn end_helpers() {
+    TIES.end(TIED_END);
+}
+
+fn cores() -> usize {
+    thread::available_parallelism().map_or(4, usize::from)
+}
+
+struct Slots {
+    left: Mutex<usize>,
+    freed: Condvar,
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    fn new(most: usize) -> Slots {
+        Slots { left: Mutex::new(most.clamp(2, 6)), freed: Condvar::new() }
+    }
+
+    fn take(&self) -> Option<Slot<'_>> {
+        let mut left = self.left.lock().ok()?;
+        while *left == 0 {
+            left = self.freed.wait(left).ok()?;
+        }
+        *left -= 1;
+        Some(Slot(self))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut left) = self.0.left.lock() {
+            *left += 1;
+        }
+        self.0.freed.notify_one();
+    }
+}
+
+/// Whether a helper still works, told from the processor time it has used.
+struct Pulse {
+    used: Option<u64>,
+    since: Instant,
+}
+
+impl Pulse {
+    fn still(&mut self, used: Option<u64>, now: Instant) -> bool {
+        if used.is_none() || used != self.used {
+            (self.used, self.since) = (used, now);
+            return false;
+        }
+        now.saturating_duration_since(self.since) >= HELD
+    }
+}
+
+#[cfg(windows)]
+fn used_time(child: &Child) -> Option<u64> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetProcessTimes(
+            process: *mut c_void,
+            made: *mut u64,
+            ended: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let (mut made, mut ended, mut kernel, mut user) = (0, 0, 0, 0);
+    let ok = unsafe { GetProcessTimes(child.as_raw_handle(), &mut made, &mut ended, &mut kernel, &mut user) };
+    (ok != 0).then_some(kernel + user)
+}
+
+#[cfg(not(windows))]
+fn used_time(_: &Child) -> Option<u64> {
+    None
+}
+
+/// Below the programs in front, so that a game or a page stays smooth.
+fn lower(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL: u32 = 0x0000_4000;
+        cmd.creation_flags(NO_WINDOW | BELOW_NORMAL);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+/// True while YouTube wants a login from this network.
+pub fn walled() -> bool {
+    WALL.lock().is_ok_and(|wall| wall.is_some_and(|at| at.elapsed() < WALL_LIFE))
+}
+
+fn walled_since(asked: Instant) -> bool {
+    WALL.lock().is_ok_and(|wall| wall.is_some_and(|at| at >= asked))
+}
+
+fn note_wall(ran: &Ran) {
+    if let Ok(mut wall) = WALL.lock() {
+        if ran.walled() {
+            *wall = Some(Instant::now());
+        } else if ran.ok {
+            *wall = None;
+        }
+    }
+}
+
+pub fn wall_fail() -> Fail {
+    Fail::hint(
+        "YouTube wants a login from this network for now, so the video cannot be loaded",
+        "wisply watch <link> \"question\" without --frames, --at and --local (Gemini opens the link by itself, needs its key), or wisply listen <link> (captions in the browser)",
+    )
+}
+
+fn held_fail(name: &str) -> Fail {
+    Fail::new(format!("{name} got no computing time for {} s while a game runs", HELD.as_secs()))
+}
+
+/// True when this helper was stopped a moment ago and the game still runs: asking again would only wait.
+fn held_lately(name: &str) -> bool {
+    let lately =
+        STOPPED_HELPERS.lock().is_ok_and(|seen| seen.iter().any(|(n, at)| n == name && at.elapsed() < HELD_LIFE));
+    lately && !game::running().is_empty()
+}
+
+fn note_held(name: &str) {
+    if let Ok(mut seen) = STOPPED_HELPERS.lock() {
+        seen.retain(|(n, _)| n != name);
+        seen.push((name.to_string(), Instant::now()));
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum End {
+    Done(bool),
+    Late,
+    Held,
+}
+
+/// `alone`: standing still means that it was stopped from outside.
+fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>, alone: bool) -> End {
+    let start = Instant::now();
+    let mut pulse = Pulse { used: None, since: start };
+    let end = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return End::Done(status.success()),
+            Ok(None) if start.elapsed() < limit && !tie.as_ref().is_some_and(Tie::ending) => {}
+            _ => break End::Late,
+        }
+        if alone && tie.is_some() && pulse.still(used_time(child), Instant::now()) {
+            if !game::running().is_empty() {
+                break End::Held;
+            }
+            pulse.since = Instant::now();
+        }
+        thread::sleep((start.elapsed() / 10).clamp(FIRST_TICK, TICK));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    end
+}
+
+/// Runs a program for one answer: ffmpeg and yt-dlp end with the daemon. One that writes a file the user keeps, as
+/// a recording, goes through `run_cmd` and finishes it.
 pub fn run(exe: &Path, args: &[String], limit: Duration) -> Result<Ran, Fail> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
-    run_cmd(cmd, limit)
+    let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let tied = TIED.iter().any(|t| name.starts_with(t));
+    if tied && held_lately(&name) {
+        return Err(held_fail(&name));
+    }
+    let on_youtube = name.starts_with("yt-dlp") && args.iter().any(|a| super::watch::youtube(a).is_some());
+    let asked = Instant::now();
+    let _slot = tied.then(|| if name.starts_with("ffmpeg") { SLOTS.take() } else { LOADS.take() });
+    if on_youtube && walled_since(asked) {
+        return Err(wall_fail());
+    }
+    let tie = tied.then(|| TIES.tie());
+    let ran = run_tied(cmd, limit, tie)?;
+    if on_youtube {
+        note_wall(&ran);
+    }
+    Ok(ran)
 }
 
-pub fn run_cmd(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+pub fn run_cmd(cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+    run_tied(cmd, limit, None)
+}
+
+fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<Ran, Fail> {
+    if tie.as_ref().is_some_and(Tie::ending) {
+        return Err(Fail::new("the wisply daemon is stopping"));
+    }
     let exe = Path::new(cmd.get_program());
     let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    if tie.is_some() {
+        lower(&mut cmd);
+    } else {
+        crate::v2::hide(&mut cmd);
+    }
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start {name}: {e}")))?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
-    let done = wait(&mut child, limit);
+    let done = wait(&mut child, limit, tie, name.starts_with(ALONE));
     let bytes = |h: Option<thread::JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
     let (bytes, err) = (bytes(out), String::from_utf8_lossy(&bytes(err)).into_owned());
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
-        Some(ok) => Ok(Ran { ok, bytes, out, err }),
-        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Done(ok) => Ok(Ran { ok, bytes, out, err }),
+        End::Late => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Held => {
+            note_held(&name);
+            Err(held_fail(&name))
+        }
     }
 }
 
@@ -206,12 +478,12 @@ pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let mut child = cmd.spawn().map_err(failed)?;
     drop(cmd);
     let text = drain(reader);
-    let done = wait(&mut child, limit);
+    let done = wait(&mut child, limit, None, false);
     let bytes = text.join().unwrap_or_default();
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
-        Some(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
-        None => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
+        End::Done(ok) => Ok(Ran { ok, bytes, out, err: String::new() }),
+        _ => Err(Fail::new(format!("{name} took longer than {} s", limit.as_secs()))),
     }
 }
 
@@ -237,6 +509,17 @@ pub fn clock(s: f64) -> String {
     } else {
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// The times in an answer, in seconds.
+pub fn times_in(text: &str) -> Vec<f64> {
+    TIME.find_iter(text).filter(|m| !m.as_str().starts_with('"')).map(|m| stamp(m.as_str())).collect()
+}
+
+/// The answer with all its times moved by `by` seconds.
+pub fn moved(text: &str, by: f64) -> String {
+    let one = |m: &Captures<'_>| if m[0].starts_with('"') { m[0].to_string() } else { clock(stamp(&m[0]) + by) };
+    TIME.replace_all(text, one).into_owned()
 }
 
 pub fn seconds(text: Option<&str>) -> Result<Option<f64>, ()> {
@@ -308,6 +591,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_helper_without_any_work_is_noticed() {
+        let start = Instant::now();
+        let mut pulse = Pulse { used: None, since: start };
+        assert!(!pulse.still(Some(5), start));
+        assert!(!pulse.still(Some(5), start + HELD / 2));
+        assert!(!pulse.still(Some(6), start + HELD), "it has worked meanwhile");
+        assert!(!pulse.still(Some(6), start + HELD * 3 / 2));
+        assert!(pulse.still(Some(6), start + HELD * 2));
+        assert!(!pulse.still(None, start + HELD * 9), "a system that does not tell stops nothing");
+    }
+
+    #[test]
+    fn only_some_ffmpeg_work_at_once() {
+        let slots = Slots::new(1);
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _slot = slots.take();
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    thread::sleep(Duration::from_millis(5));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert!(most.into_inner() <= 2);
+        assert_eq!(*slots.left.lock().unwrap(), 2);
+    }
+
+    #[test]
     fn a_stored_page_counts_for_hours_only() {
         let dir = std::env::temp_dir().join(format!("wisply-page-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -340,6 +653,19 @@ mod tests {
     }
 
     #[test]
+    fn a_login_wall_is_remembered_until_a_video_loads() {
+        let ran = |ok: bool, err: &str| Ran { ok, bytes: Vec::new(), out: String::new(), err: err.into() };
+        let asked = Instant::now();
+        note_wall(&ran(false, "ERROR: [youtube] x: Private video"));
+        assert!(!walled(), "another error is no wall");
+        note_wall(&ran(false, "ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot. Use --cookies"));
+        assert!(walled() && walled_since(asked));
+        assert!(!walled_since(Instant::now() + Duration::from_secs(1)), "a later call may try again");
+        note_wall(&ran(true, ""));
+        assert!(!walled());
+    }
+
+    #[test]
     fn captions_read_like_2x() {
         let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<c>Hello</c> there\n\n00:01.500 --> 00:04.000\nHello there\n\n1:02:03.000 --> 1:02:05.000\n[Music]\nbye\n";
         let segs = vtt_segments(vtt);
@@ -349,8 +675,33 @@ mod tests {
         assert_eq!(seconds(Some("1:30")), Ok(Some(90.0)));
         assert!(seconds(Some("x")).is_err());
         assert_eq!(clock(3723.0), "1:02:03");
+        let said = "[0:01]-[0:10] the timer shows \"0:30\" in 16:9, 1:00:05 end";
+        assert_eq!(times_in(said), vec![1.0, 10.0, 3605.0]);
+        assert_eq!(moved(said, 60.0), "[1:01]-[1:10] the timer shows \"0:30\" in 16:9, 1:01:05 end");
         assert!(noise("♪♪") && noise("[Applause]") && !noise("music is great"));
         assert_eq!(last_line("a\nlast one\n\n"), "last one");
+    }
+
+    #[test]
+    fn a_helper_ends_with_the_daemon_and_a_recording_does_not() {
+        let sleeper = || {
+            let mut cmd = Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+            cmd.args(if cfg!(windows) { ["-n", "4", "127.0.0.1"].as_slice() } else { ["3"].as_slice() });
+            cmd
+        };
+        let ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
+        thread::scope(|s| {
+            let tie = ties.tie();
+            let helper = s.spawn(|| run_tied(sleeper(), START_WAIT, Some(tie)).is_err());
+            let kept = s.spawn(|| run_cmd(sleeper(), START_WAIT).is_ok_and(|r| r.ok));
+            thread::sleep(Duration::from_millis(300));
+            let start = Instant::now();
+            ties.end(START_WAIT);
+            assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+            assert_eq!(ties.running.load(Ordering::SeqCst), 0);
+            assert!(helper.join().unwrap() && kept.join().unwrap());
+        });
+        assert!(run_tied(sleeper(), START_WAIT, Some(ties.tie())).is_err_and(|f| f.msg.contains("stopping")));
     }
 
     #[test]

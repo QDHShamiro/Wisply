@@ -1,19 +1,25 @@
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::api::{Api, BODY_MAX, Reply};
+use super::api::{Api, BODY_MAX, Reply, Work};
 use super::events;
+use super::files::PART_MAX;
 use super::web;
 
 const HEAD_MAX: usize = 8 * 1024;
 const READ_WAIT: Duration = Duration::from_secs(5);
 const WRITE_WAIT: Duration = Duration::from_secs(10);
 const PING_EVERY: Duration = Duration::from_secs(15);
+/// A phone with a bad connection takes its time for a part of a file.
+const FILE_WAIT: Duration = Duration::from_secs(60);
+const REFUSE_WAIT: Duration = Duration::from_secs(1);
+const SLOW_PING: Duration = Duration::from_secs(10);
 const ACCEPT_NAP: Duration = Duration::from_millis(30);
 /// Without a caller for `CALM_AFTER` the listener looks less often: 33 looks a second cost a sixth of an idle daemon.
 const CALM_NAP: Duration = Duration::from_millis(300);
@@ -155,7 +161,16 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn read_request(conn: &mut TcpStream) -> Result<Request, u16> {
+/// Files and recordings, and only from a paired phone.
+fn body_max(api: &Api, method: &str, target: &str, auth: Option<&str>) -> Result<usize, u16> {
+    let path = target.split('?').next().unwrap_or("");
+    if method != "POST" || !["/v1/files", "/v1/speech"].contains(&path) {
+        return Ok(BODY_MAX);
+    }
+    if api.auth.known(auth) { Ok(PART_MAX) } else { Err(401) }
+}
+
+fn read_request(api: &Api, conn: &mut TcpStream) -> Result<Request, u16> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     let end = loop {
@@ -189,10 +204,11 @@ fn read_request(conn: &mut TcpStream) -> Result<Request, u16> {
             _ => {}
         }
     }
-    if length > BODY_MAX {
+    if length > BODY_MAX && length > body_max(api, method, target, auth.as_deref())? {
         return Err(413);
     }
     let mut body = buf[end + 4..].to_vec();
+    let mut chunk = vec![0u8; if length > BODY_MAX { 64 * 1024 } else { 2048 }];
     while body.len() < length {
         match conn.read(&mut chunk) {
             Ok(0) | Err(_) => return Err(400),
@@ -209,12 +225,16 @@ fn reason(code: u16) -> &'static str {
         202 => "Accepted",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
         413 => "Payload Too Large",
+        428 => "Precondition Required",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
+        507 => "Insufficient Storage",
         _ => "Error",
     }
 }
@@ -247,9 +267,9 @@ fn send_page(conn: &mut TcpStream, head_only: bool, kind: &str, body: &[u8]) {
 fn one(api: &Api, mut conn: TcpStream, peer: SocketAddr, streams: &AtomicUsize) {
     let _ = conn.set_read_timeout(Some(READ_WAIT));
     let _ = conn.set_write_timeout(Some(WRITE_WAIT));
-    let req = match read_request(&mut conn) {
+    let req = match read_request(api, &mut conn) {
         Ok(r) => r,
-        Err(code) => return send(&mut conn, code, "{\"error\":\"bad request\"}"),
+        Err(code) => return refuse(conn, code),
     };
     if let Some((kind, body)) = web::page(&req.method, &req.target) {
         return send_page(&mut conn, req.method == "HEAD", kind, body);
@@ -264,6 +284,8 @@ fn one(api: &Api, mut conn: TcpStream, peer: SocketAddr, streams: &AtomicUsize) 
     );
     match reply {
         Reply::Json(code, v) => send(&mut conn, code, &v.to_string()),
+        Reply::Bytes(data, size) => send_part(&mut conn, &data, size),
+        Reply::Slow(work) => send_slow(api, &mut conn, work),
         Reply::Stream(since) => {
             if streams.fetch_add(1, Ordering::SeqCst) >= STREAMS_MAX {
                 send(&mut conn, 503, "{\"error\":\"busy\"}");
@@ -273,6 +295,50 @@ fn one(api: &Api, mut conn: TcpStream, peer: SocketAddr, streams: &AtomicUsize) 
             streams.fetch_sub(1, Ordering::SeqCst);
         }
     }
+}
+
+/// Closing while the caller still sends would throw the answer away before it is read: so the rest is taken in and
+/// dropped, for a moment.
+fn refuse(mut conn: TcpStream, code: u16) {
+    send(&mut conn, code, "{\"error\":\"bad request\"}");
+    let _ = conn.shutdown(Shutdown::Write);
+    let _ = conn.set_read_timeout(Some(REFUSE_WAIT));
+    let (until, mut rest) = (Instant::now() + REFUSE_WAIT, vec![0u8; 64 * 1024]);
+    while Instant::now() < until && conn.read(&mut rest).is_ok_and(|n| n > 0) {}
+}
+
+fn send_part(conn: &mut TcpStream, data: &[u8], size: u64) {
+    let _ = conn.set_write_timeout(Some(FILE_WAIT));
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nX-Size: {size}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        data.len()
+    );
+    let _ = conn.write_all(head.as_bytes()).and_then(|()| conn.write_all(data)).and_then(|()| conn.flush());
+}
+
+/// The head goes out at once and a blank now and then, which JSON allows before its first word: so nobody in between
+/// gives up while the work runs.
+fn send_slow(api: &Api, conn: &mut TcpStream, work: Work) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+    let mut open = conn.write_all(head.as_bytes()).and_then(|()| conn.flush()).is_ok();
+    let (tx, rx) = mpsc::channel();
+    thread::scope(|s| {
+        let job = s.spawn(move || {
+            let _ = tx.send(work(api).to_string());
+        });
+        let body = loop {
+            match rx.recv_timeout(SLOW_PING) {
+                Ok(body) => break body,
+                Err(RecvTimeoutError::Timeout) if open => {
+                    open = conn.write_all(b" ").and_then(|()| conn.flush()).is_ok()
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break "{\"error\":\"failed\"}".to_string(),
+            }
+        };
+        let _ = job.join();
+        let _ = conn.write_all(body.as_bytes()).and_then(|()| conn.flush());
+    });
 }
 
 fn stream(api: &Api, conn: &mut TcpStream, mut seq: u64) {
@@ -411,6 +477,25 @@ mod tests {
         assert_eq!(http(addr, "POST", "/v1/pair", &[], "{\"code\":\"x\",\"device\":\"y\"}").0, 401);
         assert_eq!(http(addr, "POST", "/v1/pair", &[], &"x".repeat(BODY_MAX + 1)).0, 413);
         assert_eq!(http(addr, "GET", "/nothing", &[("Authorization", &auth)], "").0, 404);
+        server.stop();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_big_body_is_only_read_from_a_paired_phone_and_a_recording_comes_back_as_text() {
+        let (server, addr, auth, home) = up("big");
+        let mine = [("Authorization", auth.as_str())];
+        let big = "x".repeat(BODY_MAX * 8);
+        let to = "/v1/files?id=abcd1234&name=a.txt&offset=0";
+        assert_eq!(http(addr, "POST", to, &mine, &big), (200, json!({"at": big.len()}).to_string()));
+        assert_eq!(http(addr, "POST", to, &[], &"x".repeat(BODY_MAX + 1)).0, 401);
+        assert_eq!(http(addr, "POST", "/v1/agents", &mine, &"x".repeat(BODY_MAX + 1)).0, 413);
+        let say = |words: &str| http(addr, "POST", "/v1/speech?type=webm&lang=de", &mine, words);
+        assert_eq!(say("hallo"), (200, json!({"text": "hallo de"}).to_string()));
+        assert_eq!(say("game"), (200, json!({"error": "paused"}).to_string()));
+        assert_eq!(http(addr, "POST", "/v1/speech?type=exe", &mine, "x").0, 400);
+        let left = std::fs::read_dir(home.join("agents").join("uploads")).unwrap().flatten();
+        assert_eq!(left.map(|e| e.file_name()).collect::<Vec<_>>(), ["abcd1234.part"]);
         server.stop();
         let _ = std::fs::remove_dir_all(&home);
     }

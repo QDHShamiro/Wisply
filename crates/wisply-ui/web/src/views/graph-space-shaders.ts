@@ -29,13 +29,14 @@ void main(){
 
 export const POINT_FS = `
 precision highp float;
+uniform float uGlow;
 varying float vA, vHub;
 varying vec3 vColor;
 void main(){
   vec2 uv = gl_PointCoord * 2.0 - 1.0;
   float d = length(uv);
   float core = exp(-d * d * 22.0);
-  float halo = exp(-d * d * 5.0) * 0.16;
+  float halo = exp(-d * d * 5.0) * 0.16 * uGlow;
   float spikes = vHub * (exp(-abs(uv.x) * 45.0) + exp(-abs(uv.y) * 45.0)) * max(1.0 - d, 0.0) * 0.8;
   float a = (core + halo + spikes) * vA;
   if (a < 0.004) discard;

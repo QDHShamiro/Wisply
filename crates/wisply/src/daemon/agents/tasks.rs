@@ -9,7 +9,7 @@ use super::model::{Row, last_folder};
 const PROJECTS_MAX: usize = 80;
 const TEXT_MAX: usize = 4000;
 const NAME_MAX: usize = 60;
-const ANSWER_MAX: usize = 400;
+const ANSWER_MAX: usize = 2000;
 
 pub struct Start {
     pub dir: String,
@@ -73,10 +73,25 @@ pub fn parse_start(body: &[u8]) -> Option<Start> {
     Some(Start { dir, text, name, model: field(&v, "model", 40), effort: field(&v, "effort", 20) })
 }
 
-pub fn parse_answer(body: &[u8]) -> Option<String> {
-    let v: Value = serde_json::from_slice(body).ok()?;
-    let text = field(&v, "answer", ANSWER_MAX + 1);
-    (!text.is_empty() && text.chars().count() <= ANSWER_MAX).then_some(text)
+/// An answer from the phone. `step` says which of several questions it was meant for.
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub note: String,
+    pub step: Option<usize>,
+}
+
+pub fn parse_answer(body: &[u8]) -> Option<Answer> {
+    let mut v: Value = serde_json::from_slice(body).ok()?;
+    if let Some(list) = v["answer"].as_array() {
+        let picked: Vec<&str> =
+            list.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).collect();
+        v["answer"] = json!(picked.join(", "));
+    }
+    let (text, note) = (field(&v, "answer", ANSWER_MAX + 1), field(&v, "note", ANSWER_MAX + 1));
+    let fits = |s: &str| s.chars().count() <= ANSWER_MAX;
+    let step = v["step"].as_u64().map(|s| s as usize);
+    (!text.is_empty() && fits(&text) && fits(&note)).then_some(Answer { text, note, step })
 }
 
 #[cfg(test)]
@@ -111,7 +126,13 @@ mod tests {
         assert_eq!((s.text.as_str(), s.name.as_str()), ("fix it", "Handy x"));
         assert!(parse_start(br#"{"dir":"E:/x","text":"  "}"#).is_none());
         assert!(parse_start(format!(r#"{{"dir":"E:/x","text":"{}"}}"#, "a".repeat(TEXT_MAX + 1)).as_bytes()).is_none());
-        assert_eq!(parse_answer(br#"{"answer":"ja"}"#).as_deref(), Some("ja"));
+        let said = |text: &str, note: &str, step| Some(Answer { text: text.into(), note: note.into(), step });
+        assert_eq!(parse_answer(br#"{"answer":"ja"}"#), said("ja", "", None));
+        assert_eq!(
+            parse_answer(br#"{"answer":["Blue"," Red ",""],"note":"both","step":1}"#),
+            said("Blue, Red", "both", Some(1))
+        );
+        assert!(parse_answer(format!(r#"{{"answer":"{}"}}"#, "a".repeat(ANSWER_MAX + 1)).as_bytes()).is_none());
         assert!(parse_answer(b"{}").is_none());
     }
 }

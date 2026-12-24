@@ -13,7 +13,7 @@ pub const ROOM: usize = 3_200;
 const SHORT: usize = 18;
 const PER_PLACE: usize = 4;
 /// Names that stand in every file and say nothing.
-const PLAIN: [&str; 4] = ["new", "default", "fmt", "main"];
+pub const PLAIN: [&str; 4] = ["new", "default", "fmt", "main"];
 
 static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Za-z_]\w*)\s*\(").expect("call pattern"));
 

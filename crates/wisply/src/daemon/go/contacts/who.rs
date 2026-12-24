@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use wisply_core::{Call, Fail};
 
-use super::super::words::{fold, near};
+use super::super::words::{FILLER, MSG, WITH, fold, near};
 use super::{Found, LOCK, Person, find, load, quoted, save, upsert};
 
 const USAGE: &str = "wisply who <name> | wisply contact add <name> about=\"who that is\" alias=a,b";
@@ -16,6 +16,34 @@ const GUESS_MIN: usize = 5;
 const NOT_NAMES: &[&str] = &[
     "das", "dies", "es", "er", "sie", "hier", "da", "was", "wer", "it", "this", "that", "he", "she", "here", "there",
     "what", "who",
+];
+
+/// Words that stand before a person. A guess needs one of them: "schreib Stela" may mean Stella, "Stell" never does.
+const BEFORE_A_PERSON: &[&str] = &[
+    "an", "anrufen", "anruf", "bei", "by", "call", "chat", "erinner", "erinnere", "für", "for", "from", "gruß", "grüß",
+    "grüße", "invite", "lad", "lade", "remind", "ruf", "rufe", "to", "von", "vom", "zu", "zum", "zur",
+];
+/// Between such a word and the name: "schreib mal dem Oscar", "frag bitte meinen Freund Oscar".
+const BETWEEN: &[&str] = &[
+    "den",
+    "dem",
+    "der",
+    "die",
+    "the",
+    "mein",
+    "meinen",
+    "meinem",
+    "meiner",
+    "meine",
+    "my",
+    "freund",
+    "freundin",
+    "kumpel",
+    "bruder",
+    "schwester",
+    "friend",
+    "an",
+    "to",
 ];
 
 static FIX: LazyLock<Regex> = LazyLock::new(|| {
@@ -127,6 +155,31 @@ fn piece(people: &[Person], word: &str, hit: &[usize], guessed: bool) -> Option<
     }
 }
 
+struct Said<'a> {
+    word: &'a str,
+    /// A word that stands before a person comes before it in the same sentence.
+    person: bool,
+}
+
+fn said(head: &str) -> Vec<Said<'_>> {
+    let mut out = Vec::new();
+    let mut person = false;
+    let mut end = 0;
+    for word in head.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).filter(|w| !w.is_empty()) {
+        let start = word.as_ptr() as usize - head.as_ptr() as usize;
+        if head[end..start].contains(['.', '!', '?', ':', ';', '\n', '/', '\\']) {
+            person = false;
+        }
+        end = start + word.len();
+        out.push(Said { word, person });
+        let low = word.to_lowercase();
+        let low = low.as_str();
+        let skipped = FILLER.contains(&low) || BETWEEN.contains(&low);
+        person = [BEFORE_A_PERSON, MSG, WITH].iter().any(|list| list.contains(&low)) || (person && skipped);
+    }
+    out
+}
+
 /// One line for the prompt hook: who the names, nicknames and misheard words in a prompt mean.
 /// Each person is named once per session.
 pub fn hint(home: &Path, prompt: &str, told: &mut HashMap<String, f64>, now: f64) -> Option<String> {
@@ -137,13 +190,12 @@ pub fn hint(home: &Path, prompt: &str, told: &mut HashMap<String, f64>, now: f64
     let index: Vec<(String, usize)> =
         people.iter().enumerate().flat_map(|(i, p)| p.words().into_iter().map(move |w| (fold(&w), i))).collect();
     let head: String = prompt.chars().take(READ_CHARS).collect();
-    let words: Vec<&str> =
-        head.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).filter(|w| !w.is_empty()).collect();
+    let words = said(&head);
     let mut out = Vec::new();
     let mut i = 0;
     while i < words.len() && out.len() < HINT_NAMES {
-        let pair = words.get(i + 1).map(|next| format!("{} {next}", words[i]));
-        let (mut word, mut step) = (words[i].to_string(), 1);
+        let pair = words.get(i + 1).map(|next| format!("{} {}", words[i].word, next.word));
+        let (mut word, mut step) = (words[i].word.to_string(), 1);
         let mut found = (Vec::new(), false);
         if let Some(pair) = pair {
             found = meant(&people, &index, &pair, false);
@@ -152,7 +204,7 @@ pub fn hint(home: &Path, prompt: &str, told: &mut HashMap<String, f64>, now: f64
             }
         }
         if found.0.is_empty() {
-            let guess = word.chars().count() >= GUESS_MIN && word.chars().next().is_some_and(char::is_uppercase);
+            let guess = words[i].person && word.chars().count() >= GUESS_MIN && word.starts_with(char::is_uppercase);
             found = meant(&people, &index, &word, guess);
         }
         i += step;
@@ -237,9 +289,21 @@ mod tests {
             hint(&h, "frag lu", &mut told, 4.0).as_deref(),
             Some("Wisply names: lu = Ben or Lea? (ask which one)")
         );
-        let quiet = ["schreib Oskar", "oscar klein geschrieben", "bau das Feature ein", "Der Server läuft"];
+        let quiet = [
+            "schreib Oskar",
+            "oscar klein geschrieben",
+            "bau das Feature ein",
+            "Der Server läuft",
+            "Oscar steht am Anfang",
+            "Ich sag dir was. Oscar ist da",
+            "mach das Oscar mal weg",
+        ];
         for said in quiet {
             assert_eq!(hint(&h, said, &mut HashMap::new(), 5.0), None, "{said}");
+        }
+        for said in ["schreib mal bitte dem Oscar", "Telefonat mit Oscar", "tell my friend Oscar hi"] {
+            let line = hint(&h, said, &mut HashMap::new(), 5.0);
+            assert_eq!(line.as_deref(), Some("Wisply names: Oscar = probably Oskar"), "{said}");
         }
         assert_eq!(hint(&home("hint-empty"), "frag Albi", &mut HashMap::new(), 6.0), None);
     }

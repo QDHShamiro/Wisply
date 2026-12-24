@@ -129,6 +129,12 @@ impl Auth {
         fs::create_dir_all(dir).and_then(|()| wisply_core::save(&self.file, Value::Array(rows).to_string())).is_ok()
     }
 
+    /// Whether the token is a paired one, asked before a long body is read. Counts as no request.
+    pub fn known(&self, header: Option<&str>) -> bool {
+        let digest = bearer(header).map(hash).unwrap_or_default();
+        self.devices().iter().any(|d| same_token(&d.hash, &digest))
+    }
+
     pub fn check(&self, header: Option<&str>, now: Instant) -> Verdict {
         let Some(token) = bearer(header) else { return Verdict::Denied };
         let digest = hash(token);
@@ -216,6 +222,7 @@ mod tests {
         assert_eq!(name, "handy");
         assert_eq!(a.redeem(&code, "", "1.1.1.1", now, 5), Err(PairError::Rejected));
         let header = format!("Bearer {token}");
+        assert!(a.known(Some(&header)) && !a.known(None) && !a.known(Some("Bearer nope")));
         assert_eq!(a.check(Some(&header), now), Verdict::Allowed("handy".into()));
         assert_eq!(Auth::new(&home).check(Some(&header), now), Verdict::Allowed("handy".into()));
         let saved = fs::read_to_string(home.join("agents").join(FILE)).unwrap();

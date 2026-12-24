@@ -37,10 +37,10 @@ function prng(seed: number): () => number {
 
 const wrap = (v: number) => ((v % 1) + 1) % 1;
 
-export function sky(canvas: HTMLCanvasElement, live: Stage, look: Look): Sky {
+export function sky(canvas: HTMLCanvasElement, live: Stage, look: Look, dust = 1): Sky {
   const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
   const next = prng(SEED);
-  const specks = Array.from({ length: DUST }, () => ({
+  const specks = Array.from({ length: Math.round(DUST * dust) }, () => ({
     x: next(),
     y: next(),
     r: DUST_MIN + next() * (DUST_MAX - DUST_MIN),
