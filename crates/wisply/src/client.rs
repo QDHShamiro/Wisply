@@ -76,6 +76,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     }
     let rest = &args[1.min(args.len())..];
     Some(match first {
+        "archive" => crate::archive::run(home, rest),
         "more" if crate::search::wanted(rest) => crate::search::run(home, rest),
         "more" => crate::more::run(home, rest),
         "peek" => crate::peek::run(rest),
@@ -91,6 +92,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
         "local" => crate::local::run(home, rest),
         "job" => crate::job::run(home, rest),
         "scout" => crate::scout::run(home, rest),
+        "forge" => crate::forge::run(rest),
         "test" => crate::webtest::run(home, rest),
         _ => return None,
     })

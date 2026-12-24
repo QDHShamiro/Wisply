@@ -1,0 +1,574 @@
+//! glTF 2.0 binary (GLB): one node per part, PBR materials with embedded PNG textures.
+
+use super::json::{self, J, esc};
+use crate::material::{Kind, Material};
+use crate::pipeline::Model;
+use crate::tex::Tex;
+
+struct Bin {
+    data: Vec<u8>,
+    views: Vec<String>,
+}
+
+impl Bin {
+    fn push(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
+        while !self.data.len().is_multiple_of(4) {
+            self.data.push(0);
+        }
+        let off = self.data.len();
+        self.data.extend_from_slice(bytes);
+        let t = target.map(|t| format!(",\"target\":{t}")).unwrap_or_default();
+        self.views.push(format!("{{\"buffer\":0,\"byteOffset\":{off},\"byteLength\":{}{t}}}", bytes.len()));
+        self.views.len() - 1
+    }
+}
+
+fn f32s(v: impl Iterator<Item = f32>) -> Vec<u8> {
+    v.flat_map(|x| x.to_le_bytes()).collect()
+}
+
+fn fnum(x: f32) -> String {
+    if x.is_finite() { format!("{x}") } else { "0".into() }
+}
+
+fn mat_json(
+    m: &Material,
+    tex: Option<&Tex>,
+    ao: Option<usize>,
+    tex_base: &mut Vec<(usize, Vec<u8>)>,
+    img_views: &mut Vec<usize>,
+    bin: &mut Bin,
+) -> (String, Vec<&'static str>) {
+    let mut ext_used = Vec::new();
+    let mut pbr = vec![format!(
+        "\"baseColorFactor\":[{},{},{},{}]",
+        fnum(m.base[0]),
+        fnum(m.base[1]),
+        fnum(m.base[2]),
+        fnum(m.base[3])
+    )];
+    pbr.push(format!("\"metallicFactor\":{}", fnum(m.metal.clamp(0.0, 1.0))));
+    pbr.push(format!("\"roughnessFactor\":{}", fnum(m.rough.clamp(0.0, 1.0))));
+    let mut extra = Vec::new();
+    let mut exts: Vec<String> = Vec::new();
+    let mut add_img = |bytes: &[u8], bin: &mut Bin, img_views: &mut Vec<usize>| -> usize {
+        let v = bin.push(bytes, None);
+        img_views.push(v);
+        tex_base.push((img_views.len() - 1, Vec::new()));
+        tex_base.len() - 1
+    };
+    if let Some(t) = tex {
+        let png = t.png();
+        let b = add_img(&png.base, bin, img_views);
+        let o = add_img(&png.orm, bin, img_views);
+        let n = add_img(&png.nrm, bin, img_views);
+        pbr.push(format!("\"baseColorTexture\":{{\"index\":{b}}}"));
+        pbr.push(format!("\"metallicRoughnessTexture\":{{\"index\":{o}}}"));
+        extra.push(format!("\"normalTexture\":{{\"index\":{n}}}"));
+        if ao.is_none() {
+            extra.push(format!("\"occlusionTexture\":{{\"index\":{o}}}"));
+        }
+        if let Some(e) = &png.emit {
+            let ei = add_img(e, bin, img_views);
+            extra.push(format!("\"emissiveTexture\":{{\"index\":{ei}}}"));
+        }
+    }
+    if let Some(a) = ao {
+        // baked object AO on the lightmap UVs replaces the tiling material AO
+        extra.push(format!("\"occlusionTexture\":{{\"index\":{a},\"texCoord\":1}}"));
+    }
+    let e = m.emissive;
+    let emax = e[0].max(e[1]).max(e[2]);
+    if emax > 0.0 {
+        let s = if emax > 1.0 { emax } else { 1.0 };
+        extra.push(format!("\"emissiveFactor\":[{},{},{}]", fnum(e[0] / s), fnum(e[1] / s), fnum(e[2] / s)));
+        if s > 1.0 {
+            ext_used.push("KHR_materials_emissive_strength");
+            exts.push(format!("\"KHR_materials_emissive_strength\":{{\"emissiveStrength\":{}}}", fnum(s)));
+        }
+    } else if tex.is_some_and(|t| t.emit.is_some()) {
+        extra.push("\"emissiveFactor\":[1,1,1]".into());
+    }
+    let glass = m.preset.is_some_and(|p| p.kind == Kind::Glass);
+    if m.base[3] < 0.999 || tex.is_some_and(|t| t.alpha) {
+        extra.push("\"alphaMode\":\"BLEND\"".into());
+    }
+    if glass {
+        ext_used.push("KHR_materials_transmission");
+        ext_used.push("KHR_materials_ior");
+        exts.push(
+            "\"KHR_materials_transmission\":{\"transmissionFactor\":0.9},\"KHR_materials_ior\":{\"ior\":1.5}".into(),
+        );
+    }
+    if !exts.is_empty() {
+        extra.push(format!("\"extensions\":{{{}}}", exts.join(",")));
+    }
+    if m.double_sided {
+        extra.push("\"doubleSided\":true".into());
+    }
+    let mut s = format!("{{\"name\":\"{}\",\"pbrMetallicRoughness\":{{{}}}", esc(&m.key), pbr.join(","));
+    for x in extra {
+        s.push(',');
+        s += &x;
+    }
+    s.push('}');
+    (s, ext_used)
+}
+
+/// Serialize the model to GLB bytes.
+pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
+    let mut bin = Bin { data: Vec::new(), views: Vec::new() };
+    let mut accessors: Vec<String> = Vec::new();
+    let mut meshes: Vec<String> = Vec::new();
+    let mut nodes: Vec<String> = Vec::new();
+    // materials and textures
+    let mut textures: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut img_views: Vec<usize> = Vec::new();
+    let mut mats = Vec::new();
+    let mut ext_used: Vec<&'static str> = Vec::new();
+    let ao = model.lightmap.as_ref().map(|lm| {
+        let v = bin.push(&crate::tex::png_grey(&lm.ao, lm.res, lm.res), None);
+        img_views.push(v);
+        textures.push((img_views.len() - 1, Vec::new()));
+        textures.len() - 1
+    });
+    for (i, m) in model.mats.iter().enumerate() {
+        let t = texs.get(i).and_then(|t| t.as_ref());
+        let (s, e) = mat_json(m, t, ao, &mut textures, &mut img_views, &mut bin);
+        mats.push(s);
+        for x in e {
+            if !ext_used.contains(&x) {
+                ext_used.push(x);
+            }
+        }
+    }
+    let has_nrm_map: Vec<bool> = (0..model.mats.len()).map(|i| texs.get(i).is_some_and(|t| t.is_some())).collect();
+    // meshes
+    let mut mesh_of_node = vec![None; model.nodes.len()];
+    for (ni, n) in model.nodes.iter().enumerate() {
+        let mut prims = Vec::new();
+        for (pi, p) in n.prims.iter().enumerate() {
+            let m = &p.mesh;
+            if m.idx.is_empty() {
+                continue;
+            }
+            let mut mn = [f32::MAX; 3];
+            let mut mx = [f32::MIN; 3];
+            for q in &m.pos {
+                for (k, v) in [q.x, q.y, q.z].into_iter().enumerate() {
+                    mn[k] = mn[k].min(v);
+                    mx[k] = mx[k].max(v);
+                }
+            }
+            let pv = bin.push(&f32s(m.pos.iter().flat_map(|p| [p.x, p.y, p.z])), Some(34962));
+            accessors.push(format!(
+                "{{\"bufferView\":{pv},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\",\"min\":[{},{},{}],\"max\":[{},{},{}]}}",
+                m.pos.len(),
+                fnum(mn[0]),
+                fnum(mn[1]),
+                fnum(mn[2]),
+                fnum(mx[0]),
+                fnum(mx[1]),
+                fnum(mx[2])
+            ));
+            let a_pos = accessors.len() - 1;
+            let nv = bin.push(
+                &f32s(m.nrm.iter().flat_map(|n| {
+                    let n = n.norm();
+                    [n.x, n.y, n.z]
+                })),
+                Some(34962),
+            );
+            accessors.push(format!(
+                "{{\"bufferView\":{nv},\"componentType\":5126,\"count\":{},\"type\":\"VEC3\"}}",
+                m.nrm.len()
+            ));
+            let a_nrm = accessors.len() - 1;
+            let uvv = bin.push(&f32s(m.uv.iter().flat_map(|u| [u[0], -u[1]])), Some(34962));
+            accessors.push(format!(
+                "{{\"bufferView\":{uvv},\"componentType\":5126,\"count\":{},\"type\":\"VEC2\"}}",
+                m.uv.len()
+            ));
+            let a_uv = accessors.len() - 1;
+            let mut attrs = format!("\"POSITION\":{a_pos},\"NORMAL\":{a_nrm},\"TEXCOORD_0\":{a_uv}");
+            if let Some(uv2) =
+                model.lightmap.as_ref().and_then(|lm| lm.uv2.get(ni)?.get(pi)).filter(|u| u.len() == m.pos.len())
+            {
+                let v2 = bin.push(&f32s(uv2.iter().flat_map(|u| *u)), Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{v2},\"componentType\":5126,\"count\":{},\"type\":\"VEC2\"}}",
+                    uv2.len()
+                ));
+                attrs += &format!(",\"TEXCOORD_1\":{}", accessors.len() - 1);
+            }
+            if let Some(sk) = &n.skin {
+                let w = sk.weights_for(&m.pos);
+                let jb: Vec<u8> = w.iter().flat_map(|q| q.iter().flat_map(|x| x.0.to_le_bytes())).collect();
+                let jv = bin.push(&jb, Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{jv},\"componentType\":5123,\"count\":{},\"type\":\"VEC4\"}}",
+                    w.len()
+                ));
+                attrs += &format!(",\"JOINTS_0\":{}", accessors.len() - 1);
+                let wv = bin.push(&f32s(w.iter().flat_map(|q| q.map(|x| x.1))), Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{wv},\"componentType\":5126,\"count\":{},\"type\":\"VEC4\"}}",
+                    w.len()
+                ));
+                attrs += &format!(",\"WEIGHTS_0\":{}", accessors.len() - 1);
+            }
+            if has_nrm_map.get(p.mat).copied().unwrap_or(false) {
+                let t = super::tangents(m, true);
+                let tv = bin.push(&f32s(t.iter().flat_map(|t| *t)), Some(34962));
+                accessors.push(format!(
+                    "{{\"bufferView\":{tv},\"componentType\":5126,\"count\":{},\"type\":\"VEC4\"}}",
+                    t.len()
+                ));
+                attrs += &format!(",\"TANGENT\":{}", accessors.len() - 1);
+            }
+            let (ibytes, ctype) = if m.pos.len() <= 65535 {
+                (m.idx.iter().flat_map(|i| (*i as u16).to_le_bytes()).collect::<Vec<u8>>(), 5123)
+            } else {
+                (m.idx.iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>(), 5125)
+            };
+            let iv = bin.push(&ibytes, Some(34963));
+            accessors.push(format!(
+                "{{\"bufferView\":{iv},\"componentType\":{ctype},\"count\":{},\"type\":\"SCALAR\"}}",
+                m.idx.len()
+            ));
+            prims.push(format!(
+                "{{\"attributes\":{{{attrs}}},\"indices\":{},\"material\":{}}}",
+                accessors.len() - 1,
+                p.mat
+            ));
+        }
+        if !prims.is_empty() {
+            meshes.push(format!("{{\"name\":\"{}\",\"primitives\":[{}]}}", esc(&n.name), prims.join(",")));
+            mesh_of_node[ni] = Some(meshes.len() - 1);
+        }
+    }
+    // skeletons: joint nodes after the model nodes, children of their skinned node
+    let mut skins: Vec<String> = Vec::new();
+    let mut joint_nodes: Vec<String> = Vec::new();
+    let mut skin_of_node = vec![None; model.nodes.len()];
+    let mut anims: Vec<(&str, Vec<String>, Vec<String>)> = Vec::new();
+    let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, usize)> = Vec::new();
+    let mut joint_roots: Vec<Vec<String>> = vec![Vec::new(); model.nodes.len()];
+    for (ni, n) in model.nodes.iter().enumerate() {
+        let Some(sk) = &n.skin else { continue };
+        if mesh_of_node[ni].is_none() {
+            continue;
+        }
+        // LOD meshes of the same rig share the first skin (one skeleton for Unity)
+        if let Some(r) = rigs.iter().find(|r| crate::human::same_rig(r.0, sk) && (r.1 - n.pos).len() < 1e-4) {
+            skin_of_node[ni] = Some(r.2);
+            continue;
+        }
+        let base = model.nodes.len() + joint_nodes.len();
+        for (bi, b) in sk.bones.iter().enumerate() {
+            let t = match b.parent {
+                Some(p) => b.head - sk.bones[p].head,
+                None => b.head,
+            };
+            let kids: Vec<String> = sk
+                .bones
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.parent == Some(bi))
+                .map(|(k, _)| (base + k).to_string())
+                .collect();
+            let mut s =
+                format!("{{\"name\":\"{}\",\"translation\":[{},{},{}]", esc(&b.name), fnum(t.x), fnum(t.y), fnum(t.z));
+            if !kids.is_empty() {
+                s += &format!(",\"children\":[{}]", kids.join(","));
+            }
+            s.push('}');
+            joint_nodes.push(s);
+            if b.parent.is_none() {
+                joint_roots[ni].push((base + bi).to_string());
+            }
+        }
+        let ibm: Vec<f32> = sk
+            .bones
+            .iter()
+            .flat_map(|b| [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -b.head.x, -b.head.y, -b.head.z, 1.])
+            .collect();
+        let iv = bin.push(&f32s(ibm.into_iter()), None);
+        accessors.push(format!(
+            "{{\"bufferView\":{iv},\"componentType\":5126,\"count\":{},\"type\":\"MAT4\"}}",
+            sk.bones.len()
+        ));
+        let joints: Vec<String> = (0..sk.bones.len()).map(|k| (base + k).to_string()).collect();
+        skins.push(format!(
+            "{{\"name\":\"{}\",\"inverseBindMatrices\":{},\"skeleton\":{},\"joints\":[{}]}}",
+            esc(&n.name),
+            accessors.len() - 1,
+            joint_roots[ni].first().cloned().unwrap_or_else(|| base.to_string()),
+            joints.join(",")
+        ));
+        skin_of_node[ni] = Some(skins.len() - 1);
+        rigs.push((sk, n.pos, skins.len() - 1));
+        // built-in clips (Idle/Walk/Run) on the joints, merged by clip name over all rigs
+        for c in crate::anim::human_clips(sk) {
+            let tv = bin.push(&f32s(c.times.iter().copied()), None);
+            accessors.push(format!(
+                "{{\"bufferView\":{tv},\"componentType\":5126,\"count\":{},\"type\":\"SCALAR\",\"min\":[0],\"max\":[{}]}}",
+                c.times.len(),
+                fnum(c.duration())
+            ));
+            let ta = accessors.len() - 1;
+            let k = match anims.iter().position(|(n, _, _)| *n == c.name) {
+                Some(k) => k,
+                None => {
+                    anims.push((c.name, Vec::new(), Vec::new()));
+                    anims.len() - 1
+                }
+            };
+            for t in &c.tracks {
+                let Some(bi) = sk.bones.iter().position(|b| b.name == t.bone) else { continue };
+                let mut out = vec![(bin.push(&f32s(t.rot.iter().flat_map(|q| *q)), None), "VEC4", "rotation")];
+                if let Some(pos) = &t.pos {
+                    out.push((bin.push(&f32s(pos.iter().flat_map(|p| [p.x, p.y, p.z])), None), "VEC3", "translation"));
+                }
+                for (view, ty, path) in out {
+                    accessors.push(format!(
+                        "{{\"bufferView\":{view},\"componentType\":5126,\"count\":{},\"type\":\"{ty}\"}}",
+                        t.rot.len()
+                    ));
+                    let (_, samplers, channels) = &mut anims[k];
+                    samplers.push(format!(
+                        "{{\"input\":{ta},\"output\":{},\"interpolation\":\"LINEAR\"}}",
+                        accessors.len() - 1
+                    ));
+                    channels.push(format!(
+                        "{{\"sampler\":{},\"target\":{{\"node\":{},\"path\":\"{path}\"}}}}",
+                        samplers.len() - 1,
+                        base + bi
+                    ));
+                }
+            }
+        }
+    }
+    // nodes with hierarchy
+    let mut roots = Vec::new();
+    for (i, n) in model.nodes.iter().enumerate() {
+        let t = model.local_pos(i);
+        let mut s = format!("{{\"name\":\"{}\"", esc(&n.name));
+        if t.x != 0.0 || t.y != 0.0 || t.z != 0.0 {
+            s += &format!(",\"translation\":[{},{},{}]", fnum(t.x), fnum(t.y), fnum(t.z));
+        }
+        if let Some(m) = mesh_of_node[i] {
+            s += &format!(",\"mesh\":{m}");
+        }
+        if let Some(k) = skin_of_node[i] {
+            s += &format!(",\"skin\":{k}");
+        }
+        let mut kids: Vec<String> =
+            model.nodes.iter().enumerate().filter(|(_, c)| c.parent == Some(i)).map(|(k, _)| k.to_string()).collect();
+        kids.extend(joint_roots[i].iter().cloned());
+        if !kids.is_empty() {
+            s += &format!(",\"children\":[{}]", kids.join(","));
+        }
+        s.push('}');
+        nodes.push(s);
+        if n.parent.is_none() {
+            roots.push(i.to_string());
+        }
+    }
+    nodes.extend(joint_nodes);
+    while !bin.data.len().is_multiple_of(4) {
+        bin.data.push(0);
+    }
+    let mut j = String::with_capacity(4096);
+    j += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Wisply Forge\"}";
+    if !ext_used.is_empty() {
+        j += &format!(
+            ",\"extensionsUsed\":[{}]",
+            ext_used.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(",")
+        );
+    }
+    j += &format!(",\"scene\":0,\"scenes\":[{{\"name\":\"{}\",\"nodes\":[{}]}}]", esc(&model.name), roots.join(","));
+    j += &format!(",\"nodes\":[{}]", nodes.join(","));
+    if !meshes.is_empty() {
+        j += &format!(",\"meshes\":[{}]", meshes.join(","));
+    }
+    if !skins.is_empty() {
+        j += &format!(",\"skins\":[{}]", skins.join(","));
+    }
+    if !anims.is_empty() {
+        let list: Vec<String> = anims
+            .iter()
+            .map(|(n, s, c)| {
+                format!("{{\"name\":\"{n}\",\"samplers\":[{}],\"channels\":[{}]}}", s.join(","), c.join(","))
+            })
+            .collect();
+        j += &format!(",\"animations\":[{}]", list.join(","));
+    }
+    if !mats.is_empty() {
+        j += &format!(",\"materials\":[{}]", mats.join(","));
+    }
+    if !textures.is_empty() {
+        j += &format!(
+            ",\"textures\":[{}]",
+            textures.iter().map(|(img, _)| format!("{{\"sampler\":0,\"source\":{img}}}")).collect::<Vec<_>>().join(",")
+        );
+        j += &format!(
+            ",\"images\":[{}]",
+            img_views
+                .iter()
+                .map(|v| format!("{{\"bufferView\":{v},\"mimeType\":\"image/png\"}}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        j += ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}]";
+    }
+    if !accessors.is_empty() {
+        j += &format!(",\"accessors\":[{}]", accessors.join(","));
+    }
+    if !bin.views.is_empty() {
+        j += &format!(",\"bufferViews\":[{}]", bin.views.join(","));
+        j += &format!(",\"buffers\":[{{\"byteLength\":{}}}]", bin.data.len());
+    }
+    j.push('}');
+    let mut jb = j.into_bytes();
+    while !jb.len().is_multiple_of(4) {
+        jb.push(b' ');
+    }
+    let total = 12 + 8 + jb.len() + if bin.data.is_empty() { 0 } else { 8 + bin.data.len() };
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(jb.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&jb);
+    if !bin.data.is_empty() {
+        out.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"BIN\0");
+        out.extend_from_slice(&bin.data);
+    }
+    out
+}
+
+/// What the reader found in a GLB.
+#[derive(Debug, Default)]
+pub struct GlbInfo {
+    pub nodes: usize,
+    pub tris: usize,
+    pub mats: usize,
+    pub images: usize,
+    pub size: [f32; 3],
+    pub min: [f32; 3],
+    pub has_tangents: bool,
+    pub json: Option<J>,
+}
+
+fn u32le(b: &[u8], o: usize) -> Result<u32, String> {
+    b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).ok_or_else(|| "truncated".to_string())
+}
+
+/// Parse a GLB: header, JSON, BIN; checks that accessors fit their views; counts triangles and
+/// computes the world bounds from the POSITION min/max and node translations.
+pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
+    if b.get(0..4) != Some(b"glTF") || u32le(b, 4)? != 2 {
+        return Err("not a glTF 2 binary".into());
+    }
+    if u32le(b, 8)? as usize != b.len() {
+        return Err("length mismatch".into());
+    }
+    let jl = u32le(b, 12)? as usize;
+    if b.get(16..20) != Some(b"JSON") {
+        return Err("no JSON chunk".into());
+    }
+    let js = std::str::from_utf8(b.get(20..20 + jl).ok_or("truncated json")?).map_err(|e| e.to_string())?;
+    let j = json::parse(js)?;
+    let mut bin: &[u8] = &[];
+    if 20 + jl < b.len() {
+        let bl = u32le(b, 20 + jl)? as usize;
+        if b.get(24 + jl..28 + jl) != Some(b"BIN\0") {
+            return Err("no BIN chunk".into());
+        }
+        bin = b.get(28 + jl..28 + jl + bl).ok_or("truncated bin")?;
+    }
+    let views = j.get("bufferViews").map(|v| v.arr()).unwrap_or(&[]);
+    let accs = j.get("accessors").map(|v| v.arr()).unwrap_or(&[]);
+    for v in views {
+        let end = v.get("byteOffset").map(|x| x.num()).unwrap_or(0.0) as usize
+            + v.get("byteLength").map(|x| x.num()).unwrap_or(0.0) as usize;
+        if end > bin.len() {
+            return Err("bufferView out of range".into());
+        }
+    }
+    let comp = |t: &str| match t {
+        "SCALAR" => 1,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => 16,
+    };
+    for a in accs {
+        let v = &views[a.get("bufferView").map(|x| x.num()).unwrap_or(0.0) as usize];
+        let size = match a.get("componentType").map(|x| x.num() as u32).unwrap_or(0) {
+            5120 | 5121 => 1,
+            5122 | 5123 => 2,
+            _ => 4,
+        };
+        let need = a.get("count").map(|x| x.num()).unwrap_or(0.0) as usize
+            * comp(a.get("type").map(|x| x.str()).unwrap_or(""))
+            * size;
+        if need > v.get("byteLength").map(|x| x.num()).unwrap_or(0.0) as usize {
+            return Err("accessor larger than its bufferView".into());
+        }
+    }
+    let nodes = j.get("nodes").map(|v| v.arr()).unwrap_or(&[]);
+    let meshes = j.get("meshes").map(|v| v.arr()).unwrap_or(&[]);
+    // world translation per node (parents first)
+    let mut parent = vec![None; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        for c in n.get("children").map(|v| v.arr()).unwrap_or(&[]) {
+            parent[c.num() as usize] = Some(i);
+        }
+    }
+    let local = |i: usize| -> [f32; 3] {
+        let t = nodes[i].get("translation").map(|v| v.arr()).unwrap_or(&[]);
+        if t.len() == 3 { [t[0].num() as f32, t[1].num() as f32, t[2].num() as f32] } else { [0.0; 3] }
+    };
+    let mut info = GlbInfo { nodes: nodes.len(), ..Default::default() };
+    let mut mn = [f32::MAX; 3];
+    let mut mx = [f32::MIN; 3];
+    for (i, n) in nodes.iter().enumerate() {
+        let mut w = local(i);
+        let mut p = parent[i];
+        while let Some(q) = p {
+            let l = local(q);
+            for k in 0..3 {
+                w[k] += l[k];
+            }
+            p = parent[q];
+        }
+        let Some(mi) = n.get("mesh") else { continue };
+        for pr in meshes[mi.num() as usize].get("primitives").map(|v| v.arr()).unwrap_or(&[]) {
+            let ia = &accs[pr.get("indices").map(|x| x.num()).unwrap_or(0.0) as usize];
+            info.tris += ia.get("count").map(|x| x.num()).unwrap_or(0.0) as usize / 3;
+            let attrs = pr.get("attributes");
+            info.has_tangents |= attrs.and_then(|a| a.get("TANGENT")).is_some();
+            let pa = &accs[attrs.and_then(|a| a.get("POSITION")).map(|x| x.num()).unwrap_or(0.0) as usize];
+            let (amn, amx) =
+                (pa.get("min").map(|v| v.arr()).unwrap_or(&[]), pa.get("max").map(|v| v.arr()).unwrap_or(&[]));
+            if amn.len() == 3 && amx.len() == 3 {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(amn[k].num() as f32 + w[k]);
+                    mx[k] = mx[k].max(amx[k].num() as f32 + w[k]);
+                }
+            }
+        }
+    }
+    if info.tris > 0 {
+        info.size = [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]];
+        info.min = mn;
+    }
+    info.mats = j.len_of("materials");
+    info.images = j.len_of("images");
+    info.json = Some(j);
+    Ok(info)
+}

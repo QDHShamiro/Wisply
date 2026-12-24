@@ -37,6 +37,11 @@ están en el [README en inglés](../../README.md#the-numbers).
 
 Dale a tu IA el enlace a esta página y dile *«configúralo»*. Ejecuta la línea de tu sistema. También puedes hacerlo tú:
 
+**Windows, como una app normal:** descarga
+[Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) y ábrelo. Al
+terminar se abre la ventana; después pulsa la tecla Windows y escribe *Wisply*. Se actualiza solo. El archivo no tiene
+firma de pago, así que Windows puede preguntar una vez: *Más información* y luego *Ejecutar de todas formas*.
+
 **Windows** (PowerShell o Git Bash)
 
 ```

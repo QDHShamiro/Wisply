@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -14,7 +14,8 @@ const KEY_NAME: &str = "GEMINI_API_KEY";
 const KEY_FILE: [&str; 3] = [".config", "watch", ".env"];
 const CLOUD_WAIT: Duration = Duration::from_secs(120);
 const LOCAL_WAIT: Duration = Duration::from_secs(600);
-const GEMINI_GAP: Duration = Duration::from_secs(7);
+const MINUTE: Duration = Duration::from_secs(60);
+const TURNS_KEPT: usize = 32;
 pub const ANSWER_TOKENS: u32 = 1500;
 const TEMPERATURE: f64 = 0.2;
 const DETAIL_CHARS: usize = 200;
@@ -23,7 +24,32 @@ const BUSY: [u16; 5] = [429, 500, 502, 503, 504];
 
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
-static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static LINES: LazyLock<Mutex<Lines>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+type Lines = HashMap<String, Line>;
+
+/// The calls to one service: when they started or will start, and until when it takes no more.
+#[derive(Default)]
+struct Line {
+    turns: VecDeque<Instant>,
+    shut: Option<Instant>,
+}
+
+impl Line {
+    /// The next moment that leaves at most `most` starts within `span`.
+    fn free(&self, most: usize, span: Duration, now: Instant) -> Instant {
+        let nth = self.turns.len().checked_sub(most.max(1)).and_then(|i| self.turns.get(i));
+        nth.map_or(now, |at| (*at + span).max(now))
+    }
+
+    /// Taken at once, so that calls side by side do not get the same moment.
+    fn take(&mut self, turn: Instant) {
+        self.turns.push_back(turn);
+        if self.turns.len() > TURNS_KEPT {
+            self.turns.pop_front();
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Provider {
@@ -123,17 +149,48 @@ fn wait_gap(link: &str, gap: Duration) {
     if gap.is_zero() {
         return;
     }
-    let left = LAST.lock().ok().and_then(|m| m.get(link).map(|at| gap.saturating_sub(at.elapsed())));
-    if let Some(left) = left.filter(|l| !l.is_zero()) {
-        std::thread::sleep(left);
-    }
-    if let Ok(mut m) = LAST.lock() {
-        m.insert(link.to_string(), Instant::now());
-    }
+    let now = Instant::now();
+    let Ok(turn) = LINES.lock().map(|mut m| {
+        let line = m.entry(link.to_string()).or_default();
+        let turn = line.free(1, gap, now);
+        line.take(turn);
+        turn
+    }) else {
+        return;
+    };
+    std::thread::sleep(turn.saturating_duration_since(now));
 }
 
-pub fn wait_turn() {
-    wait_gap("gemini", GEMINI_GAP);
+/// Waits for a turn at one of these services and gives its place in the list: the first one that is free now, else the
+/// one that is free soonest. Each takes `most` calls a minute. `None` when none is free within `patience`.
+pub fn wait_first(names: &[String], most: usize, patience: Duration) -> Option<usize> {
+    let now = Instant::now();
+    let (at, turn) = LINES.lock().ok().and_then(|mut m| first_turn(&mut m, names, most, patience, now))?;
+    std::thread::sleep(turn.saturating_duration_since(now));
+    Some(at)
+}
+
+fn first_turn(
+    lines: &mut Lines,
+    names: &[String],
+    most: usize,
+    patience: Duration,
+    now: Instant,
+) -> Option<(usize, Instant)> {
+    let free = |name: &String| lines.get(name).map_or(now, |l| l.free(most, MINUTE, now).max(l.shut.unwrap_or(now)));
+    let (turn, at) = names.iter().enumerate().map(|(i, name)| (free(name), i)).min()?;
+    if turn > now + patience {
+        return None;
+    }
+    lines.entry(names[at].clone()).or_default().take(turn);
+    Some((at, turn))
+}
+
+/// Leaves a service alone for a while: it has said that it takes no more.
+pub fn shut(name: &str, pause: Duration) {
+    if let Ok(mut m) = LINES.lock() {
+        m.entry(name.to_string()).or_default().shut = Some(Instant::now() + pause);
+    }
 }
 
 pub fn answer_text(raw: &str) -> String {
@@ -252,6 +309,31 @@ mod tests {
         assert!(!api.local && near.local);
         let gem = Provider { link: "gemini".into(), model: "m".into(), ..Provider::default() };
         assert!(!gem.local && gem.name() == "Gemini m");
+    }
+
+    #[test]
+    fn calls_side_by_side_go_to_the_service_that_is_free() {
+        let now = Instant::now();
+        let names = ["a".to_string(), "b".to_string()];
+        let mut lines = Lines::new();
+        let mut next = |at| first_turn(&mut lines, &names, 2, MINUTE * 2, at);
+        let burst: Vec<_> = (0..4).map(|_| next(now)).collect();
+        assert_eq!(burst, vec![Some((0, now)), Some((0, now)), Some((1, now)), Some((1, now))]);
+        assert_eq!(next(now), Some((0, now + MINUTE)), "a third call within the minute waits");
+        assert_eq!(next(now + MINUTE), Some((0, now + MINUTE)));
+        lines.entry("a".into()).or_default().shut = Some(now + MINUTE * 9);
+        assert_eq!(first_turn(&mut lines, &names[..1], 2, MINUTE, now), None, "nobody waits for a used up service");
+    }
+
+    #[test]
+    fn a_gap_is_kept_between_calls_that_come_at_once() {
+        let (now, gap) = (Instant::now(), Duration::from_secs(7));
+        let mut line = Line::default();
+        for i in 0..3 {
+            let turn = line.free(1, gap, now);
+            assert_eq!(turn, now + gap * i);
+            line.take(turn);
+        }
     }
 
     #[test]

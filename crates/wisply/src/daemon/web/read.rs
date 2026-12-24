@@ -34,7 +34,6 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| re(r"```[\s\S]*?```|`[^`\n]*`"))
 static LINK: LazyLock<Regex> = LazyLock::new(|| re(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)"));
 static FOOT: LazyLock<Regex> = LazyLock::new(|| re(r"\[\^[^\]]+\](:?)"));
 static PARA: LazyLock<Regex> = LazyLock::new(|| re(r"\n\s*\n"));
-static OUT_LINK: LazyLock<Regex> = LazyLock::new(|| re(r"\]\((https?://[^)\s]+)\)"));
 const HEAD_CHARS: usize = 60_000;
 static GATE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<title>\s*({})", super::reserve::GATE_TITLES)));
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
@@ -189,7 +188,6 @@ fn browser(d: &Daemon, ctx: &mut Ctx, url: &str, c: &Call, chars: usize, why: &s
 pub struct Fetched {
     pub title: String,
     pub text: String,
-    pub links: Vec<String>,
     pub place: String,
     pub head: String,
 }
@@ -199,13 +197,7 @@ pub fn fetch_page(url: &str) -> Result<Fetched, Fail> {
     if gated(&got) {
         return Err(Fail::new("the site showed a bot check"));
     }
-    let empty = |text: String, place: String| Fetched {
-        title: String::new(),
-        text,
-        links: Vec::new(),
-        place,
-        head: String::new(),
-    };
+    let empty = |text: String, place: String| Fetched { title: String::new(), text, place, head: String::new() };
     if got.raw.starts_with(b"%PDF-") || got.ctype.contains("pdf") || bare(&got.place).ends_with(".pdf") {
         return Ok(empty(pdf_text(&got.raw)?.0, got.place));
     }
@@ -217,9 +209,12 @@ pub fn fetch_page(url: &str) -> Result<Fetched, Fail> {
         return Err(Fail::new(format!("not a text page ({})", got.ctype.split(';').next().unwrap_or(""))));
     }
     let (title, md) = html::convert(&body, &got.place);
-    let links = OUT_LINK.captures_iter(&md).map(|m| m[1].to_string()).collect();
     let head = body.chars().take(HEAD_CHARS).collect();
-    Ok(Fetched { title, text: plain_links(&md), links, place: got.place, head })
+    Ok(Fetched { title, text: plain_links(&md), place: got.place, head })
+}
+
+pub fn html_text(html: &str, base: &str) -> String {
+    plain_links(&html::convert(html, base).1)
 }
 
 pub fn browser_js(d: &Daemon, ctx: &mut Ctx, url: &str, code: &str) -> Result<String, Fail> {

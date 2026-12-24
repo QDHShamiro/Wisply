@@ -1,0 +1,9 @@
+model table
+let h = 0.75
+part top mat=walnut
+  box 1.2 0.04 0.7 at 0 h-0.02 0 round 0.008
+part apron mat=walnut
+  box 1.06 0.08 0.02 at 0 h-0.08 0.29 mirror z
+  box 0.02 0.08 0.56 at 0.55 h-0.08 0 mirror x
+part legs mat=walnut round 0.004
+  box 0.05 h-0.04 0.05 at 0.55 (h-0.04)/2 0.3 mirror xz

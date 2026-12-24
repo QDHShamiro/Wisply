@@ -33,7 +33,7 @@ fn tags_for(kind: &str) -> &'static [&'static str] {
 
 pub fn git_info(root: &Path) -> Value {
     let git = |args: &[&str]| -> Option<String> {
-        let o = measure::quiet(&mut std::process::Command::new("git")).arg("-C").arg(root).args(args).output().ok()?;
+        let o = measure::quiet(&mut wisply_core::git()).arg("-C").arg(root).args(args).output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     let Some(top) = git(&["rev-parse", "--show-toplevel"]) else { return json!({"repo": false}) };

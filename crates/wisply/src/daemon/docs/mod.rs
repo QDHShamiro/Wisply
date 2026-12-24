@@ -18,8 +18,10 @@ use wisply_core::{Call, Fail};
 
 use super::ctx::Ctx;
 use super::{Daemon, web};
-use find::{Kind, Lib, Stores};
+use find::{Lib, Stores};
 use parts::Part;
+
+pub use find::{Kind, project_kind};
 
 const USAGE: &str = "wisply docs axum \"read a json body\"";
 /// An answer without `--max`.

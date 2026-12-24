@@ -64,7 +64,8 @@ const PAGE_BUNDLE: &str = concat!(
 pub const DEFUDDLE: &str = include_str!("../../../extension/defuddle.js");
 #[cfg(windows)]
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
-     --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=document-user-activation-required";
+     --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=document-user-activation-required \
+     --disable-gpu-compositing";
 
 const PAGE_REC: &str = include_str!("../../../extension/page-rec.js");
 const MAX_TABS: usize = 24;
@@ -164,6 +165,7 @@ impl Ui {
                 let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "download".into());
                 let _ = fs::create_dir_all(&folder);
                 *path = folder.join(name);
+                started.fetching.fetch_add(1, SeqCst);
                 page::lock(&started.downloads).push(format!("started {} ({})", path.display(), url::short(&from, 60)));
                 true
             })
@@ -171,6 +173,7 @@ impl Ui {
                 let name = path.map(|p| p.display().to_string()).unwrap_or_default();
                 let line = if ok { format!("done {name}") } else { format!("failed {name}") };
                 page::lock(&done.downloads).push(line);
+                done.fetching.fetch_sub(1, SeqCst);
                 if ok {
                     done.note(format!("download done: {name}"));
                 }
@@ -290,7 +293,7 @@ impl Ui {
                     self.browser.drop_tab(id);
                 }
             }
-            Ev::Close { tab } => {
+            Ev::Close { tab } | Ev::Sleep { tab } => {
                 #[cfg(windows)]
                 engine::answer(tab, false, None);
                 #[cfg(not(windows))]
