@@ -7,6 +7,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
+  again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
+
+### Fixed
+
+- `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it
+  works like `watch`. It used to stop with "needs the ref of a video".
+- `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
+- `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
+
 ## [6.1.1] - 2026-12-23
 
 ### Added

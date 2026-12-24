@@ -201,7 +201,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "grep" => super::grep::run(d, ctx, c),
         "squeeze" => super::squeeze::run(d, ctx, c),
         "voice" => voice(d, c),
-        "frames" if c.on("audio") => media::run(d, ctx, c),
+        "frames" if c.on("audio") || media::elsewhere(c) => media::run(d, ctx, c),
         "shot" if c.on("ask") => media::ask_shot(d, ctx, c),
         "shot" if c.on("seconds") => desk::run(d, ctx, c, None),
         "wait" if waits_on_app(ctx, c) => desk::run(d, ctx, c, None),

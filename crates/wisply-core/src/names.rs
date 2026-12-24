@@ -195,7 +195,10 @@ pub fn same(name: &str) -> Option<&'static str> {
 
 /// Whether a word is a command, by its own name or by another one that Wisply understands.
 pub fn is_command(name: &str) -> bool {
-    built_later(name) || same(name).is_some() || crate::args::SAME.iter().any(|(from, _)| *from == name)
+    built_later(name)
+        || same(name).is_some()
+        || crate::args::SAME.iter().any(|(from, _)| *from == name)
+        || crate::args::PLAN.contains(&name)
 }
 
 pub fn unknown(name: &str) -> Fail {

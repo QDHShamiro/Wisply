@@ -108,7 +108,8 @@ const GUESS: &[(&str, &str)] = &[
     ("pin", "pins add <id> (pin a note) or remember \"rule\" --kind rule --pin"),
     ("links", "text --links (the page text with its links) or snap -f \"word\""),
     ("browsers", "browser list (every known browser and where it is)"),
-    ("usage", "tokens (what this session used) or statusline (limits in the status line)"),
+    ("game", "pc game (whether a game is running and what it changes)"),
+    ("media", "snap --media (videos and pictures of the page) or watch <link|file>"),
     ("vault", "login list (the saved sign-ins)"),
     ("tresor", "login list (the saved sign-ins)"),
 ];
@@ -191,7 +192,7 @@ mod tests {
         assert!(guess("pin").is_some_and(|h| h.starts_with("pins add")));
         assert!(guess("links").is_some_and(|h| h.starts_with("text --links")));
         assert!(guess("browsers").is_some_and(|h| h.starts_with("browser list")));
-        assert!(guess("Usage").is_some_and(|h| h.starts_with("tokens")));
+        assert!(guess("Game").is_some_and(|h| h.starts_with("pc game")));
         assert_eq!(guess("hear"), None);
         assert_eq!(guess("snap"), None);
     }

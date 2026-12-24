@@ -35,6 +35,31 @@ pub(super) fn keep(home: &Path, input: &Value, now: u64) {
     }
 }
 
+fn away(s: u64) -> String {
+    match (s / 86_400, s / 3600 % 24, s / 60 % 60) {
+        (0, 0, m) => format!("{m} min"),
+        (0, h, m) => format!("{h} h {m} min"),
+        (d, h, _) => format!("{d} d {h} h"),
+    }
+}
+
+/// Every window with its percentage and when it starts again, none when Claude Code never told it.
+pub fn line(home: &Path, now: u64) -> Option<String> {
+    let v = stored(home);
+    let part = |(key, name): (&str, &str)| {
+        let w = v["limits"].get(key)?;
+        let (pct, at) = (w["used_percentage"].as_f64()?, w["resets_at"].as_f64().unwrap_or(0.0) as u64);
+        Some(match at {
+            0 => format!("{name} {pct:.0} % used"),
+            at if at <= now => format!("{name} 0 % used, just started again"),
+            at => format!("{name} {pct:.0} % used, starts again in {}", away(at - now)),
+        })
+    };
+    let parts: Vec<String> = WINDOWS.into_iter().zip(["5 hours", "week"]).filter_map(part).collect();
+    let age = away(now.saturating_sub(v["at"].as_u64()?));
+    (!parts.is_empty()).then(|| format!("plan | {} | told by Claude Code {age} ago", parts.join(" | ")))
+}
+
 /// None when Claude Code never told it. A window that has started again since counts as empty.
 pub fn usage(home: &Path, now: u64) -> Option<Usage> {
     let v = stored(home);
@@ -65,6 +90,14 @@ mod tests {
         keep(&home, &input, 100);
         assert_eq!(usage(&home, 130), Some(Usage { pct: 91.5, age: 30 }));
         assert_eq!(usage(&home, 600).map(|u| u.pct), Some(40.0));
+        assert_eq!(
+            line(&home, 400).unwrap(),
+            "plan | 5 hours 92 % used, starts again in 1 min | week 40 % used, starts again in 2 h 23 min | told by \
+             Claude Code 5 min ago"
+        );
+        assert!(line(&home, 600).unwrap().contains("5 hours 0 % used, just started again"));
+        assert_eq!(line(&home.join("none"), 600), None);
+        assert_eq!(away(200_000), "2 d 7 h");
         let _ = fs::remove_dir_all(&home);
     }
 }

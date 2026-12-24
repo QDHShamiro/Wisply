@@ -172,6 +172,10 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.step("frames of a paused video", &["frames", &vref, "--count", "2", "--every", "400"], |o, e| {
         !e && o.contains(".jpg") && o.contains("did not move") && o.contains("not seekable")
     });
+    r.step("frames finds the video by itself", &["frames", "--count", "2", "--every", "300"], |o, e| {
+        !e && o.contains(".jpg") && o.contains("2 frames")
+    });
+    r.step("wait with a unit", &["wait", "200ms"], |o, e| !e && o.contains("ok (200 ms)"));
     r.step("frames --small", &["frames", &vref, "--count", "2", "--every", "400", "--small"], |o, e| {
         !e && o.contains("(756x")
     });

@@ -416,6 +416,11 @@ pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {
     if word == "claude" {
         return claude::run(&d.home, &c.pos[1..]);
     }
+    if word == "limits" {
+        return crate::statusline::limits::line(&d.home, super::memory::smart::epoch()).ok_or_else(|| {
+            Fail::hint("Claude Code has not told the plan limits yet", "wisply statusline on, then ask again")
+        });
+    }
     if word == "import" {
         return Ok(import::run(&d.home));
     }
