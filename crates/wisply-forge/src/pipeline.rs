@@ -468,11 +468,19 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     for (pi, part) in scene.parts.iter().enumerate() {
         let groups = &raws[pi];
         let mut by_mat: Vec<(usize, Raw)> = Vec::new();
+        let mut along: Vec<(usize, Vec<f32>)> = Vec::new();
         let mut any_sdf = false;
         for (bi, raw, is_sdf) in groups {
             any_sdf |= *is_sdf;
             let spec = part.bodies.get(*bi).and_then(|b| b.mat.clone()).unwrap_or_else(|| part.mat.clone());
             let mi = mat_index(&spec, &mut mats);
+            if !spec.fade.is_empty() {
+                let t = crate::fade::along(part, *bi, raw);
+                match along.iter_mut().find(|(m, _)| *m == mi) {
+                    Some((_, a)) => a.extend(t),
+                    None => along.push((mi, t)),
+                }
+            }
             match by_mat.iter_mut().find(|(m, _)| *m == mi) {
                 Some((_, r)) => r.append(raw),
                 None => by_mat.push((mi, raw.clone())),
@@ -482,13 +490,21 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         for (_, r) in &by_mat {
             b = b.union(&r.bounds());
         }
-        let closed = by_mat.iter().all(|(_, r)| r.is_closed());
+        let mut closed = by_mat.iter().all(|(_, r)| r.is_closed());
+        if !closed && part.bodies.iter().any(|b| b.op == Op::Sub && b.mat.is_some()) {
+            // cut faces of another colour: the colours close the shell together
+            let mut all = Raw::default();
+            by_mat.iter().for_each(|(_, r)| all.append(r));
+            all.weld();
+            closed = all.is_closed();
+        }
         let pos = part.pivot.unwrap_or_else(|| if b.is_empty() { V3::ZERO } else { b.center() });
-        let jobs: Vec<(usize, Raw)> = by_mat
+        let jobs: Vec<(usize, Raw, Option<Vec<f32>>)> = by_mat
             .into_iter()
             .map(|(mi, mut r)| {
                 r.transform(&Xf::translate(-pos));
-                (mi, r)
+                let a = along.iter_mut().find(|(m, _)| *m == mi).map(|(_, a)| std::mem::take(a));
+                (mi, r, a)
             })
             .collect();
         nodes.push((
@@ -515,7 +531,13 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                 };
                 n.prims = jobs
                     .into_par_iter()
-                    .map(|(mi, r)| Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, mats[mi].tile) })
+                    .map(|(mi, r, along)| {
+                        let mut mesh = mesh::finalize(&r, crease, mats[mi].tile);
+                        if let Some(a) = along {
+                            crate::fade::set_uv(&mut mesh, &r, &a);
+                        }
+                        Prim3 { mat: mi, mesh }
+                    })
                     .collect();
                 n
             })
@@ -825,7 +847,8 @@ fn overlaps(a: &Aabb, b: &Aabb) -> bool {
         && a.max.z >= b.min.z
 }
 
-fn compact(r: &mut Raw) {
+/// Drop the points no triangle uses.
+pub fn compact(r: &mut Raw) {
     let mut remap = vec![u32::MAX; r.pos.len()];
     let mut pos = Vec::new();
     for t in r.tri.iter_mut() {

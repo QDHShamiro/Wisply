@@ -33,6 +33,11 @@ const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
     "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph", "creature",
 ];
+/// Settings of a body: `sweep ".." path ".." smooth mat=brass` ends the options of the shape.
+const MOD_KEYS: &[&str] = &[
+    "mat", "parent", "detail", "seg", "taper", "subd", "round", "bevel", "blend", "tint", "wear", "dirt", "age",
+    "rough", "metal", "emit", "tex", "color",
+];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
 fn is_keyword(s: &str) -> bool {
@@ -47,7 +52,7 @@ fn strip_comment(line: &str) -> &str {
         match b[i] {
             b'"' => in_str = !in_str,
             b'#' if !in_str => {
-                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b':');
+                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b':' | b'>');
                 let hex = b[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
                 let after = b.get(i + 1 + hex).copied();
                 let ends = after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != b'_');
@@ -144,6 +149,23 @@ fn tokenize(text: &str) -> Vec<Tok> {
         }
     }
     toks
+}
+
+/// `sweep "circle 0.01" mat=brass path "..." smooth`: settings between the options of the shape move behind them.
+fn shape_first(l: &Line, k: usize) -> Line {
+    let mut l2 = l.clone();
+    let rest = l2.toks.split_off((k + 1).min(l2.toks.len()));
+    let own = |t: &Tok| {
+        t.s.starts_with('"')
+            || t.s.contains('=')
+            || matches!(t.s.to_ascii_lowercase().as_str(), "path" | "smooth" | "closed")
+    };
+    let end = rest.iter().position(|t| !own(t)).unwrap_or(rest.len());
+    let set = |t: &Tok| t.s.split_once('=').is_some_and(|(k, _)| MOD_KEYS.contains(&k));
+    l2.toks.extend(rest[..end].iter().filter(|t| !set(t)).cloned());
+    l2.toks.extend(rest[..end].iter().filter(|t| set(t)).cloned());
+    l2.toks.extend(rest[end..].iter().cloned());
+    l2
 }
 
 /// Common synonyms -> canonical words (whole words only).
@@ -260,7 +282,7 @@ fn split_commas(toks: Vec<Tok>) -> Vec<Tok> {
     out
 }
 
-fn canon_toks(toks: &mut [Tok]) {
+fn canon_toks(toks: &mut [Tok], own: &HashSet<String>) {
     for i in 0..toks.len() {
         let prev = if i > 0 { toks[i - 1].s.to_ascii_lowercase() } else { String::new() };
         if matches!(prev.as_str(), "let" | "def" | "set" | "part" | "model") {
@@ -270,7 +292,7 @@ fn canon_toks(toks: &mut [Tok]) {
             continue;
         }
         let low = toks[i].s.to_ascii_lowercase();
-        if let Some(c) = synonym(&low) {
+        if let Some(c) = synonym(&low).filter(|_| !own.contains(&toks[i].s)) {
             toks[i].s = c.to_string();
             continue;
         }
@@ -302,6 +324,12 @@ fn canon_toks(toks: &mut [Tok]) {
 
 fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
+    // `def pipe(r)`: from then on `pipe` is the own shape, not another word for `tube`
+    let def_name = |s: &str| {
+        let s = s.trim_start().strip_prefix("def ")?.trim_start();
+        Some(s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?.to_string())
+    };
+    let own: HashSet<String> = text.lines().filter_map(def_name).collect();
     for (n, raw) in text.lines().enumerate() {
         let body = strip_comment(raw);
         // a markdown code fence around pasted model text is not part of the model
@@ -312,7 +340,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         let mut toks = split_commas(tokenize(body));
         // `spin` and `turn` are kinds of a joint there, not shapes and modifiers
         if !(motion::is_line(&toks)) {
-            canon_toks(&mut toks);
+            canon_toks(&mut toks, &own);
         }
         if toks.is_empty() {
             continue;
@@ -377,7 +405,8 @@ struct Mods {
     subd: Option<u32>,
     mirror: u8,
     rep: Option<(u32, V3)>,
-    ring: Option<(u32, f32)>,
+    /// count, radius, axis (0 = x, 1 = y, 2 = z)
+    ring: Option<(u32, f32, u8)>,
     mat: Option<MatSpec>,
     mat_params: Vec<(String, Tok)>,
     blend: Option<f32>,
@@ -391,10 +420,15 @@ impl Mods {
         let s = Xf::scale(self.scale.unwrap_or(v3(1.0, 1.0, 1.0)));
         let rs = Xf::rot_xyz(self.rot).then(&s);
         let mut base: Vec<Xf> = match self.ring {
-            Some((n, r)) => (0..n.max(1))
+            Some((n, r, axis)) => (0..n.max(1))
                 .map(|i| {
                     let a = 360.0 * i as f32 / n.max(1) as f32;
-                    Xf::translate(self.at).then(&Xf::rot_y(-a)).then(&Xf::translate(v3(r, 0.0, 0.0))).then(&rs)
+                    let (turn, out) = match axis {
+                        0 => (Xf::rot_xyz(v3(a, 0.0, 0.0)), v3(0.0, r, 0.0)),
+                        1 => (Xf::rot_y(-a), v3(r, 0.0, 0.0)),
+                        _ => (Xf::rot_xyz(v3(0.0, 0.0, a)), v3(r, 0.0, 0.0)),
+                    };
+                    Xf::translate(self.at).then(&turn).then(&Xf::translate(out)).then(&rs)
                 })
                 .collect(),
             None => vec![Xf::translate(self.at).then(&rs)],
@@ -1531,6 +1565,9 @@ impl Interp<'_> {
         let l = if matches!(prim_name.as_str(), "gear" | "rack") {
             ordered = motion::gear_first(l, k);
             &ordered
+        } else if matches!(prim_name.as_str(), "sweep" | "cable" | "text" | "mesh") {
+            ordered = shape_first(l, k);
+            &ordered
         } else {
             l
         };
@@ -1592,7 +1629,8 @@ impl Interp<'_> {
         let mut copies = mods.copies();
         copies = cross(&self.part_outer, &copies);
         let cur = self.cur.unwrap_or(0);
-        let mut mat = mods.mat.clone().or_else(|| self.frames.iter().rev().find_map(|f| f.mat.clone()));
+        let outer = || self.frames.iter().rev().find_map(|f| f.mat.clone()).filter(|_| op == Op::Add);
+        let mut mat = mods.mat.clone().or_else(outer);
         if !mods.mat_params.is_empty() {
             let mut m = mat.clone().unwrap_or_else(|| self.scene.parts[cur].mat.clone());
             self.apply_mat_params(l, &mut m, &mods.mat_params)?;
@@ -1869,7 +1907,7 @@ impl Interp<'_> {
             } else if lw == "smooth" || lw == "closed" {
                 opts.insert(lw, ("1".into(), t));
                 i += 1;
-            } else if let Some((key, v)) = t.s.split_once('=').filter(|_| !is_keyword(&lw)) {
+            } else if let Some((key, v)) = t.s.split_once('=').filter(|(k, _)| !MOD_KEYS.contains(k)) {
                 opts.insert(key.to_ascii_lowercase(), (v.trim_matches('"').to_string(), t.clone()));
                 i += 1;
             } else {
@@ -2325,8 +2363,16 @@ impl Interp<'_> {
                     }
                     let n = self.copies(l, &toks[i + 1], "ring")?;
                     let r = self.num(l, &toks[i + 2])?;
-                    m.ring = Some((n, r));
                     i += 3;
+                    // around which axis: `ring 6 0.03 z` = the bolts of a wheel that turns around z
+                    let axis = toks.get(i).and_then(|t| match t.s.strip_prefix("axis=").unwrap_or(&t.s) {
+                        "x" => Some(0),
+                        "y" => Some(1),
+                        "z" => Some(2),
+                        _ => None,
+                    });
+                    i += axis.is_some() as usize;
+                    m.ring = Some((n, r, axis.unwrap_or(1)));
                 }
                 "mat" => {
                     let Some(v) = toks.get(i + 1) else {
@@ -2435,7 +2481,25 @@ impl Interp<'_> {
     fn apply_mat_params(&mut self, l: &Line, m: &mut MatSpec, params: &[(String, Tok)]) -> Res<()> {
         for (k, v) in params {
             match k.as_str() {
+                "tint" if v.s.contains('>') => {
+                    let names = v.s.trim_matches('"').split('>').filter(|s| !s.is_empty());
+                    let all: Option<Vec<[f32; 3]>> = names.map(parse_color).collect();
+                    let Some(all) = all.filter(|a| (2..=8).contains(&a.len())) else {
+                        let msg = format!("bad gradient '{}'", v.s);
+                        return Err(self.err(l, v, msg, "2 to 8 colours: tint=#b8863c>#7a3f74>#34549a"));
+                    };
+                    // a plain colour has no picture the gradient could be drawn into
+                    if let MatBase::Color(_) = m.base {
+                        m.base = MatBase::Preset { name: "plastic".into(), color: None };
+                    }
+                    if let MatBase::Preset { color, .. } = &mut m.base {
+                        *color = None;
+                    }
+                    m.tint = Some(all[all.len() / 2]);
+                    m.fade = all;
+                }
                 "tint" | "color" => {
+                    m.fade.clear();
                     let c = parse_color(v.s.trim_matches('"')).ok_or_else(|| {
                         self.err(l, v, format!("bad colour '{}'", v.s), "use #rrggbb or a name like red")
                     })?;

@@ -51,6 +51,42 @@ impl Gear {
             k => teeth(self.teeth, self.module as f64, k == Kind::Inner),
         }
     }
+    /// `spokes=n`: the openings between hub, rim and `n` spokes; none when there is no room for them.
+    pub fn pockets(&self, n: u32, bore: f32) -> Vec<Vec<[f32; 2]>> {
+        use std::f32::consts::PI;
+        let r = self.radius();
+        let out = r - 1.25 * self.module - (2.2 * self.module).max(0.06 * r);
+        let hub = (bore * 1.9).max(0.2 * r);
+        let step = PI / n as f32;
+        let wide = (0.13 * r).min(1.1 * hub * step.sin());
+        // half the opening as an angle, so that a spoke is equally wide all the way
+        let half = |q: f32| step - (wide / (2.0 * q)).asin();
+        if out - hub < 0.2 * r {
+            return Vec::new();
+        }
+        let soft = |q: f32, most: f32| (0.25 * (out - hub)).min(most * half(q) * q);
+        let (fo, fi) = (soft(out, 0.5), soft(hub, 0.9));
+        let at = |q: f32, a: f32| [q * a.cos(), q * a.sin()];
+        let round = |a: [f32; 2], c: [f32; 2], b: [f32; 2]| {
+            (0..=5).map(move |i| {
+                let k = i as f32 / 5.0;
+                [0, 1].map(|j| a[j] * (1.0 - k) * (1.0 - k) + c[j] * 2.0 * k * (1.0 - k) + b[j] * k * k)
+            })
+        };
+        // one side (angle > 0) from the middle of the rim to the middle of the hub, then its mirror image back
+        let (ao, ai) = (half(out), half(hub));
+        let mut side: Vec<[f32; 2]> = (0..6).map(|i| at(out, (ao - fo / out) * i as f32 / 6.0)).collect();
+        side.extend(round(at(out, ao - fo / out), at(out, ao), at(out - fo, half(out - fo))));
+        side.extend(round(at(hub + fi, half(hub + fi)), at(hub, ai), at(hub, ai - fi / hub)));
+        side.extend((0..3).rev().map(|i| at(hub, (ai - fi / hub) * i as f32 / 3.0)));
+        let back: Vec<[f32; 2]> = side[1..side.len() - 1].iter().rev().map(|p| [p[0], -p[1]]).collect();
+        side.extend(back);
+        let turned = |k: u32| {
+            let (s, c) = (step * (2 * k + 1) as f32).sin_cos();
+            side.iter().map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c]).collect()
+        };
+        (0..n).map(turned).collect()
+    }
 }
 
 fn inv(a: f64) -> f64 {

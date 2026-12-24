@@ -100,6 +100,11 @@ fn mat_json(
             "\"KHR_materials_transmission\":{\"transmissionFactor\":0.9},\"KHR_materials_ior\":{\"ior\":1.5}".into(),
         );
     }
+    if let Some(r) = m.preset.and_then(|p| p.coat()) {
+        ext_used.push("KHR_materials_clearcoat");
+        let r = fnum(r);
+        exts.push(format!("\"KHR_materials_clearcoat\":{{\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":{r}}}"));
+    }
     if !exts.is_empty() {
         extra.push(format!("\"extensions\":{{{}}}", exts.join(",")));
     }

@@ -19,6 +19,7 @@ pub mod exact;
 pub mod export;
 pub mod expr;
 pub mod extras;
+pub mod fade;
 pub mod film;
 pub mod gear;
 pub mod human;

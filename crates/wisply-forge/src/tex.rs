@@ -313,6 +313,9 @@ struct Params {
     wear: f32,
     dirt: f32,
     age: f32,
+    /// wood: growth rings on half a tile, open pores 0..1
+    rings: f32,
+    pores: f32,
 }
 
 fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
@@ -321,18 +324,29 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
     let tau = std::f32::consts::TAU;
     match k {
         Kind::Wood => {
-            // flat-sawn grain along u: thin dark latewood lines that fade into light earlywood,
-            // gently wandering, plus fine pores and a slow tone change along the board
-            let warp = z.fbm(u, v, 1, 2, 3, 1) * 1.6 + z.fbm(u, v, 2, 8, 2, 4) * 0.35;
-            let w = v * 18.0 + warp * 2.0;
-            let f = w - w.floor();
-            let late = (1.0 - smoothstep(0.0, 0.35, f)) * smoothstep(0.0, 0.04, f) + smoothstep(0.93, 1.0, f);
-            let pores = z.fbm(u, v, 2, 256, 2, 2);
-            let tone = z.fbm(u, v, 1, 4, 3, 5);
-            let g = clamp01(late * 0.6 + (pores - 0.5) * 0.35 + (tone - 0.5) * 0.5 + 0.15);
-            t.col = mix3(c1, c2, g);
-            t.h = 0.6 - late * 0.25 - (pores - 0.5) * 0.3;
-            t.rough = p.rough + late * 0.06;
+            // a board sawn flat from the trunk, grain along u: wide arched rings in the middle, narrow ones at
+            // the sides, each ring fading into its dark late wood; over that fibres and short open pores
+            let bend = 0.10 * (z.fbm(u, v, 1, 1, 2, 3) - 0.5);
+            let hill = 0.5 - 0.5 * (tau * (v + bend)).cos();
+            let phase =
+                p.rings * hill + (z.fbm(u, v, 1, 4, 2, 1) - 0.5) * 5.0 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.45;
+            let (ring, f) = (phase.floor(), phase - phase.floor());
+            let (dark, tint) = (z.cell(ring as i64, 1, 9), z.cell(ring as i64, 2, 9));
+            let late = smoothstep(0.25, 0.93, f).powf(1.6) * (1.0 - smoothstep(0.93, 1.0, f));
+            let fibre = z.fbm(u, v, 4, 128, 2, 4) - 0.5;
+            let hair = z.fbm(u, v, 16, 256, 1, 6) - 0.5;
+            let mut pore = 0.0;
+            if p.pores > 0.0 {
+                let early = 1.0 - smoothstep(0.0, 0.45, f);
+                pore = smoothstep(0.60, 0.85, z.fbm(u, v, 16, 256, 1, 7))
+                    * smoothstep(0.45, 0.75, z.fbm(u, v, 32, 256, 1, 8));
+                pore *= (0.3 + 0.7 * early) * p.pores;
+            }
+            let tone = z.fbm(u, v, 1, 4, 3, 5) - 0.5;
+            let g = 0.16 + late * (0.34 + 0.4 * dark) + fibre * 0.42 + hair * 0.16 + tone * 0.5 + (tint - 0.5) * 0.12;
+            t.col = mul3(mix3(c1, c2, g.clamp(0.0, 1.15)), 1.0 - 0.42 * pore);
+            t.h = 0.6 - pore * 0.35 - late * 0.04 + hair * 0.05;
+            t.rough = p.rough + late * 0.04 + pore * 0.15;
         }
         Kind::Bark => {
             let r = z.fbm(u, v, 4, 32, 3, 1);
@@ -355,10 +369,12 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             let lo = z.n(u, v, 4, 4, 2);
             let hi = z.n(u, v, 64, 2, 3);
             t.col = mul3(c1, 0.94 + 0.08 * lo + 0.04 * hi);
-            t.rough = p.rough + (lo - 0.5) * 0.15;
-            t.h = 0.5 + (hi - 0.5) * 0.2;
+            // cast iron is uneven, polished metal is smooth: dents would show in every reflection
+            let cast = smoothstep(0.35, 0.7, p.rough);
+            t.rough = p.rough + (lo - 0.5) * lerp(0.04, 0.15, cast);
+            t.h = 0.5 + (hi - 0.5) * 0.2 * cast;
             // patina in the low spots (copper, bronze)
-            let pat = smoothstep(0.62, 0.8, z.n(u, v, 8, 4, 4)) * p.wear.max(0.1);
+            let pat = smoothstep(0.62, 0.8, z.n(u, v, 8, 4, 4)) * p.wear * lerp(0.4, 1.0, cast);
             t.col = mix3(t.col, c2, pat);
             t.metal = 1.0 - pat;
             t.rough = lerp(t.rough, 0.85, pat);
@@ -646,8 +662,7 @@ fn post(t: &mut Texel, k: Kind, p: &Params, z: &Nz, u: f32, v: f32) {
 fn kind_bump(k: Kind) -> f32 {
     match k {
         Kind::Bark | Kind::Brick | Kind::Stone | Kind::Concrete => 6.0,
-        Kind::Wood
-        | Kind::Leather
+        Kind::Leather
         | Kind::Rusty
         | Kind::Tiles
         | Kind::Dough
@@ -656,6 +671,7 @@ fn kind_bump(k: Kind) -> f32 {
         | Kind::Pinstripe
         | Kind::Plaid
         | Kind::Moss => 3.5,
+        Kind::Wood => 1.4,
         Kind::Glass
         | Kind::Screen
         | Kind::ScreenOn
@@ -670,6 +686,12 @@ fn kind_bump(k: Kind) -> f32 {
 
 fn params(p: &Preset, m: &Material) -> Params {
     let spec = &m.spec;
+    let (rings, pores) = match p.name {
+        "oak" | "oak_old" | "driftwood" => (13.0, 1.0),
+        "walnut" | "mahogany" => (11.0, 0.7),
+        "plywood" => (10.0, 0.15),
+        _ => (11.0, 0.1),
+    };
     let mut c1 = p.c1;
     let mut c2 = p.c2;
     let main = match &spec.base {
@@ -695,6 +717,8 @@ fn params(p: &Preset, m: &Material) -> Params {
         wear: spec.wear.unwrap_or(p.wear),
         dirt: spec.dirt.unwrap_or(0.0),
         age: spec.age.unwrap_or(0.0),
+        rings,
+        pores,
     }
 }
 
@@ -702,6 +726,14 @@ fn params(p: &Preset, m: &Material) -> Params {
 fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
     let n = (m.spec.tex.clamp(64, 2048) as usize).next_power_of_two();
     let par = params(p, m);
+    let cols: Vec<Params> = (0..if m.spec.fade.is_empty() { 0 } else { n })
+        .map(|x| {
+            let c = crate::fade::colour(&m.spec.fade, (x as f32 + 0.5) / n as f32);
+            let mut one = m.clone();
+            one.spec.tint = Some(c);
+            params(p, &one)
+        })
+        .collect();
     let seed = (crate::math::fnv64(p.name.as_bytes()) & 0xff) as usize;
     let z = Nz { t: lattice(), seed };
     let mut base = vec![0u8; n * n * 4];
@@ -727,13 +759,14 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
             o_rest = or;
             h_rest = hr;
             e_rest = er;
-            let (par, z) = (&par, &z);
+            let (par, z, cols) = (&par, &z, &cols);
             s.spawn(move |_| {
                 let inv = 1.0 / n as f32;
                 for ry in 0..rows {
                     let v = (y0 + ry) as f32 * inv;
                     for x in 0..n {
                         let u = x as f32 * inv;
+                        let par = cols.get(x).unwrap_or(par);
                         let mut t = texel(p.kind, par, z, u, v);
                         post(&mut t, p.kind, par, z, u, v);
                         let i = ry * n + x;
