@@ -6,11 +6,10 @@ use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_core::stamp_secs;
+use wisply_core::{entry_meta, stamp_of, stamp_secs};
 
 use super::super::game;
 
@@ -175,13 +174,16 @@ fn read_all(todo: Vec<Todo>, threads: usize) -> Vec<(String, File)> {
     })
 }
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every transcript below `dir` with when it changed and how big it is.
+fn files(dir: &Path, out: &mut Vec<(PathBuf, (u64, u64))>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
         if e.file_type().is_ok_and(|t| t.is_dir()) {
             files(&path, out);
-        } else if path.extension().is_some_and(|x| x == "jsonl") {
-            out.push(path);
+        } else if path.extension().is_some_and(|x| x == "jsonl")
+            && let Some(stamp) = entry_meta(&e).as_ref().and_then(stamp_of)
+        {
+            out.push((path, stamp));
         }
     }
 }
@@ -199,17 +201,15 @@ pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
     let mut paths = Vec::new();
     files(&claude.join("projects"), &mut paths);
     let before = cache.len();
-    let there: HashSet<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let there: HashSet<String> = paths.iter().map(|(p, _)| p.to_string_lossy().into_owned()).collect();
     cache.retain(|path, _| there.contains(path));
     let gone = cache.len() != before;
     let (mut wanted, mut todo) = (Vec::new(), Vec::new());
-    for path in paths {
-        let Ok(meta) = path.metadata() else { continue };
-        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    for (path, (mtime, size)) in paths {
         if mtime < from {
             continue;
         }
-        let (key, size) = (path.to_string_lossy().into_owned(), meta.len());
+        let key = path.to_string_lossy().into_owned();
         if cache.get(&key).is_none_or(|f| f.size != size || f.mtime != mtime) {
             let file = cache.remove(&key).unwrap_or_default();
             todo.push(Todo { path, key: key.clone(), size, mtime, file });
