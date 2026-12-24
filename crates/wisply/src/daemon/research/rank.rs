@@ -27,6 +27,7 @@ const OFF_TOPIC: f64 = 0.65;
 const OTHER_YEAR: f64 = 0.75;
 const JUNK_COST: f64 = 0.35;
 const ASKING_COST: f64 = 0.2;
+const SHORT: usize = 140;
 
 static JUNK: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -42,6 +43,11 @@ static DEFINES: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(?:is|are|ist|sind|means|bezeichnet)\s+(?:an?|the|eine?|einer|der|die|das|ein)\b"));
 static PICTURE: LazyLock<Regex> =
     LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]|\[\s*[§↑¶#]?\s*\]|[§¶]\s?"));
+static LINK: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r#"!?\[([^\[\]]*)\]\((?:https?://|mailto:|#|\.{0,2}/|[\w./-]+\.(?:md|html?)\b)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)"#,
+    )
+});
 static SHORT_FORM: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?i)(?:^|[\s(])(?:e\.g|i\.e|etc|vs|no|nr|dr|mr|mrs|st|fig|approx|ca|bzw|z\.\s?b|d\.\s?h|u\.\s?a|abs|art|inc|ltd|\d{1,3}|[a-z])\.$",
@@ -130,7 +136,11 @@ impl<'a> Terms<'a> {
 
     fn topic(&self, seen: u64, dated: bool, package: bool) -> Vec<f64> {
         let year = if self.years.is_empty() || dated { 1.0 } else { OTHER_YEAR };
-        let known = |r: &Range<usize>| package || r.clone().all(|i| !self.words[i].subject || seen & (1 << i) != 0);
+        let count = |w: &Word| w.text.bytes().all(|b| b.is_ascii_digit());
+        let known = |r: &Range<usize>| {
+            let gone = || r.clone().filter(|i| seen & (1 << i) == 0).map(|i| &self.words[i]);
+            package || !gone().any(|w| w.subject) || gone().all(|w| w.subject || count(w))
+        };
         self.wordings.iter().map(|r| if known(r) { year } else { year * OFF_TOPIC }).collect()
     }
 
@@ -191,8 +201,7 @@ impl Doc {
         let mut para = String::new();
         let mut code: Option<Vec<&str>> = None;
         for line in page.text.lines() {
-            let t = line.trim();
-            if t.starts_with("```") {
+            if line.trim_start().starts_with("```") {
                 doc.close(&mut para, terms);
                 match code.take() {
                     Some(lines) => code_parts(&lines).into_iter().for_each(|c| doc.push(Kind::Code, c, terms)),
@@ -202,6 +211,12 @@ impl Doc {
             }
             if let Some(lines) = code.as_mut() {
                 lines.push(line.trim_end());
+                continue;
+            }
+            let t = PICTURE.replace_all(line.trim(), "");
+            let t = LINK.replace_all(&t, "$1");
+            let t = t.trim();
+            if t.starts_with(['{', '[']) && t.contains("\"@") {
                 continue;
             }
             let rest = t.trim_start_matches('#');
@@ -232,7 +247,7 @@ impl Doc {
         let seen =
             doc.units.iter().map(|u| u.mask).chain(doc.heads.iter().copied()).fold(terms.mask(&place), |a, b| a | b);
         let dated = doc.units.iter().any(|u| u.years) || terms.years.iter().any(|y| y.is_in(&place));
-        doc.topic = terms.topic(seen, dated, page.package);
+        doc.topic = terms.topic(seen, dated, page.package.is_some());
         doc
     }
 
@@ -247,7 +262,7 @@ impl Doc {
         let text = if kind == Kind::Code {
             text
         } else {
-            let text = PICTURE.replace_all(&text, "").replace("**", "").replace("__", "").replace("\\_", "_");
+            let text = text.replace("**", "").replace("__", "").replace("\\_", "_");
             let mut words: Vec<&str> = text.split_whitespace().collect();
             words.dedup_by(|a, b| a == b && a.len() > 3);
             words.join(" ")
@@ -335,7 +350,25 @@ impl Doc {
                 break;
             }
         }
+        for i in 0..out.len() {
+            let next = out.iter().map(|o| o.from).filter(|from| *from > out[i].from).min().unwrap_or(self.units.len());
+            out[i].to = self.longer(out[i], next, limit);
+        }
         out
+    }
+
+    fn longer(&self, w: Window, next: usize, limit: usize) -> usize {
+        let mut size: usize = self.units[w.from..=w.to].iter().map(|u| u.size + 1).sum();
+        let mut to = w.to;
+        while size < SHORT && to + 1 < next {
+            let (last, u) = (&self.units[to], &self.units[to + 1]);
+            if u.section != last.section || u.kind != last.kind || u.weak > 0.0 || size + u.size > limit {
+                break;
+            }
+            size += u.size + 1;
+            to += 1;
+        }
+        to
     }
 
     fn text(&self, w: Window, terms: &Terms, limit: usize) -> String {
@@ -431,7 +464,7 @@ impl<'a> Ranking<'a> {
             let p = &pages[page];
             let age = if q.fresh { freshness(p.date.as_deref(), year) } else { 1.0 };
             let seen = if p.snippet { 0.85 } else { 1.0 };
-            let wanted = if q.package && p.package { 0.3 } else { 0.0 };
+            let wanted = if q.package && p.package.is_some() { 0.3 } else { 0.0 };
             let trust = 0.75 + 0.25 * p.score / top + 0.15 * prior(&host_of(&p.url)) + wanted;
             let words = flat(&doc.text(w, &terms, WIDE)).split_whitespace().map(str::to_string).collect();
             found.push((Judged { page, score: w.score.max(0.0) * trust * age * seen, cover: w.cover }, words));
@@ -445,7 +478,7 @@ impl<'a> Ranking<'a> {
         let mut kept: Vec<HashSet<String>> = Vec::new();
         let mut per: HashMap<String, usize> = HashMap::new();
         for (j, words) in found {
-            let package = pages[j.page].package;
+            let package = pages[j.page].package.is_some();
             let n = per.entry(host_of(&pages[j.page].url)).or_default();
             let most = if package && q.package { PACKAGES } else { PER_DOMAIN };
             if *n >= most || (!package && kept.iter().any(|k| alike(k, &words))) {
@@ -519,6 +552,20 @@ mod tests {
     }
 
     #[test]
+    fn links_and_data_for_machines_stay_out_of_a_quote() {
+        let text = "{\"@context\":\"https://schema.org\",\"name\":\"toml crate for reading toml files. The toml crate.\"}\n\n\
+            The [toml](https://docs.rs/toml \"Docs. Here\") crate reads toml files, see [the guide](docs/guide.md#read) \
+            and call `[x](y)` for the rest of the reading rules.";
+        let q = question("rust crate for reading toml files");
+        let pages = [page("https://a.dev/toml", "Reading toml files in rust", text)];
+        let ranking = Ranking::new(&q, &pages, |_| 0.0);
+        assert_eq!(
+            ranking.quotes(0, 400, 2),
+            ["The toml crate reads toml files, see the guide and call `[x](y)` for the rest of the reading rules."]
+        );
+    }
+
+    #[test]
     fn the_passage_that_answers_wins_over_menus_and_talk() {
         let text = "- Home\n- Scheduler\n- Folia\n\nWe use cookies on this folia page.\n\n# Intro\n\nFolia is a fork of Paper. \
             It is fun.\n\n## Region scheduler\n\nUse the region scheduler to run a task at a location. \
@@ -563,6 +610,17 @@ mod tests {
         let new = page("https://b.com", "Ferien", "Die Herbstferien in Hessen beginnen 2026 am 5. Oktober.");
         let r = Ranking::new(&q, &[old, new], |_| 0.0);
         assert_eq!(r.order[0].page, 1);
+    }
+
+    #[test]
+    fn a_short_answer_takes_the_next_sentence_along() {
+        let text = "E0502 says you cannot borrow a value as mutable while it is borrowed. End the first use before. \
+            Then nothing overlaps any more and the compiler is happy with the whole function again. Bread is baked.";
+        let q = question("error E0502 cannot borrow as mutable");
+        let r = Ranking::new(&q, std::slice::from_ref(&page("https://a.com", "Borrow", text)), |_| 0.0);
+        let said = r.quotes(0, 400, 1).join("");
+        assert!(said.contains("End the first use before.") && !said.contains("Bread"), "{said}");
+        assert!(!r.quotes(0, 80, 1).join("").contains("End the first"), "{:?}", r.quotes(0, 80, 1));
     }
 
     #[test]
