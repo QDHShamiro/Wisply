@@ -17,7 +17,7 @@ use super::super::web::sheet;
 use super::gemini;
 use super::listen::Heard;
 use super::scenes::{self, Tile};
-use super::tools::{clock, noise};
+use super::tools::{clock, moved, noise, times_in};
 
 const CACHE_HOURS: u64 = 24;
 const SKIM_CHARS: usize = 2400;
@@ -31,10 +31,12 @@ const SKIM_CUT: usize = 140;
 const OVERLAP_WORDS: usize = 12;
 const CHAPTERS: usize = 15;
 const DESCRIBE: &str = "Describe this video for someone who cannot see or hear it. Plain text, no tables. Sections: \
-Summary (2-3 sentences). Scenes: one line each, starting with m:ss. Text on screen: the important text, with m:ss. \
-Speech: the key things said, with m:ss. Under 350 words.";
-const ASK: &str =
-    "Answer the question about this video completely but compactly. Cite m:ss times. Plain text.\nQuestion: ";
+Summary (2-3 sentences). Scenes: one line each, starting with its time as minutes:seconds, for example 2:41. \
+Text on screen: the important text with its time. Speech: the key things said with their time. Under 350 words.";
+const ASK: &str = "Answer the question about this video completely but compactly. Cite times as minutes:seconds, for \
+example 2:41. Plain text.\nQuestion: ";
+/// How far a time may lie outside the part and still belong to it.
+const SLACK_S: f64 = 2.0;
 
 static YOUTUBE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -114,9 +116,27 @@ fn prune(root: &Path) {
     }
 }
 
+/// Tells the model that it gets a part only. Without it the times count from the start of the part now and then.
+fn part_note(lo: Option<f64>, hi: Option<f64>) -> String {
+    if lo.is_none() && hi.is_none() {
+        return String::new();
+    }
+    let (from, to) = (clock(lo.unwrap_or(0.0)), hi.map_or("the end".to_string(), clock));
+    format!("You get only the part from {from} to {to} of a longer video. Give the times of the whole video.\n")
+}
+
+/// The answer with the times of the whole video. They are moved only when none of them can belong to the part.
+fn whole_times(text: String, lo: f64, hi: Option<f64>) -> String {
+    let times = times_in(&text);
+    let last = hi.map_or(f64::MAX, |hi| hi - lo + SLACK_S);
+    let from_part = !times.is_empty() && times.iter().all(|t| *t < lo - SLACK_S && *t <= last);
+    if from_part { moved(&text, lo) } else { text }
+}
+
 fn by_gemini(home: &Path, job: &Job, dir: &Path) -> Result<Vec<String>, Fail> {
     let g = gemini::gemini(home)?;
-    let prompt = job.question.as_deref().map_or(DESCRIBE.to_string(), |q| format!("{ASK}{}", wisply_memory::scrub(q)));
+    let ask = job.question.as_deref().map_or(DESCRIBE.to_string(), |q| format!("{ASK}{}", wisply_memory::scrub(q)));
+    let prompt = part_note(job.lo, job.hi) + &ask;
     let shape = format!("{:?}|{:?}|{:?}|{}", job.lo, job.hi, job.fps, job.text);
     let memo = dir.join(format!("answer-{:016x}.txt", crate::hook::fnv(&[&prompt, &shape, &g.model])));
     let head = format!("[watch] {}", source(job));
@@ -147,8 +167,9 @@ fn by_gemini(home: &Path, job: &Job, dir: &Path) -> Result<Vec<String>, Fail> {
         part["video_metadata"] = Value::Object(cut);
     }
     let a = g.ask(home, vec![part, json!({"text": prompt})], job.text)?;
-    let _ = fs::write(&memo, &a.text);
-    Ok(vec![head, format!("answer (Gemini {}, {} tokens, call {} today):", g.model, a.tokens, a.calls), a.text])
+    let text = whole_times(a.text, job.lo.unwrap_or(0.0), job.hi);
+    let _ = fs::write(&memo, &text);
+    Ok(vec![head, format!("answer (Gemini {}, {} tokens, call {} today):", g.model, a.tokens, a.calls), text])
 }
 
 pub fn run(home: &Path, job: &Job) -> Result<Done, Fail> {
@@ -379,6 +400,20 @@ fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_is_answered_in_the_times_of_the_whole_video() {
+        let fix = |text: &str, lo: f64, hi: f64| whole_times(text.to_string(), lo, Some(hi));
+        assert_eq!(fix("Between [0:01] and [0:10] an editor", 60.0, 70.0), "Between [1:01] and [1:10] an editor");
+        assert_eq!(fix("1:00 a banner, 1:07 a menu", 60.0, 70.0), "1:00 a banner, 1:07 a menu");
+        assert_eq!(fix("0:59 a banner", 60.0, 70.0), "0:59 a banner");
+        assert_eq!(fix("3:16 it starts, a timer at 0:05", 170.0, 230.0), "3:16 it starts, a timer at 0:05");
+        assert_eq!(fix("0:45 a long way from the part", 300.0, 310.0), "0:45 a long way from the part");
+        assert_eq!(fix("the sign says \"0:05\"", 60.0, 70.0), "the sign says \"0:05\"");
+        assert_eq!(whole_times("0:04 end".into(), 0.0, None), "0:04 end");
+        assert_eq!(part_note(None, None), "");
+        assert!(part_note(Some(90.0), None).starts_with("You get only the part from 1:30 to the end of"));
+    }
 
     #[test]
     fn youtube_links_and_transcripts_read_like_2x() {

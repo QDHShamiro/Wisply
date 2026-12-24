@@ -7,7 +7,7 @@ use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use wisply_core::Fail;
 
 use super::super::doctor::ytdlp as copy;
@@ -23,8 +23,12 @@ pub const PAGE: &str = "sub.info.json";
 const PAGE_LIFE: Duration = Duration::from_secs(3 * 3600);
 const FETCH_WAIT: Duration = Duration::from_secs(30);
 const START_WAIT: Duration = Duration::from_secs(20);
+pub const PIECES: &str = "-request_size";
+/// 8 frames of a 10 s part: 256 KB 6 to 7 s, 1 MB 10 s, 4 MB over 14 s.
+pub const PIECE_BYTES: &str = "262144";
 
 static STARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BOUNDED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("tag"));
 static CUE: LazyLock<Regex> =
@@ -35,6 +39,8 @@ static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("noise")
 });
+/// A time in an answer, or words in quotes: a clock on the screen is no time of the video.
+static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|\b\d{1,2}(?::[0-5]\d){1,2}\b"#).expect("time"));
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
 
@@ -93,6 +99,20 @@ pub fn starts(exe: &Path) -> bool {
         seen.push(exe.to_path_buf());
     }
     ok
+}
+
+/// True when this ffmpeg can ask a server for one piece after the other (`-request_size`, newer versions only). Without
+/// it a stream is asked for as a whole, which YouTube slows down so far that no picture arrives.
+pub fn bounded(ffmpeg: &Path) -> bool {
+    let Ok(mut seen) = BOUNDED.lock() else { return false };
+    if let Some((_, can)) = seen.iter().find(|(p, _)| p == ffmpeg) {
+        return *can;
+    }
+    let args = ["-hide_banner", "-h", "protocol=https"].map(String::from);
+    let Ok(ran) = run(ffmpeg, &args, START_WAIT) else { return false };
+    let can = ran.out.contains(PIECES);
+    seen.push((ffmpeg.to_path_buf(), can));
+    can
 }
 
 /// A yt-dlp on PATH that does not start, so Wisply uses its own copy instead.
@@ -298,6 +318,17 @@ pub fn clock(s: f64) -> String {
     }
 }
 
+/// The times in an answer, in seconds.
+pub fn times_in(text: &str) -> Vec<f64> {
+    TIME.find_iter(text).filter(|m| !m.as_str().starts_with('"')).map(|m| stamp(m.as_str())).collect()
+}
+
+/// The answer with all its times moved by `by` seconds.
+pub fn moved(text: &str, by: f64) -> String {
+    let one = |m: &Captures<'_>| if m[0].starts_with('"') { m[0].to_string() } else { clock(stamp(&m[0]) + by) };
+    TIME.replace_all(text, one).into_owned()
+}
+
 pub fn seconds(text: Option<&str>) -> Result<Option<f64>, ()> {
     let Some(text) = text.filter(|t| !t.is_empty()) else { return Ok(None) };
     text.split(':')
@@ -408,6 +439,9 @@ mod tests {
         assert_eq!(seconds(Some("1:30")), Ok(Some(90.0)));
         assert!(seconds(Some("x")).is_err());
         assert_eq!(clock(3723.0), "1:02:03");
+        let said = "[0:01]-[0:10] the timer shows \"0:30\" in 16:9, 1:00:05 end";
+        assert_eq!(times_in(said), vec![1.0, 10.0, 3605.0]);
+        assert_eq!(moved(said, 60.0), "[1:01]-[1:10] the timer shows \"0:30\" in 16:9, 1:01:05 end");
         assert!(noise("♪♪") && noise("[Applause]") && !noise("music is great"));
         assert_eq!(last_line("a\nlast one\n\n"), "last one");
     }

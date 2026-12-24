@@ -79,6 +79,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
+  without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
+  one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
+  The sound of a part takes 6.5 s instead of 11 s. An older ffmpeg cannot do that; then a video of up to 15
+  minutes is loaded as a whole first.
+- `wisply watch <link> --from ... --to ...` gives the times of the whole video, not some counted from the start of the
+  part, and no longer a literal `m:ss` in their place. The same for a question to `wisply listen` about a part.
 - A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
   four of five guesses were ordinary words.
 - Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.

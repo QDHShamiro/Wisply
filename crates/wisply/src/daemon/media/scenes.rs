@@ -20,6 +20,10 @@ const PROBE_WAIT: Duration = Duration::from_secs(120);
 const FILE_PROBE_WAIT: Duration = Duration::from_secs(60);
 const VIDEO_WAIT: Duration = Duration::from_secs(300);
 const FRAME_WAIT: Duration = Duration::from_secs(90);
+/// Frames straight from a stream; after that the whole video is loaded instead.
+const STREAM_WAIT: Duration = Duration::from_secs(45);
+/// Its servers slow down a request without an end.
+const SLOWED: &str = "googlevideo.com";
 pub const LIVE_S: u64 = 45;
 const STREAM_S: f64 = 10800.0;
 const SHORT_S: f64 = 180.0;
@@ -427,27 +431,36 @@ fn frame_path(dir: &Path, at: f64) -> PathBuf {
     dir.join(format!("f-{}-{READ_WIDTH}.jpg", (at * 1000.0) as i64))
 }
 
+/// One ffmpeg call for one frame at each time. `heads` belong to a stream; `pieces` asks for it bit by bit.
+fn grab_args(src: &str, heads: Option<&str>, pieces: bool, times: &[f64], dir: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-y", "-loglevel", "error", "-nostdin"].map(String::from).to_vec();
+    for at in times {
+        args.extend(["-an".into(), "-sn".into(), "-ss".into(), format!("{at:.3}")]);
+        if let Some(h) = heads.filter(|h| !h.is_empty()) {
+            args.extend(["-headers".into(), h.to_string()]);
+        }
+        if pieces {
+            args.extend([tools::PIECES.into(), tools::PIECE_BYTES.into()]);
+        }
+        args.extend(["-i".into(), src.to_string()]);
+    }
+    let scale = format!("scale={READ_WIDTH}:-2");
+    for (i, at) in times.iter().enumerate() {
+        args.extend(["-map".into(), format!("{i}:v:0"), "-frames:v".into(), "1".into(), "-vf".into(), scale.clone()]);
+        args.extend(["-q:v".into(), "4".into(), frame_path(dir, *at).display().to_string()]);
+    }
+    args
+}
+
 fn grab_batch(exe: &Path, src: &str, heads: Option<&str>, times: &[f64], dir: &Path) {
     let missing: Vec<f64> = times.iter().copied().filter(|at| !frame_path(dir, *at).is_file()).collect();
     if missing.is_empty() {
         return;
     }
-    let mut args: Vec<String> = ["-y", "-loglevel", "error", "-nostdin"].map(String::from).to_vec();
-    for at in &missing {
-        args.extend(["-an".into(), "-sn".into(), "-ss".into(), format!("{at:.3}")]);
-        if let Some(h) = heads.filter(|h| !h.is_empty()) {
-            args.extend(["-headers".into(), h.to_string()]);
-        }
-        args.extend(["-i".into(), src.to_string()]);
-    }
-    let scale = format!("scale={READ_WIDTH}:-2");
-    for (i, at) in missing.iter().enumerate() {
-        args.extend(["-map".into(), format!("{i}:v:0"), "-frames:v".into(), "1".into(), "-vf".into(), scale.clone()]);
-        args.extend(["-q:v".into(), "4".into(), frame_path(dir, *at).display().to_string()]);
-    }
-    let _ = tools::run(exe, &args, FRAME_WAIT);
+    let args = grab_args(src, heads, heads.is_some() && tools::bounded(exe), &missing, dir);
+    let late = tools::run(exe, &args, if heads.is_some() { STREAM_WAIT } else { FRAME_WAIT }).is_err();
     let lost: Vec<f64> = missing.iter().copied().filter(|at| !frame_path(dir, *at).is_file()).collect();
-    if lost.len() < missing.len() || missing.len() == 1 {
+    if late || lost.len() < missing.len() || missing.len() == 1 {
         return;
     }
     for at in lost {
@@ -485,9 +498,13 @@ fn pick(tiles: Vec<Tile>, n: usize) -> Vec<Tile> {
 }
 
 fn frames_at(home: &Path, job: &Job, meta: &Value, dir: &Path, times: &[f64]) -> Result<Vec<Tile>, Fail> {
-    let (src, heads) = media_of(home, job, meta, dir, true)?;
+    let (mut src, mut heads) = media_of(home, job, meta, dir, true)?;
+    let short = meta["duration"].as_f64().is_some_and(|d| d <= DOWNLOAD_MAX_S);
+    if short && heads.is_some() && src.contains(SLOWED) && !tools::bounded(&tools::need_ffmpeg(home)?) {
+        (src, heads) = media_of(home, job, meta, dir, false)?;
+    }
     let mut got = grab(home, &src, heads.as_deref(), times, dir)?;
-    if got.is_empty() && heads.is_some() {
+    if got.is_empty() && heads.is_some() && short {
         let (src, heads) = media_of(home, job, meta, dir, false)?;
         got = grab(home, &src, heads.as_deref(), times, dir)?;
     }
@@ -575,6 +592,19 @@ mod tests {
         assert_eq!(board_of(&info)["frags"], json!([["https://x/a.jpg", 10.0]]));
         assert_eq!(stream_of(&info), json!(["u480", "A: b\r\n"]));
         assert_eq!(subs_of(&info), json!({"de": "s"}));
+    }
+
+    #[test]
+    fn a_stream_is_asked_for_in_pieces_and_a_file_is_not() {
+        let dir = Path::new("frames");
+        let stream = grab_args("https://v/x", Some("A: b\r\n"), true, &[1.0, 2.5], dir);
+        let at = |args: &[String], word: &str| args.iter().filter(|a| *a == word).count();
+        assert_eq!((at(&stream, tools::PIECES), at(&stream, "-i"), at(&stream, "-frames:v")), (2, 2, 2));
+        let first = stream.iter().position(|a| a == tools::PIECES).unwrap();
+        assert!(first < stream.iter().position(|a| a == "-i").unwrap(), "{stream:?}");
+        let file = grab_args("clip.mp4", None, false, &[1.0], dir);
+        assert_eq!((at(&file, tools::PIECES), at(&file, "-headers"), at(&file, "-i")), (0, 0, 1));
+        assert!(!tools::bounded(Path::new("no-such-ffmpeg")));
     }
 
     #[test]
