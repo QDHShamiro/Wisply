@@ -25,7 +25,8 @@ const SECOND: f64 = 0.72;
 const MASK: usize = 64;
 const OFF_TOPIC: f64 = 0.65;
 const UNNAMED: f64 = 0.88;
-const SETUP_COST: f64 = 0.15;
+const SETUP_COST: f64 = 0.45;
+const SETUP_WORDS: &[&str] = &["import", "imports", "include", "require", "use", "module"];
 const OTHER_YEAR: f64 = 0.75;
 const JUNK_COST: f64 = 0.35;
 const ASKING_COST: f64 = 0.2;
@@ -98,6 +99,7 @@ struct Terms<'a> {
     words: Vec<&'a Word>,
     wordings: Vec<Range<usize>>,
     years: Vec<&'a Word>,
+    setup: bool,
 }
 
 struct Doc {
@@ -131,7 +133,7 @@ pub struct Ranking<'a> {
 
 impl<'a> Terms<'a> {
     fn new(q: &'a Question) -> Terms<'a> {
-        let mut out = Terms { words: Vec::new(), wordings: Vec::new(), years: Vec::new() };
+        let mut out = Terms { words: Vec::new(), wordings: Vec::new(), years: Vec::new(), setup: false };
         for w in &q.wordings {
             let from = out.words.len();
             out.words.extend(w.words.iter().take(MASK - from));
@@ -139,6 +141,7 @@ impl<'a> Terms<'a> {
             out.years.extend(&w.years);
         }
         out.wordings.retain(|r| !r.is_empty());
+        out.setup = q.wordings.iter().any(|w| flat(&w.text).split(' ').any(|w| SETUP_WORDS.contains(&w)));
         out
     }
 
@@ -301,7 +304,7 @@ impl Doc {
             return;
         }
         let weak = match kind {
-            Kind::Code if SETUP.is_match(&text) => SETUP_COST,
+            Kind::Code if !terms.setup && SETUP.is_match(&text) => SETUP_COST,
             Kind::Code => 0.0,
             _ if words < 5 || (size < 240 && JUNK.is_match(&text)) => JUNK_COST,
             _ if ASKING.is_match(&text) => ASKING_COST,
@@ -332,7 +335,7 @@ impl Doc {
                 size += u.size + 1;
                 weak += u.weak;
                 code |= match u.kind {
-                    Kind::Code => q.technical || u.mask.count_ones() >= CODE_HITS,
+                    Kind::Code => u.weak == 0.0 && (q.technical || u.mask.count_ones() >= CODE_HITS),
                     _ => q.technical && u.mask != 0 && u.text.contains('`'),
                 };
                 digits |= u.mask != 0 && NUMBER.is_match(&u.text);
@@ -623,6 +626,9 @@ mod tests {
         let pages = [page("https://docs.rs/axum", "axum - Rust", text)];
         let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 200, 1);
         assert!(quotes[0].contains("Json(user)"), "{quotes:?}");
+        let q = question("which axum import has the json body");
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 200, 1);
+        assert!(quotes[0].contains("extract::{Json, Path}"), "{quotes:?}");
     }
 
     #[test]
