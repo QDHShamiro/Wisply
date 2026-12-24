@@ -166,6 +166,19 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
+- `wisply research` is rebuilt: 1 to 5 sources that really fit, each with the sentences that answer, in at most 1,500
+  characters (`--quick` 900, `--deep` 5,000). A clear question gets one source instead of five, menus, cookie lines and
+  copies of the same text are left out, and when nothing fits well it says so. Other sessions no longer wait while one
+  researches.
+- `wisply research` with an error message asks Stack Overflow (the answers, not the page) and GitHub issues for exactly that
+  message. With a language in the question it asks crates.io, npm or PyPI too and names the matching `wisply docs` call.
+  Paths, addresses, e-mails and secrets in a pasted error are not sent.
+- `wisply research --since 2026` (or `2026-06`, `30d`) takes only sources from then on. Almost the same question within 7 days
+  gets the saved report, `--fresh` searches again. Google is asked only when the free sources have too little, in a background
+  tab of your browser.
+- `wisply research` knows the newest version of languages and tools and how long they are supported (endoflife.date), opens
+  the official page of a Rust error code, and puts packages, repositories and answers many people use first. A page that
+  never names the thing or the year you asked about no longer counts as fitting.
 - The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
   back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
   Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
@@ -188,6 +201,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Learned fixes keep only the way that worked, never the name of a button, an address, a typed text or `--yes`: "click
+  Add record" came back at every failed click on that site. The ones already learned are sorted once, with a backup.
 - A spoken "yes" of one second is written down. On this PC, without an online service, recordings under two seconds ended
   in an error.
 - Speech-to-text on this PC no longer waits behind builds and other work: a short sentence took 7 instead of 9 seconds on a

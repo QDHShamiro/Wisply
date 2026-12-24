@@ -27,11 +27,12 @@ const VALUE_FLAGS: &[(&str, &str)] = &[
 const WORDS: &str = "<words>";
 const SCRIPT: &str = "\"…\"";
 const CODE_VERBS: &[&str] = &["js"];
-const GENERAL: &str = "lessons_general";
+const GENERAL: &str = "lessons_ways";
+const PLAIN: &[&str] = &["down", "up", "top", "bottom", "left", "right", "screen", "reload"];
+const ANSWERS: &[&str] = &["--yes", "--force"];
 
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#).expect("quoted pattern"));
 static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("digit pattern"));
-static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[edotw]\d+$").expect("ref pattern"));
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|\S+"#).expect("token pattern"));
 static WINDOW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^app:\d+$").expect("window pattern"));
 static TIDY: Once = Once::new();
@@ -103,6 +104,13 @@ fn placeholder(word: &str) -> bool {
     word == SCRIPT || word == WORDS || VALUE_FLAGS.iter().any(|(_, p)| *p == word)
 }
 
+fn way(words: &[&str]) -> bool {
+    words.iter().all(|w| match w.split_once('=') {
+        Some((flag, value)) => flag.starts_with('-') && placeholder(value),
+        None => placeholder(w) || PLAIN.contains(w) || (w.starts_with('-') && !ANSWERS.contains(w)),
+    })
+}
+
 /// A lesson kept after tidying, with its general fix; `None` drops it (a window number never comes back).
 pub fn kept(l: &Lesson) -> Option<String> {
     if WINDOW.is_match(&l.target) {
@@ -127,7 +135,7 @@ pub fn worth(verb: &str, fix: &str) -> bool {
     let step = first == verb || HELPERS.contains(&first);
     let rest: Vec<&str> = words.collect();
     let only_blanks = first == verb && !rest.is_empty() && rest.iter().all(|w| placeholder(w));
-    step && !only_blanks && fix.chars().count() <= FIX_MAX && !rest.iter().any(|w| REF.is_match(w.trim_matches('"')))
+    step && !only_blanks && fix.chars().count() <= FIX_MAX && way(&rest)
 }
 
 fn learned(f: Failed, name: &str, here: &str, fix: String, t: f64) -> Option<String> {
@@ -217,10 +225,8 @@ mod tests {
     #[test]
     fn only_real_fixes_are_learned() {
         let hit = |f: Failed, name: &str, fix: &str, t: f64| learned(f, name, "github.com", fix.into(), t);
-        assert_eq!(
-            hit(failed("click", "click \"Log in\"", None), "click", "click \"Sign in\"", 120.0).as_deref(),
-            Some("click \"Sign in\"")
-        );
+        assert!(hit(failed("click", "click \"Log in\"", None), "click", "click \"Sign in\"", 120.0).is_none());
+        assert_eq!(hit(failed("snap", "snap", None), "snap", "snap --full", 120.0).as_deref(), Some("snap --full"));
         assert_eq!(
             hit(failed("click", "click e12", Some("snap -f Login")), "click", "click e40", 120.0).as_deref(),
             Some("snap -f <words>")
@@ -233,7 +239,18 @@ mod tests {
             hit(failed("type", "type x a", None), "type", &format!("type y \"{}\"", "a".repeat(FIX_MAX)), 120.0)
                 .is_none()
         );
-        assert!(worth("click", "snap") && worth("press", "windows") && worth("type", "type \"Name\" Bob --enter"));
+        assert!(worth("click", "snap") && worth("press", "windows") && worth("shot", "shot screen"));
+        for one_task in [
+            "type \"Name\" Bob --enter",
+            "type \"Add record\"",
+            "type --yes",
+            "type --force",
+            "type --in=Name",
+            "text app:notes",
+        ] {
+            assert!(!worth("type", one_task), "{one_task}");
+        }
+        assert!(!worth("open", "open https://a.b/c") && worth("scroll", "scroll down --until <text>"));
         assert!(!worth("click", "open x") && !worth("click", "scroll e9") && !worth("press", "press w3 Enter"));
     }
 
@@ -261,6 +278,7 @@ mod tests {
             Some("snap --all -f <words>")
         );
         assert!(kept(&lesson("js", "discord.com", "js \"return 1\"")).is_none(), "a script alone teaches nothing");
+        assert!(kept(&lesson("click", "discord.com", "click \"Delete it\" --yes -f Gone")).is_none(), "an answer");
         assert!(kept(&lesson("press", "app:17828522", "windows -f Terminal")).is_none(), "that window is gone");
         assert_eq!(kept(&lesson("press", "app:discord", "windows")).as_deref(), Some("windows"));
         let retry = |old: &str, new: &str| learned(failed("snap", old, None), "snap", "github.com", new.into(), 120.0);
