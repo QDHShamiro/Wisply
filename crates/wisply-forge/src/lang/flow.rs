@@ -1,7 +1,7 @@
 //! `for` and `if`/`else`: lines that run several times or only sometimes, as a block or with the `for`
 //! behind a line (`fret n for n=1..19`).
 
-use super::{Interp, Line, Res, ScopeView, Tok, is_keyword, split_top, synonym};
+use super::{Interp, Line, MOD_KEYS, Res, ScopeView, Tok, is_keyword, split_top, synonym};
 use crate::diag::Diag;
 use crate::expr;
 use crate::scene::{PRIM_NAMES, Part};
@@ -99,6 +99,16 @@ pub(super) fn tail(l: &Line) -> Option<usize> {
     (1..l.toks.len()).rev().find(|&k| {
         let next = |n: usize| l.toks.get(k + n).map_or("", |t| t.s.as_str());
         l.toks[k].s == "for" && (next(1).contains('=') || next(2) == "in" || next(2).starts_with('='))
+    })
+}
+
+/// Settings written behind the values of a `for` (`box .. for n=0..2 round 0.01`): they belong to the body.
+fn behind(toks: &[Tok]) -> Option<usize> {
+    (2..toks.len()).find(|&k| {
+        let word = toks[k].s.split('=').next().unwrap_or_default().to_ascii_lowercase();
+        let open = |s: &str| s == "in" || s.ends_with(|c: char| "=,.+-*/^(".contains(c));
+        let word = synonym(&word).unwrap_or(&word);
+        !open(&toks[k - 1].s) && (is_keyword(word) || MOD_KEYS.contains(&word))
     })
 }
 
@@ -365,6 +375,9 @@ impl Interp<'_> {
         body[0].toks.truncate(k);
         body.extend_from_slice(&lines[i + 1..end]);
         header.toks.drain(..k);
+        if let Some(rest) = behind(&header.toks) {
+            body[0].toks.extend(header.toks.drain(rest..));
+        }
         if let Err(d) = self.for_stmt(&header, &body) {
             self.diags.push(*d);
         }
@@ -577,6 +590,20 @@ mod tests {
         xs(&p)
     }
     const CUBE: &str = "box 0.1 0.1 0.1 at";
+
+    #[test]
+    fn settings_may_stand_behind_the_values() {
+        let round = |src: &str| {
+            let p = run(src);
+            assert!(errs(&p).is_empty(), "{src}: {:?}", errs(&p));
+            p.scene.parts[0].bodies.iter().map(|b| b.round).collect::<Vec<_>>()
+        };
+        assert_eq!(round(&format!("{CUBE} n 0 0 for n=0..2 round 0.01")), vec![0.01; 3]);
+        assert_eq!(round(&format!("let c = 3\n{CUBE} n 0 0 for n=1 .. c round=0.01 mat=oak")), vec![0.01; 3]);
+        assert_eq!(round(&format!("{CUBE} n 0 0 for n=0,1,4 round 0.01")), vec![0.01; 3]);
+        assert_eq!(round(&format!("{CUBE} n k 0 for n=0..1 round 0.01 for k=0..1")), vec![0.01; 4]);
+        assert_eq!(ok(&format!("{CUBE} 0 0 0 mat m for m in oak pine round 0.01")).len(), 2);
+    }
 
     #[test]
     fn ranges_count_like_a_formula() {

@@ -274,6 +274,7 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
             Diag::error(&l.file, l.line, l.col, format!("joint: no part '{n}'"), hint)
         })
     };
+    let alive = scene.humans.first().map(|h| h.name.clone()).or(scene.creatures.first().map(|c| c.name.clone()));
     let first = scene.motion.joints.len();
     let mut good: Vec<Line> = Vec::new();
     for l in lines {
@@ -291,6 +292,12 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
                 scene.motion.joints.push(j);
                 good.push(l);
             }
+            // people and animals bring their own clips: a walk written by hand is not needed
+            Err(d) if alive.is_some() && nearest(&l.part, names.iter().map(|s| s.as_str())).is_none() => {
+                let who = alive.as_deref().unwrap_or_default();
+                let msg = format!("joint {}: not a part; {who} already moves by itself, line skipped", l.part);
+                diags.push(Diag::warn(&d.file, d.line, msg));
+            }
             Err(d) => diags.push(d),
         }
     }
@@ -305,7 +312,16 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
             let l = &good[k];
             let with = l.with.as_deref().unwrap_or("");
             let joints = &scene.motion.joints;
-            let Some(o) = (0..joints.len()).find(|&j| joints[j].part == with && j != first + k) else {
+            let moves = |n: &str| (0..joints.len()).find(|&j| joints[j].part == n && j != first + k);
+            // the second gear on a shaft has no joint of its own: it turns with its parent
+            let mut on = scene.parts.iter().find(|p| p.name == with);
+            let mut found = moves(with);
+            for _ in 0..8 {
+                let Some(up) = on.and_then(|p| p.parent.as_deref()).filter(|_| found.is_none()) else { break };
+                found = moves(up);
+                on = scene.parts.iter().find(|p| p.name == up);
+            }
+            let Some(o) = found else {
                 // a rod can hang on a part that stands still
                 if l.word != Word::Link {
                     diags.push(find(l, with).err().unwrap_or_else(|| {
@@ -455,10 +471,11 @@ fn follow(scene: &mut Scene, j: usize, o: usize, l: &Line, diags: &mut Vec<Diag>
     }
     let mut ratio = l.ratio.unwrap_or(1.0);
     let at = |n: &str| scene.parts.iter().position(|p| p.name == n);
-    if let (Some(pa), Some(pb)) = (at(&other.part), at(&me.part))
+    let with = l.with.as_deref().unwrap_or(&other.part);
+    if let (Some(pa), Some(pb)) = (at(with), at(&me.part))
         && let Some((ga, mut gb)) = pair(&scene.parts[pa], &scene.parts[pb])
     {
-        let (a, b) = (&other.part, &me.part);
+        let (a, b) = (with, &me.part);
         match gear::mesh(&ga, &gb) {
             Err(e) => warn(diags, format!("{b} and {a}: {e}")),
             Ok(m) => {

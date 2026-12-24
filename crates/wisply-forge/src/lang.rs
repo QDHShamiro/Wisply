@@ -1654,6 +1654,11 @@ impl Interp<'_> {
             self.part_outer = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
         }
         let mut mods = mods;
+        // a ring turned around its own axis stays as it was; who writes that wanted the wheel on an axle along X
+        if matches!(prim, Prim::Torus { .. }) && mods.rot.x == 0.0 && mods.rot.y == 0.0 && mods.rot.z.abs() == 90.0 {
+            self.warn(l, "torus already stands like a wheel (axis Z); rot 0 0 90 is read as rot 0 90 0 (axis X)");
+            mods.rot = v3(0.0, 90.0, 0.0);
+        }
         if mods.round == 0.0 && mods.bevel == 0.0 {
             mods.round = self.part_defaults.0;
             mods.bevel = self.part_defaults.1;
@@ -2949,6 +2954,14 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
         assert!(
             matches!(&d.base, crate::scene::MatBase::Preset { name, .. } if name == "steel_rusty") && d.tint.is_some()
         );
+    }
+
+    #[test]
+    fn a_ring_turned_around_itself_stands_on_the_x_axis() {
+        let p = |src: &str| parse("t.forge", src, &|_| Err(std::io::Error::other("none")), false);
+        let (a, b) = (p("torus 0.2 0.01 rot 0 0 90"), p("torus 0.2 0.01 rot 0 90 0"));
+        assert_eq!(a.scene.parts[0].bodies[0].copies, b.scene.parts[0].bodies[0].copies);
+        assert!(a.diags.len() == 1 && b.diags.is_empty(), "{:?}", a.diags);
     }
 
     #[test]
