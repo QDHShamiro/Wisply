@@ -10,10 +10,11 @@ use wisply_core::{Call, Fail};
 use super::super::Daemon;
 use super::super::claude::{claude_exe, clean};
 use super::{DIR, lock, short};
-use crate::job::helper::SHORT_CACHE;
+use crate::job::helper::HELPER_ENV;
 
 const REVIEW_WAIT: Duration = Duration::from_secs(360);
 const REVIEW_LINES: usize = 15;
+const TOOLS: &str = "Read,Glob,Grep";
 const TICK: Duration = Duration::from_millis(200);
 const REVIEW_PROMPT: &str = "You review the proof of a browser test that another AI agent ran. In this folder: steps.md (every step the agent took, its result and a screenshot after it), errors.md (console errors, exceptions and failed requests while it ran) and the screenshots in steps/. Read steps.md and errors.md, then look at the screenshots that matter. Decide whether the test shows that the feature works as the steps claim. Answer in at most 10 lines: the first line is exactly PASS or FAIL, then the reasons, each with the step number or error it rests on, then what to test again. Do not change any file.";
 
@@ -26,15 +27,18 @@ pub(super) fn newest(home: &Path) -> Option<PathBuf> {
         .max_by_key(|p| fs::metadata(p.join("steps.md")).and_then(|m| m.modified()).ok())
 }
 
-pub(super) fn run_review(dir: &Path, model: &str) -> Result<String, Fail> {
+fn command(model: &str) -> Command {
     let mut cmd = Command::new(claude_exe());
     clean(&mut cmd)
-        .args(["-p", REVIEW_PROMPT, "--model", model, "--allowedTools", "Read,Glob,Grep"])
-        .env(SHORT_CACHE.0, SHORT_CACHE.1)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .args(["-p", REVIEW_PROMPT, "--model", model, "--strict-mcp-config"])
+        .args(["--tools", TOOLS, "--allowedTools", TOOLS])
+        .envs(HELPER_ENV);
+    cmd
+}
+
+pub(super) fn run_review(dir: &Path, model: &str) -> Result<String, Fail> {
+    let mut cmd = command(model);
+    cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::credits::apply_here(&mut cmd);
     crate::v2::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| Fail::hint(format!("cannot start claude: {e}"), "install Claude Code"))?;
@@ -89,4 +93,20 @@ pub fn review(d: &Daemon, c: &Call) -> Result<String, Fail> {
         .map_err(|e| Fail::new(format!("cannot write review.md: {e}")))?;
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).take(REVIEW_LINES).collect();
     Ok(format!("review by {model}:\n{}\nsaved {}", lines.join("\n"), dir.join("review.md").display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_loads_only_its_three_tools() {
+        let cmd = command("haiku");
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|a| a[0] == "--tools" && a[1] == TOOLS), "{args:?}");
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+        for (name, value) in HELPER_ENV {
+            assert!(cmd.get_envs().any(|(n, v)| n == name && v == Some(value.as_ref())), "{name}");
+        }
+    }
 }

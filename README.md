@@ -153,7 +153,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
-| 🔎 **Researches by itself** | `research "question"` asks 10 search engines and sites at once, reads the best pages and returns the passages that answer it, with links. No AI model, ~1,500 tokens. |
+| 🔎 **Researches by itself** | `research "question"` asks the web and, where it fits, Stack Overflow, GitHub, Wikipedia, crates.io, npm or PyPI at once, reads the best pages and returns the sentences that answer it, with links. No AI model, at most 1,500 characters. |
 | 🎞️ **Watches videos** | Chapters, speech, the text on screen and 12 scenes in one image. |
 | 🔍 **Thinks without AI** | `wisply think` checks code, web, texts and images with rules that fit the project and your own CLAUDE.md rules, fixes what is safe, proves it with your build and keeps a blind A/B for you. |
 | 🧹 **Cleans up** | When the AI finishes its reply, what it opened closes again and your window comes back. |
@@ -343,11 +343,16 @@ crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
    stand in its code. Wisply asks the code map and searches the files with all of them, and gives back the file names,
    the code of the best places with the short functions they call, and what the other files are for. The helper answers
    or names what to look for next, at most three times. A third helper checks the first answer against the code of its
-   places. Where the two name different places or the third one doubts, Sonnet decides: it reads both answers, the code
+   places, and the answer stands when it fits. If that settles nothing, Sonnet decides: it reads both answers, the code
    of their places and only the names of the rest. At a usage limit scout lists the closest names of the code map and
    says so. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
    past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
    carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
+
+Claude Code takes seconds to start and answers at once when it runs. So while you work on code, Wisply keeps up to three
+helpers ready: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB
+of memory to spare. One that waits costs nothing, each works for one question, and all have the sign-in of the one who
+asks. `wisply config scout_ready off` turns that off.
 
 With `--dir <folder>` the search stays in that folder. Asked from outside of a project, scout takes the project that the
 question names and puts `in <folder>:` above the answer.
@@ -360,10 +365,10 @@ steps in one call. `wisply tokens` counts the answers and estimates the round tr
 
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 98
 questions about code (30 hard ones about Wisply, 24 about ripgrep, 44 that were never used to improve scout) a right
-place was in the answer 97 times: 30 of 30, 24 of 24 and 43 of 44. That took 9.1 s (median, nine of ten under 17 s) and
-$0.015 on average; Sonnet was needed for one question in four and is most of the cost. Your AI reads only the answer,
-about 430 tokens. In 298 searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9
-calls. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+place was in the answer 94 times: 29 of 30, 23 of 24 and 42 of 44. That took 6.6 s (median, nine of ten under 17 s) and
+$0.013 on average; Sonnet was needed for one question in five. Your AI reads only the answer, about 330 tokens. In 298
+searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9 calls. A code map answer
+takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
 took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first (6.1.0, one helper).
 
 ### The window
@@ -478,7 +483,7 @@ its share of the cost:
 ```
 wisply lean spent            # where your tokens went, helpers included (or: spent 3 for three days)
 wisply lean                  # read-only: what could go, and what it costs you now
-wisply lean apply skills     # one group: skills, connectors, tools, effort, compact, texts, or all
+wisply lean apply skills     # one group: skills, connectors, tools, helpers, memory, effort, compact, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)
 wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
 wisply lean report           # after a week: start load and cost per request, before and after
@@ -492,6 +497,11 @@ wisply lean report           # after a week: start load and cost per request, be
   their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never
   called go to `permissions.deny` (PowerShell: its own switch, Bash stays), each named with what stops working without
   it. Core tools like Read, Edit, Bash or Agent are never on that list.
+- **helpers**: Claude Code also describes every kind of helper (subagent) it can start, about 800 tokens for the three
+  that few people use: `web-fetch`, `Plan` and `statusline-setup`. The ones you never started go to `permissions.deny`.
+  `Explore`, `general-purpose` and your own helpers stay.
+- **memory**: Claude Code explains its own note files in every request, about 890 tokens, also when there is no note.
+  While no project has one and Wisply's memory is on, `autoMemoryEnabled` goes off.
 - **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
 - **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
@@ -1058,7 +1068,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Change code** | `refactor rename Store.load fetch` · `refactor replace load < new.rs` · `refactor delete load` · `refactor undo` |
 | **Databases** | `db` · `db 1` · `db 1 players` · `db 1 "select name from players" --max 100` · `db shop.sqlite` · `db redis "player:*"` |
 | **Page tests** | `test start login localhost:3000` · `test stop` · `test run` · `test accept login` · `test show login` |
-| **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` · skill `wisply:research` |
+| **Research** | `research "question" "same in English"` · `--quick` · `--deep` · `--site github.com` · `--since 2026` · `--fresh` · skill `wisply:research` |
 | **Act** | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `scroll --until "text"` · `upload` |
 | **Wait** | `wait "text"` · `expect "text"` · `wait url:/x` · `wait ci [--pr N]` · `wait until "<command>" [--every 5s]` |
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
@@ -1219,7 +1229,7 @@ wisply uninstall --purge  # also removes the files in ~/.wisply (memory and note
 
 ## What's new
 
-- **Next** `wisply research` (10 search engines, no AI, reports saved to your vault), `wisply think` (finds, fixes
+- **Next** `wisply research` (web, code and package sites, no AI, reports saved to your vault), `wisply think` (finds, fixes
   and proves improvements in code, web pages, texts and images without an AI model) and `wisply codemode` (many
   shell, file and wisply steps in one call for every AI, only the result comes back).
 - **3.0** Lighting is now **Wisply**. One Rust program: no Python, no venv, the MCP server takes ~12 MB per session

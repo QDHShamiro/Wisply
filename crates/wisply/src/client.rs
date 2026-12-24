@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_proto::{Conn, Reply, Request};
+use wisply_proto::{Conn, Link, Reply, Request};
 
 use crate::daemon::MARKER;
 
@@ -14,6 +14,8 @@ const HOOK_INPUT_WAIT: Duration = Duration::from_millis(1000);
 const HOOK_INPUT_MAX: u64 = 64 * 1024;
 const THINK_INPUT_MAX: u64 = 4 * 1024 * 1024;
 const START_WAIT: Duration = Duration::from_secs(12);
+/// For a daemon that is busy with the clients before.
+const TELL_WAIT: Duration = Duration::from_millis(500);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CLOSED: &str = "the daemon closed the connection";
 
@@ -227,6 +229,21 @@ pub fn ask(home: &Path, argv: &[&str]) -> Result<(i32, String), String> {
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
     let req = Request { token: &token, cwd: &cwd, sid: "", secret: None, argv: &argv }.encode();
     Ok(explained(home, Reply::decode(&exchange(home, &req, None)?)))
+}
+
+/// Tells a daemon that runs something whose answer nobody needs, and does not wait for it.
+pub fn tell(home: &Path, argv: &[&str]) -> bool {
+    let Some(token) = wisply_proto::key_token(home) else { return false };
+    let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let deadline = Instant::now() + TELL_WAIT;
+    loop {
+        match Link::connect(home) {
+            Ok(link) => return link.send(&req).is_ok(),
+            Err(Conn::Busy) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            Err(_) => return false,
+        }
+    }
 }
 
 pub fn ask_as(
