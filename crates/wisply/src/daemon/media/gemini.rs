@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use wisply_core::Fail;
 
 use super::super::config;
-use super::super::memory::chat::{gemini_key, wait_turn};
+use super::super::memory::chat::{gemini_key, retry_hint, shut, wait_first};
 
 const API: &str = "https://generativelanguage.googleapis.com";
 const ANSWER_WAIT: Duration = Duration::from_secs(300);
@@ -20,10 +20,21 @@ const FILE_HOURS: f64 = 46.0;
 const INLINE_BYTES: u64 = 14 * 1024 * 1024;
 const TEMPERATURE: f64 = 0.2;
 const DETAIL_CHARS: usize = 200;
+/// Each model has limits of its own, so the next one goes on when one is used up or busy.
+const SPARE: &[&str] = &["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"];
+/// The line that the memory shares with the model of the settings.
+const OWN_LINE: &str = "gemini";
+const PER_MINUTE: usize = 8;
+const PATIENCE: Duration = Duration::from_secs(90);
+const BUSY_PAUSE: Duration = Duration::from_secs(20);
+const MINUTE_PAUSE: f64 = 60.0;
+const DAY_PAUSE: Duration = Duration::from_secs(3600);
+const GONE_PAUSE: Duration = Duration::from_secs(24 * 3600);
 const KEY_HINT: &str = "set GEMINI_API_KEY (free key: aistudio.google.com/apikey) or put it in ~/.config/watch/.env";
 
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+static COUNTING: Mutex<()> = Mutex::new(());
 
 pub struct Gemini {
     key: String,
@@ -32,6 +43,7 @@ pub struct Gemini {
 
 pub struct Answer {
     pub text: String,
+    pub model: String,
     pub tokens: i64,
     pub calls: i64,
 }
@@ -64,6 +76,38 @@ fn refused(status: u16, text: &str) -> Fail {
     }
 }
 
+/// How long to leave a model alone after this answer; `None` when another model would say the same.
+fn pause_after(status: u16, header: Option<&str>, text: &str) -> Option<Duration> {
+    match status {
+        429 if text.contains("PerDay") => Some(DAY_PAUSE),
+        429 => Some(Duration::from_secs_f64(retry_hint(header, text).unwrap_or(MINUTE_PAUSE).clamp(1.0, 3600.0))),
+        500 | 502 | 503 | 504 => Some(BUSY_PAUSE),
+        404 => Some(GONE_PAUSE),
+        _ => None,
+    }
+}
+
+/// The model of the settings and the ones that stand in for it.
+fn models(own: &str) -> Vec<String> {
+    std::iter::once(own).chain(SPARE.iter().copied().filter(|m| *m != own)).map(String::from).collect()
+}
+
+fn settings(model: &str, sharp: bool) -> Value {
+    let mut out = Map::new();
+    out.insert("temperature".into(), json!(TEMPERATURE));
+    let level = if sharp { "MEDIA_RESOLUTION_MEDIUM" } else { "MEDIA_RESOLUTION_LOW" };
+    out.insert("mediaResolution".into(), json!(level));
+    if model.contains("flash") {
+        let think = if model.starts_with("gemini-2") {
+            json!({"thinkingBudget": 0})
+        } else {
+            json!({"thinkingLevel": "minimal"})
+        };
+        out.insert("thinkingConfig".into(), think);
+    }
+    Value::Object(out)
+}
+
 pub fn inline(mime: &str, raw: &[u8]) -> Value {
     json!({"inline_data": {"mime_type": mime, "data": base64::engine::general_purpose::STANDARD.encode(raw)}})
 }
@@ -77,21 +121,31 @@ pub fn linked(mime: Option<&str>, uri: &str) -> Value {
 
 impl Gemini {
     pub fn ask(&self, home: &Path, parts: Vec<Value>, sharp: bool) -> Result<Answer, Fail> {
-        let mut gen_cfg = Map::new();
-        gen_cfg.insert("temperature".into(), json!(TEMPERATURE));
-        let level = if sharp { "MEDIA_RESOLUTION_MEDIUM" } else { "MEDIA_RESOLUTION_LOW" };
-        gen_cfg.insert("mediaResolution".into(), json!(level));
-        if self.model.contains("flash") {
-            let think = if self.model.starts_with("gemini-2") {
-                json!({"thinkingBudget": 0})
-            } else {
-                json!({"thinkingLevel": "minimal"})
-            };
-            gen_cfg.insert("thinkingConfig".into(), think);
+        let mut body = json!({"contents": [{"role": "user", "parts": parts}]});
+        let mut left = models(&self.model);
+        let mut failed = None;
+        while !left.is_empty() {
+            let lines: Vec<String> =
+                left.iter().map(|m| if *m == self.model { OWN_LINE.to_string() } else { m.clone() }).collect();
+            let Some(at) = wait_first(&lines, PER_MINUTE, PATIENCE) else { break };
+            let model = left.remove(at);
+            body["generationConfig"] = settings(&model, sharp);
+            match self.post(home, &model, &body) {
+                Ok(answer) => return Ok(answer),
+                Err((why, None)) => return Err(why),
+                Err((why, Some(pause))) => {
+                    shut(&lines[at], pause);
+                    failed = Some(why);
+                }
+            }
         }
-        let body = json!({"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_cfg});
-        let url = format!("{API}/v1beta/models/{}:generateContent", self.model);
-        wait_turn();
+        Err(failed.unwrap_or_else(|| refused(429, "every model is used up")))
+    }
+
+    /// One call. A failure comes with the time to leave the model alone when another one may still answer.
+    fn post(&self, home: &Path, model: &str, body: &Value) -> Result<Answer, (Fail, Option<Duration>)> {
+        let lost = |why: String| (Fail::new(why), None);
+        let url = format!("{API}/v1beta/models/{model}:generateContent");
         let mut resp = AGENT
             .post(&url)
             .config()
@@ -100,13 +154,14 @@ impl Gemini {
             .header("x-goog-api-key", &self.key)
             .header("Content-Type", "application/json")
             .send(&body.to_string())
-            .map_err(|e| Fail::new(format!("Gemini not reachable ({e})")))?;
+            .map_err(|e| lost(format!("Gemini not reachable ({e})")))?;
         let status = resp.status().as_u16();
+        let header = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
         let text = resp.body_mut().with_config().limit(u64::MAX).read_to_string().unwrap_or_default();
         if status != 200 {
-            return Err(refused(status, &text));
+            return Err((refused(status, &text), pause_after(status, header.as_deref(), &text)));
         }
-        let data: Value = serde_json::from_str(&text).map_err(|_| Fail::new("Gemini sent no JSON"))?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| lost("Gemini sent no JSON".into()))?;
         let answer: String = data
             .pointer("/candidates/0/content/parts")
             .and_then(Value::as_array)
@@ -114,11 +169,11 @@ impl Gemini {
             .unwrap_or_default();
         if answer.trim().is_empty() {
             let why = data.pointer("/candidates/0/finishReason").and_then(Value::as_str).unwrap_or("no text");
-            return Err(Fail::new(format!("Gemini gave no answer ({why})")));
+            return Err(lost(format!("Gemini gave no answer ({why})")));
         }
         let tokens = data.pointer("/usageMetadata/totalTokenCount").and_then(Value::as_i64).unwrap_or(0);
-        let calls = count(home, &self.model, tokens);
-        Ok(Answer { text: answer.trim().to_string(), tokens, calls })
+        let calls = count(home, model, tokens);
+        Ok(Answer { text: answer.trim().to_string(), model: model.to_string(), tokens, calls })
     }
 
     pub fn file_part(&self, path: &Path, mime: &str, memo: &Path) -> Result<Value, Fail> {
@@ -198,6 +253,7 @@ impl Gemini {
 }
 
 fn count(home: &Path, model: &str, tokens: i64) -> i64 {
+    let _one = COUNTING.lock();
     let path = home.join("ai").join("usage.json");
     let today = wisply_memory::date(wisply_memory::now());
     let mut data: Value =
@@ -249,5 +305,28 @@ mod tests {
         );
         assert_eq!(refused(500, "x  y").text(), "err: Gemini answered 500: x y");
         assert_eq!(linked(None, "u"), json!({"file_data": {"file_uri": "u"}}));
+    }
+
+    #[test]
+    fn another_model_goes_on_only_when_that_can_help() {
+        assert_eq!(models("gemini-2.5-flash").len(), SPARE.len());
+        assert_eq!(models("gemini-2.5-flash")[0], "gemini-2.5-flash");
+        assert_eq!(models("own").len(), SPARE.len() + 1);
+        assert_eq!(pause_after(429, None, r#"{"retryDelay": "17s"}"#), Some(Duration::from_secs(17)));
+        assert_eq!(pause_after(429, None, "slow down"), Some(Duration::from_secs(60)));
+        assert_eq!(pause_after(429, None, "GenerateRequestsPerDayPerProject"), Some(DAY_PAUSE));
+        assert_eq!(pause_after(503, None, ""), Some(BUSY_PAUSE));
+        assert_eq!(pause_after(400, None, "bad video"), None);
+        assert_eq!(settings("gemini-2.5-flash", false)["thinkingConfig"], json!({"thinkingBudget": 0}));
+        assert_eq!(settings("gemini-3.5-flash-lite", true)["mediaResolution"], "MEDIA_RESOLUTION_MEDIUM");
+    }
+
+    #[test]
+    fn calls_side_by_side_are_all_counted() {
+        let home = std::env::temp_dir().join(format!("lt-gem-many-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        thread::scope(|s| (0..16).for_each(|_| drop(s.spawn(|| count(&home, "m", 1)))));
+        assert_eq!(usage(&home).as_deref(), Some("Gemini today: m 16 calls, 16 tokens"));
+        let _ = fs::remove_dir_all(&home);
     }
 }

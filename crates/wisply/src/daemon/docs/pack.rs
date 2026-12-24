@@ -9,7 +9,7 @@ use flate2::read::{DeflateDecoder, GzDecoder};
 use serde_json::Value;
 use ureq::tls::{RootCerts, TlsConfig};
 
-use super::find::{Kind, Lib, early, go_escape, newer};
+use super::find::{self, Kind, Lib, early, go_escape, newer};
 use super::parts;
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -84,7 +84,7 @@ pub fn latest(kind: Kind, name: &str) -> Result<String, String> {
         Kind::Go => string(&json(&format!("https://proxy.golang.org/{}/@latest", go_escape(name)))?["Version"]),
         Kind::Cargo => {
             let index = text(&format!("https://index.crates.io/{}", index_path(name)))?;
-            newest_crate(&index).ok_or_else(|| "no version named".into())
+            find::best(&crates(&index), None, false).ok_or_else(|| "no version named".into())
         }
         Kind::Maven => Err("the version is unknown".into()),
     }
@@ -120,21 +120,33 @@ fn index_path(name: &str) -> String {
     }
 }
 
-fn newest_crate(index: &str) -> Option<String> {
-    let all: Vec<String> = index
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v["yanked"] != true)
-        .filter_map(|v| v["vers"].as_str().map(String::from))
-        .collect();
-    let done = all.iter().filter(|v| !early(v)).max_by(|a, b| newer(a, b));
-    done.or_else(|| all.iter().max_by(|a, b| newer(a, b))).cloned()
+/// The versions in the index of crates.io that were not taken back.
+fn crates(index: &str) -> Vec<String> {
+    let all = index.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["yanked"] != true);
+    all.filter_map(|v| v["vers"].as_str().map(String::from)).collect()
 }
 
-fn version_of(lib: &mut Lib) -> Result<String, String> {
-    if lib.version.is_none() {
-        lib.version = Some(latest(lib.kind, &lib.name)?);
-        lib.from = "newest".into();
+fn versions(kind: Kind, name: &str) -> Result<Vec<String>, String> {
+    if kind == Kind::Cargo {
+        return Ok(crates(&text(&format!("https://index.crates.io/{}", index_path(name)))?));
+    }
+    let page = json(&format!("https://registry.npmjs.org/{name}"))?;
+    Ok(page["versions"].as_object().map(|v| v.keys().cloned().collect()).unwrap_or_default())
+}
+
+/// One exact version: the newest, or the newest that fits when only its first numbers were named.
+pub fn version_of(lib: &mut Lib) -> Result<String, String> {
+    match lib.version.as_deref() {
+        None => {
+            lib.version = Some(latest(lib.kind, &lib.name)?);
+            lib.from = "newest".into();
+        }
+        Some(want) if matches!(lib.kind, Kind::Npm | Kind::Cargo) && find::short(want) && safe(&lib.name) => {
+            let all = versions(lib.kind, &lib.name)?;
+            let found = find::best(&all, Some(want), lib.wide());
+            lib.version = Some(found.ok_or_else(|| format!("it has no version {want}"))?);
+        }
+        Some(_) => {}
     }
     Ok(lib.version.clone().unwrap_or_default())
 }

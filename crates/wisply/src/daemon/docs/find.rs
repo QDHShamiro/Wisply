@@ -9,6 +9,7 @@ use serde_json::Value;
 
 /// A project's files are looked for this many folders up, and never above the folder with `.git`.
 const UP: usize = 8;
+const MANIFEST: &str = "Cargo.toml";
 
 static POM_DEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)<dependency>(.*?)</dependency>"));
 static POM_REPO: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)<repository>.*?<url>\s*(https?://[^<\s]+)\s*</url>"));
@@ -16,6 +17,9 @@ static GRADLE_DEP: LazyLock<Regex> = LazyLock::new(|| re(r#"["']([\w.-]+):([\w.-
 static GRADLE_REPO: LazyLock<Regex> =
     LazyLock::new(|| re(r#"(?:\burl\b|\bmaven\b)[^"'\n]{0,30}["'](https?://[^"'\s]+)["']"#));
 static PIN: LazyLock<Regex> = LazyLock::new(|| re(r"^[\^~=v><\s]*(\d[\w.+-]*)$"));
+
+/// The folder cargo unpacks a crate into: name and version.
+static CRATE_DIR: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?)-(\d+\.\d+\.\d+.*)$"));
 
 fn re(p: &str) -> Regex {
     Regex::new(p).expect("pattern")
@@ -63,6 +67,13 @@ pub struct Lib {
     pub at: Vec<PathBuf>,
     /// The project's own Maven repositories.
     pub repos: Vec<String>,
+}
+
+impl Lib {
+    /// Cargo.toml names the oldest version that will do, a person the one they mean.
+    pub fn wide(&self) -> bool {
+        self.from == MANIFEST
+    }
 }
 
 /// Where the package tools keep what they downloaded.
@@ -126,13 +137,13 @@ fn names(dir: &Path) -> Vec<String> {
     fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
+fn numbers(v: &str) -> Vec<u64> {
+    v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
+}
+
 /// Orders versions by their numbers, a pre-release before its release.
 pub fn newer(a: &str, b: &str) -> std::cmp::Ordering {
-    let parse = |v: &str| {
-        let nums: Vec<u64> =
-            v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
-        (nums, !early(v))
-    };
+    let parse = |v: &str| (numbers(v), !early(v));
     let ((a, a_done), (b, b_done)) = (parse(a), parse(b));
     let base = |v: &[u64]| [v.first().copied(), v.get(1).copied(), v.get(2).copied()].map(|n| n.unwrap_or(0));
     base(&a).cmp(&base(&b)).then(a_done.cmp(&b_done)).then(a.cmp(&b))
@@ -142,6 +153,28 @@ pub fn newer(a: &str, b: &str) -> std::cmp::Ordering {
 pub fn early(v: &str) -> bool {
     let low = v.to_lowercase();
     ["alpha", "beta", "rc", "dev", "pre", "canary", "next", "snapshot", "nightly", "-m"].iter().any(|w| low.contains(w))
+}
+
+/// `2.12` means some 2.12.x, only `2.12.1` is one release.
+pub fn short(v: &str) -> bool {
+    v.split(['-', '+']).next().is_some_and(|v| v.split('.').count() < 3)
+}
+
+/// Does this version answer for the wanted one? `2.12` stands for every 2.12.x, `wide` also for the later ones that
+/// cargo takes for it.
+pub fn fits(have: &str, want: &str, wide: bool) -> bool {
+    if have.strip_prefix(want).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '+'])) {
+        return true;
+    }
+    let (h, w) = (numbers(have), numbers(want));
+    let lead = w.iter().position(|n| *n > 0).unwrap_or(w.len().saturating_sub(1));
+    wide && !early(have) && h.len() > lead && w.len() > lead && h[..=lead] == w[..=lead] && newer(have, want).is_ge()
+}
+
+/// The newest of these versions, or the newest that fits; one before a release only when there is no other.
+pub fn best(all: &[String], want: Option<&str>, wide: bool) -> Option<String> {
+    let fit = || all.iter().filter(move |v| want.is_none_or(|w| fits(v, w, wide)));
+    fit().filter(|v| !early(v)).max_by(|a, b| newer(a, b)).or_else(|| fit().max_by(|a, b| newer(a, b))).cloned()
 }
 
 /// `name@version`, where a scoped npm name keeps its first `@`.
@@ -239,8 +272,45 @@ pub fn same(a: &str, b: &str) -> bool {
     flat(a) == flat(b)
 }
 
+/// A crate cargo has unpacked on this PC, the newest that fits.
+pub fn unpacked(stores: &Stores, name: &str, want: Option<&str>, wide: bool, from: &str) -> Option<Lib> {
+    let src = stores.cargo.join("registry").join("src");
+    let mut there: Vec<(String, String, PathBuf)> = Vec::new();
+    for index in names(&src).into_iter().map(|r| src.join(r)) {
+        there.extend(names(&index).into_iter().filter_map(|folder| {
+            let c = CRATE_DIR.captures(&folder).filter(|c| same(&c[1], name))?;
+            Some((c[1].to_string(), c[2].to_string(), index.join(&folder)))
+        }));
+    }
+    let versions: Vec<String> = there.iter().map(|t| t.1.clone()).collect();
+    let version = best(&versions, want, wide)?;
+    let (real, version, at) = there.into_iter().find(|t| t.1 == version)?;
+    Some(lib(Kind::Cargo, &real, Some(version), from, vec![at]))
+}
+
+/// The version a project without a lock file asks for in its Cargo.toml.
+fn required(dir: &Path, name: &str, stores: &Stores) -> Option<Lib> {
+    // The lock file of the workspace knows it better.
+    if dir.ancestors().skip(1).take(UP).any(|d| d.join("Cargo.lock").is_file()) {
+        return None;
+    }
+    let doc: toml::Value = fs::read_to_string(dir.join(MANIFEST)).ok()?.parse().ok()?;
+    let tables = ["dependencies", "dev-dependencies", "build-dependencies"]
+        .iter()
+        .filter_map(|t| doc.get(t))
+        .chain(doc.get("workspace").and_then(|w| w.get("dependencies")));
+    let (real, want) = tables.filter_map(toml::Value::as_table).flatten().find_map(|(key, v)| {
+        let real = v.get("package").and_then(toml::Value::as_str).unwrap_or(key);
+        let version = v.as_str().or_else(|| v.get("version")?.as_str())?;
+        (same(key, name) || same(real, name)).then(|| (real.to_string(), version.trim()))
+    })?;
+    let (wide, want) = (!want.starts_with('='), pinned(want));
+    unpacked(stores, &real, want.as_deref(), wide, MANIFEST)
+        .or_else(|| Some(lib(Kind::Cargo, &real, want, MANIFEST, Vec::new())))
+}
+
 fn cargo(dir: &Path, name: &str, stores: &Stores) -> Option<Lib> {
-    let lock = fs::read_to_string(dir.join("Cargo.lock")).ok()?;
+    let Ok(lock) = fs::read_to_string(dir.join("Cargo.lock")) else { return required(dir, name, stores) };
     let (real, version) = locked(&lock, name, true)?;
     let folder = format!("{real}-{version}");
     let src = stores.cargo.join("registry").join("src");

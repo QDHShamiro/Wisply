@@ -27,7 +27,7 @@ pub(crate) use listen::transcribe;
 use listen::{Job as ListenJob, Live, Src};
 #[cfg(windows)]
 pub use listen::{multipart, spoken, whisper_service};
-use watch::{Job, Kind};
+use watch::{Done, Job, Kind};
 
 const LISTEN_WAIT: Duration = Duration::from_secs(900);
 const WATCH_WAIT: Duration = Duration::from_secs(900);
@@ -65,11 +65,13 @@ fn wait_for_file(home: &Path, file: &Path, base: Duration) -> Duration {
     wanted.clamp(base, LONG_WAIT)
 }
 
-const TICK: Duration = Duration::from_millis(500);
+const FIRST_TICK: Duration = Duration::from_millis(20);
+const TICK: Duration = Duration::from_millis(250);
 const LISTEN_CHARS: usize = 1800;
 const WATCH_CHARS: usize = 9000;
+/// What one of several videos may say at least.
+const SHARE_CHARS: usize = 800;
 const CUES_TIMEOUT: f64 = 20.0;
-const FRAMES_DEFAULT: i64 = 12;
 const FRAMES_MIN: i64 = 4;
 const FRAMES_MAX: i64 = 24;
 const FPS_MAX: f64 = 24.0;
@@ -103,7 +105,7 @@ pub fn background<T: Send + 'static>(
         let _ = tx.send(got);
     });
     let mut broken = started.is_err();
-    Pending::new(limit, TICK, move |d, ctx, last| {
+    Pending::soon(limit, FIRST_TICK, TICK, move |d, ctx, last| {
         if broken {
             return Err(Fail::new(format!("{name} could not start a worker")));
         }
@@ -146,8 +148,20 @@ fn times(c: &Call) -> Result<Times, Fail> {
 }
 
 fn question(c: &Call) -> Option<String> {
-    let q = c.pos.get(1..).map(|rest| rest.join(" ")).unwrap_or_default();
+    asked_after(c, 1)
+}
+
+/// The words after the first `n` ones.
+fn asked_after(c: &Call, n: usize) -> Option<String> {
+    let q = c.pos.get(n..).map(|rest| rest.join(" ")).unwrap_or_default();
     (!q.trim().is_empty()).then(|| q.trim().to_string())
+}
+
+/// How many words at the front are videos: links and files that exist. The question begins after them.
+fn videos(pos: &[String], is_file: impl Fn(&str) -> bool) -> usize {
+    let link = |t: &str| t.contains("://") && !t.contains(char::is_whitespace);
+    let more = pos.iter().skip(1).take_while(|t| link(t) || VIDEO_FILE.is_match(t) && is_file(t));
+    pos.len().min(1) + more.count()
 }
 
 fn local_audio(d: &Daemon, c: &Call) -> bool {
@@ -374,7 +388,7 @@ fn number(c: &Call, key: &str) -> Result<Option<f64>, Fail> {
 
 fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let (lo, hi, at) = times(c)?;
-    let count = web::number(c, "count")?.unwrap_or(FRAMES_DEFAULT).clamp(FRAMES_MIN, FRAMES_MAX) as usize;
+    let count = web::number(c, "count")?.map(|n| n.clamp(FRAMES_MIN, FRAMES_MAX) as usize);
     let fps = number(c, "fps")?.map(|f| f.clamp(0.01, FPS_MAX));
     let target = c.pos.first().map(String::as_str).filter(|t| !t.is_empty());
     let page_link = target
@@ -394,20 +408,7 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             frames.flags.insert("audio".into(), Flag::On);
             return with_sound(d, ctx, &frames);
         }
-        Some(t) => match file_of(ctx, t)? {
-            Some(file) => Kind::File(file),
-            None if looks_like_url(t) => {
-                let url = web::normalize_url(t);
-                web::leak_check(d, &url, c)?;
-                Kind::Url(url)
-            }
-            None => {
-                return Err(Fail::hint(
-                    format!("no video file or link {t}"),
-                    "wisply watch https://youtu.be/x | watch clip.mp4",
-                ));
-            }
-        },
+        Some(t) => kind_of(d, ctx, c, t)?,
         None => {
             let url = web::text_of(&place(d, ctx)?, "url").to_string();
             if !SINGLE.is_match(&url) {
@@ -419,52 +420,103 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             Kind::Url(url)
         }
     };
-    let key = match &kind {
-        Kind::Url(url) => url.clone(),
-        Kind::File(file) => {
-            let meta = fs::metadata(file).ok();
-            let stamp = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-            format!("{}|{}|{}", file.display(), meta.map_or(0, |m| m.len()), stamp.map_or(0, |s| s.as_secs()))
-        }
-    };
-    let job = Job {
-        kind,
-        key,
-        lo,
-        hi,
-        at,
-        full: c.on("full"),
-        text: c.on("text"),
-        lang: lang(c),
-        local: local_audio(d, c),
-        count,
-        question: question(c),
-        fps,
-        frames: c.on("frames"),
-    };
+    let named = videos(&c.pos, |t| web::local_file(ctx, t).is_file());
+    let mut kinds = vec![kind];
+    for t in c.pos.iter().take(named).skip(1) {
+        kinds.push(kind_of(d, ctx, c, t)?);
+    }
+    let (local_audio, question) = (local_audio(d, c), asked_after(c, named.max(1)));
+    let jobs: Vec<Job> = kinds
+        .into_iter()
+        .map(|kind| Job {
+            key: key_of(&kind),
+            kind,
+            lo,
+            hi,
+            at: at.clone(),
+            full: c.on("full"),
+            text: c.on("text"),
+            lang: lang(c),
+            local: c.on("local"),
+            local_audio,
+            count,
+            question: question.clone(),
+            fps,
+            frames: c.on("frames"),
+        })
+        .collect();
     let home = d.home.clone();
-    let wait = match &job.kind {
+    let waits = jobs.iter().map(|job| match &job.kind {
         Kind::File(file) => wait_for_file(&home, file, WATCH_WAIT),
         Kind::Url(_) => LINK_WAIT,
-    };
+    });
+    let wait = waits.max().unwrap_or(LINK_WAIT);
+    let names: Vec<String> = jobs.iter().map(watch::source).collect();
     let pending = background(
         "watch",
         wait,
         SHORTER,
-        move || watch::run(&home, &job),
-        |d, ctx, done| {
-            let mut lines = done.lines;
-            if let Some((img, desc, at)) = done.sheet {
-                let saved = web::save_sheet(d, ctx, &img, "watch")?;
-                lines.insert(at.min(lines.len()), format!("{}: {desc}", saved.replacen("shot ", "frames ", 1)));
+        move || Ok(watch::run_all(&home, &jobs)),
+        move |d, ctx, mut all| {
+            if all.len() == 1 {
+                return shown(d, ctx, all.remove(0)?, WATCH_CHARS);
             }
-            Ok(web::capped(d, ctx, &lines.join("\n"), "watch", None, WATCH_CHARS))
+            if all.iter().all(Result::is_err) {
+                let why: Vec<String> = names.iter().zip(&all).map(|(n, r)| failed(n, r.as_ref().err())).collect();
+                return Err(Fail::new(why.join("\n")));
+            }
+            let share = (WATCH_CHARS / all.len()).max(SHARE_CHARS);
+            let mut blocks = Vec::new();
+            for (name, got) in names.iter().zip(all) {
+                blocks.push(match got {
+                    Ok(done) => shown(d, ctx, done, share)?,
+                    Err(f) => format!("[watch] {}", failed(name, Some(&f))),
+                });
+            }
+            Ok(blocks.join("\n\n"))
         },
     );
     Ok(Out::Wait(pending))
+}
+
+fn failed(name: &str, why: Option<&Fail>) -> String {
+    format!("{name}: {}", why.map(Fail::text).unwrap_or_default().trim_start_matches("err: "))
+}
+
+fn shown(d: &Daemon, ctx: &mut Ctx, done: Done, chars: usize) -> Result<String, Fail> {
+    let mut lines = done.lines;
+    if let Some((img, desc, at)) = done.sheet {
+        let saved = web::save_sheet(d, ctx, &img, "watch")?;
+        lines.insert(at.min(lines.len()), format!("{}: {desc}", saved.replacen("shot ", "frames ", 1)));
+    }
+    Ok(web::capped(d, ctx, &lines.join("\n"), "watch", None, chars))
+}
+
+fn kind_of(d: &Daemon, ctx: &Ctx, c: &Call, target: &str) -> Result<Kind, Fail> {
+    if let Some(file) = file_of(ctx, target)? {
+        return Ok(Kind::File(file));
+    }
+    if !looks_like_url(target) {
+        return Err(Fail::hint(
+            format!("no video file or link {target}"),
+            "wisply watch https://youtu.be/x | watch clip.mp4",
+        ));
+    }
+    let url = web::normalize_url(target);
+    web::leak_check(d, &url, c)?;
+    Ok(Kind::Url(url))
+}
+
+/// What the folder of a video is named after: a changed file is another video.
+fn key_of(kind: &Kind) -> String {
+    let file = match kind {
+        Kind::Url(url) => return url.clone(),
+        Kind::File(file) => file,
+    };
+    let meta = fs::metadata(file).ok();
+    let stamp =
+        meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    format!("{}|{}|{}", file.display(), meta.map_or(0, |m| m.len()), stamp.map_or(0, |s| s.as_secs()))
 }
 
 pub fn ask_shot(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
@@ -488,15 +540,36 @@ pub fn ask_shot(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             gemini::inline("image/jpeg", &raw),
             json!({"text": format!("{ASK_PROMPT}{}", wisply_memory::scrub(&q))}),
         ];
-        let model = g.model.clone();
-        g.ask(&home, parts, true).map(|a| (a, model))
+        g.ask(&home, parts, true)
     };
-    let pending = background("shot --ask", ASK_WAIT, "ask again in a minute", work, move |_, _, (a, model)| {
-        Ok(format!("{shot}\nanswer (Gemini {model}, {} tokens, call {} today):\n{}", a.tokens, a.calls, a.text))
+    let pending = background("shot --ask", ASK_WAIT, "ask again in a minute", work, move |_, _, a| {
+        Ok(format!("{shot}\nanswer (Gemini {}, {} tokens, call {} today):\n{}", a.model, a.tokens, a.calls, a.text))
     });
     Ok(Out::Wait(pending))
 }
 
 pub fn usage(home: &Path) -> Option<String> {
     gemini::usage(home)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_begins_after_the_last_video() {
+        let count = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            videos(&words, |t| t == "b.mp4")
+        };
+        assert_eq!(count(&[]), 0);
+        assert_eq!(count(&["https://a.de/1", "what is this?"]), 1);
+        assert_eq!(count(&["https://a.de/1", "https://a.de/2", "b.mp4", "what", "is", "https://a.de/3"]), 3);
+        assert_eq!(
+            count(&["b.mp4", "gone.mp4", "https://a.de/2"]),
+            1,
+            "a file that is not there is part of the question"
+        );
+        assert_eq!(count(&["b.mp4", "is https://a.de/2 the same?"]), 1);
+    }
 }

@@ -58,6 +58,7 @@ use std::env;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    spawn::seal_output();
     wisply_proto::pin_home();
     update::path_git();
     let args: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
