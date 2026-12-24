@@ -1,11 +1,13 @@
 model fridge
 part body mat=enamel round 0.02
-  box 0.7 1.8 0.66 at 0 0.9 -0.02
+  box 0.7 1.78 0.66 at 0 0.91 -0.02
 part doors mat=enamel round 0.015
-  box 0.7 1.12 0.05 at 0 0.62 0.335
+  box 0.7 1.09 0.05 at 0 0.605 0.335
   box 0.7 0.64 0.05 at 0 1.48 0.335
 part handles mat=chrome round 0.008
-  box 0.025 0.4 0.03 at -0.3 0.92 0.38
-  box 0.025 0.25 0.03 at -0.3 1.33 0.38
+  box 0.025 0.4 0.02 at -0.3 0.92 0.395
+  box 0.025 0.25 0.02 at -0.3 1.33 0.395
+  box 0.02 0.03 0.035 at -0.3 0.76 0.374 rep 2 0 0.32 0
+  box 0.02 0.03 0.035 at -0.3 1.245 0.374 rep 2 0 0.17 0
 part feet mat=rubber
   cyl 0.025 0.02 at 0.3 0.01 0.25 mirror xz

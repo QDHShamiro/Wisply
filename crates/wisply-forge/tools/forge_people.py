@@ -84,6 +84,7 @@ Answer ONLY with JSON: {"score": <0-10>, "why": "<one short sentence>"}"""
 
 def human_guide():
     g = open(os.path.join(CRATE, "grammar.md"), encoding="utf-8").read()
+    g += open(os.path.join(CRATE, "grammar", "human.md"), encoding="utf-8").read()
     m = re.search(r"## Human.*?(?=\n## |\Z)", g, re.S)
     return m.group(0).strip() if m else ""
 

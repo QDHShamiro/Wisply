@@ -302,6 +302,8 @@ pub enum MatBase {
 pub struct MatSpec {
     pub base: MatBase,
     pub tint: Option<[f32; 3]>,
+    /// `tint=#a>#b>#c`: from one end of the body to the other; `tint` is then the middle colour
+    pub fade: Vec<[f32; 3]>,
     pub scale: f32,
     pub wear: Option<f32>,
     pub dirt: Option<f32>,
@@ -317,6 +319,7 @@ impl Default for MatSpec {
         MatSpec {
             base: MatBase::Preset { name: "plastic".into(), color: Some([0.62, 0.62, 0.6]) },
             tint: None,
+            fade: Vec::new(),
             scale: 1.0,
             wear: None,
             dirt: None,
@@ -346,6 +349,9 @@ impl MatSpec {
         };
         if let Some(t) = &self.tint {
             k += &format!("_t{}", c(t));
+        }
+        if !self.fade.is_empty() {
+            k += &format!("_f{}", self.fade.iter().map(&c).collect::<Vec<_>>().join("_"));
         }
         let f = |v: f32| format!("{}", (v * 100.0).round() as i32);
         if self.scale != 1.0 {

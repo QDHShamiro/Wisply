@@ -26,15 +26,17 @@ pub fn sincos_deg(a: f32) -> (f32, f32) {
 /// Chord error relative to the model (like screen size): the flat between two segments may deviate
 /// from the true circle by at most ~0.35 % of the model, so small knobs get few sides, big drums more.
 pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
-    let e = CHORD * unit.max(1e-6) / detail.max(0.1);
+    // seen from near, a corner shows long before it does on a whole model
+    let near = if detail >= 2.0 { 3.0 } else { 1.0 };
+    let e = CHORD * unit.max(1e-6) / (detail.max(0.1) * near);
     let x = (1.0 - e / r.max(1e-9)).clamp(-1.0, 1.0);
     let n = std::f32::consts::PI / x.acos().max(1e-3);
     // very coarse levels (`--lod` 2+, lowpoly) may go down to a hexagon
     if detail < 0.45 {
         return ((n / 2.0).round() as u32 * 2).clamp(6, 96);
     }
-    let top = if detail >= 2.0 { 160 } else { 96 };
-    ((n / 4.0).round() as u32 * 4).clamp(8, top)
+    let (low, top) = if detail >= 2.0 { (20, 160) } else { (8, 96) };
+    ((n / 4.0).round() as u32 * 4).clamp(low, top)
 }
 
 /// Smooth a closed profile with Catmull-Rom spans (photo detail): spans between two corners that
@@ -177,35 +179,54 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
         }
         Prim::Wedge { w, h, d } => {
             if rr > 0.0 {
-                return None;
-            }
-            wedge(*w, *h, *d)
-        }
-        Prim::Ext { shape, h } => {
-            // a rounded extrusion goes the SDF way; a curved plate thinner than a few grid cells
-            // would tear there, so it keeps sharp edges instead
-            if rr > 0.0 {
-                let (mn, mx) = shape.bounds();
-                let big = (mx[0] - mn[0]).max(mx[1] - mn[1]).max(*h);
-                if wall(shape) >= big / 40.0 {
-                    return None;
-                }
-            }
-            let cs = seg.unwrap_or_else(|| {
-                let (mn, mx) = shape.bounds();
-                auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.25, detail, unit).max(16)
-            });
-            if crate::region::simple(shape, cs as usize, false) {
-                extrude(shape, *h, cs)
-            } else {
-                let loops = crate::region::contour(shape, cs as usize, grid2(detail), false);
-                let mut out = Raw::default();
-                for o in loops.iter().filter(|l| signed_area(l) > 0.0) {
-                    let holes: Vec<Vec<[f32; 2]>> =
-                        loops.iter().filter(|l| signed_area(l) < 0.0 && point_in_poly(l[0], o)).cloned().collect();
-                    out.append(&extrude_poly(o, &holes, *h));
+                // the side view (z, y) as an outline, extruded along the width
+                let (y, z) = (h / 2.0, d / 2.0);
+                let side = [vec![[-z, -y], [z, -y], [-z, y]]];
+                let mut out = rounded_ext(&side, *w, rr, steps, 0.75)?;
+                for p in out.pos.iter_mut() {
+                    *p = v3(p.z, p.y, p.x);
                 }
                 out
+            } else {
+                wedge(*w, *h, *d)
+            }
+        }
+        Prim::Ext { shape, h } => {
+            let (mn, mx) = shape.bounds();
+            let big = (mx[0] - mn[0]).max(mx[1] - mn[1]);
+            let cs = seg.unwrap_or_else(|| auto_seg(big * 0.25, detail, unit).max(16));
+            // rounded edges are built exactly where the outline has room for them. Otherwise the shape goes
+            // the SDF way, except a curved plate thinner than a few grid cells: it would tear there
+            let chunky = rr > 0.0 && wall(shape) >= big.max(*h) / 40.0;
+            let simple = crate::region::simple(shape, cs as usize, false);
+            if !simple || rr > 0.0 {
+                let loops = if simple {
+                    let turned = |i: &crate::scene::Shape2Item| {
+                        let mut l = i.polygon(cs as usize);
+                        if (signed_area(&l) > 0.0) != (i.op == Op::Add) {
+                            l.reverse();
+                        }
+                        l
+                    };
+                    shape.items.iter().map(turned).collect()
+                } else {
+                    crate::region::contour(shape, cs as usize, grid2(detail), false)
+                };
+                let mut out = Raw::default();
+                for o in loops.iter().filter(|l| signed_area(l) > 0.0) {
+                    let mut own = vec![o.clone()];
+                    own.extend(loops.iter().filter(|l| signed_area(l) < 0.0 && point_in_poly(l[0], o)).cloned());
+                    let round =
+                        if rr > 0.0 { rounded_ext(&own, *h, rr, steps, if chunky { 0.75 } else { 0.2 }) } else { None };
+                    match round {
+                        Some(r) => out.append(&r),
+                        None if chunky => return None,
+                        None => out.append(&extrude_poly(o, &own[1..], *h)),
+                    }
+                }
+                out
+            } else {
+                extrude(shape, *h, cs)
             }
         }
         Prim::Sweep { shape, path, closed } => {
@@ -451,7 +472,9 @@ pub fn fillet(p: &[[f32; 2]], r: f32, steps: u32, ok: impl Fn(&[f32; 2]) -> bool
             da += std::f32::consts::TAU;
         }
         let k = steps.max(1) as f32 * (da.abs() / std::f32::consts::FRAC_PI_2).max(0.5);
-        let k = k.round().max(1.0) as u32;
+        // one flat face over a sharp tip would cut the tip off
+        let least = if da.abs() > 1.75 { 2.0 } else { 1.0 };
+        let k = k.round().max(least) as u32;
         for s in 0..=k {
             let a = a1 + da * s as f32 / k as f32;
             out.push([c[0] + rad * a.cos(), c[1] + rad * a.sin()]);
@@ -496,6 +519,120 @@ pub fn point_in_poly(p: [f32; 2], poly: &[[f32; 2]]) -> bool {
         j = i;
     }
     inside
+}
+
+/// Outline points above which an exact rounding is not tried (its checks look at every pair of edges).
+const ROUND_MAX: usize = 1200;
+
+/// Extrude loops (outer counter-clockwise first, holes clockwise) with rounded edges: the outward
+/// corners of the outline become arcs, the rims at both ends quarter circles. Where the radius does
+/// not fit it shrinks, down to `least` of the wish; `None` = not even that fits.
+fn rounded_ext(loops: &[Vec<[f32; 2]>], h: f32, r: f32, steps: u32, least: f32) -> Option<Raw> {
+    if loops.iter().map(Vec::len).sum::<usize>() > ROUND_MAX {
+        return None;
+    }
+    let fits = r.min(h * 0.499);
+    let tries = [1.0, 0.75, 0.5, 0.35, 0.2].iter().filter(|k| fits * **k >= r * least * 0.999);
+    tries.map(|k| fits * k).find_map(|r| {
+        // corner arcs a little wider than the rim, so that the rim does not end in a point
+        let rim: Vec<Vec<[f32; 2]>> = loops.iter().map(|l| round_corners(l, r * 1.15, steps)).collect();
+        let top: Vec<Vec<[f32; 2]>> = rim.iter().map(|l| inset(l, r)).collect::<Option<_>>()?;
+        for (i, a) in top.iter().enumerate() {
+            if loop_crosses(a, a) || top[..i].iter().any(|b| loop_crosses(a, b)) {
+                return None;
+            }
+        }
+        Some(rims(&rim, &top, h, r, steps))
+    })
+}
+
+/// Round the outward corners of a loop that has the material on its left.
+fn round_corners(l: &[[f32; 2]], r: f32, steps: u32) -> Vec<[f32; 2]> {
+    let n = l.len();
+    let turn = |i: usize| {
+        let (a, b, c) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n]);
+        let (u, w) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        (u[0] * w[1] - u[1] * w[0]).atan2(u[0] * w[0] + u[1] * w[1])
+    };
+    // less than 30 degrees is a step of a curve, not a corner
+    let key = |p: &[f32; 2]| (p[0].to_bits(), p[1].to_bits());
+    let sharp: std::collections::HashSet<(u32, u32)> = (0..n).filter(|i| turn(*i) > 0.52).map(|i| key(&l[i])).collect();
+    fillet(l, r, steps, |p| sharp.contains(&key(p)))
+}
+
+/// The loop moved into the material by `d`, point by point. `None` when an edge would turn round.
+fn inset(l: &[[f32; 2]], d: f32) -> Option<Vec<[f32; 2]>> {
+    let n = l.len();
+    let dir = |i: usize| {
+        let (a, b) = (l[i % n], l[(i + 1) % n]);
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let s = x.hypot(y);
+        (s > 1e-7).then(|| [x / s, y / s])
+    };
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let (a, b) = (dir(i + n - 1)?, dir(i)?);
+        let m = [-(a[1] + b[1]), a[0] + b[0]];
+        let k = m[0] * -b[1] + m[1] * b[0]; // 1 + cos of the turn
+        if k < 0.15 {
+            return None;
+        }
+        out.push([l[i][0] + m[0] / k * d, l[i][1] + m[1] / k * d]);
+    }
+    let kept = |i: usize| {
+        let (a, b, e) = (out[i], out[(i + 1) % n], dir(i).unwrap_or_default());
+        (b[0] - a[0]) * e[0] + (b[1] - a[1]) * e[1] > 0.0
+    };
+    (0..n).all(kept).then_some(out)
+}
+
+/// Do two loops cross? A loop against itself leaves out neighbouring edges.
+fn loop_crosses(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+    let (n, m, own) = (a.len(), b.len(), std::ptr::eq(a, b));
+    (0..n).any(|i| {
+        let (p, q) = (a[i], a[(i + 1) % n]);
+        let (lo, hi) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);
+        (if own { i + 2 } else { 0 }..m).any(|j| {
+            let (s, t) = (b[j], b[(j + 1) % m]);
+            if own && (j + 1) % m == i {
+                return false;
+            }
+            let far = (0..2).any(|k| s[k].max(t[k]) < lo[k] || s[k].min(t[k]) > hi[k]);
+            !far && seg_cross(p, q, s, t)
+        })
+    })
+}
+
+/// Walls, quarter round rims and caps between the outline `rim` and its inset `top`.
+fn rims(rim: &[Vec<[f32; 2]>], top: &[Vec<[f32; 2]>], h: f32, r: f32, steps: u32) -> Raw {
+    let (a, b): (Vec<_>, Vec<_>) = (rim.concat(), top.concat());
+    let np = a.len() as u32;
+    // rings from the lower cap to the upper one: how far in (0 to 1) and how high
+    let quarter = (0..=steps).map(|k| sincos_deg(90.0 * k as f32 / steps as f32));
+    let up: Vec<(f32, f32)> = quarter.map(|(s, c)| (1.0 - c, h / 2.0 - r + r * s)).collect();
+    let rings: Vec<(f32, f32)> = up.iter().rev().map(|(k, z)| (*k, -z)).chain(up.iter().copied()).collect();
+    let mut out = Raw::default();
+    for (k, z) in &rings {
+        out.pos.extend(a.iter().zip(&b).map(|(p, q)| v3(p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, *z)));
+    }
+    let last = (rings.len() as u32 - 1) * np;
+    for t in triangulate(top) {
+        out.tri.push([t[0], t[2], t[1]]);
+        out.tri.push([t[0] + last, t[1] + last, t[2] + last]);
+    }
+    for ring in 0..rings.len() as u32 - 1 {
+        let mut base = ring * np;
+        for l in rim {
+            let n = l.len() as u32;
+            for i in 0..n {
+                let (p, q) = (base + i, base + (i + 1) % n);
+                out.tri.push([p, q, q + np]);
+                out.tri.push([p, q + np, p + np]);
+            }
+            base += n;
+        }
+    }
+    out
 }
 
 fn extrude_poly(outer: &[[f32; 2]], holes: &[Vec<[f32; 2]>], h: f32) -> Raw {
@@ -722,6 +859,54 @@ mod tests {
     }
 
     #[test]
+    fn rounded_extrusions_are_exact() {
+        let poly = |p: Vec<[f32; 2]>| Shape2 {
+            items: vec![Shape2Item { op: Op::Add, item: Item2::Poly(p), at: [0.0, 0.0], rot: 0.0 }],
+        };
+        // a bent leg with a notch below: small rounds on a concave outline
+        let leg = poly(vec![
+            [0.0, 0.105],
+            [0.0, 0.062],
+            [0.03, 0.062],
+            [0.1375, 0.045],
+            [0.25, 0.018],
+            [0.262, 0.026],
+            [0.25, 0.034],
+            [0.1375, 0.072],
+            [0.03, 0.105],
+        ]);
+        let plain = check(Prim::Ext { shape: leg.clone(), h: 0.026 }, 0.0);
+        let r = check(Prim::Ext { shape: leg, h: 0.026 }, 0.004);
+        let (a, b) = (plain.bounds(), r.bounds());
+        // the tip has 67 degrees: an arc of radius r ends r * (1 / sin(33.7) - 1) before it, 3.7 mm here
+        assert!((a.size() - b.size()).len() < 4e-3, "same size {:?} {:?}", a.size(), b.size());
+        assert!(r.volume() < plain.volume() && r.volume() > plain.volume() * 0.9);
+        assert!(r.tri_count() < 400, "{}", r.tri_count());
+        // the known volume: a square plate, all edges rounded, against the rounded box
+        let sq = poly(vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
+        let e = shell(&Prim::Ext { shape: sq, h: 0.4 }, 0.05, 0.0, None, 4.0, 1.0).expect("exact");
+        let c = shell(&Prim::Box { w: 1.0, h: 1.0, d: 0.4 }, 0.05, 0.0, None, 4.0, 1.0).expect("exact");
+        assert!((e.volume() - c.volume()).abs() < 0.001, "{} {}", e.volume(), c.volume());
+        // a hole gets its own rim and stays a hole; a rounded wedge is exact too
+        let mut holed = poly(vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
+        holed.items.push(Shape2Item { op: Op::Sub, item: Item2::Circle { r: 0.2 }, at: [0.1, 0.0], rot: 0.0 });
+        let v = check(Prim::Ext { shape: holed, h: 0.1 }, 0.02).volume();
+        assert!(v < 0.0875 && v > 0.083, "{v}");
+        let w = check(Prim::Wedge { w: 1.0, h: 0.5, d: 0.4 }, 0.03);
+        assert!(w.volume() < 0.1 && w.volume() > 0.09 && (w.bounds().size() - v3(1.0, 0.5, 0.4)).len() < 0.1);
+        // no room for the round in a star with sharp thin points: not exact, never broken
+        let star = |i: usize| {
+            let (s, c) = sincos_deg(i as f32 * 18.0);
+            let r = if i.is_multiple_of(2) { 0.5 } else { 0.1 };
+            [r * c, r * s]
+        };
+        let star = poly((0..20).map(star).collect());
+        if let Some(r) = shell(&Prim::Ext { shape: star, h: 0.4 }, 0.08, 0.0, None, 1.0, 1.0) {
+            assert!(r.is_closed());
+        }
+    }
+
+    #[test]
     fn rounded_thin_plate_stays_whole() {
         // a 1.4 cm curved strip, 0.6 m long, rounded: must stay one exact closed shell
         let mut up = Vec::new();
@@ -745,7 +930,7 @@ mod tests {
         assert!((wall(&sh) - 0.014).abs() < 0.003, "wall {}", wall(&sh));
         let r = shell(&Prim::Ext { shape: sh, h: 0.6 }, 0.004, 0.0, None, 2.0, 0.6).expect("exact path");
         assert!(r.is_closed(), "closed");
-        // a chunky block keeps the SDF round
+        // a chunky block is exact too: a little less than its 4 litres, and never the slow way
         let sq = Shape2 {
             items: vec![crate::scene::Shape2Item {
                 op: crate::scene::Op::Add,
@@ -754,7 +939,8 @@ mod tests {
                 rot: 0.0,
             }],
         };
-        assert!(shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).is_none());
+        let r = shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).expect("exact path");
+        assert!(r.is_closed() && r.volume() < 0.004 && r.volume() > 0.00395, "{}", r.volume());
     }
 
     #[test]

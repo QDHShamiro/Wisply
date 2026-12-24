@@ -112,6 +112,7 @@ fn grade(m: &mut MatSpec, st: Style) {
         return;
     }
     let g = |c: [f32; 3]| regrade(c, sat, val);
+    m.fade.iter_mut().for_each(|c| *c = g(*c));
     match &mut m.base {
         MatBase::Color(c) => {
             *c = g(*c);
@@ -140,6 +141,7 @@ pub fn jitter(scene: &mut Scene, seed: u32) {
         let f = |k: u32| crate::math::hash32(h ^ k) as f32 / u32::MAX as f32 * 2.0 - 1.0;
         let (dh, sat, val) = (f(1) * 0.03, 1.0 + f(2) * 0.22, 1.0 + f(3) * 0.16);
         let g = |c: [f32; 3]| regrade(hue(c, dh), sat, val);
+        m.fade.iter_mut().for_each(|c| *c = g(*c));
         match &mut m.base {
             MatBase::Color(c) => *c = g(*c),
             MatBase::Preset { name, color } => match color {

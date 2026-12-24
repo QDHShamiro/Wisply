@@ -13,3 +13,6 @@ see extension/defuddle.LICENSE.txt.
 
 This product includes a table made from potion-code-16M-v2 (https://huggingface.co/minishlab/potion-code-16M-v2),
 MIT License, see crates/wisply-code/src/model.LICENSE.txt.
+
+Wisply Forge uses boolmesh, unchanged (https://crates.io/crates/boolmesh, its source code is there),
+Mozilla Public License 2.0, see https://mozilla.org/MPL/2.0/.

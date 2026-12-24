@@ -176,7 +176,8 @@ pub fn check(scene: &Scene, model: &Model, diags: &mut Vec<Diag>) {
         return;
     }
     let mut found: Vec<Option<Hit>> = pairs.iter().map(|_| None).collect();
-    for (clip, _) in &m.clips {
+    // pulled apart, parts pass through each other: that is what the picture is for
+    for (clip, _) in m.clips.iter().filter(|c| *c.0 != *crate::moves::EXPLODE_CLIP) {
         let most = (WORK / pairs.len()).clamp(12, 96);
         let steps = ((rig.way(clip) / 7.5).ceil() as usize).clamp(24, 96).min(most);
         let poses: Vec<(f64, Vec<Rigid>)> =

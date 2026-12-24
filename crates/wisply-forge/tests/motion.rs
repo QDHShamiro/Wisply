@@ -317,7 +317,7 @@ const DOOR: &str = "part frame mat=oak\n  box 0.05 2.1 0.1 at -0.48 1.05 0 mirro
     part door mat=pine\n  box 0.9 2.08 0.04 at 0 1.045 0.02\njoint door hinge at=left to=90\n";
 const DRAWER: &str = "part cabinet mat=oak\n  box 0.5 0.3 0.4 at 0 0.15 0\n  - box 0.46 0.26 0.4 at 0 0.15 0.02\n\
     part drawer mat=pine\n  box 0.45 0.2 0.36 at 0 0.13 0.02\njoint drawer slide to=0.3\n";
-const FAN: &str = "part motor mat=steel_brushed\n  cyl 0.03 0.1 at 0 0.5 0 rot 90 0 0\n\
+const FAN: &str = "part motor mat=steel_brushed\n  cyl 0.03 0.1 at 0 0.5 0.008 rot 90 0 0\n\
     part blades mat=plastic_white\n  box 0.05 0.3 0.004 at 0 0.5 0.06\n  box 0.3 0.05 0.004 at 0 0.5 0.06\njoint blades spin turns=3\n";
 
 #[test]
@@ -325,9 +325,9 @@ fn door_drawer_and_fan_move_without_a_false_warning() {
     let swing = |t: f64| 0.5 - 0.5 * (TAU * t / 2.0).cos();
     let m = clean(DOOR);
     turns_like(&m, "Motion", "door", 1, |t| 90.0 * swing(t));
-    // the hinge itself stays where it is
+    // the hinge itself stays where it is: on the left edge, on the face the door opens to
     let door = m.nodes.iter().position(|n| n.name == "door").unwrap();
-    let hinge = wisply_forge::math::v3(-0.45, 1.0, 0.02) + m.shift;
+    let hinge = wisply_forge::math::v3(-0.45, 1.0, 0.0) + m.shift;
     for t in [0.1, 0.5, 0.8] {
         let p = Rig::of(&m).unwrap().pose("Motion", t)[door].apply(hinge);
         assert!((p - hinge).len() < 1e-5, "{p:?}");

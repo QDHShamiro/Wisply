@@ -42,7 +42,9 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     if seed > 0 && !uses_random(text) {
         crate::style::jitter(&mut scene, seed);
     }
-    let detail = if opts.quality == crate::pipeline::Quality::Photo { 2.0 } else { 1.0 };
+    // a film goes near to things: without a model file to write its round shapes are as fine as in a photo
+    let film = opts.frames.is_some() && opts.outs.is_empty();
+    let detail = if film || opts.quality == crate::pipeline::Quality::Photo { 2.0 } else { 1.0 };
     let mut model = pipeline::mesh_scene_lod(&scene, &mut diags, detail);
     let mut notes = Vec::new();
     let mut still: Vec<bool> = Vec::new();
@@ -60,8 +62,11 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
         }
     }
     crate::clash::check(&scene, &model, &mut diags);
+    if seed == 0 && scene.photos.is_empty() {
+        crate::faults::check(&scene, &model, text, &mut diags);
+    }
     let step = |o: &PathBuf| matches!(pipeline::ext_of(o).as_str(), "step" | "stp");
-    if opts.outs.iter().any(step) {
+    if opts.outs.iter().any(step) || opts.sheet.is_some() {
         model.cad = Some(std::sync::Arc::new(scene.clone()));
     }
     let base = model.nodes.len();
@@ -225,7 +230,7 @@ pub fn build_variants(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
 mod tests {
     use super::*;
 
-    const SRC: &str = "part table mat=oak\n  box 1 0.05 0.6 at 0 0.7 0\n  cyl 0.03 0.7 at 0.45 0.35 0.25 mirror xz\npart lamp parent=table mat=brass\n  sphere 0.08 at 0 0.83 0\n";
+    const SRC: &str = "part table mat=oak\n  box 1 0.05 0.6 at 0 0.7 0\n  cyl 0.03 0.7 at 0.45 0.35 0.25 mirror xz\npart lamp parent=table mat=brass\n  sphere 0.08 at 0 0.8 0\n";
 
     #[test]
     fn lod_levels_get_coarser_and_share_materials() {

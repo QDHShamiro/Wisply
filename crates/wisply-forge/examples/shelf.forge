@@ -5,7 +5,7 @@ part frame mat=plywood
   box 0.8 1.6 0.01 at 0 0.8 -0.155
 part books mat=leather round 0.003
   box 0.03 0.24 0.2 at -0.33 0.14 0 rep 6 0.035 0 0
-  box 0.03 0.22 0.19 at 0.1 0.535 0 rep 5 0.034 0 0 mat leather_black
-  box 0.2 0.03 0.22 at 0.22 0.41 0 rep 3 0 0.03 0 mat canvas
+  box 0.03 0.22 0.19 at -0.12 0.525 0 rep 5 0.034 0 0 mat leather_black
+  box 0.2 0.03 0.22 at 0.22 0.43 0 rep 3 0 0.03 0 mat canvas
 part vase mat=terracotta
   lathe "poly 0,0 0.05,0 0.07,0.1 0.04,0.18 0.045,0.2 0,0.2" at -0.2 0.8 0

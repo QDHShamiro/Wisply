@@ -165,6 +165,13 @@ impl Shp {
 }
 
 impl Leaf {
+    /// A pipe as thick as its outline really is; the fields take the corner of its box.
+    pub fn slim(&mut self, shape: &crate::scene::Shape2) {
+        if let Shp::Chain(_, r) = &mut self.shp {
+            let far = |i: &crate::scene::Shape2Item| i.polygon(48).iter().map(|p| p[0].hypot(p[1])).fold(0.0, f32::max);
+            *r = r.min(shape.items.iter().filter(|i| i.op == Op::Add).map(far).fold(0.0, f32::max));
+        }
+    }
     pub fn dist(&self, p: V3) -> f32 {
         self.shp.dist(self.inv.apply(p)) * self.s
     }

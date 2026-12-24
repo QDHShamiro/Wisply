@@ -134,8 +134,11 @@ def parse_iou(out):
 
 
 def grammar():
-    with open(os.path.join(CRATE, "grammar.md"), encoding="utf-8") as f:
-        return f.read()
+    out = ""
+    for name in ("grammar.md", "grammar/photo.md"):
+        with open(os.path.join(CRATE, name), encoding="utf-8") as f:
+            out += f.read()
+    return out
 
 
 def build_round(out_dir, src, k, quality):

@@ -60,6 +60,13 @@ pub struct Preset {
     pub wear: f32,
 }
 
+impl Preset {
+    /// Roughness of the clear lacquer on top of the colour.
+    pub fn coat(&self) -> Option<f32> {
+        matches!(self.name, "car_paint" | "lacquer_black").then_some(0.03)
+    }
+}
+
 const fn p(
     name: &'static str,
     desc: &'static str,
@@ -83,6 +90,7 @@ pub const PRESETS: &[Preset] = &[
     p("oak", "light oak wood, fine grain", Kind::Wood, 0xb48a5a, 0x8a6238, 0.6, 0.0, 0.8, 0.1),
     p("oak_old", "aged dark oak, worn and scratched", Kind::Wood, 0x7a5434, 0x4a3020, 0.7, 0.0, 0.8, 0.45),
     p("pine", "pale pine with knots", Kind::Wood, 0xd9b27c, 0xa87a44, 0.65, 0.0, 0.8, 0.1),
+    p("spruce", "pale spruce, fine straight grain", Kind::Wood, 0xe0bf8a, 0xb98f56, 0.55, 0.0, 0.3, 0.05),
     p("walnut", "dark walnut", Kind::Wood, 0x5c3b26, 0x3a2216, 0.55, 0.0, 0.8, 0.1),
     p("birch", "pale birch", Kind::Wood, 0xe2cba0, 0xc0a478, 0.6, 0.0, 0.8, 0.05),
     p("cherry", "reddish cherry wood", Kind::Wood, 0x9a5634, 0x6a3420, 0.5, 0.0, 0.8, 0.1),
@@ -93,12 +101,23 @@ pub const PRESETS: &[Preset] = &[
     p("steel_brushed", "brushed stainless steel", Kind::Brushed, 0xb8bcc0, 0x8c9094, 0.32, 1.0, 0.5, 0.1),
     p("steel_rusty", "steel with rust patches", Kind::Rusty, 0x8a8c8e, 0x8a4a22, 0.5, 1.0, 0.8, 0.5),
     p("rust", "fully rusted iron", Kind::Rusty, 0x7a4a2a, 0x5a2e16, 0.85, 0.3, 0.8, 0.9),
+    p(
+        "titanium",
+        "bare titanium (burnt: tint=#c89a5a>#8a4a7a>#3a5ea8)",
+        Kind::Brushed,
+        0xa39a90,
+        0x7d756c,
+        0.28,
+        1.0,
+        0.5,
+        0.05,
+    ),
     p("iron", "dark cast iron", Kind::Metal, 0x45474a, 0x2c2d2f, 0.7, 1.0, 0.6, 0.2),
     p("gunmetal", "dark blued gun metal", Kind::Brushed, 0x3a3e44, 0x2a2e34, 0.35, 1.0, 0.5, 0.15),
     p("chrome", "polished chrome", Kind::Metal, 0xe4e6e8, 0xc8cacc, 0.06, 1.0, 0.5, 0.0),
     p("aluminum", "satin aluminium", Kind::Brushed, 0xd0d3d6, 0xb0b4b8, 0.4, 1.0, 0.5, 0.05),
     p("copper", "copper with light patina", Kind::Metal, 0xc27a4e, 0x5f9a80, 0.35, 1.0, 0.6, 0.15),
-    p("brass", "brass", Kind::Metal, 0xc9a548, 0x8a6a28, 0.3, 1.0, 0.6, 0.1),
+    p("brass", "brass", Kind::Metal, 0xd4ae68, 0x8a6a28, 0.3, 1.0, 0.6, 0.1),
     p("bronze", "dark bronze", Kind::Metal, 0x8c6a3a, 0x4a5a40, 0.4, 1.0, 0.6, 0.2),
     p("gold", "polished gold", Kind::Metal, 0xf2c14e, 0xd09a30, 0.18, 1.0, 0.5, 0.0),
     p("silver", "polished silver", Kind::Metal, 0xd8dadc, 0xb4b6b8, 0.15, 1.0, 0.5, 0.0),
@@ -163,8 +182,8 @@ pub const PRESETS: &[Preset] = &[
     p("denim", "blue denim", Kind::Linen, 0x34507a, 0x22344e, 0.92, 0.0, 0.15, 0.1),
     p("velvet", "soft velvet (colour: velvet(#6a1a2a))", Kind::Wool, 0x6a1a2a, 0x3a0a14, 0.98, 0.0, 0.3, 0.0),
     p("canvas", "heavy canvas", Kind::Linen, 0xb8a888, 0x988a6a, 0.95, 0.0, 0.25, 0.1),
-    p("leather", "brown leather", Kind::Leather, 0x6a3e24, 0x4a2a18, 0.55, 0.0, 0.4, 0.2),
-    p("leather_black", "black leather", Kind::Leather, 0x262322, 0x141210, 0.5, 0.0, 0.4, 0.15),
+    p("leather", "brown leather", Kind::Leather, 0x6a3e24, 0x4a2a18, 0.55, 0.0, 0.12, 0.2),
+    p("leather_black", "black leather", Kind::Leather, 0x262322, 0x141210, 0.5, 0.0, 0.12, 0.15),
     // ceramics, tiles
     p("tiles_white", "white ceramic tiles with grout", Kind::Tiles, 0xeeeeea, 0x9a968e, 0.25, 0.0, 0.6, 0.1),
     p("tiles_blue", "blue ceramic tiles", Kind::Tiles, 0x3a6a9a, 0xc8c4bc, 0.25, 0.0, 0.6, 0.1),
@@ -405,14 +424,14 @@ const COLOR_WORDS: &[&str] = &[
 ];
 
 /// Resolve a written material name: exact preset, synonym, colour+base split, then a strict
-/// typo match. Returns (preset, colour, note) where note says what was changed.
+/// typo match. Returns (preset, colour, guessed): only a guess is worth a warning.
 pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
     let n = name.to_ascii_lowercase().replace(['-', ' '], "_");
     if let Some(p) = preset(&n) {
         return Some((p.name, None, false));
     }
     if let Some(s) = mat_synonym(&n) {
-        return Some((s, None, true));
+        return Some((s, None, false));
     }
     // split colour words off: white_plastic -> plastic(white), dark_red_paint -> paint(darkred)
     let parts: Vec<&str> = n.split('_').filter(|s| !s.is_empty()).collect();
@@ -436,7 +455,7 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
         let base_p = if base.is_empty() { None } else { preset(&base).map(|p| p.name).or_else(|| mat_synonym(&base)) };
         if let Some(bp) = base_p {
             if dark && col.is_none() && bp == "oak" {
-                return Some(("walnut", None, true));
+                return Some(("walnut", None, false));
             }
             if let Some(mut c) = col {
                 if dark {
@@ -445,9 +464,9 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
                 if light {
                     c = [c[0] * 0.5 + 0.5, c[1] * 0.5 + 0.5, c[2] * 0.5 + 0.5];
                 }
-                return Some((bp, Some(c), true));
+                return Some((bp, Some(c), false));
             }
-            return Some((bp, None, true));
+            return Some((bp, None, false));
         }
     }
     // strict typo match, unique best only
