@@ -446,7 +446,12 @@ pub fn clean(raw: &Raw) -> (Raw, usize, usize) {
     let ok = |p: V3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
     let mut r = raw.clone();
     let n0 = r.tri.len();
-    let size = r.bounds().size().max_elem().max(1e-6);
+    // one infinite point must not make every other triangle look tiny
+    let real = r.pos.iter().copied().filter(|p| ok(*p)).fold(crate::math::Aabb::EMPTY, |mut b, p| {
+        b.add(p);
+        b
+    });
+    let size = real.size().max_elem().max(1e-6);
     r.tri.retain(|t| {
         let (a, b, c) = (r.pos[t[0] as usize], r.pos[t[1] as usize], r.pos[t[2] as usize]);
         ok(a) && ok(b) && ok(c) && (b - a).cross(c - a).len() > 1e-10 * size * size
@@ -812,6 +817,11 @@ pub fn fill_holes(r: &mut Raw) -> usize {
             cur = n;
         }
         if lp.len() < 3 || cur == s && lp.len() == 1 {
+            continue;
+        }
+        if let [a, b, c] = lp[..] {
+            r.tri.push([c, b, a]); // one missing triangle needs no point in its middle
+            filled += 1;
             continue;
         }
         let c = lp.iter().fold(V3::ZERO, |a, &i| a + r.pos[i as usize]) * (1.0 / lp.len() as f32);
