@@ -64,6 +64,7 @@ fn gear_key(k: &str) -> Option<&'static str> {
         "bore" | "hole" | "axle" => "bore",
         "ring" | "rim" => "ring",
         "helix" | "helical" => "helix",
+        "spokes" | "spoke" => "spokes",
         "base" => "base",
         _ => return None,
     })
@@ -164,14 +165,15 @@ impl Interp<'_> {
     /// In a def the part that was just made is meant: the second `wheel` is `wheel_2`.
     pub(super) fn latest(&self, name: &str) -> String {
         let name = name.trim_matches('"');
-        if self.depth == 0 {
-            return name.to_string();
-        }
         let same = |p: &&Part| match p.name.strip_prefix(name) {
             Some("") => true,
             Some(r) => r.strip_prefix('_').is_some_and(|k| !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit())),
             None => false,
         };
+        if self.depth == 0 {
+            let cur = self.cur.and_then(|i| self.scene.parts.get(i));
+            return cur.filter(same).map_or(name.to_string(), |p| p.name.clone());
+        }
         self.scene.parts.iter().rev().find(same).map_or(name.to_string(), |p| p.name.clone())
     }
 
@@ -337,7 +339,7 @@ impl Interp<'_> {
         Ok(())
     }
 
-    /// `gear Z m W [bore=D] [ring=RIM] [helix=DEG]`, `rack Z m W [base=H]`.
+    /// `gear Z m W [bore=D] [spokes=N] [ring=RIM] [helix=DEG]`, `rack Z m W [base=H]`.
     pub(super) fn gear_prim(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
         let first = l.toks[k - 1].clone();
         let usage = prim_usage(name);
@@ -420,6 +422,20 @@ impl Interp<'_> {
             }
             if r > 0.0 {
                 items.push(item(Op::Sub, Item2::Circle { r }));
+            }
+            if let Some(n) = o.get("spokes").copied() {
+                if !(3.0..=24.0).contains(&n) {
+                    return Err(self.err(
+                        l,
+                        &first,
+                        format!("spokes={} does not work", fmt_num(n)),
+                        "spokes=3..24, often 6",
+                    ));
+                }
+                match g.pockets(n as u32, r) {
+                    v if v.is_empty() => self.warn(l, "gear: no room for spokes=, it stays a full disc"),
+                    v => items.extend(v.into_iter().map(|p| item(Op::Sub, Item2::Poly(p)))),
+                }
             }
         }
         if g.helix == 0.0 {

@@ -34,7 +34,7 @@ sweep "PROFILE" path "x,y,z x,y,z .." [smooth] [closed]  # profile along a path 
 cable "x,y,z x,y,z" r=0.006 sag=0.15  # hanging wire/rope between points (world points, no `at`)
 text "OPEN 24/7" h=0.2 depth=0.02 [font="x.ttf"]  # 3D letters, h = letter height, centred, facing +Z
 mesh "crate.glb" [fit=0.5] [pick=name] [unit=cm]  # .glb/.obj/.stl/.3mf next to the .forge file, fit = biggest size
-gear 20 0.002 0.01 [bore=0.006] [ring=0.005] [helix=20] | rack 20 0.002 0.01  # teeth module width, axis Z;
+gear 20 0.002 0.01 [bore=0.006] [spokes=6] [ring=0.005] [helix=20] | rack 20 0.002 0.01  # teeth module width, axis Z;
                                      # distance of two gears = module*(z1+z2)/2, teeth turn into the gaps by themselves
 ```
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
@@ -57,8 +57,8 @@ taper k           top (local +Y) is k times as wide as the bottom; ext narrows o
 seg n             circle segments (default: automatic)
 mirror x|y|z|xz   adds mirrored copies (x = copy at -x)
 rep n dx dy dz    n copies, each shifted by dx dy dz
-ring n r          n copies on a circle of radius r around Y (radial array)
-mat NAME          material for this body only
+ring n r [z]      n copies on a circle of radius r around Y (or x, z: wheel bolts)
+mat NAME          material for this body only; on a `-` line it colours the cut faces
 ```
 On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bodies.
 
@@ -68,11 +68,12 @@ On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bod
 - `~k` on the part line (e.g. `~0.03`) blends all bodies smoothly (organic shapes: heads, trunks, rocks).
 
 ## Materials
-`mat=NAME` on a part, `mat NAME` on a body. Options (on the same line): `tint=#rrggbb scale=2 wear=0.3
+`mat=NAME` on a part, `mat NAME` on a body. `tint=#c9a06a>#8a3f6e>#3f4fa6` runs along the body (burnt pipe).
+Options (on the same line): `tint=#rrggbb scale=2 wear=0.3
 dirt=0.3 age=0.5 rough=0.6 metal=0 emit=2 tex=1024`. Coloured presets: `mat paint(#3060a0)`, `mat neon(#ff2a6a)`.
 Plain colour: `mat #c83a2a` or `mat red rough=0.6`. Own texture: `mat "albedo.png" normal="n.png"`.
 Presets (`wisply-forge mats` lists all 87):
-- wood: oak oak_old pine walnut birch cherry mahogany plywood driftwood
+- wood: oak oak_old pine spruce walnut birch cherry mahogany plywood driftwood
 - metal: steel_brushed steel_rusty rust iron gunmetal chrome aluminum copper brass bronze gold silver
 - stone: concrete brick marble marble_black stone granite sandstone asphalt plaster
 - plastic: plastic plastic_red/blue/green/yellow/white/black/grey/orange plastic_glossy rubber silicone

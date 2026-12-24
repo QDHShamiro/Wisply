@@ -73,6 +73,7 @@ struct Shadow {
     cam: Cam,
     n: usize,
     depth: Vec<f32>,
+    radius: f32,
 }
 
 impl Shadow {
@@ -93,27 +94,65 @@ impl Shadow {
                 }
             });
         }
-        Shadow { cam, n, depth }
+        Shadow { cam, n, depth, radius }
     }
-    /// 1 = lit, 0 = shadowed (3×3 PCF).
-    fn lit(&self, p: V3, bias: f32) -> f32 {
-        let (x, y, z) = self.cam.project(p);
-        let fx = (x * 0.5 + 0.5) * self.n as f32;
-        let fy = (0.5 - y * 0.5) * self.n as f32;
+    /// A second, finer map around what a close-up shows: the nearer half of the points `seen` (depth, place).
+    /// None when the map of the whole model is fine enough. Its size and place go in steps, so that the
+    /// shadows of a film stand still while the camera moves.
+    fn closer(&self, tris: &[Tri], mut seen: Vec<(f32, V3)>, l: V3) -> Option<Shadow> {
+        if seen.is_empty() {
+            return None;
+        }
+        seen.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        seen.truncate(seen.len() * 6 / 10 + 1);
+        let at = |p: V3| (p.dot(self.cam.right), p.dot(self.cam.up), p.dot(self.cam.fwd));
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for (_, p) in &seen {
+            let q = at(*p);
+            for (k, q) in [q.0, q.1, q.2].into_iter().enumerate() {
+                (lo[k], hi[k]) = (lo[k].min(q), hi[k].max(q));
+            }
+        }
+        let half = ((hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.55).max(self.radius * 0.01);
+        let radius = ((half.log2() * 2.0).ceil() / 2.0).exp2();
+        if radius > self.radius * 0.5 {
+            return None;
+        }
+        let step = radius / 16.0;
+        let mid = |k: usize| ((lo[k] + hi[k]) * 0.5 / step).round() * step;
+        let c = self.cam.right * mid(0) + self.cam.up * mid(1) + self.cam.fwd * mid(2);
+        Some(Shadow::build(tris, c, radius, l))
+    }
+    /// 1 = lit, 0 = shadowed: 3×3 texels, weighted by where the point lies between them, so an edge has no steps.
+    /// `nl`: how directly the light meets the surface. The second value falls to 0 at the rim of the map.
+    fn lit(&self, p: V3, nrm: V3, nl: f32) -> (f32, f32) {
+        let (x, y, z) = self.cam.project(p + nrm * (self.radius * 0.002));
+        let z = z - self.radius * (0.004 + 0.01 * (1.0 - nl));
+        let n = self.n as i32;
+        let (fx, fy) = ((x * 0.5 + 0.5) * n as f32 - 0.5, (0.5 - y * 0.5) * n as f32 - 0.5);
+        let (ix, iy) = (fx.floor(), fy.floor());
+        let w = |f: f32| [1.0 - f, 1.0, 1.0, f];
+        let (wx, wy) = (w(fx - ix), w(fy - iy));
         let mut s = 0.0;
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let (ix, iy) = (
-                    (fx as i32 + dx).clamp(0, self.n as i32 - 1) as usize,
-                    (fy as i32 + dy).clamp(0, self.n as i32 - 1) as usize,
-                );
-                if z - bias <= self.depth[iy * self.n + ix] {
-                    s += 1.0;
+        for (dy, wy) in (-1..).zip(wy) {
+            let row = (iy as i32 + dy).clamp(0, n - 1) * n;
+            for (dx, wx) in (-1..).zip(wx) {
+                if z <= self.depth[(row + (ix as i32 + dx).clamp(0, n - 1)) as usize] {
+                    s += wx * wy;
                 }
             }
         }
-        s / 9.0
+        (s / 9.0, ((1.0 - x.abs().max(y.abs())) * 10.0).clamp(0.0, 1.0))
     }
+}
+
+/// Distance along the view at a pixel. In perspective its inverse is what runs straight across the picture:
+/// without that a long board lets the things behind it through.
+fn depth_at(persp: bool, q: &[(f32, f32, f32)], b: [f32; 3], z: f32) -> f32 {
+    if !persp || q.iter().any(|q| q.2 < 1e-4) {
+        return z;
+    }
+    1.0 / (b[0] / q[0].2 + b[1] / q[1].2 + b[2] / q[2].2)
 }
 
 /// Rasterize a screen triangle; calls `f(x, y, bary, depth)` per covered pixel centre.
@@ -259,23 +298,32 @@ fn surface(m: &Material, tex: Option<(&Mips, f32)>, uv: [f32; 2], n: V3, t: [f32
     if let Some((mp, lod)) = tex {
         let (nn, tb, to, tnr, te) = mp.level(lod.round() as usize);
         let (u, v) = (uv[0], -uv[1]);
-        let x = ((u - u.floor()) * nn as f32) as usize % nn;
-        let y = ((v - v.floor()) * nn as f32) as usize % nn;
-        let i = y * nn + x;
-        let b = &tb[i * 4..i * 4 + 4];
-        s.albedo = lin3([b[0] as f32 / 255.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0]).mul(s.albedo);
-        s.alpha *= b[3] as f32 / 255.0;
-        let o = &to[i * 3..i * 3 + 3];
-        s.ao = o[0] as f32 / 255.0;
-        s.rough = (o[1] as f32 / 255.0 * m.rough).clamp(0.03, 1.0);
-        s.metal = (o[2] as f32 / 255.0 * m.metal).clamp(0.0, 1.0);
+        // mixed from the four texels around the point: a close-up shows no square pixels
+        let cell = |f: f32| {
+            let f = (f - f.floor()) * nn as f32 - 0.5;
+            let i = f.floor();
+            ((i as isize).rem_euclid(nn as isize) as usize, (i as isize + 1).rem_euclid(nn as isize) as usize, f - i)
+        };
+        let ((x0, x1, fx), (y0, y1, fy)) = (cell(u), cell(v));
+        let at = [y0 * nn + x0, y0 * nn + x1, y1 * nn + x0, y1 * nn + x1];
+        let w = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
+        let mix = |px: &[u8], ch: usize, c: usize| -> f32 {
+            at.iter().zip(w).map(|(&i, w)| px[i * ch + c] as f32 * w).sum::<f32>()
+        };
+        let mix3 = |px: &[u8], ch: usize, k: f32| [mix(px, ch, 0) * k, mix(px, ch, 1) * k, mix(px, ch, 2) * k];
+        const B: f32 = 1.0 / 255.0;
+        s.albedo = lin3(mix3(tb, 4, B)).mul(s.albedo);
+        s.alpha *= mix(tb, 4, 3) * B;
+        let o = mix3(to, 3, B);
+        s.ao = o[0];
+        s.rough = (o[1] * m.rough).clamp(0.03, 1.0);
+        s.metal = (o[2] * m.metal).clamp(0.0, 1.0);
         if let Some(e) = te {
-            let ec = lin3([e[i * 3] as f32 / 255.0, e[i * 3 + 1] as f32 / 255.0, e[i * 3 + 2] as f32 / 255.0]);
             let k = if s.emit.max_elem() > 0.0 { s.emit.max_elem().max(1.0) } else { 1.0 };
-            s.emit = ec * k;
+            s.emit = lin3(mix3(e, 3, B)) * k;
         }
-        let nm = &tnr[i * 3..i * 3 + 3];
-        let tn = v3(nm[0] as f32 / 127.5 - 1.0, nm[1] as f32 / 127.5 - 1.0, nm[2] as f32 / 127.5 - 1.0);
+        let nm = mix3(tnr, 3, 1.0 / 127.5);
+        let tn = v3(nm[0] - 1.0, nm[1] - 1.0, nm[2] - 1.0);
         let tt = v3(t[0], t[1], t[2]);
         if tt.len() > 0.5 {
             let bt = n.cross(tt) * t[3];
@@ -422,7 +470,7 @@ fn render_view(
         }
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
         raster(&q, w, h, |x, y, b, z| {
-            let i = y * w + x;
+            let (i, z) = (y * w + x, depth_at(cam.persp, &q, b, z));
             if z < g[i].depth {
                 g[i] = G { depth: z, tri: ti as u32, b };
             }
@@ -455,6 +503,13 @@ fn render_view(
         let t = &tris[g.tri as usize];
         *p = interp(t, persp_b(t, g.b)).p;
     });
+    let seen = (0..h).step_by(8).flat_map(|y| (0..w).step_by(8).map(move |x| y * w + x));
+    let seen = seen.filter(|i| cam.persp && g[*i].tri != u32::MAX).map(|i| (g[i].depth, wp[i])).collect();
+    let near = sh.closer(tris, seen, l);
+    let lit_at = |p: V3, nrm: V3, nl: f32| {
+        let (a, k) = near.as_ref().map_or((0.0, 0.0), |s| s.lit(p, nrm, nl));
+        if k >= 1.0 { a } else { a * k + sh.lit(p, nrm, nl).0 * (1.0 - k) }
+    };
     let ao_r = radius * 0.06;
     let wide = cam.scale * cam.aspect;
     let mut out = vec![V3::ZERO; w * h];
@@ -485,7 +540,7 @@ fn render_view(
                     if tt > 0.0 {
                         let p = ro + rd * tt;
                         let d = (v3(p.x, 0.0, p.z)).len() / (radius * 3.0);
-                        let lit = sh.lit(p, radius * 0.004);
+                        let lit = lit_at(p, V3::ZERO, 1.0);
                         let gcol = match lt.env {
                             Some(e) => e.ground(lit),
                             None => v3(0.55, 0.54, 0.52) * (0.55 + 0.45 * lit),
@@ -502,8 +557,8 @@ fn render_view(
             let m = &mats[t.mat];
             let s = surface(m, texs.get(t.mat).and_then(|x| x.as_ref()).map(|x| (x, lod_of(t, x))), vx.uv, vx.n, vx.t);
             let v = cam.ray_dir(vx.p) * -1.0;
-            let bias = radius * 0.004 + radius * 0.01 * (1.0 - vx.n.dot(l).abs());
-            let lit = if vx.n.dot(l) > 0.0 { sh.lit(vx.p + vx.n * (radius * 0.002), bias) } else { 0.0 };
+            let nl = vx.n.dot(l);
+            let lit = if nl > 0.0 { lit_at(vx.p, vx.n, nl) } else { 0.0 };
             // screen-space AO: neighbours in front of the tangent plane occlude
             let mut occ = 0.0;
             let mut cnt = 0.0f32;
@@ -547,7 +602,7 @@ fn render_view(
         let t = &tris[ti];
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
         raster(&q, w, h, |x, y, b, z| {
-            let i = y * w + x;
+            let (i, z) = (y * w + x, depth_at(cam.persp, &q, b, z));
             if z >= g[i].depth {
                 return;
             }
@@ -962,5 +1017,29 @@ mod tone_tests {
         for y in [0.0f32, 0.01, 0.1, 0.4, 0.8, 0.95] {
             assert!((super::aces(super::untone(y) * 0.9) - y).abs() < 1e-3, "y {y}");
         }
+    }
+
+    #[test]
+    fn long_boards_hide_what_is_behind_them() {
+        // the depth of every pixel equals the distance at which its ray meets the board
+        let cam = super::look(crate::math::v3(0.6, 0.9, 1.0), crate::math::v3(0.0, 0.0, 0.0), true, 0.4);
+        let t = [crate::math::v3(-2.0, 0.0, 0.7), crate::math::v3(2.0, 0.0, 0.7), crate::math::v3(0.0, 0.0, -9.0)];
+        let q: Vec<(f32, f32, f32)> = t
+            .iter()
+            .map(|&p| {
+                let (x, y, z) = cam.project(p);
+                ((x * 0.5 + 0.5) * 200.0, (0.5 - y * 0.5) * 200.0, z)
+            })
+            .collect();
+        assert!(q.iter().all(|q| q.2 > 0.1));
+        let mut seen = 0;
+        super::raster(&q, 200, 200, |x, y, b, z| {
+            let (nx, ny) = ((x as f32 + 0.5) / 100.0 - 1.0, 1.0 - (y as f32 + 0.5) / 100.0);
+            let d = cam.fwd + cam.right * (nx * cam.scale) + cam.up * (ny * cam.scale);
+            let true_z = -cam.eye.y / d.y;
+            assert!((super::depth_at(true, &q, b, z) / true_z - 1.0).abs() < 2e-3, "{x} {y}");
+            seen += 1;
+        });
+        assert!(seen > 1000, "{seen}");
     }
 }
