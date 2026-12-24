@@ -7,6 +7,7 @@ mod block;
 mod cmds;
 #[cfg(not(windows))]
 mod filters;
+mod fresh;
 mod host;
 mod input;
 mod login;
@@ -249,6 +250,7 @@ impl Ui {
                         Hist::Back => v.webview.evaluate_script("history.back()"),
                         Hist::Forward => v.webview.evaluate_script("history.forward()"),
                         Hist::Reload => v.webview.reload(),
+                        Hist::Fresh => fresh::reload(&v.webview),
                     };
                 }
             }

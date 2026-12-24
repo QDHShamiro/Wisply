@@ -110,7 +110,8 @@ fn stable(ctx: &Ctx, name: &str, pos: &[String], flags: &BTreeMap<String, Flag>)
 }
 
 pub fn observe(d: &Daemon, ctx: &mut Ctx, argv: &[String], out: &str, ok: bool) {
-    if ctx.quiet_steps > 0 || !config::on(&config::load(&d.home), "learn") {
+    // The runs of `wisply test` are no task someone did.
+    if ctx.quiet_steps > 0 || ctx.sid.starts_with("test-") || !config::on(&config::load(&d.home), "learn") {
         return;
     }
     let t = now();

@@ -144,6 +144,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | 🗺️ **Knows your code** | A code map of every project (like Graphify, built in): who defines and calls what, an outline per file, a search by meaning, and what a change touches. Far fewer files to read. |
 | ✏️ **Changes code safely** | `refactor rename load fetch` gives a function, type, field or variable its new name in every place that means it and lists the doubtful ones. Whole functions are replaced, added or deleted by name, one command takes it back. |
 | 🗄️ **Reads your databases** | `db` finds the databases of a project in its files and settings, `db 1` shows tables, columns and row counts, `db 1 "select ..."` asks a question. SQLite, Postgres, MySQL, MariaDB and Redis, nothing to install. It can only read, and passwords stay hidden. |
+| ✅ **Tests your pages** | `test start login http://localhost:3000`, click through the page once, `test stop`: from then on Wisply clicks through it again after every change in the project and tells Claude what broke. No test code and no AI model, passwords are never kept. |
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
@@ -1001,6 +1002,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Library docs** | `docs <library> "question"` · `docs react@18 "useEffect cleanup"` · `--from pip` · `--offline` · `--max 8000` |
 | **Change code** | `refactor rename Store.load fetch` · `refactor replace load < new.rs` · `refactor delete load` · `refactor undo` |
 | **Databases** | `db` · `db 1` · `db 1 players` · `db 1 "select name from players" --max 100` · `db shop.sqlite` · `db redis "player:*"` |
+| **Page tests** | `test start login localhost:3000` · `test stop` · `test run` · `test accept login` · `test show login` |
 | **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` · skill `wisply:research` |
 | **Act** | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `scroll --until "text"` · `upload` |
 | **Wait** | `wait "text"` · `expect "text"` · `wait url:/x` · `wait ci [--pr N]` · `wait until "<command>" [--every 5s]` |

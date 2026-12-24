@@ -234,6 +234,11 @@ impl Safari {
                     Hist::Back => "history.back()",
                     Hist::Forward => "history.forward()",
                     Hist::Reload => "location.reload()",
+                    // Safari's own reload keeps the scripts, so each file is fetched anew first.
+                    Hist::Fresh => {
+                        "Promise.all([location.href, ...performance.getEntriesByType('resource').map((e) => e.name)]\
+                         .map((u) => fetch(u, { cache: 'reload' }).catch(() => 0))).then(() => location.reload())"
+                    }
                 };
                 self.eval(tab, js);
                 self.loads(tab);

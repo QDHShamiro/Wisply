@@ -234,6 +234,7 @@ pub use memory::bench::run as memory_bench;
 #[cfg(windows)]
 pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
+pub(crate) use routines::{argv_of as step_argv, step_line, transient};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
 pub use web::{browser_exe, installed_browsers, no_screen};
