@@ -3,7 +3,9 @@ import { h, mount } from "../dom";
 import { T } from "../text";
 
 type Side = { kind: "text" | "image" | "big" | "missing"; text?: string; src?: string; cut?: boolean };
-type Open = { run: string; name: string; n: number; a: Side; b: Side };
+type Open = { run: string; name: string; n: number };
+/** Only the first open comparison brings its two versions. */
+type First = Open & { a: Side; b: Side };
 
 function side(label: string, s: Side): HTMLElement {
   const body =
@@ -16,7 +18,7 @@ function side(label: string, s: Side): HTMLElement {
 }
 
 export async function blind(view: HTMLElement): Promise<void> {
-  const { open } = await board<{ open: Open[] }>("blind");
+  const { open } = await board<{ open: [First?, ...Open[]] }>("blind");
   const redraw = () => void blind(view);
   const failed = h("div", { class: "error" });
   const pick = (o: Open, verdict: string) => async () => {

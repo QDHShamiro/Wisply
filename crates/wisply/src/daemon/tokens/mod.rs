@@ -8,11 +8,12 @@ mod usage;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use wisply_core::{Call, Fail, local_now};
 
-use super::{Daemon, brain, routines};
+use super::{Daemon, Out, brain, media, routines};
 use num::{commas, date_of, day_no, pyround, short, weekday};
 use wisply_core::ledger;
 
@@ -27,6 +28,7 @@ const DAILY_MAX: usize = 14;
 const DAY_BARS: usize = 31;
 const MONTHS: usize = 24;
 const TOP: usize = 5;
+const SAVERS_WAIT: Duration = Duration::from_secs(300);
 
 const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -406,8 +408,11 @@ pub fn board(d: &Daemon, word: &str, group: &str) -> Result<Value, Fail> {
     Ok(data(&d.home, &summarize(&days, &est), &title, by, &since))
 }
 
-pub fn savers_board(d: &Daemon, word: &str) -> Result<Value, Fail> {
-    savers::board(&d.home, word)
+/// What each saver brought, beside the queue: it reads the chats of the span, and the first time that takes long.
+pub fn savers_board(d: &Daemon, c: &Call) -> Out {
+    let (home, word) = (d.home.clone(), c.pos.get(1).cloned().unwrap_or_else(|| "7".into()));
+    let work = move || savers::board(&home, &word).map(|v| v.to_string());
+    Out::Wait(media::background("counting the chats", SAVERS_WAIT, "ask for fewer days", work, |_, _, text| Ok(text)))
 }
 
 pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {

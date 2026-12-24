@@ -161,8 +161,10 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     }
     let first = c.pos.first().map(String::as_str);
     match name {
+        "code" => super::memory::code::code(d, ctx, c),
+        "board" if first == Some("savers") => Ok(super::tokens::savers_board(d, c)),
         "recall" | "remember" | "forget" | "pins" | "group" | "todo" | "bug" | "list" | "memory" | "wiki" | "hook"
-        | "suggest" | "code" | "board" | "insight" | "graph" | "pyramid" | "example" | "heard" => {
+        | "suggest" | "board" | "insight" | "graph" | "pyramid" | "example" | "heard" => {
             super::memory::run(d, ctx, c).map(Out::Text)
         }
         "read" if first.is_some_and(web::wants_read) => web::read(d, ctx, c).map(Out::Text),

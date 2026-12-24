@@ -56,6 +56,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply watch` of a short video names times for a closer look that the video has.
 - `wisply watch` no longer holds everything back for minutes when only the sound or only the frames of a video are slow.
   After about 45 seconds it shows what is there. The rest loads on, and the same command has it a little later.
+- The page "Tokens" in the window no longer holds up `recall`, `remember` and the other pages. Counting the chats of a week
+  took almost two minutes on a PC with many of them, and everything of the memory waited behind it. It now runs beside
+  them, in four threads, and of a chat that grew it reads only the new lines.
+- `wisply code` in a project whose map is still being built no longer holds up questions about other projects. Six in a
+  row waited up to two and a half minutes. After the last file it also does not wait half a minute for git to look for new
+  ones.
+- The page for blind comparisons loads the two versions it shows, not those of all open comparisons (20 MB here).
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 

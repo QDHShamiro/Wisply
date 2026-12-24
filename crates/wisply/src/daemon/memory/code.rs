@@ -10,8 +10,8 @@ use wisply_code::Index;
 use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
-use super::super::{Daemon, game, web};
-use super::maps;
+use super::super::{Daemon, Out, Pending, game, web};
+use super::maps::{self, State};
 
 const RECHECK: Duration = Duration::from_secs(3);
 const USED_EVERY: Duration = Duration::from_secs(60);
@@ -27,6 +27,9 @@ const ROOTS: &str = "roots.json";
 const BG_EVERY: Duration = Duration::from_secs(600);
 const BG_RECENT_S: f64 = 3600.0;
 const OTHERS: usize = 3;
+/// How often a question that waits for its map looks at it.
+const FIRST_LOOK: Duration = Duration::from_millis(5);
+const LOOK: Duration = Duration::from_millis(40);
 
 const TIDY_EVERY: Duration = Duration::from_secs(3600);
 const TOLD_BYTES: u64 = 10_000_000;
@@ -180,19 +183,30 @@ fn pick(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<(PathBuf, String), Fail> {
     ))
 }
 
-pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
+/// Answers at once, or beside the queue when the map is still read: one project that takes long holds no other up.
+pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let (root, told) = pick(d, ctx, c)?;
     let fresh = throttle(&root);
     if !fresh.used {
         used(&d.home, &root);
     }
-    let state = maps::fresh(&d.home, &root, !fresh.checked || needs_files(c));
+    let asked = maps::ask(&d.home, &root, !fresh.checked || needs_files(c));
+    if let Some(state) = asked.ready() {
+        return say(d, ctx, c, &root, &told, &state).map(Out::Text);
+    }
+    let c = c.clone();
+    Ok(Out::Wait(Pending::soon(maps::LIMIT, FIRST_LOOK, LOOK, move |d, ctx, _| {
+        asked.ready().map(|state| say(d, ctx, &c, &root, &told, &state)).transpose()
+    })))
+}
+
+fn say(d: &Daemon, ctx: &mut Ctx, c: &Call, root: &Path, told: &str, state: &State) -> Result<String, Fail> {
     let note = state.note().unwrap_or_default();
     // The first map of a project is not even begun: opening it now would keep it from starting as a copy.
-    if state.nothing_yet() || !wisply_code::mapped(&d.home, &root) {
+    if state.nothing_yet() || !wisply_code::mapped(&d.home, root) {
         return if state.running { Ok(format!("{told}{note}")) } else { Err(Fail::new(format!("no code map {note}"))) };
     }
-    let text = with_index(&d.home, &root, |index| answer(index, c))?;
+    let text = with_index(&d.home, root, |index| answer(index, c))?;
     let note = if note.is_empty() { note } else { format!("\n{note}") };
     let lines = (c.pos.first().map(String::as_str) == Some("impact")).then_some(IMPACT_LINES);
     Ok(web::capped(d, ctx, &format!("{told}{text}{note}"), "code", lines, CODE_CHARS))

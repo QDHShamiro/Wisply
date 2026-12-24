@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,8 @@ const WAIT: Duration = Duration::from_secs(2);
 /// And so long when the reading ends by then. An AI that gets an answer with gaps waits and asks again, and one more
 /// request costs it more than these seconds.
 const SOON: Duration = Duration::from_secs(30);
+/// No question waits longer than this, whatever the reading says.
+pub const LIMIT: Duration = Duration::from_secs(60);
 /// Nobody waits for the maps of the background: this many threads read them.
 const LATER_THREADS: usize = 2;
 /// Up to so many files are read at the usual priority while a game runs, when somebody waits for them: that is over in
@@ -75,59 +77,75 @@ impl State {
 
 #[derive(Default)]
 struct Job {
-    /// The state, and when the reading of the files began.
-    at: Mutex<(State, Option<Instant>)>,
-    moved: Condvar,
+    at: Mutex<At>,
+}
+
+#[derive(Default)]
+struct At {
+    state: State,
+    /// When the reading of the files began.
+    since: Option<Instant>,
+    /// When the last file was saved: only new files that git does not know yet can still be missing.
+    whole: Option<Instant>,
 }
 
 impl Job {
     /// True for the one who has to do the work: nobody else does it right now.
     fn begin(&self) -> bool {
         let mut at = lock(&self.at);
-        let free = !at.0.running;
+        let free = !at.state.running;
         if free {
-            *at = (State { running: true, ..State::default() }, None);
+            *at = At { state: State { running: true, ..State::default() }, ..At::default() };
         }
         free
     }
 
     fn empty(&self, yes: bool) {
-        lock(&self.at).0.empty = yes;
-        self.moved.notify_all();
+        lock(&self.at).state.empty = yes;
     }
 
     fn tell(&self, read: usize, left: usize) {
         let mut at = lock(&self.at);
-        at.0.empty &= read == 0;
+        at.state.empty &= read == 0;
         if read == 0 {
-            at.1 = Some(Instant::now());
+            at.since = Some(Instant::now());
         }
-        // With all files read only the saving is left: a question waits for that as well.
-        let took = at.1.filter(|_| read > 0).map(|since| since.elapsed());
-        at.0.left = left;
-        at.0.rest = took.map(|t| t.mul_f64(left as f64 / read as f64));
-        self.moved.notify_all();
+        let took = at.since.filter(|_| read > 0 && left > 0).map(|since| since.elapsed());
+        at.state.left = left;
+        at.state.rest = took.map(|t| t.mul_f64(left as f64 / read as f64));
+        at.whole = (left == 0).then(Instant::now);
     }
 
     fn end(&self, no_parser: usize, problem: String) {
-        lock(&self.at).0 = State { no_parser, problem, ..State::default() };
-        self.moved.notify_all();
+        *lock(&self.at) = At { state: State { no_parser, problem, ..State::default() }, ..At::default() };
     }
 
+    /// The state for a question asked at `start`; nothing while it is worth waiting on.
+    fn ready(&self, start: Instant, wait: Duration, soon: Duration) -> Option<State> {
+        let at = lock(&self.at);
+        let waited = start.elapsed();
+        let over = if !at.state.running {
+            true
+        } else if let Some(whole) = at.whole {
+            // Git still looks for new files, which takes a slow disk minutes: they get the short wait of their own.
+            start.max(whole).elapsed() >= wait
+        } else {
+            // A map without a single file answers nothing, so its first ones are waited for, and the parser for them.
+            let worth_it = at.state.rest.map_or(at.state.empty, |rest| waited + rest <= soon);
+            waited >= if worth_it { soon } else { wait }
+        };
+        over.then(|| at.state.clone())
+    }
+
+    #[cfg(test)]
     fn wait(&self, wait: Duration, soon: Duration) -> State {
         let start = Instant::now();
-        let mut at = lock(&self.at);
-        while at.0.running {
-            let waited = start.elapsed();
-            // A map without a single file answers nothing, so its first ones are waited for, and the parser for them.
-            let worth_it = at.0.rest.map_or(at.0.empty, |rest| waited + rest <= soon);
-            let limit = if worth_it { soon } else { wait };
-            if waited >= limit {
-                break;
+        loop {
+            if let Some(state) = self.ready(start, wait, soon) {
+                return state;
             }
-            at = self.moved.wait_timeout(at, limit - waited).unwrap_or_else(PoisonError::into_inner).0;
+            thread::sleep(Duration::from_millis(1));
         }
-        at.0.clone()
     }
 }
 
@@ -144,7 +162,7 @@ impl Ending<'_> {
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        if lock(&self.0.at).0.running {
+        if lock(&self.0.at).state.running {
             self.0.end(0, "the reading stopped".into());
         }
     }
@@ -163,7 +181,7 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
         behind();
     }
     let pace = || {
-        if yields(playing, asked, lock(&job.at).0.left) {
+        if yields(playing, asked, lock(&job.at).state.left) {
             behind();
             Pace { threads: 1, begin: behind }
         } else if playing {
@@ -183,7 +201,7 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
             // Nobody waits for the commits, and the next reading of the files goes first.
             let start = Instant::now();
             if !playing {
-                let _ = index.learn(|| start.elapsed() < LEARN && !lock(&job.at).0.running);
+                let _ = index.learn(|| start.elapsed() < LEARN && !lock(&job.at).state.running);
             }
         }
         Err(e) => ending.done(0, e.to_string()),
@@ -194,8 +212,21 @@ fn job(root: &Path) -> Arc<Job> {
     Arc::clone(lock(&JOBS).entry(root.to_path_buf()).or_default())
 }
 
-/// The state of a map after a short wait. With `look` its files are looked through first.
-pub fn fresh(home: &Path, root: &Path, look: bool) -> State {
+/// A question about a project. It waits beside the queue, so that those about other projects go on.
+pub struct Asked {
+    job: Arc<Job>,
+    start: Instant,
+}
+
+impl Asked {
+    /// The state of the map to answer from; nothing while it is worth waiting on.
+    pub fn ready(&self) -> Option<State> {
+        self.job.ready(self.start, WAIT, SOON)
+    }
+}
+
+/// Asks for the map of a project. With `look` its files are looked through first.
+pub fn ask(home: &Path, root: &Path, look: bool) -> Asked {
     let job = job(root);
     if look && job.begin() {
         let (home, root, mine) = (home.to_path_buf(), root.to_path_buf(), Arc::clone(&job));
@@ -204,7 +235,7 @@ pub fn fresh(home: &Path, root: &Path, look: bool) -> State {
             job.end(0, e.to_string());
         }
     }
-    job.wait(WAIT, SOON)
+    Asked { job, start: Instant::now() }
 }
 
 /// Brings the maps of these projects up to date, one after the other, without anyone waiting for it.
@@ -284,18 +315,29 @@ mod tests {
     }
 
     #[test]
-    fn a_question_waits_for_the_saving_after_the_last_file() {
+    fn after_the_last_file_a_question_waits_a_moment_and_not_for_the_search_for_new_ones() {
         let job = Arc::new(Job::default());
         job.begin();
         job.tell(0, 5);
+        let asked = Instant::now();
+        thread::sleep(100 * MS);
         job.tell(5, 0);
+        assert_eq!(job.ready(asked, 60 * MS, 20_000 * MS), None, "the wait begins with the last file");
         let other = Arc::clone(&job);
-        let saving = thread::spawn(move || {
+        let end = thread::spawn(move || {
             thread::sleep(300 * MS);
             other.end(0, String::new());
         });
-        assert_eq!(job.wait(MS, 20_000 * MS), State::default());
-        saving.join().unwrap();
+        assert_eq!(job.wait(10_000 * MS, 20_000 * MS), State::default(), "it ended within the short wait");
+        end.join().unwrap();
+
+        job.begin();
+        job.tell(0, 5);
+        job.tell(5, 0);
+        let start = Instant::now();
+        let state = job.wait(50 * MS, 20_000 * MS);
+        assert!(state.running && start.elapsed() < 5_000 * MS, "{state:?}");
+        assert!(state.note().unwrap().contains("still looking for new and changed files"), "{state:?}");
     }
 
     #[test]
@@ -325,8 +367,9 @@ mod tests {
         let root = base.join("proj");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("notes.md"), "# Saving the balance\n").unwrap();
-        let state = fresh(&base.join("home"), &root, true);
-        assert_eq!(state, State::default());
+        let asked = ask(&base.join("home"), &root, true);
+        assert_eq!(asked.job.wait(20_000 * MS, 20_000 * MS), State::default());
+        assert_eq!(asked.ready(), Some(State::default()), "the reading is over, so nothing is waited for");
         let index = Index::open(&base.join("home"), &root).unwrap();
         let names: i64 = index.db.query_row("select count(*) from symbols", [], |r| r.get(0)).unwrap();
         drop(index);
