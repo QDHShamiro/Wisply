@@ -142,6 +142,7 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         .lines()
         .map(str::to_string)
         .chain(crate::kept::resume_lines(&crate::kept::state(&d.home), &sid, RESUME_KEPT))
+        .chain(crate::webtest::start_line(&d.home, Path::new(&cwd)))
         .chain(start_rules(d).into_iter().map(str::to_string))
         .collect::<Vec<_>>()
         .join(
@@ -164,7 +165,8 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         if long { line.split(" | ").next().unwrap_or_default().to_string() } else { line }
     });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
-    let parts: Vec<String> = [cleared, Some(text), folder, coach, lean, rules, crate::update::notice(&d.home)]
+    let tests = (!resumed).then(|| crate::webtest::start_line(&d.home, Path::new(&cwd))).flatten();
+    let parts: Vec<String> = [cleared, Some(text), folder, tests, coach, lean, rules, crate::update::notice(&d.home)]
         .into_iter()
         .flatten()
         .collect();

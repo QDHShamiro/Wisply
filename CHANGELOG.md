@@ -47,6 +47,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   a read-only transaction and ends after 15 seconds. Passwords from the settings are never printed, columns like
   `password` or `token` stay hidden until `--show`. In a Redis `db 1` shows the kinds of keys, `db 1 "player:*"` the
   keys behind a pattern, `db 1 player:7` what is in one, and `db 1 hget player:7 name` sends a command that only reads.
+- `wisply test`: click through a page of your project once, and Wisply checks it after every change. `test start login
+  http://localhost:3000`, the clicks, `test stop`: it plays the steps twice and keeps the texts that were there both
+  times. When Claude is done and files of the project changed, it runs them again in the background, and what broke goes
+  back to Claude with the step and what the page shows instead. A new session is told which tests the project has. The
+  pages always come anew from your server, never from the browser's cache (`wisply open <url> --uncached`). Only
+  pages on your computer or network unless you add `--live`, passwords come from an environment variable and are never
+  kept, `wisply config web_tests off` turns it off.
 - Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
@@ -74,6 +81,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 - The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
   own priority at the start stayed at normal.
+- `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
+  without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
+  one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
+  The sound of a part takes 6.5 s instead of 11 s. An older ffmpeg cannot do that; then a video of up to 15
+  minutes is loaded as a whole first.
+- `wisply watch <link> --from ... --to ...` gives the times of the whole video, not some counted from the start of the
+  part, and no longer a literal `m:ss` in their place. The same for a question to `wisply listen` about a part.
 - A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
   four of five guesses were ordinary words.
 - Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.

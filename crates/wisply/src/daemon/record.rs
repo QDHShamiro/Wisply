@@ -108,7 +108,7 @@ fn start(d: &Daemon, ctx: &mut Ctx, c: &Call, rest: &[String]) -> Result<String,
     ))
 }
 
-fn stop(d: &Daemon, ctx: &mut Ctx, rest: &[String], keep: bool) -> Result<String, Fail> {
+fn stop(d: &Daemon, ctx: &mut Ctx, rest: &[String], keep: bool, raw: bool) -> Result<String, Fail> {
     let Some(rec) = take() else { return Err(Fail::hint("not recording", "wisply record start <name>")) };
     let mut steps: Vec<Value> = Vec::new();
     if rec.web
@@ -129,6 +129,9 @@ fn stop(d: &Daemon, ctx: &mut Ctx, rest: &[String], keep: bool) -> Result<String
         steps.iter().filter(|s| is_note(s)).filter_map(|s| s["args"][0].as_str().map(String::from)).collect();
     let real: Vec<Value> = steps.into_iter().filter(|s| !is_note(s)).collect();
     let steps = tidy(&real);
+    if raw {
+        return Ok(json!({"steps": steps, "notes": notes}).to_string());
+    }
     if steps.is_empty() {
         return Ok(format!("recorded nothing{}", notes.first().map_or(String::new(), |n| format!(" ({n})"))));
     }
@@ -156,8 +159,8 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let rest = c.pos.get(1..).unwrap_or(&[]);
     let text = match sub.as_str() {
         "start" => start(d, ctx, c, rest)?,
-        "stop" => stop(d, ctx, rest, true)?,
-        "cancel" => stop(d, ctx, rest, false)?,
+        "stop" => stop(d, ctx, rest, true, c.on("json"))?,
+        "cancel" => stop(d, ctx, rest, false, false)?,
         "status" => status(),
         _ => return Err(Fail::hint(format!("unknown record command '{sub}'"), USAGE)),
     };

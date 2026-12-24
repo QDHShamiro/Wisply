@@ -53,7 +53,7 @@ pub fn open(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         return Ok(format!("{first_line}\n{}", text(d, ctx, c)?));
     }
     let args = obj(json!({"url": url, "new": c.on("new"), "filter": flag(c, "f"), "scope": flag(c, "s"),
-                          "media": c.on("media")}));
+                          "media": c.on("media"), "uncached": c.on("uncached")}));
     let msg = call(d, ctx, "open", args, LOAD_TIMEOUT + 10.0)?;
     let res = capped(d, ctx, text_of(&msg, "out"), "open", Some(SNAP_LINES), OUT_CHARS);
     let mut extra = keys::hint(&d.home, &keys::app_of(ctx));

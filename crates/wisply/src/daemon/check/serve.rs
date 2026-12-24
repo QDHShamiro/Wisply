@@ -52,6 +52,9 @@ console.error('from the console');
 const STRICT: &str = "<!doctype html><meta charset=utf-8><title>Strict</title><h1>Strict page</h1><button>Strict button</button><script nonce=abc>window.pageVar = {list: [1, 2, 3]}; document.querySelector('button').onclick = (e) => { e.target.textContent = 'Strict clicked' }</script>";
 const STRICT_KIND: &str =
     "text/html; charset=utf-8\r\ncontent-security-policy: default-src 'none'; script-src 'nonce-abc'";
+/// A page and its script that the browser may keep for ten minutes; both say how often they were asked for.
+const KEPT_KIND: &str = "text/html; charset=utf-8\r\ncache-control: max-age=600";
+const KEPT_SCRIPT: &str = "text/javascript\r\ncache-control: max-age=600";
 const ITEMS: usize = 40;
 const EXTRA: &[(&str, &str)] = &[
     (
@@ -186,6 +189,17 @@ fn route(target: &str, site: Site, visits: &AtomicUsize) -> Option<(Vec<u8>, &'s
         "/count" => {
             let n = visits.fetch_add(1, Ordering::SeqCst) + 1;
             (format!("<!doctype html><title>Count</title><p>Visit {n}</p>").into_bytes(), html)
+        }
+        "/kept" => {
+            let n = visits.fetch_add(1, Ordering::SeqCst) + 1;
+            let page = format!(
+                "<!doctype html><title>Kept</title><p>Page {n}, <b id=s></b></p><script src=/kept.js></script>"
+            );
+            (page.into_bytes(), KEPT_KIND)
+        }
+        "/kept.js" => {
+            let n = visits.fetch_add(1, Ordering::SeqCst) + 1;
+            (format!("document.getElementById('s').textContent = 'script {n}.';").into_bytes(), KEPT_SCRIPT)
         }
         "/api/items" => (items().into_bytes(), "application/json"),
         "/find" => {
