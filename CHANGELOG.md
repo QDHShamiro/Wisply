@@ -75,12 +75,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
   names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
   map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
-  the ten closest files. On 98 questions a right place is in the answer 97 times. On the 30 hard ones about
-  Wisply itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 9.1 s (median) and
-  $0.015, with 6.1.0 the hard ones took 5.2 s and $0.004: it asked one helper.
-- Two helpers (Haiku) now answer a `wisply scout` question at the same time. What they agree on is taken together. A third
-  one checks the first answer against the code of its places meanwhile. Sonnet decides where the two name different
-  places or the third one doubts; it reads both answers, the code of their places and only the names of the rest.
+  the ten closest files. On 98 questions a right place is in the answer 94 times. On the 30 hard ones about Wisply
+  itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 6.6 s (median) and $0.013; the
+  one helper of 6.1.0 took 5.2 s and $0.004.
+- Two helpers (Haiku) now answer a `wisply scout` question at the same time. A third one checks the first answer against
+  the code of its places as soon as it is there, and when it fits, nobody waits for more. Sonnet decides only when that
+  settles nothing; it reads both answers, the code of their places and only the names of the rest.
+- While you work on code, Wisply keeps up to three helpers ready, so that `wisply scout` does not wait for Claude Code to
+  start: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB of
+  memory to spare. A helper that waits costs nothing. `wisply config scout_ready off` turns it off.
+- `wisply scout` and the code map read the file list, the ignored files and the last commit from the git folder
+  themselves. Starting git for each took up to a second on a busy PC.
 - Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
   answer. Before, it only failed.
 - The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,

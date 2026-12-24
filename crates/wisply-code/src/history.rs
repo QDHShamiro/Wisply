@@ -13,6 +13,7 @@ use regex::Regex;
 use rusqlite::{Connection, params};
 
 use super::index::{Index, git, grown};
+use super::repo::Repo;
 use super::words::{stem, words_of};
 
 const MOST_COMMITS: usize = 2000;
@@ -208,6 +209,12 @@ impl Index {
     /// Reads the commits the map does not know yet and says how many said something. `go_on` is asked before each
     /// one; what is left then comes the next time.
     pub fn learn(&mut self, go_on: impl Fn() -> bool) -> rusqlite::Result<usize> {
+        let head = Repo::of(&self.root).and_then(|repo| repo.head());
+        let learned: Option<String> =
+            self.db.query_row("select v from meta where k = 'learned'", [], |r| r.get(0)).ok();
+        if head.is_some() && head == learned {
+            return Ok(0);
+        }
         let most = MOST_COMMITS.to_string();
         let mut args = vec!["rev-list", "--no-merges", "-n", &most, "HEAD"];
         if !self.root.join(".git").exists() {
@@ -220,6 +227,9 @@ impl Index {
         let known = read(&self.db, "select hash from commits")?;
         let new: Vec<&str> = all.lines().filter(|h| !known.contains(*h)).collect();
         if new.is_empty() {
+            if let Some(head) = head {
+                self.db.execute("insert or replace into meta(k, v) values ('learned', ?1)", [head])?;
+            }
             return Ok(0);
         }
         let mapped = read(&self.db, "select path from files")?;
