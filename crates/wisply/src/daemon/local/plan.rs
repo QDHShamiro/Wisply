@@ -91,13 +91,18 @@ pub fn threads(setting: i64, cores: usize) -> usize {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prio {
+    Normal,
     Low,
     Idle,
 }
 
+/// Somebody who spoke waits for the words, so speech gets a normal share of a busy computer, except while a game runs.
 pub fn priority(kind: Kind, mode: &str, playing: &str) -> Prio {
-    let idle = kind == Kind::Llm && mode == "allow" && !playing.is_empty();
-    if idle { Prio::Idle } else { Prio::Low }
+    match (kind, playing.is_empty()) {
+        (Kind::Asr, true) => Prio::Normal,
+        (Kind::Llm, false) if mode == "allow" => Prio::Idle,
+        _ => Prio::Low,
+    }
 }
 
 #[cfg(test)]
@@ -214,9 +219,10 @@ mod tests {
     }
 
     #[test]
-    fn speech_stays_below_normal_while_a_game_runs() {
+    fn speech_stays_below_normal_only_while_a_game_runs() {
         assert_eq!(priority(Kind::Asr, "allow", "javaw.exe"), Prio::Low);
-        assert_eq!(priority(Kind::Asr, "allow", ""), Prio::Low);
+        assert_eq!(priority(Kind::Asr, "allow", ""), Prio::Normal);
+        assert_eq!(priority(Kind::Asr, "pause", ""), Prio::Normal);
     }
 
     #[test]
