@@ -28,7 +28,7 @@ pub use learn::{current_steps, save_episode};
 pub use run::{run, transient};
 pub use script::{code_of as script_code, project_of as script_project, values_in};
 pub use skills::{PRACTICE_ROUNDS, check_of as script_check, is_skill, weak};
-pub use store::{load_all, save as save_one, step_line, words};
+pub use store::{argv_of, load_all, save as save_one, step_line, words};
 
 const LIST_LINES: usize = 60;
 const NAME_WORDS: usize = 6;
@@ -273,6 +273,7 @@ pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             format!("renamed to {wanted}")
         }
         "save" => learn::save_current(d, ctx, need(rest, "save")?, &rest[1..], c.val("last"))?,
+        "steps" => learn::steps_json(d, ctx, c.val("last"))?,
         "forget" => {
             let _ = fs::remove_file(episode::file(&d.home));
             ctx.ep = Episode::default();

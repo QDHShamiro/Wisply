@@ -83,7 +83,7 @@ const VALUED: &[&str] = &[
     "fail-on",
 ];
 /// Flags one command reads in its own way: with a value, or as a plain switch.
-const OWN: &[(&str, &str, bool)] = &[("refactor", "also", true), ("refactor", "before", false)];
+const OWN: &[(&str, &str, bool)] = &[("refactor", "also", true), ("refactor", "before", false), ("test", "env", true)];
 const MULTI: &[&str] = &["glob", "include", "exclude", "exclude-dir", "group", "also"];
 const ALIAS: &[(&str, &str)] = &[
     ("-f", "f"),
