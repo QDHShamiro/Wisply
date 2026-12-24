@@ -518,7 +518,9 @@ pub fn dialog(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 
 pub fn viewport(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let Some(size) = c.pos.first() else {
-        return Err(Fail::hint("viewport needs WxH or reset", "wisply viewport 390x844"));
+        let now = obj(json!({"code": "innerWidth + 'x' + innerHeight"}));
+        let size = out(d, ctx, "js", now, CALL_TIMEOUT, SNAP_LINES)?;
+        return Ok(format!("{} (another size: wisply viewport 390x844, back: wisply viewport reset)", size.trim()));
     };
     if size == "reset" || size == "off" {
         return out(d, ctx, "viewport", Map::new(), CALL_TIMEOUT, SNAP_LINES);

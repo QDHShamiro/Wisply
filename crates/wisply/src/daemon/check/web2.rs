@@ -250,6 +250,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("unknown tab alias", &["tab", "t9999"], |o, e| e && o.contains("no tab t9999"));
     r.step("viewport 390x844", &["viewport", "390x844"], |o, e| !e && o.contains("(viewport 390x844"));
     r.step("viewport applied", &["js", "innerWidth"], |o, _| o.trim() == "390");
+    r.step("viewport says its size", &["viewport"], |o, e| !e && o.starts_with("390x"));
     r.step("viewport reset", &["viewport", "reset"], ok);
     r.step("viewport restored", &["js", "innerWidth"], |o, _| {
         let o = o.trim();

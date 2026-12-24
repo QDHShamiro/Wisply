@@ -64,9 +64,11 @@ function bodyOf(code) {
     }
   };
   const bare = (s) => s.replace(/[;\s]+$/, "");
-  const whole = "return (" + bare(code) + "\n)";
-  if (reads(whole)) return whole;
   const text = bare(code.replace(/^\{([\s\S]*)\n\}$/, "$1"));
+  for (const all of [bare(code), text]) {
+    const whole = "return (" + all + "\n)";
+    if (reads(whole)) return whole;
+  }
   for (let at = text.length, n = 0; at > 0 && n < 40; n++) {
     at = Math.max(text.lastIndexOf(";", at - 1), text.lastIndexOf("\n", at - 1));
     const tail = text.slice(at + 1);
