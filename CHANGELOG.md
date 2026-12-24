@@ -31,6 +31,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   program still wait until the game is closed.
 - Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
   about a long `/goal` every 200 requests instead of every 100.
+- The lock on file edits for a new build task is out of the way sooner. It opens with your first answer, never holds up a
+  helper, and leaves alone new folders and prompts that begin with "send", "show" or "find". In six days it had refused
+  ten commands, most of them downloads and scripts of its own. Its text is a third shorter.
 - `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
   picks lines there, also in JSON that came as one long line.
 

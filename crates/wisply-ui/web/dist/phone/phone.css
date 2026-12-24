@@ -399,7 +399,7 @@ section + section { margin-top: 4px; }
 
 /* In a low window the list of pages comes first, the shortcuts and details give way. */
 @media (max-height: 960px) { #actions { display: none; } }
-@media (max-height: 760px) { #now, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
+@media (max-height: 760px) { #now, #light, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
 @media (max-width: 860px) {
   #app { grid-template-columns: 64px minmax(0, 1fr); }
   .brand span, #nav a span, .search, #status, #now, #actions, #light, .group, .badge { display: none; }

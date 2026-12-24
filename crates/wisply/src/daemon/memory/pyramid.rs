@@ -73,7 +73,7 @@ fn state(d: &Daemon, ctx: &Ctx) -> String {
     let time = now() as u64;
     let Some(st) = crate::pyramid::open(&d.home, &ctx.sid).filter(|st| st.running(time)) else {
         return format!(
-            "no build task is locked in this session; in Claude Code a new build task locks file edits until it is researched and the user answered, and needs a check before it ends\n{HOW}"
+            "no build task is locked in this session; in Claude Code a new build task locks file edits until the user answered, and needs a check before it ends\n{HOW}"
         );
     };
     let phase = st.phase();
@@ -155,8 +155,8 @@ fn fill(list: &mut Vec<Note>, more: Vec<Note>, max: usize) {
     }
 }
 
-/// `wisply pyramid ok "<goal> | <check> [| decisions]"`: the user agreed; the gate opens once the
-/// task is researched too, and the goal is kept as a known answer.
+/// `wisply pyramid ok "<goal> | <check> [| decisions]"`: the user agreed; the gate opens, and the
+/// goal is kept as a known answer.
 fn agree(d: &Daemon, ctx: &Ctx, c: &Call, said: &str) -> Result<String, Fail> {
     let (goal, check, decided) = agreed(said, c.val("goal"), c.val("check"));
     if goal.chars().count() < 3 || goal.starts_with("--") {
@@ -173,13 +173,10 @@ fn agree(d: &Daemon, ctx: &Ctx, c: &Call, said: &str) -> Result<String, Fail> {
         .map(|(k, v)| format!("{k}: {v}"))
         .collect();
     let (id, _) = remembered(d, &ctx.sid, &project(ctx, c), DECISION, &title, &body.join("\n"))?;
-    let researched = crate::pyramid::open(&d.home, &ctx.sid).is_some_and(|st| st.researched);
-    Ok(match (locked, researched) {
-        (true, true) => format!("goal and check saved as #{id}; edits are open, run the check before you finish"),
-        (true, false) => format!(
-            "goal and check saved as #{id}; edits open once you looked at the code (Read, Grep or wisply pyramid \"<goal>\")"
-        ),
-        (false, _) => format!("goal saved as #{id}; no build task is locked in this session"),
+    Ok(if locked {
+        format!("goal and check saved as #{id}; edits are open, run the check before you finish")
+    } else {
+        format!("goal saved as #{id}; no build task is locked in this session")
     })
 }
 
