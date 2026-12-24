@@ -80,6 +80,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   came too early. `jobs`, `skills`, `logs`, `history` and `cost` run the command that is meant.
 - `viewport` without a size says the current one instead of failing.
 - In Firefox `js` gives back what a function returns on a page with a strict policy too.
+- After a summary the handoff names what changed since the last one. It still listed the files and pull requests of the
+  days before, and an old `/goal` stayed there when a new one was set. A pull request counts as soon as `gh` opened it.
+- Notes of a chat outside a project go to the project its commands work in, not to a folder with pictures it looked at.
 - `credits`, `lean` and `tokens` take the date and size of the chats from the folder listing instead of opening each of
   the thousands of files. `lean` no longer copies its whole cache in memory, and `tokens` writes its own only after a change.
 - `wisply help` names `read <url>` and `code`. Both were missing there, `wisply read --help` only told of app windows, and

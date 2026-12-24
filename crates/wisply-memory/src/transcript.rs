@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
@@ -8,7 +9,7 @@ use regex::{Captures, Regex};
 use serde_json::Value;
 
 use super::asked::asked;
-use super::project::{fold, project_of};
+use super::project::{fold, is_project, project_of};
 use super::rows::{READ_AT_ONCE, own_row, side_row};
 use super::text::scrub;
 
@@ -50,6 +51,9 @@ static SERVER: LazyLock<Regex> =
 static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[A-Za-z]:[\\/]|/)").expect("path pattern"));
 static PULL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("pull pattern"));
+static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)(?:^|[;&|(])[ \t]*cd[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|([^"'\s;&|)]+))"#).expect("folder pattern")
+});
 
 static BLOB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=]{60,}").expect("blob pattern"));
 
@@ -162,6 +166,23 @@ fn said(text: &str, lean: bool) -> String {
     }
 }
 
+/// A path in `dir`, so the folder a command works in counts like a file that was read there. Git Bash writes `/c/x`.
+fn inside(dir: &str) -> String {
+    let dir = dir.trim_end_matches(['/', '\\']);
+    match dir.as_bytes() {
+        [b'/', drive, rest @ ..] if cfg!(windows) && drive.is_ascii_alphabetic() && matches!(rest, [] | [b'/', ..]) => {
+            format!("{}:{}/*", drive.to_ascii_uppercase() as char, &dir[2..])
+        }
+        _ => format!("{dir}/*"),
+    }
+}
+
+/// A command that opened a pull request answers with its address on a line of its own; a list of several is a search.
+fn opened(result: &str) -> Option<String> {
+    let mut links = result.lines().map(str::trim).filter(|l| PULL.find(l).is_some_and(|m| m.as_str() == *l));
+    links.next().filter(|_| links.next().is_none()).map(|l| format!("LINK {l}"))
+}
+
 fn used(c: &Value, paths: &mut Vec<String>, servers: &mut Vec<String>, lean: bool) -> String {
     let name = c.get("name").and_then(Value::as_str).unwrap_or("");
     let input = c.get("input").cloned().unwrap_or(Value::Null);
@@ -173,6 +194,9 @@ fn used(c: &Value, paths: &mut Vec<String>, servers: &mut Vec<String>, lean: boo
     if name == "Bash" || name == "PowerShell" {
         let cmd = input.get("command").map(shown).unwrap_or_default();
         servers.extend(SERVER.captures_iter(&cmd).map(|m| m[1].to_string()));
+        let folder =
+            FOLDER.captures(&cmd).and_then(|m| m.iter().skip(1).flatten().next().map(|dir| inside(dir.as_str())));
+        paths.extend(folder.filter(|dir| ABSOLUTE.is_match(dir)));
     }
     if !lean {
         return format!("TOOL {}", tool_line(name, &input));
@@ -227,6 +251,7 @@ fn pieces(d: &Value, kind: &str, paths: &mut Vec<String>, servers: &mut Vec<Stri
             Some("tool_result") if c.get("is_error").is_some_and(truthy) => {
                 out.push(format!("ERROR: {}", cut(&result_text(c), if lean { LEAN_ERROR } else { TOOL_CHARS })));
             }
+            Some("tool_result") if lean => out.extend(opened(&result_text(c))),
             _ => {}
         }
     }
@@ -349,12 +374,17 @@ pub fn project_of_files(paths: &[String]) -> String {
     project_of_work(paths, &[])
 }
 
+/// Folders of a real project (a repository, a build file) decide; the name of another folder counts only without one.
 pub fn project_of_work(paths: &[String], servers: &[String]) -> String {
-    let mut seen: Vec<(String, usize)> = Vec::new();
+    let (mut projects, mut plain): (Vec<(String, usize)>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
+    let mut known: HashMap<&Path, (String, bool)> = HashMap::new();
     for f in paths {
         let Some(parent) = Path::new(f).parent().filter(|_| Path::new(f).is_absolute()) else { continue };
-        vote(&mut seen, project_of(&parent.to_string_lossy()));
+        let (name, real) =
+            known.entry(parent).or_insert_with(|| (project_of(&parent.to_string_lossy()), is_project(parent)));
+        vote(if *real { &mut projects } else { &mut plain }, name.clone());
     }
+    let mut seen = if projects.is_empty() { plain } else { projects };
     for name in servers {
         vote(&mut seen, fold(name.clone()));
     }
@@ -365,6 +395,7 @@ pub fn project_of_work(paths: &[String], servers: &[String]) -> String {
 mod tests {
     use std::fs;
 
+    use super::super::project::home;
     use super::*;
 
     #[test]
@@ -422,6 +453,43 @@ ERROR: boom token: [secret]"
         );
         assert_eq!((lean.users, lean.edits), (1, 1));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_folder_of_a_command_names_the_project_and_a_plain_folder_does_not() {
+        let base = home().join(format!("ltm-folder-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (shop, shots) = (base.join("my work").join("shop"), base.join("shots"));
+        fs::create_dir_all(&shop).unwrap();
+        fs::create_dir_all(&shots).unwrap();
+        fs::write(shop.join("Cargo.toml"), "").unwrap();
+        let unix = shop.to_string_lossy().replace('\\', "/");
+        let work = |cmd: &str| {
+            let (mut paths, mut servers) = (Vec::new(), Vec::new());
+            let c = serde_json::json!({"name": "Bash", "input": {"command": cmd}});
+            used(&c, &mut paths, &mut servers, true);
+            paths
+        };
+        let picture = shots.join("a.png").display().to_string();
+        for cmd in [format!("cd '{unix}'; cargo test"), format!("export A=1; cd \"{unix}/\" && ls")] {
+            let mut paths = vec![picture.clone(), picture.clone(), picture.clone()];
+            paths.extend(work(&cmd));
+            assert_eq!(project_of_work(&paths, &[]), "shop", "{cmd}");
+        }
+        assert_eq!(project_of_work(&[picture], &[]), "shots");
+        assert_eq!(work("cd /work/shop; ls"), ["/work/shop/*"]);
+        assert!(work("cd src; ls").is_empty() && work("cd $HERE").is_empty() && work("abcd /x").is_empty());
+        #[cfg(windows)]
+        assert_eq!(work("cd /c/work/shop && ls"), ["C:/work/shop/*"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_command_that_opened_a_pull_request_leaves_its_link() {
+        let link = "https://github.com/o/r/pull/12";
+        assert_eq!(opened(&format!("Creating pull request for a into main\n\n{link}\n")), Some(format!("LINK {link}")));
+        assert_eq!(opened(&format!("{link}\nhttps://github.com/o/r/pull/13")), None);
+        assert_eq!(opened(&format!("see {link} for more")), None);
     }
 
     #[test]
