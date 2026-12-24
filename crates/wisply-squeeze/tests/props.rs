@@ -97,8 +97,13 @@ proptest! {
             lines.insert(at % lines.len(), line.clone());
             want.push(line);
         }
-        let s = squeeze(&lines.join("
-")).expect("wide lines are cut");
+        let text = lines.join("\n");
+        let Some(s) = squeeze(&text) else {
+            // error lines stay whole: beside them a few wide rows can save less than the fifth that makes a cut worth it
+            let saved = n * (wide - 310);
+            prop_assert!(saved * 100 < text.len() * 20, "wide lines are cut");
+            return Ok(());
+        };
         prop_assert!(s.chars_out < s.chars_in);
         for line in want {
             let kept: String = line.chars().take(300).collect();

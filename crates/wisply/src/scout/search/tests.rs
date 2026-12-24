@@ -162,6 +162,39 @@ fn what_the_map_finds_is_shown_as_code_once() {
 }
 
 #[test]
+fn a_file_the_map_finds_names_its_other_functions() {
+    let many: String = (0..60).map(|i| format!("fn step_number_{i}() {{}}\n")).collect();
+    let text = format!("{CACHE}\nfn drop_all() {{}}\n\nfn new() {{}}\n\nmod tests {{\n    fn checks() {{}}\n}}\n");
+    let root = project("others", &[("src/cache.rs", &text), ("src/steps.rs", &many)]);
+    let mut search = Search::new(&root, "").unwrap();
+    let list = search.mapped(&[["src/cache.rs:6 sweep", "src/steps.rs:1 step_number_0"].map(String::from).to_vec()], 0);
+    assert!(list.contains("nobody asked for lately\n  also: load drop_all\nsrc/steps.rs"), "{list}");
+    let last = list.lines().last().unwrap();
+    assert!(last.starts_with("  also: step_number_1 step_number_2 ") && last.len() < 410, "{last}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_words_the_code_must_hold_find_its_function() {
+    assert_eq!(
+        code_words("`fs::remove_file`, retain( \"POST\" if Retain"),
+        ["fs::remove_file", "retain", "POST", "remove_file"]
+    );
+    let root = project("written", &[("src/cache.rs", CACHE), ("src/http.rs", HTTP), ("web/a.js", "f();\n")]);
+    let mut search = Search::new(&root, "").unwrap();
+    assert_eq!(search.languages(), "rust, javascript");
+    let found = search.find_written("cache.retain( age elephant");
+    assert_eq!(
+        search.written(&found),
+        "src/cache.rs:5-8  fn sweep(cache: &mut Cache)  — Drops answers nobody asked for lately."
+    );
+    search.look(&["fn sweep"]);
+    assert_eq!(search.written(&found), "", "it was shown");
+    assert_eq!(search.written(&search.find_written("")), "");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn the_short_functions_a_shown_one_calls_stand_below_it() {
     let long: String = (1..=30).map(|i| format!("    step({i});\n")).collect();
     let text = format!(
