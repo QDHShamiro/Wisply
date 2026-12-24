@@ -232,6 +232,7 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 - **`node --check` passes broken ES modules**: a `.js` file with `import`/`export` and a raw line break inside a string still exits 0. Check the extension as modules: copy each file to `.mjs`, then `node --check`.
 - **A Python replace turned `\n` into a real line break once more** (actions.js, 1.1.0): a heredoc typed through a tool call loses one level of backslashes, so `\\n` arrives as `\n`. The Edit tool for anything with backslashes, no exceptions.
 - **Only the fixture was tested.** A sweep over real sites (GitHub, YouTube, Wikipedia, SpigotMC, Modrinth, Hugging Face, PaperMC docs) found six output and timing problems in one hour. Repeat that sweep after bigger changes.
+- **Learned fixes carried one task to the next**: the signature of an error loses its quoted words, the fix kept its own. `click "Add record"` came back at every failed click on dash.cloudflare.com, and `click "Kategorie löschen" --yes` even answered a question meant for the user. `way()` in `memory/learn.rs` now lets only flags, placeholders and a few plain words (`down`, `screen`) through and never `--yes` or `--force`. `lessons_ways` sorts the kept ones once, the old table stays as `lessons_ways_backup`.
 
 ## 6. Failure modes
 

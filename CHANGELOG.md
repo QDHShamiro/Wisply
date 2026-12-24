@@ -79,6 +79,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Learned fixes keep only the way that worked, never the name of a button, an address, a typed text or `--yes`: "click
+  Add record" came back at every failed click on that site. The ones already learned are sorted once, with a backup.
 - `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
   without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
   one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
