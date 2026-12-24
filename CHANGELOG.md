@@ -70,6 +70,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Status lines that never got to run no longer pile up on Windows. Claude Code ends a status line as soon as the next one
+  is due; in the middle of its start that left a sleeping `wisply.exe` behind, which also held the files of old versions.
+  The daemon ends such leftovers of Wisply every ten minutes.
 - Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
   hangs no longer keeps `wisply scout` waiting for ever.
 ### Added
