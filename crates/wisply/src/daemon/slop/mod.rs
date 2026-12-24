@@ -230,8 +230,8 @@ mod tests {
     fn every_check_the_skill_names_exists() {
         let known: HashSet<&str> = rules::TABLE.rules.iter().map(|r| r.id).chain(checks().map(|m| m.id)).collect();
         let named = regex::Regex::new(&format!(r"`((?:{})\.[a-z0-9.-]+)`", AREAS.join("|"))).unwrap();
-        let skill = include_str!("../../../../../skills/anti-ai-slop/SKILL.md");
-        let ids: Vec<&str> = named.captures_iter(skill).map(|c| c.get(1).unwrap().as_str()).collect();
+        let tells = include_str!("../../../../../skills/anti-ai-slop/references/tells.md");
+        let ids: Vec<&str> = named.captures_iter(tells).map(|c| c.get(1).unwrap().as_str()).collect();
         assert!(ids.len() >= 20, "{ids:?}");
         for id in ids {
             assert!(known.contains(id), "the skill names {id}, which is no check");

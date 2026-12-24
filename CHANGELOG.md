@@ -59,6 +59,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
   picks lines there, also in JSON that came as one long line.
 
+- The skill `anti-ai-slop` is less than half as long, its tables stand in `references/tells.md`. Claude Code loads every
+  skill a chat has used again after each summary: about 1,400 tokens less in every request from then on.
+- A list in the window that did not change is no longer sent again every few seconds, only a short stamp. "Who saved what" counts
+  the chats and the shortened commands side by side.
 - The status line fits the window. Claude Code cut a long one off at the right, so the plan limits, the helpers and what
   was saved were often missing. Now the line says things shorter and leaves out the least important ones, and the time
   left stays whole. `wisply statusline preview 80` shows it for 80 columns.
