@@ -1,0 +1,27 @@
+model pizza_board
+part board mat=oak round 0.004
+  cyl 0.19 0.02 at 0 0.01 0 round 0.004
+part handle mat=oak
+  capsule 0.008 0.14 rot 0 0 90 at 0.25 0.026 0 round 0.003
+part dough mat=dough
+  cyl 0.14 0.012 at 0 0.026 0 round 0.004
+part crust mat=dough
+  torus 0.14 0.011 rot 90 0 0 at 0 0.032 0
+part sauce mat=tomato_sauce
+  cyl 0.125 0.003 at 0 0.0335 0
+part cheese mat=cheese ~0.006
+  cyl 0.13 0.004 at 0 0.0375 0 round 0.002
+  sphere 0.018 at 0.05 0.042 0.04
+  sphere 0.015 at -0.04 0.041 -0.05
+  sphere 0.016 at -0.07 0.041 0.03
+part salami mat=salami
+  cyl 0.022 0.003 at -0.06 0.041 0.04 round 0.0015
+  cyl 0.022 0.003 at 0.05 0.041 -0.05 round 0.0015
+  cyl 0.022 0.003 at 0.02 0.041 0.07 round 0.0015
+  cyl 0.022 0.003 at -0.07 0.041 -0.04 round 0.0015
+part mushrooms mat=mushroom
+  sphere 0.016 scale 1 0.5 1 at 0.03 0.045 0.02
+  sphere 0.014 scale 1 0.5 1 at -0.03 0.044 -0.06
+  sphere 0.015 scale 1 0.5 1 at 0.07 0.044 -0.02
+part basil mat=leaf
+  box 0.03 0.001 0.02 at 0 0.046 0.09 rot 0 30 0 round 0.0005

@@ -91,6 +91,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
         "local" => crate::local::run(home, rest),
         "job" => crate::job::run(home, rest),
         "scout" => crate::scout::run(home, rest),
+        "forge" => crate::forge::run(rest),
         "test" => crate::webtest::run(home, rest),
         _ => return None,
     })
@@ -272,6 +273,8 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Ok(buf),
+            // A daemon that is just ending still takes the connection: ask again until it is gone.
+            Ok(_) if idle.is_some() && Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
             Ok(_) => return Err("the daemon closed the connection".into()),
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);

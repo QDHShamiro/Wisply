@@ -22,6 +22,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Every helper Wisply starts (`scout`, `job`, reviews, fixes) skips the requests Claude Code makes beside the work: its
   answer is there 0.3 to 0.6 s earlier, and one with tools loads 5 % fewer tokens.
 
+- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 ## [6.1.1] - 2026-12-23
 
 ### Added

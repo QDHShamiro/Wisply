@@ -1,0 +1,23 @@
+model cartoon_head
+
+let skin = skin tint=#f2c08a
+
+part skull mat=skin ~0.01
+  sphere 0.14 at 0 0.16 0
+  sphere 0.1 at 0 0.12 0.02
+
+part ears mat=skin
+  sphere 0.035 at 0.14 0.17 0 scale 0.5 1 0.8 mirror x
+
+part eyes mat=plastic_white
+  sphere 0.045 at 0.055 0.18 0.125 mirror x
+
+part pupils mat=plastic_black
+  sphere 0.022 at 0.06 0.18 0.165 mirror x
+
+part nose mat=skin
+  sphere 0.02 at 0 0.15 0.145
+
+part mouth mat=plastic_red
+  torus 0.05 0.008 at 0 0.14 0.125
+  - box 0.2 0.2 0.2 at 0 0.24 0.125

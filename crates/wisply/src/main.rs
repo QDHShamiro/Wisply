@@ -7,6 +7,7 @@ mod codemode;
 mod credits;
 mod daemon;
 mod filelock;
+mod forge;
 mod goalbrake;
 mod headless;
 mod hook;
