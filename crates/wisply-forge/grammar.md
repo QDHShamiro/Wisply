@@ -10,7 +10,7 @@ let w = 0.45                    # variable; math: + - * / ^ ( ) sin cos tan sqrt
 let wood = oak tint=#a06030     # a material/colour variable: mat=wood
 part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node (own object in the export)
   SHAPE values [modifiers]      # body lines of the part (indented)
-  - SHAPE ...                   # subtract from the part (SDF mesh)
+  - SHAPE ...                   # subtract from the part (exact)
   & SHAPE ...                   # intersect with the part
 def name(a, b=0.1)              # macro; body indented (or close with `end`); b has a default
   box a b 0.1 at 0 a/2 0
@@ -60,7 +60,7 @@ On a `part` line, `round r` / `bevel r` / `seg n` become the default for its bod
 
 ## Combining
 - Plain lines inside a part are just added (no merge, overlap is fine, cheapest, exact).
-- `-` and `&` lines make a real boolean (meshed as SDF, sharp edges stay sharp).
+- `-` and `&` lines make a real, exact boolean: thin walls and small holes keep their size.
 - `~k` on the part line (e.g. `~0.03`) blends all bodies smoothly (organic shapes: heads, trunks, rocks).
 
 ## Materials

@@ -267,7 +267,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         e == "glb" || e == "fbx" || e == "obj"
     }) || opts.png.is_some();
     let needs_tex = needs_tex || opts.fit.is_some();
-    let mut texs = if needs_tex { bake(file, &b.model, &mut r) } else { Vec::new() };
+    let mut texs = if needs_tex { bake(&b.model, &mut r) } else { Vec::new() };
     if needs_tex {
         for f in &b.photo.fits {
             texs[f.mat] = Some(crate::photo::texture(f));
@@ -325,9 +325,8 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
 }
 
 /// Bake the textures of a model (warnings go to `r`).
-pub fn bake(file: &str, model: &Model, r: &mut BuildResult) -> Vec<Option<crate::tex::Tex>> {
-    let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
-    let (t, warns) = crate::tex::bake_all(&model.mats, &dir);
+pub fn bake(model: &Model, r: &mut BuildResult) -> Vec<Option<crate::tex::Tex>> {
+    let (t, warns) = crate::tex::bake_all(&model.mats);
     r.diags.extend(warns);
     t
 }
@@ -719,14 +718,22 @@ pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usiz
             }
         }
     }
+    let touched = sdf_bodies.clone();
+    // cuts without a blend are exact; what has no exact mesh stays with the grid mesher
+    if part.blend <= 0.0
+        && sdf_bodies.iter().any(|s| *s)
+        && let Some(cut) = crate::csg::cut(part, &sdf_bodies, det, unit)
+    {
+        out.extend(cut.into_iter().map(|(i, raw)| (i, raw, false)));
+        sdf_bodies.fill(false);
+    }
     for (i, b) in part.bodies.iter().enumerate() {
-        if sdf_bodies[i] || b.op != Op::Add {
+        if touched[i] || b.op != Op::Add {
             continue;
         }
-        let mut round = b.round;
         let mut bevel = b.bevel;
         // automatic micro-bevel on sharp boxes: edge highlights for free
-        if round == 0.0
+        if b.round == 0.0
             && bevel == 0.0
             && mo.micro_bevel
             && let Prim::Box { w, h, d } = b.prim
@@ -736,27 +743,7 @@ pub fn mesh_part_groups_with(part: &Part, unit: f32, mo: MeshOpts) -> (Vec<(usiz
                 bevel = 0.0;
             }
         }
-        if round > 0.0 && bevel > 0.0 {
-            round = 0.0;
-        }
-        let smax = b.copies.iter().map(|c| c.scale_range().1).fold(1e-6f32, f32::max);
-        let mut got = crate::exact::shell(&b.prim, round, bevel, b.seg, det, unit / smax);
-        if (got.is_none() && b.taper != 1.0) || b.subd > 0 {
-            // a taper needs the exact mesh: it wins over the round; subdivision starts from the
-            // sharp cage (it rounds every edge by itself)
-            got = crate::exact::shell(&b.prim, 0.0, 0.0, b.seg, det, unit / smax);
-        }
-        if let Some(s) = got.as_mut()
-            && b.taper != 1.0
-        {
-            crate::exact::taper(s, &b.prim, b.taper);
-        }
-        if let Some(s) = got.as_mut()
-            && b.subd > 0
-        {
-            *s = crate::subd::catmull_clark(s, b.subd);
-        }
-        match got {
+        match crate::exact::body(b, b.round, bevel, b.seg, det, unit) {
             Some(shell) => {
                 let mut raw = Raw::default();
                 for c in &b.copies {

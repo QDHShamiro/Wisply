@@ -553,7 +553,7 @@ pub fn doctor_cmd(path: &Path, fix_out: Option<&Path>) -> Result<(String, bool),
         return Ok((out, found.is_empty()));
     };
     let (model, done) = fix(&f);
-    let (texs, _) = crate::tex::bake_all(&model.mats, Path::new("."));
+    let (texs, _) = crate::tex::bake_all(&model.mats);
     crate::export::write(&model, &texs, o).map_err(|e| format!("cannot write {}: {e}", o.display()))?;
     for d in &done {
         out += &format!("  fixed      {d}\n");

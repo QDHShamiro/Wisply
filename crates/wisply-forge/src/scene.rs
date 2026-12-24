@@ -416,6 +416,13 @@ pub struct Part {
     pub file: Arc<str>,
 }
 
+impl Body {
+    /// Largest scale of any copy.
+    pub fn scale_max(&self) -> f32 {
+        self.copies.iter().map(|c| c.scale_range().1).fold(1e-6, f32::max)
+    }
+}
+
 impl Part {
     /// Needs the SDF path (subtract, intersect or smooth blend)?
     pub fn is_sdf(&self) -> bool {

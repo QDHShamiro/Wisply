@@ -445,9 +445,7 @@ fn merge_mods(m: &mut Mods, r: Mods) {
         m.bevel = r.bevel;
     }
     m.seg = r.seg.or(m.seg);
-    if r.mirror != 0 {
-        m.mirror = r.mirror;
-    }
+    m.mirror |= r.mirror;
     m.rep = r.rep.or(m.rep);
     m.ring = r.ring.or(m.ring);
     m.mat = r.mat.or(m.mat.take());
@@ -2213,7 +2211,8 @@ impl Interp<'_> {
                             }
                         };
                     }
-                    m.mirror = mask;
+                    // `mirror x mirror z` means the same as `mirror xz`
+                    m.mirror |= mask;
                     i += 2;
                 }
                 "rep" => {
@@ -2534,6 +2533,19 @@ mod tests {
     fn fences_and_leading_taper_subd_are_accepted() {
         let p = run("```forge\npart a\n  taper 0.6 cyl 0.02 0.1\n  subd 2 box 1 1 1 at 2 0 0\n```\n");
         assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+    }
+
+    #[test]
+    fn two_mirrors_on_a_line_add_up() {
+        let copies = |m: &str| {
+            let p = run(&format!("part legs\n  cyl 0.02 0.4 at 0.2 0.2 0.15 {m}\n"));
+            assert!(errs(&p).is_empty(), "{m}: {:?}", errs(&p));
+            p.scene.parts[0].bodies[0].copies.clone()
+        };
+        assert_eq!(copies("mirror x").len(), 2);
+        assert_eq!(copies("mirror xz").len(), 4);
+        assert_eq!(copies("mirror x mirror z"), copies("mirror xz"));
+        assert_eq!(copies("mirror x seg 12 mirror x").len(), 2);
     }
 
     #[test]
