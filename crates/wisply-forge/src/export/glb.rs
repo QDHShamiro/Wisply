@@ -2,6 +2,7 @@
 
 use super::json::{self, J, esc};
 use crate::material::{Kind, Material};
+use crate::math::{V3, Xf, v3};
 use crate::pipeline::Model;
 use crate::tex::Tex;
 use std::collections::HashMap;
@@ -399,21 +400,40 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
         anims.push((esc(&c.name), samplers, channels));
     }
     // nodes with hierarchy
+    let mut children = vec![Vec::new(); model.nodes.len()];
+    for (k, c) in model.nodes.iter().enumerate() {
+        if let Some(p) = c.parent {
+            children[p].push(k.to_string());
+        }
+    }
     let mut roots = Vec::new();
     for (i, n) in model.nodes.iter().enumerate() {
-        let t = model.local_pos(i);
+        let mut t = model.local_pos(i);
+        // a copy points at the mesh of the first one and says how it was moved
+        let moved = n.inst.and_then(|c| Some((c.of, crate::instance::trs(&c.xf)?)));
+        if let Some((_, m)) = &moved {
+            t += m.t;
+        }
         let mut s = format!("{{\"name\":\"{}\"", esc(&n.name));
         if t.x != 0.0 || t.y != 0.0 || t.z != 0.0 {
             s += &format!(",\"translation\":[{},{},{}]", fnum(t.x), fnum(t.y), fnum(t.z));
         }
-        if let Some(m) = mesh_of_node[i] {
+        if let Some((_, m)) = &moved {
+            let [x, y, z, w] = m.q;
+            if [x, y, z] != [0.0; 3] {
+                s += &format!(",\"rotation\":[{},{},{},{}]", fnum(x), fnum(y), fnum(z), fnum(w));
+            }
+            if m.s.arr() != [1.0; 3] {
+                s += &format!(",\"scale\":[{},{},{}]", fnum(m.s.x), fnum(m.s.y), fnum(m.s.z));
+            }
+        }
+        if let Some(m) = mesh_of_node[moved.as_ref().map_or(i, |m| m.0)] {
             s += &format!(",\"mesh\":{m}");
         }
         if let Some(k) = skin_of_node[i] {
             s += &format!(",\"skin\":{k}");
         }
-        let mut kids: Vec<String> =
-            model.nodes.iter().enumerate().filter(|(_, c)| c.parent == Some(i)).map(|(k, _)| k.to_string()).collect();
+        let mut kids = std::mem::take(&mut children[i]);
         kids.extend(joint_roots[i].iter().cloned());
         if !kids.is_empty() {
             s += &format!(",\"children\":[{}]", kids.join(","));
@@ -517,7 +537,8 @@ fn u32le(b: &[u8], o: usize) -> Result<u32, String> {
 }
 
 /// Parse a GLB: header, JSON, BIN; checks that accessors fit their views; counts triangles and
-/// computes the world bounds from the POSITION min/max and node translations.
+/// computes the world bounds from the POSITION min/max and node transforms (turned boxes give a
+/// box around the box).
 pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
     if b.get(0..4) != Some(b"glTF") || u32le(b, 4)? != 2 {
         return Err("not a glTF 2 binary".into());
@@ -579,9 +600,28 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
             *parent.get_mut(c.num() as usize).ok_or("node with a missing child")? = Some(i);
         }
     }
-    let local = |i: usize| -> [f32; 3] {
-        let t = nodes[i].get("translation").map(|v| v.arr()).unwrap_or(&[]);
-        if t.len() == 3 { [t[0].num() as f32, t[1].num() as f32, t[2].num() as f32] } else { [0.0; 3] }
+    let local = |i: usize| -> Xf {
+        let get = |key: &str| -> Vec<f32> {
+            nodes[i].get(key).map(|v| v.arr()).unwrap_or(&[]).iter().map(|x| x.num() as f32).collect()
+        };
+        let t = get("translation");
+        let t = if t.len() == 3 { v3(t[0], t[1], t[2]) } else { V3::ZERO };
+        let q = get("rotation");
+        let s = get("scale");
+        let mut m = Xf::IDENTITY.m;
+        if let [x, y, z, w] = q[..] {
+            m = [
+                [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+                [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+                [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+            ];
+        }
+        if let [x, y, z] = s[..] {
+            for row in &mut m {
+                *row = [row[0] * x, row[1] * y, row[2] * z];
+            }
+        }
+        Xf { m, t }
     };
     let mut info = GlbInfo { nodes: nodes.len(), ..Default::default() };
     let mut mn = [f32::MAX; 3];
@@ -595,10 +635,7 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
             if up > 1000 {
                 return Err("node tree too deep (loop?)".into());
             }
-            let l = local(q);
-            for k in 0..3 {
-                w[k] += l[k];
-            }
+            w = local(q).then(&w);
             p = parent[q];
         }
         let Some(mi) = n.get("mesh") else { continue };
@@ -618,9 +655,13 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
             let (amn, amx) =
                 (pa.get("min").map(|v| v.arr()).unwrap_or(&[]), pa.get("max").map(|v| v.arr()).unwrap_or(&[]));
             if amn.len() == 3 && amx.len() == 3 {
-                for k in 0..3 {
-                    mn[k] = mn[k].min(amn[k].num() as f32 + w[k]);
-                    mx[k] = mx[k].max(amx[k].num() as f32 + w[k]);
+                for corner in 0..8 {
+                    let pick = |k: usize| if corner >> k & 1 == 0 { amn[k].num() as f32 } else { amx[k].num() as f32 };
+                    let q = w.apply(v3(pick(0), pick(1), pick(2))).arr();
+                    for k in 0..3 {
+                        mn[k] = mn[k].min(q[k]);
+                        mx[k] = mx[k].max(q[k]);
+                    }
                 }
             }
         }

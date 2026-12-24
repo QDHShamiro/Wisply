@@ -29,6 +29,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   exports only when the task needs it (`wisply-forge grammar motion`).
 - `wisply forge prove part.forge` checks before printing: walls too thin, overhangs, whether it stands, and whether it
   holds a load (`--load "shelf 50N"`), with a heat picture of the weak places. The results are estimates.
+- Animals in Forge have their own body shapes, eyes, coats and scales: horse, other mammals, birds, a dragon and dinosaurs.
+  Each one comes from one line, with a skeleton and clips to stand, walk and run.
+- Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
+  stored once, so a street stays a small file.
 
 ### Changed
 

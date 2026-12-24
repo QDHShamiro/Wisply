@@ -512,6 +512,8 @@ fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
     v
 }
 
+mod city;
+mod decal;
 mod flow;
 mod kit;
 mod motion;
@@ -543,6 +545,7 @@ struct Interp<'a> {
     more_prims: Vec<Prim>,
     /// `room` waiting for its `door` / `window` lines (built at the next room or the end)
     room: Option<kit::RoomSpec>,
+    city: city::City,
     /// used models (`use "chair" at 1 0 0`) and the files on the way to this one
     models: HashMap<String, Arc<place::Used>>,
     groups: HashMap<String, u32>,
@@ -622,6 +625,8 @@ fn parse_in(
             creatures: Vec::new(),
             env: None,
             motion: Default::default(),
+            decals: Vec::new(),
+            world: false,
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -634,6 +639,7 @@ fn parse_in(
         part_defaults: (0.0, 0.0, None),
         more_prims: Vec::new(),
         room: None,
+        city: Default::default(),
         models: HashMap::new(),
         groups: HashMap::new(),
         nest,
@@ -850,6 +856,11 @@ impl Interp<'_> {
         };
         let t0 = &l.toks[0];
         let head = t0.s.to_ascii_lowercase();
+        if !matches!(head.as_str(), "scatter" | "decal")
+            && let Some(i) = city::on_terrain_at(&l.toks)
+        {
+            return self.on_terrain(l, i);
+        }
         match head.as_str() {
             "model" => {
                 if let Some(n) = l.toks.get(1) {
@@ -876,6 +887,18 @@ impl Interp<'_> {
                 self.opening_stmt(l, &head)
             }
             "scatter" if !self.defs.contains_key("scatter") => self.scatter_stmt(l),
+            k @ ("storey" | "roof" | "stairs" | "balcony" | "chimney") if !self.defs.contains_key(k) => {
+                self.house_stmt(l, k)
+            }
+            "decal" if !self.defs.contains_key("decal") => self.decal_stmt(l),
+            "building" if !self.defs.contains_key("building") && l.toks.get(1).is_some_and(|t| t.s != "=") => {
+                self.building_stmt(l)
+            }
+            k @ ("road" | "terrain" | "pad")
+                if !self.defs.contains_key(k) && l.toks.get(1).is_some_and(|t| t.s != "=") =>
+            {
+                self.city_stmt(l, k)
+            }
             "joint" | "camera" if motion::is_line(&l.toks) && !self.defs.contains_key(t0.s.as_str()) => {
                 if head == "joint" { self.joint_stmt(l) } else { self.camera_stmt(l) }
             }
@@ -1200,8 +1223,8 @@ impl Interp<'_> {
         Ok(())
     }
 
-    /// `creature [name] trex|raptor|longneck|horse|dragon length=12 color=#5d5a3c belly=#c8b98f
-    /// pattern=scales|stripes|spots|plain|coat[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
+    /// `creature [name] trex|raptor|longneck|horse|dragon|dog|cat|cow|bird|triceratops|stegosaurus length=12 color=#5d5a3c belly=#c8b98f
+    /// pattern=scales|stripes|spots|plain|coat|patches|saddle[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
     /// legs=2|4 neck=1 tail=1 leg=1 bulk=1 snout=1 jaw=1 eyes=#d6a020 hornc=#ddd at=x,y,z turn=0`
     fn creature_stmt(&mut self, l: &Line) -> Res<()> {
         use crate::creature::{CreatureSpec, KINDS, PATTERNS, kind_of};
@@ -1759,6 +1782,7 @@ impl Interp<'_> {
         self.part_outer = cross(&before_outer, &frame_copies);
         let cur_before = self.cur;
         self.run(&def.lines);
+        self.flush_own_room();
         if self.cur == cur_before {
             self.part_outer = before_outer;
         }
@@ -2632,6 +2656,8 @@ impl Interp<'_> {
     fn finish(&mut self) {
         self.flush_room();
         self.cutters();
+        self.flush_city();
+        self.check_decals();
         // models without joints keep the parents they always had
         let near = std::mem::take(&mut self.near_parents);
         if !self.joints.is_empty() {

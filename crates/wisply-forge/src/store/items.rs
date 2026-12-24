@@ -11,6 +11,7 @@ use crate::env::EnvSpec;
 use crate::human::{HumanSpec, Piece, Skin};
 use crate::material::Material;
 use crate::math::V3;
+use crate::math::Xf;
 use crate::mesh::{Mesh, Raw};
 use crate::pipeline::{MeshOpts, Model, Node, Prim3, mesh_part_groups_with};
 use crate::scene::{Body, MatBase, Part, Prim};
@@ -73,13 +74,18 @@ pub fn part(p: &Part, unit: f32, mo: MeshOpts) -> (Groups, Vec<Diag>) {
 
 /// Every part of a scene. The parts of a used model are meshed once and then only moved, so ten
 /// chairs cost one chair; a warning comes with the first of them.
-pub fn parts(all: &[Part], unit: f32, mo: MeshOpts) -> Vec<(Groups, Vec<Diag>)> {
+pub fn parts(all: &[Part], unit: f32, mo: MeshOpts, share: &[Option<(usize, Xf)>]) -> Vec<(Groups, Vec<Diag>)> {
     use rayon::prelude::*;
     let mut seen: HashMap<*const Part, usize> = HashMap::new();
     let mut jobs: Vec<(&Part, f32)> = Vec::new();
     let from: Vec<usize> = all
         .iter()
-        .map(|p| {
+        .zip(share)
+        .map(|(p, skip)| {
+            // a copy that shares the meshes of an earlier part needs none of its own
+            if skip.is_some() {
+                return 0;
+            }
             let next = jobs.len();
             let (i, job) = match &p.of {
                 Some(o) => (*seen.entry(Arc::as_ptr(&o.part)).or_insert(next), (&*o.part, o.unit)),
@@ -92,13 +98,16 @@ pub fn parts(all: &[Part], unit: f32, mo: MeshOpts) -> Vec<(Groups, Vec<Diag>)> 
         })
         .collect();
     let mut made: Vec<(Groups, Vec<Diag>)> = jobs.par_iter().map(|(p, u)| part(p, *u, mo)).collect();
-    let moved = |(p, i): (&Part, usize)| {
+    let moved = |((p, i), skip): ((&Part, usize), &Option<(usize, Xf)>)| {
+        if skip.is_some() {
+            return (Vec::new(), Vec::new());
+        }
         let Some(o) = &p.of else { return std::mem::take(&mut made[i]) };
         let (mut g, warns) = (made[i].0.clone(), std::mem::take(&mut made[i].1));
         g.iter_mut().for_each(|(_, raw, _)| raw.transform(&o.at));
         (g, warns)
     };
-    all.iter().zip(from).map(moved).collect()
+    all.iter().zip(from).zip(share).map(moved).collect()
 }
 
 fn part_key(k: &mut Key, p: &Part, unit: f32, mo: MeshOpts) {
@@ -258,7 +267,7 @@ pub fn preview(
         let Model { name: _, nodes, mats, bounds, shift: _, lightmap: _, cad: _, motion: _ } = model;
         k.dbg(&(size, bounds, nodes.len(), mats.len()));
         for n in nodes {
-            let Node { name: _, parent: _, pos, prims, closed: _, sdf: _, skin } = n;
+            let Node { name: _, parent: _, pos, prims, closed: _, sdf: _, skin, inst: _ } = n;
             k.dbg(&(pos, skin.is_some(), prims.len()));
             for Prim3 { mat, mesh: m } in prims {
                 k.dbg(mat);
@@ -293,6 +302,8 @@ type Uv2 = Vec<Vec<Vec<[f32; 2]>>>;
 
 /// [`crate::bake::bake`], from the store when these meshes were traced before.
 pub fn lightmap(model: &mut Model, res: usize) -> Result<(), String> {
+    // every copy gets its own light
+    model.unshare();
     let id = super::id("light", |k| {
         k.dbg(&(res, model.bounds, model.nodes.len()));
         for n in &model.nodes {

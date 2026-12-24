@@ -28,6 +28,8 @@ pub struct Node {
     pub sdf: bool,
     /// bones and weights (`human` lines)
     pub skin: Option<std::sync::Arc<crate::human::Skin>>,
+    /// a copy of another node: it has no meshes of its own (read them with `Model::prims`)
+    pub inst: Option<crate::instance::Inst>,
 }
 
 #[derive(Clone, Debug)]
@@ -48,7 +50,7 @@ pub struct Model {
 
 impl Model {
     pub fn tri_count(&self) -> usize {
-        self.nodes.iter().flat_map(|n| &n.prims).map(|p| p.mesh.tri_count()).sum()
+        (0..self.nodes.len()).flat_map(|i| self.source_prims(i)).map(|p| p.mesh.tri_count()).sum()
     }
     /// Local translation of node i relative to its parent.
     pub fn local_pos(&self, i: usize) -> V3 {
@@ -61,8 +63,8 @@ impl Model {
     /// All meshes in model space with their material.
     pub fn world_prims(&self) -> Vec<(usize, Mesh)> {
         let mut v = Vec::new();
-        for n in &self.nodes {
-            for p in &n.prims {
+        for (i, n) in self.nodes.iter().enumerate() {
+            for p in self.prims(i).iter() {
                 let mut m = p.mesh.clone();
                 m.translate(n.pos);
                 v.push((p.mat, m));
@@ -459,7 +461,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     let t0 = std::time::Instant::now();
     let prof = std::env::var_os("FORGE_PROF").is_some();
     // mesh parts in parallel (each part independent)
-    let raws: Vec<(Vec<(usize, Raw, bool)>, Vec<Diag>)> = { store::parts(&scene.parts, scene_size(scene), mo) };
+    let share = crate::instance::plan(scene);
+    let raws: Vec<(Vec<(usize, Raw, bool)>, Vec<Diag>)> = store::parts(&scene.parts, scene_size(scene), mo, &share);
     let raws: Vec<Vec<(usize, Raw, bool)>> = raws
         .into_iter()
         .map(|(g, w)| {
@@ -470,8 +473,17 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     if prof {
         eprintln!("parts meshed {:?}", t0.elapsed());
     }
-    let mut nodes = Vec::new();
+    let mut nodes: Vec<(Node, Vec<(usize, Raw, Option<Vec<f32>>)>)> = Vec::new();
     for (pi, part) in scene.parts.iter().enumerate() {
+        if let Some((of, d)) = share[pi] {
+            let s = &nodes[of].0;
+            let at = d.apply(s.pos);
+            let pos = part.pivot.unwrap_or(at);
+            let inst = Some(crate::instance::Inst { of, xf: Xf { t: at - pos, ..d } });
+            let n = Node { name: part.name.clone(), pos, prims: Vec::new(), inst, ..s.clone() };
+            nodes.push((n, Vec::new()));
+            continue;
+        }
         let groups = &raws[pi];
         let mut by_mat: Vec<(usize, Raw)> = Vec::new();
         let mut along: Vec<(usize, Vec<f32>)> = Vec::new();
@@ -514,7 +526,16 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             })
             .collect();
         nodes.push((
-            Node { name: part.name.clone(), parent: None, pos, prims: Vec::new(), closed, sdf: any_sdf, skin: None },
+            Node {
+                name: part.name.clone(),
+                parent: None,
+                pos,
+                prims: Vec::new(),
+                closed,
+                sdf: any_sdf,
+                skin: None,
+                inst: None,
+            },
             jobs,
         ));
     }
@@ -610,6 +631,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                     closed: false,
                     sdf: false,
                     skin: Some(std::sync::Arc::new(p.skin)),
+                    inst: None,
                 });
             }
             Err(e) => warns.push(e),
@@ -660,6 +682,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                     closed: false,
                     sdf: false,
                     skin: Some(std::sync::Arc::new(cr.skin)),
+                    inst: None,
                 });
             }
             Err(e) => warns.push(e),
@@ -668,15 +691,13 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             diags.push(Diag::warn(&scene.file, c.line as u32, w));
         }
     }
+    if !scene.decals.is_empty() {
+        crate::decal::apply(scene, &mut nodes, &mut mats, diags);
+    }
     // bounds and origin
     let mut bounds = Aabb::EMPTY;
-    for n in &nodes {
-        for p in &n.prims {
-            let mut b = p.mesh.bounds();
-            b.min += n.pos;
-            b.max += n.pos;
-            bounds = bounds.union(&b);
-        }
+    for i in 0..nodes.len() {
+        bounds = bounds.union(&crate::instance::bounds(&nodes, i));
     }
     let shift = match scene.origin {
         Origin::Bottom => v3(0.0, -bounds.min.y, 0.0),
@@ -692,7 +713,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     let size = bounds.size().max_elem();
     // a creature has its real length on purpose (a sauropod is 20+ m)
     let creature_len = scene.creatures.iter().map(crate::creature::real_length).fold(0.0f32, f32::max);
-    if size > 20.0 && size > creature_len * 1.4 && size <= MAX_SIZE {
+    if size > 20.0 && !scene.world && size > creature_len * 1.4 && size <= MAX_SIZE {
         diags.push(Diag::warn(
             &scene.file,
             1,

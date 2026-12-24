@@ -338,15 +338,22 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         |t: &crate::motion::Track| crate::anim::Track { bone: String::new(), rot: t.rot.clone(), pos: t.pos.clone() };
     let mut anim_tracks: Vec<(&str, Vec<f32>, i64, crate::anim::Track)> = Vec::new();
     let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, Vec<i64>)> = Vec::new();
+    // geometry and material slots of each node, for the copies that point at them
+    let mut shapes: Vec<Option<(i64, Vec<usize>)>> = vec![None; model.nodes.len()];
     for (ni, n) in model.nodes.iter().enumerate() {
         let mid = id();
         model_ids.push(mid);
-        let t = model.local_pos(ni);
+        let mut t = model.local_pos(ni);
+        let moved = n.inst.and_then(|c| Some((c.of, crate::instance::trs(&c.xf)?)));
+        if let Some((_, m)) = &moved {
+            t += m.t;
+        }
+        let shared = moved.as_ref().and_then(|m| shapes[m.0].clone());
         objects.kids.push(
             Node::new("Model")
                 .p(Prop::I64(mid))
                 .p(oname(&n.name, "Model"))
-                .p(s(if n.prims.is_empty() { "Null" } else { "Mesh" }))
+                .p(s(if n.prims.is_empty() && shared.is_none() { "Null" } else { "Mesh" }))
                 .k(simple("Version", Prop::I32(232)))
                 .k(Node::new("Properties70")
                     .k(pp(
@@ -361,6 +368,21 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 .k(simple("Shading", Prop::Bool(true)))
                 .k(simple("Culling", s("CullingOff"))),
         );
+        if let (Some((_, m)), Some(props)) =
+            (&moved, objects.kids.last_mut().and_then(|k| k.kids.iter_mut().find(|k| k.name == "Properties70")))
+        {
+            let turn = crate::anim::to_euler_xyz(m.q);
+            for (name, v, rest) in [("Lcl Rotation", turn, 0.0), ("Lcl Scaling", m.s, 1.0)] {
+                if v.arr() != [rest; 3] {
+                    let vals = v.arr().iter().map(|x| Prop::F64(*x as f64)).collect();
+                    props.kids.push(pp(name, name, "", "A", vals));
+                }
+            }
+        }
+        if let Some((gid, slots)) = shared {
+            conns.kids.push(c_oo(gid, mid));
+            conns.kids.extend(slots.iter().map(|&m| c_oo(mat_ids[m], mid)));
+        }
         if n.prims.is_empty() {
             continue;
         }
@@ -609,9 +631,8 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 rigs.push((sk, wp, bone_ids));
             }
         }
-        for m in slots {
-            conns.kids.push(c_oo(mat_ids[m], mid));
-        }
+        conns.kids.extend(slots.iter().map(|&m| c_oo(mat_ids[m], mid)));
+        shapes[ni] = Some((gid, slots));
     }
     // `joint` clips move the models themselves
     for c in &clips {
@@ -928,43 +949,60 @@ pub fn stats(roots: &[Node]) -> (usize, usize, usize, f64, [f64; 3]) {
             }
         }
     }
-    let trans = |mid: i64| -> [f64; 3] {
-        let mut t = [0.0; 3];
+    let get = |m: &Node, name: &str, rest: f64| -> [f64; 3] {
+        let mut v = [rest; 3];
+        if let Some(p) =
+            m.child("Properties70").and_then(|p| p.children("P").find(|q| q.props.first() == Some(&s(name))))
+        {
+            for (k, vk) in v.iter_mut().enumerate() {
+                if let Some(Prop::F64(x)) = p.props.get(4 + k) {
+                    *vk = *x;
+                }
+            }
+        }
+        v
+    };
+    let place = |mid: i64, mut at: [f64; 3]| -> [f64; 3] {
         let mut cur = mid;
         for _ in 0..64 {
             let Some(m) = obj.children("Model").find(|m| id_of(m) == cur) else { break };
-            if let Some(p) = m
-                .child("Properties70")
-                .and_then(|p| p.children("P").find(|q| q.props.first() == Some(&s("Lcl Translation"))))
-            {
-                for (k, tk) in t.iter_mut().enumerate() {
-                    if let Some(Prop::F64(v)) = p.props.get(4 + k) {
-                        *tk += v;
-                    }
-                }
+            let (size, turn) = (get(m, "Lcl Scaling", 1.0), get(m, "Lcl Rotation", 0.0));
+            for k in 0..3 {
+                at[k] *= size[k];
+            }
+            // XYZ order: x first
+            for (axis, deg) in turn.into_iter().enumerate() {
+                let (sin, cos) = deg.to_radians().sin_cos();
+                let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+                (at[a], at[b]) = (at[a] * cos - at[b] * sin, at[a] * sin + at[b] * cos);
+            }
+            let t = get(m, "Lcl Translation", 0.0);
+            for k in 0..3 {
+                at[k] += t[k];
             }
             match parent.iter().find(|(a, _)| *a == cur) {
                 Some((_, b)) if *b != 0 => cur = *b,
                 _ => break,
             }
         }
-        t
+        at
     };
     let mut tris = 0;
     let mut mn = [f64::MAX; 3];
     let mut mx = [f64::MIN; 3];
     for g in obj.children("Geometry") {
-        if let Some(Prop::AI32(p)) = g.child("PolygonVertexIndex").and_then(|n| n.props.first()) {
-            tris += p.iter().filter(|v| **v < 0).count();
-        }
         let gid = id_of(g);
-        let model = parent.iter().find(|(a, _)| *a == gid).map(|(_, b)| *b).unwrap_or(0);
-        let t = trans(model);
-        if let Some(Prop::AF64(v)) = g.child("Vertices").and_then(|n| n.props.first()) {
-            for c in v.chunks_exact(3) {
-                for k in 0..3 {
-                    mn[k] = mn[k].min(c[k] + t[k]);
-                    mx[k] = mx[k].max(c[k] + t[k]);
+        for &(_, model) in parent.iter().filter(|(a, _)| *a == gid) {
+            if let Some(Prop::AI32(p)) = g.child("PolygonVertexIndex").and_then(|n| n.props.first()) {
+                tris += p.iter().filter(|v| **v < 0).count();
+            }
+            if let Some(Prop::AF64(v)) = g.child("Vertices").and_then(|n| n.props.first()) {
+                for c in v.chunks_exact(3) {
+                    let at = place(model, [c[0], c[1], c[2]]);
+                    for k in 0..3 {
+                        mn[k] = mn[k].min(at[k]);
+                        mx[k] = mx[k].max(at[k]);
+                    }
                 }
             }
         }

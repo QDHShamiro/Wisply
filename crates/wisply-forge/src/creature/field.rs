@@ -1,32 +1,11 @@
-//! The creature body as one signed distance field: elliptic round cones along the skeleton,
-//! smooth-blended, meshed watertight by surface nets.
+//! The creature body as one signed distance field: elliptic cones and ovals that are smooth-blended,
+//! then carved (mouth, eye sockets, nostrils), then given late details (lids, tongue). A coarse
+//! cell grid keeps for every cell only the pieces that can matter there.
 
 use crate::math::{Aabb, V3, v3};
-use crate::mesh::Raw;
 use rayon::prelude::*;
 
-/// One piece of the body volume: a cone from `a` (radius `ra`) to `b` (radius `rb`) with an
-/// elliptic cross-section (`aspect` = height / width) and its own blend radius `k`.
-#[derive(Clone, Debug)]
-pub struct Seg {
-    pub a: V3,
-    pub b: V3,
-    pub ra: f32,
-    pub rb: f32,
-    pub aspect: f32,
-    pub k: f32,
-    /// skin bone this volume moves with
-    pub bone: usize,
-    /// what the painter makes of it
-    pub tag: Tag,
-    // derived
-    axis: V3,
-    len: f32,
-    up: V3,
-    side: V3,
-    bounds: Aabb,
-}
-
+/// What the painter makes of a piece of the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
     Torso,
@@ -36,13 +15,44 @@ pub enum Tag {
     Snout,
     Jaw,
     Leg,
+    Shank,
     Foot,
+    Pad,
     Hoof,
     Ear,
+    Lid,
+    Lip,
+    Mouth,
+    Gum,
+    Tongue,
+    Socket,
+    Nose,
+    Beak,
+    Udder,
+    Frill,
 }
 
-impl Seg {
-    pub fn new(a: V3, b: V3, ra: f32, rb: f32, aspect: f32, k: f32, bone: usize, tag: Tag) -> Seg {
+#[derive(Clone, Copy, Debug)]
+pub enum Shape {
+    /// From `a` (radius `ra`) to `b` (radius `rb`), cross-section `su` high and `1/su` wide.
+    Cone { a: V3, axis: V3, len: f32, ra: f32, rb: f32, up: V3, side: V3, su: f32 },
+    /// Ellipsoid with its own axes.
+    Oval { c: V3, x: V3, y: V3, z: V3, r: V3 },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Prim {
+    pub shape: Shape,
+    /// blend radius towards what was there before
+    pub k: f32,
+    /// skin bone this volume moves with
+    pub bone: usize,
+    pub tag: Tag,
+}
+
+impl Prim {
+    /// Elliptic cone; `aspect` = height / width, `r` is the mean radius.
+    pub fn cone(a: V3, b: V3, ra: f32, rb: f32, aspect: f32, k: f32, bone: usize, tag: Tag) -> Prim {
         let d = b - a;
         let len = d.len().max(1e-6);
         let axis = if d.len() > 1e-6 { d / len } else { v3(0.0, 0.0, 1.0) };
@@ -53,36 +63,68 @@ impl Seg {
         }
         let up = up.norm();
         let side = axis.cross(up).norm();
-        let reach = ra.max(rb) * aspect.sqrt().max(1.0 / aspect.sqrt()) + k;
-        let bounds = Aabb { min: a.min(b) - V3::splat(reach), max: a.max(b) + V3::splat(reach) };
-        Seg { a, b, ra, rb, aspect, k, bone, tag, axis, len, up, side, bounds }
+        let su = aspect.max(0.05).sqrt();
+        Prim { shape: Shape::Cone { a, axis, len, ra, rb, up, side, su }, k, bone, tag }
     }
 
-    /// Point on the axis nearest to `p`, its parameter and the radius there.
-    pub fn nearest(&self, p: V3) -> (V3, f32, f32) {
-        let t = ((p - self.a).dot(self.axis) / self.len).clamp(0.0, 1.0);
-        (self.a + self.axis * (t * self.len), t, self.ra + (self.rb - self.ra) * t)
+    /// Ellipsoid with radii `r` = (side, up, along); `fwd` is its long "along" axis.
+    pub fn oval(c: V3, fwd: V3, r: V3, k: f32, bone: usize, tag: Tag) -> Prim {
+        let z = fwd.norm();
+        let mut x = v3(0.0, 1.0, 0.0).cross(z);
+        if x.len() < 0.05 {
+            x = v3(1.0, 0.0, 0.0);
+        }
+        let x = x.norm();
+        let y = z.cross(x).norm();
+        Prim { shape: Shape::Oval { c, x, y, z, r: v3(r.x.max(1e-4), r.y.max(1e-4), r.z.max(1e-4)) }, k, bone, tag }
     }
 
     pub fn dist(&self, p: V3) -> f32 {
-        let (c, _, r) = self.nearest(p);
-        let q = p - c;
-        let (su, ss) = (self.aspect.sqrt(), 1.0 / self.aspect.sqrt());
-        let (qu, qs, qa) = (q.dot(self.up) / su, q.dot(self.side) / ss, q.dot(self.axis));
-        ((qu * qu + qs * qs + qa * qa).sqrt() - r) * su.min(ss)
+        match self.shape {
+            Shape::Cone { a, axis, len, ra, rb, up, side, su } => {
+                let t = (p - a).dot(axis).clamp(0.0, len);
+                let q = p - (a + axis * t);
+                let r = ra + (rb - ra) * (t / len);
+                let (qu, qs, qa) = (q.dot(up) / su, q.dot(side) * su, q.dot(axis));
+                ((qu * qu + qs * qs + qa * qa).sqrt() - r) * su.min(1.0 / su)
+            }
+            Shape::Oval { c, x, y, z, r } => {
+                let q = p - c;
+                let l = v3(q.dot(x), q.dot(y), q.dot(z));
+                let a = v3(l.x / r.x, l.y / r.y, l.z / r.z);
+                let k0 = a.len();
+                let k1 = v3(a.x / r.x, a.y / r.y, a.z / r.z).len();
+                if k1 < 1e-9 { -r.x.min(r.y).min(r.z) } else { k0 * (k0 - 1.0) / k1 }
+            }
+        }
     }
 
-    /// Height of `p` over the axis as a share of the vertical radius (-1 bottom .. 1 top).
-    pub fn height(&self, p: V3) -> f32 {
-        let (c, _, r) = self.nearest(p);
-        (p - c).dot(self.up) / (r * self.aspect.sqrt()).max(1e-6)
+    /// Direction the piece runs in (skin grain and folds follow it).
+    pub fn axis(&self) -> V3 {
+        match self.shape {
+            Shape::Cone { axis, .. } => axis,
+            Shape::Oval { z, .. } => z,
+        }
     }
-    pub fn side(&self) -> V3 {
-        self.side
+
+    /// Box around the piece without its blend radius.
+    pub fn bounds(&self) -> Aabb {
+        match self.shape {
+            Shape::Cone { a, axis, len, ra, rb, su, .. } => {
+                let b = a + axis * len;
+                let reach = ra.max(rb) * su.max(1.0 / su);
+                Aabb { min: a.min(b) - V3::splat(reach), max: a.max(b) + V3::splat(reach) }
+            }
+            Shape::Oval { c, x, y, z, r } => {
+                let e = |f: fn(V3) -> f32| ((f(x) * r.x).powi(2) + (f(y) * r.y).powi(2) + (f(z) * r.z).powi(2)).sqrt();
+                let e = v3(e(|v| v.x), e(|v| v.y), e(|v| v.z));
+                Aabb { min: c - e, max: c + e }
+            }
+        }
     }
 }
 
-fn smin(a: f32, b: f32, k: f32) -> f32 {
+pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     if k <= 0.0 {
         return a.min(b);
     }
@@ -90,27 +132,128 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
     b + (a - b) * h - k * h * (1.0 - h)
 }
 
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+    -smin(-a, -b, k)
+}
+
+/// The three layers of the body, in the order they act.
+#[derive(Clone, Default)]
+pub struct Layers {
+    pub add: Vec<Prim>,
+    pub cut: Vec<Prim>,
+    pub late: Vec<Prim>,
+}
+
+struct Grid {
+    lo: V3,
+    cell: f32,
+    n: [usize; 3],
+    /// per cell: start of its adds, cuts and late pieces in `ids`
+    at: Vec<[u32; 4]>,
+    ids: Vec<u16>,
+}
+
 pub struct Body {
-    pub segs: Vec<Seg>,
+    pub l: Layers,
     pub bounds: Aabb,
+    grid: Grid,
+}
+
+fn eval(
+    l: &Layers,
+    a: impl Iterator<Item = usize>,
+    c: impl Iterator<Item = usize>,
+    t: impl Iterator<Item = usize>,
+    p: V3,
+) -> f32 {
+    let mut d = 1e9f32;
+    for i in a {
+        let s = &l.add[i];
+        let e = s.dist(p);
+        d = if d >= 1e9 { e } else { smin(d, e, s.k) };
+    }
+    for i in c {
+        let s = &l.cut[i];
+        d = smax(d, -s.dist(p), s.k);
+    }
+    for i in t {
+        let s = &l.late[i];
+        d = smin(d, s.dist(p), s.k);
+    }
+    d
 }
 
 impl Body {
-    pub fn new(segs: Vec<Seg>) -> Body {
-        let bounds = segs.iter().fold(Aabb::EMPTY, |b, s| b.union(&s.bounds));
-        Body { segs, bounds }
+    pub fn new(l: Layers) -> Body {
+        let mut bounds = Aabb::EMPTY;
+        for s in l.add.iter().chain(&l.late) {
+            bounds = bounds.union(&s.bounds().grow(s.k));
+        }
+        if bounds.is_empty() {
+            bounds = Aabb { min: V3::ZERO, max: V3::splat(1.0) };
+        }
+        let size = bounds.size();
+        let cell = size.max_elem().max(1e-3) / 72.0;
+        let lo = bounds.min - V3::splat(2.0 * cell);
+        let n = [0, 1, 2].map(|k| ((size[k] + 4.0 * cell) / cell).ceil() as usize + 1);
+        // distances are not exactly metric for squashed shapes: keep a margin
+        let slack = 1.5 * 0.866 * cell;
+        let per: Vec<(Vec<u16>, [u32; 3])> = (0..n[0] * n[1] * n[2])
+            .into_par_iter()
+            .map(|c| {
+                let i = [c % n[0], (c / n[0]) % n[1], c / (n[0] * n[1])];
+                let m = lo + v3(i[0] as f32 + 0.5, i[1] as f32 + 0.5, i[2] as f32 + 0.5) * cell;
+                let best = l.add.iter().map(|s| s.dist(m)).fold(1e9f32, f32::min);
+                let mut ids = Vec::new();
+                for (j, s) in l.add.iter().enumerate() {
+                    if s.dist(m) - slack <= best + slack + s.k {
+                        ids.push(j as u16);
+                    }
+                }
+                let na = ids.len() as u32;
+                for (j, s) in l.cut.iter().enumerate() {
+                    if s.dist(m) - slack < s.k + cell {
+                        ids.push(j as u16);
+                    }
+                }
+                let nc = ids.len() as u32 - na;
+                for (j, s) in l.late.iter().enumerate() {
+                    if s.dist(m) - slack < s.k + cell + best.max(0.0) {
+                        ids.push(j as u16);
+                    }
+                }
+                let nt = ids.len() as u32 - na - nc;
+                (ids, [na, nc, nt])
+            })
+            .collect();
+        let mut at = Vec::with_capacity(per.len());
+        let mut ids = Vec::new();
+        for (v, [na, nc, nt]) in per {
+            let s = ids.len() as u32;
+            at.push([s, s + na, s + na + nc, s + na + nc + nt]);
+            ids.extend(v);
+        }
+        Body { l, bounds, grid: Grid { lo, cell, n, at, ids } }
+    }
+
+    fn cell_of(&self, p: V3) -> Option<[u32; 4]> {
+        let g = &self.grid;
+        let q = (p - g.lo) / g.cell;
+        if !(q.x >= 0.0 && q.y >= 0.0 && q.z >= 0.0) {
+            return None;
+        }
+        let (i, j, k) = (q.x as usize, q.y as usize, q.z as usize);
+        (i < g.n[0] && j < g.n[1] && k < g.n[2]).then(|| g.at[(k * g.n[1] + j) * g.n[0] + i])
     }
 
     pub fn dist(&self, p: V3) -> f32 {
-        let mut d = f32::MAX;
-        for s in &self.segs {
-            if d != f32::MAX && s.bounds.dist(p) > d + s.k {
-                continue;
+        match self.cell_of(p) {
+            Some([a, b, c, d]) => {
+                let r = |x: u32, y: u32| self.grid.ids[x as usize..y as usize].iter().map(|&i| i as usize);
+                eval(&self.l, r(a, b), r(b, c), r(c, d), p)
             }
-            let e = s.dist(p);
-            d = if d == f32::MAX { e } else { smin(d, e, s.k) };
+            None => eval(&self.l, 0..self.l.add.len(), 0..self.l.cut.len(), 0..self.l.late.len(), p),
         }
-        d
     }
 
     pub fn grad(&self, p: V3, h: f32) -> V3 {
@@ -119,176 +262,83 @@ impl Body {
         v3(f(p + x) - f(p - x), f(p + y) - f(p - y), f(p + z) - f(p - z)) / (2.0 * h)
     }
 
-    /// The segment that owns `p` (nearest surface).
-    pub fn owner(&self, p: V3) -> usize {
-        let mut best = (f32::MAX, 0);
-        for (i, s) in self.segs.iter().enumerate() {
-            if s.bounds.dist(p) > best.0 {
-                continue;
+    /// The point of the surface next to `p` (a few Newton steps).
+    pub fn project(&self, p: V3, h: f32, steps: usize) -> (V3, V3) {
+        let mut q = p;
+        let mut g = v3(0.0, 1.0, 0.0);
+        for _ in 0..steps {
+            let gr = self.grad(q, h);
+            let gg = gr.dot(gr);
+            if gg < 1e-8 {
+                break;
             }
-            let d = s.dist(p);
-            if d < best.0 {
-                best = (d, i);
-            }
+            g = gr;
+            q = q - gr * (self.dist(q) / gg);
         }
-        best.1
+        (q, g.norm())
     }
 
-    /// Walk from `from` along `dir` until the surface (inside to outside); `None` when it never leaves.
-    pub fn surface(&self, from: V3, dir: V3, max: f32) -> Option<V3> {
-        let dir = dir.norm();
-        let mut t = 0.0;
-        let mut inside = self.dist(from) < 0.0;
-        let step = (max / 200.0).max(1e-4);
-        while t < max {
-            let p = from + dir * t;
-            let d = self.dist(p);
-            if inside && d >= 0.0 {
-                return Some(p);
-            }
-            if !inside && d < 0.0 {
-                inside = true;
-            }
-            t += if inside { step } else { d.abs().max(step) };
-        }
-        None
-    }
-
-    /// Surface nets on a grid with cells of `h`: a closed, outward-facing shell.
-    pub fn mesh(&self, h: f32) -> Raw {
-        let b = self.bounds.grow(2.0 * h);
-        let n = [0, 1, 2].map(|k| ((b.max[k] - b.min[k]) / h).ceil() as usize + 1);
-        let at = |i: usize, j: usize, k: usize| b.min + v3(i as f32 * h, j as f32 * h, k as f32 * h);
-        let id = |i: usize, j: usize, k: usize| (k * n[1] + j) * n[0] + i;
-        // samples, one z-slice per task
-        let val: Vec<f32> = (0..n[2])
-            .into_par_iter()
-            .flat_map_iter(|k| {
-                let mut s = Vec::with_capacity(n[0] * n[1]);
-                for j in 0..n[1] {
-                    for i in 0..n[0] {
-                        s.push(self.dist(at(i, j, k)));
-                    }
-                }
-                s.into_iter()
-            })
-            .collect();
-        // one vertex per cell with a sign change: mean of the edge crossings
-        let cells = (n[0] - 1) * (n[1] - 1) * (n[2] - 1);
-        let cid = |i: usize, j: usize, k: usize| (k * (n[1] - 1) + j) * (n[0] - 1) + i;
-        const E: [[usize; 2]; 12] =
-            [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-        let verts: Vec<Option<V3>> = (0..cells)
-            .into_par_iter()
-            .map(|c| {
-                let i = c % (n[0] - 1);
-                let j = (c / (n[0] - 1)) % (n[1] - 1);
-                let k = c / ((n[0] - 1) * (n[1] - 1));
-                let corner = |q: usize| (i + (q & 1), j + ((q >> 1) & 1), k + ((q >> 2) & 1));
-                let f: [f32; 8] = std::array::from_fn(|q| {
-                    let (x, y, z) = corner(q);
-                    val[id(x, y, z)]
-                });
-                let neg = f.iter().filter(|v| **v < 0.0).count();
-                if neg == 0 || neg == 8 {
-                    return None;
-                }
-                let (mut sum, mut cnt) = (V3::ZERO, 0.0);
-                for [a, bq] in E {
-                    if (f[a] < 0.0) != (f[bq] < 0.0) {
-                        let t = f[a] / (f[a] - f[bq]);
-                        let (xa, ya, za) = corner(a);
-                        let (xb, yb, zb) = corner(bq);
-                        sum += at(xa, ya, za).lerp(at(xb, yb, zb), t);
-                        cnt += 1.0;
-                    }
-                }
-                let mut p = sum / cnt;
-                // pull onto the surface, never further than most of a cell
-                let start = p;
-                for _ in 0..3 {
-                    let g = self.grad(p, h * 0.25);
-                    let gg = g.dot(g);
-                    if gg < 1e-8 {
-                        break;
-                    }
-                    p = p - g * (self.dist(p) / gg);
-                }
-                let d = p - start;
-                if d.len() > 0.75 * h {
-                    p = start + d.norm() * (0.75 * h);
-                }
-                Some(p)
-            })
-            .collect();
-        let mut raw = Raw::default();
-        let mut vid = vec![u32::MAX; cells];
-        for (c, v) in verts.iter().enumerate() {
-            if let Some(p) = v {
-                vid[c] = raw.pos.len() as u32;
-                raw.pos.push(*p);
-            }
-        }
-        // one quad per grid edge with a sign change, around it the four cells
-        let mut quad = |q: [usize; 4], flip: bool| {
-            let v = q.map(|c| vid[c]);
-            if v.contains(&u32::MAX) {
-                return;
-            }
-            let v = if flip { [v[3], v[2], v[1], v[0]] } else { v };
-            let p = v.map(|x| raw.pos[x as usize]);
-            if (p[0] - p[2]).len() <= (p[1] - p[3]).len() {
-                raw.tri.push([v[0], v[1], v[2]]);
-                raw.tri.push([v[0], v[2], v[3]]);
-            } else {
-                raw.tri.push([v[0], v[1], v[3]]);
-                raw.tri.push([v[1], v[2], v[3]]);
-            }
+    /// The piece the surface at `p` belongs to: a late detail or a carved wall wins over the body.
+    pub fn owner(&self, p: V3) -> &Prim {
+        let (a, b, c, d) = match self.cell_of(p) {
+            Some([a, b, c, d]) => (a, b, c, d),
+            None => (0, 0, 0, 0),
         };
-        for k in 1..n[2] - 1 {
-            for j in 1..n[1] - 1 {
-                for i in 1..n[0] - 1 {
-                    let f0 = val[id(i, j, k)];
-                    let inside = f0 < 0.0;
-                    // x edge
-                    if i + 1 < n[0] && (val[id(i + 1, j, k)] < 0.0) != inside {
-                        quad([cid(i, j - 1, k - 1), cid(i, j, k - 1), cid(i, j, k), cid(i, j - 1, k)], !inside);
-                    }
-                    if j + 1 < n[1] && (val[id(i, j + 1, k)] < 0.0) != inside {
-                        quad([cid(i - 1, j, k - 1), cid(i - 1, j, k), cid(i, j, k), cid(i, j, k - 1)], !inside);
-                    }
-                    if k + 1 < n[2] && (val[id(i, j, k + 1)] < 0.0) != inside {
-                        quad([cid(i - 1, j - 1, k), cid(i, j - 1, k), cid(i, j, k), cid(i - 1, j, k)], !inside);
-                    }
-                }
+        let ids = &self.grid.ids;
+        let mut best: (f32, Option<&Prim>) = (f32::MAX, None);
+        for &i in &ids[a as usize..b as usize] {
+            let s = &self.l.add[i as usize];
+            let e = s.dist(p);
+            if e < best.0 {
+                best = (e, Some(s));
             }
         }
-        if raw.volume() < 0.0 {
-            for t in raw.tri.iter_mut() {
-                t.swap(1, 2);
+        let near = 0.35 * self.grid.cell;
+        for &i in &ids[b as usize..c as usize] {
+            let s = &self.l.cut[i as usize];
+            let e = s.dist(p);
+            if e < near.min(s.k + near * 0.3) && -e >= best.0 - near {
+                best = (-e, Some(s));
             }
         }
-        raw
+        for &i in &ids[c as usize..d as usize] {
+            let s = &self.l.late[i as usize];
+            let e = s.dist(p);
+            if e <= best.0 + near * 0.3 {
+                best = (e, Some(s));
+            }
+        }
+        best.1.unwrap_or(&self.l.add[0])
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_blended_cones_mesh_closed() {
-        let s = vec![
-            Seg::new(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), 0.3, 0.2, 1.3, 0.1, 0, Tag::Torso),
-            Seg::new(v3(0.0, 0.0, 1.0), v3(0.0, 0.6, 1.4), 0.2, 0.1, 1.0, 0.08, 0, Tag::Neck),
-        ];
-        let b = Body::new(s);
-        let r = b.mesh(0.03);
-        assert!(r.tri_count() > 500);
-        assert!(r.is_closed(), "shell not closed");
-        assert!(r.volume() > 0.1, "volume {}", r.volume());
-        // the vertical radius is the wider one
-        let bb = r.bounds();
-        assert!(bb.max.y > 0.33 && bb.max.x < 0.3, "{bb:?}");
+/// First crossing from inside to outside along `dir`.
+pub fn march(f: impl Fn(V3) -> f32, from: V3, dir: V3, max: f32) -> Option<V3> {
+    let dir = dir.norm();
+    let step = (max / 160.0).max(1e-5);
+    let mut inside = false;
+    let mut last = 0.0;
+    let mut t = 0.0;
+    while t <= max {
+        let d = f(from + dir * t);
+        if d < 0.0 {
+            inside = true;
+        } else if inside {
+            // bisect the last step
+            let (mut lo, mut hi) = (last, t);
+            for _ in 0..8 {
+                let m = 0.5 * (lo + hi);
+                if f(from + dir * m) < 0.0 { lo = m } else { hi = m }
+            }
+            return Some(from + dir * hi);
+        }
+        last = t;
+        t += step;
     }
+    None
+}
+
+/// Distance of the layers without a cell grid (used while the body is still being put together).
+pub fn rough_dist(l: &Layers, p: V3) -> f32 {
+    eval(l, 0..l.add.len(), 0..l.cut.len(), 0..l.late.len(), p)
 }

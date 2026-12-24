@@ -93,8 +93,9 @@ fn room(model: &Model, poses: &[Vec<Rigid>]) -> Aabb {
         if poses.iter().all(|p| p[i] == Rigid::STILL) {
             continue;
         }
-        let all: usize = n.prims.iter().map(|p| p.mesh.pos.len()).sum();
-        for p in n.prims.iter().flat_map(|p| &p.mesh.pos).step_by((all / 1500).max(1)) {
+        let prims = model.prims(i);
+        let all: usize = prims.iter().map(|p| p.mesh.pos.len()).sum();
+        for p in prims.iter().flat_map(|p| &p.mesh.pos).step_by((all / 1500).max(1)) {
             poses.iter().for_each(|x| b.add(x[i].apply(*p + n.pos)));
         }
     }

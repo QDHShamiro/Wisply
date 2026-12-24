@@ -4,6 +4,14 @@
 
 use super::*;
 
+pub(super) mod building;
+mod fill;
+mod house;
+mod roof;
+mod stairs;
+
+use house::House;
+
 #[derive(Clone, Debug)]
 pub(super) struct Opening {
     side: usize,
@@ -12,6 +20,9 @@ pub(super) struct Opening {
     at: f32,
     sill: f32,
     line: Line,
+    /// frame and leaf material, if the opening is to be filled
+    fill: Option<(String, String)>,
+    door: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -28,6 +39,9 @@ pub(super) struct RoomSpec {
     floor_mat: String,
     line: Line,
     open: Vec<Opening>,
+    house: House,
+    /// how deep in def calls the `room` line was
+    depth: u32,
 }
 
 const SIDES: [&str; 4] = ["n", "s", "e", "w"];
@@ -46,7 +60,7 @@ fn split_opts(l: &Line, from: usize) -> (Vec<Tok>, HashMap<String, (String, Tok)
     (pos, opts)
 }
 
-fn f(v: f32) -> String {
+pub(super) fn f(v: f32) -> String {
     let s = format!("{v:.5}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
@@ -100,6 +114,8 @@ impl Interp<'_> {
             floor_mat: mat("floormat", "oak"),
             line: l.clone(),
             open: Vec::new(),
+            house: House::default(),
+            depth: self.depth,
         });
         // bodies need a new `part` after a room
         self.cur = None;
@@ -109,14 +125,16 @@ impl Interp<'_> {
     /// `door n 0.9 2.1 [at=0]`, `window e 1.2 1.0 [at=] [sill=0.9]`, `opening w 2 2.4`
     pub(super) fn opening_stmt(&mut self, l: &Line, kind: &str) -> Res<()> {
         let usage = match kind {
-            "door" => "door n 0.9 2.1 at=1.2 (side n s e w, width, height; at = offset from the wall centre)",
-            "window" => "window e 1.2 1.0 sill=0.9 (side, width, height; sill = height above the floor)",
+            "door" => "door n 0.9 2.1 at=1.2 fill (side n s e w, width, height; at = offset from the wall centre)",
+            "window" => "window e 1.2 1.0 sill=0.9 rep 3 fill (side, width, height; sill = height above the floor)",
             _ => "opening w 2 2.4 (side, width, height)",
         };
         if self.room.is_none() {
             return Err(self.err(l, &l.toks[0], format!("{kind} needs a room line above it"), "room 6 4 2.8"));
         }
         let (pos, o) = split_opts(l, 1);
+        let grid = fill::grid(&pos).map_err(|t| self.err(l, &t, "rep needs a count 1..100", usage))?;
+        let pos = grid.rest;
         let side = pos.first().map(|t| t.s.to_ascii_lowercase()).unwrap_or_default();
         let Some(side) = SIDES.iter().position(|s| side.starts_with(s) && !side.is_empty()) else {
             return Err(self.err(l, pos.first().unwrap_or(&l.toks[0]), "which wall? n s e w", usage));
@@ -130,10 +148,33 @@ impl Interp<'_> {
         if w <= 0.0 || h <= 0.0 || sill < 0.0 {
             return Err(self.err(l, &pos[1], "width and height must be above 0", usage));
         }
+        let spacing = match &grid.spacing {
+            Some(t) => Some(self.num(l, t)?),
+            None => None,
+        };
+        let mat = |k: &str, d: &str| o.get(k).map_or_else(|| d.into(), |(v, _)| v.clone());
+        let filled = grid.fill || o.contains_key("frame") || o.contains_key("leaf");
+        let fill = filled.then(|| (mat("frame", "#f4f3ee"), mat("leaf", "oak")));
         if let Some(r) = self.room.as_mut() {
-            r.open.push(Opening { side, w, h, at, sill, line: l.clone() });
+            // without a spacing the row spreads evenly over the wall
+            let wall = if side < 2 { r.w } else { r.d };
+            let step = spacing.unwrap_or(wall / grid.count as f32);
+            for i in 0..grid.count {
+                let at = at + (i as f32 - (grid.count - 1) as f32 / 2.0) * step;
+                if r.open.len() < 400 {
+                    let (line, fill) = (l.clone(), fill.clone());
+                    r.open.push(Opening { side, w, h, at, sill, line, fill, door: kind == "door" });
+                }
+            }
         }
         Ok(())
+    }
+
+    /// A room begun inside a def is built there, so the call's `at` and `rot` move it.
+    pub(super) fn flush_own_room(&mut self) {
+        if self.room.as_ref().is_some_and(|r| r.depth >= self.depth) {
+            self.flush_room();
+        }
     }
 
     /// Turn the pending room into parts.
@@ -141,8 +182,9 @@ impl Interp<'_> {
         let Some(r) = self.room.take() else { return };
         let mut src = String::new();
         let (w, d, h, t) = (r.w, r.d, r.h, r.t);
-        let n = &r.name;
-        if r.floor > 0.0 {
+        let n = &r.storey_name();
+        let mut fills = fill::Fills::default();
+        if !r.upper_floor(&mut src) && r.floor > 0.0 {
             src += &format!(
                 "part {n}_floor mat={}\n  box {} {} {} at 0 {} 0\n",
                 r.floor_mat,
@@ -177,6 +219,9 @@ impl Interp<'_> {
                     continue;
                 }
                 cuts.push((u0, u1, o.sill, o.sill + o.h));
+                let mid = if ns { d / 2.0 + t / 2.0 } else { w / 2.0 + t / 2.0 };
+                let out = if side == 0 || side == 3 { -1.0 } else { 1.0 };
+                fills.add(o, ns, out * mid, t, out);
             }
             // pieces along u: (u0, u1, y0, y1)
             let mut pieces = Vec::new();
@@ -256,22 +301,13 @@ impl Interp<'_> {
                 }
             }
         }
-        if r.ceiling {
-            src +=
-                &format!("part {n}_ceiling mat={}\n  box {} 0.05 {} at 0 {} 0\n", r.wall_mat, f(w), f(d), f(h + 0.025));
-        }
+        r.ceiling_source(&mut src);
         if !trim.is_empty() {
             src += &format!("part {n}_trim mat=#f2f0ea\n{trim}");
         }
-        let mut lines = lines_of(&r.line.file, &src);
-        for x in lines.iter_mut() {
-            x.no = r.line.no;
-        }
-        let (cur, outer) = (self.cur, self.part_outer.clone());
-        self.part_outer = vec![Xf::IDENTITY];
-        self.run(&lines);
-        self.cur = cur.filter(|_| false);
-        self.part_outer = outer;
+        fills.source(n, &mut src);
+        r.fittings(&mut src, &mut self.diags);
+        self.build_room(&r, &src);
     }
 
     /// `scatter NAME n on PART [top] [spacing=0.1] [scale=0.8..1.2] [rot=y|any|none] [align] [seed=1]`:

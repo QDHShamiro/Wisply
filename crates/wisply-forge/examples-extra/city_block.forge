@@ -1,0 +1,36 @@
+# Twenty houses from one def along two streets: the file holds the meshes of one house.
+model city_block
+def home
+  building 8 7 2 style=house seed=11
+end
+terrain 120 62 h=5 seed=4 hill=18
+road -56,0 56,0 w=6 walk=1.8
+road 0,-24 0,24 w=5 walk=1.5
+pad -28.2 -10.5 49 11
+pad 28.2 -10.5 49 11
+pad -28.2 10.5 49 11
+pad 28.2 10.5 49 11
+for i in 0..5
+  home at -47+i*9.5 0 -9.9
+  home at 9+i*9.5 0 -9.9
+  home at -47+i*9.5 0 9.9 rot 0 180 0
+  home at 9+i*9.5 0 9.9 rot 0 180 0
+end
+def street_tree
+  part trunk mat=bark
+    cylinder 0.18 2.6 at 0 1.3 0
+  part core mat=#2c4a1c
+    sphere 0.8 at 0 3.3 0
+  part crown mat=leaf
+    for i in 0..600
+      let y = 1-2*(i+0.5)/600
+      let k = 1.35*(0.65+0.45*(i*0.7548-floor(i*0.7548)))
+      box 0.22 0.012 0.14 at k*sqrt(1-y*y)*cos(i*137.5) 3.3+k*0.85*y k*sqrt(1-y*y)*sin(i*137.5) rot 70*sin(i*51) i*83 60*cos(i*29)
+    end
+end
+for i in 0..5
+  for z in -21 21
+    street_tree at -46+i*9.5 z on terrain
+    street_tree at 10+i*9.5 z on terrain
+  end
+end

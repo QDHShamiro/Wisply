@@ -16,8 +16,8 @@ pub fn write(model: &Model) -> Vec<u8> {
     head[..t.len()].copy_from_slice(t);
     out.extend_from_slice(&head);
     out.extend_from_slice(&(tris as u32).to_le_bytes());
-    for n in &model.nodes {
-        for p in &n.prims {
+    for (i, n) in model.nodes.iter().enumerate() {
+        for p in model.prims(i).iter() {
             for c in p.mesh.idx.chunks_exact(3) {
                 let q: Vec<V3> = c.iter().map(|&i| to_print(p.mesh.pos[i as usize] + n.pos)).collect();
                 let nn = (q[1] - q[0]).cross(q[2] - q[0]).norm();
