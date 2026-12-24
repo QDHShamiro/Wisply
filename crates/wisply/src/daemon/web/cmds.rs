@@ -19,6 +19,9 @@ use super::{
     plural, re, sites, tabkeys, target_args, text_of,
 };
 
+const JS_SECS: f64 = 25.0;
+/// How long a page may take to show that it still answers after a `js` that did not come back.
+const AWAKE_SECS: f64 = 3.0;
 const ACTED_LINES: usize = NAV_LINES + 8;
 const SEARCH_NAV: Duration = Duration::from_millis(1500);
 const UPLOAD_INLINE: u64 = 8 << 20;
@@ -48,13 +51,13 @@ pub fn open(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     super::super::memory::embed::warm(&d.home);
     if c.on("text") {
         let args = obj(json!({"url": url, "new": c.on("new"), "quiet": true}));
-        let head = out(d, ctx, "open", args, LOAD_TIMEOUT + 10.0, SNAP_LINES)?;
+        let head = out(d, ctx, "open", args, LOAD_TIMEOUT + 10.0, SNAP_LINES).map_err(|f| unopened(ctx, c, f))?;
         let first_line = head.split('\n').next().unwrap_or("").to_string();
         return Ok(format!("{first_line}\n{}", text(d, ctx, c)?));
     }
     let args = obj(json!({"url": url, "new": c.on("new"), "filter": flag(c, "f"), "scope": flag(c, "s"),
                           "media": c.on("media"), "uncached": c.on("uncached")}));
-    let msg = call(d, ctx, "open", args, LOAD_TIMEOUT + 10.0)?;
+    let msg = call(d, ctx, "open", args, LOAD_TIMEOUT + 10.0).map_err(|f| unopened(ctx, c, f))?;
     let res = capped(d, ctx, text_of(&msg, "out"), "open", Some(SNAP_LINES), OUT_CHARS);
     let mut extra = keys::hint(&d.home, &keys::app_of(ctx));
     let net = num(msg.get("net"));
@@ -69,6 +72,14 @@ pub fn open(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         Some((head, rest)) => format!("{head}{extra}\n{rest}"),
         None => format!("{res}{extra}"),
     })
+}
+
+/// A new tab whose page did not load is closed again: the error names the tab that the next command works on.
+fn unopened(ctx: &Ctx, c: &Call, fail: Fail) -> Fail {
+    match ctx.tabs.first().filter(|_| c.on("new")) {
+        Some(tab) => super::hints::open(fail, tab, &super::tab_url(ctx, tab).unwrap_or_default()),
+        None => fail,
+    }
 }
 
 pub fn snap(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
@@ -329,7 +340,8 @@ pub fn scroll(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 
 pub fn js(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let mut code = c.pos.join(" ");
-    if let Some(file) = c.val("file").filter(|f| !f.is_empty()) {
+    let bare = (crate::codemode::script_file(&code) && local_file(ctx, &code).is_file()).then(|| code.clone());
+    if let Some(file) = c.val("file").filter(|f| !f.is_empty()).or(bare.as_deref()) {
         let path = local_file(ctx, file);
         code = fs::read_to_string(&path)
             .map_err(|e| Fail::new(format!("cannot read {}: {}", path.display(), reason(&e))))?;
@@ -337,7 +349,13 @@ pub fn js(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if code.trim().is_empty() {
         return Err(Fail::hint("js needs code", "wisply js \"document.title\" or wisply js --file script.js"));
     }
-    out(d, ctx, "js", obj(json!({"code": &code})), 25.0, 200).map_err(|fail| super::hints::js(fail, &code))
+    out(d, ctx, "js", obj(json!({"code": &code})), JS_SECS, 200).map_err(|fail| {
+        if !super::hints::silent(&fail) {
+            return super::hints::js(fail, &code);
+        }
+        let awake = call(d, ctx, "js", obj(json!({"code": "1"})), AWAKE_SECS).is_ok();
+        super::hints::waited(awake)
+    })
 }
 
 fn reason(e: &std::io::Error) -> String {
@@ -500,7 +518,9 @@ pub fn dialog(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 
 pub fn viewport(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let Some(size) = c.pos.first() else {
-        return Err(Fail::hint("viewport needs WxH or reset", "wisply viewport 390x844"));
+        let now = obj(json!({"code": "innerWidth + 'x' + innerHeight"}));
+        let size = out(d, ctx, "js", now, CALL_TIMEOUT, SNAP_LINES)?;
+        return Ok(format!("{} (another size: wisply viewport 390x844, back: wisply viewport reset)", size.trim()));
     };
     if size == "reset" || size == "off" {
         return out(d, ctx, "viewport", Map::new(), CALL_TIMEOUT, SNAP_LINES);

@@ -39,8 +39,9 @@ export const T = {
     unpin: "Unpin",
     sort: { active: "Active", notes: "Notes", name: "A–Z" },
     none: "No projects yet. Wisply fills this as Claude works.",
+    more: (n: number) => `Show ${n.toLocaleString("en-US")} more`,
     counts: (notes: number, todos: number, sessions: number) =>
-      [`${notes} notes`, todos ? `${todos} open to-dos` : "", `${sessions} sessions`].filter(Boolean),
+      [notes === 1 ? "1 note" : `${notes} notes`, todos ? (todos === 1 ? "1 open to-do" : `${todos} open to-dos`) : "", sessions === 1 ? "1 session" : `${sessions} sessions`].filter(Boolean),
   },
   project: {
     tabs: { notes: "Notes", todos: "To-dos", sessions: "Sessions", graph: "Graph" },
@@ -366,6 +367,7 @@ export const T = {
     runsStat: "Commands",
     errStat: "Failed",
     slowStat: "Average time",
+    slowNote: (n: number) => (n === 1 ? "of the last command" : `of the last ${n.toLocaleString("en-US")} commands`),
     tokStat: "Tokens printed",
     times: (n: number) => `${n}x`,
   },
@@ -374,7 +376,7 @@ export const T = {
     sub: "Fixes Wisply learned after a command failed and another worked. One that misses twice is dropped by itself.",
     none: "Nothing learned yet.",
     forget: "Forget",
-    score: (ups: number, downs: number) => `${ups} hits${downs ? ` · ${downs} misses` : ""}`,
+    score: (ups: number, downs: number) => `${ups} ${ups === 1 ? "hit" : "hits"}${downs ? ` · ${downs} ${downs === 1 ? "miss" : "misses"}` : ""}`,
   },
   blind: {
     title: "Blind choice",
@@ -516,7 +518,7 @@ export const T = {
   memory: {
     title: "Memory",
     sub: "Everything Wisply knows: what you told it, what it learned, your vault, Claude memory and sessions",
-    shelves: { "": "All", user: "Remembered", session: "Learned", vault: "Vault", claude: "Claude memory", sessions: "Sessions" } as Record<string, string>,
+    shelves: { "": "All", user: "Remembered", session: "Learned", vault: "Vault", claude: "Claude memory", sessions: "Sessions", import: "Imported", pyramid: "Answers" } as Record<string, string>,
     find: "Filter…",
     allProjects: "All projects",
     allGroups: "All groups",
@@ -662,9 +664,10 @@ export const T = {
   learning: {
     title: "Learning now",
     off: "Learning from sessions is off.",
-    idle: (queued: number) => (queued ? `${queued} sessions wait to be learned` : "Nothing waits to be learned."),
+    idle: (queued: number) => (queued ? (queued === 1 ? "1 session waits to be learned" : `${queued} sessions wait to be learned`) : "Nothing waits to be learned."),
     now: (part: number, via: string) => `part ${part || 1}${via ? ` · ${via}` : ""}`,
     added: (n: number) => (n === 1 ? "1 new note" : `${n} new notes`),
+    nothing: (n: number) => (n === 1 ? "1 chat read, nothing new in it" : `${n} chats read, nothing new in them`),
     chain: "Models",
   },
   skills: {

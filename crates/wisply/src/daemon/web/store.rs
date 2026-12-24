@@ -110,7 +110,7 @@ pub fn cookies(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     Ok(lines.join("\n"))
 }
 
-/// A function body: `js` runs code with a top-level `return` as one (an IIFE's value would be lost there).
+/// A function body: `js` runs code with a top-level `return` as one.
 const STORAGE_JS: &str = r#"const full = __VALUES__, rows = [];
 for (const [kind, store] of [["local", () => localStorage], ["session", () => sessionStorage]]) {
   let s;

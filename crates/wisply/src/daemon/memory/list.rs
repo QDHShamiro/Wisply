@@ -213,6 +213,7 @@ pub fn todo(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
                 done.iter().map(|c| format!("#{id} {} back to '{}'", c.field, oneline(&c.old, TASK_SHORT))).collect();
             Ok(lines.join("\n"))
         }
+        "help" => Ok(TODO_HELP.to_string()),
         "tidy" | "stale" => super::stale::tidy(d, ctx, c, &here),
         "" => {
             let scope = if c.on("all") { None } else { Some(here.as_str()) };

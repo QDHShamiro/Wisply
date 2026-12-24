@@ -130,8 +130,12 @@
     return { media: mediaState(el).trim(), cap: captionAt(el, el.currentTime) };
   }
 
-  function firstMedia() {
-    const all = [...document.querySelectorAll("video,audio")];
+  // With `seen` only a video that can be looked at counts, the largest one first.
+  function firstMedia(seen) {
+    const area = (e) => e.clientWidth * e.clientHeight;
+    const all = seen
+      ? [...document.querySelectorAll("video")].filter(area).sort((a, b) => area(b) - area(a))
+      : [...document.querySelectorAll("video,audio")];
     const el = all.find((e) => !e.paused) || all.find((e) => e.readyState > 0) || all[0];
     return el ? { ref: ref(el), duration: isFinite(el.duration) ? el.duration : 0 } : { none: true };
   }

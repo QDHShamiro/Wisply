@@ -39,12 +39,13 @@ says what it would cost and that `/clear` is cheaper. Send it again and it goes 
 background sessions, headless runs and bare commands are never held back. `wisply config coldcache off` turns it off.
 The status line shows the same number: `$0.08/step` while the cache is warm, `cold $1.58` once it expired.
 
-### Helpers that wait cheaper
+### Waits that keep the cache
 
 The prompt cache of a helper (subagent) lives five minutes. A build or test it waits on for longer makes it pay its whole
 context again. Wisply ends that wait after four minutes: Claude Code moves the command to the background, where it runs
-on, and the helper is back while its context is still cached. Your own chat keeps its cache for an hour and is not
-touched. `wisply config helper_wait off` turns it off. Claude Code only, as no other AI tells a hook which helper calls.
+on, and the helper is back while its context is still cached. Your own chat gets the same when its cache lives five
+minutes too (`wisply lean apply cache`); with the usual hour it is not touched. `wisply config helper_wait off` turns
+both off. Claude Code only, as no other AI tells a hook which helper calls.
 
 ### Shorter summaries
 
@@ -87,15 +88,16 @@ its share of the cost:
 ```
 wisply lean spent            # where your tokens went, helpers included (or: spent 3 for three days)
 wisply lean                  # read-only: what could go, and what it costs you now
-wisply lean apply skills     # one group: skills, connectors, tools, helpers, memory, effort, compact, texts, or all
+wisply lean apply skills     # one group: skills, connectors, tools, helpers, memory, effort, compact, cache, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)
 wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
 wisply lean report           # after a week: start load and cost per request, before and after
 ```
 
 - **skills**: own skills you did not call in 14 days keep their name but lose the description in the list
-  (`skillOverrides: name-only`); you can still call them. Skills from plugins are only reported; when a whole plugin
-  is idle, the line has the command that turns it off.
+  (`skillOverrides: name-only`); you can still call them. Skills from plugins are locked one by one; when a whole
+  plugin is idle, the line has the command that turns it off. When idle ones still fill a long list, it sets
+  `skillListingBudgetFraction`, so Claude Code keeps the descriptions of the skills you use most and the names of the rest.
 - **connectors**: if no claude.ai connector was used, `disableClaudeAiConnectors` goes on.
 - **tools**: Claude Code brings tools for workflows, `/loop`, messages between sessions, notebooks and more, and sends
   their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never
@@ -108,6 +110,9 @@ wisply lean report           # after a week: start load and cost per request, be
   While no project has one and Wisply's memory is on, `autoMemoryEnabled` goes off.
 - **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
+- **cache**: writing into the one-hour cache costs 2 times the input price, into the five-minute cache 1.25 times; a
+  longer pause then writes the context again. It replays your own pauses and proposes `promptCacheTtl: 5m` only when
+  that is at least 1 % cheaper.
 - **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
 
 It writes only those keys in `~/.claude/settings.json` and remembers the old value of each one; in a list it takes out

@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use regex::{Captures, Regex};
+use serde::Serialize;
 use ureq::ResponseExt;
 use ureq::tls::{RootCerts, TlsConfig};
 use wisply_core::{Call, Fail};
@@ -38,6 +39,24 @@ static CODE_LINK: LazyLock<Regex> =
 static FOOT: LazyLock<Regex> = LazyLock::new(|| re(r"\[\^[^\]]+\](:?)"));
 static PARA: LazyLock<Regex> = LazyLock::new(|| re(r"\n\s*\n"));
 const HEAD_CHARS: usize = 60_000;
+const BINARY_PEEK: usize = 4096;
+const LONG_LINE: usize = 1500;
+const DATA_KINDS: &[&str] = &[
+    "json",
+    "ndjson",
+    "jsonl",
+    "xml",
+    "javascript",
+    "ecmascript",
+    "typescript",
+    "yaml",
+    "yml",
+    "toml",
+    "sql",
+    "graphql",
+    "sh",
+    "csv",
+];
 static GATE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<title>\s*({})", super::reserve::GATE_TITLES)));
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
@@ -64,6 +83,8 @@ struct Page {
     text: String,
     place: String,
     how: String,
+    /// JSON, XML, a script or a table: shown as it is, and `-f` picks lines, not paragraphs
+    data: bool,
 }
 
 pub fn wants(first: &str) -> bool {
@@ -115,9 +136,9 @@ fn read_one(
     chars: usize,
 ) -> Result<String, Fail> {
     let page = render(d, ctx, got?, url)?;
-    let mut text = if c.on("links") { page.text } else { plain_links(&page.text) };
+    let mut text = if c.on("links") || page.data { page.text } else { plain_links(&page.text) };
     if let Some(f) = c.val("f").filter(|f| !f.is_empty()) {
-        text = paragraphs(&text, f);
+        text = if page.data { data_lines(&text, f) } else { paragraphs(&text, f) };
     }
     if let Some(q) = c.val("q").filter(|q| !q.trim().is_empty()) {
         text = super::focus::focus(d, &page.title, &text, q);
@@ -206,7 +227,7 @@ pub fn fetch_page(url: &str) -> Result<Fetched, Fail> {
     }
     let body = decode(&got.raw, &got.ctype);
     if !got.ctype.contains("html") {
-        if got.ctype.contains("text/") {
+        if data_kind(&got.ctype, &got.raw).is_some() {
             return Ok(empty(body.trim().to_string(), got.place));
         }
         return Err(Fail::new(format!("not a text page ({})", got.ctype.split(';').next().unwrap_or(""))));
@@ -311,7 +332,8 @@ fn bare(url: &str) -> String {
 }
 
 fn render(d: &Daemon, ctx: &mut Ctx, got: Got, url: &str) -> Result<Page, Fail> {
-    let page = |title: String, text: String, how: String| Page { title, text, place: got.place.clone(), how };
+    let page =
+        |title: String, text: String, how: String| Page { title, text, place: got.place.clone(), how, data: false };
     let path = bare(&got.place);
     let ends = |exts: &[&str]| exts.iter().any(|e| path.ends_with(e));
     let pdf = got.raw.starts_with(b"%PDF-") || got.ctype.contains("pdf") || path.ends_with(".pdf");
@@ -333,8 +355,50 @@ fn render(d: &Daemon, ctx: &mut Ctx, got: Got, url: &str) -> Result<Page, Fail> 
     if got.ctype.contains("markdown") || got.ctype.contains("text/plain") {
         return Ok(page(String::new(), body.trim().to_string(), "markdown from server".into()));
     }
+    if let Some(kind) = data_kind(&got.ctype, &got.raw) {
+        return Ok(Page { data: true, ..page(String::new(), broken_up(body.trim()), kind) });
+    }
     let kind = got.ctype.split(';').next().unwrap_or("");
     Err(Fail::hint(format!("not a text page ({kind})"), format!("wisply open {url}")))
+}
+
+/// What a server calls text without calling it a page: the short name of the type, none for something binary.
+fn data_kind(ctype: &str, raw: &[u8]) -> Option<String> {
+    let kind = ctype.split(';').next().unwrap_or("").trim();
+    if raw.iter().take(BINARY_PEEK).any(|b| *b == 0) {
+        return None;
+    }
+    if kind.is_empty() {
+        return std::str::from_utf8(raw).is_ok().then(|| "text".to_string());
+    }
+    let (family, name) = kind.split_once('/')?;
+    let name = name.trim_start_matches("x-");
+    let last = name.rsplit(['+', '.']).next().unwrap_or(name);
+    if DATA_KINDS.contains(&last) {
+        return Some(last.to_string());
+    }
+    (family == "text").then(|| name.to_string())
+}
+
+/// JSON that came as one endless line gets its lines, so a cap, `-f` and `wisply more --grep` can work with it.
+fn broken_up(body: &str) -> String {
+    if body.len() < LONG_LINE || body.lines().any(|l| l.len() < body.len() / 2) || !body.starts_with(['{', '[']) {
+        return body.to_string();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else { return body.to_string() };
+    let mut out = Vec::with_capacity(body.len() * 2);
+    let mut lines =
+        serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b" "));
+    match value.serialize(&mut lines) {
+        Ok(()) => String::from_utf8(out).unwrap_or_else(|_| body.to_string()),
+        Err(_) => body.to_string(),
+    }
+}
+
+fn data_lines(text: &str, f: &str) -> String {
+    let words = terms(f);
+    let kept: Vec<&str> = text.lines().filter(|l| hit(&words, &[*l])).collect();
+    if kept.is_empty() { format!("(no line contains '{f}')") } else { kept.join("\n") }
 }
 
 fn decode(raw: &[u8], ctype: &str) -> String {
@@ -413,5 +477,31 @@ mod tests {
         assert_eq!(decode("caf\u{e9}".as_bytes(), "text/plain"), "caf\u{e9}");
         assert!(pdf_text(b"%PDF-1.4 broken").is_err());
         assert_eq!(bare("https://a.de/X.PDF?dl=1"), "https://a.de/x.pdf");
+    }
+
+    #[test]
+    fn data_from_a_server_is_text_too() {
+        let kind = |ctype: &str| data_kind(ctype, b"a: 1").unwrap_or_default();
+        assert_eq!(kind("application/json; charset=utf-8"), "json");
+        assert_eq!(kind("application/vnd.github+json"), "json");
+        assert_eq!(kind("application/rss+xml"), "xml");
+        assert_eq!(kind("application/x-javascript"), "javascript");
+        assert_eq!(kind("text/x-python"), "python");
+        assert_eq!(kind(""), "text");
+        assert_eq!(kind("application/octet-stream") + &kind("application/zip") + &kind("font/woff2"), "");
+        assert_eq!(data_kind("application/json", b"\0\x01"), None);
+        assert_eq!(data_kind("", &[0xff, 0xfe]), None);
+    }
+
+    #[test]
+    fn json_on_one_line_gets_lines_a_filter_can_pick() {
+        assert_eq!(broken_up("{\"b\":1,\"a\":[2]}"), "{\"b\":1,\"a\":[2]}");
+        let long = format!("{{\"zebra\":\"{}\",\"apple\":{{\"size\":7}}}}", "x".repeat(LONG_LINE));
+        let lines = broken_up(&long);
+        assert!(lines.starts_with("{\n \"zebra\": \"x"), "the order stays");
+        assert_eq!(data_lines(&lines, "size"), "  \"size\": 7");
+        assert_eq!(data_lines(&lines, "pear"), "(no line contains 'pear')");
+        let script = format!("[{}", "y".repeat(LONG_LINE));
+        assert_eq!(broken_up(&script), script);
     }
 }

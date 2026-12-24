@@ -1,14 +1,14 @@
 import { board, type Insight, type InsightCmd } from "../api";
 import { every, h, mount } from "../dom";
 import { T } from "../text";
-import { lapse, SORTS, type SortKey, sortCommands } from "./insight-logic";
+import { lapse, SORT_BY, SORTS, type SortKey, sortCommands } from "./insight-logic";
 import { pct, short, stat } from "./side";
 
 const SORT_KEY = "wisply.speed";
 const POLL_MS = 15000;
 
 function commandTable(rows: InsightCmd[], key: SortKey): HTMLElement {
-  const slowest = Math.max(1, ...rows.map((r) => r.avg_ms));
+  const most = Math.max(1, ...rows.map(SORT_BY[key]));
   return h(
     "section",
     { class: "panel" },
@@ -25,7 +25,7 @@ function commandTable(rows: InsightCmd[], key: SortKey): HTMLElement {
           h("span", { class: r.err_pct >= 20 && !r.waits ? "bad" : "faint" }, `${r.err_pct}%`),
           h("span", {}, lapse(r.avg_ms)),
           h("span", { class: "faint" }, r.avg_tokens ? short(r.avg_tokens) : "–"),
-          h("span", { class: "meter" }, h("span", { class: "used", style: `width:${(100 * r.avg_ms) / slowest}%` })),
+          h("span", { class: "meter" }, h("span", { class: "used", style: `width:${(100 * SORT_BY[key](r)) / most}%` })),
         ),
       ),
     ),
@@ -78,7 +78,7 @@ export async function speed(view: HTMLElement): Promise<() => void> {
         { class: "stats" },
         stat(T.speed.runsStat, runs.toLocaleString("en-US"), ""),
         stat(T.speed.errStat, `${pct(err, runs)}%`, `${err.toLocaleString("en-US")} / ${runs.toLocaleString("en-US")}`, data.light.tone === "good" ? "" : "bad"),
-        stat(T.speed.slowStat, lapse(data.light.avg_ms), T.side.lightNote(data.light.err_pct, data.light.avg_ms, data.light.runs)),
+        stat(T.speed.slowStat, lapse(data.light.avg_ms), T.speed.slowNote(data.light.runs)),
         stat(T.speed.tokStat, short(tokens), ""),
       ),
       commandTable(data.commands, key),

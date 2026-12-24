@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 const KEYS: [(&str, &str); 2] = [("WISPLY_BIN", "WISPLY_CLIENT"), ("LIGHTING_BIN", "LIGHTING_CLIENT")];
+/// Python on Windows prints in the old code page when its output goes to a program: the first emoji or arrow ends the
+/// script. A value the user has set stays.
+const PYTHON: (&str, &str) = ("PYTHONIOENCODING", "utf-8");
 
 pub fn settings_file() -> PathBuf {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
@@ -62,6 +65,10 @@ pub fn point(file: &Path, exe: &Path) -> Result<bool, String> {
             changed = true;
         }
     }
+    if cfg!(windows) && !env.contains_key(PYTHON.0) {
+        env.insert(PYTHON.0.into(), PYTHON.1.into());
+        changed = true;
+    }
     if changed {
         save(file, map)?;
     }
@@ -74,7 +81,11 @@ pub fn unpoint(file: &Path) -> Result<bool, String> {
     }
     let mut map = load(file)?;
     let Some(Value::Object(env)) = map.get_mut("env") else { return Ok(false) };
-    let gone = KEYS.iter().flat_map(|(b, c)| [b, c]).filter(|k| env.shift_remove(**k).is_some()).count();
+    let mut gone = KEYS.iter().flat_map(|(b, c)| [b, c]).filter(|k| env.shift_remove(**k).is_some()).count();
+    if cfg!(windows) && env.get(PYTHON.0).and_then(Value::as_str) == Some(PYTHON.1) {
+        env.shift_remove(PYTHON.0);
+        gone += 1;
+    }
     if gone > 0 {
         save(file, map)?;
     }
@@ -105,9 +116,13 @@ mod tests {
             assert_eq!(env[bin].as_str(), Some(slashed(&dir.join("bin")).as_str()));
             assert_eq!(env.contains_key(client), !cfg!(windows));
         }
+        assert_eq!(env.get(PYTHON.0).and_then(Value::as_str), cfg!(windows).then_some(PYTHON.1));
         assert!(unpoint(&file).unwrap());
         assert!(!unpoint(&file).unwrap());
         assert_eq!(load(&file).unwrap()["env"].as_object().unwrap().len(), 1);
+        fs::write(&file, "{\"env\": {\"PYTHONIOENCODING\": \"latin-1\"}}").unwrap();
+        assert!(point(&file, &exe).unwrap() && unpoint(&file).unwrap());
+        assert_eq!(load(&file).unwrap()["env"][PYTHON.0], "latin-1", "the user's own value stays");
         assert!(!point(&dir.join("missing").join("settings.json"), &exe).unwrap());
         fs::write(&file, "[1]").unwrap();
         assert!(point(&file, &exe).is_err());

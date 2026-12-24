@@ -7,11 +7,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_core::stamp_secs;
+use wisply_core::{entry_meta, stamp_of, stamp_secs};
 
 /// A transcript names its credential near the top, so the rest of a subscription session is never read.
 const HEAD: u64 = 256 * 1024;
@@ -74,13 +73,16 @@ pub fn is_key(credential: &str) -> bool {
     !NOT_A_KEY.contains(&credential)
 }
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every transcript below `dir` with when it changed and how big it is.
+fn files(dir: &Path, out: &mut Vec<(PathBuf, (u64, u64))>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
         if e.file_type().is_ok_and(|t| t.is_dir()) {
             files(&path, out);
-        } else if path.extension().is_some_and(|x| x == "jsonl") {
-            out.push(path);
+        } else if path.extension().is_some_and(|x| x == "jsonl")
+            && let Some(stamp) = entry_meta(&e).as_ref().and_then(stamp_of)
+        {
+            out.push((path, stamp));
         }
     }
 }
@@ -167,14 +169,12 @@ pub fn since(home: &Path, claude: &Path, from: &str) -> Spend {
     let mut paths = Vec::new();
     files(&claude.join("projects"), &mut paths);
     let mut seen = Seen { from: from.to_string(), files: BTreeMap::new() };
-    for path in paths {
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        let touched = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    for (path, (touched, len)) in paths {
         if (touched as i64) < from_secs {
             continue;
         }
         let name = path.to_string_lossy().into_owned();
-        let known = look(&path, meta.len(), from, old.files.get(&name));
+        let known = look(&path, len, from, old.files.get(&name));
         seen.files.insert(name, known);
     }
     let mut total = Spend::default();

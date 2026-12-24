@@ -115,6 +115,15 @@ fn parse(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Res
     if words.len() == 1 && matches!(words[0], "help" | "-h" | "--help") && from.is_none() && !piped {
         return Ok(None);
     }
+    // The name of a script alone is meant as the script, `--file` or not.
+    if from.is_none()
+        && !piped
+        && let [word] = words.as_slice()
+        && script_file(word)
+        && files::resolve(&env::current_dir().unwrap_or_default(), word).is_file()
+    {
+        from = Some(word.to_string());
+    }
     ask.code = match (from, piped) {
         (Some(path), _) => {
             let full = files::resolve(&env::current_dir().unwrap_or_default(), &path);
@@ -128,6 +137,12 @@ fn parse(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Res
         (Some(_), true) | (None, false) => Ok(Some(ask)),
         (None, true) => Ok(None),
     }
+}
+
+/// Whether an argument looks like the name of a script and not like code.
+pub fn script_file(word: &str) -> bool {
+    let end = word.rsplit_once('.').map_or("", |(_, end)| end);
+    ["js", "mjs"].contains(&end) && !word.contains(['\n', '(', '=', ';', '`'])
 }
 
 fn read_stdin() -> Result<String, String> {

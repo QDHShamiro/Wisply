@@ -134,13 +134,17 @@ pub fn board(home: &Path, word: &str) -> Result<Value, Fail> {
     let (days, est) = read_days(home, &since);
     let headroom = room::board(home, &word)?;
     let claude = claude_home();
-    let u = usage::load(home, &claude, &since);
+    // Half a second each, and neither needs the other.
+    let (u, rtk) = std::thread::scope(|s| {
+        let rtk = s.spawn(|| rtk(&since));
+        (usage::load(home, &claude, &since), rtk.join().ok().flatten())
+    });
     let turn = u.turn_seconds();
     let turns = looks_spared(&days);
     let advice = per_model(&u.advisor);
     Ok(json!({
         "title": title,
-        "rows": rows(&days, &est, &headroom, rtk(&since)),
+        "rows": rows(&days, &est, &headroom, rtk),
         "time": turn.map(|t| json!({"turns": turns, "turn_s": t, "seconds": turns * t})),
         "advisor": {
             "on": advisor_set(&claude),

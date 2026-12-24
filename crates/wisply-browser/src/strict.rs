@@ -11,14 +11,24 @@ pub const REFUSED: &str = "__strict";
 pub const UNREAD: &str = "SyntaxError";
 const CUTS: usize = 40;
 
+/// Whether the code ends in a `return` of its own. The rest of a function carries the bracket that closes it.
+fn hands_back(text: &str) -> bool {
+    let even = |s: &str, open: char, close: char| s.matches(open).count() == s.matches(close).count();
+    let starts = std::iter::once(0).chain(text.match_indices([';', '\n']).map(|(at, _)| at + 1));
+    starts.map(|at| text[at..].trim_start()).any(|tail| {
+        let own =
+            tail.strip_prefix("return").is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        own && even(tail, '{', '}') && even(tail, '(', ')')
+    })
+}
+
 /// The readings of `code`, best first. Where the last statement begins nothing tells: the code is cut from the end
 /// until the rest reads as a value, as extension/gecko.js does.
 pub fn readings(code: &str) -> Vec<String> {
-    let word = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$').any(|t| t == w);
-    if word("return") {
+    let text = code.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+    if hands_back(text) {
         return vec![code.to_string()];
     }
-    let text = code.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
     let mut all = vec![format!("return ({text}\n)")];
     let mut at = text.len();
     for _ in 0..CUTS {
@@ -104,6 +114,12 @@ mod tests {
         );
         assert_eq!(readings("f\n(1)"), ["return (f\n(1)\n)", "f\n(1)"]);
         assert_eq!(readings("return 1; 2"), ["return 1; 2"]);
+        assert_eq!(readings("const a = 1;\nreturn { a };"), ["const a = 1;\nreturn { a };"]);
+        assert_eq!(readings("(() => { return 5 })()")[0], "return ((() => { return 5 })()\n)");
+        assert_eq!(
+            readings("const f = () => {\n  return 5\n}\nf()")[1],
+            "const f = () => {\n  return 5\n}\nreturn (f()\n)"
+        );
     }
 
     #[test]

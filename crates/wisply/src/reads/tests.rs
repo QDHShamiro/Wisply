@@ -288,20 +288,31 @@ fn cat_of_a_whole_file_is_cut_and_stubbed() {
 }
 
 #[test]
-fn write_over_a_known_file_gets_a_hint_only() {
+fn write_over_a_known_file_gets_one_hint_and_goes_on() {
     let dir = scratch("write");
-    let file = dir.join("h.rs");
-    let body = source("h", 8);
-    fs::write(&file, &body).unwrap();
     let state = dir.join("headroom");
-    let pre = json!({"session_id": "s8", "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": file}});
-    assert!(other_event(&state, &pre).is_none());
-    run(&state, read_event("s8", &file, &body, true));
-    let hint: Value = serde_json::from_str(&other_event(&state, &pre).unwrap()).unwrap();
-    assert!(hint["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("use Edit"));
+    let write = |file: &Path| {
+        let input = json!({"file_path": file});
+        json!({"session_id": "s8", "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": input})
+    };
+    let known = |name: &str, fns: usize| {
+        let (file, body) = (dir.join(name), source(name, fns));
+        fs::write(&file, &body).unwrap();
+        run(&state, read_event("s8", &file, &body, true));
+        file
+    };
+    let unread = dir.join("unread.rs");
+    fs::write(&unread, source("unread", 20)).unwrap();
+    assert!(other_event(&state, &write(&unread)).is_none());
+    assert!(other_event(&state, &write(&dir.join("new.rs"))).is_none());
+    assert!(other_event(&state, &write(&known("small.rs", 1))).is_none(), "sent again for less than the hint costs");
+    let hint: Value = serde_json::from_str(&other_event(&state, &write(&known("h.rs", 20))).unwrap()).unwrap();
+    let said = hint["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(said.starts_with("wisply: h.rs exists and you know it. Edit sends only"), "{said}");
     assert!(hint["hookSpecificOutput"].get("permissionDecision").is_none());
-    let fresh = json!({"session_id": "s8", "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": dir.join("new.rs")}});
-    assert!(other_event(&state, &fresh).is_none());
+    assert!(other_event(&state, &write(&known("i.rs", 20))).is_none(), "said once in a chat");
+    other_event(&state, &json!({"session_id": "s8", "hook_event_name": "PreCompact"}));
+    assert!(other_event(&state, &write(&known("j.rs", 20))).is_some(), "a compact took the hint away");
 }
 
 #[test]

@@ -155,14 +155,22 @@ pub fn listing(home: &Path, n: usize) -> String {
             let reference = e.get("ref").and_then(Value::as_str).unwrap_or_default();
             let ms = e["ms"].as_f64()? as i64;
             Some(format!(
-                "{} {} {} {reference} {ms}ms",
+                "{} {} {} {reference} {ms}ms{}",
                 t.get(11..).unwrap_or_default(),
                 if ok { "ok " } else { "ERR" },
-                e["cmd"].as_str()?
+                e["cmd"].as_str()?,
+                longest(&e).unwrap_or_default()
             ))
         })
         .collect();
     if out.is_empty() { "log is empty".into() } else { out.join("\n") }
+}
+
+/// The step that took most of a slow command.
+fn longest(row: &Value) -> Option<String> {
+    let steps = row.get("st")?.as_object()?;
+    let (name, ms) = steps.iter().filter_map(|(name, ms)| Some((name, ms.as_u64()?))).max_by_key(|(_, ms)| *ms)?;
+    Some(format!(" ({name} {ms}ms)"))
 }
 
 #[cfg(test)]
@@ -202,6 +210,23 @@ mod tests {
         assert_eq!(v["st"]["route"].as_i64(), Some(5));
         assert!(line.contains(r#""st": {"route": 5, "observe": 1}"#), "{line}");
         assert_eq!(v["ref"].as_str(), Some(""));
+    }
+
+    #[test]
+    fn the_list_names_the_step_that_took_longest() {
+        let home = std::env::temp_dir().join(format!("wisply-core-log-steps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let a = argv(&["open", "example.com"]);
+        let mut slow = row("open", &a, 0, "Example");
+        slow.stages = &[("find", 40), ("tab", 30_000), ("load", 900)];
+        let log = Log::new(&home);
+        log.write(&slow);
+        log.write(&row("snap", &a[..1], 0, "Example"));
+        let said = listing(&home, 5);
+        assert!(said.contains("open  12ms (tab 30000ms)\n"), "{said}");
+        assert!(said.ends_with("snap  12ms"), "{said}");
+        let _ = fs::remove_dir_all(home);
     }
 
     #[test]
