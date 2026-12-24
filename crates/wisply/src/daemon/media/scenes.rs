@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -12,11 +13,13 @@ use wisply_core::Fail;
 use super::super::web::{distinct_moved, fine};
 use super::listen::{self, Heard};
 use super::tools::{self, Seg};
-use super::watch::{Job, Kind};
+use super::watch::{Job, Kind, by_link};
 
 const KEEP: &[&str] =
     &["title", "uploader", "duration", "chapters", "webpage_url", "width", "height", "language", "is_live"];
 const PROBE_WAIT: Duration = Duration::from_secs(120);
+/// A page takes 6 to 17 s. A link that a model can open by itself need not wait for a stuck one.
+const LINK_WAIT: Duration = Duration::from_secs(40);
 const FILE_PROBE_WAIT: Duration = Duration::from_secs(60);
 const VIDEO_WAIT: Duration = Duration::from_secs(300);
 const FRAME_WAIT: Duration = Duration::from_secs(90);
@@ -34,6 +37,14 @@ const GRABBERS: usize = 4;
 #[cfg(windows)]
 const READERS: usize = 4;
 const BATCH: usize = 6;
+const LOADERS: usize = 8;
+const FFMPEG_THREADS: &str = "2";
+const PICTURES: usize = 12;
+/// The words of the whole video.
+pub const WORDS: &str = "speech.json";
+/// A clip this short shows little in more pictures than these.
+const CLIP_S: f64 = 60.0;
+const CLIP_PICTURES: usize = 6;
 const MIN_MOVED: f64 = 0.0008;
 const VIDEO_FORMAT: &str = "bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]/b[width<=720]/b";
 const TRY_PAGE: &str = "wisply open <url>, then wisply watch e40 (plays it in the browser)";
@@ -43,6 +54,14 @@ static DURATION: LazyLock<Regex> =
 static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Video:.*?(\d{2,5})x(\d{2,5})").expect("size"));
 
 pub type Tile = (f64, RgbImage);
+
+pub struct Seen {
+    pub tiles: Vec<Tile>,
+    pub readable: bool,
+    pub how: &'static str,
+    /// Why these are not the frames that were asked for.
+    pub note: Option<String>,
+}
 
 fn load(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
@@ -153,11 +172,16 @@ fn one_piece(info: &Value) -> bool {
 
 /// Reads the page and keeps it in the folder, so that the downloads after it need not read it again. Some sites
 /// (TikTok) list their captions only when they are asked for.
-fn probe_url(home: &Path, url: &str, dir: &Path) -> Result<Value, Fail> {
+fn probe_url(home: &Path, url: &str, dir: &Path, limit: Duration) -> Result<Value, Fail> {
     let args = ["-J", "--write-subs", "--no-playlist", "--no-warnings", url].map(String::from);
-    let ran = tools::run_ytdlp(home, &args, PROBE_WAIT)?;
-    let info: Value = serde_json::from_str(&ran.out)
-        .map_err(|_| Fail::hint(format!("could not read the video: {}", ran.why()), TRY_PAGE))?;
+    let ran = tools::run_ytdlp(home, &args, limit)?;
+    // a page that could not be read comes as `null`: kept, it would stand for the video for hours
+    let Some(info) = serde_json::from_str::<Value>(&ran.out).ok().filter(Value::is_object) else {
+        if ran.walled() {
+            return Err(tools::wall_fail());
+        }
+        return Err(Fail::hint(format!("could not read the video: {}", ran.why()), TRY_PAGE));
+    };
     let _ = wisply_core::save(dir.join(tools::PAGE), &ran.bytes);
     let mut meta: Map<String, Value> = KEEP.iter().map(|k| (k.to_string(), info[*k].clone())).collect();
     meta.insert("board".into(), board_of(&info));
@@ -183,19 +207,23 @@ fn probe_file(home: &Path, path: &Path) -> Result<Value, Fail> {
         "height": size.as_ref().map(|m| n(m, 2) as i64), "audio": ran.err.contains("Audio:"), "at": wisply_memory::now()}))
 }
 
+/// The data that an earlier call has read. An empty page, as a blocked link left it before, does not count.
+pub fn stored_meta(job: &Job, dir: &Path) -> Option<Value> {
+    load(&dir.join("meta.json")).filter(|m| {
+        let fresh = wisply_memory::now() - m["at"].as_f64().unwrap_or(0.0) <= STREAM_S;
+        matches!(job.kind, Kind::File(_)) || fresh && !(m["title"].is_null() && m["duration"].is_null())
+    })
+}
+
 pub fn meta_of(home: &Path, job: &Job, dir: &Path) -> Result<Value, Fail> {
-    let path = dir.join("meta.json");
-    let old = load(&path).filter(|m| {
-        matches!(job.kind, Kind::File(_)) || wisply_memory::now() - m["at"].as_f64().unwrap_or(0.0) <= STREAM_S
-    });
-    if let Some(meta) = old {
+    if let Some(meta) = stored_meta(job, dir) {
         return Ok(meta);
     }
     let meta = match &job.kind {
-        Kind::Url(url) => probe_url(home, url, dir)?,
+        Kind::Url(url) => probe_url(home, url, dir, if by_link(job) { LINK_WAIT } else { PROBE_WAIT })?,
         Kind::File(file) => probe_file(home, file)?,
     };
-    save(&path, &meta);
+    save(&dir.join("meta.json"), &meta);
     Ok(meta)
 }
 
@@ -229,28 +257,34 @@ fn shared(meta: &Value) -> bool {
     meta["both"] == true && meta["duration"].as_f64().is_some_and(|d| d > 0.0 && d <= SHORT_S)
 }
 
+/// The words that an earlier call wrote down.
+pub fn stored_words(dir: &Path) -> Option<Heard> {
+    load(&dir.join(WORDS)).as_ref().and_then(heard_from)
+}
+
+/// The words that cost no speech model: written down by an earlier call, else the captions of the link.
+pub fn words_of(home: &Path, job: &Job, meta: &Value, dir: &Path) -> Option<Heard> {
+    if let Some(h) = stored_words(dir) {
+        return Some(h);
+    }
+    let (Kind::Url(url), lang) = (&job.kind, job.lang.as_deref()) else { return None };
+    let found = page_subs(meta, lang).or_else(|| {
+        let none = meta["tracks"] == false;
+        if none { None } else { listen::captions(home, url, lang, dir).ok().flatten() }
+    })?;
+    save(&dir.join(WORDS), &heard_json(&found));
+    Some(found)
+}
+
 pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Option<f64>) -> Result<Heard, Fail> {
     let zoomed = job.lo.is_some() || job.hi.is_some();
-    let whole = dir.join("speech.json");
-    if let Some(h) = load(&whole).as_ref().and_then(heard_from) {
+    let whole = dir.join(WORDS);
+    if let Some(h) = words_of(home, job, meta, dir) {
         return Ok(h);
     }
     let lang = job.lang.as_deref();
-    match &job.kind {
-        Kind::Url(url) => {
-            let found = page_subs(meta, lang).or_else(|| {
-                let none = meta["tracks"] == false;
-                if none { None } else { listen::captions(home, url, lang, dir).ok().flatten() }
-            });
-            if let Some(h) = found {
-                save(&whole, &heard_json(&h));
-                return Ok(h);
-            }
-        }
-        Kind::File(_) if meta["audio"] == false => {
-            return Ok(Heard { segs: Vec::new(), lang: "?".into(), engine: "no sound track".into() });
-        }
-        Kind::File(_) => {}
+    if matches!(job.kind, Kind::File(_)) && meta["audio"] == false {
+        return Ok(Heard { segs: Vec::new(), lang: "?".into(), engine: "no sound track".into() });
     }
     let tag = format!("{}-{}", lo as i64, hi.unwrap_or(0.0) as i64);
     let part = dir.join(format!("speech-{tag}.json"));
@@ -277,7 +311,7 @@ pub fn speech(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Opt
             (listen::shrink(home, &got, &tmp), if cut { lo } else { 0.0 })
         }
     };
-    let mut h = listen::transcribe(home, &path, lang, job.local)?;
+    let mut h = listen::transcribe(home, &path, lang, job.local_audio)?;
     h.segs.iter_mut().for_each(|s| s.0 += offset);
     if !h.engine.contains("incomplete") {
         save(if zoomed && matches!(job.kind, Kind::Url(_)) { &part } else { &whole }, &heard_json(&h));
@@ -330,7 +364,7 @@ pub fn live_capture(home: &Path, job: &Job, dir: &Path) -> Result<(Vec<Tile>, Re
     .map(String::from)
     .to_vec();
     tools::run(&ffmpeg, &args, Duration::from_secs(LIVE_S + 90))?;
-    let heard = listen::transcribe(home, &audio, job.lang.as_deref(), job.local);
+    let heard = listen::transcribe(home, &audio, job.lang.as_deref(), job.local_audio);
     Ok((vec![(0.0, img.to_rgb8())], heard))
 }
 
@@ -339,7 +373,36 @@ pub fn spread(lo: f64, hi: f64, n: usize) -> Vec<f64> {
     (0..n).map(|i| lo + span * (i as f64 + 0.5) / n as f64).collect()
 }
 
-fn board_tiles(board: &Value, times: &[f64], dir: &Path) -> Result<Vec<Tile>, Fail> {
+/// One picture sheet of the site, from the folder or the net.
+fn board_sheet(url: &str, path: &Path) -> Option<RgbImage> {
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(_) => {
+            let raw = tools::fetch(url).ok()?;
+            let _ = wisply_core::save(path, &raw);
+            raw
+        }
+    };
+    let img = image::load_from_memory(&raw).ok();
+    if img.is_none() {
+        let _ = fs::remove_file(path);
+    }
+    img.map(|i| i.to_rgb8())
+}
+
+fn board_sheets(frags: &[(String, f64)], wanted: &[usize], dir: &Path) -> HashMap<usize, RgbImage> {
+    let mut out = HashMap::new();
+    for group in wanted.chunks(LOADERS) {
+        thread::scope(|s| {
+            let one = |i: usize| Some((i, board_sheet(&frags[i].0, &dir.join(format!("sb-{i}.jpg")))?));
+            let runs: Vec<_> = group.iter().map(|&i| s.spawn(move || one(i))).collect();
+            out.extend(runs.into_iter().filter_map(|r| r.join().ok().flatten()));
+        });
+    }
+    out
+}
+
+fn board_tiles(board: &Value, times: &[f64], dir: &Path) -> Vec<Tile> {
     let frags: Vec<(String, f64)> = serde_json::from_value(board["frags"].clone()).unwrap_or_default();
     let (rows, cols) =
         (board["rows"].as_u64().unwrap_or(1).max(1) as u32, board["cols"].as_u64().unwrap_or(1).max(1) as u32);
@@ -349,31 +412,24 @@ fn board_tiles(board: &Value, times: &[f64], dir: &Path) -> Result<Vec<Tile>, Fa
         starts.push(t);
         t += d;
     }
+    let place = |at: f64| starts.iter().rposition(|s| *s <= at).unwrap_or(0);
+    let mut wanted: Vec<usize> = times.iter().map(|at| place(*at)).filter(|i| *i < frags.len()).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let sheets = board_sheets(&frags, &wanted, dir);
     let mut tiles = Vec::new();
     for at in times {
-        let i = starts.iter().rposition(|s| s <= at).unwrap_or(0);
-        let Some((url, len)) = frags.get(i) else { continue };
-        let path = dir.join(format!("sb-{i}.jpg"));
-        if !path.is_file() {
-            fs::write(&path, tools::fetch(url)?).map_err(|e| Fail::new(e.to_string()))?;
-        }
-        let decoded = image::ImageReader::open(&path)
-            .and_then(image::ImageReader::with_guessed_format)
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.decode().map_err(|e| e.to_string()));
-        let Ok(img) = decoded else {
-            let _ = fs::remove_file(&path);
-            continue;
-        };
-        let img = img.to_rgb8();
+        let i = place(*at);
+        let Some(img) = sheets.get(&i) else { continue };
+        let len = frags[i].1;
         let (w, h) = (img.width() / cols, img.height() / rows);
         let per = board["fps"].as_f64().filter(|f| *f > 0.0).map_or(len / f64::from(rows * cols), |f| 1.0 / f);
         let have = if per > 0.0 { ((len / per).round() as u32).clamp(1, rows * cols) } else { rows * cols };
         let j = if per > 0.0 { (((at - starts[i]) / per) as u32).min(have - 1) } else { 0 };
         let (r, c) = (j / cols, j % cols);
-        tiles.push((*at, image::imageops::crop_imm(&img, c * w, r * h, w, h).to_image()));
+        tiles.push((*at, image::imageops::crop_imm(img, c * w, r * h, w, h).to_image()));
     }
-    Ok(tiles)
+    tiles
 }
 
 fn media_of(home: &Path, job: &Job, meta: &Value, dir: &Path, stream: bool) -> Result<(String, Option<String>), Fail> {
@@ -435,6 +491,7 @@ fn frame_path(dir: &Path, at: f64) -> PathBuf {
 fn grab_args(src: &str, heads: Option<&str>, pieces: bool, times: &[f64], dir: &Path) -> Vec<String> {
     let mut args: Vec<String> = ["-y", "-loglevel", "error", "-nostdin"].map(String::from).to_vec();
     for at in times {
+        args.extend(["-threads".into(), FFMPEG_THREADS.into()]);
         args.extend(["-an".into(), "-sn".into(), "-ss".into(), format!("{at:.3}")]);
         if let Some(h) = heads.filter(|h| !h.is_empty()) {
             args.extend(["-headers".into(), h.to_string()]);
@@ -514,34 +571,65 @@ fn frames_at(home: &Path, job: &Job, meta: &Value, dir: &Path, times: &[f64]) ->
     Ok(got)
 }
 
-pub fn pictures(
-    home: &Path,
-    job: &Job,
-    meta: &Value,
-    dir: &Path,
-    lo: f64,
-    hi: Option<f64>,
-) -> Result<(Vec<Tile>, bool, &'static str), Fail> {
+pub fn pictures(home: &Path, job: &Job, meta: &Value, dir: &Path, lo: f64, hi: Option<f64>) -> Result<Seen, Fail> {
     if !job.at.is_empty() {
-        return Ok((frames_at(home, job, meta, dir, &job.at)?, true, "at"));
+        return real_or_board(meta, dir, &job.at, "at", frames_at(home, job, meta, dir, &job.at));
     }
     let end = hi.or(meta["duration"].as_f64()).filter(|e| *e > 0.0);
     let Some(end) = end else {
         return Err(Fail::hint("the video has no known length (a live stream?)", "wisply watch <url> --at 0:10,0:20"));
     };
     let zoomed = job.lo.is_some() || job.hi.is_some();
+    let count = job.count.unwrap_or(if end - lo <= CLIP_S && !zoomed { CLIP_PICTURES } else { PICTURES });
     if meta["board"].is_object() && !zoomed && !job.text {
-        let tiles = board_tiles(&meta["board"], &spread(lo, end, job.count * 3), dir)?;
+        let tiles = board_tiles(&meta["board"], &spread(lo, end, count * 3), dir);
         if !tiles.is_empty() {
-            return Ok((pick(tiles, job.count), false, "storyboard"));
+            return Ok(Seen { tiles: pick(tiles, count), readable: false, how: "storyboard", note: None });
         }
     }
-    let times = spread(lo, end, job.count * if zoomed { 1 } else { 2 });
-    Ok((pick(frames_at(home, job, meta, dir, &times)?, job.count), true, "video"))
+    let times = spread(lo, end, count * if zoomed { 1 } else { 2 });
+    let got = frames_at(home, job, meta, dir, &times).map(|tiles| pick(tiles, count));
+    real_or_board(meta, dir, &times, "video", got)
+}
+
+/// The frames of the video, or the preview images of the site for the same times when the frames cannot be had.
+fn real_or_board(
+    meta: &Value,
+    dir: &Path,
+    times: &[f64],
+    how: &'static str,
+    got: Result<Vec<Tile>, Fail>,
+) -> Result<Seen, Fail> {
+    let why = match got {
+        Ok(tiles) => return Ok(Seen { tiles, readable: true, how, note: None }),
+        Err(why) => why,
+    };
+    let tiles = if meta["board"].is_object() { board_tiles(&meta["board"], times, dir) } else { Vec::new() };
+    if tiles.is_empty() {
+        return Err(why);
+    }
+    let note = Some(format!("small preview images instead of the real frames: {}", why.msg));
+    Ok(Seen { tiles, readable: false, how: "previews", note })
+}
+
+/// True when a line of screen text says something that no line before it has said. `lean` compares word by word, so
+/// that captions burned into the picture do not come once for each frame.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn says_more(line: &str, seen: &mut HashSet<String>, lean: bool) -> bool {
+    let line = line.to_lowercase();
+    if line.chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+        return false;
+    }
+    if !lean {
+        return seen.insert(line.chars().filter(|c| c.is_alphanumeric()).collect());
+    }
+    let words = line.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    // every word is noted, not only the first new one
+    words.filter(|w| seen.insert(w.to_string())).count() > 0
 }
 
 #[cfg(windows)]
-pub fn read_text(tiles: &[Tile]) -> Vec<String> {
+pub fn read_text(tiles: &[Tile], lean: bool) -> Vec<String> {
     let mut read: Vec<Option<Vec<String>>> = Vec::with_capacity(tiles.len());
     for chunk in tiles.chunks(READERS) {
         thread::scope(|s| {
@@ -550,17 +638,14 @@ pub fn read_text(tiles: &[Tile]) -> Vec<String> {
             read.extend(jobs.into_iter().map(|j| j.join().ok().flatten()));
         });
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut rows = Vec::new();
     for ((at, _), lines) in tiles.iter().zip(read) {
         let Some(lines) = lines else { break };
         let new: Vec<String> = lines
             .into_iter()
             .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|line| {
-                let key: String = line.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-                key.chars().count() >= 3 && seen.insert(key)
-            })
+            .filter(|line| says_more(line, &mut seen, lean))
             .collect();
         if !new.is_empty() {
             rows.push(format!("{} {}", tools::clock(*at), new.join(" | ")));
@@ -570,7 +655,7 @@ pub fn read_text(tiles: &[Tile]) -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-pub fn read_text(_: &[Tile]) -> Vec<String> {
+pub fn read_text(_: &[Tile], _: bool) -> Vec<String> {
     Vec::new()
 }
 
@@ -592,6 +677,46 @@ mod tests {
         assert_eq!(board_of(&info)["frags"], json!([["https://x/a.jpg", 10.0]]));
         assert_eq!(stream_of(&info), json!(["u480", "A: b\r\n"]));
         assert_eq!(subs_of(&info), json!({"de": "s"}));
+    }
+
+    #[test]
+    fn screen_text_comes_once() {
+        let kept = |lean: bool| {
+            let mut seen = HashSet::new();
+            let lines = [
+                "Stone Sword 5 coins",
+                "stone sword",
+                "Sword: Stone",
+                "Stone Sword 7 coins",
+                "ok",
+                "Stone Sword 5 coins",
+            ];
+            lines.into_iter().filter(|l| says_more(l, &mut seen, lean)).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(true), vec!["Stone Sword 5 coins", "Stone Sword 7 coins"]);
+        assert_eq!(kept(false), vec!["Stone Sword 5 coins", "stone sword", "Sword: Stone", "Stone Sword 7 coins"]);
+    }
+
+    #[test]
+    fn preview_images_stand_in_for_frames_that_do_not_come() {
+        let dir = std::env::temp_dir().join(format!("wisply-board-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..2u8 {
+            let img = RgbImage::from_fn(40, 20, |x, _| image::Rgb([if x < 20 { 10 } else { 200 }, i, 0]));
+            image::DynamicImage::ImageRgb8(img)
+                .save_with_format(dir.join(format!("sb-{i}.jpg")), image::ImageFormat::Png)
+                .unwrap();
+        }
+        let board = json!({"rows": 1, "cols": 2, "fps": 0.1, "frags": [["x:", 20.0], ["x:", 20.0]]});
+        let meta = json!({"board": board});
+        let held = || Err(Fail::new("ffmpeg is held back"));
+        let seen = real_or_board(&meta, &dir, &[2.0, 12.0, 35.0], "at", held()).ok().unwrap();
+        let red: Vec<u8> = seen.tiles.iter().map(|(_, t)| t.get_pixel(5, 5)[0]).collect();
+        let sheet: Vec<u8> = seen.tiles.iter().map(|(_, t)| t.get_pixel(5, 5)[1]).collect();
+        assert_eq!((red, sheet), (vec![10, 200, 200], vec![0, 0, 1]));
+        assert!(!seen.readable && seen.note.is_some_and(|n| n.ends_with("ffmpeg is held back")));
+        assert!(real_or_board(&json!({}), &dir, &[2.0], "at", held()).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

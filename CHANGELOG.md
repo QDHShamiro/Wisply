@@ -7,6 +7,31 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+
+- `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of the
+  program, nothing is sent anywhere), what the commits say about the code they changed, constants, settings files,
+  scripts and workflows. Questions in German work too. `--max <n>` names more files. Every map reads its files once more
+  after the update.
+- `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
+  names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
+  map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
+  the ten closest files. On 98 questions a right place is in the answer 97 times. On the 30 hard ones about
+  Wisply itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 9.1 s (median) and
+  $0.015, with 6.1.0 the hard ones took 5.2 s and $0.004: it asked one helper.
+- Two helpers (Haiku) now answer a `wisply scout` question at the same time. What they agree on is taken together. A third
+  one checks the first answer against the code of its places meanwhile. Sonnet decides where the two name different
+  places or the third one doubts; it reads both answers, the code of their places and only the names of the rest.
+- Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
+  answer. Before, it only failed.
+- The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,
+  which made the same call 37 % cheaper.
+- `wisply scout` waits for a code map that is slow on a busy PC. Before, an answer that was on its way got lost.
+
+### Fixed
+
+- Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
+  hangs no longer keeps `wisply scout` waiting for ever.
 ### Added
 
 - Outputs that are still longer than 8,000 characters after shortening are capped to about 4,000: the top, the end, every
@@ -17,6 +42,28 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `wisply read` cut. After a compaction the chat gets a list of its newest kept outputs.
 - A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
   word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
+- `wisply watch <link> <link> <file> "question"` watches several videos side by side, up to eight at a time. Each has its
+  own answer or its own error.
+
+### Changed
+
+- `wisply watch <link> "question"` answers from the captions first and looks at the video only when they are not enough.
+  Only the answer comes back, no longer the skim and the screen text behind it (`--full` still gives them).
+- Questions about several videos no longer wait for each other: only loading the same video is done one after the other,
+  and Gemini is asked up to 8 times a minute instead of once every 7 seconds. When its model is used up or busy, the
+  next free one goes on.
+- With `config audio local`, a question about a YouTube link may be answered by Gemini, which gets the link and nothing
+  else. Own files, other links and `--local` stay as they were.
+- ffmpeg and yt-dlp work below the programs in front and only a few at a time, so that a game or a page stays smooth.
+  An ffmpeg that gets no computing time for 10 s while a game runs is ended, and the small preview images of the site
+  stand in for its frames.
+- Sheets of phone clips are small enough to read: 24 pictures took about 55,000 tokens, now about 1,300. A clip up to a
+  minute shows 6 pictures instead of 12, screen text that adds no new word is left out, a skim ends with a sentence.
+- When YouTube wants a login from the network, `wisply watch` remembers it for 10 minutes: Gemini, which
+  opens the link by itself, answers at once, also without a question and with `config audio local` (not with `--local`).
+  An overview does the same when the video cannot be loaded for another reason. Frames cannot be had then, and it says
+  why. An empty page is no longer kept as the data of the video.
+- The words of a video and the answers about it are kept for 7 days, videos and pictures for 24 h as before.
 - `wisply heard`: names that speech input writes differently each time are recognised by their sound. "Kaskader" for a
   project "Cascada" is told to the AI once, a doubtful one as a question. `wisply heard <word> <project>` teaches one,
   `wisply heard rm <word>` forgets it.
@@ -79,6 +126,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
+  taken for it, and the answer was `cannot script this page (about:blank)`.
 - `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
   without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
   one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.

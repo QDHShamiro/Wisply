@@ -34,7 +34,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
 apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w3>   clip [set \"text\"]   shot w3|screen --seconds 10 (mp4)
         snap|click|type|press|scroll|drag|read|shot ... w3 (or app:Name)   wait \"text\" --on app [--gone]
 chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply <w5|\"@Name\"> \"text\" [--wait] [--yes]
-video   watch <link|file|e40> [\"question\"] [--from 1:00 --to 2:00] [--at 0:10,0:20] [--fps n] [--frames] [--text]
+video   watch <link|file|e40> [more links] [\"question\"] [--from 1:00 --to 2:00] [--at 0:10,0:20] [--fps n] [--frames] [--text]
         listen <link|file|e40> [\"question\"] [--from --to] [--live] [--lang de] [--local]   shot --ask \"question\"
 memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b] [--pin] [--replace #id] [--also]   forget <id>
         pins [add|drop <id>] [--suggest] (up to 10 pinned rules per project, shown at session start)
