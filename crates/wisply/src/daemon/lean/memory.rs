@@ -16,7 +16,7 @@ const PLACE: &str = "autoMemoryDirectory";
 const HELPER_NOTES: &str = "agent-memory";
 const LOAD_TOKENS: u64 = 890;
 
-fn folders(dir: &Path) -> impl Iterator<Item = PathBuf> {
+fn folders(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
     fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path())
 }
 
