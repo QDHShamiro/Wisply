@@ -2,25 +2,33 @@ use std::env;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use wisply_core::Fail;
 
 use super::super::doctor::ytdlp as copy;
 
 const FFMPEG_SPOTS: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 const TICK: Duration = Duration::from_millis(50);
+/// The helpers of `run` that work for one answer only. Nobody reads it once the daemon has ended.
+const TIED: &[&str] = &["ffmpeg", "yt-dlp"];
+const TIED_END: Duration = Duration::from_secs(1);
 const ERR_CHARS: usize = 160;
 /// The page as yt-dlp read it, in the folder of a video. Its addresses hold for hours.
 pub const PAGE: &str = "sub.info.json";
 const PAGE_LIFE: Duration = Duration::from_secs(3 * 3600);
 const FETCH_WAIT: Duration = Duration::from_secs(30);
 const START_WAIT: Duration = Duration::from_secs(20);
+pub const PIECES: &str = "-request_size";
+/// 8 frames of a 10 s part: 256 KB 6 to 7 s, 1 MB 10 s, 4 MB over 14 s.
+pub const PIECE_BYTES: &str = "262144";
 
 static STARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BOUNDED: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("tag"));
 static CUE: LazyLock<Regex> =
@@ -31,8 +39,12 @@ static NOISE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("noise")
 });
+/// A time in an answer, or words in quotes: a clock on the screen is no time of the video.
+static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|\b\d{1,2}(?::[0-5]\d){1,2}\b"#).expect("time"));
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+
+static TIES: Ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
 
 pub type Seg = (f64, String);
 
@@ -87,6 +99,20 @@ pub fn starts(exe: &Path) -> bool {
         seen.push(exe.to_path_buf());
     }
     ok
+}
+
+/// True when this ffmpeg can ask a server for one piece after the other (`-request_size`, newer versions only). Without
+/// it a stream is asked for as a whole, which YouTube slows down so far that no picture arrives.
+pub fn bounded(ffmpeg: &Path) -> bool {
+    let Ok(mut seen) = BOUNDED.lock() else { return false };
+    if let Some((_, can)) = seen.iter().find(|(p, _)| p == ffmpeg) {
+        return *can;
+    }
+    let args = ["-hide_banner", "-h", "protocol=https"].map(String::from);
+    let Ok(ran) = run(ffmpeg, &args, START_WAIT) else { return false };
+    let can = ran.out.contains(PIECES);
+    seen.push((ffmpeg.to_path_buf(), can));
+    can
 }
 
 /// A yt-dlp on PATH that does not start, so Wisply uses its own copy instead.
@@ -158,12 +184,54 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     })
 }
 
-fn wait(child: &mut Child, limit: Duration) -> Option<bool> {
+/// What the end of the daemon has to know about its helpers.
+struct Ties {
+    ending: AtomicBool,
+    running: AtomicUsize,
+}
+
+/// One helper that ends with the daemon, counted from before its start until it is gone.
+struct Tie<'a>(&'a Ties);
+
+impl Ties {
+    fn tie(&self) -> Tie<'_> {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        Tie(self)
+    }
+
+    /// Ends the helpers and waits until they are gone, at most `limit`.
+    fn end(&self, limit: Duration) {
+        self.ending.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        while self.running.load(Ordering::SeqCst) > 0 && start.elapsed() < limit {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Tie<'_> {
+    fn ending(&self) -> bool {
+        self.0.ending.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Tie<'_> {
+    fn drop(&mut self) {
+        self.0.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The last thing the daemon does: without it an ffmpeg works on for nobody, with hundreds of MB.
+pub fn end_helpers() {
+    TIES.end(TIED_END);
+}
+
+fn wait(child: &mut Child, limit: Duration, tie: Option<Tie<'_>>) -> Option<bool> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if start.elapsed() < limit => thread::sleep(TICK),
+            Ok(None) if start.elapsed() < limit && !tie.as_ref().is_some_and(Tie::ending) => thread::sleep(TICK),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -173,13 +241,24 @@ fn wait(child: &mut Child, limit: Duration) -> Option<bool> {
     }
 }
 
+/// Runs a program for one answer: ffmpeg and yt-dlp end with the daemon. One that writes a file the user keeps, as
+/// a recording, goes through `run_cmd` and finishes it.
 pub fn run(exe: &Path, args: &[String], limit: Duration) -> Result<Ran, Fail> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
-    run_cmd(cmd, limit)
+    let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let tie = TIED.iter().any(|t| name.starts_with(t)).then(|| TIES.tie());
+    run_tied(cmd, limit, tie)
 }
 
-pub fn run_cmd(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+pub fn run_cmd(cmd: Command, limit: Duration) -> Result<Ran, Fail> {
+    run_tied(cmd, limit, None)
+}
+
+fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<Ran, Fail> {
+    if tie.as_ref().is_some_and(Tie::ending) {
+        return Err(Fail::new("the wisply daemon is stopping"));
+    }
     let exe = Path::new(cmd.get_program());
     let name = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -187,7 +266,7 @@ pub fn run_cmd(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start {name}: {e}")))?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
-    let done = wait(&mut child, limit);
+    let done = wait(&mut child, limit, tie);
     let bytes = |h: Option<thread::JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
     let (bytes, err) = (bytes(out), String::from_utf8_lossy(&bytes(err)).into_owned());
     let out = String::from_utf8_lossy(&bytes).into_owned();
@@ -206,7 +285,7 @@ pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let mut child = cmd.spawn().map_err(failed)?;
     drop(cmd);
     let text = drain(reader);
-    let done = wait(&mut child, limit);
+    let done = wait(&mut child, limit, None);
     let bytes = text.join().unwrap_or_default();
     let out = String::from_utf8_lossy(&bytes).into_owned();
     match done {
@@ -237,6 +316,17 @@ pub fn clock(s: f64) -> String {
     } else {
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// The times in an answer, in seconds.
+pub fn times_in(text: &str) -> Vec<f64> {
+    TIME.find_iter(text).filter(|m| !m.as_str().starts_with('"')).map(|m| stamp(m.as_str())).collect()
+}
+
+/// The answer with all its times moved by `by` seconds.
+pub fn moved(text: &str, by: f64) -> String {
+    let one = |m: &Captures<'_>| if m[0].starts_with('"') { m[0].to_string() } else { clock(stamp(&m[0]) + by) };
+    TIME.replace_all(text, one).into_owned()
 }
 
 pub fn seconds(text: Option<&str>) -> Result<Option<f64>, ()> {
@@ -349,8 +439,33 @@ mod tests {
         assert_eq!(seconds(Some("1:30")), Ok(Some(90.0)));
         assert!(seconds(Some("x")).is_err());
         assert_eq!(clock(3723.0), "1:02:03");
+        let said = "[0:01]-[0:10] the timer shows \"0:30\" in 16:9, 1:00:05 end";
+        assert_eq!(times_in(said), vec![1.0, 10.0, 3605.0]);
+        assert_eq!(moved(said, 60.0), "[1:01]-[1:10] the timer shows \"0:30\" in 16:9, 1:01:05 end");
         assert!(noise("♪♪") && noise("[Applause]") && !noise("music is great"));
         assert_eq!(last_line("a\nlast one\n\n"), "last one");
+    }
+
+    #[test]
+    fn a_helper_ends_with_the_daemon_and_a_recording_does_not() {
+        let sleeper = || {
+            let mut cmd = Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+            cmd.args(if cfg!(windows) { ["-n", "4", "127.0.0.1"].as_slice() } else { ["3"].as_slice() });
+            cmd
+        };
+        let ties = Ties { ending: AtomicBool::new(false), running: AtomicUsize::new(0) };
+        thread::scope(|s| {
+            let tie = ties.tie();
+            let helper = s.spawn(|| run_tied(sleeper(), START_WAIT, Some(tie)).is_err());
+            let kept = s.spawn(|| run_cmd(sleeper(), START_WAIT).is_ok_and(|r| r.ok));
+            thread::sleep(Duration::from_millis(300));
+            let start = Instant::now();
+            ties.end(START_WAIT);
+            assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+            assert_eq!(ties.running.load(Ordering::SeqCst), 0);
+            assert!(helper.join().unwrap() && kept.join().unwrap());
+        });
+        assert!(run_tied(sleeper(), START_WAIT, Some(ties.tie())).is_err_and(|f| f.msg.contains("stopping")));
     }
 
     #[test]

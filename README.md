@@ -115,10 +115,14 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 > permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
 > For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
 > for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
-> Claude Code plugin needs Git; setup says so when Git is missing. Its self-test opens a test page and moves the mouse
+> Claude Code plugin needs Git; setup says so when Git is missing. Under `set up besides:` it lists what else it did:
+> it left skills, connectors and tools nobody used for 14 days out of every request, it loads the model for the search
+> by meaning in the background, and with Tailscale it prints a link that pairs a phone: pass that link on to the user.
+> If it names tools that do the same as Wisply, ask the user first and run its `wisply setup --off <names>` line only
+> after a yes. Its self-test opens a test page and moves the mouse
 > for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
 > line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
-> Claude Code once, and that `wisply setup --undo` puts every changed file back.
+> Claude Code once, and that `wisply setup --undo` takes all of it back.
 
 Then just ask: *"open my GitHub notifications and summarize them"*.
 
@@ -138,8 +142,12 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | 💾 **Remembers** | A memory on your computer: decisions, to-dos and what happened in earlier sessions, ~500 tokens at the start of each session. |
 | 📓 **Works with Obsidian** | Your notes are a folder of plain Markdown files. Open it in Obsidian or in Wisply's own window; the AI finds the notes with `recall`. Session notes and drafts write themselves. |
 | 🗺️ **Knows your code** | A code map of every project (like Graphify, built in): who defines and calls what, an outline per file, a search by meaning, and what a change touches. Far fewer files to read. |
+| ✏️ **Changes code safely** | `refactor rename load fetch` gives a function, type, field or variable its new name in every place that means it and lists the doubtful ones. Whole functions are replaced, added or deleted by name, one command takes it back. |
+| 🗄️ **Reads your databases** | `db` finds the databases of a project in its files and settings, `db 1` shows tables, columns and row counts, `db 1 "select ..."` asks a question. SQLite, Postgres, MySQL, MariaDB and Redis, nothing to install. It can only read, and passwords stay hidden. |
+| ✅ **Tests your pages** | `test start login http://localhost:3000`, click through the page once, `test stop`: from then on Wisply clicks through it again after every change in the project and tells Claude what broke. No test code and no AI model, passwords are never kept. |
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
 | 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search and a graph of notes and code. |
+| 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
 | 🔎 **Researches by itself** | `research "question"` asks 10 search engines and sites at once, reads the best pages and returns the passages that answer it, with links. No AI model, ~1,500 tokens. |
 | 🎞️ **Watches videos** | Chapters, speech, the text on screen and 12 scenes in one image. |
 | 🔍 **Thinks without AI** | `wisply think` checks code, web, texts and images with rules that fit the project and your own CLAUDE.md rules, fixes what is safe, proves it with your build and keeps a blind A/B for you. |
@@ -243,9 +251,10 @@ vault/
   first. A misspelled name takes the closest group, and when nothing inside matches it searches every note and says so.
   The project folder a note was saved in counts as a group too. `wisply group` lists the groups, `group unstable 12 13`
   or `--match "words"` sorts older notes in, and `groups: [a, b]` in the frontmatter of a vault file sets that file's groups.
-- **Notes write themselves.** After a session a local model drafts the notes. Drafts land in `Inbox/`:
-  `wisply wiki` lists them, `wiki accept 3` files one into the right folder, `wiki drop 3` throws it away. No new drafts
-  while 30 wait, so the inbox never floods.
+- **Notes write themselves.** After a session a local model drafts the notes, and Wisply sorts them: a draft that names
+  a file, command or number goes into `Knowledge/`, one that repeats a page is joined with it, and only the doubtful
+  ones wait in `Inbox/`. `wisply wiki` lists those with the reason, `wiki accept 3` files one, `wiki drop 3` throws it
+  away, `wiki drop empty` all that name nothing. While 30 wait, only drafts that can be filed at once are written.
 - **Wikilinks and backlinks** work in the window's editor, the same `[[Note]]` syntax as in Obsidian.
 - **`open obsidian://open?vault=V&file=Note`** starts Obsidian through Wisply when you want to look at a note yourself.
 - **Session coach.** Once a session has been quiet for 10 minutes, Wisply reads its transcript (Claude Code, Codex)
@@ -299,22 +308,26 @@ read, and each trip re-reads the whole chat. `wisply scout "<question>"` does th
 
 ```
 $ wisply scout "where does the job helper strip session variables before it starts claude"
-ANSWER: The helper's `clean_env` removes nine session variables (SESSION_VARS, from CLAUDECODE to
-CLAUDE_CODE_CHILD_NOTES_DIR) from the child command, and also removes ANTHROPIC_BASE_URL when it points at the local
-auto port (default 47851). It is called in `start` just before the process is spawned.
+ANSWER: The job helper removes nine Claude session variables from the child process environment in `clean_env`, which
+runs in `start` just before the helper is spawned. The names come from the `SESSION_VARS` list, and `clean_env` calls
+`env_remove` on each one.
 PLACES:
-crates/wisply/src/job/helper.rs:27-37  SESSION_VARS list of nine variables to strip
-crates/wisply/src/job/helper.rs:139-152  clean_env: removes each session var, plus local ANTHROPIC_BASE_URL, sets WISPLY_JOB
-crates/wisply/src/job/helper.rs:230-237  start calls clean_env right before spawning the helper
-CODE crates/wisply/src/job/helper.rs:27-37:
-const SESSION_VARS: [&str; 9] = [
-    "CLAUDECODE",
-    ...
-];
+crates/wisply/src/job/helper.rs:138-144  clean_env: env_remove over SESSION_VARS, then sets WISPLY_JOB
+crates/wisply/src/job/helper.rs:26-36  SESSION_VARS: the nine Claude session variable names removed
+crates/wisply/src/job/helper.rs:222-229  start: calls clean_env on the command before spawning it
+CODE crates/wisply/src/job/helper.rs:138-144:
+pub(crate) fn clean_env(cmd: &mut Command, id: &str) {
+    for var in SESSION_VARS {
+        cmd.env_remove(var);
+    }
+    crate::daemon::parting::drop_old(cmd);
+    cmd.env("WISPLY_JOB", id);
+}
+CALLED FROM: crates/wisply/src/job/helper.rs:229 in start, crates/wisply/src/scout/ask.rs:243 in start
 KEY LINES:
-crates/wisply/src/job/helper.rs:140: for var in SESSION_VARS {
-crates/wisply/src/job/helper.rs:237: clean_env(home, &mut cmd, &job.id);
-(scout: haiku, 4.5 s, $0.0036, 6 searches)
+crates/wisply/src/job/helper.rs:26: const SESSION_VARS: [&str; 9] = [
+crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
+(scout: haiku, 5.5 s, $0.0025, 3 searches)
 ```
 
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
@@ -424,33 +437,7 @@ they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental
 toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
 agents cannot start; the command says so and leaves that rule to you.
 
-## Wisply Auto: the Weiche, your tasks and updates in a running session
-
-`wisply setup` sends Claude Code through a small local Weiche on `127.0.0.1:47851` (`ANTHROPIC_BASE_URL`). It passes
-every request on to Anthropic as it is, with your own login, and writes down each request **on this PC only** in
-`~/.wisply/auto/requests.jsonl`: model, effort, tokens, cost and the text of each new task, so real tasks can be played
-again later as a benchmark. Nothing is uploaded.
-
-```
-wisply auto                      # totals: requests, tasks, cost, and the same tokens on Opus and Sonnet
-wisply config auto off           # no Weiche: Claude goes straight to Anthropic again
-wisply config auto_record numbers   # keep no task text (or: off = write nothing)
-wisply config auto_pick off      # hide the "Wisply Auto" entry in /model (on by default)
-```
-
-The "Wisply Auto" entry in `/model` lets Wisply pick model and effort per task: Haiku for small chat, Sonnet with low,
-medium or high effort for everyday work, Opus with high or xhigh for hard work, never max. A plain "yes, go on" keeps
-the level of the task, failing tool calls move it up, and in a big context the model stays so the prompt cache is not
-thrown away. The Wisply status line shows the choice for the newest request, for example `Auto→Opus xhigh`.
-`/effort` has no auto entry (Claude Code fixes that list); with Wisply Auto picked, Wisply sets the effort itself. Its
-benchmark on real tasks has not run yet, so it only works when you choose it. If the
-Weiche cannot start, the base URL is taken out of the Claude settings again.
-
-Claude Code allows Remote Control only in a session that talks to api.anthropic.com itself, so `/remote-control`
-fails behind the Weiche. Type `/wisply:rc` instead: the same chat restarts in the same terminal straight to Anthropic
-with Remote Control on, on the model Wisply Auto chose last (the status line shows it, for example `RC→Opus 5.5`).
-Your other sessions stay on Wisply Auto, and `/wisply:rc off` brings this one back. `wisply rc` opens a separate
-Remote Control session in a new tab instead.
+## Updates in a running session
 
 When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in
 the same terminal with `claude --resume`, and the session goes on with the interrupted task (Windows; elsewhere
@@ -525,12 +512,21 @@ file shows at most 6 hits plus `+N more`, and hits with an error word are never 
 WebSearch summary loses cookie banners, sign-in and footer lines, repeated lines and `utm_` tracking parameters; link
 lists keep every link once. All of it is again one `wisply more` away.
 
+What is still longer than 8,000 characters after that is capped: the top, every line with an error, the end and the parts
+that fit the words of the call stay (about 4,000 characters), each gap says how many lines it hides. Wisply counts how
+often the whole text is asked for after a cap. More than 15 % in a week doubles the cap, up to switching it off; below
+5 % it goes back. `wisply board headroom --text` shows the saving and the cap in three lines.
+
 The model gets that short version and a name for the full text. One command shows any part of it again:
 
 ```
 wisply more hr-3fa91c04de --grep "panicked"
 wisply more hr-3fa91c04de --lines 400-440
+wisply more --search "connection refused"
 ```
+
+`--search` looks through everything that was kept in this project (`--session` only this chat, `--all` everywhere), also
+through long pages from `wisply read`. After a compaction the chat gets a list of its newest kept outputs.
 
 - **Nothing is lost.** The full output is saved in `~/.wisply/headroom/out`.
 - **Honest numbers.** Every tenth session gets its output and files uncut on purpose, so you can compare the same work
@@ -753,10 +749,11 @@ pc 72/100 · RAM 87 % (brave 6.1 GB) · C: 18 GB free · 6 autostarts · ping 1.
   and cache folders always need your yes (`pc fix <n>`). `wisply pc off` puts everything back.
 - Game mode: while a game runs and you used the mouse or keyboard in the last 5 minutes, builds, tests and AI agents
   (not the one in front of you) get the lowest priority, background programs get quieter and the game a higher one,
-  with the high performance power plan. Builds are paused for a moment when RAM runs out. When a disk is full busy or more than 15 Mbit/s
-  come in for 10 s, the build, script or download behind it (never an AI agent itself) is paused until you stop
-  playing or step away (settings `brake`, `brake_secs`, `net_busy_mbit`, `pausable`). After 5 minutes without
-  input it relaxes, the first input brings it back. Everything is restored exactly at the end, also after a crash of
+  with the high performance power plan. Builds are paused when RAM runs out. When a disk is full busy or more than 15 Mbit/s
+  come in for 10 s, the build, script or download behind it (never an AI agent itself) is paused too (settings `brake`,
+  `brake_secs`, `net_busy_mbit`, `pausable`). A pause lasts a minute at most, then the program runs for at least 30 s
+  before the next one, and a program you open goes on at once. After 5 minutes without input it relaxes, the first
+  input brings it back. Everything is restored exactly at the end, also after a crash of
   the daemon (the state is kept in `~/.wisply/pc/mode-state.json`).
 - Disk guard (`pc on`): once an hour it looks at the system drive. Below 40 GB free it cleans by itself, only safe
   things: temp files older than a day (never folders of open programs or Claude sessions), npm/pip/cargo/gradle caches
@@ -780,7 +777,8 @@ addresses and paths are masked). The window has an Agents page and the status li
 `agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
 Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
 that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
-session keeps its talk (`claude attach <id>`).
+session keeps its talk (`claude attach <id>`). A background session nobody answered for seven days ends by itself,
+one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
 
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
@@ -959,8 +957,19 @@ itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply
 Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
-and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test. Every
-file it changes outside `~/.wisply` is copied first: `wisply setup --undo` puts them back. `setup --manual` only copies
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.
+
+Besides that it
+- leaves skills, connectors and tools nobody used for 14 days out of every request (`wisply lean` shows them, `wisply
+  lean undo` brings them back),
+- loads the model for the search by meaning in the background, never during a game, and goes on where it stopped
+  (`--no-search` leaves it out, `wisply local status` shows how far it is). It needs 6 GB of memory,
+- prints a link that pairs a phone if this computer has Tailscale (`--no-phone` leaves it out),
+- names other tools that do the same as Wisply and cost tokens in every request. It switches none of them off by
+  itself: `wisply setup --off <names>` does.
+
+Every file it changes outside `~/.wisply` is copied first. `wisply setup --undo` puts them back, also takes back the
+model and the access for phones, and keeps what you changed in those files since. `setup --manual` only copies
 and registers (the updater uses it). `install <app>` adds the MCP server to one app setup did not find and leaves
 everything else alone; for LM Studio, Bionic and Antigravity it also copies the Wisply skill.
 
@@ -1001,7 +1010,11 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | | |
 |---|---|
 | **Look** | `open <url>` · `snap [-f "a\|b"]` · `text` · `read <url>` (no browser) · `shot` |
-| **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` |
+| **Library docs** | `docs <library> "question"` · `docs react@18 "useEffect cleanup"` · `--from pip` · `--offline` · `--max 8000` |
+| **Change code** | `refactor rename Store.load fetch` · `refactor replace load < new.rs` · `refactor delete load` · `refactor undo` |
+| **Databases** | `db` · `db 1` · `db 1 players` · `db 1 "select name from players" --max 100` · `db shop.sqlite` · `db redis "player:*"` |
+| **Page tests** | `test start login localhost:3000` · `test stop` · `test run` · `test accept login` · `test show login` |
+| **Research** | `research "words" "other words"` · `--quick` · `--deep` · `--site github.com` · skill `wisply:research` |
 | **Act** | `click` · `type` · `fill "Email=a@b.c" --submit` · `press` · `select` · `scroll --until "text"` · `upload` |
 | **Wait** | `wait "text"` · `expect "text"` · `wait url:/x` · `wait ci [--pr N]` · `wait until "<command>" [--every 5s]` |
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
@@ -1019,6 +1032,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
+| **API credit** | `credits` (what is left, plan percent) · `credits key [claude\|openai\|gemini\|groq\|openrouter] --clipboard` · `credits budget openai 20` · `credits on [provider]` · `credits off [provider]` · `credits spent 12.50` · `credits price openai 2 10` |
 | **Status line** | `statusline on` · `statusline off` · `statusline set tokens off` · `statusline preview` · `progress 3/8 "what you are doing"` · `progress show` · `progress stats` · `statusline set german on` |
 
 <details>
@@ -1071,7 +1085,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Groups | `group` (list) · `group <name>` (its notes) · `group <name> 12 13` · `group <name> --match "words"` · `group <name> --drop 12` |
 | To-dos | `todo [--all]` · `todo add "task" [--kind bug\|feature\|task\|idea] [--prio high\|mid\|low] [--list x]` · `todo doing\|done\|drop\|open 12` · `todo wait 12 restart\|you` · `todo note 12 "text"` · `todo undo 12` · `todo tidy [--done 3,7] [--drop 4]` (lists to-dos with a passed date or no change for 14 days, closes only on ask) · `config list_tidy on\|off` (local model tidies open entries) |
 | Bugs | `bug add <server> "what is broken"` · `bug [server]` · `list [--warn] [--done]` · `list servers` · `list check [server]` · `list on\|off <server>` · `list log <server> <path>` · `list ignore 12` · `list accept\|reject 12` · `config servers_file <path>` |
-| Notes | `wiki` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |
+| Notes | `wiki` · `wiki sort` · `wiki show 3` · `wiki accept 3 [folder]` · `wiki drop 3` · `config vault <folder>` · `config vault_inbox Inbox` |
 | Model | `memory` · `memory model` · `memory learn` · `memory lessons` · `memory tidy [--apply]` (projectless notes get a project) · `memory import claude-mem` · `config memory_api <url>` · `memory off` · `memory bench` · `memory slim [--dry\|--undo]` (Claude's project lines load only when a project comes up) |
 
 **Code map** (per project folder, kept in `~/.wisply/code`; outside a project it uses the last used one)

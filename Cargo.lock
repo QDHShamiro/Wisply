@@ -508,11 +508,8 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "cabac"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "606873b80c9b424f9b6ed0cd03da139edc26d325eb9b31969ebf27c2bdd98f68"
 dependencies = [
- "bytemuck",
- "byteorder",
+ "proptest",
 ]
 
 [[package]]
@@ -5946,6 +5943,7 @@ dependencies = [
  "wisply-archive",
  "wisply-code",
  "wisply-core",
+ "wisply-db",
  "wisply-hear",
  "wisply-memory",
  "wisply-pc",
@@ -6008,6 +6006,7 @@ version = "6.1.0"
 dependencies = [
  "regex",
  "rusqlite",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-language-pack",
  "wisply-memory",
@@ -6017,6 +6016,20 @@ dependencies = [
 name = "wisply-core"
 version = "6.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "wisply-db"
+version = "6.1.0"
+dependencies = [
+ "base64",
+ "md-5",
+ "regex",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
  "serde_json",
 ]
 

@@ -283,6 +283,12 @@ added that does.
   with preflate (its corrections rebuild the very same stream), and 8-bit RGB/RGBA pixels go through lossless WebP with
   `exact` on, since WebP otherwise throws away colours under full transparency. A picture is only stored small when
   unpacking gives the same bytes right then; everything else stays as it was.
+- **The coder under preflate is our own** (`crates/wisply-cabac`, package name `cabac`, `[patch.crates-io]`): the one on
+  crates.io is LGPL-3.0, which does not fit into one Apache-2.0 exe, and `cargo deny` stops it. Ours has the same traits
+  and names (`vp8::VP8Writer`), written from how preflate-rs calls them. Never change how it packs once a release has
+  written archives with it: every stored PNG needs the same coder to come back. A new preflate-rs may ask for another
+  `cabac` version; then the version in our `Cargo.toml` follows, or cargo silently takes the one from crates.io (deny
+  notices).
 - **Measured** (24.12.2026, 854 real chat files): 858.8 MB became 156.4 MB (-82 %). 784 files came back byte for byte, 70
   differed only in masked secrets, none otherwise; unpacking all took 96 s, the slowest file 8.7 s.
 - The file shrinks through `incremental_vacuum`, which only works because `auto_vacuum` is set before the first table.

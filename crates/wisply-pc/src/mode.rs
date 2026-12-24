@@ -13,8 +13,12 @@ use crate::score::protected;
 const FILE: &str = "mode-state.json";
 const RESUME_MARGIN_PCT: f32 = 8.0;
 const FOR_RAM: i32 = 0;
-/// Paused by the brake: stays paused until the play ends, because the load comes back with the program.
+/// Paused by the brake: free memory does not wake it.
 const FOR_LOAD: i32 = 1;
+/// The longest pause. Whoever waits for the program gives up after a while, and a server drops a silent download.
+const HOLD_MS: u64 = 60_000;
+/// After a pause the program runs at least this long before the next one.
+const REST_MS: u64 = 30_000;
 const BYTES_PER_MBIT: u64 = 125_000;
 /// Moving less than this, a program is not what fills a disk. Low, because small scattered reads fill a hard drive
 /// at half a MB per second.
@@ -62,6 +66,8 @@ struct Held {
     pid: u32,
     name: String,
     value: i32,
+    /// When a pause began. Not saved: the clock starts again with the daemon.
+    since: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,6 +95,7 @@ impl State {
                     pid: r.get("pid")?.as_u64()? as u32,
                     name: r.get("name")?.as_str()?.to_string(),
                     value: r.get("value").and_then(Value::as_i64).unwrap_or(0) as i32,
+                    since: 0,
                 })
             })
             .collect()
@@ -114,6 +121,7 @@ pub struct Engine {
     log: Log,
     moved: HashMap<u32, u64>,
     looked_ms: u64,
+    rested: HashMap<u32, u64>,
     disk_since: Option<u64>,
     net_since: Option<u64>,
 }
@@ -146,6 +154,7 @@ impl Engine {
             log: Log::new(&folder),
             moved: HashMap::new(),
             looked_ms: 0,
+            rested: HashMap::new(),
             disk_since: None,
             net_since: None,
         }
@@ -214,7 +223,7 @@ impl Engine {
         if orig == level {
             return;
         }
-        let held = Held { pid: proc.pid, name: proc.name.to_lowercase(), value: orig };
+        let held = Held { pid: proc.pid, name: proc.name.to_lowercase(), value: orig, since: 0 };
         self.state.prio.push(held);
         self.save();
         if p.set_priority(proc.pid, level) {
@@ -244,7 +253,7 @@ impl Engine {
     }
 
     fn pause(&mut self, p: &mut dyn Platform, v: &Proc, value: i32, why: &str) {
-        self.state.suspended.push(Held { pid: v.pid, name: v.name.to_lowercase(), value });
+        self.state.suspended.push(Held { pid: v.pid, name: v.name.to_lowercase(), value, since: self.looked_ms });
         self.save();
         if p.suspend(v.pid) {
             self.log.add("pause", &format!("{} paused, {why}", short_name(&v.name)), &format!("pid {}", v.pid), 0);
@@ -252,6 +261,26 @@ impl Engine {
             self.state.suspended.pop();
             self.save();
         }
+    }
+
+    fn wake(&mut self, p: &mut dyn Platform, sample: &Sample, done: impl Fn(&Held) -> bool) {
+        let (go, stay): (Vec<Held>, _) = std::mem::take(&mut self.state.suspended).into_iter().partition(done);
+        self.state.suspended = stay;
+        if go.is_empty() {
+            return;
+        }
+        for h in go {
+            if same(sample, &h) && p.resume(h.pid) {
+                self.rested.insert(h.pid, sample.at_ms);
+                self.log.add("resume", &format!("{} continued", short_name(&h.name)), &format!("pid {}", h.pid), 0);
+            }
+        }
+        self.save();
+    }
+
+    /// Whether a program waits already or had its pause a moment ago.
+    fn had_its_turn(&self, pid: u32) -> bool {
+        self.rested.contains_key(&pid) || self.state.suspended.iter().any(|h| h.pid == pid)
     }
 
     /// Bytes per second each program moved since the last look.
@@ -267,7 +296,7 @@ impl Engine {
         sample.procs.iter().filter_map(rate).collect()
     }
 
-    /// A full disk makes the game hang and a full line the voice chat: the program behind it waits until the play ends.
+    /// A full disk makes the game hang and a full line the voice chat: the program behind it waits, a minute at a time.
     fn brake(&mut self, p: &mut dyn Platform, sample: &Sample, cfg: &Config, spare: &[u32], game: &[String]) {
         let rates = self.rates(sample);
         if !cfg.brake {
@@ -291,7 +320,7 @@ impl Engine {
                 && !game.contains(&short)
                 && !protected(cfg, &x.name)
                 && !spare.contains(&x.pid)
-                && !self.state.suspended.iter().any(|h| h.pid == x.pid)
+                && !self.had_its_turn(x.pid)
         };
         let rate = |x: &Proc| rates.get(&x.pid).copied().unwrap_or(0);
         let culprit = sample.procs.iter().filter(may).max_by_key(|x| rate(x)).filter(|x| rate(x) >= floor);
@@ -306,23 +335,13 @@ impl Engine {
             let victim = sample
                 .procs
                 .iter()
-                .filter(|x| {
-                    builder(cfg, x) && !spare.contains(&x.pid) && !self.state.suspended.iter().any(|h| h.pid == x.pid)
-                })
+                .filter(|x| builder(cfg, x) && !spare.contains(&x.pid) && !self.had_its_turn(x.pid))
                 .max_by_key(|x| x.rss);
             if let Some(v) = victim {
                 self.pause(p, v, FOR_RAM, &format!("RAM at {pct:.0} %"));
             }
         } else if pct < cfg.ram_suspend_pct - RESUME_MARGIN_PCT {
-            let (ram, load) = std::mem::take(&mut self.state.suspended).into_iter().partition(|h| h.value == FOR_RAM);
-            self.state.suspended = load;
-            let ram: Vec<Held> = ram;
-            for h in ram {
-                if same(sample, &h) && p.resume(h.pid) {
-                    self.log.add("resume", &format!("{} continued", short_name(&h.name)), &format!("pid {}", h.pid), 0);
-                }
-            }
-            self.save();
+            self.wake(p, sample, |h| h.value == FOR_RAM);
         }
     }
 
@@ -357,6 +376,7 @@ impl Engine {
             }
             self.state.trimmed_at = 0;
             self.moved.clear();
+            self.rested.clear();
             self.disk_since = None;
             self.net_since = None;
             return;
@@ -379,6 +399,9 @@ impl Engine {
                 self.lower(p, x, levels.low, "quieter while you play");
             }
         }
+        let now = sample.at_ms;
+        self.rested.retain(|_, woke| now.saturating_sub(*woke) < REST_MS);
+        self.wake(p, sample, |h| now.saturating_sub(h.since) >= HOLD_MS || spare.contains(&h.pid));
         self.brake(p, sample, cfg, &spare, &game_names);
         self.suspend_for_ram(p, sample, cfg, &spare);
         self.trim_idle(p, sample, cfg, &spare, &game_names);
@@ -586,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_disk_pauses_the_program_behind_it_until_the_play_ends() {
+    fn a_full_disk_pauses_the_program_behind_it_a_minute_at_a_time() {
         let h = home("disk");
         let (mut e, mut f) = (Engine::load(&h), loaded());
         f.sample.disk_busy = Some(100.0);
@@ -596,12 +619,43 @@ mod tests {
         play(&mut e, &mut f, &acting(), 2..3, &load);
         assert_eq!(f.suspended, [20]);
         f.sample.disk_busy = Some(5.0);
-        play(&mut e, &mut f, &acting(), 3..30, &[]);
-        assert_eq!(f.suspended, [20], "calm because it waits, so it keeps waiting");
-        assert_eq!(f.calls.iter().filter(|c| *c == "suspend 20").count(), 1);
-        let s = snap(&mut f, 200_000);
+        play(&mut e, &mut f, &acting(), 3..14, &[]);
+        assert_eq!(f.suspended, [20]);
+        play(&mut e, &mut f, &acting(), 14..15, &[]);
+        assert!(f.suspended.is_empty(), "nobody waits longer than a minute");
+        f.sample.disk_busy = Some(100.0);
+        play(&mut e, &mut f, &acting(), 15..20, &[(20, 200)]);
+        assert!(f.suspended.is_empty(), "it gets on between two pauses");
+        play(&mut e, &mut f, &acting(), 20..21, &[(20, 200)]);
+        assert_eq!(f.suspended, [20]);
+        let s = snap(&mut f, 110_000);
         e.tick(&mut f, &s, &acting(), Some("minecraft"), Mode::Afk);
         assert!(f.suspended.is_empty() && !e.active());
+        fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn a_pause_for_memory_ends_too_when_memory_stays_scarce() {
+        let h = home("ramlong");
+        let (mut e, mut f) = (Engine::load(&h), world());
+        f.sample.mem_used = 95;
+        play(&mut e, &mut f, &acting(), 0..12, &[]);
+        assert_eq!(f.suspended, [4, 3]);
+        play(&mut e, &mut f, &acting(), 12..13, &[]);
+        assert_eq!(f.suspended, [3], "a paused build never gives its memory back");
+        fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn a_paused_program_you_open_goes_on_at_once() {
+        let h = home("front");
+        let (mut e, mut f) = (Engine::load(&h), world());
+        f.sample.mem_used = 95;
+        play(&mut e, &mut f, &acting(), 0..2, &[]);
+        assert_eq!(f.suspended, [4, 3]);
+        f.sample.foreground = Some(3);
+        play(&mut e, &mut f, &acting(), 2..3, &[]);
+        assert!(!f.suspended.contains(&3) && f.suspended.contains(&4));
         fs::remove_dir_all(&h).ok();
     }
 
@@ -648,7 +702,7 @@ mod tests {
         f.sample.mem_used = 50;
         play(&mut e, &mut f, &acting(), 4..5, &[]);
         assert_eq!(f.suspended, [20]);
-        assert_eq!(State::from_json(&e.state.to_json()).suspended, e.state.suspended);
+        assert_eq!(State::from_json(&e.state.to_json()).to_json(), e.state.to_json());
         fs::remove_dir_all(&h).ok();
     }
 

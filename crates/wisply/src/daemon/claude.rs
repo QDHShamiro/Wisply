@@ -49,6 +49,8 @@ static READY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)shift\s*\+\s*tab|for shortcuts|bypass permissions|auto mode|accept edits").expect("ready")
 });
 #[cfg(windows)]
+static KEY_ASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)custom api key|use this api key").expect("key"));
+#[cfg(windows)]
 static TRUST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)trust (the|this) (files|folder)|vertraust").expect("trust"));
 
@@ -79,6 +81,7 @@ pub(crate) fn clean(cmd: &mut Command) -> &mut Command {
     for k in SESSION_ENV {
         cmd.env_remove(k);
     }
+    super::parting::drop_old(cmd);
     cmd
 }
 
@@ -204,68 +207,21 @@ pub fn session_name(given: Option<&str>, folder: &Path) -> String {
     if cut.is_empty() { "Claude".into() } else { cut.to_string() }
 }
 
-/// A new session: folder, tab and Remote Control name, the task, and with Remote Control on the settings that keep it
-/// off the Wisply Auto Weiche (`auto::direct`, `None` while Wisply Auto is off).
+/// A new session: folder, tab and Remote Control name, and the task.
 struct Start {
     folder: PathBuf,
     name: String,
     prompt: String,
     remote: bool,
-    direct: Option<PathBuf>,
-    rc_off: bool,
 }
-
-const DIRECT_VIA: &str = ", straight to Anthropic (Wisply Auto stays out of this session)";
-const RC_OFF: &str = ", without Remote Control (with Wisply Auto on it runs in a terminal only: wisply rc)";
-const BG_STOPS: &str = "with Wisply Auto on, Remote Control needs a terminal: Claude Code stops a background session that leaves the Weiche";
-
-impl Start {
-    fn new(d: &Daemon, folder: PathBuf, name: String, prompt: String, remote: bool) -> Self {
-        let direct = if remote { super::auto::direct(&d.home) } else { None };
-        Self { folder, name, prompt, remote, direct, rc_off: false }
-    }
-
-    /// Claude Code stops a background session whose settings take it off the gateway it was started behind (with
-    /// Wisply Auto on: the Weiche, from the user settings). So in the background it stays on the Weiche, without
-    /// Remote Control.
-    fn in_background(mut self) -> Self {
-        if self.direct.take().is_some() {
-            self.remote = false;
-            self.rc_off = true;
-        }
-        self
-    }
-
-    fn via(&self) -> &'static str {
-        if self.direct.is_some() {
-            DIRECT_VIA
-        } else if self.rc_off {
-            RC_OFF
-        } else {
-            ""
-        }
-    }
-
-    /// A Weiche URL left in the environment (a shell inside a Claude session) is dropped, so only the settings decide
-    /// where the session goes.
-    fn unset(&self) -> &'static [&'static str] {
-        if self.direct.is_some() { &[BASE_URL] } else { &[] }
-    }
-}
-
-const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 
 fn passed(c: &Call, s: &Start, mut args: Vec<String>) -> Vec<String> {
     for f in ["model", "effort"] {
         if let Some(v) = c.val(f).filter(|v| !v.is_empty()) {
-            let auto = f == "model" && s.direct.is_some() && v.eq_ignore_ascii_case(super::auto::MODEL);
-            args.extend([format!("--{f}"), if auto { super::auto::DIRECT_MODEL } else { v }.to_string()]);
+            args.extend([format!("--{f}"), v.to_string()]);
         }
     }
     if s.remote {
-        if let Some(file) = &s.direct {
-            args.extend(["--settings".to_string(), file.display().to_string()]);
-        }
         args.extend(["--remote-control".to_string(), s.name.clone()]);
     }
     args
@@ -285,9 +241,7 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
     let err = file.try_clone().map_err(|e| Fail::new(e.to_string()))?;
     let mut cmd = Command::new(claude_exe());
     clean(&mut cmd).args(&args).current_dir(folder).stdin(Stdio::null()).stdout(file).stderr(err);
-    for k in s.unset() {
-        cmd.env_remove(k);
-    }
+    let credits = crate::credits::apply_background(&mut cmd, &d.home);
     #[cfg(windows)]
     quiet(&mut cmd, NEW_GROUP);
     #[cfg(unix)]
@@ -305,7 +259,7 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
     let head = format!(
         "started Claude \"{name}\" in the background ({}){}{}, no window{worktree}",
         folder.display(),
-        s.via(),
+        crate::credits::note_background(credits),
         if prompt.is_empty() { "" } else { ", prompt sent" }
     );
     Ok(Out::Wait(Pending::new(TIMEOUT, BG_POLL, move |_, _, last| {
@@ -324,14 +278,14 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
     })))
 }
 
-/// The start file `wisply claude-start` reads in the new tab: what to run, and what to drop from its environment.
+/// The start file `wisply claude-start` reads in the new tab: what to run.
 #[cfg(windows)]
-fn start_file(d: &Daemon, args: &[String], unset: &[&str]) -> Result<PathBuf, Fail> {
+fn start_file(d: &Daemon, args: &[String]) -> Result<PathBuf, Fail> {
     let out_dir = d.home.join("out");
     let _ = fs::create_dir_all(&out_dir);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos());
     let start = out_dir.join(format!("claude-start-{}-{nanos}.json", std::process::id()));
-    let spec = serde_json::json!({"exe": claude_exe().display().to_string(), "args": args, "unset": unset});
+    let spec = serde_json::json!({"exe": claude_exe().display().to_string(), "args": args, "credits": true});
     fs::write(&start, spec.to_string()).map_err(|e| Fail::new(format!("could not write {}: {e}", start.display())))?;
     Ok(start)
 }
@@ -345,6 +299,11 @@ fn ready(head: String, name: String) -> Out {
         if TRUST.is_match(&text) {
             return Err(Fail::new(format!(
                 "{head}, but Claude asks whether to trust this folder: the user answers in the terminal, then it starts"
+            )));
+        }
+        if KEY_ASK.is_match(&text) {
+            return Err(Fail::new(format!(
+                "{head}, but Claude asks whether to use the API key (wisply credits): the user answers Yes in the terminal once, then it starts"
             )));
         }
         if READY.is_match(&text) {
@@ -368,7 +327,7 @@ fn terminal(d: &Daemon, c: &Call, mut s: Start) -> Result<Out, Fail> {
     if !s.prompt.is_empty() {
         claude_args.push(s.prompt.clone());
     }
-    let start = start_file(d, &claude_args, s.unset())?;
+    let start = start_file(d, &claude_args)?;
     let me = env::current_exe().map_err(|e| Fail::new(e.to_string()))?;
     let args = [
         "-w".into(),
@@ -399,7 +358,7 @@ fn terminal(d: &Daemon, c: &Call, mut s: Start) -> Result<Out, Fail> {
         "started Claude \"{}\" in a new Windows Terminal tab ({}){remote}{}{sent}",
         s.name,
         s.folder.display(),
-        s.via()
+        crate::credits::note(crate::credits::route(&d.home))
     );
     Ok(ready(head, s.name))
 }
@@ -411,19 +370,9 @@ fn terminal(_: &Daemon, _: &Call, _: Start) -> Result<Out, Fail> {
 
 fn launch(d: &Daemon, c: &Call, s: Start) -> Result<Out, Fail> {
     if c.on("bg") {
-        return background(d, c, &s.in_background());
+        return background(d, c, &s);
     }
     terminal(d, c, s)
-}
-
-/// With Wisply Auto on, Remote Control runs in a terminal: on Windows `wisply rc` opens the tab, elsewhere the user
-/// starts Claude with the same settings file.
-fn terminal_hint(direct: &Path, name: &str) -> String {
-    if cfg!(windows) {
-        "wisply rc (without --bg: it opens a Windows Terminal tab)".into()
-    } else {
-        format!("in a terminal: claude --settings \"{}\" --remote-control \"{name}\"", direct.display())
-    }
 }
 
 fn user_home() -> Option<PathBuf> {
@@ -463,7 +412,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     }
     let name = session_name(c.val("name").filter(|v| !v.is_empty()), &folder);
     let remote = !c.on("no-remote");
-    launch(d, c, Start::new(d, folder, name, prompt, remote))
+    launch(d, c, Start { folder, name, prompt, remote })
 }
 
 /// The name of this PC's Remote Control session: `--name`, else `rc_name`, else "Claude <computer name>".
@@ -499,8 +448,11 @@ fn open_already(name: &str) -> Option<&'static str> {
 }
 
 /// `wisply rc`: opens this PC's Remote Control session in the home folder (or `--dir`), once. When it is open already
-/// it says so instead of starting a second one. With Wisply Auto on, the session goes straight to Anthropic.
+/// it says so instead of starting a second one.
 pub fn rc(d: &Daemon, c: &Call) -> Result<Out, Fail> {
+    if c.on("here") || c.val("here").is_some() {
+        return Ok(Out::Text("Claude Code's own command does that: type /remote-control in this chat".into()));
+    }
     if !c.pos.is_empty() {
         return Err(Fail::hint(
             "wisply rc only opens the Remote Control session, it takes no task",
@@ -521,13 +473,7 @@ pub fn rc(d: &Daemon, c: &Call) -> Result<Out, Fail> {
             "Remote Control \"{name}\" is open already ({place}): claude.ai/code or the Claude app shows it"
         )));
     }
-    let start = Start::new(d, folder, name, String::new(), true);
-    if let Some(direct) = &start.direct
-        && (c.on("bg") || cfg!(not(windows)))
-    {
-        return Err(Fail::hint(BG_STOPS, terminal_hint(direct, &start.name)));
-    }
-    launch(d, c, start)
+    launch(d, c, Start { folder, name, prompt: String::new(), remote: true })
 }
 
 #[cfg(windows)]
@@ -564,8 +510,7 @@ pub fn autostart(home: &Path, on: bool) -> String {
 #[cfg(not(windows))]
 pub fn autostart(_: &Path, on: bool) -> String {
     if on {
-        "rc_start works on Windows for now: add `wisply rc --bg` to the login items of this system (Wisply Auto off)"
-            .into()
+        "rc_start works on Windows for now: add `wisply rc --bg` to the login items of this system".into()
     } else {
         String::new()
     }
@@ -611,52 +556,16 @@ mod tests {
         Call { name: "claude".into(), pos: Vec::new(), flags }
     }
 
-    fn start(remote: bool, direct: Option<&str>) -> Start {
-        Start {
-            folder: PathBuf::from("E:/x"),
-            name: "Shamiro PC".into(),
-            prompt: String::new(),
-            remote,
-            direct: direct.map(PathBuf::from),
-            rc_off: false,
-        }
-    }
-
     #[test]
-    fn a_remote_session_behind_wisply_auto_goes_straight_to_anthropic_on_sonnet() {
-        let c = call(&[("model", "wisply-auto"), ("effort", "high")]);
-        let direct = start(true, Some("H:/auto/direct.json"));
+    fn model_effort_and_remote_control_reach_claude() {
+        let start =
+            |remote| Start { folder: PathBuf::from("E:/x"), name: "Shamiro PC".into(), prompt: String::new(), remote };
+        let c = call(&[("model", "opus"), ("effort", "high")]);
         assert_eq!(
-            passed(&c, &direct, Vec::new()),
-            [
-                "--model",
-                "sonnet",
-                "--effort",
-                "high",
-                "--settings",
-                "H:/auto/direct.json",
-                "--remote-control",
-                "Shamiro PC"
-            ]
+            passed(&c, &start(true), vec!["--bg".into()]),
+            ["--bg", "--model", "opus", "--effort", "high", "--remote-control", "Shamiro PC"]
         );
-        assert_eq!(direct.unset(), [BASE_URL]);
-        assert!(direct.via().contains("straight to Anthropic"));
-        let plain = start(true, None);
-        assert_eq!(
-            passed(&c, &plain, Vec::new()),
-            ["--model", "wisply-auto", "--effort", "high", "--remote-control", "Shamiro PC"]
-        );
-        assert!(plain.unset().is_empty() && plain.via().is_empty());
-        assert_eq!(passed(&call(&[("model", "opus")]), &direct, Vec::new())[..2], ["--model", "opus"]);
-        assert!(passed(&call(&[]), &start(false, None), Vec::new()).is_empty());
-        let bg = start(true, Some("H:/auto/direct.json")).in_background();
-        assert_eq!(passed(&c, &bg, vec!["--bg".into()]), ["--bg", "--model", "wisply-auto", "--effort", "high"]);
-        assert!(bg.unset().is_empty() && bg.via().contains("without Remote Control"));
-        let bg = start(true, None).in_background();
-        assert!(bg.remote && bg.via().is_empty());
-        assert!(
-            terminal_hint(Path::new("H:/auto/direct.json"), "Shamiro PC").contains("wisply rc") || cfg!(not(windows))
-        );
+        assert!(passed(&call(&[]), &start(false), Vec::new()).is_empty());
     }
 
     #[test]

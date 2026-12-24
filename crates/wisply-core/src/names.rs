@@ -54,7 +54,7 @@ const SYSTEM: &[&str] = &[
 ];
 const MEMORY: &[&str] = &[
     "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
-    "pyramid", "example",
+    "pyramid", "example", "heard",
 ];
 const MEMORY_LANE: &[&str] =
     &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback"];
@@ -94,7 +94,8 @@ pub const WEB_ONLY: &[&str] = &[
     "cookies",
     "storage",
 ];
-const MORE: &[&str] = &["read", "research", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
+const MORE: &[&str] =
+    &["read", "research", "docs", "db", "refactor", "listen", "watch", "voice", "phone", "claude", "rc", "desktop"];
 pub const CLIENT: &[&str] = &[
     "archive",
     "more",
@@ -117,6 +118,8 @@ pub const CLIENT: &[&str] = &[
     "review",
     "analyze",
     "statusline",
+    "credits",
+    "test",
     "mcp",
     "host",
     "daemon",
@@ -149,7 +152,7 @@ pub const QUIET: &[&str] = &[
 pub enum Lane {
     Main,
     Memory,
-    /// Questions about code may wait for a big project: a note never waits with them.
+    /// Questions about code or a database may wait for a big one: a note never waits with them.
     Code,
     Hook,
 }
@@ -158,7 +161,7 @@ pub fn lane(name: &str) -> Lane {
     let name = same(name).unwrap_or(name).to_lowercase();
     if HOOK_LANE.contains(&name.as_str()) {
         Lane::Hook
-    } else if name == "code" {
+    } else if ["code", "refactor", "db"].contains(&name.as_str()) {
         Lane::Code
     } else if MEMORY_LANE.contains(&name.as_str()) || MEMORY.contains(&name.as_str()) {
         Lane::Memory
@@ -210,6 +213,7 @@ mod tests {
         assert_eq!(lane("HOOK"), Lane::Hook);
         assert_eq!(lane("recall"), Lane::Memory);
         assert_eq!(lane("code"), Lane::Code);
+        assert_eq!((lane("refactor"), lane("db")), (Lane::Code, Lane::Code));
         assert_eq!(lane("squeeze"), Lane::Memory);
         assert_eq!(lane("snap"), Lane::Main);
         assert_eq!(lane(""), Lane::Main);
@@ -219,7 +223,7 @@ mod tests {
 
     #[test]
     fn help_and_close_matches_know_the_commands_the_client_runs() {
-        for name in ["setup", "doctor", "lean", "pupil", "insight", "mcp", "statusline", "review", "lint"] {
+        for name in ["setup", "doctor", "lean", "pupil", "insight", "mcp", "statusline", "credits", "review", "lint"] {
             assert!(built_later(name) && known_name(name).is_some(), "{name}");
         }
         assert!(INTERNAL.iter().all(|name| built_later(name) && known_name(name).is_none()));
@@ -266,13 +270,13 @@ mod tests {
     #[test]
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze archive back bench brain browser bug call channels check claude click clip close code codemode config console contact \
-                    contacts cookies demo desktop dialog dismiss do doctor done downloads drag example expect \
-                    ext-reload fallback fetch fill focus forget forward frames go grep group headless help hover \
+                    contacts cookies credits db demo desktop dialog dismiss do docs doctor done downloads drag example expect \
+                    ext-reload fallback fetch fill focus forget forward frames go grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
-                    read recall record reload remember \
+                    read recall record refactor reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
-                    status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
+                    status statusline stop storage tab table tabs test text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";
         assert_eq!(known(), want.split(' ').collect::<Vec<_>>());
     }

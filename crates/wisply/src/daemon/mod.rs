@@ -1,6 +1,4 @@
 pub(crate) mod agents;
-pub(crate) mod auto;
-pub use auto::{command as auto_command, notice as auto_notice, sync as sync_auto, unsync as unsync_auto};
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
@@ -11,7 +9,9 @@ mod check;
 mod claude;
 pub(crate) mod config;
 mod ctx;
+mod db;
 mod desk;
+mod docs;
 mod doctor;
 mod ext;
 mod flow;
@@ -25,10 +25,12 @@ pub(crate) mod lean;
 pub mod local;
 mod media;
 pub(crate) mod memory;
+pub(crate) mod parting;
 mod pc;
 mod phone;
 mod proof;
 mod record;
+mod refactor;
 mod relay;
 mod repeat;
 mod research;
@@ -216,6 +218,7 @@ pub use memory::bench::run as memory_bench;
 #[cfg(windows)]
 pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
+pub(crate) use routines::{argv_of as step_argv, step_line, transient};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
 pub use web::{browser_exe, installed_browsers, no_screen};
@@ -279,7 +282,7 @@ pub fn serve() -> ExitCode {
     local::start(d.home.clone());
     go::start(d.home.clone());
     agents::start(d.home.clone());
-    auto::start(d.home.clone());
+    parting::start(d.home.clone());
     relay::start(&d);
     web::rest_windowless(&d);
     servers::start(d.home.clone());
@@ -403,6 +406,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     let _ = link.send(&bytes);
     drop(link);
     if res.stop {
+        media::tools::end_helpers();
         process::exit(0);
     }
 }

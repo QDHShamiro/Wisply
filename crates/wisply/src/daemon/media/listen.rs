@@ -36,7 +36,7 @@ const LIVE_MIN_S: f64 = 5.0;
 const EMPTY_BYTES: usize = 1000;
 const NO_SPEECH: &str = "(no speech: only music or silence; on-screen text: wisply frames)";
 const NO_ASR: &str = "wisply listen <link|file> --local (on this PC, no key; once: wisply local get --only asr, default: wisply config audio local), or set GROQ_API_KEY (free key: console.groq.com/keys) or wisply config whisper_api <LocalAI url>";
-const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said with m:ss times where it helps. Plain text, complete but compact.\nQuestion: ";
+const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said, with times as minutes:seconds (for example 2:41) where it helps. Plain text, complete but compact.\nQuestion: ";
 const ASK_TEXT: &str = "Answer the question about this transcript (lines start with m:ss). Plain text, complete but compact, cite times.\nQuestion: ";
 
 static AGENT: LazyLock<ureq::Agent> =
@@ -151,9 +151,19 @@ pub fn fetch_audio(
     let mut args: Vec<String> = ["-f", SOUND_FORMAT, "--no-playlist", "--quiet", "--no-warnings", "-o", out.as_str()]
         .map(String::from)
         .to_vec();
-    if (lo.is_some() || hi.is_some()) && tools::ffmpeg(home).is_some() {
+    if (lo.is_some() || hi.is_some())
+        && let Some(ffmpeg) = tools::ffmpeg(home)
+    {
         let end = hi.map_or("inf".to_string(), |h| h.to_string());
         args.extend(["--download-sections".into(), format!("*{}-{end}", lo.unwrap_or(0.0))]);
+        if super::watch::youtube(url).is_some() && tools::bounded(&ffmpeg) {
+            let pieces = format!("ffmpeg_i:{} {}", tools::PIECES, tools::PIECE_BYTES);
+            let quick = [args.as_slice(), &["--downloader-args".to_string(), pieces]].concat();
+            let _ = tools::run_on(home, page, url, &quick, AUDIO_WAIT);
+            if let Some(got) = first_file(dir, "audio.") {
+                return Ok(got);
+            }
+        }
     }
     let ran = tools::run_on(home, page, url, &args, AUDIO_WAIT)?;
     first_file(dir, "audio.").ok_or_else(|| Fail::new(format!("could not download the audio: {}", ran.why())))
@@ -547,7 +557,9 @@ pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
     if let Some(q) = &job.question {
         let g = gemini::gemini(home)?;
         let part = g.file_part(&path, "audio/ogg", &dir.join("gemini-file.json"))?;
-        let a = g.ask(home, vec![part, json!({"text": format!("{ASK_AUDIO}{}", wisply_memory::scrub(q))})], false)?;
+        let mut a =
+            g.ask(home, vec![part, json!({"text": format!("{ASK_AUDIO}{}", wisply_memory::scrub(q))})], false)?;
+        a.text = tools::moved(&a.text, offset); // the model hears a file that begins with the part
         return Ok(answered(&a, &g.model, t0.elapsed().as_secs_f64()));
     }
     let heard = transcribe(home, &path, lang, job.local)?;
