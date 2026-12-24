@@ -50,8 +50,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply test`: click through a page of your project once, and Wisply checks it after every change. `test start login
   http://localhost:3000`, the clicks, `test stop`: it plays the steps twice and keeps the texts that were there both
   times. When Claude is done and files of the project changed, it runs them again in the background, and what broke goes
-  back to Claude with the step and what the page shows instead. Only pages on your computer or network unless you add
-  `--live`, passwords come from an environment variable and are never kept, `wisply config web_tests off` turns it off.
+  back to Claude with the step and what the page shows instead. A new session is told which tests the project has. Only
+  pages on your computer or network unless you add `--live`, passwords come from an environment variable and are never
+  kept, `wisply config web_tests off` turns it off.
 - Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides

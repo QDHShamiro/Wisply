@@ -18,6 +18,7 @@ use wisply_core::{Fail, Flag, parse};
 
 use run::End;
 use store::Test;
+pub use store::start_line;
 
 /// One test, twice, on a slow page.
 const LIMIT: Duration = Duration::from_secs(300);

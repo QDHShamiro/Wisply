@@ -15,6 +15,8 @@ use crate::webmark::place;
 
 const NAME_CHARS: usize = 40;
 const SHOWN: usize = 3;
+/// So many tests are named at the start of a session.
+const NAMED: usize = 6;
 const PROJECT: &str = "project.txt";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -61,6 +63,22 @@ pub fn all(home: &Path, project: &Path) -> Vec<Test> {
     let mut out: Vec<Test> = json.filter_map(|p| serde_json::from_slice(&fs::read(p).ok()?).ok()).collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// What a new session is told about the tests of its project; without it Claude says there are none.
+pub fn start_line(home: &Path, cwd: &Path) -> Option<String> {
+    let tests = all(home, &crate::webmark::tested(home, cwd)?);
+    let broken = |t: &Test| if t.last.is_empty() || t.last == "ok" { "" } else { " (broken)" };
+    let mut names: Vec<String> = tests.iter().take(NAMED).map(|t| format!("{}{}", t.name, broken(t))).collect();
+    if tests.len() > NAMED {
+        names.push(format!("{} more", tests.len() - NAMED));
+    }
+    (!names.is_empty()).then(|| {
+        format!(
+            "This project has web tests (`wisply test`): {}. Run them: wisply test run. The page changed on purpose: wisply test accept <name>.",
+            names.join(", ")
+        )
+    })
 }
 
 pub fn load(home: &Path, project: &Path, name: &str) -> Result<Test, Fail> {
@@ -233,7 +251,13 @@ mod tests {
         save(&home, &project, &test).unwrap();
         assert_eq!(load(&home, &project, "login").unwrap(), test);
         assert!(load(&home, &project, "cart").unwrap_err().msg.contains("(there: login)"));
+        let told = start_line(&home, &project.join("src")).unwrap();
+        assert!(told.contains("(`wisply test`): login. Run them"), "{told}");
+        save(&home, &project, &Test { last: "broken at step 2/5".into(), ..test }).unwrap();
+        assert!(start_line(&home, &project).unwrap().contains("login (broken)."));
+        assert_eq!(start_line(&home, &home), None);
         remove(&home, &project, "login").unwrap();
+        assert_eq!(start_line(&home, &project), None);
         assert!(!place(&home, &project).exists() && all(&home, &project).is_empty());
         assert_eq!(named(Some(&"Sign-In".to_string())).unwrap(), "sign-in");
         for bad in ["", "_after", "a/b", "../x", "a b"] {
