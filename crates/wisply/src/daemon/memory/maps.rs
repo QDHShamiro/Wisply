@@ -78,6 +78,8 @@ struct Job {
     /// The state, and when the reading of the files began.
     at: Mutex<(State, Option<Instant>)>,
     moved: Condvar,
+    /// So long questions have waited for this reading, all together.
+    waited: Mutex<Duration>,
 }
 
 impl Job {
@@ -87,6 +89,7 @@ impl Job {
         let free = !at.0.running;
         if free {
             *at = (State { running: true, ..State::default() }, None);
+            *lock(&self.waited) = Duration::ZERO;
         }
         free
     }
@@ -116,17 +119,21 @@ impl Job {
 
     fn wait(&self, wait: Duration, soon: Duration) -> State {
         let start = Instant::now();
+        // Several questions at once come one after the other: the last of six waited for all their waits.
+        let before = *lock(&self.waited);
         let mut at = lock(&self.at);
         while at.0.running {
             let waited = start.elapsed();
+            let soon = if at.0.empty { soon } else { soon.saturating_sub(before) };
             // A map without a single file answers nothing, so its first ones are waited for, and the parser for them.
             let worth_it = at.0.rest.map_or(at.0.empty, |rest| waited + rest <= soon);
-            let limit = if worth_it { soon } else { wait };
+            let limit = if worth_it { soon.max(wait) } else { wait };
             if waited >= limit {
                 break;
             }
             at = self.moved.wait_timeout(at, limit - waited).unwrap_or_else(PoisonError::into_inner).0;
         }
+        *lock(&self.waited) = before + start.elapsed();
         at.0.clone()
     }
 }
@@ -294,6 +301,28 @@ mod tests {
         let start = Instant::now();
         let state = job.wait(MS, 20_000 * MS);
         assert!(!state.nothing_yet() && start.elapsed() < 5_000 * MS, "the first files are in it: {state:?}");
+    }
+
+    #[test]
+    fn questions_at_once_share_one_long_wait() {
+        let job = Job::default();
+        let nearly_done = || {
+            assert!(job.begin());
+            job.tell(0, 11);
+            thread::sleep(20 * MS);
+            job.tell(10, 1);
+        };
+        let wait = || {
+            let start = Instant::now();
+            assert!(job.wait(MS, 600 * MS).running);
+            start.elapsed()
+        };
+        nearly_done();
+        assert!(wait() >= 500 * MS, "it looked nearly done");
+        assert!(wait() < 400 * MS, "the next question answers from what is there");
+        job.end(0, String::new());
+        nearly_done();
+        assert!(wait() >= 500 * MS, "another reading, another wait");
     }
 
     #[test]
