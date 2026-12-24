@@ -101,7 +101,8 @@ export function asks(onCount: (n: number) => void): HTMLElement {
         void pull();
       });
       cards.set(keyOf(a), el);
-      list.append(el);
+      const after = open.slice(open.indexOf(a) + 1).find((b) => cards.has(keyOf(b)));
+      list.insertBefore(el, after ? cards.get(keyOf(after))! : null);
     }
     none.hidden = cards.size > 0;
     onCount(cards.size);

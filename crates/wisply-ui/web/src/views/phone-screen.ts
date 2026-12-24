@@ -12,6 +12,7 @@ type Mode = "tap" | "drag" | "pad";
 const HOLD_MS = 500;
 const TWICE_MS = 350;
 const SLIP = 8;
+const TWICE_SLIP = 30;
 /// The PC takes 20 requests a second from one phone, pictures included.
 const PACE_MS = 70;
 const FAST_MS = 120;
@@ -113,10 +114,10 @@ export function screen(): { el: HTMLElement; show: (on: boolean) => void } {
   let hold = 0;
   let gap = 0;
   let middle: Point = { x: 0, y: 0 };
-  let tapped = 0;
+  let last = { at: 0, x: 0, y: 0 };
   const local = (e: PointerEvent): Point => {
     const r = frame.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return { x: e.clientX - r.left - frame.clientLeft, y: e.clientY - r.top - frame.clientTop };
   };
   const to = (p: Point): Input => ({ kind: "move", ...spot(view, size(), p) });
   const pair = () => {
@@ -189,9 +190,10 @@ export function screen(): { el: HTMLElement; show: (on: boolean) => void } {
     if (fingers.size) return;
     if (held) return release();
     if (moved || used || e.type === "pointercancel") return;
-    const twice = Date.now() - tapped < TWICE_MS;
-    tapped = twice ? 0 : Date.now();
-    void send(...(mode === "tap" ? [to(first)] : []), twice ? { kind: "click", count: 2 } : { kind: "click" });
+    // The PC makes a double click out of two quick clicks at one spot, so the pointer must not move in between.
+    const twice = Date.now() - last.at < TWICE_MS && Math.hypot(first.x - last.x, first.y - last.y) < TWICE_SLIP;
+    last = { at: Date.now(), ...first };
+    void send(...(mode === "tap" && !twice ? [to(first)] : []), { kind: "click" });
   };
   frame.addEventListener("pointerup", lift);
   frame.addEventListener("pointercancel", lift);
