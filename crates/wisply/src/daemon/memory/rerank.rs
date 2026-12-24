@@ -59,7 +59,7 @@ pub fn yes_of(reply: &Value) -> Option<f64> {
             _ => {}
         }
     }
-    (yes + no > 0.0).then(|| yes / (yes + no))
+    (yes + no > 0.0).then_some(yes / (yes + no))
 }
 
 /// The new order of the first hits (indexes into them), from the model's score per hit.
