@@ -197,6 +197,11 @@ pub fn project_in(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix(PROJECT)?.strip_suffix(PROJECT_FROM)).map(String::from)
 }
 
+/// The goal and the latest request a hand-over names.
+pub fn asked_in(text: &str) -> Vec<&str> {
+    text.lines().filter_map(|line| GOAL_LINES.iter().find_map(|head| line.strip_prefix(head))).collect()
+}
+
 pub fn goal_in(text: &str) -> String {
     let mut section = "";
     let mut out: Vec<&str> = Vec::new();

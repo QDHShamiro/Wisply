@@ -5,15 +5,17 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::check::{self, Said};
 use super::flash;
+use super::pair::{self, Pair};
 use super::place::Place;
-use super::search::{LINES_MAX, Search};
+use super::search::{Found, LINES_MAX, Search, by_name};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
 
@@ -27,17 +29,38 @@ const ERR_CHARS: usize = 300;
 const LOOKS: u32 = 3;
 /// So many places the code map finds are shown as code: at first, and for each time the helper asks it again.
 const MAP_CODE: (usize, usize) = (8, 3);
+/// Files whose names the first turn gets, and how long it waits for them.
+const NAMED_FILES: usize = 12;
+const NAMES_WAIT: Duration = Duration::from_millis(600);
+/// A second look that takes longer is not waited for.
+const CHECK_WAIT: Duration = Duration::from_secs(8);
 
-/// The rules for the helper that talks with `search`; the answer shape is what `check::verify` reads.
-pub const TALK: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
+/// The rules for a helper that talks with `search`: this, how it starts, and the rest; the answer shape is what
+/// `check::verify` reads.
+const SCOUT: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
-with numbered lines.
-
-First you get the question alone and say it in other words, so the search finds more. The next message has the \
-question, the files, the first hits of a plain word search and what a code map finds closest in meaning: the code of its \
-best places and the names of more. Both can be wrong or incomplete; a name or a file that fits the question is worth a \
-look.
-When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
+with numbered lines.";
+const WORDS_FIRST: &str = "First you get the question and say it in other words, so the search finds more. The next \
+message has the question, the files, the first hits of a plain word search, the functions that hold the words you \
+expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
+All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
+const ANSWERS_FIRST: &str = "You get the question, the names of what a plain word search and a code map find for it, \
+and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of \
+them guessed, or a check doubts them: either can be right, and both can be wrong or have read the question in another \
+way than it is meant. Decide by the code, not by them; a name or a file that fits the question better than their \
+places is worth a look.";
+/// The rules for the second look at an answer; `doubt` reads its verdict.
+const CHECK: &str = "Another AI asked a question about a code base and a quick helper answered it. You see the \
+question, the answer and the code of its places. Quick helpers often take a place that is only near: the opposite \
+case, the caller, a neighbour, one part, another kind of thing with a similar name, or code that sets up what the \
+question asks about instead of doing it.
+Read the question word by word: which thing, which action, which condition does it ask for? Then look whether the code \
+shown does exactly that.
+Reply with two lines, nothing else:
+ASKED: <what exactly is asked for, at most 12 words>
+VERDICT: FITS or DOUBT, then at most 10 words why";
+const TALK: &str =
+    "When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
 nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
 config keys the way a programmer of this project would write them, several variants, the most telling first, no \
@@ -96,6 +119,9 @@ MISSING: none";
 /// How one run ended.
 pub struct Got {
     pub by: &'static str,
+    /// The helpers that answered, for the last line of the reply.
+    pub model: String,
+    pub said: Said,
     pub seen: Seen,
     pub ms: u64,
     /// What Wisply searched with, when it did.
@@ -103,31 +129,57 @@ pub struct Got {
 }
 
 /// The first message of a talk: the question and all Wisply found for it without a model.
-fn opening(question: &str, names: &str, hits: &str, map: &str) -> String {
-    let map = if map.is_empty() { String::new() } else { format!("\n\nCode map:\n{map}") };
-    format!("Question: {question}\n\nFiles:\n{names}\n\nFirst hits:\n{hits}{map}")
+fn opening(question: &str, names: &str, hits: &str, written: &str, map: &str) -> String {
+    let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("\n\n{head}:\n{text}") };
+    let (names, written) = (part("Files", names), part("Functions with the words you expect", written));
+    format!("Question: {question}{names}\n\nFirst hits:\n{hits}{written}{}", part("Code map", map))
+}
+
+/// The names of the closest files without their lines, `src/cache.rs: load, Store.save`.
+fn names_of(found: &[String], within: &str) -> String {
+    let here = found.iter().filter(|line| line.starts_with(within)).take(NAMED_FILES);
+    let bare = |line: &String| {
+        let (path, names) = line.split_once(':')?;
+        let names = names.split(", ").map(|name| name.trim_start_matches(|c: char| c.is_ascii_digit()).trim());
+        Some(format!("{path}: {}", names.collect::<Vec<_>>().join(", ")))
+    };
+    here.filter_map(bare).collect::<Vec<_>>().join("\n")
 }
 
 /// The first turn: the question in the words of a programmer. The code map compares meanings, and the comment and the
-/// name of a function say what it does in other words than somebody who asks for it.
-fn in_other_words(question: &str) -> String {
+/// name of a function say what it does in other words than somebody who asks for it. The words of its code find what
+/// has neither. All of them depend on what the project is and how it names things.
+fn in_other_words(question: &str, languages: &str, intro: &str, names: &str) -> String {
+    let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("{head}{text}") };
+    let languages = part("\nLanguages: ", languages);
+    let intro = part("\nThe project: ", intro);
+    let names = part("\n\nNames a first search found, maybe not the right ones:\n", names);
     format!(
-        "Question: {question}\n\nThe code comes with the next message. For the search, reply with these two lines in \
-         English and nothing else:\nDOC: <the comment a programmer would write above the function that does it, plain \
-         words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones too, snake_case, \
-         separated by spaces>"
+        "Question: {question}{languages}{intro}{names}\n\nThe code comes with the next message. For the search, reply with these \
+         three lines in English and nothing else:\nDOC: <the comment a programmer would write above the function that \
+         does it, plain words, max 12 words>\nNAMES: <6 names a programmer could have given this function, short ones \
+         too, snake_case, separated by spaces>\nCODE: <6 words, calls or literals that must stand in the code of that \
+         function, as written there, separated by spaces>"
     )
+}
+
+/// What stands behind `mark` in that reply.
+fn line_of<'a>(reply: &'a str, mark: &str) -> Option<&'a str> {
+    let after = |line: &'a str| {
+        let (before, words) = line.split_once(mark)?;
+        (!before.contains(char::is_alphanumeric)).then_some(words)
+    };
+    reply.lines().find_map(after)
 }
 
 /// The comment and the names of that reply, each a question for the code map.
 fn other_words(reply: &str) -> Vec<String> {
-    let after = |line: &str, mark: &str| {
-        let (before, words) = line.split_once(mark)?;
+    let bare = |words: &str| {
         let words = words.replace(|c: char| !c.is_alphanumeric(), " ");
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!before.contains(char::is_alphanumeric) && !words.is_empty()).then_some(words)
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    ["DOC:", "NAMES:"].iter().filter_map(|mark| reply.lines().find_map(|line| after(line, mark))).collect()
+    let said = ["DOC:", "NAMES:"].iter().filter_map(|mark| line_of(reply, mark));
+    said.map(bare).filter(|words| !words.is_empty()).collect()
 }
 
 /// What the code map found below the folder the question is about, with some of its code.
@@ -180,7 +232,12 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
 /// How the helper works: it talks with `search`, or it has tools to search with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
-    Talk,
+    /// Talks with Wisply's search and has no tools; the model it runs on.
+    Talk(&'static str),
+    /// The same, but it starts with two answers instead of the question in other words.
+    Judge(&'static str),
+    /// Says whether an answer fits its question, in one reply.
+    Check(&'static str),
     Tools,
     Codex,
 }
@@ -188,6 +245,16 @@ enum Way {
 impl Way {
     fn by(self) -> &'static str {
         if self == Self::Codex { "codex" } else { "claude" }
+    }
+
+    /// The model and its rules, for one that has no tools.
+    fn talks(self) -> Option<(&'static str, String)> {
+        match self {
+            Self::Talk(model) => Some((model, format!("{SCOUT}\n\n{WORDS_FIRST}\n{TALK}"))),
+            Self::Judge(model) => Some((model, format!("{SCOUT}\n\n{ANSWERS_FIRST}\n{TALK}"))),
+            Self::Check(model) => Some((model, CHECK.to_string())),
+            Self::Tools | Self::Codex => None,
+        }
     }
 }
 
@@ -200,11 +267,14 @@ fn command(way: Way, exe: &Path, root: &Path) -> Command {
             .arg("-");
         return cmd;
     }
-    cmd.args(["-p", "--model", "haiku", "--effort", "low", "--output-format", "stream-json", "--verbose"])
+    let talks = way.talks();
+    let model = talks.as_ref().map_or("haiku", |(model, _)| *model);
+    cmd.args(["-p", "--model", model, "--effort", "low", "--output-format", "stream-json", "--verbose"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET_USD]);
-    if way == Way::Talk {
-        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt", TALK]);
+    if let Some((_, rules)) = talks {
+        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt"]);
+        cmd.arg(rules);
         cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
     } else {
         cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
@@ -240,10 +310,10 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>, sent: mpsc::Sender<()>, wor
 /// Starts the helper; one that talks runs outside of the project, so it loads nothing but its rules.
 fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Result<Live, String> {
     let mut cmd = command(way, exe, root);
-    helper::clean_env(home, &mut cmd, "scout");
+    helper::clean_env(&mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
     let own = home.join("scout");
-    let talks = way == Way::Talk && std::fs::create_dir_all(&own).is_ok();
+    let talks = way.talks().is_some() && std::fs::create_dir_all(&own).is_ok();
     cmd.current_dir(if talks { &own } else { root })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -326,65 +396,173 @@ fn talk(
     Err("lost")
 }
 
+/// One question. What every helper needs for it is looked up once: the closest names, the files, and what the words of
+/// the question hit.
+pub(super) struct Quest<'a> {
+    pub home: &'a Path,
+    pub place: &'a Place,
+    pub exe: &'a Path,
+    pub question: &'a str,
+    pub until: Instant,
+    hints: &'a (dyn Fn() -> Vec<String> + Sync),
+    near: OnceLock<Vec<String>>,
+    search: OnceLock<Option<Search>>,
+    hits: OnceLock<Found>,
+}
+
+impl Quest<'_> {
+    fn near(&self) -> Vec<String> {
+        self.near.get_or_init(self.hints).clone()
+    }
+
+    /// The search as it is before it has shown anything.
+    pub fn search(&self) -> Option<Search> {
+        self.search.get_or_init(|| Search::new(&self.place.root, &self.place.within)).clone()
+    }
+
+    fn hits(&self) -> &Found {
+        self.hits.get_or_init(|| self.search().map(|search| search.find(self.question)).unwrap_or_default())
+    }
+
+    /// What the code map finds for other words.
+    fn near_to(&self, words: &str) -> Vec<String> {
+        flash::near(self.home, &self.place.root, words, flash::until())
+    }
+}
+
+/// The answer of a helper that talked.
+pub(super) struct Talked {
+    pub seen: Seen,
+    pub search: Search,
+    /// The question and all Wisply found before the helper asked for anything, by name.
+    pub brief: String,
+}
+
 /// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
 /// when it gave no answer that way and should search by itself.
-fn converse(
-    home: &Path,
-    place: &Place,
-    exe: &Path,
-    question: &str,
-    hints: &impl Fn() -> Vec<String>,
-    until: Instant,
-) -> Result<Option<(Seen, Search)>, String> {
-    let (tell, search) = mpsc::channel();
-    let (root, within, words) = (place.root.clone(), place.within.clone(), question.to_string());
-    thread::spawn(move || {
-        let found = Search::new(&root, &within).map(|search| {
-            let found = search.find(&words);
-            (search, found)
+pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talked>, String> {
+    let place = quest.place;
+    // It takes a moment to start, and the files are listed meanwhile.
+    let mut live = start(quest.home, &place.root, Way::Talk(model), quest.exe, String::new())?;
+    let (Some(mut search), Some(input)) = (quest.search(), live.input.take()) else {
+        stop(&mut live.child);
+        return Ok(None);
+    };
+    let (tell, early) = mpsc::channel();
+    let first = thread::scope(|s| {
+        s.spawn(|| quest.hits());
+        let first = s.spawn(move || {
+            let found = quest.near();
+            let _ = tell.send(found.clone());
+            found
         });
-        let _ = tell.send(found);
+        // The helper is still starting, so this wait costs nothing.
+        let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
+        let _ = input.send(message(&in_other_words(quest.question, &search.languages(), &search.intro(), &names)));
+        first.join().unwrap_or_default()
     });
-    let mut live = start(home, &place.root, Way::Talk, exe, message(&in_other_words(question)))?;
-    let mut near = vec![hints()];
-    let (mut end, mut used) = ("none", None);
-    if let (Ok(Some((mut search, hits))), Some(input)) = (search.recv(), live.input.take()) {
-        let ask = |words: &str| flash::near(home, &place.root, words, flash::until());
-        let told = reply(&live.told, until).and_then(|said| {
-            let by = flash::until();
-            near.extend(other_words(&said).iter().map(|words| flash::near(home, &place.root, words, by)));
-            let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
-            let hits = search.first(&hits, known);
-            let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
-            let _ = input.send(message(&opening(question, &search.names(), &hits, &map)));
-            talk(&mut |lines| look(&mut search, lines, &place.within, ask), &input, &live.told, until)
+    let mut brief = String::new();
+    let told = reply(&live.told, quest.until).and_then(|said| {
+        let by = flash::until_after(&first);
+        let mut near = vec![first];
+        let written = thread::scope(|s| {
+            let near_to = |words: String| s.spawn(move || flash::near(quest.home, &place.root, &words, by));
+            let asked: Vec<_> = other_words(&said).into_iter().map(near_to).collect();
+            let written = search.find_written(line_of(&said, "CODE:").unwrap_or_default());
+            near.extend(asked.into_iter().map(|found| found.join().unwrap_or_default()));
+            written
         });
-        match told {
-            Ok(searches) => {
-                end = "answered";
-                if let Ok(mut seen) = live.seen.lock() {
-                    seen.steps = searches;
-                }
-            }
-            Err(why) => end = why,
-        }
-        used = Some(search);
-        // It waits for the next message now, so it is stopped before it starts to tidy up.
+        let known = near.iter().flatten().any(|line| line.starts_with(&place.within));
+        let hits = search.first(quest.hits(), known);
+        let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
+        let written = search.written(&written);
+        let _ = input.send(message(&opening(quest.question, &search.names(), &hits, &written, &map)));
+        brief = opening(quest.question, "", &by_name(&hits), &written, &by_name(&map));
+        talk(
+            &mut |lines| look(&mut search, lines, &place.within, |w| quest.near_to(w)),
+            &input,
+            &live.told,
+            quest.until,
+        )
+    });
+    Ok(finish(live, told)?.map(|seen| Talked { seen, search, brief }))
+}
+
+/// The stronger helper. `told` is all it needs to know, `search` has shown what stands there, so it can answer at once
+/// or ask for more.
+pub(super) fn judge(
+    quest: &Quest,
+    model: &'static str,
+    told: &str,
+    mut search: Search,
+) -> Result<Option<(Seen, Search)>, String> {
+    let place = quest.place;
+    let mut live = start(quest.home, &place.root, Way::Judge(model), quest.exe, message(told))?;
+    let Some(input) = live.input.take() else {
         stop(&mut live.child);
-    } else {
-        stop(&mut live.child);
+        return Ok(None);
+    };
+    let mut look = |lines: &[&str]| look(&mut search, lines, &place.within, |w| quest.near_to(w));
+    let said = talk(&mut look, &input, &live.told, quest.until);
+    Ok(finish(live, said)?.map(|seen| (seen, search)))
+}
+
+/// A second look at the first answer, by a helper that starts while the others still work.
+pub(super) struct Check(Live);
+
+impl Check {
+    /// Nothing when it does not start; the answer counts without it then.
+    pub fn start(quest: &Quest, model: &'static str) -> Option<Self> {
+        start(quest.home, &quest.place.root, Way::Check(model), quest.exe, String::new()).ok().map(Self)
     }
-    let seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
-    match end {
-        "time" => Err("the claude helper ran out of time".into()),
-        "ended" => {
+
+    pub fn ask(&self, question: &str, answer: &str, code: &str) {
+        let answer = answer.split("KEY LINES").next().unwrap_or(answer).trim_end_matches(['*', '#', ' ', '\n']);
+        let text = format!("Question: {question}\n\nThe helper said:\n{answer}\n\nCode of its places:\n{code}");
+        if let Some(input) = &self.0.input {
+            let _ = input.send(message(&text));
+        }
+    }
+
+    /// Why the answer may be wrong, when it says so, and what the look cost.
+    pub fn doubt(self, until: Instant) -> (Option<String>, Seen) {
+        let until = until.min(Instant::now() + CHECK_WAIT);
+        let said = reply(&self.0.told, until);
+        let seen = finish(self.0, said.map(|_| 0)).ok().flatten().unwrap_or_default();
+        (doubt(&seen.answer), seen)
+    }
+
+    /// Ends it when nobody needs its word any more; what it cost until then.
+    pub fn drop_it(self) -> Seen {
+        finish(self.0, Ok(0)).ok().flatten().unwrap_or_default()
+    }
+}
+
+/// The reason in a verdict that doubts.
+fn doubt(reply: &str) -> Option<String> {
+    let verdict = line_of(reply, "VERDICT:")?.trim_start_matches(['*', ' ']);
+    let why = verdict.strip_prefix("DOUBT")?;
+    Some(why.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`').trim().to_string())
+}
+
+/// Ends a helper that talked and gives its answer; nothing when it lost itself in searches.
+fn finish(mut live: Live, told: Result<u32, &'static str>) -> Result<Option<Seen>, String> {
+    // It waits for the next message now, so it is stopped before it starts to tidy up.
+    stop(&mut live.child);
+    let mut seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
+    match told {
+        Err("time") => Err("the claude helper ran out of time".into()),
+        Err("ended") => {
             let _ = live.done.recv_timeout(DRAIN);
             let said = live.err.lock().map(|e| last_line(&e)).unwrap_or_default();
             Err(format!("the claude helper ended without an answer: {said}"))
         }
-        "answered" if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
-        "answered" => Ok(used.map(|search| (seen, search))),
-        _ => Ok(None),
+        Err(_) => Ok(None),
+        Ok(_) if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
+        Ok(searches) => {
+            seen.steps = searches;
+            Ok(Some(seen))
+        }
     }
 }
 
@@ -402,21 +580,35 @@ pub fn run(
     place: &Place,
     with: &str,
     question: &str,
-    hints: impl Fn() -> Vec<String>,
+    hints: impl Fn() -> Vec<String> + Sync,
     limit: Duration,
 ) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let quest = Quest {
+        home,
+        place,
+        exe: &exe,
+        question,
+        until: started + limit,
+        hints: &hints,
+        near: OnceLock::new(),
+        search: OnceLock::new(),
+        hits: OnceLock::new(),
+    };
     if by == "claude"
-        && let Some((seen, search)) = converse(home, place, &exe, question, &hints, started + limit)?
+        && let Some(Pair { said, seen, search, model }) = pair::run(&quest)?
     {
-        return Ok(Got { by, seen, ms: ms(), search: Some(search) });
+        return Ok(Got { by, model, said, seen, ms: ms(), search: Some(search) });
     }
     let way = if by == "codex" { Way::Codex } else { Way::Tools };
     let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
-    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), hints, started + limit)?;
-    Ok(Got { by, seen, ms: ms(), search: None })
+    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), || quest.near(), quest.until)?;
+    let search = Search::new(&place.root, &place.within);
+    let said = check::verify(&seen.answer, &place.root, search.as_ref());
+    let model = if by == "codex" { "codex" } else { "haiku" };
+    Ok(Got { by, model: model.into(), said, seen, ms: ms(), search })
 }
 
 /// The helper with tools of its own. It starts up while `hints` asks the code map.
@@ -461,16 +653,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_verdict_doubts_or_not() {
+        let said = |verdict: &str| doubt(&format!("ASKED: how it stays open\nVERDICT: {verdict}"));
+        assert_eq!(said("DOUBT, it says when it closes").as_deref(), Some("it says when it closes"));
+        assert_eq!(said("**DOUBT** - `keep` is not shown").as_deref(), Some("`keep` is not shown"));
+        assert_eq!(said("FITS, no doubt"), None);
+        assert_eq!(doubt("It fits."), None, "without a verdict the two answers count");
+    }
+
+    #[test]
     fn the_code_map_stands_in_the_first_message() {
-        assert!(opening("q", "src/ 1", "none", "the map").ends_with("First hits:\nnone\n\nCode map:\nthe map"));
-        assert!(!opening("q", "src/ 1", "none", "").contains("Code map"));
+        let full = opening("q", "src/ 1", "none", "a.rs:1-2  fn a", "the map");
+        let told = "First hits:\nnone\n\nFunctions with the words you expect:\na.rs:1-2  fn a\n\nCode map:\nthe map";
+        assert!(full.ends_with(told), "{full}");
+        assert_eq!(opening("q", "src/ 1", "none", "", ""), "Question: q\n\nFiles:\nsrc/ 1\n\nFirst hits:\nnone");
+        assert_eq!(opening("q", "", "none", "", ""), "Question: q\n\nFirst hits:\nnone");
     }
 
     #[test]
     fn the_question_in_other_words_asks_the_map_too() {
-        let said = "**DOC:** Drops answers nobody asked for, after days.\n- NAMES: `drop_old`, sweepCache expire";
+        let said = "**DOC:** Drops answers nobody asked for, after days.\n- NAMES: `drop_old`, sweepCache expire\nCODE: \
+                    retain( KEEP_DAYS";
         assert_eq!(other_words(said), ["Drops answers nobody asked for after days", "drop old sweepCache expire"]);
+        assert_eq!(line_of(said, "CODE:"), Some(" retain( KEEP_DAYS"));
         assert!(other_words("LOOK:\nsweep\nThe DOC: is missing\nNAMES:").is_empty());
+        let found = ["src/view.rs:12 load, 40 Store.save", "web/app.js:3 cut"].map(String::from);
+        assert_eq!(names_of(&found, "src/"), "src/view.rs: load, Store.save");
+        let full = in_other_words("q", "rust, go", "Keeps apps open.", &names_of(&found, ""));
+        let told = "Question: q\nLanguages: rust, go\nThe project: Keeps apps open.\n\nNames a first search found, maybe \
+                    not the right ones:\nsrc/view.rs: load, Store.save\nweb/app.js: cut\n\nThe code";
+        assert!(full.starts_with(told), "{full}");
+        assert!(in_other_words("q", "", "", "").starts_with("Question: q\n\nThe code"));
     }
 
     #[test]

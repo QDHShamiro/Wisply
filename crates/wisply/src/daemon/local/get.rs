@@ -26,6 +26,8 @@ const STALLS: u64 = 3;
 const STEP_PERCENT: u64 = 20;
 const CHUNK: usize = 1 << 16;
 const MB: u64 = 1 << 20;
+/// The answer of a download that was told to stop; its part stays and the next one goes on from there.
+pub const HELD: &str = "stopped, goes on later";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
@@ -55,7 +57,7 @@ fn llama_archive() -> Option<Item> {
             "fdf78a3924fe92ccfb24af58544a6dccbc1feeb0587e77fca9ec3bef6737086c",
             25_216_675,
         )
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         (
             "llama-b12676-bin-macos-arm64.tar.gz",
             "a222d1ba06a3f0215fa7d22f372af6ba74c5b4cfca5f6b2aa6974c7b63017b59",
@@ -264,12 +266,19 @@ pub fn seal(part: &Path, done: &Path, want: &str) -> Result<(), String> {
 
 /// One download into `part`. A broken-off download, from this run or an earlier one, goes on where it stopped through
 /// a range request; the sha256 check after it catches a part that does not fit.
-fn fetch(url: &str, part: &Path, size: u64, name: &str, say: &mut dyn FnMut(String)) -> Result<(), String> {
+fn fetch(
+    url: &str,
+    part: &Path,
+    size: u64,
+    name: &str,
+    say: &mut dyn FnMut(String),
+    go: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let agent: ureq::Agent =
         ureq::Agent::config_builder().timeout_recv_body(Some(Duration::from_secs(RECV_TIMEOUT_S))).build().into();
     let got = fs::metadata(part).map_or(0, |m| m.len());
     let got = if size > 0 && got <= size { got } else { 0 };
-    let mut f = Fetch { url, part, size, name, got, next: next_step(got, size) };
+    let mut f = Fetch { url, part, size, name, got, next: next_step(got, size), go };
     if got > 0 {
         say(format!("local: {name} goes on at {} MB", got / MB));
     }
@@ -280,6 +289,9 @@ fn fetch(url: &str, part: &Path, size: u64, name: &str, say: &mut dyn FnMut(Stri
         }
         let before = f.got;
         let res = f.once(&agent, &mut buf, say);
+        if res.as_ref().is_err_and(|why| why == HELD) {
+            return res;
+        }
         if size == 0 {
             return res;
         }
@@ -307,6 +319,7 @@ struct Fetch<'a> {
     name: &'a str,
     got: u64,
     next: u64,
+    go: &'a dyn Fn() -> bool,
 }
 
 impl Fetch<'_> {
@@ -332,6 +345,9 @@ impl Fetch<'_> {
             }
             out.write_all(&buf[..n]).map_err(|e| format!("cannot write {} ({e})", self.part.display()))?;
             self.got += n as u64;
+            if !(self.go)() {
+                return Err(HELD.to_string());
+            }
             while self.size > 0 && self.got * 100 / self.size >= self.next && self.next < 100 {
                 say(format!("local: {} {}% ({} MB)", self.name, self.next, self.got / MB));
                 self.next += STEP_PERCENT;
@@ -370,7 +386,7 @@ fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
     Err(format!("tar failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")))
 }
 
-fn install(home: &Path, it: &Item, say: &mut dyn FnMut(String)) -> Result<(), String> {
+fn install(home: &Path, it: &Item, say: &mut dyn FnMut(String), go: &dyn Fn() -> bool) -> Result<(), String> {
     let root = state::dir(home);
     let dl = root.join("dl");
     fs::create_dir_all(&dl).map_err(|e| format!("cannot create {} ({e})", dl.display()))?;
@@ -380,13 +396,13 @@ fn install(home: &Path, it: &Item, say: &mut dyn FnMut(String)) -> Result<(), St
         Form::File => {
             let target = model_path(home, it.part);
             let _ = fs::create_dir_all(target.parent().unwrap_or(&root));
-            fetch(&it.url, &part, it.size, &it.name, say)?;
+            fetch(&it.url, &part, it.size, &it.name, say, go)?;
             seal(&part, &done, it.sha256)?;
             fs::rename(&done, &target).map_err(|e| format!("cannot move {} ({e})", target.display()))
         }
         Form::Archive => {
             let dest = root.join(it.dest);
-            fetch(&it.url, &part, it.size, &it.name, say)?;
+            fetch(&it.url, &part, it.size, &it.name, say, go)?;
             seal(&part, &done, it.sha256)?;
             let fresh = dest.with_extension("new");
             unpack(&done, &fresh)?;
@@ -406,23 +422,25 @@ fn verified(home: &Path, it: &Item) -> bool {
 }
 
 /// Loads the graphics card build; a failure only means the search model stays on the CPU.
-fn gpu(home: &Path, say: &mut dyn FnMut(String)) {
-    let Some(it) = gpu_archive() else { return };
+fn gpu(home: &Path, say: &mut dyn FnMut(String), go: &dyn Fn() -> bool) -> Result<(), String> {
+    let Some(it) = gpu_archive() else { return Ok(()) };
     let _ = fs::remove_file(gpu_off(home));
     if verified(home, &it) {
         say(format!("local: {} is there", it.name));
-        return;
+        return Ok(());
     }
     say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
-    match install(home, &it, say) {
+    match install(home, &it, say, go) {
         Ok(()) => {
             // A search model already running on the CPU keeps going until it is stopped; stop it so the
             // next search starts it on the graphics card instead of after the next idle stop or reboot.
             let _ = crate::client::ask(home, &["local-url", Kind::Embed.label(), "stop"]);
             say(format!("local: {} ok, the search model runs on the graphics card", it.name));
         }
+        Err(e) if e == HELD => return Err(e),
         Err(e) => say(format!("local: {} skipped ({e}), the search model runs on the CPU", it.name)),
     }
+    Ok(())
 }
 
 /// Written when the graphics card build failed to start, so later starts go straight to the CPU build;
@@ -445,7 +463,44 @@ fn wanted(only: Option<Kind>, it: &Item) -> bool {
     }
 }
 
+/// Whether there is a ready program and model of this kind for this system.
+pub fn offered(kind: Kind) -> bool {
+    in_path(server_name(kind)).is_some() || table().iter().any(|i| i.form == Form::Archive && wanted_by(kind, i))
+}
+
+/// Bytes still to load for one kind, with the build for the graphics card.
+pub fn missing(home: &Path, kind: Kind) -> u64 {
+    let gpu = gpu_archive().filter(|_| kind == Kind::Embed);
+    let all = table().into_iter().filter(|i| wanted_by(kind, i)).chain(gpu);
+    all.filter(|i| !have(home, i)).map(|i| i.size).sum()
+}
+
+/// Deletes one model, and its programs when no other model needs them.
+pub fn remove(home: &Path, kind: Kind) {
+    let _ = fs::remove_file(model_path(home, kind));
+    let users = [Kind::Llm, Kind::Embed, Kind::Rerank];
+    if kind == Kind::Asr || !users.into_iter().any(|k| model_path(home, k).is_file()) {
+        let _ = fs::remove_dir_all(bin_dir(home, kind));
+    }
+    if kind == Kind::Embed {
+        let _ = fs::remove_dir_all(state::dir(home).join("bin/llama-gpu"));
+        let _ = fs::remove_file(gpu_off(home));
+    }
+    let _ = fs::remove_dir_all(state::dir(home).join("dl"));
+}
+
 pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    run_while(home, only, say, &|| true)
+}
+
+/// Loads as long as `go` says yes; a stopped download answers `HELD`.
+pub fn run_while(
+    home: &Path,
+    only: Option<Kind>,
+    say: &mut dyn FnMut(String),
+    go: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let _alone = super::fill::lock(home)?;
     let items: Vec<Item> = table().into_iter().filter(|i| wanted(only, i)).collect();
     if items.is_empty() {
         return Err("no local programs for this system, install llama-server and whisper-server yourself".into());
@@ -456,11 +511,11 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
             continue;
         }
         say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
-        install(home, it, say)?;
+        install(home, it, say, go)?;
         say(format!("local: {} ok", it.name));
     }
     if only.is_none_or(|k| matches!(k, Kind::Embed | Kind::Rerank)) {
-        gpu(home, say);
+        gpu(home, say, go)?;
     }
     let missing: Vec<&str> = super::KINDS
         .into_iter()
@@ -470,7 +525,7 @@ pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Resu
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(format!("{} server not found, on macOS: brew install whisper-cpp", missing.join(" and ")))
+        Err(format!("{} server not found, on macOS: brew install llama.cpp whisper-cpp", missing.join(" and ")))
     }
 }
 
@@ -549,11 +604,26 @@ mod tests {
         let body: &'static [u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
         let (url, server) = flaky_server(body, 10);
         let mut said = Vec::new();
-        fetch(&url, &part, body.len() as u64, "test model", &mut |s| said.push(s)).unwrap();
+        fetch(&url, &part, body.len() as u64, "test model", &mut |s| said.push(s), &|| true).unwrap();
         let heads = server.join().unwrap();
         assert_eq!(fs::read(&part).unwrap(), body);
         assert!(!heads[0].contains("range:") && heads[1].contains("range: bytes=10-"), "{heads:?}");
         assert!(said.iter().any(|s| s.contains("100%") || s.contains("80%")), "{said:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_download_told_to_stop_keeps_its_part() {
+        let dir = temp("held");
+        let part = dir.join("model.bin.part");
+        let body: &'static [u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        let (url, server) = flaky_server(body, 10);
+        let size = body.len() as u64;
+        let held = fetch(&url, &part, size, "test model", &mut |_| (), &|| false).unwrap_err();
+        assert_eq!((held.as_str(), fs::read(&part).unwrap().as_slice()), (HELD, &body[..10]));
+        fetch(&url, &part, size, "test model", &mut |_| (), &|| true).unwrap();
+        assert!(server.join().unwrap()[1].contains("range: bytes=10-"));
+        assert_eq!(fs::read(&part).unwrap(), body);
         let _ = fs::remove_dir_all(&dir);
     }
 

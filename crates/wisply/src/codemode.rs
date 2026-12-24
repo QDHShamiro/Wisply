@@ -315,6 +315,26 @@ fn emit(home: &Path, text: &str, seen: usize, code: i32, started: Instant) -> Ex
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+fn keep(home: &Path, ask: &Ask, cwd: &Path, ok: bool, out: &str) {
+    if !crate::archive::on(home) {
+        return;
+    }
+    let sid = env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    let args = serde_json::to_string(&ask.args).unwrap_or_default();
+    let run = wisply_archive::Run {
+        sid: &sid,
+        cwd: &cwd.to_string_lossy(),
+        routine: ask.routine.as_deref().unwrap_or(""),
+        ok,
+        args: &args,
+        code: &ask.code,
+        out,
+    };
+    if let Err(e) = wisply_archive::note(home, &run) {
+        eprintln!("! this run was not kept: {e}");
+    }
+}
+
 pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let started = Instant::now();
     if env::var_os(host::NESTED).is_some() {
@@ -348,6 +368,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let plan = learned::plan(home, &ask);
     let done = learned::go(&learned::Env { home, cwd: &cwd, rules: &rules, shell: &shell }, &ask, &plan);
     let mut text = for_routine(done.text, &ask);
+    keep(home, &ask, &cwd, done.ok && !done.halted, &text);
     if done.halted {
         return emit(home, &text, done.seen, 1, started);
     }
