@@ -7,8 +7,31 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Changed
+
+- `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of the
+  program, nothing is sent anywhere), what the commits say about the code they changed, constants, settings files,
+  scripts and workflows. Questions in German work too. `--max <n>` names more files. Every map reads its files once more
+  after the update.
+- `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
+  names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
+  map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
+  the ten closest files. On 98 questions a right place is in the answer 97 times. On the 30 hard ones about
+  Wisply itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 9.1 s (median) and
+  $0.015, with 6.1.0 the hard ones took 5.2 s and $0.004: it asked one helper.
+- Two helpers (Haiku) now answer a `wisply scout` question at the same time. What they agree on is taken together. A third
+  one checks the first answer against the code of its places meanwhile. Sonnet decides where the two name different
+  places or the third one doubts; it reads both answers, the code of their places and only the names of the rest.
+- Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
+  answer. Before, it only failed.
+- The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,
+  which made the same call 37 % cheaper.
+- `wisply scout` waits for a code map that is slow on a busy PC. Before, an answer that was on its way got lost.
+
 ### Fixed
 
+- Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
+  hangs no longer keeps `wisply scout` waiting for ever.
 - `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
   any more, `token = ...` still is.
 

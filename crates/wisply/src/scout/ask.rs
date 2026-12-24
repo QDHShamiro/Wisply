@@ -45,10 +45,10 @@ message has the question, the files, the first hits of a plain word search, the 
 expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
 All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
 const ANSWERS_FIRST: &str = "You get the question, the names of what a plain word search and a code map find for it, \
-and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of them guessed, or a \
-check doubts them: either can be right, and both can be wrong or have read the question in another way than it is \
-meant. Decide by the code, not by them; a name or a file that fits the question better than their places is worth a \
-look.";
+and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of \
+them guessed, or a check doubts them: either can be right, and both can be wrong or have read the question in another \
+way than it is meant. Decide by the code, not by them; a name or a file that fits the question better than their \
+places is worth a look.";
 /// The rules for the second look at an answer; `doubt` reads its verdict.
 const CHECK: &str = "Another AI asked a question about a code base and a quick helper answered it. You see the \
 question, the answer and the code of its places. Quick helpers often take a place that is only near: the opposite \
