@@ -112,11 +112,11 @@ struct Gait {
 
 const FWD_LEG: V3 = v3(-1.0, 0.0, 0.0); // turns -Y toward +Z (a leg or a hanging arm forward)
 
-/// Idle, Walk and Run for a person's rig; empty when the rig is not a human one.
+/// Idle, Walk and Run for a person's rig, or a creature's own clips; empty for anything else.
 pub fn human_clips(skin: &Skin) -> Vec<Clip> {
     let r = Rig { skin };
     if ["Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"].iter().any(|b| r.idx(b).is_none()) {
-        return Vec::new();
+        return crate::creature::clips::clips(skin);
     }
     let gaits = [
         Gait {

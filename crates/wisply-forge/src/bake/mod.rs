@@ -12,7 +12,7 @@ mod bvh;
 mod paint;
 use atlas::{charts, cross2, pack, proj};
 use bvh::Bvh;
-pub use paint::{paint_atlas, paint_atlas_bump};
+pub use paint::{paint_atlas, paint_atlas_bump, paint_atlas_surface};
 
 #[derive(Debug)]
 pub struct Lightmap {

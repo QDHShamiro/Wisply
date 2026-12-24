@@ -1200,8 +1200,8 @@ impl Interp<'_> {
         Ok(())
     }
 
-    /// `creature [name] trex|raptor|longneck|horse|dragon length=12 color=#5d5a3c belly=#c8b98f
-    /// pattern=scales|stripes|spots|plain|coat[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
+    /// `creature [name] trex|raptor|longneck|horse|dragon|dog|cat|cow|bird|triceratops|stegosaurus length=12 color=#5d5a3c belly=#c8b98f
+    /// pattern=scales|stripes|spots|plain|coat|patches|saddle[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
     /// legs=2|4 neck=1 tail=1 leg=1 bulk=1 snout=1 jaw=1 eyes=#d6a020 hornc=#ddd at=x,y,z turn=0`
     fn creature_stmt(&mut self, l: &Line) -> Res<()> {
         use crate::creature::{CreatureSpec, KINDS, PATTERNS, kind_of};

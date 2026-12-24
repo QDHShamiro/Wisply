@@ -57,6 +57,13 @@ fn tris_overlap(a: &[[f32; 2]; 3], b: &[[f32; 2]; 3], eps: f32) -> bool {
 /// Charts of one mesh: (direction label, triangles). Neighbours with the same main direction
 /// grow one chart as long as their projection stays free of overlaps.
 pub(super) fn charts(m: &Mesh) -> Vec<(u8, Vec<u32>)> {
+    charts_cut(m, false)
+}
+
+/// [`charts`]; with `even` for a smooth organic skin: directions follow the normals averaged over
+/// the neighbours (no confetti of one-triangle charts) and no chart grows longer than a seventh of
+/// the model, so one long flank does not set the texel size of the whole atlas.
+pub(super) fn charts_cut(m: &Mesh, even: bool) -> Vec<(u8, Vec<u32>)> {
     let nt = m.idx.len() / 3;
     let tri = |t: usize| [m.idx[t * 3] as usize, m.idx[t * 3 + 1] as usize, m.idx[t * 3 + 2] as usize];
     let mut weld: HashMap<[i32; 3], u32> = HashMap::new();
@@ -81,6 +88,16 @@ pub(super) fn charts(m: &Mesh) -> Vec<(u8, Vec<u32>)> {
         }
     }
     let cell = (h / nt.max(1) as f32).max(1e-4);
+    let mut limit = f32::INFINITY;
+    if even {
+        smooth_labels(m, &wid, &edges, &mut labels);
+        let (mut lo, mut hi) = (V3::splat(f32::MAX), V3::splat(f32::MIN));
+        for p in &m.pos {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        limit = ((hi - lo).max_elem() / 7.0).max(4.0 * cell);
+    }
     let mut done = vec![false; nt];
     let mut seen = vec![u32::MAX; nt];
     let mut out = Vec::new();
@@ -94,6 +111,7 @@ pub(super) fn charts(m: &Mesh) -> Vec<(u8, Vec<u32>)> {
         let mut list = Vec::new();
         let mut queue = std::collections::VecDeque::from([seed as u32]);
         seen[seed] = ci;
+        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
         while let Some(t) = queue.pop_front() {
             let t = t as usize;
             let vs = tri(t);
@@ -128,6 +146,11 @@ pub(super) fn charts(m: &Mesh) -> Vec<(u8, Vec<u32>)> {
             if hit {
                 continue;
             }
+            let (low2, high2) = ([low[0].min(lo[0]), low[1].min(lo[1])], [high[0].max(hi[0]), high[1].max(hi[1])]);
+            if !list.is_empty() && (high2[0] - low2[0]).max(high2[1] - low2[1]) > limit {
+                continue;
+            }
+            (low, high) = (low2, high2);
             done[t] = true;
             list.push(t as u32);
             for x in c0.0..=c1.0 {
@@ -149,6 +172,40 @@ pub(super) fn charts(m: &Mesh) -> Vec<(u8, Vec<u32>)> {
         out.push((lab, list));
     }
     out
+}
+
+/// Relabel every triangle by the normal averaged over its surroundings, unless that direction
+/// would see the triangle nearly edge-on.
+fn smooth_labels(m: &Mesh, wid: &[u32], edges: &HashMap<(u32, u32), Vec<u32>>, labels: &mut [u8]) {
+    let nt = labels.len();
+    let face: Vec<V3> = (0..nt)
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| m.pos[m.idx[t * 3 + k] as usize]);
+            (b - a).cross(c - a)
+        })
+        .collect();
+    let mut avg = face.clone();
+    for _ in 0..6 {
+        let was = avg.clone();
+        for t in 0..nt {
+            for k in 0..3 {
+                let (u, v) = (wid[m.idx[t * 3 + k] as usize], wid[m.idx[t * 3 + (k + 1) % 3] as usize]);
+                for &o in &edges[&(u.min(v), u.max(v))] {
+                    if o as usize != t {
+                        avg[t] += was[o as usize];
+                    }
+                }
+            }
+        }
+    }
+    for t in 0..nt {
+        let lab = label_of(avg[t]);
+        let n = face[t];
+        let axis = [n.x, -n.x, n.y, -n.y, n.z, -n.z][lab as usize];
+        if axis > 0.3 * n.len() {
+            labels[t] = lab;
+        }
+    }
 }
 
 /// Shelf-pack rectangles (`w`×`h` texels each, padding included) into `res`×`res`.
