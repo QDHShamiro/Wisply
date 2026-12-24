@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 ## [6.1.1] - 2026-12-23
 
@@ -137,6 +142,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
+- The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
+  back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
+  Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
+  316 MB after 200 seconds; a page is back in 0.5 to 1.7 seconds.
 - `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
   `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
