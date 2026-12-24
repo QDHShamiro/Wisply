@@ -176,7 +176,7 @@ fn yields(playing: bool, asked: bool, left: usize) -> bool {
 fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
     let ending = Ending(job);
     job.empty(!wisply_code::mapped(home, root));
-    let playing = !game::running().is_empty();
+    let playing = !if asked { game::playing() } else { game::running() }.is_empty();
     if yields(playing, asked, 0) {
         behind();
     }

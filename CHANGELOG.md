@@ -46,6 +46,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply code <name>` finds a name that was written a moment ago. For three seconds after a question it said "nothing named".
+- A film in full screen no longer slows down what you ask for: the first question about a big project, `wisply slop`,
+  `wisply secure` and the token page worked as if a game ran. `wisply secure fix` no longer waits for the film to end.
 - `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it
   works like `watch`. It used to stop with "needs the ref of a video".
 - `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.

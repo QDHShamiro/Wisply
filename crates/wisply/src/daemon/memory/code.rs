@@ -76,6 +76,17 @@ fn needs_files(c: &Call) -> bool {
     matches!(c.pos.first().map(|p| p.to_lowercase()).as_deref(), Some("body" | "impact")) || c.pos.is_empty()
 }
 
+/// Whether the map as it is leaves the question open: the name can stand in a file that was changed a moment ago.
+fn missed(home: &Path, root: &Path, c: &Call) -> bool {
+    let name = match c.pos.as_slice() {
+        [name] if !name.trim().contains(' ') => name.trim(),
+        [sub, name] if sub.eq_ignore_ascii_case("callers") => name,
+        _ => return false,
+    };
+    wisply_code::mapped(home, root)
+        && with_index(home, root, |index| index.knows(name).map_err(|e| e.to_string())).is_ok_and(|known| !known)
+}
+
 fn roots_file(home: &Path) -> PathBuf {
     home.join("code").join(ROOTS)
 }
@@ -190,7 +201,8 @@ pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if !fresh.used {
         used(&d.home, &root);
     }
-    let asked = maps::ask(&d.home, &root, !fresh.checked || needs_files(c));
+    let look = !fresh.checked || needs_files(c) || missed(&d.home, &root, c);
+    let asked = maps::ask(&d.home, &root, look);
     if let Some(state) = asked.ready() {
         return say(d, ctx, c, &root, &told, &state).map(Out::Text);
     }

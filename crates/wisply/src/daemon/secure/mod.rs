@@ -85,7 +85,7 @@ pub(super) fn closed_game() -> Result<(), Fail> {
     if std::env::var_os("WISPLY_SECURE_ANY_TIME").is_some() {
         return Ok(());
     }
-    let playing = game::running();
+    let playing = game::playing();
     if playing.is_empty() {
         return Ok(());
     }

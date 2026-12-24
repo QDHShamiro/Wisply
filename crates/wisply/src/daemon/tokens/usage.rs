@@ -217,7 +217,7 @@ pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
         wanted.push(key);
     }
     let changed = gone || !todo.is_empty();
-    cache.extend(read_all(todo, if game::running().is_empty() { THREADS } else { 1 }));
+    cache.extend(read_all(todo, if game::playing().is_empty() { THREADS } else { 1 }));
     let mut out = Usage::default();
     for f in wanted.iter().filter_map(|key| cache.get(key)) {
         for (into, from_file) in [(&mut out.main, &f.main), (&mut out.advisor, &f.advisor)] {

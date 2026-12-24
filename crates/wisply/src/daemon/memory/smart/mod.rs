@@ -107,7 +107,7 @@ pub fn board(d: &Daemon) -> Value {
     if now.saturating_sub(at) > STALE_S && !COUNTING.load(Ordering::Acquire) {
         let home = d.home.clone();
         let _ = thread::Builder::new().name("smart-now".into()).spawn(move || {
-            if !game::running().is_empty() {
+            if !game::playing().is_empty() {
                 behind();
             }
             count(&home);
