@@ -36,9 +36,19 @@ pub fn marks(home: &Path, sid: &str) -> PathBuf {
     folder(home).join("changed").join(format!("{:016x}", crate::hook::fnv(&[sid])))
 }
 
-/// The nearest folder above a path that has tests.
+/// The path behind links, for example `/private/tmp/x` for `/tmp/x` on a Mac. A file that is gone counts by its folder.
+fn real(path: &Path) -> Option<PathBuf> {
+    let found = path.ancestors().find_map(|p| fs::canonicalize(p).ok())?;
+    let text = found.to_string_lossy();
+    Some(text.strip_prefix(r"\\?\").map_or_else(|| found.clone(), PathBuf::from))
+}
+
+/// The nearest folder above a path that has tests. They are kept under the folder a program really runs in, while
+/// Claude Code may name a link to it.
 pub fn tested(home: &Path, path: &Path) -> Option<PathBuf> {
-    path.ancestors().find(|p| p.parent().is_some() && place(home, p).is_dir()).map(Path::to_path_buf)
+    let by =
+        |path: &Path| path.ancestors().find(|p| p.parent().is_some() && place(home, p).is_dir()).map(Path::to_path_buf);
+    by(path).or_else(|| by(&real(path)?))
 }
 
 fn changed(event: &Value) -> Option<PathBuf> {
@@ -126,6 +136,21 @@ mod tests {
         assert!(stop(&home, &json!({"hook_event_name": "Stop", "session_id": "s2"})).is_none());
         assert!(stop(&home, &json!({"hook_event_name": "SubagentStop", "session_id": "s1"})).is_none());
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_named_by_a_link_is_the_same_project() {
+        let base = env::temp_dir().join(format!("wisply-webmark-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("real/shop/src")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let (home, shop) = (base.join("home"), fs::canonicalize(base.join("real/shop")).unwrap());
+        fs::create_dir_all(place(&home, &shop)).unwrap();
+        assert_eq!(tested(&home, &base.join("link/shop/src")), Some(shop.clone()));
+        assert_eq!(tested(&home, &base.join("link/shop/src/gone.ts")), Some(shop));
+        assert_eq!(tested(&home, &base.join("link/other")), None);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
