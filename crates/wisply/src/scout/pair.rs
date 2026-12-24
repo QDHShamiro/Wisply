@@ -1,38 +1,56 @@
-//! Two cheap helpers answer the same question side by side. A place both name is right nearly always, and what only one
-//! of them found is added. Where they differ the question can be read in two ways or its place is hard to see, and where
-//! an answer speaks of a file nobody opened it is a guess. Both can also take the same place that is only near, so a
-//! third one looks whether the code does what the question asks. In doubt a stronger helper decides, with both answers
-//! and their code before it: that costs ten times as much, and not many questions need it.
+//! Two cheap helpers answer the same question side by side. The first answer that names its places, misses nothing and
+//! does not guess goes to a third one, which looks whether the code does what the question asks. When it fits, that is
+//! the answer and the others stop. In doubt the second answer gets the same look, and when that settles nothing a
+//! stronger helper decides, with both answers and their code before it: that costs ten times as much, and not many
+//! questions need it. Without that look a place both name is right nearly always, and what only one of them found is
+//! added.
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use super::ask::{self, Check, Quest, Talked};
+use super::ask::{self, CHEAP, Check, Quest, STRONG, Talked, Verdict};
 use super::check::{self, PLACES_MAX, Said};
 use super::search::Search;
-use crate::job::helper::Seen;
 
-const CHEAP: &str = "haiku";
-const STRONG: &str = "sonnet";
 /// Of so many places, the most important ones first, one has to be the same.
 const FIRST: usize = 2;
-/// Of each answer the stronger helper gets the code of so many places.
+/// Of each answer the others get the code of so many places.
 const JUDGED: usize = 4;
 const JUDGED_LINES: usize = 80;
 /// How a helper names code it did not read as missing, against its rules.
 const UNREAD: [&str; 4] = ["not read", "not shown", "not seen", "unread"];
-/// The helper for the second look starts when the others have started, so they do not fight for the processor. No answer
-/// comes before that.
+/// The helper for the second look comes with the first answer, or after this time: when none stood ready the others
+/// have started by then, so they do not fight for the processor.
 const CHECK_AFTER: Duration = Duration::from_millis(2_200);
 
 pub struct Pair {
     pub said: Said,
-    pub seen: Seen,
     pub search: Search,
     /// The helpers that answered, as the last line of the reply names them.
     pub model: String,
 }
+
+/// What one helper found, checked against the files.
+struct Found {
+    said: Said,
+    talked: Talked,
+    /// It speaks of a file nobody opened.
+    guessed: bool,
+}
+
+impl Found {
+    /// Worth a second look; anything else needs the other answer first.
+    fn good(&self) -> bool {
+        self.said.whole() && !self.guessed
+    }
+
+    fn alone(self) -> Pair {
+        Pair { said: self.said, search: self.talked.search, model: CHEAP.into() }
+    }
+}
+
+type Reply = Result<Option<Found>, String>;
 
 fn same(one: &check::Place, two: &check::Place) -> bool {
     one.path == two.path && one.start <= two.end && two.start <= one.end
@@ -62,17 +80,6 @@ fn merged(one: Said, two: Said) -> Said {
     said
 }
 
-fn sum(mut all: Seen, one: &Seen) -> Seen {
-    all.steps += one.steps;
-    all.turns += one.turns;
-    all.cost += one.cost;
-    all.input += one.input;
-    all.written += one.written;
-    all.read += one.read;
-    all.output += one.output;
-    all
-}
-
 /// The code of the first places of both answers.
 fn code_of(answers: [&Said; 2], search: &mut Search) -> String {
     let mut asked: Vec<&check::Place> = Vec::new();
@@ -92,86 +99,92 @@ fn code_of(answers: [&Said; 2], search: &mut Search) -> String {
 
 /// What the stronger helper starts with: what the first one had at the beginning, by name, both answers with their code,
 /// and why they are doubted.
-fn to_judge(brief: &str, answers: [&str; 2], doubt: &str, code: &str) -> String {
+fn to_judge(brief: &str, answers: [&str; 2], doubts: &[Option<String>; 2], code: &str) -> String {
     let part = |head: &str, text: &str| if text.is_empty() { String::new() } else { format!("\n\n{head}\n{text}") };
-    let (doubt, code) = (part("A check doubts the first answer:", doubt), part("Code of their places:", code));
+    let doubt = |which: &str, why: &Option<String>| {
+        part(&format!("A check doubts the {which} answer:"), why.as_deref().unwrap_or_default())
+    };
+    let doubts = [doubt("first", &doubts[0]), doubt("second", &doubts[1])].concat();
     let [one, two] = answers.map(str::trim);
-    format!("{brief}\n\nThe first helper said:\n{one}\n\nThe second helper said:\n{two}{doubt}{code}")
+    let code = part("Code of their places:", code);
+    format!("{brief}\n\nThe first helper said:\n{one}\n\nThe second helper said:\n{two}{doubts}{code}")
 }
 
-type Answer = Result<Option<(Said, Talked)>, String>;
-
-/// Starts the second look at an answer that could be taken.
-fn look_at(check: &Check, quest: &Quest, said: &Said, talked: &mut Talked) {
-    let places = said.places.iter().take(JUDGED);
-    let code: Vec<String> = places.filter_map(|p| talked.search.excerpt(&p.path, p.start, p.end)).collect();
-    check.ask(quest.question, &talked.seen.answer, &code.join("\n\n"));
+fn find(quest: &Quest, words: bool) -> Reply {
+    let Some(talked) = ask::converse(quest, words)? else { return Ok(None) };
+    let said = check::verify(&talked.answer, &quest.place.root, Some(&talked.search));
+    let guessed = talked.search.unread(&said.answer);
+    Ok(Some(Found { said, talked, guessed }))
 }
 
-/// Asks both helpers and, where they differ, guess or are doubted, the stronger one; `Ok(None)` when none of them gave
-/// an answer this way.
-pub(super) fn run(quest: &Quest) -> Result<Option<Pair>, String> {
-    let checked = |answer: &str, search: &Search| check::verify(answer, &quest.place.root, Some(search));
-    let one = || -> Answer {
-        let talked = ask::converse(quest, CHEAP)?;
-        Ok(talked.map(|talked| (checked(&talked.seen.answer, &talked.search), talked)))
-    };
-    // The answer that comes first is looked at while the other helper still works.
-    let (first, second, check) = thread::scope(|s| {
-        let (tell, told) = mpsc::channel::<Answer>();
-        for _ in 0..2 {
-            let tell = tell.clone();
-            s.spawn(move || tell.send(one()).is_ok());
-        }
-        drop(tell);
-        let none = || Err("a helper thread stopped".to_string());
-        let early = told.recv_timeout(CHECK_AFTER);
-        let check = Check::start(quest, CHEAP);
-        let mut first = early.or_else(|_| told.recv()).unwrap_or_else(|_| none());
-        if let (Ok(Some((said, talked))), Some(check)) = (&mut first, &check) {
-            look_at(check, quest, said, talked);
-        }
-        (first, told.recv().unwrap_or_else(|_| none()), check)
-    });
-    let ((one, first), (two, second)) = match (first, second) {
-        (Ok(Some(first)), Ok(Some(second))) => (first, second),
-        (first, second) => {
-            if let Some(check) = check {
-                check.drop_it();
+/// Starts both helpers. Nobody waits for the one that is not needed, so their threads stand on their own.
+fn both(quest: &Arc<Quest>) -> mpsc::Receiver<Reply> {
+    let (tell, told) = mpsc::channel();
+    // Only to measure: one of them without the round for other words.
+    let direct = std::env::var_os("WISPLY_SCOUT_DIRECT").is_some();
+    for words in [true, !direct] {
+        let (quest, tell) = (Arc::clone(quest), tell.clone());
+        thread::spawn(move || tell.send(find(&quest, words)).is_ok());
+    }
+    told
+}
+
+/// Whether the code of the answer does what the question asks.
+fn look_at(check: Option<&mut Check>, quest: &Quest, found: &mut Found) -> Verdict {
+    let Some(check) = check else { return Verdict::Open };
+    let search = &mut found.talked.search;
+    let places = found.said.places.iter().take(JUDGED);
+    let code: Vec<String> = places.filter_map(|p| search.excerpt(&p.path, p.start, p.end)).collect();
+    check.ask(&quest.question, &found.talked.answer, &code.join("\n\n"), quest.until)
+}
+
+/// Asks the helpers until one answer holds; `Ok(None)` when none of them gave an answer this way. Who still works then
+/// is stopped by `Quest::end`.
+pub(super) fn run(quest: &Arc<Quest>) -> Result<Option<Pair>, String> {
+    let told = both(quest);
+    let next = || told.recv().unwrap_or_else(|_| Err("a helper thread stopped".to_string()));
+    let early = told.recv_timeout(CHECK_AFTER);
+    let mut check = Check::start(quest);
+    let first = early.unwrap_or_else(|_| next());
+    let mut doubts = [None, None];
+    let first = match first {
+        // The other helper still works while this one is looked at.
+        Ok(Some(mut found)) if found.good() => match look_at(check.as_mut(), quest, &mut found) {
+            Verdict::Fits => return Ok(Some(found.alone())),
+            Verdict::Doubt(why) => {
+                doubts[0] = Some(why);
+                Ok(Some(found))
             }
-            return match (first, second) {
-                (Ok(Some((said, Talked { seen, search, .. }))), _)
-                | (_, Ok(Some((said, Talked { seen, search, .. })))) => {
-                    Ok(Some(Pair { said, seen, search, model: CHEAP.into() }))
-                }
-                (Err(why), _) | (_, Err(why)) => Err(why),
-                _ => Ok(None),
-            };
+            Verdict::Open => Ok(Some(found)),
+        },
+        other => other,
+    };
+    let (one, mut two) = match (first, next()) {
+        (Ok(Some(one)), Ok(Some(two))) => (one, two),
+        (Ok(Some(found)), _) | (_, Ok(Some(found))) => return Ok(Some(found.alone())),
+        (Err(why), _) | (_, Err(why)) => return Err(why),
+        _ => return Ok(None),
+    };
+    let agreed = agree(&one.said, &two.said);
+    if two.good() && (!one.good() || (doubts[0].is_some() && !agreed)) {
+        match look_at(check.as_mut(), quest, &mut two) {
+            Verdict::Fits => return Ok(Some(two.alone())),
+            Verdict::Doubt(why) => doubts[1] = Some(why),
+            Verdict::Open => {}
         }
-    };
-    let guessed = first.search.unread(&one.answer) || second.search.unread(&two.answer);
-    let open = guessed || !agree(&one, &two);
-    let (doubt, cost) = match check {
-        Some(check) if open => (None, check.drop_it()),
-        Some(check) => check.doubt(quest.until),
-        None => (None, Seen::default()),
-    };
-    let seen = sum(sum(first.seen.clone(), &second.seen), &cost);
-    if (open || doubt.is_some())
-        && let Some(mut search) = quest.search()
-    {
-        let code = code_of([&one, &two], &mut search);
-        let answers = [first.seen.answer.as_str(), &second.seen.answer];
-        let told = to_judge(&first.brief, answers, &doubt.unwrap_or_default(), &code);
-        if let Ok(Some((judged, search))) = ask::judge(quest, STRONG, &told, search) {
-            let said = checked(&judged.answer, &search);
+    }
+    let open = one.guessed || two.guessed || !agreed || doubts.iter().any(Option::is_some);
+    if open && let Some(mut search) = quest.search() {
+        let code = code_of([&one.said, &two.said], &mut search);
+        let told = to_judge(&one.talked.brief, [&one.talked.answer, &two.talked.answer], &doubts, &code);
+        if let Ok(Some((answer, search))) = ask::judge(quest, &told, search) {
+            let said = check::verify(&answer, &quest.place.root, Some(&search));
             if !said.places.is_empty() {
-                let model = format!("{CHEAP} + {STRONG}");
-                return Ok(Some(Pair { said, seen: sum(seen, &judged), search, model }));
+                return Ok(Some(Pair { said, search, model: format!("{CHEAP} + {STRONG}") }));
             }
         }
     }
-    Ok(Some(Pair { said: merged(one, two), seen, search: first.search, model: CHEAP.into() }))
+    Ok(Some(Pair { said: merged(one.said, two.said), search: one.talked.search, model: CHEAP.into() }))
 }
 
 #[cfg(test)]
@@ -214,13 +227,16 @@ mod tests {
         let code = code_of([&one, &two], &mut search);
         assert_eq!((code.matches("let mode = 755;").count(), code.matches("let old = 7;").count()), (1, 1), "{code}");
         assert!(!search.unread("a.rs"), "it was shown now");
-        let told = to_judge("Question: q", ["ANSWER: x\n", "ANSWER: y"], "", &code);
+        let told = to_judge("Question: q", ["ANSWER: x\n", "ANSWER: y"], &[None, None], &code);
         assert!(
             told.starts_with("Question: q\n\nThe first helper said:\nANSWER: x\n\nThe second helper said:\nANSWER: y")
         );
         assert!(told.contains("ANSWER: y\n\nCode of their places:\n== a.rs:1-4\n"), "{told}");
-        let told = to_judge("Question: q", ["ANSWER: x", "ANSWER: y"], "it reads", "");
+        let doubt = |why: &str| Some(why.to_string());
+        let told = to_judge("Question: q", ["ANSWER: x", "ANSWER: y"], &[doubt("it reads"), None], "");
         assert!(told.ends_with("ANSWER: y\n\nA check doubts the first answer:\nit reads"), "{told}");
+        let told = to_judge("Question: q", ["ANSWER: x", "ANSWER: y"], &[None, doubt("it writes")], "");
+        assert!(told.ends_with("ANSWER: y\n\nA check doubts the second answer:\nit writes"), "{told}");
         let excerpt = search.excerpt("b.rs", 2, 2).unwrap();
         assert!(excerpt.starts_with("== b.rs:1-4\n") && excerpt.contains("let old = 7;"), "{excerpt}");
         assert_eq!(search.excerpt("c.rs", 1, 2), None);

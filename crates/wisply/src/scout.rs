@@ -1,8 +1,9 @@
 //! `wisply scout "<question>"`: finds where and how something is done in the code in one call, so the
 //! calling AI skips a chain of grep and read round trips. In order: the kept answer while its files are
 //! unchanged, the code map for a one-name "where is X", else cheap helpers: Haiku twice, each reads what Wisply's own
-//! search finds, and Sonnet where the two differ. Codex searches by itself, read-only. The places and key lines are
-//! checked against the files before they go back, together with the code of the first place and the lines that call it.
+//! search finds, a third look at the first answer, and Sonnet where that doubts it. While somebody works on code they
+//! stand `ready` in the daemon. Codex searches by itself, read-only. The places and key lines are checked against the
+//! files before they go back, together with the code of the first place and the lines that call it.
 
 mod around;
 mod ask;
@@ -11,6 +12,7 @@ mod flash;
 mod memory;
 mod pair;
 mod place;
+pub(crate) mod ready;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -217,11 +219,14 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return show(&check::render(&said, "(scout: code map, no AI)"));
         }
     }
-    let hints = || {
-        let until = flash::until();
-        let mut map = flash::exact(home, &root, &names, until);
-        map.near = flash::near(home, &root, &ask.question, until);
-        flash::hints(&map)
+    let hints = {
+        let (home, root, question) = (home.to_path_buf(), root.clone(), ask.question.clone());
+        move || {
+            let until = flash::until();
+            let mut map = flash::exact(&home, &root, &names, until);
+            map.near = flash::near(&home, &root, &question, until);
+            flash::hints(&map)
+        }
     };
     let got = match ask::run(home, &place, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,

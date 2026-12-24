@@ -1,11 +1,12 @@
 //! One run of the cheap helper. On Haiku it has no tools: Wisply searches the code (`search`) and sends the
-//! functions that hit, the helper names what else it wants to see and then the places. Codex, and Haiku where
-//! there is nothing to search or the talk ends without an answer, search by themselves, read-only.
+//! functions that hit, the helper names what else it wants to see and then the places. It is one that stood `ready` in
+//! the daemon, or it starts now. Codex, and Haiku where there is nothing to search or the talk ends without an answer,
+//! search by themselves, read-only.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,10 +16,13 @@ use super::check::{self, Said};
 use super::flash;
 use super::pair::{self, Pair};
 use super::place::Place;
+use super::ready::{self, Role};
 use super::search::{Found, LINES_MAX, Search, by_name};
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
 
+pub(super) const CHEAP: &str = "haiku";
+pub(super) const STRONG: &str = "sonnet";
 const BUDGET_USD: &str = "0.3";
 const TOOLS: &str = "Read,Glob,Grep";
 const POLL: Duration = Duration::from_millis(100);
@@ -35,8 +39,11 @@ const NAMES_WAIT: Duration = Duration::from_millis(600);
 /// A second look that takes longer is not waited for.
 const CHECK_WAIT: Duration = Duration::from_secs(8);
 
-/// The rules for a helper that talks with `search`: this, how it starts, and the rest; the answer shape is what
-/// `check::verify` reads.
+/// A helper without tools starts with this alone, so one that is ready can do any of the work.
+const NEUTRAL: &str = "You work for a program that searches code for another AI. The first message gives you your \
+rules and your task. You have no tools.";
+/// The rules for a helper that talks with `search`: this, how it starts, when it answers, and the rest; the answer shape
+/// is what `check::verify` reads.
 const SCOUT: &str = "You are a code scout: another AI asked a question about a code base, you name the exact \
 places that answer it. You have no tools. A search engine works for you and shows code as \"== path:start-end\" \
 with numbered lines.";
@@ -44,6 +51,9 @@ const WORDS_FIRST: &str = "First you get the question and say it in other words,
 message has the question, the files, the first hits of a plain word search, the functions that hold the words you \
 expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
 All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
+const CODE_FIRST: &str = "You get the question, the files, the first hits of a plain word search and what a code map \
+finds closest in meaning: the code of its best places and the names of more. All of it can be wrong or incomplete; a \
+name or a file that fits the question is worth a look.";
 const ANSWERS_FIRST: &str = "You get the question, the names of what a plain word search and a code map find for it, \
 and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of \
 them guessed, or a check doubts them: either can be right, and both can be wrong or have read the question in another \
@@ -59,9 +69,11 @@ shown does exactly that.
 Reply with two lines, nothing else:
 ASKED: <what exactly is asked for, at most 12 words>
 VERDICT: FITS or DOUBT, then at most 10 words why";
-const TALK: &str =
-    "When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK: and 4 to 12 lines, \
-nothing else, each line one of
+/// Another look costs a second, and a wrong answer is found by the check.
+const SOON: &str = "Most of the time the code that answers the question is already shown: then answer at once, a check \
+follows. Only when no shown function does what is asked, reply with LOOK:";
+const SURE: &str = "When the code that decides the answer is in front of you, answer. Otherwise reply with LOOK:";
+const TALK: &str = "and 4 to 12 lines, nothing else, each line one of
 - a short case-insensitive regex for text the code itself would contain: function names, constants, error texts, \
 config keys the way a programmer of this project would write them, several variants, the most telling first, no \
 everyday words
@@ -70,16 +82,17 @@ everyday words
 - ask: what the code does, in other words than the question (the code map finds it by meaning)
 Ask for everything you may need at once; at most 3 times.
 
-Answer in exactly this format:
-ANSWER: <1-2 sentences that answer the question with the real values>
+Answer in exactly this format, short, nothing before or after it:
+ANSWER: <one sentence with the real values, max 25 words>
 PLACES:
-<path>:<start>-<end>  <what is there, max 10 words>
-(1 to 5 places, whole range for a function. When the question asks when, how often, from what limit or on what \
-condition something happens, the first place is the one that decides, before the function that does the work)
-KEY LINES:
-<path>:<line>
-(the 1 to 6 lines that prove the answer, numbers only)
+<file>:<start>-<end>  <what is there, max 6 words>
+KEY LINES: <line>, <line>
 MISSING: none
+
+<file> is the end of its path, folder and name: memory/code.rs. 1 to 3 places, the whole range for a function, first the \
+one that does what is asked. When the question asks when, how often, from what limit or on what condition something \
+happens, the first place is the one that decides, before the function that does the work. KEY LINES are 1 to 4 line \
+numbers of the first place that prove the answer.
 
 Only lines you saw; a wrong place is worse than a missing one. Look for every part of the question that has no \
 place yet before you answer. MISSING is only for a part you looked for and did not find; function bodies, callers or \
@@ -229,57 +242,79 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
     tell
 }
 
-/// How the helper works: it talks with `search`, or it has tools to search with.
+/// What a helper without tools does; Wisply shows it the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Way {
-    /// Talks with Wisply's search and has no tools; the model it runs on.
-    Talk(&'static str),
-    /// The same, but it starts with two answers instead of the question in other words.
-    Judge(&'static str),
-    /// Says whether an answer fits its question, in one reply.
-    Check(&'static str),
-    Tools,
-    Codex,
+    /// Says the question in other words first, then finds the places.
+    Words,
+    /// Finds the places at once.
+    Code,
+    /// Finds them with the answers of two others before it.
+    Judge,
+    /// Says whether an answer fits its question.
+    Check,
 }
 
 impl Way {
-    fn by(self) -> &'static str {
-        if self == Self::Codex { "codex" } else { "claude" }
+    fn role(self) -> Role {
+        match self {
+            Self::Words | Self::Code => Role::Talk,
+            Self::Judge => Role::Judge,
+            Self::Check => Role::Check,
+        }
     }
 
-    /// The model and its rules, for one that has no tools.
-    fn talks(self) -> Option<(&'static str, String)> {
-        match self {
-            Self::Talk(model) => Some((model, format!("{SCOUT}\n\n{WORDS_FIRST}\n{TALK}"))),
-            Self::Judge(model) => Some((model, format!("{SCOUT}\n\n{ANSWERS_FIRST}\n{TALK}"))),
-            Self::Check(model) => Some((model, CHECK.to_string())),
-            Self::Tools | Self::Codex => None,
-        }
+    /// Its first message: the rules and what it starts with.
+    fn opens(self, text: &str) -> String {
+        let (first, when) = match self {
+            Self::Words => (WORDS_FIRST, SOON),
+            Self::Code => (CODE_FIRST, SOON),
+            Self::Judge => (ANSWERS_FIRST, SURE),
+            Self::Check => return format!("{CHECK}\n\n{text}"),
+        };
+        format!("{SCOUT}\n\n{first}\n{when} {TALK}\n\n{text}")
     }
 }
 
-fn command(way: Way, exe: &Path, root: &Path) -> Command {
+fn claude(exe: &Path, model: &str) -> Command {
     let mut cmd = Command::new(exe);
-    if way == Way::Codex {
-        cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"])
-            .args(["-c", "model_reasoning_effort=\"low\"", "-C"])
-            .arg(root)
-            .arg("-");
-        return cmd;
-    }
-    let talks = way.talks();
-    let model = talks.as_ref().map_or("haiku", |(model, _)| *model);
     cmd.args(["-p", "--model", model, "--effort", "low", "--output-format", "stream-json", "--verbose"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET_USD]);
-    if let Some((_, rules)) = talks {
-        cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt"]);
-        cmd.arg(rules);
-        cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
-    } else {
-        cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
-            .args(["--system-prompt", RULES]);
+    helper::clean_env(&mut cmd, "scout");
+    cmd.env("WISPLY_SCOUT", "1");
+    cmd
+}
+
+/// A helper without tools. It runs outside of the project, so it loads nothing but its rules.
+pub(super) fn talker(home: &Path, exe: &Path, model: &str) -> Command {
+    let mut cmd = claude(exe, model);
+    cmd.args(["--input-format", "stream-json", "--setting-sources", "", "--tools", "", "--system-prompt", NEUTRAL]);
+    cmd.env("MAX_THINKING_TOKENS", "0").env_remove("CLAUDE_CODE_EFFORT_LEVEL");
+    let own = home.join("scout");
+    if std::fs::create_dir_all(&own).is_ok() {
+        cmd.current_dir(own);
     }
+    cmd
+}
+
+/// A helper that searches by itself.
+fn searcher(by: &str, exe: &Path, root: &Path) -> Command {
+    if by != "codex" {
+        let mut cmd = claude(exe, CHEAP);
+        cmd.args(["--setting-sources", "project", "--tools", TOOLS, "--allowedTools", TOOLS])
+            .args(["--system-prompt", RULES])
+            .current_dir(root);
+        return cmd;
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"])
+        .args(["-c", "model_reasoning_effort=\"low\"", "-C"])
+        .arg(root)
+        .arg("-")
+        .current_dir(root);
+    helper::clean_env(&mut cmd, "scout");
+    cmd.env("WISPLY_SCOUT", "1");
     cmd
 }
 
@@ -287,8 +322,41 @@ fn last_line(text: &str) -> String {
     text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().chars().take(ERR_CHARS).collect()
 }
 
+/// A running helper that anybody may stop.
+struct Body {
+    runs: Runs,
+    stopped: Once,
+}
+
+enum Runs {
+    Here(Mutex<Child>),
+    /// In the daemon, by its number there.
+    Ready(PathBuf, u64),
+}
+
+impl Body {
+    fn new(runs: Runs) -> Arc<Self> {
+        Arc::new(Self { runs, stopped: Once::new() })
+    }
+
+    /// It waits for the next message, so it is stopped before it starts to tidy up.
+    fn stop(&self) {
+        self.stopped.call_once(|| match &self.runs {
+            Runs::Here(child) => {
+                let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+                if cfg!(unix) {
+                    shell::kill_tree(child.id());
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Runs::Ready(home, id) => ready::give_back(home, *id),
+        });
+    }
+}
+
 struct Live {
-    child: Child,
+    body: Arc<Body>,
     input: Option<mpsc::Sender<String>>,
     seen: Arc<Mutex<Seen>>,
     err: Arc<Mutex<String>>,
@@ -307,21 +375,21 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>, sent: mpsc::Sender<()>, wor
     });
 }
 
-/// Starts the helper; one that talks runs outside of the project, so it loads nothing but its rules.
-fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Result<Live, String> {
-    let mut cmd = command(way, exe, root);
-    helper::clean_env(&mut cmd, "scout");
-    cmd.env("WISPLY_SCOUT", "1");
-    let own = home.join("scout");
-    let talks = way.talks().is_some() && std::fs::create_dir_all(&own).is_ok();
-    cmd.current_dir(if talks { &own } else { root })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+/// Takes one event of the helper; the reply when it is one.
+fn heard(seen: &Mutex<Seen>, event: &Value) -> Option<String> {
+    let mut seen = seen.lock().ok()?;
+    helper::read_event(&mut seen, event);
+    (event["type"] == "result").then(|| seen.answer.clone())
+}
+
+/// Starts a helper that gets `first` at once.
+fn launch(mut cmd: Command, first: String) -> Result<Live, String> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     crate::v2::hide(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("could not start {} ({e})", exe.display()))?;
+    let exe = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {exe} ({e})"))?;
     let input = child.stdin.take().map(|pipe| feed(pipe, first));
     let (seen, err) = (Arc::new(Mutex::new(Seen::default())), Arc::new(Mutex::new(String::new())));
     let (sent, done) = mpsc::channel::<()>();
@@ -329,11 +397,9 @@ fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Resul
     let to = Arc::clone(&seen);
     reader(child.stdout.take(), sent.clone(), move |out| {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let (Ok(event), Ok(mut seen)) = (serde_json::from_str::<Value>(&line), to.lock()) {
-                helper::read_event(&mut seen, &event);
-                if event["type"] == "result" {
-                    let _ = tell.send(seen.answer.clone());
-                }
+            let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(reply) = heard(&to, &event) {
+                let _ = tell.send(reply);
             }
         }
     });
@@ -345,12 +411,55 @@ fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Resul
             *e = text;
         }
     });
-    Ok(Live { child, input, seen, err, told, done })
+    Ok(Live { body: Body::new(Runs::Here(Mutex::new(child))), input, seen, err, told, done })
 }
 
-fn wait(child: &mut Child, deadline: Instant) -> &'static str {
+/// A helper that stood ready in the daemon.
+fn from_daemon(home: &Path, id: u64) -> Live {
+    let (seen, err) = (Arc::new(Mutex::new(Seen::default())), Arc::new(Mutex::new(String::new())));
+    let (input, lines) = mpsc::channel::<String>();
+    let (tell, told) = mpsc::channel::<String>();
+    let (sent, done) = mpsc::channel::<()>();
+    let (home_there, seen_there, err_there) = (home.to_path_buf(), Arc::clone(&seen), Arc::clone(&err));
+    thread::spawn(move || {
+        for line in lines {
+            match ready::say(&home_there, id, &line) {
+                Ok(event) => {
+                    if let Some(reply) = heard(&seen_there, &event) {
+                        let _ = tell.send(reply);
+                    }
+                }
+                Err(why) => {
+                    if let Ok(mut e) = err_there.lock() {
+                        *e = why;
+                    }
+                    break;
+                }
+            }
+        }
+        let _ = sent.send(());
+    });
+    let body = Body::new(Runs::Ready(home.to_path_buf(), id));
+    Live { body, input: Some(input), seen, err, told, done }
+}
+
+/// A helper without tools for this question.
+fn start(quest: &Quest, way: Way) -> Result<Live, String> {
+    let live = match ready::take(&quest.home, way.role()) {
+        Some(id) => from_daemon(&quest.home, id),
+        None => {
+            let model = if way == Way::Judge { STRONG } else { CHEAP };
+            launch(talker(&quest.home, &quest.exe, model), String::new())?
+        }
+    };
+    quest.joined(&live);
+    Ok(live)
+}
+
+fn wait(child: &Mutex<Child>, deadline: Instant) -> &'static str {
     loop {
-        match child.try_wait() {
+        let state = child.lock().unwrap_or_else(PoisonError::into_inner).try_wait();
+        match state {
             Ok(Some(_)) => return "answered",
             Err(_) => return "error",
             Ok(None) if Instant::now() >= deadline => return "time",
@@ -398,21 +507,59 @@ fn talk(
 
 /// One question. What every helper needs for it is looked up once: the closest names, the files, and what the words of
 /// the question hit.
-pub(super) struct Quest<'a> {
-    pub home: &'a Path,
-    pub place: &'a Place,
-    pub exe: &'a Path,
-    pub question: &'a str,
+pub(super) struct Quest {
+    pub home: PathBuf,
+    pub place: Place,
+    pub exe: PathBuf,
+    pub question: String,
     pub until: Instant,
-    hints: &'a (dyn Fn() -> Vec<String> + Sync),
+    hints: Hints,
     near: OnceLock<Vec<String>>,
     search: OnceLock<Option<Search>>,
     hits: OnceLock<Found>,
+    team: Mutex<Team>,
 }
 
-impl Quest<'_> {
+type Hints = Box<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Every helper that works or worked on a question.
+#[derive(Default)]
+struct Team {
+    all: Vec<(Arc<Body>, Arc<Mutex<Seen>>)>,
+    over: bool,
+}
+
+fn sum(mut all: Seen, one: &Seen) -> Seen {
+    all.steps += one.steps;
+    all.turns += one.turns;
+    all.cost += one.cost;
+    all.input += one.input;
+    all.written += one.written;
+    all.read += one.read;
+    all.output += one.output;
+    all
+}
+
+impl Quest {
+    fn joined(&self, live: &Live) {
+        let mut team = self.team.lock().unwrap_or_else(PoisonError::into_inner);
+        team.all.push((Arc::clone(&live.body), Arc::clone(&live.seen)));
+        if team.over {
+            live.body.stop();
+        }
+    }
+
+    /// The answer is there: stops who still works, and says what all of them took.
+    pub fn end(&self) -> Seen {
+        let mut team = self.team.lock().unwrap_or_else(PoisonError::into_inner);
+        team.over = true;
+        team.all.iter().for_each(|(body, _)| body.stop());
+        let seen = |one: &Mutex<Seen>| one.lock().map(|seen| seen.clone()).unwrap_or_default();
+        team.all.iter().fold(Seen::default(), |all, (_, one)| sum(all, &seen(one)))
+    }
+
     fn near(&self) -> Vec<String> {
-        self.near.get_or_init(self.hints).clone()
+        self.near.get_or_init(&self.hints).clone()
     }
 
     /// The search as it is before it has shown anything.
@@ -421,31 +568,33 @@ impl Quest<'_> {
     }
 
     fn hits(&self) -> &Found {
-        self.hits.get_or_init(|| self.search().map(|search| search.find(self.question)).unwrap_or_default())
+        self.hits.get_or_init(|| self.search().map(|search| search.find(&self.question)).unwrap_or_default())
     }
 
     /// What the code map finds for other words.
     fn near_to(&self, words: &str) -> Vec<String> {
-        flash::near(self.home, &self.place.root, words, flash::until())
+        flash::near(&self.home, &self.place.root, words, flash::until())
     }
 }
 
 /// The answer of a helper that talked.
 pub(super) struct Talked {
-    pub seen: Seen,
+    pub answer: String,
     pub search: Search,
     /// The question and all Wisply found before the helper asked for anything, by name.
     pub brief: String,
 }
 
-/// The helper without tools; it says the question in other words while the search and the code map look. `Ok(None)`
-/// when it gave no answer that way and should search by itself.
-pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talked>, String> {
-    let place = quest.place;
-    // It takes a moment to start, and the files are listed meanwhile.
-    let mut live = start(quest.home, &place.root, Way::Talk(model), quest.exe, String::new())?;
+/// Lets a helper without tools find the places. With `words` it first says the question in other words, while the search
+/// and the code map look for its own; the other way is a second faster. `Ok(None)` when it gave no answer that way and
+/// should search by itself.
+pub(super) fn converse(quest: &Quest, words: bool) -> Result<Option<Talked>, String> {
+    let place = &quest.place;
+    let way = if words { Way::Words } else { Way::Code };
+    // It may take a moment to start, and the files are listed meanwhile.
+    let mut live = start(quest, way)?;
     let (Some(mut search), Some(input)) = (quest.search(), live.input.take()) else {
-        stop(&mut live.child);
+        live.body.stop();
         return Ok(None);
     };
     let (tell, early) = mpsc::channel();
@@ -456,17 +605,20 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
             let _ = tell.send(found.clone());
             found
         });
-        // The helper is still starting, so this wait costs nothing.
-        let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
-        let _ = input.send(message(&in_other_words(quest.question, &search.languages(), &search.intro(), &names)));
+        if words {
+            let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
+            let ask = in_other_words(&quest.question, &search.languages(), &search.intro(), &names);
+            let _ = input.send(message(&way.opens(&ask)));
+        }
         first.join().unwrap_or_default()
     });
     let mut brief = String::new();
-    let told = reply(&live.told, quest.until).and_then(|said| {
+    let said = if words { reply(&live.told, quest.until) } else { Ok(String::new()) };
+    let told = said.and_then(|said| {
         let by = flash::until_after(&first);
         let mut near = vec![first];
         let written = thread::scope(|s| {
-            let near_to = |words: String| s.spawn(move || flash::near(quest.home, &place.root, &words, by));
+            let near_to = |words: String| s.spawn(move || flash::near(&quest.home, &place.root, &words, by));
             let asked: Vec<_> = other_words(&said).into_iter().map(near_to).collect();
             let written = search.find_written(line_of(&said, "CODE:").unwrap_or_default());
             near.extend(asked.into_iter().map(|found| found.join().unwrap_or_default()));
@@ -476,8 +628,9 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
         let hits = search.first(quest.hits(), known);
         let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
         let written = search.written(&written);
-        let _ = input.send(message(&opening(quest.question, &search.names(), &hits, &written, &map)));
-        brief = opening(quest.question, "", &by_name(&hits), &written, &by_name(&map));
+        let full = opening(&quest.question, &search.names(), &hits, &written, &map);
+        let _ = input.send(message(&if words { full } else { way.opens(&full) }));
+        brief = opening(&quest.question, "", &by_name(&hits), &written, &by_name(&map));
         talk(
             &mut |lines| look(&mut search, lines, &place.within, |w| quest.near_to(w)),
             &input,
@@ -485,74 +638,78 @@ pub(super) fn converse(quest: &Quest, model: &'static str) -> Result<Option<Talk
             quest.until,
         )
     });
-    Ok(finish(live, told)?.map(|seen| Talked { seen, search, brief }))
+    Ok(finish(&live, told)?.map(|answer| Talked { answer, search, brief }))
 }
 
 /// The stronger helper. `told` is all it needs to know, `search` has shown what stands there, so it can answer at once
 /// or ask for more.
-pub(super) fn judge(
-    quest: &Quest,
-    model: &'static str,
-    told: &str,
-    mut search: Search,
-) -> Result<Option<(Seen, Search)>, String> {
-    let place = quest.place;
-    let mut live = start(quest.home, &place.root, Way::Judge(model), quest.exe, message(told))?;
+pub(super) fn judge(quest: &Quest, told: &str, mut search: Search) -> Result<Option<(String, Search)>, String> {
+    let mut live = start(quest, Way::Judge)?;
     let Some(input) = live.input.take() else {
-        stop(&mut live.child);
+        live.body.stop();
         return Ok(None);
     };
-    let mut look = |lines: &[&str]| look(&mut search, lines, &place.within, |w| quest.near_to(w));
+    let _ = input.send(message(&Way::Judge.opens(told)));
+    let mut look = |lines: &[&str]| look(&mut search, lines, &quest.place.within, |w| quest.near_to(w));
     let said = talk(&mut look, &input, &live.told, quest.until);
-    Ok(finish(live, said)?.map(|seen| (seen, search)))
+    Ok(finish(&live, said)?.map(|answer| (answer, search)))
 }
 
-/// A second look at the first answer, by a helper that starts while the others still work.
-pub(super) struct Check(Live);
+/// What the second look says about an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    Fits,
+    Doubt(String),
+    /// It did not say, or not in time.
+    Open,
+}
+
+/// A second look at an answer, by a helper that starts while the others still work.
+pub(super) struct Check {
+    live: Live,
+    asked: bool,
+}
 
 impl Check {
-    /// Nothing when it does not start; the answer counts without it then.
-    pub fn start(quest: &Quest, model: &'static str) -> Option<Self> {
-        start(quest.home, &quest.place.root, Way::Check(model), quest.exe, String::new()).ok().map(Self)
+    /// Nothing when it does not start; the answers count without it then.
+    pub fn start(quest: &Quest) -> Option<Self> {
+        start(quest, Way::Check).ok().map(|live| Self { live, asked: false })
     }
 
-    pub fn ask(&self, question: &str, answer: &str, code: &str) {
+    pub fn ask(&mut self, question: &str, answer: &str, code: &str, until: Instant) -> Verdict {
         let answer = answer.split("KEY LINES").next().unwrap_or(answer).trim_end_matches(['*', '#', ' ', '\n']);
         let text = format!("Question: {question}\n\nThe helper said:\n{answer}\n\nCode of its places:\n{code}");
-        if let Some(input) = &self.0.input {
-            let _ = input.send(message(&text));
-        }
-    }
-
-    /// Why the answer may be wrong, when it says so, and what the look cost.
-    pub fn doubt(self, until: Instant) -> (Option<String>, Seen) {
-        let until = until.min(Instant::now() + CHECK_WAIT);
-        let said = reply(&self.0.told, until);
-        let seen = finish(self.0, said.map(|_| 0)).ok().flatten().unwrap_or_default();
-        (doubt(&seen.answer), seen)
-    }
-
-    /// Ends it when nobody needs its word any more; what it cost until then.
-    pub fn drop_it(self) -> Seen {
-        finish(self.0, Ok(0)).ok().flatten().unwrap_or_default()
+        let text = if self.asked { text } else { Way::Check.opens(&text) };
+        self.asked = true;
+        let Some(input) = &self.live.input else { return Verdict::Open };
+        let _ = input.send(message(&text));
+        let Ok(said) = reply(&self.live.told, until.min(Instant::now() + CHECK_WAIT)) else {
+            // A late verdict would be taken for the one of the next answer.
+            self.live.input = None;
+            return Verdict::Open;
+        };
+        verdict(&said)
     }
 }
 
-/// The reason in a verdict that doubts.
-fn doubt(reply: &str) -> Option<String> {
-    let verdict = line_of(reply, "VERDICT:")?.trim_start_matches(['*', ' ']);
-    let why = verdict.strip_prefix("DOUBT")?;
-    Some(why.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`').trim().to_string())
+fn verdict(reply: &str) -> Verdict {
+    let Some(line) = line_of(reply, "VERDICT:") else { return Verdict::Open };
+    let line = line.trim_start_matches(['*', ' ']);
+    if line.starts_with("FITS") {
+        return Verdict::Fits;
+    }
+    let Some(why) = line.strip_prefix("DOUBT") else { return Verdict::Open };
+    Verdict::Doubt(why.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`').trim().to_string())
 }
 
 /// Ends a helper that talked and gives its answer; nothing when it lost itself in searches.
-fn finish(mut live: Live, told: Result<u32, &'static str>) -> Result<Option<Seen>, String> {
-    // It waits for the next message now, so it is stopped before it starts to tidy up.
-    stop(&mut live.child);
-    let mut seen = live.seen.lock().map(|s| s.clone()).unwrap_or_default();
+fn finish(live: &Live, told: Result<u32, &'static str>) -> Result<Option<String>, String> {
+    live.body.stop();
+    let mut seen = live.seen.lock().unwrap_or_else(PoisonError::into_inner);
     match told {
         Err("time") => Err("the claude helper ran out of time".into()),
         Err("ended") => {
+            drop(seen);
             let _ = live.done.recv_timeout(DRAIN);
             let said = live.err.lock().map(|e| last_line(&e)).unwrap_or_default();
             Err(format!("the claude helper ended without an answer: {said}"))
@@ -561,17 +718,9 @@ fn finish(mut live: Live, told: Result<u32, &'static str>) -> Result<Option<Seen
         Ok(_) if !seen.error.is_empty() => Err(format!("the claude helper failed: {}", last_line(&seen.answer))),
         Ok(searches) => {
             seen.steps = searches;
-            Ok(Some(seen))
+            Ok(Some(seen.answer.clone()))
         }
     }
-}
-
-fn stop(child: &mut Child) {
-    if cfg!(unix) {
-        shell::kill_tree(child.id());
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 /// Asks the helper about the code in `place` and waits at most `limit`; an error says why there is no answer.
@@ -580,58 +729,62 @@ pub fn run(
     place: &Place,
     with: &str,
     question: &str,
-    hints: impl Fn() -> Vec<String> + Sync,
+    hints: impl Fn() -> Vec<String> + Send + Sync + 'static,
     limit: Duration,
 ) -> Result<Got, String> {
     let (by, exe) = helper::app(with)?;
     let (started, question) = (Instant::now(), question.trim());
     let ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let quest = Quest {
-        home,
-        place,
-        exe: &exe,
-        question,
+    let quest = Arc::new(Quest {
+        home: home.to_path_buf(),
+        place: place.clone(),
+        exe,
+        question: question.to_string(),
         until: started + limit,
-        hints: &hints,
+        hints: Box::new(hints),
         near: OnceLock::new(),
         search: OnceLock::new(),
         hits: OnceLock::new(),
-    };
-    if by == "claude"
-        && let Some(Pair { said, seen, search, model }) = pair::run(&quest)?
-    {
-        return Ok(Got { by, model, said, seen, ms: ms(), search: Some(search) });
+        team: Mutex::default(),
+    });
+    if by == "claude" {
+        let found = pair::run(&quest);
+        let seen = quest.end();
+        if let Some(Pair { said, search, model }) = found? {
+            return Ok(Got { by, model, said, seen, ms: ms(), search: Some(search) });
+        }
     }
-    let way = if by == "codex" { Way::Codex } else { Way::Tools };
     let only = if place.within.is_empty() { String::new() } else { format!("\nSearch only in {}", place.within) };
-    let seen = by_itself(home, &place.root, way, &exe, &format!("{question}{only}"), || quest.near(), quest.until)?;
+    let cmd = searcher(by, &quest.exe, &place.root);
+    let seen = by_itself(by, cmd, &format!("{question}{only}"), || quest.near(), quest.until)?;
     let search = Search::new(&place.root, &place.within);
     let said = check::verify(&seen.answer, &place.root, search.as_ref());
-    let model = if by == "codex" { "codex" } else { "haiku" };
+    let model = if by == "codex" { "codex" } else { CHEAP };
     Ok(Got { by, model: model.into(), said, seen, ms: ms(), search })
 }
 
 /// The helper with tools of its own. It starts up while `hints` asks the code map.
 fn by_itself(
-    home: &Path,
-    root: &Path,
-    way: Way,
-    exe: &Path,
+    by: &str,
+    cmd: Command,
     question: &str,
     hints: impl FnOnce() -> Vec<String>,
     until: Instant,
 ) -> Result<Seen, String> {
-    let by = way.by();
-    let rules = if way == Way::Codex { format!("{RULES}\n\n") } else { String::new() };
-    let mut live = start(home, root, way, exe, format!("{rules}Question: {question}"))?;
+    let rules = if by == "codex" { format!("{RULES}\n\n") } else { String::new() };
+    let mut live = launch(cmd, format!("{rules}Question: {question}"))?;
     if let Some(input) = live.input.take() {
         let _ = input.send(hint_text(&hints()));
     }
-    let end = wait(&mut live.child, until);
-    if end != "answered" {
-        shell::kill_tree(live.child.id());
-    }
-    let code = live.child.wait().ok().and_then(|s| s.code()).unwrap_or(1);
+    let Runs::Here(child) = &live.body.runs else { return Err(format!("the {by} helper runs elsewhere")) };
+    let end = wait(child, until);
+    let code = {
+        let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+        if end != "answered" {
+            shell::kill_tree(child.id());
+        }
+        child.wait().ok().and_then(|s| s.code()).unwrap_or(1)
+    };
     for _ in 0..2 {
         let _ = live.done.recv_timeout(DRAIN);
     }
@@ -654,11 +807,24 @@ mod tests {
 
     #[test]
     fn a_verdict_doubts_or_not() {
-        let said = |verdict: &str| doubt(&format!("ASKED: how it stays open\nVERDICT: {verdict}"));
-        assert_eq!(said("DOUBT, it says when it closes").as_deref(), Some("it says when it closes"));
-        assert_eq!(said("**DOUBT** - `keep` is not shown").as_deref(), Some("`keep` is not shown"));
-        assert_eq!(said("FITS, no doubt"), None);
-        assert_eq!(doubt("It fits."), None, "without a verdict the two answers count");
+        let said = |line: &str| verdict(&format!("ASKED: how it stays open\nVERDICT: {line}"));
+        assert_eq!(said("DOUBT, it says when it closes"), Verdict::Doubt("it says when it closes".into()));
+        assert_eq!(said("**DOUBT** - `keep` is not shown"), Verdict::Doubt("`keep` is not shown".into()));
+        assert_eq!(said("**FITS**, no doubt"), Verdict::Fits);
+        assert_eq!(verdict("It fits."), Verdict::Open, "without a verdict the two answers count");
+    }
+
+    #[test]
+    fn the_first_message_brings_the_rules() {
+        let words = Way::Words.opens("Question: q");
+        assert!(
+            words.starts_with("You are a code scout") && words.ends_with("MISSING: none.\n\nQuestion: q"),
+            "{words}"
+        );
+        assert!(words.contains("reply with LOOK: and 4 to 12 lines") && words.contains("say it in other words"));
+        assert!(!Way::Code.opens("q").contains("say it in other words"));
+        assert!(Way::Judge.opens("q").contains("the answers of two helpers") && !Way::Judge.opens("q").contains(SOON));
+        assert!(Way::Check.opens("q").ends_with("at most 10 words why\n\nq"));
     }
 
     #[test]

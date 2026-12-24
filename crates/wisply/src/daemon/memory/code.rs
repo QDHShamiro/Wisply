@@ -182,6 +182,7 @@ fn pick(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<(PathBuf, String), Fail> {
 
 pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let (root, told) = pick(d, ctx, c)?;
+    crate::scout::ready::warm(&d.home);
     let fresh = throttle(&root);
     if !fresh.used {
         used(&d.home, &root);

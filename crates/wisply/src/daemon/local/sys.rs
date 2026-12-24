@@ -111,10 +111,18 @@ mod imp {
         fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
     }
 
-    pub fn total_mb() -> u64 {
+    fn memory() -> Option<MemoryStatus> {
         let mut status = MemoryStatus { length: size_of::<MemoryStatus>() as u32, load: 0, total: 0, rest: [0; 6] };
         let ok = unsafe { GlobalMemoryStatusEx(&raw mut status) } != 0;
-        if ok { status.total >> 20 } else { 0 }
+        ok.then_some(status)
+    }
+
+    pub fn total_mb() -> u64 {
+        memory().map_or(0, |status| status.total >> 20)
+    }
+
+    pub fn free_mb() -> Option<u64> {
+        memory().map(|status| status.rest[0] >> 20)
     }
 
     pub fn image(pid: u32) -> Option<String> {
@@ -156,16 +164,23 @@ mod imp {
         ps("args=", pid)
     }
 
+    fn meminfo(what: &str) -> Option<u64> {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = text.lines().find(|l| l.starts_with(what))?;
+        line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb >> 10)
+    }
+
+    pub fn free_mb() -> Option<u64> {
+        meminfo("MemAvailable:")
+    }
+
     pub fn total_mb() -> u64 {
-        let proc = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| {
-            let line = t.lines().find(|l| l.starts_with("MemTotal:"))?;
-            line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb >> 10)
-        });
-        proc.or_else(|| {
-            let out = Command::new("sysctl").args(["-n", "hw.memsize"]).stderr(Stdio::null()).output().ok()?;
-            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok().map(|b| b >> 20)
-        })
-        .unwrap_or(0)
+        meminfo("MemTotal:")
+            .or_else(|| {
+                let out = Command::new("sysctl").args(["-n", "hw.memsize"]).stderr(Stdio::null()).output().ok()?;
+                String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok().map(|b| b >> 20)
+            })
+            .unwrap_or(0)
     }
 }
 
@@ -203,6 +218,11 @@ pub fn free_port() -> Option<u16> {
 
 pub fn total_mb() -> u64 {
     imp::total_mb()
+}
+
+/// The memory programs can still have; `None` where the system does not say.
+pub fn free_mb() -> Option<u64> {
+    imp::free_mb()
 }
 
 pub fn cores() -> usize {

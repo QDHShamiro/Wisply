@@ -636,6 +636,11 @@ impl Search {
         if out.is_empty() { "No hits.".into() } else { out.join("\n\n") }
     }
 
+    /// The helper has seen code of this file.
+    pub fn shown(&self, path: &str) -> bool {
+        self.seen.iter().any(|(file, _)| self.files[*file] == path)
+    }
+
     /// The text speaks of a code file of the project, and nothing of it was shown.
     pub fn unread(&self, text: &str) -> bool {
         let names =
