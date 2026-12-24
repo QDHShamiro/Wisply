@@ -182,7 +182,7 @@ fn errors_packages_and_blocked_engines_find_their_source() {
     assert!(home.asked().iter().any(|p| p.starts_with("/github-issues?q=%22cannot+borrow")), "{:?}", home.asked());
 
     let out = home.says(&["ureq request timeout rust"]);
-    assert!(out.contains("(crate 3.1.2, 12.0M downloads in 90 days)"), "{out}");
+    assert!(out.contains("(Rust crate 3.1.2, 12.0M downloads in 90 days)"), "{out}");
     assert!(out.contains("how to use it: wisply docs ureq \"request timeout\""), "{out}");
 
     let out = home.says(&["sqlite wal file grows"]);

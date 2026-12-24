@@ -150,8 +150,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   message. With a language in the question it asks crates.io, npm or PyPI too and names the matching `wisply docs` call.
   Paths, addresses, e-mails and secrets in a pasted error are not sent.
 - `wisply research --since 2026` (or `2026-06`, `30d`) takes only sources from then on. Almost the same question within 7 days
-  gets the saved report, `--fresh` searches again. Google is asked only when the free sources have nothing, in a background
+  gets the saved report, `--fresh` searches again. Google is asked only when the free sources have too little, in a background
   tab of your browser.
+- `wisply research` knows the newest version of languages and tools and how long they are supported (endoflife.date), opens
+  the official page of a Rust error code, and puts packages, repositories and answers many people use first. A page that
+  never names the thing or the year you asked about no longer counts as fitting.
 - The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
   back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
   Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
