@@ -297,6 +297,25 @@ fn a_wrong_distance_of_gears_is_a_warning() {
 }
 
 #[test]
+fn the_second_gear_of_a_shaft_drives_too() {
+    // a (20) drives b (40); c (10) sits on the shaft of b and drives d (30)
+    let (m, _) = build(
+        "part a mat=steel_brushed\n  gear 20 0.002 0.01 at 0 0.1 0\npart b mat=brass\n  gear 40 0.002 0.01 at 0.06 0.1 0\n\
+         part c mat=brass parent=b\n  gear 10 0.002 0.01 at 0.06 0.1 0.01\n\
+         part d mat=steel_brushed\n  gear 30 0.002 0.01 at 0.1 0.1 0.01\n\
+         joint a spin turns=6\njoint b spin with=a\njoint d spin with=c\n",
+    );
+    turns_like(&m, "Motion", "b", 2, |t| -1080.0 * t / 2.0);
+    turns_like(&m, "Motion", "d", 2, |t| 360.0 * t / 2.0);
+}
+
+#[test]
+fn a_walk_written_by_hand_does_not_stop_a_person() {
+    let (m, said) = build("human anna height=1.7\njoint walk hinge by=25*sin(360*t) clip=Walk\n");
+    assert!(m.nodes.len() == 1 && said.len() == 1 && said[0].contains("already moves by itself"), "{said:?}");
+}
+
+#[test]
 fn a_gear_moves_a_rack_and_runs_in_a_ring() {
     let m = clean(
         "part g mat=steel_brushed\n  gear 20 0.002 0.01 at 0 0.1 0\npart r mat=brass\n  rack 30 0.002 0.01 at 0 0.08 0\n\

@@ -12,6 +12,7 @@ pub const CHAPTERS: &[(&str, &[&str], &str)] = &[
     ("rooms", &["room", "scatter", "wall", "house", "raum"], include_str!("../grammar/rooms.md")),
     ("photo", &["photos", "picture", "foto"], include_str!("../grammar/photo.md")),
     ("export", &["exports", "lod", "collider", "viewer", "variants"], include_str!("../grammar/export.md")),
+    ("prove", &["print", "strength", "load", "stand", "stress", "druck"], include_str!("../grammar/prove.md")),
 ];
 
 /// The core without words, else the asked chapters (`all` = everything).
@@ -49,13 +50,13 @@ mod tests {
     #[test]
     fn chapters_come_only_when_asked() {
         assert_eq!(text::<&str>(&[]).unwrap(), CORE);
-        assert!(CORE.contains("Chapters") && !CORE.contains("height=1.68"));
+        assert!(CORE.contains("Chapters") && !CORE.contains("hair=short"));
         for c in CHAPTERS {
             assert!(CORE.contains(&format!("`{}`", c.0)) || CORE.contains(&format!("grammar {}`", c.0)), "{}", c.0);
         }
         let two = text(&["human", "film", "person"]).unwrap();
-        assert!(two.contains("height=1.68") && two.contains("joint door hinge") && !two.contains("## Shapes"));
-        assert_eq!(two.matches("height=1.68").count(), 1, "a chapter is printed once");
+        assert!(two.contains("hair=short") && two.contains("joint door hinge") && !two.contains("## Shapes"));
+        assert_eq!(two.matches("hair=short").count(), 1, "a chapter is printed once");
         assert!(text(&["cooking"]).unwrap_err().contains("human creature motion"));
         assert!(text(&["all"]).unwrap().len() < 13_000);
     }

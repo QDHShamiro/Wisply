@@ -3,7 +3,8 @@
 One statement per line, bodies indented under their `part`. `#` starts a comment (`#c83a2a` is a colour).
 Metres, degrees, Y is up, the front faces **+Z**; the model is put on the ground by itself.
 **Chapters** (print one only when the task needs it): `wisply-forge grammar human` (people), `creature` (animals,
-dragons), `motion` (moving parts, camera, films), `rooms` (walls, doors, scatter), `photo`, `export` (LODs, viewer ..).
+dragons), `motion` (moving parts, camera, films), `rooms` (walls, doors, scatter), `photo`, `export` (LODs, viewer ..),
+`prove` (printable, stands, holds a load).
 
 ## Statements
 ```
@@ -23,6 +24,8 @@ use "chair" at 1 0 0 rot 0 90 0 # a whole model, also one built before (`wisply-
 joint door hinge at=left to=90 | joint drawer slide to=0.3 | joint fan spin turns=3   # moves a part, there and back
                                 # [axis=y secs=2 once clip=Open]; gears, pistons, rods, camera, films: chapter motion
 origin bottom|center|keep|x y z
+human anna height=1.68 sex=female age=30 | creature rex horse length=2.4   # a rigged person or animal with skin and
+                                # its own Idle, Walk, Run clips: one line, no shapes, no `joint`; options: their chapter
 style realistic|cartoon|horror|lowpoly   # realistic = a little wear and dirt, horror = dark and aged
 env sunset|noon|studio|overcast|night|"sky.hdr" [turn=deg ev=stops nobg]  # light of the preview
 ```

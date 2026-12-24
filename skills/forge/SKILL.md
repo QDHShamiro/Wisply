@@ -21,7 +21,7 @@ description: Builds 3D models, animations and short films from short .forge code
 5. No warning left: add `--png x.png` once and look at it (front, side, top, 3/4). Compare with what was asked: proportions, missing parts, wrong colours. Patch, and look again only when the change can be seen.
 
 ## Write little
-- A finished part first (`lens`, `wheel`, `chair` ..), then `def` for what comes twice, `for`, `ring`, `rep` and `mirror` for rows.
+- A finished part first (`lens`, `wheel`, `knob`, `chair` ..), then `def` for what comes twice, `for`, `ring`, `rep` and `mirror` for rows.
 - A round outline is a `curve` through a few points with `mirror`, not a long `poly`. Used twice: `let`.
 - No long numbers: 3 decimals are 1 mm. Let `n` and formulas do the arithmetic, do not write results out.
 
@@ -29,6 +29,10 @@ description: Builds 3D models, animations and short films from short .forge code
 1. Build the still model first until it is right. Then `wisply forge grammar motion` and add one `joint` line per moving part, one `camera` line per shot, by `patch`.
 2. `--strip s.png` shows six moments of every clip in one picture. Look at it once; parts that collide come as a warning.
 3. `--frames dir fps=24 size=1280x720` writes the film as pictures, `ffmpeg -framerate 24 -i dir/%04d.png -pix_fmt yuv420p film.mp4` joins them. Do this last, once the strip is right.
+
+## Will it print, stand and hold?
+- `wisply forge prove x.forge` checks walls, overhangs, joint gaps and the tipping angle.
+- With `--load "seat 90kg" --heat h.png` it also estimates stress, bending and safety. More: `wisply forge grammar prove`.
 
 ## Commands
 - `wisply forge build f.forge [-o out.glb|fbx|obj|stl|3mf|step|html ...] [--png p.png] [--check]` (`html` = a viewer to turn and measure)
@@ -41,8 +45,7 @@ description: Builds 3D models, animations and short films from short .forge code
 The `forge` tool takes `code` (source text, no file needed) or `path`, `out` (list of export files) and `png` (default true). It returns the result line, `png: <path>` and `path: <file>`. To change the model call it with that `path` and as `code` only the changed blocks. Open the PNG once no warning is left.
 
 ## Rules
-- Look at the PNG before you call a model done, once the text has no warning; the result line alone does not show a wrong shape.
-- Use the finished parts of the grammar (`knob`, `wheel`, `lens`, `castor` ..) before you build one by hand: one line, more detail.
-- 3D printing: export STL or 3MF and check `size=` against the wanted size in metres.
-- Game assets: export FBX (Unity, Y-up, cm) or GLB; keep the triangle count in `tris=` reasonable for the target.
-- Exports are deterministic: the same code gives the same file.
+- Look at the PNG before you call a model done; the result line does not show a wrong shape.
+- 3D printing: run `prove`, then export STL or 3MF and compare `size=` with the wanted size in metres.
+- Game assets: export FBX (Unity, Y-up, cm) or GLB; keep `tris=` reasonable for the target.
+- The same code gives the same file.

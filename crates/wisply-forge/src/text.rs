@@ -5,7 +5,7 @@
 use crate::scene::{Item2, Op, Shape2, Shape2Item};
 
 /// Strokes on a 4 x 6 grid (y up, baseline 0, cap height 6); `;` starts a new stroke.
-fn strokes(c: char) -> Option<&'static str> {
+pub(crate) fn strokes(c: char) -> Option<&'static str> {
     Some(match c {
         'A' => "0,0 0,4 1,6 3,6 4,4 4,0;0,3 4,3",
         'B' => "0,0 0,6 3,6 4,5 4,4 3,3 0,3;3,3 4,2 4,1 3,0 0,0",

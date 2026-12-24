@@ -27,7 +27,8 @@ const USAGE: &str =
        wisply-forge info file.glb|step|stl|3mf|obj
        wisply-forge doctor file.glb|obj|stl|3mf [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
        wisply-forge find WORDS [--png]   (models built before, German or English; place one: use NAME at x y z)
-       wisply-forge grammar [human|creature|motion|rooms|photo|export] | mats | morphs";
+       wisply-forge prove file.forge [--print] [--stand] [--load \"PART 50N\" fix=bottom] [--heat out.png] [--json]
+       wisply-forge grammar [human|creature|motion|rooms|photo|export|prove] | mats | morphs";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -53,6 +54,11 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        "prove" => {
+            let (text, code) = wisply_forge::prove::command(&args[1..]);
+            print!("{text}");
+            ExitCode::from(code)
+        }
         "cutout" => cutout(&args[1..]),
         "find" => find(&args[1..]),
         "doctor" => doctor(&args[1..]),

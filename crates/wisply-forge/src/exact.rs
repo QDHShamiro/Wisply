@@ -27,7 +27,14 @@ pub fn sincos_deg(a: f32) -> (f32, f32) {
 /// from the true circle by at most ~0.35 % of the model, so small knobs get few sides, big drums more.
 pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
     // seen from near, a corner shows long before it does on a whole model
-    let near = if detail >= 2.0 { 3.0 } else { 1.0 };
+    let near = if detail >= 2.0 {
+        3.0
+    } else if detail >= 0.9 {
+        // a round form that fills the picture (a mug, a lampshade) shows its corners at the outline
+        1.0 + 1.9 * ((r / unit.max(1e-6) - 0.07) / 0.15).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     let e = CHORD * unit.max(1e-6) / (detail.max(0.1) * near);
     let x = (1.0 - e / r.max(1e-9)).clamp(-1.0, 1.0);
     let n = std::f32::consts::PI / x.acos().max(1e-3);

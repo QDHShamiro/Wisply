@@ -39,6 +39,7 @@ pub mod outline;
 pub mod patch;
 pub mod photo;
 pub mod pipeline;
+pub mod prove;
 pub mod region;
 pub mod render;
 pub mod scene;
