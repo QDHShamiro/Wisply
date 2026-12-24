@@ -23,6 +23,7 @@ use ring::{Kind, Spec};
 
 #[cfg(windows)]
 pub use talk::{Act, Desk};
+pub use text::{now, random_hex};
 
 pub fn open_asks(home: &Path) -> Vec<serde_json::Value> {
     store::open_list(home).iter().map(store::Ask::to_json).collect()

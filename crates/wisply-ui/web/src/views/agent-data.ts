@@ -1,4 +1,5 @@
 import { call } from "../api";
+import { baseOf, keyOf } from "./phone-logic";
 
 export type Status = "running" | "waiting" | "done" | "limit" | "error";
 export type Agent = {
@@ -24,7 +25,9 @@ export type Overview = {
 };
 
 export const STATUSES: Status[] = ["running", "waiting", "done", "limit", "error"];
-export const TOKEN_KEY = "wisply.phone.token";
+/// Behind a relay the page lies in a folder of its own, one for each PC.
+export const BASE = baseOf(location.pathname);
+export const TOKEN_KEY = keyOf(BASE);
 export const viaBridge = typeof window.ipc !== "undefined";
 
 const WORDS: Record<number, string> = {
@@ -40,12 +43,12 @@ function clean(out: string): string {
   return out.replace(/^err: /, "").split(" -> try:")[0];
 }
 
-type Wire = { ok: boolean; status: number; data: unknown };
+export type Wire = { ok: boolean; status: number; data: unknown };
 
-async function http(method: string, path: string, body?: unknown): Promise<Wire> {
+export async function http(method: string, path: string, body?: unknown): Promise<Wire> {
   const token = localStorage.getItem(TOKEN_KEY) ?? "";
   try {
-    const res = await fetch(path, {
+    const res = await fetch(BASE + path, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -94,14 +97,26 @@ export async function pair(code: string): Promise<boolean> {
   return true;
 }
 
+const ears = new Set<() => void>();
+let hangUp = () => {};
+
+/// One stream of events for the whole page, however many parts of it listen.
 export function watch(onEvent: () => void): () => void {
   if (viaBridge) return () => {};
+  ears.add(onEvent);
+  if (ears.size === 1) hangUp = listen(() => ears.forEach((tell) => tell()));
+  return () => {
+    if (ears.delete(onEvent) && !ears.size) hangUp();
+  };
+}
+
+function listen(onEvent: () => void): () => void {
   const ctl = new AbortController();
   let alive = true;
   const run = async () => {
     while (alive) {
       try {
-        const res = await fetch("/v1/events", { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ""}` }, signal: ctl.signal });
+        const res = await fetch(`${BASE}/v1/events`, { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) ?? ""}` }, signal: ctl.signal });
         if (!res.ok || !res.body) throw new Error("stream");
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -122,7 +137,7 @@ export function watch(onEvent: () => void): () => void {
   };
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  if (navigator.locks) void navigator.locks.request("wisply-agent-events", () => (alive ? run().then(() => held) : undefined));
+  if (navigator.locks) void navigator.locks.request(`wisply-agent-events${BASE}`, () => (alive ? run().then(() => held) : undefined));
   else void run();
   return () => {
     alive = false;
