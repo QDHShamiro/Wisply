@@ -51,6 +51,8 @@ mod v2;
 mod voice;
 mod waitfor;
 mod waits;
+mod webmark;
+mod webtest;
 
 use std::env;
 use std::process::ExitCode;
