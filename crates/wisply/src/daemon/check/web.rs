@@ -105,6 +105,9 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.step("net shows its shape", &["net", "1"], |o, e| {
         !e && o.contains("items[] (40) {id: 0") && o.contains("total: 40")
     });
+    r.step("next page counts anew", &["open", &at("quiet")], |o, e| {
+        !e && o.contains("text: Only text here") && !o.contains("data: ")
+    });
     r.step("webmcp tools", &["tools"], |o, e| !e && (o.contains("no WebMCP tools") || o.contains('(')));
     r.step("close data tab", &["close"], ok);
     let fixture = base.to_string();

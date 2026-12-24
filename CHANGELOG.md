@@ -126,6 +126,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
+  computer speaks.
+- `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
+  showed before, whose answers the browser had already let go.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
   taken for it, and the answer was `cannot script this page (about:blank)`.
 - `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
