@@ -131,6 +131,7 @@ pub struct Pending {
     due: Instant,
     deadline: Instant,
     interval: Duration,
+    slowest: Duration,
     poll: Poll,
 }
 
@@ -140,8 +141,23 @@ impl Pending {
         interval: Duration,
         poll: impl FnMut(&Daemon, &mut Ctx, bool) -> Result<Option<String>, Fail> + Send + 'static,
     ) -> Pending {
+        Pending::soon(timeout, interval, interval, poll)
+    }
+
+    /// Asks after `first`, then at doubled distances up to `slowest`: a quick answer is not held back.
+    pub fn soon(
+        timeout: Duration,
+        first: Duration,
+        slowest: Duration,
+        poll: impl FnMut(&Daemon, &mut Ctx, bool) -> Result<Option<String>, Fail> + Send + 'static,
+    ) -> Pending {
         let now = Instant::now();
-        Pending { due: now + interval, deadline: now + timeout, interval, poll: Box::new(poll) }
+        Pending { due: now + first, deadline: now + timeout, interval: first, slowest, poll: Box::new(poll) }
+    }
+
+    fn again(&mut self) {
+        self.interval = (self.interval * 2).min(self.slowest);
+        self.due = Instant::now() + self.interval;
     }
 
     pub fn settle(mut self, d: &Daemon, ctx: &mut Ctx) -> Result<String, Fail> {
@@ -154,7 +170,7 @@ impl Pending {
             match (self.poll)(d, ctx, last)? {
                 Some(text) => return Ok(text),
                 None if last => return Err(Fail::new("did not finish in time")),
-                None => self.due = Instant::now() + self.interval,
+                None => self.again(),
             }
         }
     }
@@ -288,6 +304,7 @@ pub fn serve() -> ExitCode {
     servers::start(d.home.clone());
     crate::archive::start(d.home.clone(), || !game::running().is_empty());
     skillsync::start(d.home.clone());
+    memory::smart::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);
     let mut senders = Vec::with_capacity(LANES.len());

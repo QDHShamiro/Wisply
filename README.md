@@ -91,7 +91,12 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
 that yourself:
 
-**Windows** (PowerShell or Git Bash)
+**Windows, as a normal app:** download
+[Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
+is done, the window opens; later press the Windows key and type *Wisply*. It keeps itself up to date. The file has no
+paid signature, so Windows may ask once: *More info*, then *Run anyway*.
+
+**Windows** (PowerShell or Git Bash, does the same)
 
 ```
 curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
@@ -333,9 +338,14 @@ crates/wisply/src/job/helper.rs:229: clean_env(&mut cmd, &job.id);
 1. **Memory:** the same question in the same project answers at once while the files it named are unchanged.
 2. **Code map:** a plain where-question with one clear name ("where is `read_event` defined") is answered from the
    map, without any model.
-3. **Helper:** otherwise Wisply searches by itself, in about 0.1 s, and gives Haiku (effort low, no tools, $0.30 cap)
-   the question with the file names and the best places. Haiku answers or names what to look for next, at most three
-   times. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
+3. **Helpers:** otherwise two Haiku helpers (effort low, no tools, $0.30 cap each) work side by side. Each first says the
+   question in other words: the comment and the names a programmer could have given the function, and words that must
+   stand in its code. Wisply asks the code map and searches the files with all of them, and gives back the file names,
+   the code of the best places with the short functions they call, and what the other files are for. The helper answers
+   or names what to look for next, at most three times. A third helper checks the first answer against the code of its
+   places. Where the two name different places or the third one doubts, Sonnet decides: it reads both answers, the code
+   of their places and only the names of the rest. At a usage limit scout lists the closest names of the code map and
+   says so. Codex (`--with codex`) searches with its own read-only tools. Wisply reads every named file, drops places
    past the end and quoted lines that are not there, and fixes line numbers that are off by a little. The answer
    carries the code of its first place and who calls it. A complete answer is kept as a `code` note.
 
@@ -348,12 +358,13 @@ the working folder (project kind, files, test command), so the first calls are n
 (`wisply config short_answers off`). A helper it starts (a subagent) hears the scout line too, and the one about several
 steps in one call. `wisply tokens` counts the answers and estimates the round trips saved.
 
-Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 49
-questions about Wisply, Python's standard library, ten Rust crates, five Python packages and one closed project, the
-first place was the right one 44 to 46 times and one of the places 47 or 48 times (two rounds), in 5.8 s and for $0.002
-on average. The 15 of them that were written before the first try took 15.1 s with 5.7.0 and 4.7 s now, as accurate as
-before. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
-took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first.
+Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 98
+questions about code (30 hard ones about Wisply, 24 about ripgrep, 44 that were never used to improve scout) a right
+place was in the answer 97 times: 30 of 30, 24 of 24 and 43 of 44. That took 9.1 s (median, nine of ten under 17 s) and
+$0.015 on average; Sonnet was needed for one question in four and is most of the cost. Your AI reads only the answer,
+about 430 tokens. In 298 searches by hand from 120 real chats it read 4,200 tokens on average (median 1,800) in 4.9
+calls. A code map answer takes 0.7 s, a repeat from memory 0.4 s. With Haiku as the main AI, the same where-question
+took 11 turns and $0.009 by grep and read, and 5 turns and $0.005 with scout first (6.1.0, one helper).
 
 ### The window
 
@@ -366,6 +377,21 @@ and code, and the **Blind** page where you pick between two versions in `wisply 
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
 lists the skills with runs, time and tokens saved.
+
+The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
+or press **Customize** and set colors, background, dot size, glow, motion and dust. You can also tell your AI *"make me
+a graph design like lava"*: it runs the command below, and the window shows it at once. Your designs stay on your PC in
+`~/.wisply/graph.json`.
+
+```
+wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=1.6
+wisply graph use Galaxy
+```
+
+The Intelligence page answers whether your AI works better with Wisply. It counts the errors, the repeated errors, the
+tokens per step and the looks into the memory in your own chats and makes one score per week: 100 is your first measured
+week, higher is better. "Start comparison" gives Claude Haiku eight small tasks, each once with and once without Wisply,
+and shows both results. The comparison uses a little of your Claude plan; the weekly score costs nothing.
 
 ## Compact earlier, keep the thread
 
@@ -1020,7 +1046,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
-| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
+| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) · `graph` (its designs) |
 | **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
@@ -1028,6 +1054,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
@@ -1048,7 +1075,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` · `pdf --out page.pdf` · `cookies [--values]` · `storage` |
 | Tabs | `tabs` · `tab t3` · `close` · `back` · `forward` · `reload` · `dialog accept\|dismiss` · `dismiss` (cookie banners) · `viewport 390x844` |
 | Clean up | `done` · `keep [t3\|w2]` · `config cleanup off` · `config window off` (tabs in your window) · `config focus away` (may take the front when you are away) |
-| Video | `watch <link\|file\|e40>` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--text` · `--full` · `listen` · `frames e40 [--scenes] [--live]` |
+| Video | `watch <link\|file\|e40>` · `watch <link> <link> "question"` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--text` · `--full` · `listen` · `frames e40 [--scenes] [--live]` |
 | Images | `snap --media` · `shot e57` · `read <image url>` |
 
 **Desktop** (Windows, macOS, Linux)

@@ -5920,7 +5920,7 @@ dependencies = [
 
 [[package]]
 name = "wisply"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "base64",
  "encoding_rs",
@@ -5961,7 +5961,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-archive"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "base64",
  "flate2",
@@ -5979,7 +5979,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-browser"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "base64",
  "block2",
@@ -6002,26 +6002,27 @@ dependencies = [
 
 [[package]]
 name = "wisply-code"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "regex",
  "rusqlite",
  "serde_json",
  "tree-sitter",
  "tree-sitter-language-pack",
+ "wisply-core",
  "wisply-memory",
 ]
 
 [[package]]
 name = "wisply-core"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wisply-db"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "base64",
  "md-5",
@@ -6034,8 +6035,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wisply-forge"
+version = "6.1.1"
+dependencies = [
+ "flate2",
+ "image",
+ "png",
+ "rayon",
+ "ttf-parser",
+ "winresource",
+]
+
+[[package]]
 name = "wisply-hear"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "ort",
  "rustfft",
@@ -6047,7 +6060,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-memory"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "half",
  "regex",
@@ -6058,7 +6071,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-pc"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -6067,11 +6080,11 @@ dependencies = [
 
 [[package]]
 name = "wisply-proto"
-version = "6.1.0"
+version = "6.1.1"
 
 [[package]]
 name = "wisply-pupil"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "base64",
  "regex",
@@ -6085,14 +6098,14 @@ dependencies = [
 
 [[package]]
 name = "wisply-relay"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "sha2 0.11.1",
 ]
 
 [[package]]
 name = "wisply-servers"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "regex",
  "russh",
@@ -6103,7 +6116,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-squeeze"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "proptest",
  "regex",
@@ -6112,14 +6125,14 @@ dependencies = [
 
 [[package]]
 name = "wisply-task"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "wisply-think"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "image",
  "libc",
@@ -6130,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-ui"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "image",
  "serde_json",
@@ -6143,7 +6156,7 @@ dependencies = [
 
 [[package]]
 name = "wisply-video"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "regex",
  "rusqlite",

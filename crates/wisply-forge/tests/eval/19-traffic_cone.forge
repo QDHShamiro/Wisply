@@ -1,0 +1,7 @@
+model traffic_cone
+part base mat=plastic_black round 0.008
+  box 0.35 0.03 0.35 at 0 0.015 0
+part cone mat=paint(#ff5a00)
+  lathe "poly 0,0.03 0.13,0.03 0.13,0.035 0.045,0.66 0.0,0.66" at 0 0 0
+part stripe mat=lacquer(#f4f4f4)
+  lathe "poly 0,0.5 0.0686,0.5 0.0606,0.56 0,0.56" at 0 0 0

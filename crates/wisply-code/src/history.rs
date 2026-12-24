@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -158,7 +158,7 @@ fn touched(commit: &Commit, files: &HashMap<String, Now>) -> Vec<(String, String
 
 /// Runs git behind everything else and tells it the commits.
 fn show(root: &Path, more: &[&str], hashes: &[&str]) -> Option<Child> {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(SHOW).args(more);
     cmd.env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]

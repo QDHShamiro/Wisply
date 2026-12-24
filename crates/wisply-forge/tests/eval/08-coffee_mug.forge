@@ -1,0 +1,9 @@
+model mug
+let glaze = ceramic(#f2efe8)
+
+part body mat=glaze
+  lathe "poly 0,0 0.04,0 0.04,0.09 0.037,0.09 0.037,0.003 0,0.003"
+
+part handle mat=glaze
+  torus 0.018 0.005 at 0.055 0.05 0
+  & box 0.04 0.2 0.2 at 0.06 0.05 0

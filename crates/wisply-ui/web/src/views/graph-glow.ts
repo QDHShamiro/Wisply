@@ -27,9 +27,10 @@ const read = (area: "sessionStorage" | "localStorage") => {
     return false;
   }
 };
-const write = (area: "sessionStorage" | "localStorage") => {
+const write = (area: "sessionStorage" | "localStorage", on = true) => {
   try {
-    globalThis[area]?.setItem(PLAIN_KEY, "1");
+    if (on) globalThis[area]?.setItem(PLAIN_KEY, "1");
+    else globalThis[area]?.removeItem(PLAIN_KEY);
   } catch {
     return;
   }
@@ -47,6 +48,12 @@ export const guard = {
     this.trip();
     write("localStorage");
   },
+  /** The user asks for the glow again. */
+  reset() {
+    this.plain = false;
+    write("sessionStorage", false);
+    write("localStorage", false);
+  },
 };
 
 export function crowd(count: number): number {
@@ -60,7 +67,7 @@ export function reach(extent: number, view: number, count = 0): number {
 
 const num = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 
-export function halo(): FragmentLayer {
+export function halo(glow = 1): FragmentLayer {
   const core = num(1 / HALO);
   const glsl = `
 uniform float ${PHASE};
@@ -69,7 +76,7 @@ vec4 layer_halo(vec4 v_fillColor) {
   float own = fract(sin(dot(v_id.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   float sway = 1.0 + ${num(SWAY)} * sin(${PHASE} + own * ${num(TAU)});
   float body = 1.0 - smoothstep(${core} * ${num(SOFT)}, ${core}, d);
-  float aura = pow(max(0.0, 1.0 - d), ${num(FALLOFF)}) * ${num(GLOW)} * sway;
+  float aura = pow(max(0.0, 1.0 - d), ${num(FALLOFF)}) * ${num(GLOW * glow)} * sway;
   vec3 base = v_fillColor.rgb;
   vec3 hot = mix(base, vec3(1.0), ${num(HOT)});
   vec3 lit = min(hot * body + base * aura * (1.0 - body), vec3(1.0));
@@ -96,6 +103,6 @@ vec4 layer_halo(vec4 v_fillColor) {
   };
 }
 
-export function galaxy() {
-  return { ...DEFAULT_NODE_PRIMITIVES, layers: [halo()] };
+export function galaxy(glow = 1) {
+  return { ...DEFAULT_NODE_PRIMITIVES, layers: [halo(glow)] };
 }

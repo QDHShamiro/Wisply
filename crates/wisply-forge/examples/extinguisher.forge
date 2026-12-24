@@ -1,0 +1,15 @@
+model extinguisher
+part tank mat=paint(#b8141a) wear=0.15
+  capsule 0.08 0.5 at 0 0.27 0
+  cyl 0.0795 0.1 at 0 0.05 0 round 0.012
+part label mat=paper
+  tube 0.081 0.001 0.14 at 0 0.24 0
+part valve mat=brass round 0.003
+  cyl 0.024 0.06 at 0 0.53 0
+  box 0.03 0.03 0.1 at 0 0.57 0.03
+part lever mat=steel_brushed round 0.004
+  box 0.03 0.01 0.15 at 0 0.6 -0.01 rot -10 0 0
+  box 0.03 0.01 0.12 at 0 0.585 0.03 rot 8 0 0
+part hose mat=rubber
+  capsule 0.011 0.4 at 0 0.38 0.1 rot 12 0 0
+  cone 0.02 0.012 0.06 at 0 0.17 0.135

@@ -1,0 +1,15 @@
+model head
+part head mat=skin ~0.025
+  sphere 0.1 scale 0.78 1 0.9 at 0 0.2 0
+  sphere 0.06 scale 1 0.9 1 at 0 0.145 0.025
+  sphere 0.025 at 0 0.11 0.06
+  sphere 0.012 scale 0.8 1.4 1 at 0 0.178 0.088
+  sphere 0.02 scale 0.4 1 0.7 at 0.075 0.185 0 mirror x
+  cyl 0.038 0.12 at 0 0.06 -0.01
+part eyes mat=ceramic
+  sphere 0.016 at 0.03 0.205 0.073 mirror x
+part pupils mat=lacquer_black
+  sphere 0.007 at 0.031 0.205 0.087 mirror x
+part hair mat=hair ~0.02
+  sphere 0.1 scale 0.82 0.98 0.95 at 0 0.215 -0.01
+  - box 0.3 0.2 0.3 at 0 0.13 0.14 rot 25 0 0
