@@ -16,6 +16,8 @@ const WEB_SCHEMES: &[&str] =
     &["http", "https", "file", "about", "chrome", "brave", "edge", "view-source", "data", "blob", "chrome-extension"];
 
 static PORT_URL: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w.-]+:\d+(?:[/?#]|$)"));
+// Browsers send every name under .localhost to this computer, where hardly anything speaks https.
+static LOCAL_HOST: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:[\w-]+\.)*localhost(?:[/?#]|$)"));
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[a-zA-Z][a-zA-Z0-9+.-]*:"));
 static LOCAL_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[a-zA-Z]:[\\/]|\\\\|/[a-zA-Z]/)"));
 static MSYS_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^/([a-zA-Z])/(.*)$"));
@@ -53,7 +55,7 @@ pub fn local_file(ctx: &Ctx, raw: &str) -> PathBuf {
 }
 
 pub fn normalize_url(u: &str) -> String {
-    if PORT_URL.is_match(u) {
+    if PORT_URL.is_match(u) || LOCAL_HOST.is_match(u) {
         return format!("http://{u}");
     }
     if SCHEME.is_match(u) {
@@ -115,6 +117,9 @@ mod tests {
     fn urls_are_normalized_like_2x() {
         assert_eq!(normalize_url("github.com"), "https://github.com");
         assert_eq!(normalize_url("localhost:8080/x"), "http://localhost:8080/x");
+        assert_eq!(normalize_url("localhost"), "http://localhost");
+        assert_eq!(normalize_url("shop.localhost/orders"), "http://shop.localhost/orders");
+        assert_eq!(normalize_url("localhost.com/x"), "https://localhost.com/x");
         assert_eq!(normalize_url("http://a.b"), "http://a.b");
         assert_eq!(normalize_url("mailto:x@y.z"), "mailto:x@y.z");
         assert_eq!(normalize_url("/c/Users/me/a.html"), "file:///C:/Users/me/a.html");
