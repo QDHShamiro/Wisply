@@ -112,6 +112,7 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.check("closed page reopens for reading", |d, _| super::web2::reopen_check(d, &fixture));
     let safari = r.safari;
     r.check("errors name the next step", |d, _| super::web2::next_step_check(d, &fixture, safari));
+    r.check("a page that fails leaves no tab", |d, _| super::web2::refused_check(d, &fixture));
     r.check("a page that always moves is fast", |d, _| super::web2::moving_check(d, &fixture));
     r.check("a loop is braked", |d, _| super::web2::brake_check(d));
     r.step("hidden text not shown", &["snap", "--all"], |o, e| {

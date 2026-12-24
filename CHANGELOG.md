@@ -34,6 +34,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
 - Claude Code no longer drops a command with "the hook's new input was read after its timeout" when the PC is busy. The
   Wisply hooks still answer within three seconds, but a slow start of the program now has 15 seconds instead of five.
+- `wisply js` that waits for a promise which never ends says so. It used to say that the browser did not answer, so agents
+  ran the same script again, 25 seconds each time. When the page itself is stuck, it says that instead.
+- `wisply open <url> --new` closes its tab again when the page does not load, and names the tab that the next command works
+  on. The dead tab used to stay open, also after `wisply done`.
 - `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.

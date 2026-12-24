@@ -1,4 +1,5 @@
 use std::fs;
+use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -134,6 +135,28 @@ pub fn next_step_check(d: &Daemon, base: &str, safari: bool) -> (bool, String) {
         ("empty", empty.contains("the argument is empty") && has(r#"(?m)^e\d+ button "Find order"$"#, &empty), empty),
         ("script", script.contains("TypeError") && has(r"(?m)^finds nothing now: \.sum$", &script), script),
         ("framed", named, framed),
+    ])
+}
+
+/// Nothing listens at this address any more: the tab made for it closes again and the one before stays in use.
+pub fn refused_check(d: &Daemon, base: &str) -> (bool, String) {
+    let Ok(gone) = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()) else {
+        return (false, "no free port".into());
+    };
+    let gone = gone.to_string();
+    let mut c = Ctx::scratch("selftest-refused", "Wisply selftest r");
+    run(d, &mut c, &["open", &format!("{base}second")]);
+    let (said, failed) = once(d, &mut c, &argv(&["open", &format!("http://{gone}/"), "--new"]));
+    let tabs = run(d, &mut c, &["tabs"]);
+    let here = run(d, &mut c, &["snap", "--force"]);
+    run(d, &mut c, &["done"]);
+    if !failed {
+        return (true, format!("this browser opens its own error page: {}", said.lines().next().unwrap_or("")));
+    }
+    verdict(&[
+        ("said", said.contains("load failed") && said.contains("commands still go to t"), said.clone()),
+        ("closed", !tabs.contains(&gone) && !tabs.contains("chrome-error:"), tabs),
+        ("here", here.contains("Second"), here),
     ])
 }
 
