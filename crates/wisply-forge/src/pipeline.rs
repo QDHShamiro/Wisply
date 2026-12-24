@@ -7,6 +7,7 @@ use crate::math::{Aabb, V3, Xf, v3};
 use crate::mesh::{self, Mesh, Raw};
 use crate::scene::{Detail, Op, Origin, Part, Prim, Scene};
 use crate::sdf;
+use crate::store::items as store;
 use std::path::{Path, PathBuf};
 
 /// One material group of a node.
@@ -276,7 +277,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     let mut baked = None;
     if opts.bake > 0 && !opts.outs.is_empty() {
         let mut m = b.model.clone();
-        match crate::bake::bake(&mut m, opts.bake as usize) {
+        match store::lightmap(&mut m, opts.bake as usize) {
             Ok(()) => {
                 for o in opts.outs.iter().filter(|o| ext_of(o) == "fbx") {
                     let lm = m.lightmap.as_ref().map(|l| (l.res, &l.ao));
@@ -295,19 +296,24 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     write_outs(file, baked.as_ref().unwrap_or(&b.model), &texs, &opts.outs, &mut r);
     if let Some(p) = &opts.png {
         let size = if opts.quality == Quality::Photo { 1024 } else { 512 };
-        let env = b.env.as_ref().and_then(|s| {
-            let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
-            crate::env::Env::load(s, &dir)
-                .map_err(|e| {
-                    r.diags.push(format!(
-                        "{file}:{}:1: warn: env: {e}, default light used | hint: env sunset or env \"sky.hdr\"",
-                        s.line
-                    ))
-                })
-                .ok()
+        let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut warn = None;
+        let png = store::preview(&shown, &texs, size, b.env.as_ref(), &dir, || {
+            let env = b.env.as_ref().and_then(|s| {
+                crate::env::Env::load(s, &dir)
+                    .map_err(|e| {
+                        warn = Some(format!(
+                            "{file}:{}:1: warn: env: {e}, default light used | hint: env sunset or env \"sky.hdr\"",
+                            s.line
+                        ))
+                    })
+                    .ok()
+            });
+            let img = crate::render::preview_env(&shown, &texs, size, env.as_ref());
+            (crate::tex::png_rgb(&img.rgb, img.w, img.h), warn.is_none())
         });
-        let img = crate::render::preview_env(&shown, &texs, size, env.as_ref());
-        write_img(file, p, &img, &mut r);
+        r.diags.extend(warn);
+        write_png(file, p, &png, &mut r);
     }
     if let Some(p) = &opts.fit {
         let tiles: Vec<crate::render::Img> =
@@ -354,7 +360,11 @@ pub fn write_outs(file: &str, model: &Model, texs: &[Option<crate::tex::Tex>], o
 
 /// Write a PNG.
 pub fn write_img(file: &str, p: &Path, img: &crate::render::Img, r: &mut BuildResult) {
-    match crate::tex::write_png(p, &img.rgb, img.w, img.h, 3) {
+    write_png(file, p, &crate::tex::png_rgb(&img.rgb, img.w, img.h), r);
+}
+
+fn write_png(file: &str, p: &Path, png: &[u8], r: &mut BuildResult) {
+    match std::fs::write(p, png) {
         Ok(()) => r.written.push(p.to_string_lossy().replace('\\', "/")),
         Err(e) => {
             r.ok = false;
@@ -406,6 +416,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     } else {
         let mut s = scene.clone();
         crate::style::apply(&mut s);
+        // a style changes the shapes, so used models are meshed anew
+        s.parts.iter_mut().for_each(|p| p.of = None);
         styled = s;
         &styled
     };
@@ -413,21 +425,23 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     let mut mats: Vec<Material> = Vec::new();
     let mat_index = |spec: &crate::scene::MatSpec, mats: &mut Vec<Material>| -> usize {
         let key = spec.key();
-        if let Some(i) = mats.iter().position(|m| m.key == key) {
+        // used models may bring different pictures with the same file name
+        let own = matches!(spec.base, crate::scene::MatBase::Custom { .. });
+        let same = |m: &Material| if own { m.spec.base == spec.base && m.spec.key() == key } else { m.key == key };
+        if let Some(i) = mats.iter().position(same) {
             return i;
         }
-        mats.push(material::resolve(spec));
+        let mut m = material::resolve(spec);
+        if mats.iter().any(|o| o.key == m.key) {
+            m.key += &format!("_{}", mats.len());
+        }
+        mats.push(m);
         mats.len() - 1
     };
     let t0 = std::time::Instant::now();
     let prof = std::env::var_os("FORGE_PROF").is_some();
     // mesh parts in parallel (each part independent)
-    let raws: Vec<(Vec<(usize, Raw, bool)>, Vec<Diag>)> = {
-        let parts = &scene.parts;
-        use rayon::prelude::*;
-        let unit = scene_size(scene);
-        parts.par_iter().map(|p| mesh_part_groups_with(p, unit, mo)).collect()
-    };
+    let raws: Vec<(Vec<(usize, Raw, bool)>, Vec<Diag>)> = { store::parts(&scene.parts, scene_size(scene), mo) };
     let raws: Vec<Vec<(usize, Raw, bool)>> = raws
         .into_iter()
         .map(|(g, w)| {
@@ -509,7 +523,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
         let mut warns = Vec::new();
         let dir = Path::new(&*scene.file).parent().map(Path::to_path_buf).unwrap_or_default();
-        match crate::human::build_at(h, &dir, budget, &mut warns) {
+        match store::human(h, &dir, budget, &mut warns) {
             Ok(p) => {
                 let mut prims = Vec::new();
                 for pc in p.pieces {
@@ -518,7 +532,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                         None => crate::scene::MatBase::Color(pc.color),
                     };
                     let spec = crate::scene::MatSpec { base, rough: Some(pc.rough), ..Default::default() };
-                    let face = if pc.what == "face" { p.face_tex.clone() } else { None };
+                    let face = if pc.what == "face" { p.tex.clone() } else { None };
                     let key = match &face {
                         Some(_) => format!("face_{}", h.name),
                         None => format!("{}_{}", pc.what, spec.key()),
@@ -529,10 +543,10 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                             let mut m = material::resolve(&spec);
                             m.key = key;
                             m.double_sided = pc.double_sided;
-                            if let Some(img) = face.clone() {
+                            if face.is_some() {
                                 m.base = [1.0, 1.0, 1.0, 1.0];
                                 m.textured = true;
-                                m.image = Some(std::sync::Arc::new(img));
+                                m.image = face;
                             }
                             mats.push(m);
                             mats.len() - 1
@@ -568,7 +582,7 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     for c in &scene.creatures {
         let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
         let mut warns = Vec::new();
-        match crate::creature::build(c, budget, &mut warns) {
+        match store::creature(c, budget, &mut warns) {
             Ok(cr) => {
                 let mut prims = Vec::new();
                 for pc in cr.pieces {
@@ -578,7 +592,6 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                         ..Default::default()
                     };
                     let tex = if pc.what == "body" { cr.tex.clone() } else { None };
-                    let nrm = if pc.what == "body" { cr.nrm.clone() } else { None };
                     let key = match &tex {
                         Some(_) => format!("creature_{}", c.name),
                         None => format!("{}_{}", pc.what, spec.key()),
@@ -588,11 +601,10 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                         None => {
                             let mut m = material::resolve(&spec);
                             m.key = key;
-                            if let Some(img) = tex {
+                            if tex.is_some() {
                                 m.base = [1.0, 1.0, 1.0, 1.0];
                                 m.textured = true;
-                                m.image = Some(std::sync::Arc::new(img));
-                                m.image_nrm = nrm.map(std::sync::Arc::new);
+                                m.image = tex;
                             }
                             mats.push(m);
                             mats.len() - 1

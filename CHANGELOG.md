@@ -15,6 +15,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
   on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
+- Forge keeps what it has computed. Built again after a small change, only the changed parts are computed; the file is
+  byte for byte the same as without the store. The store lies in `~/.wisply/forge/cache` and stays under 256 MB
+  (`FORGE_CACHE_MB` sets another limit).
+- Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
+  `use NAME at x y z` places it in a new scene. Finished models are never deleted.
+- Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
 
 ### Fixed
 

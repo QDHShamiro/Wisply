@@ -86,7 +86,7 @@ fn mat_json(
             ext_used.push("KHR_materials_emissive_strength");
             exts.push(format!("\"KHR_materials_emissive_strength\":{{\"emissiveStrength\":{}}}", fnum(s)));
         }
-    } else if tex.is_some_and(|t| t.emit.is_some()) {
+    } else if tex.is_some_and(|t| t.glows()) {
         extra.push("\"emissiveFactor\":[1,1,1]".into());
     }
     let glass = m.preset.is_some_and(|p| p.kind == Kind::Glass);

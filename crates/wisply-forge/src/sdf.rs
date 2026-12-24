@@ -506,7 +506,7 @@ pub fn dual_contour(field: &Field, hv: V3) -> Raw {
     }
     lap("scan");
     // evaluate corners of active blocks (multi-threaded over blocks)
-    let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4).min(16);
+    let threads = crate::load::threads().min(16);
     let chunk = active_blocks.len().div_ceil(threads * 4).max(1);
     let results: Vec<Vec<(usize, f32)>> = active_blocks
         .par_chunks(chunk)
@@ -929,13 +929,11 @@ impl Ord for Cand {
 /// Big meshes are first cut into slabs that are decimated in parallel (vertices on slab borders stay),
 /// then one pass over the whole mesh removes the borders.
 pub fn decimate(raw: &mut Raw, eps: f32) {
-    let threads = std::thread::available_parallelism().map(|x| x.get()).unwrap_or(4);
+    // the same cut on every PC: the slabs shape the result
     let k = if std::env::var_os("FORGE_NOSLAB").is_some() {
         0
     } else {
-        (raw.tri.len() / std::env::var("FORGE_SLAB").ok().and_then(|v| v.parse().ok()).unwrap_or(2500))
-            .min(threads)
-            .min(12)
+        (raw.tri.len() / std::env::var("FORGE_SLAB").ok().and_then(|v| v.parse().ok()).unwrap_or(2500)).min(12)
     };
     let t0 = std::time::Instant::now();
     if k >= 2 {
@@ -1294,6 +1292,7 @@ mod tests {
             mat: MatSpec::default(),
             blend,
             detail: Detail::Mid,
+            of: None,
             bodies: bodies
                 .into_iter()
                 .map(|(op, prim, x, round)| Body {
@@ -1453,6 +1452,7 @@ mod bench {
             mat: crate::scene::MatSpec::default(),
             blend: 0.0,
             detail: crate::scene::Detail::Mid,
+            of: None,
             bodies: vec![
                 mk(Prim::Box { w: 0.44, h: 0.5, d: 0.03 }, Xf::IDENTITY, Op::Add, 0.01),
                 mk(Prim::Box { w: 0.3, h: 0.12, d: 0.05 }, Xf::translate(v3(0.0, 0.1, 0.0)), Op::Sub, 0.02),

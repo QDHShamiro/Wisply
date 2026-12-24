@@ -501,10 +501,8 @@ pub struct Material {
     pub tile: f32,
     pub textured: bool,
     pub double_sided: bool,
-    /// a ready image (size, RGBA8 sRGB) used as the base texture instead of a generated one
-    pub image: Option<std::sync::Arc<(usize, Vec<u8>)>>,
-    /// tangent-space normal map (RGB8) that goes with `image`
-    pub image_nrm: Option<std::sync::Arc<Vec<u8>>>,
+    /// a ready texture (face, coat) used instead of a generated one
+    pub image: Option<crate::tex::Tex>,
 }
 
 pub fn resolve(spec: &MatSpec) -> Material {
@@ -526,7 +524,6 @@ pub fn resolve(spec: &MatSpec) -> Material {
                 textured: false,
                 double_sided: false,
                 image: None,
-                image_nrm: None,
             }
         }
         MatBase::Custom { .. } => Material {
@@ -541,7 +538,6 @@ pub fn resolve(spec: &MatSpec) -> Material {
             textured: true,
             double_sided: false,
             image: None,
-            image_nrm: None,
         },
         MatBase::Preset { name, color } => {
             let p = preset(name).or_else(|| preset("plastic")).unwrap_or(&PRESETS[0]);
@@ -568,7 +564,6 @@ pub fn resolve(spec: &MatSpec) -> Material {
                 textured: true,
                 double_sided: p.kind == Kind::Glass,
                 image: None,
-                image_nrm: None,
             }
         }
     }

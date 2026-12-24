@@ -6059,6 +6059,7 @@ dependencies = [
  "png",
  "rayon",
  "ttf-parser",
+ "windows-sys 0.59.0",
  "winresource",
 ]
 
