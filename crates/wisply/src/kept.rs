@@ -103,7 +103,7 @@ pub fn brake(state: &Path) {
         let Some(r) = v["ref"].as_str() else { continue };
         match v["act"].as_str() {
             Some("cut") if v["kind"] == "fit" => fitted.insert(r.to_string()),
-            Some("cut") if v.get("focus").is_some() => capped.insert(r.to_string()),
+            Some("cut" | "big") if v.get("focus").is_some() => capped.insert(r.to_string()),
             Some("reload") if v["whole"] == json!(true) => reread.insert(r.to_string()),
             _ => false,
         };
@@ -125,6 +125,11 @@ pub fn brake(state: &Path) {
     }
 }
 
+/// A line of the log about an output that was kept: shortened, or saved by Claude Code and capped.
+pub fn is_kept(line: &str) -> bool {
+    line.contains("\"ref\"") && ["\"act\":\"cut\"", "\"act\":\"big\""].iter().any(|act| line.contains(act))
+}
+
 /// The newest kept outputs of a session that are still on disk, newest first.
 pub fn session_refs(state: &Path, sid: &str, max: usize) -> Vec<Value> {
     if sid.is_empty() {
@@ -134,7 +139,7 @@ pub fn session_refs(state: &Path, sid: &str, max: usize) -> Vec<Value> {
     let mut rows: Vec<Value> = tail(&state.join("log.jsonl"), SESSION_TAIL)
         .lines()
         .rev()
-        .filter(|l| l.contains(sid) && l.contains("\"act\":\"cut\""))
+        .filter(|l| l.contains(sid) && is_kept(l))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|v| v["sid"].as_str() == Some(sid))
         .filter(|v| v["ref"].as_str().is_some_and(|r| seen.insert(r.to_string())))
@@ -235,7 +240,10 @@ mod tests {
         let dir = scratch("brake");
         let now = unix_ms();
         let mut rows: Vec<String> = (0..20)
-            .map(|i| json!({"t": now, "act": "cut", "focus": 1, "ref": format!("hr-{i:010}")}).to_string())
+            .map(|i| {
+                let act = if i % 2 == 0 { "cut" } else { "big" };
+                json!({"t": now, "act": act, "focus": 1, "ref": format!("hr-{i:010}")}).to_string()
+            })
             .collect();
         rows.extend(
             (0..4).map(|i| json!({"t": now, "act": "reload", "whole": true, "ref": format!("hr-{i:010}")}).to_string()),

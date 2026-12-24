@@ -279,6 +279,12 @@ pub fn ask(p: &Provider, system: &str, user: &str, schema: &Value) -> Result<Str
     }
     let data: Value = serde_json::from_str(&text).map_err(|_| miss(200, None, format!("{} sent no JSON", p.name())))?;
     let content = data.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
+    let used = |field: &str| data.pointer(&format!("/usage/{field}")).and_then(Value::as_u64).unwrap_or(0);
+    let (mut input, mut output) = (used("prompt_tokens"), used("completion_tokens"));
+    if input == 0 && output == 0 {
+        (input, output) = (((system.len() + user.len()) / 4) as u64, (content.len() / 4) as u64);
+    }
+    crate::credits::meter(p.key.as_deref(), &p.url, input, output);
     Ok(answer_text(content))
 }
 

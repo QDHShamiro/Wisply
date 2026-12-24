@@ -84,6 +84,7 @@ fn defaults() -> Map<String, Value> {
         ("agents", json!(true)),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
+        ("agents_end_days", json!(7)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
         ("fallback", json!(false)),
@@ -153,6 +154,12 @@ pub fn load(home: &Path) -> Map<String, Value> {
         cfg.extend(saved);
     }
     cfg
+}
+
+/// Whether the user (or a command of theirs) wrote this key; otherwise its default holds.
+pub fn is_set(home: &Path, key: &str) -> bool {
+    let saved = fs::read_to_string(home.join("config.json")).ok();
+    saved.and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|v| v.get(key).is_some())
 }
 
 /// Drops keys of a version before from `config.json`; what the user set besides them stays as it is.
@@ -334,6 +341,7 @@ mod tests {
             !changed
                 && all.starts_with(
                     "agents = true
+agents_end_days = 7
 agents_lock = \"\"
 agents_notify = true
 agents_resume = true
@@ -353,7 +361,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

@@ -121,6 +121,10 @@ pub fn loaded(home: &Path) -> Arc<Vec<Person>> {
     PEOPLE.get(home, cache::mark(&file(home)), || read(home))
 }
 
+pub fn words(home: &Path) -> Vec<String> {
+    loaded(home).iter().flat_map(Person::words).collect()
+}
+
 pub fn load(home: &Path) -> Vec<Person> {
     loaded(home).as_ref().clone()
 }

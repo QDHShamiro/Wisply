@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 use wisply_memory::{
-    Due, NewNote, Record, Store, WIKI_KINDS, chunks_of, condense, now, oneline, points, project_of_work, render_page,
-    scrub, similar, template, titled, write_draft, write_session,
+    Due, NewNote, Record, Store, WIKI_KINDS, chunks_of, condense, doubt, names_nothing, now, oneline, points,
+    project_of_work, render_page, scrub, similar, sort_drafts, template, titled, write_draft, write_session,
 };
 
 use super::super::config;
@@ -132,7 +132,7 @@ impl From<Halt> for Stop {
     }
 }
 
-fn inbox(home: &Path) -> std::path::PathBuf {
+pub(super) fn inbox(home: &Path) -> std::path::PathBuf {
     let name = config::text(&config::load(home), "vault_inbox");
     vault(home).join(if name.trim().is_empty() { INBOX } else { name.trim() })
 }
@@ -162,7 +162,11 @@ fn draft(home: &Path, store: &mut Store, links: &mut Links, lesson: &Value, proj
     let named = Some(field(&out, "title")).filter(|t| !t.trim().is_empty()).unwrap_or(title);
     let named = oneline(&scrub(&named), DRAFT_TITLE);
     let page = render_page(&root, &kind, &named, &sections, project, sid);
-    write_draft(&inbox(home), &kind, &named, &page);
+    // Too many wait already: only one that can be filed at once is still written.
+    let full = store.drafts_full().unwrap_or(true);
+    if !names_nothing(&page) && !(full && doubt(&page).is_some()) {
+        write_draft(&inbox(home), &kind, &named, &page);
+    }
 }
 
 fn known_titles(store: &mut Store, project: &str, title: &str, part: &str, sid: &str) -> String {
@@ -283,9 +287,11 @@ fn learn(home: &Path, store: &mut Store, all: &[Provider], words: &[Vec<String>]
     }
     let step = Step { project: &project, sid: &row.id, hidden };
     let (added, lessons) = read_parts(store, &mut links, &step, c.text, &mut r)?;
-    let room = if store.drafts_full().unwrap_or(true) { 0 } else { WIKI_PER_SESSION };
-    for lesson in lessons.iter().take(room) {
+    for lesson in lessons.iter().take(WIKI_PER_SESSION) {
         draft(home, store, &mut links, lesson, &project, &row.id, &r);
+    }
+    if !lessons.is_empty() {
+        sort_drafts(&vault(home), &inbox(home));
     }
     let open_since = if c.more { 0.0 } else { began };
     store.session_learned(&row.id, c.end, open_since, &r).map_err(db)?;

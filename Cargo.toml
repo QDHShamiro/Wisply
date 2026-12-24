@@ -25,6 +25,7 @@ wisply-core = { path = "crates/wisply-core" }
 wisply-memory = { path = "crates/wisply-memory" }
 wisply-proto = { path = "crates/wisply-proto" }
 wisply-code = { path = "crates/wisply-code" }
+wisply-db = { path = "crates/wisply-db" }
 wisply-squeeze = { path = "crates/wisply-squeeze" }
 wisply-think = { path = "crates/wisply-think" }
 wisply-pc = { path = "crates/wisply-pc" }

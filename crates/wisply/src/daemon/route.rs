@@ -162,7 +162,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let first = c.pos.first().map(String::as_str);
     match name {
         "recall" | "remember" | "forget" | "pins" | "group" | "todo" | "bug" | "list" | "memory" | "wiki" | "hook"
-        | "suggest" | "code" | "board" | "insight" | "pyramid" | "example" => {
+        | "suggest" | "code" | "board" | "insight" | "pyramid" | "example" | "heard" => {
             super::memory::run(d, ctx, c).map(Out::Text)
         }
         "read" if first.is_some_and(web::wants_read) => web::read(d, ctx, c).map(Out::Text),
@@ -177,6 +177,9 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "agents" | "mobile" | "notify" => agents::run(d, ctx, c),
         "fallback" => super::relay::run(d, c),
         "research" => super::research::run(d, ctx, c).map(Out::Text),
+        "docs" => super::docs::run(d, ctx, c).map(Out::Text),
+        "db" => super::db::run(d, ctx, c).map(Out::Text),
+        "refactor" => super::refactor::run(d, ctx, c).map(Out::Text),
         "autoload" => autoload(d, c),
         "ext-reload" => super::ext::reload(d).map(Out::Text),
         "selftest" => super::check::selftest(d, ctx, c).map(Out::Text),

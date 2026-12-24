@@ -29,6 +29,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"words\" [\"other words\" ...] [--quick|--deep] [--site host] [--fresh] (10 engines, best passages, no AI)
+        docs <library>[@version] [\"question\"] [--from npm|pip|cargo|maven|go] [--max N] [--offline] (in your project's version)
 apps    windows   focus <w3|app:Name>   launch <app|uri|file> [--yes]   close <w3>   clip [set \"text\"]   shot w3|screen --seconds 10 (mp4)
         snap|click|type|press|scroll|drag|read|shot ... w3 (or app:Name)   wait \"text\" --on app [--gone]
 chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply <w5|\"@Name\"> \"text\" [--wait] [--yes]
@@ -44,8 +45,11 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory slim [--dry|--undo] [--dir d] (project lines of Claude's MEMORY.md move to PROJECTS.md, Wisply names the matching ones when a project comes up)
         memory (who learns: config memory_chain gemini,groq,openrouter,local, in order; a busy one pauses, the next takes over)   config memory_private \"word, word\" (those sessions never go to a cloud)
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
-        wiki | wiki accept <n> [folder] | wiki drop <n> | wiki show <n> (drafts in the vault inbox)
+        wiki [all] | wiki sort (files the clear drafts, joins twins) | wiki accept <n> [folder] | wiki drop <n>|empty | wiki show <n>
         pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
+        db (the databases this project knows, from its files and settings)   db <which> (tables, columns, row counts)   db <which> <table>   db <which> \"select ...\" [--max n] [--full] [--show] (reads only: SQLite, Postgres, MySQL, MariaDB; Redis: db <which> \"player:*\" | <key> | hget <key> <field>; which = number, name, file or address, not needed when there is one)
+        refactor rename <name|Type.name|function.variable> <new> [--file p[:line]] [--all] [--also path:line,...] [--dry] (every place that means it; doubtful ones, comments and texts are listed, not changed)
+        refactor replace|insert <name> [\"code\"] [--before] (else the code comes on stdin)   refactor delete <name>   refactor undo (takes the last change back)   [--yes] skips the checks
         ui (a window: projects, notes, to-dos, graph, what each session does)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
@@ -71,13 +75,14 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         think <step> (finds, fixes and proves improvements without AI; wisply think help lists the steps)
         headless [start|stop|status|install] (a browser without a window for servers and CI; install fetches Chrome for Testing)
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
-        setup [--manual|--undo] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, does it all: daemon, browser extension, MCP entry, Claude Code allow rules + the Wisply block in CLAUDE.md (and AGENTS.md), every AI app it finds, tools, doctor fixes, self-test; --undo puts back the files it changed, --manual only copies and registers; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
+        setup [--manual|--undo|--off [names]] [--no-search] [--no-phone] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, does it all: daemon, browser extension, MCP entry, Claude Code allow rules + the Wisply block in CLAUDE.md (and AGENTS.md), every AI app it finds, tools, doctor fixes, self-test; --undo takes the last setup back, --off lists or switches off other tools that do the same as Wisply, --manual only copies and registers; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
         doctor [--fix] | doctor ai [<app>] [--fix|--undo] (checks the install, tools and AI apps; --fix repairs what it can)
         lean | lean apply <skills|connectors|effort|compact|texts|all> | lean undo [group] | lean report | lean check (makes Claude Code cheaper from your last 14 days: idle skills and connectors, effort, compact window, long texts; it asks nothing and changes nothing until apply, and undo puts every key back)
         bench | bench --real | bench stack [--alone] [--md] [--net] (tokens and ms of the page commands; stack measures every job by hand, with wisply and with rtk or graphify when installed, and checks which facts each answer keeps)   selftest
         pupil hear <file> [--only speech|sound] | pupil watch|info|captions <YouTube link> | pupil chat|ask|status|stop (local models for video, sound and chat, nothing leaves the PC; wisply pupil lists every part)
         lint|safe \"<prompt>\" [--log] | lint --list (words in a prompt that trip AI filters)   review|analyze \"<goal>\" [--file f] (ideas from a free cloud model, else a local one)
         statusline [on [--force] | off | status | set <segment> on|off | preview] (the Claude Code status line: branch, PR, tokens, limits, task)
+        credits [on|off [provider] | key [provider] [--clipboard] | key [provider] rm | budget [provider] <usd> | spent [provider] <usd> | price <provider> <in> <out> | plan <usd>] (use a prepaid API credit first in the runs Wisply starts, up to the monthly budget you set, then your plan; shows what is left and the weekly plan percent; only the user sets keys)
         pc (checks this PC: score and the 3 biggest slowdowns; fix <n>|all, clean [--dry], startup [off|on <n>], game, afk|play|auto, net [host], disk, updates, on|off, log [n])
         insight | insight add \"title | why | proof\" | insight list | insight sessions (reads the command log of AI sessions: errors, slow commands, token eaters, lessons; Wisply apps and one-session loops are named apart; each real finding goes to the user as a proposal in wisply ui under Improvements)
         agents [--all] [--json] (every Claude session: running, waiting, done, limit, tokens, cost estimate; resumes limit-stopped background sessions once after the reset) | agents tidy (sessions waiting over a day, by folder) | agents stop <id>[,<id>]
@@ -493,7 +498,7 @@ mod tests {
         assert!(about("todo").is_some_and(|row| row.starts_with("todo [--all]")));
         assert!(about("group").is_some_and(|row| row.starts_with("group | group <name>")));
         assert!(about("memory").is_some_and(|row| row.starts_with("memory [learn|on|off]")));
-        assert!(about("wiki").is_some_and(|row| row.starts_with("wiki | wiki accept")));
+        assert!(about("wiki").is_some_and(|row| row.starts_with("wiki [all] | wiki sort")));
         assert!(about("kit").is_some_and(|row| row.starts_with("kit | kit add <name>")));
         assert!(about("skill").is_some_and(|row| row.starts_with("skill | skill find <words>")));
         assert!(about("wait").is_some_and(|rows| rows.contains("wait ci [--pr N") && rows.contains("wait until")));
