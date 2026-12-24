@@ -23,6 +23,7 @@ use rank::Ranking;
 
 const DOMAINS: &str = "research/domains.txt";
 const SEARCH_WAIT: Duration = Duration::from_secs(5);
+const READ_LEAST: Duration = Duration::from_secs(4);
 const LATE: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(40);
 const SPARE_TIME: Duration = Duration::from_secs(25);
@@ -191,17 +192,16 @@ fn start(job: &Arc<Job>, work: impl FnOnce(Arc<Job>) -> Found + Send + 'static) 
 
 fn gather(job: &Job) -> Found {
     let (q, level) = (&job.q, job.level);
-    let deadline = job.started + level.budget;
+    let mut deadline = job.started + level.budget;
     let mut found = Found::default();
     let mut pool = Pool::default();
     if job.base.is_none() {
         pool.add(Engine::DuckDuckGo, engines::known(q), q);
     }
     found.web = search(job, engines::plan(q), &mut pool, &mut found);
-    if !found.web
-        && let Some(ask) = engines::spare(q)
-    {
-        found.web = search(job, vec![ask], &mut pool, &mut found);
+    if !found.web {
+        found.web = search(job, engines::spare(q), &mut pool, &mut found);
+        deadline = deadline.max(Instant::now() + READ_LEAST);
     }
     if !found.web && job.base.is_none() {
         found.notes = vec![NO_WEB.into()];
@@ -355,7 +355,8 @@ fn report(job: &Job, found: &Found) -> Result<String, Fail> {
         job.started.elapsed().as_secs_f64(),
         if good == 0 { ". Nothing fits well, this is the closest:" } else { "" }
     );
-    let best = ranking.order.iter().map(|j| &found.pages[j.page]).find(|p| p.package).map(|p| &p.title);
+    let shown = if good == 0 { CLOSEST } else { good.min(level.sources) };
+    let best = ranking.order.iter().take(shown).find_map(|j| found.pages[j.page].package.as_ref());
     let package = if q.package { best } else { found.package.as_ref() };
     let docs = package.filter(|_| q.lang.is_some()).map(|p| {
         let rest: Vec<String> = q.english().names().into_iter().filter(|w| w != p).collect();
@@ -365,7 +366,6 @@ fn report(job: &Job, found: &Found) -> Result<String, Fail> {
         format!("{}one page: wisply read <url> -q \"…\" · all texts: {}", docs.unwrap_or_default(), texts.display());
     let room = level.size.saturating_sub(count(&head) + count(&foot) + 2);
     let dated = q.fresh || q.since.is_some();
-    let shown = if good == 0 { CLOSEST } else { good.min(level.sources) };
     let best = ranking.order[0].score;
     let mut out: Vec<String> = Vec::new();
     let mut used = 0;

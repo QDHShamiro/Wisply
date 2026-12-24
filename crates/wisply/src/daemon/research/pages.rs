@@ -76,7 +76,7 @@ pub struct Page {
     pub date: Option<String>,
     pub score: f64,
     pub snippet: bool,
-    pub package: bool,
+    pub package: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -187,6 +187,7 @@ pub fn read_all(todo: Vec<Candidate>, q: &Question, want: usize, deadline: Insta
     let (tx, rx) = mpsc::channel();
     let mut asked: HashMap<String, Vec<(u64, Candidate)>> = HashMap::new();
     let mut open = 0;
+    let mut waiting = todo.clone();
     for c in todo {
         if let Some((site, id)) = asked_on(&c.hit.url) {
             asked.entry(site).or_default().push((id, c));
@@ -211,6 +212,7 @@ pub fn read_all(todo: Vec<Candidate>, q: &Question, want: usize, deadline: Insta
     drop(tx);
     let started = Instant::now();
     let until = deadline.min(started + PAGE_WAIT);
+    let old = |p: &Page| q.since.as_deref().is_some_and(|since| p.date.as_deref().is_some_and(|d| d < since));
     let mut out: Vec<Page> = Vec::new();
     let mut good = 0;
     while open > 0 {
@@ -223,12 +225,16 @@ pub fn read_all(todo: Vec<Candidate>, q: &Question, want: usize, deadline: Insta
         let Ok(pages) = rx.recv_timeout(stop.saturating_duration_since(Instant::now())) else { break };
         open -= 1;
         for page in pages.into_iter().flatten() {
-            if q.since.as_deref().is_some_and(|since| page.date.as_deref().is_some_and(|d| d < since)) {
+            waiting.retain(|c| c.hit.url != page.url);
+            if old(&page) {
                 continue;
             }
             good += usize::from(rank::fits(&page, q));
             out.push(page);
         }
+    }
+    if open > 0 && good < want {
+        out.extend(waiting.into_iter().filter_map(snippet_page).filter(|p| !old(p)));
     }
     out
 }
@@ -242,7 +248,7 @@ fn snippet_page(c: Candidate) -> Option<Page> {
         date: c.hit.date,
         score: c.score,
         snippet: !c.hit.ready,
-        package: c.hit.package.is_some(),
+        package: c.hit.package,
     })
 }
 
@@ -292,7 +298,7 @@ fn page(c: Candidate) -> Option<Page> {
         date: c.hit.date.clone().or(date),
         score: c.score,
         snippet: false,
-        package: c.hit.package.is_some(),
+        package: c.hit.package.clone(),
     };
     if let Some(name) = PYPI.captures(&c.hit.url) {
         return match engines::pypi_text(&name[1]) {

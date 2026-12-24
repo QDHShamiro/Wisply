@@ -322,8 +322,13 @@ pub fn again(q: &Question, more: &[String]) -> Vec<Ask> {
     texts.into_iter().filter_map(|t| on_site(Engine::DuckDuckGo, vec![t], q.site.as_deref())).collect()
 }
 
-pub fn spare(q: &Question) -> Option<Ask> {
-    on_site(Engine::Brave, vec![q.english().search_text(q.phrase.as_deref())], q.site.as_deref())
+pub fn spare(q: &Question) -> Vec<Ask> {
+    let en = q.english();
+    [(Engine::Brave, en.search_text(q.phrase.as_deref())), (Engine::DuckDuckGo, en.keys(4))]
+        .into_iter()
+        .filter(|(_, text)| !text.is_empty())
+        .filter_map(|(e, text)| on_site(e, vec![text], q.site.as_deref()))
+        .collect()
 }
 
 fn fetch(url: &str) -> Result<String, Outcome> {
