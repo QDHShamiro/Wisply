@@ -50,7 +50,8 @@ first line says so and the two closest are shown.
    (technical question), numbers (amount) and the year asked for, minus for menus, cookie lines and questions. A page fits
    when the run covers 60 % of the question. Copies of the same passage are shown once.
 5. **Second round** when fewer pages fit than wanted (deep always): fewer words, and words that several good pages share.
-6. **Google in the user's browser**, in a background tab, only when nothing fits and a browser is there.
+6. **Google in the user's browser**, in a background tab, only when nothing fits, or when no search engine
+   answered and a single page fits, and a browser is there. What was found before is reported if Google brings nothing.
 
 ## Storage (`kept.rs`)
 
