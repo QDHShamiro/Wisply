@@ -112,7 +112,7 @@ pub(super) fn run(quest: &Quest) -> Result<Option<Pair>, String> {
         let (tell, told) = mpsc::channel::<Answer>();
         for _ in 0..2 {
             let tell = tell.clone();
-            s.spawn(move || tell.send(one()));
+            s.spawn(move || tell.send(one()).is_ok());
         }
         drop(tell);
         let none = || Err("a helper thread stopped".to_string());
