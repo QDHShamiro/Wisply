@@ -1354,7 +1354,9 @@ impl Interp<'_> {
         let name_tok =
             l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "part needs a name", "part seat mat=oak"))?;
         let mut name = name_tok.s.trim_matches('"').to_string();
-        if name.contains('=') || is_keyword(&name) {
+        // `part ring mat=brass` is a part called ring, `part round 0.02` has no name
+        let number = |t: &Tok| t.s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
+        if name.contains('=') || is_keyword(&name) && l.toks.get(2).is_some_and(number) {
             return Err(self.err(l, name_tok, "part needs a name first", "part seat mat=oak"));
         }
         let mods = self.mods(l, 2, true)?;

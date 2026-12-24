@@ -375,13 +375,25 @@ fn joint(p: &Part, l: &Line, clip: Arc<str>) -> Joint {
         let c = b.center();
         c + size.mul(v3(s[0] as f32, s[1] as f32, s[2] as f32)) * 0.5
     };
+    // a door or a lid hangs on the face it opens to, else its other edge would swing into the frame
+    let hang = |s: [i8; 3]| {
+        let (at, c) = (side(s), b.center());
+        if l.word != Word::Hinge || l.by.is_some() || l.turns.is_some() || l.with.is_some() {
+            return at;
+        }
+        let way = axis.cross(c - at).norm() * (l.to.unwrap_or(90.0) - l.from).signum();
+        let (thick, long, wide) = (size.dot(way.abs()), (c - at).len() * 2.0, size.dot(axis.abs()));
+        let plate = thick * 3.0 < long.min(wide);
+        let own = v3(s[0] as f32, s[1] as f32, s[2] as f32).dot(way).abs() > 0.5;
+        if plate && !own { at + way * (thick * 0.5) } else { at }
+    };
     let at = match (l.at, p.pivot, gear) {
         (Some(Spot::Point(q)), ..) => l.outer.apply(q),
-        (Some(Spot::Side(s)), ..) => side(s),
+        (Some(Spot::Side(s)), ..) => hang(s),
         (None, Some(q), _) => q,
         (None, None, Some(g)) => g.at,
         // a door hangs on its left side
-        _ if l.word == Word::Hinge && axis.y.abs() > 0.9 => side([-1, 0, 0]),
+        _ if l.word == Word::Hinge && axis.y.abs() > 0.9 => hang([-1, 0, 0]),
         _ => b.center(),
     };
     let drive = if l.word == Word::Link {

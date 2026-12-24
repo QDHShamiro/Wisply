@@ -325,9 +325,9 @@ fn door_drawer_and_fan_move_without_a_false_warning() {
     let swing = |t: f64| 0.5 - 0.5 * (TAU * t / 2.0).cos();
     let m = clean(DOOR);
     turns_like(&m, "Motion", "door", 1, |t| 90.0 * swing(t));
-    // the hinge itself stays where it is
+    // the hinge itself stays where it is: on the left edge, on the face the door opens to
     let door = m.nodes.iter().position(|n| n.name == "door").unwrap();
-    let hinge = wisply_forge::math::v3(-0.45, 1.0, 0.02) + m.shift;
+    let hinge = wisply_forge::math::v3(-0.45, 1.0, 0.0) + m.shift;
     for t in [0.1, 0.5, 0.8] {
         let p = Rig::of(&m).unwrap().pose("Motion", t)[door].apply(hinge);
         assert!((p - hinge).len() < 1e-5, "{p:?}");
