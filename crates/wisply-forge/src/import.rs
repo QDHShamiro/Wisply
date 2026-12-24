@@ -1,10 +1,21 @@
-//! Reading other people's meshes (`mesh "crate.glb"` shape, `wisply-forge doctor`): GLB and OBJ
-//! into triangle soups with their node transforms applied, plus the checks of `doctor`.
+//! Reading other people's meshes (`mesh "crate.glb"` shape, `wisply-forge doctor`): GLB, OBJ, STL
+//! and 3MF into triangle soups with their node transforms applied, plus the checks of `doctor`.
 
 use crate::export::json::{self, J};
 use crate::math::{V3, v3};
 use crate::mesh::Raw;
 use std::path::Path;
+
+mod print;
+pub use print::{read_3mf, read_stl};
+
+/// Triangles of one file after all copies of its parts.
+const MAX_TRIS: usize = 20_000_000;
+/// Nodes of one file after all copies.
+const MAX_NODES: usize = 100_000;
+/// Numbers in all vertices and indices of a GLB after all copies.
+const MAX_WORK: usize = 30 * MAX_TRIS;
+const MAX_BYTES: u64 = 1 << 30;
 
 /// One mesh of a file, in file (world) coordinates.
 #[derive(Clone, Debug, Default)]
@@ -18,12 +29,20 @@ pub struct ImpMesh {
     pub odd_scale: bool,
     /// vertices equal to another one in position, normal and UV (useless splits)
     pub dups: usize,
+    /// meshes with the same number are one thing in several materials
+    pub object: usize,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ImpFile {
     pub meshes: Vec<ImpMesh>,
     pub mats: Vec<String>,
+    /// sRGB colours of `mats`, where the file has plain colours (3MF)
+    pub colors: Vec<[f32; 3]>,
+    /// metres per unit the reader took because the file does not say it (STL: mm, OBJ: m)
+    pub unit: Option<f32>,
+    /// from 3D printing, where small things are normal
+    pub print: bool,
     /// materials that point to a texture/image that is missing
     pub missing_tex: Vec<String>,
     /// primitives without a material
@@ -31,12 +50,73 @@ pub struct ImpFile {
 }
 
 pub fn read_file(path: &Path) -> Result<ImpFile, String> {
-    let b = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
-        Some("glb") => read_glb(&b),
-        Some("obj") => Ok(read_obj(&String::from_utf8_lossy(&b))),
-        _ => Err("only .glb and .obj can be read".into()),
+    let no = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let size = std::fs::metadata(path).map_err(no)?.len();
+    if size > MAX_BYTES {
+        return Err(format!("{} is too big: {} MB (at most {} MB)", path.display(), size >> 20, MAX_BYTES >> 20));
     }
+    let b = std::fs::read(path).map_err(no)?;
+    let mut f = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("glb") => read_glb(&b)?,
+        Some("obj") => read_obj(&String::from_utf8_lossy(&b)),
+        Some("stl") => read_stl(&b)?,
+        Some("3mf") => read_3mf(&b)?,
+        _ => return Err("only .glb, .obj, .stl and .3mf can be read".into()),
+    };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh");
+    for m in f.meshes.iter_mut().filter(|m| m.name.is_empty()) {
+        m.name = stem.to_string();
+    }
+    Ok(f)
+}
+
+/// A thing of a file with all its materials: the seams between two colours are no holes.
+pub struct Whole {
+    pub name: String,
+    pub raw: Raw,
+    /// material of every triangle
+    pub mats: Vec<Option<usize>>,
+    dups: usize,
+    has_nrm: bool,
+    has_uv: bool,
+    odd_scale: bool,
+}
+
+fn things(f: &ImpFile) -> usize {
+    f.meshes.chunk_by(|a, b| a.object == b.object).count()
+}
+
+pub fn wholes(f: &ImpFile) -> Vec<Whole> {
+    let mut out: Vec<Whole> = Vec::new();
+    for same in f.meshes.chunk_by(|a, b| a.object == b.object) {
+        let mut w = Whole {
+            name: same[0].name.clone(),
+            raw: Raw::default(),
+            mats: Vec::new(),
+            dups: same.iter().map(|m| m.dups).sum(),
+            has_nrm: same.iter().all(|m| m.has_nrm),
+            has_uv: same.iter().all(|m| m.has_uv),
+            odd_scale: same.iter().any(|m| m.odd_scale),
+        };
+        for m in same {
+            w.raw.append(&m.raw);
+            w.mats.resize(w.raw.tri.len(), m.mat);
+        }
+        out.push(w);
+    }
+    out
+}
+
+/// Metres per unit.
+pub fn unit_of(s: &str) -> Option<f32> {
+    Some(match s.to_ascii_lowercase().as_str() {
+        "mm" => 0.001,
+        "cm" => 0.01,
+        "m" => 1.0,
+        "in" | "inch" => 0.0254,
+        "ft" | "foot" => 0.3048,
+        _ => return None,
+    })
 }
 
 fn u32le(b: &[u8], o: usize) -> Result<u32, String> {
@@ -63,12 +143,22 @@ fn accessor(j: &J, bin: &[u8], i: usize) -> Result<Vec<f32>, String> {
         5123 | 5122 => 2,
         _ => 1,
     };
+    if count > 3 * MAX_TRIS {
+        return Err(format!("an accessor of {count} values is too big"));
+    }
     let Some(view) = a.get("bufferView").map(|v| v.num() as usize) else {
+        if count > 1_000_000 {
+            return Err(format!("an accessor of {count} values without data"));
+        }
         return Ok(vec![0.0; count * comps]);
     };
     let v = j.get("bufferViews").map(|v| v.arr()).unwrap_or(&[]).get(view).ok_or("bad bufferView")?;
     let stride = num(v, "byteStride").max(comps * size);
-    let base = num(v, "byteOffset") + num(a, "byteOffset");
+    let base = num(v, "byteOffset").saturating_add(num(a, "byteOffset"));
+    let end = stride.saturating_mul(count.saturating_sub(1)).saturating_add(base).saturating_add(comps * size);
+    if count > 0 && end > bin.len() {
+        return Err("accessor outside the buffer".into());
+    }
     let mut out = Vec::with_capacity(count * comps);
     for e in 0..count {
         for c in 0..comps {
@@ -177,8 +267,14 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
         .unwrap_or_else(|| (0..nodes.len()).collect());
     let ident: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     let mut stack: Vec<(usize, M4, usize)> = roots.into_iter().map(|r| (r, ident, 0)).collect();
+    let (mut seen, mut tris, mut work) = (0, 0, 0);
     while let Some((ni, parent, depth)) = stack.pop() {
         let Some(n) = nodes.get(ni) else { continue };
+        seen += 1;
+        if seen > MAX_NODES || stack.len() > 10 * MAX_NODES {
+            return Err(format!("more than {MAX_NODES} nodes"));
+        }
+        let object = f.meshes.len();
         if depth > 64 {
             return Err("node tree too deep (loop?)".into());
         }
@@ -196,6 +292,10 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
         let name =
             n.get("name").or_else(|| mesh.get("name")).map(|s| s.str().to_string()).unwrap_or(format!("mesh{mi}"));
         for p in mesh.get("primitives").map(|p| p.arr()).unwrap_or(&[]) {
+            work += 1000;
+            if work > MAX_WORK {
+                return Err("too many vertices after all copies".into());
+            }
             if p.get("mode").is_some_and(|m| m.num() as u32 != 4) {
                 continue;
             }
@@ -204,7 +304,7 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
             let pos = accessor(&j, bin, pi)?;
             let mut raw = Raw {
                 pos: pos
-                    .chunks(3)
+                    .chunks_exact(3)
                     .map(|q| {
                         let (x, y, z) = (q[0], q[1], q[2]);
                         v3(
@@ -222,6 +322,11 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
             };
             let np = raw.pos.len() as u32;
             raw.tri = idx.chunks_exact(3).filter(|t| t.iter().all(|&i| i < np)).map(|t| [t[0], t[1], t[2]]).collect();
+            tris += raw.tri.len();
+            work += pos.len() + idx.len();
+            if tris > MAX_TRIS {
+                return Err(format!("more than {MAX_TRIS} triangles"));
+            }
             if det < 0.0 {
                 raw.tri.iter_mut().for_each(|t| t.swap(1, 2));
             }
@@ -232,6 +337,7 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
                 }
             };
             let (nrm, uv) = (attr("NORMAL")?, attr("TEXCOORD_0")?);
+            work += nrm.len() + uv.len();
             let dups = count_dups(&raw.pos, |i| {
                 let n = nrm.get(i * 3..i * 3 + 3).map(|n| [n[0], n[1], n[2]]).unwrap_or_default();
                 let t = uv.get(i * 2..i * 2 + 2).map(|t| [t[0], t[1]]).unwrap_or_default();
@@ -247,6 +353,7 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
                 mat,
                 odd_scale: odd,
                 dups,
+                object,
             });
         }
     }
@@ -255,7 +362,7 @@ pub fn read_glb(b: &[u8]) -> Result<ImpFile, String> {
 
 /// Wavefront OBJ: `v`, `vn`, `vt`, `f` (polygons are fanned), `o`/`g` start a new mesh.
 pub fn read_obj(s: &str) -> ImpFile {
-    let mut f = ImpFile::default();
+    let mut f = ImpFile { unit: Some(1.0), ..Default::default() };
     let mut pos: Vec<V3> = Vec::new();
     let (mut any_n, mut any_t) = (false, false);
     let mut cur = ImpMesh { name: "obj".into(), ..Default::default() };
@@ -266,6 +373,7 @@ pub fn read_obj(s: &str) -> ImpFile {
                 cur.has_nrm = n;
                 cur.has_uv = t;
                 cur.dups = count_dups(&cur.raw.pos, |_| [0.0; 5]);
+                cur.object = f.meshes.len();
                 f.meshes.push(std::mem::take(cur));
             }
             map.clear();
@@ -338,13 +446,26 @@ pub fn clean(raw: &Raw) -> (Raw, usize, usize) {
     let ok = |p: V3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
     let mut r = raw.clone();
     let n0 = r.tri.len();
-    let size = r.bounds().size().max_elem().max(1e-6);
+    // one infinite point must not make every other triangle look tiny
+    let real = r.pos.iter().copied().filter(|p| ok(*p)).fold(crate::math::Aabb::EMPTY, |mut b, p| {
+        b.add(p);
+        b
+    });
+    let size = real.size().max_elem().max(1e-6);
     r.tri.retain(|t| {
         let (a, b, c) = (r.pos[t[0] as usize], r.pos[t[1] as usize], r.pos[t[2] as usize]);
         ok(a) && ok(b) && ok(c) && (b - a).cross(c - a).len() > 1e-10 * size * size
     });
     let dropped = n0 - r.tri.len();
-    // drop unused (and NaN) points
+    used_points(&mut r);
+    let p0 = r.pos.len();
+    r.weld();
+    let welded = p0.saturating_sub(r.pos.len());
+    (r, dropped, welded)
+}
+
+/// Drop the points no triangle uses (NaN ones too).
+fn used_points(r: &mut Raw) {
     let mut map = vec![u32::MAX; r.pos.len()];
     let mut pos = Vec::new();
     for t in r.tri.iter_mut() {
@@ -357,10 +478,46 @@ pub fn clean(raw: &Raw) -> (Raw, usize, usize) {
         }
     }
     r.pos = pos;
-    let p0 = r.pos.len();
-    r.weld();
-    let welded = p0.saturating_sub(r.pos.len());
-    (r, dropped, welded)
+}
+
+/// Some triangles of a mesh with only their own points.
+fn some(r: &Raw, tri: &[[u32; 3]]) -> Raw {
+    let mut at: std::collections::HashMap<u32, u32> = Default::default();
+    let mut out = Raw::default();
+    for t in tri {
+        out.tri.push(t.map(|i| {
+            *at.entry(i).or_insert_with(|| {
+                out.pos.push(r.pos[i as usize]);
+                out.pos.len() as u32 - 1
+            })
+        }));
+    }
+    out
+}
+
+/// The material of every triangle of `c`, the cleaned mesh of `w` (closed holes get the first one).
+fn mats_after(w: &Whole, c: &Raw) -> Vec<Option<usize>> {
+    let first = w.mats.first().copied().flatten();
+    if w.mats.iter().all(|m| *m == first) {
+        return vec![first; c.tri.len()];
+    }
+    let key = |r: &Raw, t: &[u32; 3]| {
+        let mut k = t.map(|i| crate::mesh::qkey(r.pos[i as usize]));
+        k.sort_unstable();
+        k
+    };
+    let of: std::collections::HashMap<_, _> =
+        w.raw.tri.iter().zip(&w.mats).map(|(t, m)| (key(&w.raw, t), *m)).collect();
+    c.tri.iter().map(|t| of.get(&key(c, t)).copied().unwrap_or(first)).collect()
+}
+
+/// Below this size (metres) the unit is probably wrong. STL has none: under 2 units it was metres.
+fn too_small(f: &ImpFile) -> f32 {
+    match (f.print, f.unit) {
+        (true, Some(_)) => 0.002,
+        (true, None) => 0.0,
+        _ => 0.02,
+    }
 }
 
 /// One finding of `doctor`.
@@ -396,10 +553,10 @@ pub fn doctor(f: &ImpFile) -> Vec<Finding> {
             format!("model is {size:.0} m big: probably centimetres or millimetres (Unity: 1 unit = 1 m)"),
             true,
         );
-    } else if size < 0.02 {
+    } else if size < too_small(f) {
         add("scale", format!("model is only {size:.4} m big: probably exported in kilometres or a wrong unit"), true);
     }
-    for m in &f.meshes {
+    for m in &wholes(f) {
         let (c, dropped, _) = clean(&m.raw);
         let welded = m.dups;
         if dropped > 0 {
@@ -456,7 +613,7 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
     let mut done = Vec::new();
     let mut all = Raw::default();
     let mut parts = Vec::new();
-    for m in &f.meshes {
+    for m in &wholes(f) {
         let (mut c, dropped, _) = clean(&m.raw);
         let n0 = c.tri.len();
         drop_twins(&mut c);
@@ -471,13 +628,14 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
             c.orient_outward();
         }
         all.append(&c);
-        parts.push((m.name.clone(), c, m.mat));
+        let mats = mats_after(m, &c);
+        parts.push((m.name.clone(), c, mats));
     }
     let b = all.bounds();
     let size = b.size().max_elem();
     let k = if size > 100.0 {
         if size > 20_000.0 { 0.001 } else { 0.01 }
-    } else if size < 0.02 && size > 0.0 {
+    } else if size < too_small(f) && size > 0.0 {
         1000.0
     } else {
         1.0
@@ -491,7 +649,7 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
     let mut nodes = Vec::new();
     let mut bounds = crate::math::Aabb::EMPTY;
     let mut used = std::collections::HashMap::<String, usize>::new();
-    for (name, mut c, mat) in parts {
+    for (name, mut c, tri_mats) in parts {
         for p in c.pos.iter_mut() {
             *p = (*p - base) * k;
         }
@@ -501,29 +659,41 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
         for p in c.pos.iter_mut() {
             *p = *p - pivot;
         }
-        let mi = *mat_of.entry(mat).or_insert_with(|| {
-            let name = mat.and_then(|i| f.mats.get(i)).filter(|n| !n.is_empty()).cloned();
-            let mut m = crate::material::resolve(&crate::scene::MatSpec {
-                base: crate::scene::MatBase::Color([0.7, 0.7, 0.7]),
-                rough: Some(0.7),
-                ..Default::default()
+        let mut prims: Vec<(usize, Vec<[u32; 3]>)> = Vec::new();
+        let mut prim_of: std::collections::HashMap<usize, usize> = Default::default();
+        for (t, mat) in c.tri.iter().zip(tri_mats) {
+            let mi = *mat_of.entry(mat).or_insert_with(|| {
+                let name = mat.and_then(|i| f.mats.get(i)).filter(|n| !n.is_empty()).cloned();
+                let color = mat.and_then(|i| f.colors.get(i)).copied().unwrap_or([0.7; 3]);
+                let mut m = crate::material::resolve(&crate::scene::MatSpec {
+                    base: crate::scene::MatBase::Color(color),
+                    rough: Some(0.7),
+                    ..Default::default()
+                });
+                m.key = name.unwrap_or_else(|| format!("mat{}", mats.len()));
+                mats.push(m);
+                mats.len() - 1
             });
-            m.key = name.unwrap_or_else(|| format!("mat{}", mats.len()));
-            mats.push(m);
-            mats.len() - 1
+            let i = *prim_of.entry(mi).or_insert_with(|| {
+                prims.push((mi, Vec::new()));
+                prims.len() - 1
+            });
+            prims[i].1.push(*t);
+        }
+        let whole = prims.len() == 1;
+        let prims = prims.into_iter().map(|(mat, tri)| {
+            let mesh = if whole {
+                crate::mesh::finalize(&c, 40.0, 1.0)
+            } else {
+                crate::mesh::finalize(&some(&c, &tri), 40.0, 1.0)
+            };
+            Prim3 { mat, mesh }
         });
+        let prims: Vec<Prim3> = prims.collect();
         let n = used.entry(name.clone()).or_default();
         *n += 1;
         let name = if *n > 1 { format!("{name}_{n}") } else { name };
-        nodes.push(Node {
-            name,
-            parent: None,
-            pos: pivot,
-            closed: c.is_closed(),
-            prims: vec![Prim3 { mat: mi, mesh: crate::mesh::finalize(&c, 40.0, 1.0) }],
-            sdf: false,
-            skin: None,
-        });
+        nodes.push(Node { name, parent: None, pos: pivot, closed: c.is_closed(), prims, sdf: false, skin: None });
     }
     if f.meshes.iter().any(|m| !m.has_nrm || !m.has_uv) {
         done.push("added normals and box-projected UVs".into());
@@ -534,7 +704,8 @@ pub fn fix(f: &ImpFile) -> (crate::pipeline::Model, Vec<String>) {
     if f.meshes.iter().any(|m| m.odd_scale) {
         done.push("applied node transforms (scale 1, no mirroring)".into());
     }
-    let model = Model { name: "fixed".into(), nodes, mats, bounds, shift: V3::ZERO, lightmap: None, cad: None };
+    let model =
+        Model { name: "fixed".into(), nodes, mats, bounds, shift: V3::ZERO, lightmap: None, cad: None, motion: None };
     (model, done)
 }
 
@@ -544,8 +715,7 @@ pub fn doctor_cmd(path: &Path, fix_out: Option<&Path>) -> Result<(String, bool),
     let f = read_file(path)?;
     let found = doctor(&f);
     let tris: usize = f.meshes.iter().map(|m| m.raw.tri.len()).sum();
-    let mut out =
-        format!("{}: {} meshes, {tris} triangles, {} problems\n", path.display(), f.meshes.len(), found.len());
+    let mut out = format!("{}: {} meshes, {tris} triangles, {} problems\n", path.display(), things(&f), found.len());
     for x in &found {
         out += &format!("  {:<10} {}{}\n", x.code, x.msg, if x.fixable { "" } else { "  (not fixable automatically)" });
     }
@@ -559,7 +729,8 @@ pub fn doctor_cmd(path: &Path, fix_out: Option<&Path>) -> Result<(String, bool),
         out += &format!("  fixed      {d}\n");
     }
     let left = if crate::pipeline::ext_of(o) == "glb" {
-        let again = doctor(&read_file(o)?);
+        // the size is settled by now, a small print stays small
+        let again = doctor(&ImpFile { print: f.print, ..read_file(o)? });
         out += &format!("{}: {} problems left\n", o.display(), again.len());
         for x in &again {
             out += &format!("  {:<10} {}\n", x.code, x.msg);
@@ -570,6 +741,28 @@ pub fn doctor_cmd(path: &Path, fix_out: Option<&Path>) -> Result<(String, bool),
         found.iter().filter(|x| !x.fixable).count()
     };
     Ok((out, left == 0))
+}
+
+/// `wisply-forge info x.stl|3mf|obj` in one line.
+pub fn info(path: &Path, bytes: usize) -> Result<String, String> {
+    let f = read_file(path)?;
+    let mut all = Raw::default();
+    for m in &f.meshes {
+        all.append(&m.raw);
+    }
+    all.pos.retain(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
+    let (s, n) = (all.bounds().size(), |x: f32| ((x * 1e4).round() / 1e4).to_string());
+    Ok(format!(
+        "{} nodes={} tris={} mats={} size={}x{}x{}{} bytes={bytes}",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("mesh"),
+        things(&f),
+        all.tri.len(),
+        f.mats.len(),
+        n(s.x),
+        n(s.y),
+        n(s.z),
+        if f.unit == Some(0.001) { " (no unit in the file, read as mm)" } else { "" },
+    ))
 }
 
 /// Edges without exactly one reverse partner.
@@ -625,6 +818,11 @@ pub fn fill_holes(r: &mut Raw) -> usize {
             cur = n;
         }
         if lp.len() < 3 || cur == s && lp.len() == 1 {
+            continue;
+        }
+        if let [a, b, c] = lp[..] {
+            r.tri.push([c, b, a]); // one missing triangle needs no point in its middle
+            filled += 1;
             continue;
         }
         let c = lp.iter().fold(V3::ZERO, |a, &i| a + r.pos[i as usize]) * (1.0 / lp.len() as f32);

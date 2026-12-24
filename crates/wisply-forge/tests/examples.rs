@@ -212,6 +212,11 @@ fn grammar_is_short_and_complete() {
         "doctor",
         "use \"chair\"",
         "wisply-forge find",
+        "joint door hinge",
+        "with=a",
+        "camera 0 at",
+        "--frames",
+        "gear 20",
     ] {
         assert!(g.contains(w), "{w}");
     }

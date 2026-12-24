@@ -104,7 +104,7 @@ impl PartialEq for MeshData {
 
 pub const PRIM_NAMES: &[&str] = &[
     "box", "sphere", "cyl", "cone", "capsule", "torus", "wedge", "ext", "lathe", "tube", "plane", "sweep", "cable",
-    "text", "mesh",
+    "text", "mesh", "gear", "rack",
 ];
 
 pub fn prim_usage(name: &str) -> &'static str {
@@ -125,7 +125,11 @@ pub fn prim_usage(name: &str) -> &'static str {
         }
         "cable" => "cable \"x,y,z x,y,z\" r=0.006 sag=0.15, e.g. cable \"0,2.5,0 3,2.5,0\" sag=0.2",
         "text" => "text \"WORDS\" h=cap-height depth=d [font=\"x.ttf\"], e.g. text \"PIZZA\" h=0.2 depth=0.02",
-        "mesh" => "mesh \"file.glb|obj\" [pick=name] [fit=size], e.g. mesh \"crate.glb\" fit=0.5",
+        "mesh" => "mesh \"file.glb|obj|stl|3mf\" [pick=name] [fit=size] [unit=cm], e.g. mesh \"crate.glb\" fit=0.5",
+        "gear" => {
+            "gear teeth module width [bore=diameter] [ring=rim] [helix=deg], e.g. gear 20 0.002 0.01 bore=0.005 (axis z)"
+        }
+        "rack" => "rack teeth module width [base=h], e.g. rack 12 0.002 0.01 (along x, teeth up)",
         _ => "",
     }
 }
@@ -298,6 +302,8 @@ pub enum MatBase {
 pub struct MatSpec {
     pub base: MatBase,
     pub tint: Option<[f32; 3]>,
+    /// `tint=#a>#b>#c`: from one end of the body to the other; `tint` is then the middle colour
+    pub fade: Vec<[f32; 3]>,
     pub scale: f32,
     pub wear: Option<f32>,
     pub dirt: Option<f32>,
@@ -313,6 +319,7 @@ impl Default for MatSpec {
         MatSpec {
             base: MatBase::Preset { name: "plastic".into(), color: Some([0.62, 0.62, 0.6]) },
             tint: None,
+            fade: Vec::new(),
             scale: 1.0,
             wear: None,
             dirt: None,
@@ -342,6 +349,9 @@ impl MatSpec {
         };
         if let Some(t) = &self.tint {
             k += &format!("_t{}", c(t));
+        }
+        if !self.fade.is_empty() {
+            k += &format!("_f{}", self.fade.iter().map(&c).collect::<Vec<_>>().join("_"));
         }
         let f = |v: f32| format!("{}", (v * 100.0).round() as i32);
         if self.scale != 1.0 {
@@ -392,6 +402,8 @@ pub struct Body {
     /// Catmull-Clark subdivision levels (0 = none)
     pub subd: u32,
     pub mat: Option<MatSpec>,
+    /// made by a `gear` or `rack` line
+    pub gear: Option<crate::gear::Gear>,
     pub line: u32,
     pub file: Arc<str>,
 }
@@ -466,4 +478,6 @@ pub struct Scene {
     pub creatures: Vec<crate::creature::CreatureSpec>,
     /// `env` line: the light of the preview
     pub env: Option<crate::env::EnvSpec>,
+    /// `joint` and `camera` lines
+    pub motion: crate::motion::Motion,
 }

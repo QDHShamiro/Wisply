@@ -1305,6 +1305,7 @@ mod tests {
                     taper: 1.0,
                     subd: 0,
                     mat: None,
+                    gear: None,
                     line: 1,
                     file: f.clone(),
                 })
@@ -1442,6 +1443,7 @@ mod bench {
             taper: 1.0,
             subd: 0,
             mat: None,
+            gear: None,
             line: 1,
             file: f.clone(),
         };

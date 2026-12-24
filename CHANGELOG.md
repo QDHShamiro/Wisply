@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
+  clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
+- Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
+- Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
+  with soft edges, and round edges where a plate is cut.
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 - `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
@@ -153,6 +158,8 @@ nobody used for 14 days; with all of them left in, 7.0 needs as many tokens as 6
 - Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
   `use NAME at x y z` places it in a new scene. Finished models are never deleted.
 - Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
+- Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
+  colors and textures. Damaged files give a message instead of a crash.
 - The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
   below the new one.
 - `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of

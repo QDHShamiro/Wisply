@@ -42,6 +42,8 @@ pub struct Model {
     pub lightmap: Option<std::sync::Arc<crate::bake::Lightmap>>,
     /// the scene behind the mesh, kept for STEP outputs (exact surfaces)
     pub cad: Option<std::sync::Arc<Scene>>,
+    /// joints and cameras (`joint`, `camera`)
+    pub motion: Option<std::sync::Arc<crate::motion::Motion>>,
 }
 
 impl Model {
@@ -86,6 +88,10 @@ pub struct BuildOpts {
     pub quality: Quality,
     /// `--bake [res]`: lightmap UV2 + ambient occlusion atlas of `res` texels (0 = off)
     pub bake: u32,
+    /// `--strip out.png`: a few frames of every clip
+    pub strip: Option<PathBuf>,
+    /// `--frames dir`: every frame of the film
+    pub frames: Option<crate::film::Frames>,
 }
 
 /// Quality level: `game` = few triangles, 1024 photo textures; `photo` = fine meshes, 2048 textures.
@@ -267,7 +273,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         let e = ext_of(o);
         e == "glb" || e == "fbx" || e == "obj"
     }) || opts.png.is_some();
-    let needs_tex = needs_tex || opts.fit.is_some();
+    let needs_tex = needs_tex || opts.fit.is_some() || opts.strip.is_some() || opts.frames.is_some();
     let mut texs = if needs_tex { bake(&b.model, &mut r) } else { Vec::new() };
     if needs_tex {
         for f in &b.photo.fits {
@@ -314,6 +320,12 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         });
         r.diags.extend(warn);
         write_png(file, p, &png, &mut r);
+    }
+    if let Some(p) = &opts.strip {
+        crate::film::strip(file, &shown, &texs, p, &mut r);
+    }
+    if let Some(f) = &opts.frames {
+        crate::film::frames(file, &shown, &texs, f, &mut r);
     }
     if let Some(p) = &opts.fit {
         let tiles: Vec<crate::render::Img> =
@@ -456,11 +468,19 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
     for (pi, part) in scene.parts.iter().enumerate() {
         let groups = &raws[pi];
         let mut by_mat: Vec<(usize, Raw)> = Vec::new();
+        let mut along: Vec<(usize, Vec<f32>)> = Vec::new();
         let mut any_sdf = false;
         for (bi, raw, is_sdf) in groups {
             any_sdf |= *is_sdf;
             let spec = part.bodies.get(*bi).and_then(|b| b.mat.clone()).unwrap_or_else(|| part.mat.clone());
             let mi = mat_index(&spec, &mut mats);
+            if !spec.fade.is_empty() {
+                let t = crate::fade::along(part, *bi, raw);
+                match along.iter_mut().find(|(m, _)| *m == mi) {
+                    Some((_, a)) => a.extend(t),
+                    None => along.push((mi, t)),
+                }
+            }
             match by_mat.iter_mut().find(|(m, _)| *m == mi) {
                 Some((_, r)) => r.append(raw),
                 None => by_mat.push((mi, raw.clone())),
@@ -470,13 +490,21 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         for (_, r) in &by_mat {
             b = b.union(&r.bounds());
         }
-        let closed = by_mat.iter().all(|(_, r)| r.is_closed());
+        let mut closed = by_mat.iter().all(|(_, r)| r.is_closed());
+        if !closed && part.bodies.iter().any(|b| b.op == Op::Sub && b.mat.is_some()) {
+            // cut faces of another colour: the colours close the shell together
+            let mut all = Raw::default();
+            by_mat.iter().for_each(|(_, r)| all.append(r));
+            all.weld();
+            closed = all.is_closed();
+        }
         let pos = part.pivot.unwrap_or_else(|| if b.is_empty() { V3::ZERO } else { b.center() });
-        let jobs: Vec<(usize, Raw)> = by_mat
+        let jobs: Vec<(usize, Raw, Option<Vec<f32>>)> = by_mat
             .into_iter()
             .map(|(mi, mut r)| {
                 r.transform(&Xf::translate(-pos));
-                (mi, r)
+                let a = along.iter_mut().find(|(m, _)| *m == mi).map(|(_, a)| std::mem::take(a));
+                (mi, r, a)
             })
             .collect();
         nodes.push((
@@ -503,7 +531,13 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                 };
                 n.prims = jobs
                     .into_par_iter()
-                    .map(|(mi, r)| Prim3 { mat: mi, mesh: mesh::finalize(&r, crease, mats[mi].tile) })
+                    .map(|(mi, r, along)| {
+                        let mut mesh = mesh::finalize(&r, crease, mats[mi].tile);
+                        if let Some(a) = along {
+                            crate::fade::set_uv(&mut mesh, &r, &a);
+                        }
+                        Prim3 { mat: mi, mesh }
+                    })
                     .collect();
                 n
             })
@@ -665,7 +699,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None }
+    let motion = Some(&scene.motion).filter(|m| !m.is_empty()).map(|m| std::sync::Arc::new(m.clone()));
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion }
 }
 
 /// Longest side of the whole scene (from the primitive bounds of all add-bodies).
@@ -812,7 +847,8 @@ fn overlaps(a: &Aabb, b: &Aabb) -> bool {
         && a.max.z >= b.min.z
 }
 
-fn compact(r: &mut Raw) {
+/// Drop the points no triangle uses.
+pub fn compact(r: &mut Raw) {
     let mut remap = vec![u32::MAX; r.pos.len()];
     let mut pos = Vec::new();
     for t in r.tri.iter_mut() {
@@ -832,6 +868,9 @@ pub fn info(p: &Path) -> Result<String, String> {
     let data = std::fs::read(p).map_err(|e| e.to_string())?;
     if matches!(ext_of(p).as_str(), "step" | "stp") {
         return crate::export::step_read::info(p, &data);
+    }
+    if matches!(ext_of(p).as_str(), "stl" | "3mf" | "obj") {
+        return crate::import::info(p, data.len());
     }
     let g = crate::export::glb::read(&data)?;
     Ok(format!(

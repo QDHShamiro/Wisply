@@ -105,12 +105,13 @@ fn part_key(k: &mut Key, p: &Part, unit: f32, mo: MeshOpts) {
     let Part { name: _, parent: _, pivot: _, mat, blend, detail, bodies, of: _, line: _, file: _ } = p;
     let MeshOpts { detail: fine, micro_bevel, flat } = mo;
     k.dbg(&(unit, fine, micro_bevel, flat, blend, detail, bodies.len()));
-    // of the materials only this counts: which bodies share one
-    let mats: Vec<String> = bodies.iter().map(|b| b.mat.as_ref().unwrap_or(mat).key()).collect();
+    // of the materials only this counts: which bodies share one, and gradients (they keep bodies apart)
+    let mats: Vec<_> =
+        bodies.iter().map(|b| b.mat.as_ref().unwrap_or(mat)).map(|m| (m.key(), !m.fade.is_empty())).collect();
     for (b, own) in bodies.iter().zip(&mats) {
-        let Body { op, prim, copies, round, bevel, seg, taper, subd, mat, line: _, file: _ } = b;
+        let Body { op, prim, copies, round, bevel, seg, taper, subd, mat, gear: _, line: _, file: _ } = b;
         let first = mats.iter().position(|m| m == own);
-        k.dbg(&(op, round, bevel, seg, taper, subd, mat.is_some(), first));
+        k.dbg(&(op, round, bevel, seg, taper, subd, mat.is_some(), first, own.1));
         match prim {
             Prim::Mesh(m) => {
                 let Raw { pos, tri } = &*m.0;
@@ -254,7 +255,7 @@ pub fn preview(
     make: impl FnOnce() -> (Vec<u8>, bool),
 ) -> Vec<u8> {
     let id = super::id("preview", |k| {
-        let Model { name: _, nodes, mats, bounds, shift: _, lightmap: _, cad: _ } = model;
+        let Model { name: _, nodes, mats, bounds, shift: _, lightmap: _, cad: _, motion: _ } = model;
         k.dbg(&(size, bounds, nodes.len(), mats.len()));
         for n in nodes {
             let Node { name: _, parent: _, pos, prims, closed: _, sdf: _, skin } = n;
@@ -361,6 +362,7 @@ mod tests {
             ("part a mat=red\n  box 1 1 1\n  - cyl 0.2 2 seg=8\n", 1.0),
             ("part a mat=red\n  box 1 1 1 mat=oak\n  - cyl 0.2 2\n", 1.0),
             ("part a mat=red\n  - cyl 0.2 2\n  box 1 1 1\n", 1.0),
+            ("part a mat=red tint=#aa0000>#0000aa\n  box 1 1 1\n  - cyl 0.2 2\n", 1.0),
         ] {
             assert_ne!(a, key(other, unit), "{other}");
         }

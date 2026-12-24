@@ -9,6 +9,7 @@
 
 pub mod anim;
 pub mod bake;
+pub mod clash;
 pub mod collider;
 pub mod creature;
 pub mod csg;
@@ -18,6 +19,9 @@ pub mod exact;
 pub mod export;
 pub mod expr;
 pub mod extras;
+pub mod fade;
+pub mod film;
+pub mod gear;
 pub mod human;
 pub mod import;
 pub mod lang;
@@ -26,6 +30,7 @@ pub mod load;
 pub mod material;
 pub mod math;
 pub mod mesh;
+pub mod motion;
 pub mod photo;
 pub mod pipeline;
 pub mod region;

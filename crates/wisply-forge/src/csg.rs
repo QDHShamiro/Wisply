@@ -31,7 +31,11 @@ pub fn cut(part: &Part, on: &[bool], detail: f32, unit: f32) -> Option<Vec<(usiz
     let tol = snap(&mut leaves);
     // bodies of one material become one shell; the first one stands for all
     let mut groups: Vec<(String, usize)> = Vec::new();
-    let key = |b: usize| part.bodies[b].mat.as_ref().unwrap_or(&part.mat).key();
+    let key = |b: usize| {
+        let m = part.bodies[b].mat.as_ref().unwrap_or(&part.mat);
+        // a gradient runs along one body
+        if m.fade.is_empty() { m.key() } else { format!("{}#{b}", m.key()) }
+    };
     for l in leaves.iter().filter(|l| l.op == Op::Add) {
         let k = key(l.body);
         if !groups.iter().any(|g| g.0 == k) {
@@ -43,10 +47,58 @@ pub fn cut(part: &Part, on: &[bool], detail: f32, unit: f32) -> Option<Vec<(usiz
         let own: Vec<bool> = leaves.iter().map(|l| l.op == Op::Add && key(l.body) == *k).collect();
         let raw = fold(&leaves, &own, tol)?;
         if !raw.tri.is_empty() {
-            out.push((*first, raw));
+            out.extend(colour_cuts(part, &leaves, *first, raw, tol));
         }
     }
     Some(out)
+}
+
+/// `- box ... mat=red`: the faces a cutter with its own material left behind get that material.
+fn colour_cuts(part: &Part, leaves: &[Leaf], first: usize, mut raw: Raw, tol: f32) -> Vec<(usize, Raw)> {
+    let tools: Vec<&Leaf> = leaves.iter().filter(|l| l.op == Op::Sub && part.bodies[l.body].mat.is_some()).collect();
+    if tools.is_empty() {
+        return vec![(first, raw)];
+    }
+    let near = 6.0 * tol;
+    let plane = |p: [V3; 3]| {
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).norm();
+        (n, n.dot(p[0]))
+    };
+    let faces: Vec<(usize, Vec<(V3, f32, [V3; 3])>)> = tools
+        .iter()
+        .map(|l| {
+            let f = l.raw.tri.iter().map(|t| t.map(|i| l.raw.pos[i as usize]));
+            (l.body, f.map(|p| (plane(p).0, plane(p).1, p)).collect())
+        })
+        .collect();
+    let of = |t: &[u32; 3]| {
+        let p = t.map(|i| raw.pos[i as usize]);
+        let (n, mid) = (plane(p).0, (p[0] + p[1] + p[2]) / 3.0);
+        // a cut face looks the other way than the cutter's
+        let on = |(m, d, q): &(V3, f32, [V3; 3])| {
+            n.dot(*m) < -0.999
+                && p.iter().all(|p| (m.dot(*p) - d).abs() < near)
+                && (0..3)
+                    .all(|k| (q[(k + 1) % 3] - q[k]).cross(mid - q[k]).dot(*m) >= -near * (q[(k + 1) % 3] - q[k]).len())
+        };
+        let hit = |(l, (_, f)): &(&&Leaf, &(usize, Vec<_>))| {
+            meet(&l.bb, &Aabb { min: mid, max: mid }, -near) && f.iter().any(on)
+        };
+        tools.iter().zip(&faces).rev().find(hit).map_or(first, |(l, _)| l.body)
+    };
+    let whose: Vec<usize> = raw.tri.iter().map(of).collect();
+    let tri = std::mem::take(&mut raw.tri);
+    let mut out: Vec<(usize, Raw)> = Vec::new();
+    for (t, b) in tri.into_iter().zip(whose) {
+        match out.iter_mut().find(|o| o.0 == b) {
+            Some(o) => o.1.tri.push(t),
+            None => out.push((b, Raw { pos: raw.pos.clone(), tri: vec![t] })),
+        }
+    }
+    for o in &mut out {
+        crate::pipeline::compact(&mut o.1);
+    }
+    out
 }
 
 fn leaves(part: &Part, on: &[bool], detail: f32, unit: f32) -> Option<Vec<Leaf>> {

@@ -33,6 +33,11 @@ const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
     "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph", "creature",
 ];
+/// Settings of a body: `sweep ".." path ".." smooth mat=brass` ends the options of the shape.
+const MOD_KEYS: &[&str] = &[
+    "mat", "parent", "detail", "seg", "taper", "subd", "round", "bevel", "blend", "tint", "wear", "dirt", "age",
+    "rough", "metal", "emit", "tex", "color",
+];
 const STATEMENTS: &[&str] = &["part", "model", "let", "def", "end", "use", "origin"];
 
 fn is_keyword(s: &str) -> bool {
@@ -47,7 +52,7 @@ fn strip_comment(line: &str) -> &str {
         match b[i] {
             b'"' => in_str = !in_str,
             b'#' if !in_str => {
-                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b':');
+                let prev_ok = i > 0 && matches!(b[i - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b':' | b'>');
                 let hex = b[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
                 let after = b.get(i + 1 + hex).copied();
                 let ends = after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != b'_');
@@ -144,6 +149,23 @@ fn tokenize(text: &str) -> Vec<Tok> {
         }
     }
     toks
+}
+
+/// `sweep "circle 0.01" mat=brass path "..." smooth`: settings between the options of the shape move behind them.
+fn shape_first(l: &Line, k: usize) -> Line {
+    let mut l2 = l.clone();
+    let rest = l2.toks.split_off((k + 1).min(l2.toks.len()));
+    let own = |t: &Tok| {
+        t.s.starts_with('"')
+            || t.s.contains('=')
+            || matches!(t.s.to_ascii_lowercase().as_str(), "path" | "smooth" | "closed")
+    };
+    let end = rest.iter().position(|t| !own(t)).unwrap_or(rest.len());
+    let set = |t: &Tok| t.s.split_once('=').is_some_and(|(k, _)| MOD_KEYS.contains(&k));
+    l2.toks.extend(rest[..end].iter().filter(|t| !set(t)).cloned());
+    l2.toks.extend(rest[..end].iter().filter(|t| set(t)).cloned());
+    l2.toks.extend(rest[end..].iter().cloned());
+    l2
 }
 
 /// Common synonyms -> canonical words (whole words only).
@@ -260,7 +282,7 @@ fn split_commas(toks: Vec<Tok>) -> Vec<Tok> {
     out
 }
 
-fn canon_toks(toks: &mut [Tok]) {
+fn canon_toks(toks: &mut [Tok], own: &HashSet<String>) {
     for i in 0..toks.len() {
         let prev = if i > 0 { toks[i - 1].s.to_ascii_lowercase() } else { String::new() };
         if matches!(prev.as_str(), "let" | "def" | "set" | "part" | "model") {
@@ -270,7 +292,7 @@ fn canon_toks(toks: &mut [Tok]) {
             continue;
         }
         let low = toks[i].s.to_ascii_lowercase();
-        if let Some(c) = synonym(&low) {
+        if let Some(c) = synonym(&low).filter(|_| !own.contains(&toks[i].s)) {
             toks[i].s = c.to_string();
             continue;
         }
@@ -302,6 +324,12 @@ fn canon_toks(toks: &mut [Tok]) {
 
 fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
+    // `def pipe(r)`: from then on `pipe` is the own shape, not another word for `tube`
+    let def_name = |s: &str| {
+        let s = s.trim_start().strip_prefix("def ")?.trim_start();
+        Some(s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?.to_string())
+    };
+    let own: HashSet<String> = text.lines().filter_map(def_name).collect();
     for (n, raw) in text.lines().enumerate() {
         let body = strip_comment(raw);
         // a markdown code fence around pasted model text is not part of the model
@@ -310,7 +338,10 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         }
         let indent = body.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
         let mut toks = split_commas(tokenize(body));
-        canon_toks(&mut toks);
+        // `spin` and `turn` are kinds of a joint there, not shapes and modifiers
+        if !(motion::is_line(&toks)) {
+            canon_toks(&mut toks, &own);
+        }
         if toks.is_empty() {
             continue;
         }
@@ -349,6 +380,8 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
                     | "morph"
                     | "env"
                     | "creature"
+                    | "joint"
+                    | "camera"
             )
         {
             prev.toks.extend(toks);
@@ -372,7 +405,8 @@ struct Mods {
     subd: Option<u32>,
     mirror: u8,
     rep: Option<(u32, V3)>,
-    ring: Option<(u32, f32)>,
+    /// count, radius, axis (0 = x, 1 = y, 2 = z)
+    ring: Option<(u32, f32, u8)>,
     mat: Option<MatSpec>,
     mat_params: Vec<(String, Tok)>,
     blend: Option<f32>,
@@ -386,10 +420,15 @@ impl Mods {
         let s = Xf::scale(self.scale.unwrap_or(v3(1.0, 1.0, 1.0)));
         let rs = Xf::rot_xyz(self.rot).then(&s);
         let mut base: Vec<Xf> = match self.ring {
-            Some((n, r)) => (0..n.max(1))
+            Some((n, r, axis)) => (0..n.max(1))
                 .map(|i| {
                     let a = 360.0 * i as f32 / n.max(1) as f32;
-                    Xf::translate(self.at).then(&Xf::rot_y(-a)).then(&Xf::translate(v3(r, 0.0, 0.0))).then(&rs)
+                    let (turn, out) = match axis {
+                        0 => (Xf::rot_xyz(v3(a, 0.0, 0.0)), v3(0.0, r, 0.0)),
+                        1 => (Xf::rot_y(-a), v3(r, 0.0, 0.0)),
+                        _ => (Xf::rot_xyz(v3(0.0, 0.0, a)), v3(r, 0.0, 0.0)),
+                    };
+                    Xf::translate(self.at).then(&turn).then(&Xf::translate(out)).then(&rs)
                 })
                 .collect(),
             None => vec![Xf::translate(self.at).then(&rs)],
@@ -467,6 +506,7 @@ fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
 }
 
 mod kit;
+mod motion;
 mod place;
 
 struct Frame {
@@ -498,6 +538,12 @@ struct Interp<'a> {
     models: HashMap<String, Arc<place::Used>>,
     groups: HashMap<String, u32>,
     nest: place::Nest,
+    /// `joint` lines, joined to their parts at the end
+    joints: Vec<crate::motion::Line>,
+    /// parts of a def with the parent of the same call
+    near_parents: Vec<(String, String)>,
+    /// what the `gear` line just read makes
+    gear: Option<crate::gear::Gear>,
 }
 
 struct ScopeView<'a>(&'a [HashMap<String, f64>]);
@@ -563,6 +609,7 @@ fn parse_in(
             humans: Vec::new(),
             creatures: Vec::new(),
             env: None,
+            motion: Default::default(),
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -578,6 +625,9 @@ fn parse_in(
         models: HashMap::new(),
         groups: HashMap::new(),
         nest,
+        joints: Vec::new(),
+        near_parents: Vec::new(),
+        gear: None,
     };
     if let Ok(p) = std::fs::canonicalize(file) {
         it.used.insert(p);
@@ -744,7 +794,9 @@ impl Interp<'_> {
                 && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         };
-        if !valid(&name) || is_keyword(&name) || PRIM_NAMES.contains(&name.as_str()) {
+        // an own gear() from before there was the shape stays what it is
+        let own = matches!(name.as_str(), "gear" | "rack");
+        if !valid(&name) || is_keyword(&name) || (PRIM_NAMES.contains(&name.as_str()) && !own) {
             return (j, Err(self.err(l, rest[0], format!("bad def name '{name}'"), "use a new name, e.g. def leg(h)")));
         }
         for p in &params {
@@ -799,6 +851,9 @@ impl Interp<'_> {
                 self.opening_stmt(l, &head)
             }
             "scatter" if !self.defs.contains_key("scatter") => self.scatter_stmt(l),
+            "joint" | "camera" if motion::is_line(&l.toks) && !self.defs.contains_key(t0.s.as_str()) => {
+                if head == "joint" { self.joint_stmt(l) } else { self.camera_stmt(l) }
+            }
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
                     return self.let_stmt(l, 0);
@@ -891,7 +946,8 @@ impl Interp<'_> {
         if !valid {
             return Err(self.err(l, t, format!("bad variable name '{name}'"), "names use letters, digits and _"));
         }
-        if is_keyword(name) || PRIM_NAMES.contains(&name) || name == "pi" {
+        let own = matches!(name, "gear" | "rack");
+        if is_keyword(name) || (PRIM_NAMES.contains(&name) && !own) || name == "pi" {
             return Err(self.err(
                 l,
                 t,
@@ -1332,7 +1388,9 @@ impl Interp<'_> {
         let name_tok =
             l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "part needs a name", "part seat mat=oak"))?;
         let mut name = name_tok.s.trim_matches('"').to_string();
-        if name.contains('=') || is_keyword(&name) {
+        // `part ring mat=brass` is a part called ring, `part round 0.02` has no name
+        let number = |t: &Tok| t.s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
+        if name.contains('=') || is_keyword(&name) && l.toks.get(2).is_some_and(number) {
             return Err(self.err(l, name_tok, "part needs a name first", "part seat mat=oak"));
         }
         let mods = self.mods(l, 2, true)?;
@@ -1349,6 +1407,13 @@ impl Interp<'_> {
         self.apply_mat_params(l, &mut mat, &mods.mat_params)?;
         let outer_frames: Vec<Xf> = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
         self.part_outer = if mods.is_transform() { cross(&outer_frames, &mods.copies()) } else { outer_frames };
+        // `parent=axle` in a def that is called twice means the axle of this call
+        if let Some(p) = mods.parent.as_deref().filter(|_| self.depth > 0) {
+            let own = self.latest(p);
+            if own != p {
+                self.near_parents.push((name.clone(), own));
+            }
+        }
         self.scene.parts.push(Part {
             name,
             parent: mods.parent.clone(),
@@ -1496,6 +1561,16 @@ impl Interp<'_> {
                 }
             }
         }
+        let ordered;
+        let l = if matches!(prim_name.as_str(), "gear" | "rack") {
+            ordered = motion::gear_first(l, k);
+            &ordered
+        } else if matches!(prim_name.as_str(), "sweep" | "cable" | "text" | "mesh") {
+            ordered = shape_first(l, k);
+            &ordered
+        } else {
+            l
+        };
         let need = prim_need(&prim_name);
         let start = k + 1 + usize::from(prim_name == "ext" || prim_name == "lathe");
         let mut c = 0;
@@ -1518,6 +1593,7 @@ impl Interp<'_> {
         } else {
             l
         };
+        self.gear = None;
         let (prim, next) = match self.prim(l, &prim_name, k + 1) {
             // a zero-size placeholder (`- box 0 0 0`) adds nothing: skip it instead of failing the model
             Err(e) if e.msg.contains("must be > 0") => {
@@ -1553,7 +1629,8 @@ impl Interp<'_> {
         let mut copies = mods.copies();
         copies = cross(&self.part_outer, &copies);
         let cur = self.cur.unwrap_or(0);
-        let mut mat = mods.mat.clone().or_else(|| self.frames.iter().rev().find_map(|f| f.mat.clone()));
+        let outer = || self.frames.iter().rev().find_map(|f| f.mat.clone()).filter(|_| op == Op::Add);
+        let mut mat = mods.mat.clone().or_else(outer);
         if !mods.mat_params.is_empty() {
             let mut m = mat.clone().unwrap_or_else(|| self.scene.parts[cur].mat.clone());
             self.apply_mat_params(l, &mut m, &mods.mat_params)?;
@@ -1577,6 +1654,7 @@ impl Interp<'_> {
                 taper: mods.taper.unwrap_or(1.0),
                 subd: mods.subd.unwrap_or(0),
                 mat: mat.clone(),
+                gear: self.gear,
                 line: l.no,
                 file: l.file.clone(),
             });
@@ -1654,6 +1732,9 @@ impl Interp<'_> {
     fn prim(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
         if matches!(name, "sweep" | "cable" | "text" | "mesh") {
             return self.prim_extra(l, name, k);
+        }
+        if matches!(name, "gear" | "rack") {
+            return self.gear_prim(l, name, k);
         }
         let need = prim_need(name) + usize::from(name == "ext" || name == "lathe");
         let mut vals = Vec::new();
@@ -1826,7 +1907,7 @@ impl Interp<'_> {
             } else if lw == "smooth" || lw == "closed" {
                 opts.insert(lw, ("1".into(), t));
                 i += 1;
-            } else if let Some((key, v)) = t.s.split_once('=').filter(|_| !is_keyword(&lw)) {
+            } else if let Some((key, v)) = t.s.split_once('=').filter(|(k, _)| !MOD_KEYS.contains(k)) {
                 opts.insert(key.to_ascii_lowercase(), (v.trim_matches('"').to_string(), t.clone()));
                 i += 1;
             } else {
@@ -1908,15 +1989,16 @@ impl Interp<'_> {
             _ => {
                 let path = Path::new(&*l.file).parent().unwrap_or(Path::new(".")).join(&arg);
                 let f = crate::import::read_file(&path).map_err(|e| {
-                    self.err(l, &q, e, "mesh \"props/crate.glb\" (path next to the .forge file, .glb or .obj)")
+                    self.err(l, &q, e, "mesh \"props/crate.glb\" (.glb, .obj, .stl or .3mf next to the .forge file)")
                 })?;
                 let pick = opts.get("pick").map(|(v, _)| v.clone());
                 let mut raw = crate::mesh::Raw::default();
-                for m in f.meshes.iter().filter(|m| pick.as_ref().is_none_or(|p| &m.name == p)) {
+                let things = crate::import::wholes(&f);
+                for m in things.iter().filter(|m| pick.as_ref().is_none_or(|p| &m.name == p)) {
                     raw.append(&crate::import::clean(&m.raw).0);
                 }
                 if raw.tri.is_empty() {
-                    let names: Vec<&str> = f.meshes.iter().map(|m| m.name.as_str()).collect();
+                    let names: Vec<&str> = things.iter().map(|m| m.name.as_str()).collect();
                     return Err(self.err(
                         l,
                         &q,
@@ -1928,7 +2010,23 @@ impl Interp<'_> {
                 // centred on its own origin like every shape, standing on y = -h/2
                 let mut shift = -b.center();
                 let fit = num(self, "fit", 0.0)?;
-                let k = if fit > 0.0 { fit / b.size().max_elem().max(1e-9) } else { 1.0 };
+                let unit = match opts.get("unit") {
+                    Some((u, t)) => match (crate::import::unit_of(u), f.unit) {
+                        (None, _) => return Err(self.err(l, t, format!("unknown unit '{u}'"), "unit=mm|cm|m|in|ft")),
+                        (Some(k), Some(own)) => k / own,
+                        (Some(_), None) => {
+                            self.warn(l, format!("{arg} knows its own unit; unit={u} ignored, use fit= or scale"));
+                            1.0
+                        }
+                    },
+                    None => 1.0,
+                };
+                let k = if fit > 0.0 { fit / b.size().max_elem().max(1e-9) } else { unit };
+                if fit <= 0.0 && f.unit == Some(0.001) && !opts.contains_key("unit") {
+                    let (s, n) = (b.size(), |x: f32| ((x * 1e3).round() / 1e3).to_string());
+                    let size = format!("{}x{}x{} m", n(s.x), n(s.y), n(s.z));
+                    self.warn(l, format!("{arg} has no unit, read as mm: {size}; change it with unit=cm|m|in or fit="));
+                }
                 shift = shift * k;
                 for p in raw.pos.iter_mut() {
                     *p = *p * k + shift;
@@ -2265,8 +2363,16 @@ impl Interp<'_> {
                     }
                     let n = self.copies(l, &toks[i + 1], "ring")?;
                     let r = self.num(l, &toks[i + 2])?;
-                    m.ring = Some((n, r));
                     i += 3;
+                    // around which axis: `ring 6 0.03 z` = the bolts of a wheel that turns around z
+                    let axis = toks.get(i).and_then(|t| match t.s.strip_prefix("axis=").unwrap_or(&t.s) {
+                        "x" => Some(0),
+                        "y" => Some(1),
+                        "z" => Some(2),
+                        _ => None,
+                    });
+                    i += axis.is_some() as usize;
+                    m.ring = Some((n, r, axis.unwrap_or(1)));
                 }
                 "mat" => {
                     let Some(v) = toks.get(i + 1) else {
@@ -2375,7 +2481,25 @@ impl Interp<'_> {
     fn apply_mat_params(&mut self, l: &Line, m: &mut MatSpec, params: &[(String, Tok)]) -> Res<()> {
         for (k, v) in params {
             match k.as_str() {
+                "tint" if v.s.contains('>') => {
+                    let names = v.s.trim_matches('"').split('>').filter(|s| !s.is_empty());
+                    let all: Option<Vec<[f32; 3]>> = names.map(parse_color).collect();
+                    let Some(all) = all.filter(|a| (2..=8).contains(&a.len())) else {
+                        let msg = format!("bad gradient '{}'", v.s);
+                        return Err(self.err(l, v, msg, "2 to 8 colours: tint=#b8863c>#7a3f74>#34549a"));
+                    };
+                    // a plain colour has no picture the gradient could be drawn into
+                    if let MatBase::Color(_) = m.base {
+                        m.base = MatBase::Preset { name: "plastic".into(), color: None };
+                    }
+                    if let MatBase::Preset { color, .. } = &mut m.base {
+                        *color = None;
+                    }
+                    m.tint = Some(all[all.len() / 2]);
+                    m.fade = all;
+                }
                 "tint" | "color" => {
+                    m.fade.clear();
                     let c = parse_color(v.s.trim_matches('"')).ok_or_else(|| {
                         self.err(l, v, format!("bad colour '{}'", v.s), "use #rrggbb or a name like red")
                     })?;
@@ -2415,6 +2539,15 @@ impl Interp<'_> {
 
     fn finish(&mut self) {
         self.flush_room();
+        // models without joints keep the parents they always had
+        let near = std::mem::take(&mut self.near_parents);
+        if !self.joints.is_empty() {
+            for (name, parent) in near {
+                if let Some(p) = self.scene.parts.iter_mut().find(|p| p.name == name) {
+                    p.parent = Some(parent);
+                }
+            }
+        }
         // parents must exist
         let names: Vec<String> = self.scene.parts.iter().map(|p| p.name.clone()).collect();
         for i in 0..self.scene.parts.len() {
@@ -2476,6 +2609,7 @@ impl Interp<'_> {
             let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
             self.diags.push(d);
         }
+        crate::motion::resolve(&mut self.scene, std::mem::take(&mut self.joints), &mut self.diags);
         let _ = self.check_only;
     }
 }
@@ -2483,7 +2617,7 @@ impl Interp<'_> {
 /// Number of numeric values a shape takes (without the profile string).
 fn prim_need(name: &str) -> usize {
     match name {
-        "box" | "wedge" | "tube" | "cone" => 3,
+        "box" | "wedge" | "tube" | "cone" | "gear" | "rack" => 3,
         "cyl" | "capsule" | "torus" | "plane" => 2,
         "ext" | "sphere" => 1,
         _ => 0,
