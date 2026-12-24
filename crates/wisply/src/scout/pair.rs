@@ -1,9 +1,9 @@
-//! Two cheap helpers answer the same question side by side. When both name the same place, that is the answer: it is
-//! right nearly always (86 of 89 measured questions), and what only one of them found is added. Often they are done at
-//! the same moment. When the second one takes longer or names something else, a third one looks whether the code of the
-//! first answer does what the question asks; when it fits, nobody waits for more. In doubt the second answer gets the
-//! same look, and when that settles nothing a stronger helper decides, with both answers and their code before it: that
-//! costs ten times as much, and not many questions need it.
+//! Two cheap helpers answer the same question side by side. As soon as the first one is done, a third one looks whether
+//! the code of its answer does what the question asks; when it fits, nobody waits for more. When both name the same
+//! place, what only one of them found is added. That alone proves nothing: on a hard question both take the same place
+//! that is only near, and the look finds most of these. In doubt a second answer that differs gets the same look, and
+//! when that settles nothing a stronger helper decides, with both answers and their code before it: that costs ten times
+//! as much, and not many questions need it.
 
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -20,8 +20,6 @@ const JUDGED: usize = 4;
 const JUDGED_LINES: usize = 80;
 /// How a helper names code it did not read as missing, against its rules.
 const UNREAD: [&str; 4] = ["not read", "not shown", "not seen", "unread"];
-/// So long the first answer waits for the second one alone; half of the time it comes by then and saves the look.
-const TOGETHER: Duration = Duration::from_millis(400);
 /// Every helper stops at the end of the question by itself; this long after it none will say anything more.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -171,27 +169,24 @@ pub(super) fn run(quest: &Arc<Quest>) -> Result<Option<Pair>, String> {
         }
     };
     let (mut second, mut check, mut doubts) = (None, None, [None, None]);
-    let (mut asked, mut looked) = (false, !one.good());
+    let mut looked = !one.good();
+    if !looked {
+        look_at(quest, None, &mut one, &tell);
+    }
     while second.is_none() || !looked {
-        match next(if asked || looked { left() } else { TOGETHER }) {
-            Ok(News::Answer(Ok(Some(two)))) => {
-                if one.good() && doubts[0].is_none() && !two.guessed && agree(&one.said, &two.said) {
-                    return Ok(Some(one.with(*two)));
-                }
-                second = Some(two);
+        match next(left()) {
+            Ok(News::Answer(Ok(Some(two)))) => second = Some(two),
+            Ok(News::Looked(Verdict::Fits, _)) => {
+                return Ok(Some(match second {
+                    Some(two) if !two.guessed && agree(&one.said, &two.said) => one.with(*two),
+                    _ => one.alone(),
+                }));
             }
-            Ok(News::Answer(_)) => return Ok(Some(one.alone())),
-            Ok(News::Looked(Verdict::Fits, _)) => return Ok(Some(one.alone())),
             Ok(News::Looked(verdict, by)) => {
                 (check, looked) = (by, true);
                 doubts[0] = verdict.why();
             }
-            Err(_) if asked || looked => return Ok(Some(one.alone())),
-            Err(_) => {}
-        }
-        if !asked && !looked {
-            look_at(quest, None, &mut one, &tell);
-            asked = true;
+            Ok(News::Answer(_)) | Err(_) => return Ok(Some(one.alone())),
         }
     }
     let Some(mut two) = second else { return Ok(Some(one.alone())) };
