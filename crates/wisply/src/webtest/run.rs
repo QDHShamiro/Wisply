@@ -47,6 +47,15 @@ pub struct Run<'a> {
     until: Instant,
 }
 
+/// Browsers send every name under .localhost to this computer, Windows and macOS do not know such a name.
+fn reached_at(host: &str) -> &str {
+    match host {
+        "0.0.0.0" => "127.0.0.1",
+        h if h.ends_with(".localhost") => "localhost",
+        h => h,
+    }
+}
+
 /// Whether the page of a test can be reached at all, before a browser tab opens.
 pub fn ready(test: &Test) -> Result<(), String> {
     if let Some(name) = test.env.as_ref().filter(|n| env::var(n).is_err()) {
@@ -54,8 +63,7 @@ pub fn ready(test: &Test) -> Result<(), String> {
     }
     let Some(url) = first_url(&test.steps) else { return Err("its first step opens no page".into()) };
     let Some((host, port)) = address(url) else { return Ok(()) };
-    let host = if host == "0.0.0.0" { "127.0.0.1".to_string() } else { host };
-    let mut at = (host.as_str(), port).to_socket_addrs().map_err(|_| format!("{host} was not found"))?;
+    let mut at = (reached_at(&host), port).to_socket_addrs().map_err(|_| format!("{host} was not found"))?;
     if at.any(|a| TcpStream::connect_timeout(&a, REACH).is_ok()) {
         return Ok(());
     }
@@ -334,6 +342,7 @@ mod tests {
         let port = free.local_addr().unwrap().port();
         let mut t = test(&format!("http://127.0.0.1:{port}/a"), false);
         assert_eq!(ready(&t), Ok(()));
+        assert_eq!(ready(&test(&format!("http://shop.localhost:{port}/a"), false)), Ok(()));
         drop(free);
         assert_eq!(ready(&t), Err(format!("127.0.0.1:{port} does not answer, the server is not running")));
         t.env = Some("WISPLY_NO_SUCH_PASSWORD".into());

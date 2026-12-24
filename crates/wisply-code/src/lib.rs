@@ -11,6 +11,7 @@ mod model;
 mod path;
 mod read;
 mod refactor;
+pub mod repo;
 mod tidy;
 mod words;
 

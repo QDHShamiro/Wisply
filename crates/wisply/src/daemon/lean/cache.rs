@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::scan::{Compaction, Listed, Req, Session};
 
 const FILE: &str = "scan-cache.json";
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 
 pub type Stamp = (u64, u64);
 
@@ -45,6 +45,8 @@ fn encode(s: &Session) -> Value {
         "tools": counts(&s.tools_used),
         "chars": counts(&s.server_chars),
         "tool_chars": counts(&s.tool_chars),
+        "kinds": counts(&s.kinds_used),
+        "kind_chars": counts(&s.kind_chars),
         "headless": s.headless,
         "models": models,
         "compactions": compactions,
@@ -107,6 +109,8 @@ fn decode(v: &Value) -> Option<Session> {
         tools_used: read_counts(v.get("tools")),
         server_chars: read_counts(v.get("chars")),
         tool_chars: read_counts(v.get("tool_chars")),
+        kinds_used: read_counts(v.get("kinds")),
+        kind_chars: read_counts(v.get("kind_chars")),
         headless: v.get("headless")?.as_bool()?,
         models: models.iter().filter_map(|(k, m)| Some((k.clone(), m.as_str()?.to_string()))).collect(),
         compactions: list("compactions")?.iter().map(compaction).collect::<Option<_>>()?,
@@ -192,6 +196,8 @@ mod tests {
             tools_used: BTreeMap::from([("Bash".to_string(), 7)]),
             server_chars: BTreeMap::from([("iris".to_string(), 23)]),
             tool_chars: BTreeMap::from([("Bash".to_string(), 6_387)]),
+            kinds_used: BTreeMap::from([("Explore".to_string(), 3)]),
+            kind_chars: BTreeMap::from([("Plan".to_string(), 440)]),
             headless: true,
             models: BTreeMap::from([("sonnet".to_string(), "claude-sonnet-5-5".to_string())]),
             compactions: vec![Compaction {

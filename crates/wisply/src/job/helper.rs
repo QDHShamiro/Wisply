@@ -36,8 +36,10 @@ const SESSION_VARS: [&str; 9] = [
 ];
 
 /// Claude Code keeps what a helper reads for an hour, and writing that costs 60 % more than for five minutes. A helper
-/// asks again within seconds.
-pub(crate) const SHORT_CACHE: (&str, &str) = ("FORCE_PROMPT_CACHING_5M", "1");
+/// asks again within seconds. The second one leaves out what Claude Code asks its servers for beside the work, which a
+/// helper of a few seconds would wait for.
+pub(crate) const HELPER_ENV: [(&str, &str); 2] =
+    [("FORCE_PROMPT_CACHING_5M", "1"), ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")];
 
 /// Raised by the runner's watcher: the user asked to stop, or came back while a heavy job ran.
 #[derive(Clone, Default)]
@@ -144,7 +146,7 @@ pub(crate) fn clean_env(cmd: &mut Command, id: &str) {
         cmd.env_remove(var);
     }
     crate::daemon::parting::drop_old(cmd);
-    cmd.env("WISPLY_JOB", id).env(SHORT_CACHE.0, SHORT_CACHE.1);
+    cmd.env("WISPLY_JOB", id).envs(HELPER_ENV);
 }
 
 fn num(v: &Value) -> u64 {

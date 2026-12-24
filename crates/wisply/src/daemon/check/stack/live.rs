@@ -7,7 +7,6 @@ use super::super::bench::raw_tokens;
 use super::super::serve::{Server, Site};
 use super::{Fact, Job, Row, said};
 use crate::daemon::ctx::Ctx;
-use crate::daemon::memory::index::vault;
 use crate::daemon::tokens::{IMAGE, SCREENSHOT};
 use crate::daemon::{Daemon, web};
 
@@ -19,8 +18,7 @@ const SEEN: [&str; 7] = ["Sign in", "Delete all", "Open modal", "Dark mode", "Em
 const CAPTION: &str = "Hello from the caption track";
 const SHOTS: usize = 6;
 const QUESTION: &str = "what is the model context protocol";
-const TEXTS: &str = "full texts: ";
-const SAVED: &str = "saved: vault ";
+const TEXTS: &str = "all texts: ";
 
 fn shot_cost() -> usize {
     usize::try_from(SCREENSHOT).unwrap_or_default()
@@ -84,9 +82,8 @@ pub fn browser(d: &Daemon, ctx: &mut Ctx) -> Vec<Job> {
     jobs
 }
 
-fn forget(d: &Daemon, out: &str, started: SystemTime) {
-    let Some(name) = out.lines().find_map(|l| l.strip_prefix(SAVED)) else { return };
-    let file = vault(&d.home).join(name.trim());
+fn forget(d: &Daemon, started: SystemTime) {
+    let file = crate::daemon::research::note(&d.home, QUESTION);
     if fs::metadata(&file).and_then(|m| m.created()).is_ok_and(|made| made >= started) {
         let _ = fs::remove_file(file);
     }
@@ -104,7 +101,7 @@ pub fn research(d: &Daemon, ctx: &mut Ctx, net: bool) -> Job {
                 out.lines().find_map(|l| l.split_once(TEXTS)).and_then(|(_, p)| fs::read_to_string(p.trim()).ok());
             job.rows.extend(read.map(|text| Row::hand("read the pages it read", &text, &[])));
             job.rows.push(Row::wisply("wisply research --quick", &out, ms, &[]));
-            forget(d, &out, started);
+            forget(d, started);
         }
         Err(e) => job.notes.push(format!("wisply research failed ({e})")),
     }

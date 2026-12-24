@@ -481,3 +481,31 @@ fn without_a_helper_the_code_map_stands_in_and_says_so() {
     assert_eq!(without_helper("why", &near, "docs"), None, "nothing in the folder that was asked for");
     assert_eq!(without_helper("why", &[], ""), None);
 }
+
+#[test]
+fn the_short_shape_names_files_by_their_end_and_lines_by_number() {
+    let root = scratch("short");
+    for folder in ["src/one", "src/two"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("cut.rs"), "pub fn cut_text() -> usize {\n    let most = 40;\n    most\n}\n")
+            .unwrap();
+    }
+    fs::write(root.join("src/two/keep.rs"), "pub fn keep() {\n    let days = 9;\n}\n").unwrap();
+    let mut search = Search::new(&root, "").unwrap();
+    let answer = "ANSWER: 40\nPLACES:\ntwo/keep.rs:1-3  keeps\none/cut.rs:1-4  cuts\nKEY LINES: 2, 4, 9\nMISSING: none";
+    let said = check::verify(answer, &root, Some(&search));
+    assert!(said.whole(), "{said:?}");
+    let keys: Vec<(&str, usize)> = said.keys.iter().map(|k| (k.path.as_str(), k.line)).collect();
+    assert_eq!(
+        keys,
+        [("src/two/keep.rs", 2), ("src/one/cut.rs", 4)],
+        "the first place, then the only one that holds it"
+    );
+    assert_eq!(said.dropped, 1, "no place holds line 9");
+    let two = "ANSWER: 40\nPLACES: cut.rs:1-4\nKEY LINES: none\nMISSING: none";
+    assert_eq!(check::verify(two, &root, Some(&search)).dropped, 1, "two files end with it");
+    search.look(&["src/two/cut.rs:1-4"]);
+    let said = check::verify(two, &root, Some(&search));
+    assert_eq!((said.places[0].path.as_str(), said.dropped), ("src/two/cut.rs", 0), "the one the helper has seen");
+    fs::remove_dir_all(&root).unwrap();
+}
