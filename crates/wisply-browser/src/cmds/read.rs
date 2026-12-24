@@ -76,20 +76,24 @@ pub(super) fn table(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     Ok(json!(format!("{} table {} rows\n{}", s(&res, "ref"), rows.len(), rows.join("\n"))))
 }
 
+/// What the engines say to a `return` outside of every function. They read all of the code first, so nothing ran yet.
+const LOOSE: [&str; 3] = ["Illegal return", "return not in function", "Return statements are only"];
+
+pub(super) fn loose(said: &str) -> bool {
+    LOOSE.iter().any(|w| said.contains(w))
+}
+
+pub(super) fn as_body(code: &str) -> String {
+    format!("(async()=>{{{code}\n}})()")
+}
+
 pub(super) fn wrap(code: &str) -> String {
-    let word = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$').any(|t| t == w);
     let declares = code.split(['\n', ';', '{', '}']).any(|part| {
         ["const", "let", "class"]
             .iter()
             .any(|k| part.trim_start().strip_prefix(k).is_some_and(|r| r.starts_with(char::is_whitespace)))
     });
-    if word("return") {
-        format!("(async()=>{{{code}\n}})()")
-    } else if declares {
-        format!("{{{code}\n}}")
-    } else {
-        code.to_string()
-    }
+    if declares { format!("{{{code}\n}}") } else { code.to_string() }
 }
 
 pub(super) fn thrown(r: &Value) -> Option<String> {
@@ -128,16 +132,35 @@ fn past_policy(_: &Browser, _: &Tab, _: &str, _: u64) -> Out {
     Err("js: this page forbids running code this way -> try: unset WISPLY_BROWSER_DOM".into())
 }
 
+/// Whether a `return` stands outside of every function only the engine knows for sure, so it is asked: the code runs as
+/// it is, and as the body of a function when the engine refuses it for that.
+fn evaluated(b: &Browser, tab: &Tab, code: &str) -> Out {
+    let console = code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|t| t == "await");
+    let ask = |expression: String, console: bool| {
+        let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": !console, "userGesture": true, "replMode": console, "timeout": 15000});
+        b.cdp(tab, "Runtime.evaluate", params)
+    };
+    let r = ask(wrap(code), console)?;
+    if thrown(&r).is_some_and(|said| loose(&said)) {
+        return ask(as_body(code), false);
+    }
+    // With `await` at the top a promise as the last value comes back unopened.
+    match r.pointer("/result/objectId") {
+        Some(id) if thrown(&r).is_none() && r.pointer("/result/type") == Some(&json!("object")) => {
+            let open = json!({"objectId": id, "functionDeclaration": "function(){return this}", "awaitPromise": true, "returnByValue": true, "userGesture": true});
+            b.cdp(tab, "Runtime.callFunctionOn", open)
+        }
+        _ => Ok(r),
+    }
+}
+
 pub(super) fn js(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     guard(b, tab, "js")?;
     let code = s(a, "code");
     if !b.use_cdp {
         return in_page(b, tab, code, 20_000);
     }
-    let has = |w: &str| code.split(|c: char| !c.is_alphanumeric() && c != '_').any(|t| t == w);
-    let repl = has("await") && !has("return");
-    let params = json!({"expression": wrap(code), "awaitPromise": true, "returnByValue": true, "userGesture": true, "replMode": repl, "timeout": 15000});
-    let r = b.cdp(tab, "Runtime.evaluate", params)?;
+    let r = evaluated(b, tab, code)?;
     if let Some(e) = thrown(&r) {
         return Err(js_text(&e, &hint(b, tab, "act.lost", json!([e, code]))));
     }

@@ -69,8 +69,16 @@ pub(super) fn media_audio(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
 }
 
 pub(super) fn frames(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
-    let r = s(a, "ref");
+    let mut r = s(a, "ref").to_string();
     whole(b, tab);
+    if r.is_empty() {
+        let found = page(b, tab, "firstMedia", json!([true]))?;
+        if on(&found, "none") {
+            return Err("no video on this page -> try: wisply watch <link|file>".into());
+        }
+        r = s(&found, "ref").to_string();
+    }
+    let r = r.as_str();
     quiet(b, tab, || {
         let mut info = media(b, tab, json!([r, "info"]), CALL_MS)?;
         if on(&info, "gone") {
@@ -115,7 +123,7 @@ pub(super) fn frames(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
         })();
         let _ = media(b, tab, json!([r, "restore", if live { -1 } else { 0 }]), CALL_MS);
         shots?;
-        Ok(json!({"frames": out, "live": live, "duration": info.get("duration")}))
+        Ok(json!({"ref": r, "frames": out, "live": live, "duration": info.get("duration")}))
     })
 }
 

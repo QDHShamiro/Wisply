@@ -1,0 +1,47 @@
+# Agent board and phone
+
+[Back to the front page](../README.md)
+
+`wisply agents` lists every Claude session in one short table: name, folder name, status (`running`, `waiting`,
+`done`, `limit`, `error`), time since the last change, tokens, estimated cost and the last line (keys, tokens, mail
+addresses and paths are masked). The window has an Agents page and the status line a field like
+`agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
+Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
+that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
+session keeps its talk (`claude attach <id>`). A background session nobody answered for seven days ends by itself,
+one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
+
+- Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
+  waits two minutes past it and continues each of those background sessions exactly once with
+  `claude --bg --resume <session> "weiter"`. It never starts sessions that did not run, waits while the game mode is
+  on and writes every step to `~/.wisply/agents/guard.log`. `wisply config agents_resume off` turns the resuming off,
+  `wisply config agents off` the whole board.
+- Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
+  `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
+  (`wisply config agents_notify off`) and appear on the phone feed.
+- On the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
+  it pairs once. Four tabs, all in the browser, no app needed:
+  - **Sessions**: the Agents page of `wisply ui`, with answers, a new task in any of your projects, and reading aloud.
+  - **Questions**: when Claude Code asks for a permission or has a question, it shows up here too, with the exact command
+    or change. Allow, always allow, deny and say what to do instead, or pick an answer. The dialog on the PC stays
+    usable, whoever answers first wins, and only an exact yes allows something. Keys are masked. Without a paired phone
+    nothing leaves the session; `wisply config phone_permit off` turns it off. Plans (`ExitPlanMode`) are answered on
+    the PC only: a hook there would switch off Claude Code's own plan view.
+  - **Screen**: see the PC, tap, drag, scroll, zoom, or use the phone as a touchpad and keyboard; lock, volume, media,
+    restart (asks twice) and the programs in `phone_apps`.
+  - **Files**: your Downloads, Desktop, Documents, Pictures and projects. Look at a file, save it on the phone, or send
+    files to the PC (`Downloads/Wisply`, or the open folder), up to 1 GB, never over a file that is there. Hidden files,
+    keys and Wisply's own folder are left out.
+  - Every text field has a microphone: the PC writes down what you say (the same speech-to-text as `wisply watch`), you
+    read it and send it. Browsers give a page the microphone only over HTTPS (a relay, or `tailscale serve`); without
+    it the phone's own recorder hands over the recording.
+- Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
+- Phone API: `wisply mobile pair [--name handy]` shows a QR code (and a PNG) for the Wisply app; `mobile list`,
+  `mobile revoke <name>`, `mobile status`, `mobile off`. The server answers only on `127.0.0.1` and Tailscale
+  addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`; `phone_bind` can add more of those, never `0.0.0.0`), port
+  `phone_port` (47841). Every call needs the device token (`Authorization: Bearer`), 20 requests per second per token;
+  without a valid token the answer is always `401`. The pairing code works once for 10 minutes; only a hash of
+  each token is stored. Endpoints: `GET /v1/agents`, `/v1/agents/{id}`, `/v1/status`, `/v1/events` (server-sent
+  events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
+  `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
+  `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.

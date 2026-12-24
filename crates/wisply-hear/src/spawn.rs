@@ -21,7 +21,7 @@ fn peak_of(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<f64> {
     let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
     counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
     let ok = unsafe { GetProcessMemoryInfo(handle, &mut counters, counters.cb) };
-    (ok != 0).then(|| counters.PeakWorkingSetSize as f64 / 1_048_576.0)
+    (ok != 0).then_some(counters.PeakWorkingSetSize as f64 / 1_048_576.0)
 }
 
 #[cfg(windows)]

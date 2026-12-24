@@ -75,5 +75,6 @@ Attack tests (`--attack`) only run on domains the owner added with `wisply secur
 
 - [ ] `wisply slop` shows no high or medium in `launch`, `sec`, `speed` and `code`.
 - [ ] `wisply slop <domain> --perf` has no high; with the domain allowed, `--attack` has no high.
+- [ ] Every hole in the table above is closed; `wisply secure` and `wisply secure <domain>` show no high.
 - [ ] Every exposed key was rotated, not only removed.
 - [ ] Legal pages, the 404 page and the empty, loading and error states were looked at.

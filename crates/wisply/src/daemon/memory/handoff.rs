@@ -147,8 +147,11 @@ fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
         line(LATEST, latest, room.latest, &mut out);
     }
     bullets("Your answers to questions:", &answers, QUESTION_CHARS + room.answer + 4, &mut out);
+    let fresh = |list: &[String]| -> Vec<String> {
+        list.iter().filter(|one| next != Next::Summary || !told.handed.contains(one)).cloned().collect()
+    };
     if next == Next::Summary {
-        bullets("Changed files:", newest(&told.files, FILES_SHORT), DECISION_CHARS, &mut out);
+        bullets("Changed files:", newest(&fresh(&told.files), FILES_SHORT), DECISION_CHARS, &mut out);
     } else {
         bullets(DECIDED, decided, room.decision, &mut out);
         bullets("Where it stands:", newest(&stands, room.stands), room.decision, &mut out);
@@ -156,7 +159,7 @@ fn compose(told: &Ledger, todos: &[String], next: Next) -> String {
         bullets("Changed files:", newest(&told.files, room.files), DECISION_CHARS, &mut out);
         bullets("Commands run:", newest(&told.commands, room.commands), room.command, &mut out);
     }
-    bullets("Pull requests:", &told.links, DECISION_CHARS, &mut out);
+    bullets("Pull requests:", &fresh(&told.links), DECISION_CHARS, &mut out);
     bullets("Open to-dos:", &todos[..todos.len().min(TODOS)], DECISION_CHARS, &mut out);
     if out.len() == 1 {
         return String::new();

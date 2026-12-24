@@ -52,6 +52,25 @@ const WORK_EXES: &[&str] = &[
     "rustrover64.exe",
 ];
 
+const FULL_SCREEN: &str = "fullscreen ";
+const FILM_EXES: &[&str] = &[
+    "brave.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "vlc.exe",
+    "mpv.exe",
+    "mpc-hc64.exe",
+];
+
+/// Whether what `running` found is a film in a full-screen browser or player. No window or notice comes up over it, but
+/// what the user asks for goes on: somebody on the couch speaks to the phone while the film runs on the computer.
+pub fn is_film(found: &str) -> bool {
+    found.strip_prefix(FULL_SCREEN).is_some_and(|exe| FILM_EXES.contains(&exe))
+}
+
 fn file_name(path: &str) -> String {
     path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string()
 }
@@ -77,11 +96,41 @@ pub fn running() -> String {
     sys::running()
 }
 
+/// The game that what the user asks for makes room for. A film is none: it leaves the processor free, and next to
+/// one a big project was read on a single thread in the background while somebody waited.
+pub fn playing() -> String {
+    game_in(running())
+}
+
+fn game_in(found: String) -> String {
+    if is_film(&found) { String::new() } else { found }
+}
+
+/// Puts this thread behind everything else on the computer, for its processors and its disks.
+pub fn behind() {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    }
+}
+
+/// For a scan on one thread of its own: with a game running it goes on, but behind the game.
+pub fn yield_to_game() {
+    if !playing().is_empty() {
+        behind();
+    }
+}
+
 #[cfg(windows)]
 mod sys {
     use std::os::windows::io::RawHandle;
 
-    use super::{MINECRAFT, file_name, full_screen_game, is_game};
+    use super::{FULL_SCREEN, MINECRAFT, file_name, full_screen_game, is_film, is_game};
 
     type Handle = isize;
 
@@ -209,13 +258,18 @@ mod sys {
             return MINECRAFT.into();
         }
         let front = unsafe { GetForegroundWindow() };
+        let mut film = String::new();
         if fullscreen(front) {
             let exe = if front == 0 { String::new() } else { exe_of(pid_of(front)) };
             if full_screen_game(&exe) {
-                return format!("fullscreen {exe}").trim().to_string();
+                let shown = format!("{FULL_SCREEN}{exe}").trim().to_string();
+                if !is_film(&shown) {
+                    return shown;
+                }
+                film = shown;
             }
         }
-        wisply_pc::plat::table::find(is_game).map_or(String::new(), |p| file_name(&p))
+        wisply_pc::plat::table::find(is_game).map_or(film, |p| file_name(&p))
     }
 }
 
@@ -268,5 +322,18 @@ mod tests {
         assert!(full_screen_game("Hades.exe"));
         assert!(full_screen_game("chrome.exe"));
         assert!(full_screen_game(""));
+    }
+
+    #[test]
+    fn a_film_is_told_apart_from_a_game() {
+        assert!(is_film("fullscreen brave.exe"));
+        assert!(is_film("fullscreen vlc.exe"));
+        assert!(!is_film("fullscreen hades.exe"));
+        assert!(!is_film("fullscreen"));
+        assert!(!is_film(MINECRAFT));
+        assert!(!is_film(""));
+        assert_eq!(game_in("fullscreen brave.exe".into()), "");
+        assert_eq!(game_in("fullscreen hades.exe".into()), "fullscreen hades.exe");
+        assert_eq!(game_in(MINECRAFT.into()), MINECRAFT);
     }
 }

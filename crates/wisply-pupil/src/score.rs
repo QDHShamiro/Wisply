@@ -76,7 +76,7 @@ pub fn tempo(replies: &[Said], total: usize, wall: f64) -> Map<String, Value> {
     let cut = replies.iter().filter(|s| s.finish == "length").count();
     out.insert("cut_answers".into(), json!(cut));
     out.insert("wall_s".into(), json!(wall));
-    let errors = (total > 0).then(|| 1.0 - replies.len() as f64 / total as f64);
+    let errors = (total > 0).then_some(1.0 - replies.len() as f64 / total as f64);
     out.insert("error_rate".into(), json!(errors));
     out
 }
@@ -88,7 +88,7 @@ pub fn spread(values: &[Value]) -> Value {
     };
     let low = xs.iter().copied().fold(f64::INFINITY, f64::min);
     let high = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let rel = (mid != 0.0).then(|| (high - low) / mid);
+    let rel = (mid != 0.0).then_some((high - low) / mid);
     json!({"median": mid, "min": low, "max": high, "rel": rel})
 }
 

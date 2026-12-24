@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_proto::{Conn, Reply, Request};
+use wisply_proto::{Conn, Link, Reply, Request};
 
 use crate::daemon::MARKER;
 
@@ -14,7 +14,10 @@ const HOOK_INPUT_WAIT: Duration = Duration::from_millis(1000);
 const HOOK_INPUT_MAX: u64 = 64 * 1024;
 const THINK_INPUT_MAX: u64 = 4 * 1024 * 1024;
 const START_WAIT: Duration = Duration::from_secs(12);
+/// For a daemon that is busy with the clients before.
+const TELL_WAIT: Duration = Duration::from_millis(500);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const CLOSED: &str = "the daemon closed the connection";
 
 fn explained(home: &Path, reply: Reply) -> (i32, String) {
     let out = wisply_proto::older_daemon(home, reply.code, &reply.out, VERSION, wisply_core::built_later)
@@ -191,6 +194,10 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     let home_owned = home.to_path_buf();
     let reply = match bounded(move || exchange(&home_owned, &req, idle), idle, limit) {
         Ok(reply) => Reply::decode(&reply),
+        // It was ending already and took the command with it.
+        Err(why) if first == "stop" && why == CLOSED => {
+            Reply { code: 0, image: String::new(), out: idle.unwrap_or_default().to_string() }
+        }
         Err(why) => {
             eprintln!("wisply: {why}, see {}", home.join("daemon.log").display());
             return ExitCode::from(1);
@@ -222,6 +229,21 @@ pub fn ask(home: &Path, argv: &[&str]) -> Result<(i32, String), String> {
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
     let req = Request { token: &token, cwd: &cwd, sid: "", secret: None, argv: &argv }.encode();
     Ok(explained(home, Reply::decode(&exchange(home, &req, None)?)))
+}
+
+/// Tells a daemon that runs something whose answer nobody needs, and does not wait for it.
+pub fn tell(home: &Path, argv: &[&str]) -> bool {
+    let Some(token) = wisply_proto::key_token(home) else { return false };
+    let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let deadline = Instant::now() + TELL_WAIT;
+    loop {
+        match Link::connect(home) {
+            Ok(link) => return link.send(&req).is_ok(),
+            Err(Conn::Busy) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            Err(_) => return false,
+        }
+    }
 }
 
 pub fn ask_as(
@@ -276,7 +298,7 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
             Ok(buf) if !buf.is_empty() => return Ok(buf),
             // A daemon that is just ending still takes the connection: ask again until it is gone.
             Ok(_) if idle.is_some() && Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
-            Ok(_) => return Err("the daemon closed the connection".into()),
+            Ok(_) => return Err(CLOSED.into()),
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);
                 if !busy && !spawned {

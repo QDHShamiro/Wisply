@@ -346,6 +346,16 @@ fn first_load(tab: &Tab) {
 }
 
 fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
+    let mut made = None;
+    let res = open_in(b, a, requested, &mut made);
+    if let (Err(_), Some(id)) = (&res, made) {
+        // The daemon hears only the error, so nobody would close this tab later.
+        b.close_tab(id);
+    }
+    res
+}
+
+fn open_in(b: &Browser, a: &Value, requested: Option<&str>, made: &mut Option<u32>) -> Out {
     let t0 = Instant::now();
     let mut steps = Vec::new();
     let mut lap = |name: &str, since: &mut Instant| {
@@ -363,6 +373,7 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
         None => {
             let group = Some(if s(a, "group").is_empty() { GROUP.to_string() } else { s(a, "group").to_string() });
             let t = b.new_tab(group)?;
+            *made = Some(t.id);
             first_load(&t);
             b.focus(&t);
             t
@@ -687,7 +698,11 @@ mod tests {
     #[test]
     fn code_is_wrapped_like_the_extension_does() {
         assert_eq!(wrap("1+1"), "1+1");
-        assert_eq!(wrap("return 2"), "(async()=>{return 2\n})()");
+        assert_eq!(wrap("return 2"), "return 2");
+        assert_eq!(wrap("(() => { return 5; })()"), "(() => { return 5; })()");
+        assert_eq!(as_body("return 2"), "(async()=>{return 2\n})()");
+        assert!(loose("SyntaxError: Illegal return statement"));
+        assert!(!loose("SyntaxError: Unexpected end of input"));
         assert_eq!(wrap("const a = 1; a"), "{const a = 1; a\n}");
     }
 

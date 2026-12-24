@@ -574,7 +574,7 @@ fn inset(l: &[[f32; 2]], d: f32) -> Option<Vec<[f32; 2]>> {
         let (a, b) = (l[i % n], l[(i + 1) % n]);
         let (x, y) = (b[0] - a[0], b[1] - a[1]);
         let s = x.hypot(y);
-        (s > 1e-7).then(|| [x / s, y / s])
+        (s > 1e-7).then_some([x / s, y / s])
     };
     let mut out = Vec::with_capacity(n);
     for i in 0..n {

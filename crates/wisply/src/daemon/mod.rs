@@ -184,7 +184,6 @@ pub struct Req {
     pub argv: Vec<String>,
     pub sid: String,
     pub cut: usize,
-    pub stages: Vec<(&'static str, u64)>,
     pub used: Option<Vec<String>>,
     secret: Option<String>,
     cwd: String,
@@ -274,6 +273,9 @@ pub fn serve() -> ExitCode {
         let name = thread.name().unwrap_or("?");
         eprintln!("{} panic in {name}: {info}\n{}", local_now(), Backtrace::force_capture());
     }));
+    for dir in [home.clone(), home.join("pc"), home.join("think")] {
+        wisply_core::sweep(&dir);
+    }
     let mut sessions = Contexts::default();
     let hosts = Hosts::default();
     hosts.set_epochs(sessions.load(&home));
@@ -384,6 +386,12 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     } else if name == "local-url" {
         let (code, out) = local::url_line(&d.home, &msg.argv[1..]);
         Res::new(code, out)
+    } else if name == "helper" {
+        let (code, out) = crate::scout::ready::serve(&d.home, &msg.argv[1..]);
+        Res::new(code, out)
+    } else if name == crate::scout::KEEP {
+        let (code, out) = crate::scout::keep_later(&d.home, &msg.argv[1..]);
+        Res::new(code, out)
     } else {
         let (reply, answer) = mpsc::sync_channel(1);
         let now = Instant::now();
@@ -391,7 +399,6 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
             argv: msg.argv,
             sid: msg.sid,
             cut: 0,
-            stages: Vec::new(),
             used: None,
             secret: msg.secret,
             cwd: msg.cwd,
@@ -431,6 +438,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     drop(link);
     if res.stop {
         media::tools::end_helpers();
+        crate::scout::ready::end();
         process::exit(0);
     }
 }

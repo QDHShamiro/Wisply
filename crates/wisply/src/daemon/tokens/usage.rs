@@ -1,18 +1,29 @@
 //! Models, advisor calls and your own turn time from Claude Code transcripts, cached per file.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_core::stamp_secs;
+use wisply_core::{entry_meta, stamp_of, stamp_secs};
+
+use super::super::game;
 
 const CACHE: &str = "savers-usage.json";
-/// Raise when `parse` changes, so old cache entries are read again.
-const FORMAT: u32 = 1;
+/// Raise when `File` or what it counts changes, so old cache entries are read again.
+const FORMAT: u32 = 2;
 const TURN_MAX: usize = 120;
+/// An answer stands in several lines that follow each other: so many of the last ones are known by their id.
+const LAST_IDS: usize = 8;
+const THREADS: usize = 4;
+const BUFFER: usize = 256 * 1024;
+
+/// Two that ask at once: the second one takes what the first one read.
+static READING: Mutex<()> = Mutex::new(());
 
 /// [requests, input, cache write, cache read, output]
 pub type Count = [i64; 5];
@@ -23,6 +34,11 @@ pub type Models = BTreeMap<String, BTreeMap<String, Count>>;
 struct File {
     size: u64,
     mtime: u64,
+    /// Up to here it is counted: a chat only grows, so the next reading goes on from here.
+    read: u64,
+    ids: VecDeque<String>,
+    /// When the last tool result came, while the answer to it is still open.
+    asked: Option<f64>,
     main: Models,
     advisor: Models,
     /// whole seconds between a tool result and the next answer -> how often
@@ -66,56 +82,115 @@ fn stamp(line: &str) -> Option<f64> {
     stamp_secs(&t).map(|s| s as f64)
 }
 
-fn parse(text: &str) -> File {
-    let mut f = File::default();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut asked: Option<f64> = None;
-    for line in text.lines() {
+impl File {
+    fn line(&mut self, line: &str) {
         if line.contains(r#""type":"tool_result""#) {
-            asked = stamp(line);
-            continue;
+            self.asked = stamp(line);
+            return;
         }
         if !line.contains(r#""usage""#) || !line.contains(r#""type":"assistant""#) {
-            continue;
+            return;
         }
-        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(row) = serde_json::from_str::<Value>(line) else { return };
         let msg = &row["message"];
         let (Some(model), Some(day)) = (msg["model"].as_str(), row["timestamp"].as_str().and_then(|t| t.get(..10)))
         else {
-            continue;
+            return;
         };
-        if model.starts_with('<') || !seen.insert(msg["id"].as_str().unwrap_or(line).to_string()) {
-            continue;
+        if model.starts_with('<') || !self.is_new(msg["id"].as_str()) {
+            return;
         }
-        if let (Some(from), Some(to)) = (asked.take(), stamp(line)) {
+        if let (Some(from), Some(to)) = (self.asked.take(), stamp(line)) {
             let s = (to - from).round();
             if (0.0..=TURN_MAX as f64).contains(&s) {
-                *f.turns.entry(s as usize).or_default() += 1;
+                *self.turns.entry(s as usize).or_default() += 1;
             }
         }
-        add(&mut f.main, day, model, counts(&msg["usage"]));
+        add(&mut self.main, day, model, counts(&msg["usage"]));
         for step in msg["usage"]["iterations"].as_array().into_iter().flatten() {
             if step["type"] == "advisor_message" {
-                add(&mut f.advisor, day, step["model"].as_str().unwrap_or("advisor"), counts(step));
+                add(&mut self.advisor, day, step["model"].as_str().unwrap_or("advisor"), counts(step));
             }
         }
     }
-    f
+
+    fn is_new(&mut self, id: Option<&str>) -> bool {
+        let Some(id) = id else { return true };
+        if self.ids.iter().any(|known| known == id) {
+            return false;
+        }
+        if self.ids.len() == LAST_IDS {
+            self.ids.pop_front();
+        }
+        self.ids.push_back(id.to_string());
+        true
+    }
+
+    /// Counts the lines that came since the last reading. One that is still being written waits for the next.
+    fn read_on(&mut self, path: &Path, size: u64, mtime: u64) -> io::Result<()> {
+        if size < self.read {
+            *self = File::default();
+        }
+        let mut file = BufReader::with_capacity(BUFFER, fs::File::open(path)?);
+        file.seek(SeekFrom::Start(self.read))?;
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            let n = file.read_until(b'\n', &mut raw)?;
+            if raw.last() != Some(&b'\n') {
+                break;
+            }
+            self.line(&String::from_utf8_lossy(&raw));
+            self.read += n as u64;
+        }
+        (self.size, self.mtime) = (size, mtime);
+        Ok(())
+    }
 }
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+struct Todo {
+    path: PathBuf,
+    key: String,
+    size: u64,
+    mtime: u64,
+    file: File,
+}
+
+/// Reads all of them in some threads. One that could not be read to its end keeps its old size, so it comes again.
+fn read_all(todo: Vec<Todo>, threads: usize) -> Vec<(String, File)> {
+    let todo = Mutex::new(todo.into_iter());
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let next = todo.lock().unwrap_or_else(PoisonError::into_inner).next();
+            let Some(mut one) = next else { return done };
+            let _ = one.file.read_on(&one.path, one.size, one.mtime);
+            done.push((one.key, one.file));
+        }
+    };
+    thread::scope(|s| {
+        let hands: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        hands.into_iter().flat_map(|hand| hand.join().unwrap_or_default()).collect()
+    })
+}
+
+/// Every transcript below `dir` with when it changed and how big it is.
+fn files(dir: &Path, out: &mut Vec<(PathBuf, (u64, u64))>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
         if e.file_type().is_ok_and(|t| t.is_dir()) {
             files(&path, out);
-        } else if path.extension().is_some_and(|x| x == "jsonl") {
-            out.push(path);
+        } else if path.extension().is_some_and(|x| x == "jsonl")
+            && let Some(stamp) = entry_meta(&e).as_ref().and_then(stamp_of)
+        {
+            out.push((path, stamp));
         }
     }
 }
 
-/// Reads every transcript changed since `since` (a date, "" = all); unchanged files come from the cache.
+/// Counts every transcript changed since `since` (a date, "" = all): of each only what is new since the last time.
 pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
+    let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
     let from = stamp_secs(&format!("{since} 00:00:00")).map_or(0, |s| s as u64);
     let mut cache: HashMap<String, File> = fs::read(home.join(CACHE))
         .ok()
@@ -126,23 +201,25 @@ pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
     let mut paths = Vec::new();
     files(&claude.join("projects"), &mut paths);
     let before = cache.len();
-    let there: HashSet<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let there: HashSet<String> = paths.iter().map(|(p, _)| p.to_string_lossy().into_owned()).collect();
     cache.retain(|path, _| there.contains(path));
-    let (mut out, mut changed) = (Usage::default(), cache.len() != before);
-    for path in paths {
-        let Ok(meta) = path.metadata() else { continue };
-        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let gone = cache.len() != before;
+    let (mut wanted, mut todo) = (Vec::new(), Vec::new());
+    for (path, (mtime, size)) in paths {
         if mtime < from {
             continue;
         }
         let key = path.to_string_lossy().into_owned();
-        if cache.get(&key).is_none_or(|f| f.size != meta.len() || f.mtime != mtime) {
-            let Ok(raw) = fs::read(&path) else { continue };
-            let parsed = File { size: meta.len(), mtime, ..parse(&String::from_utf8_lossy(&raw)) };
-            cache.insert(key.clone(), parsed);
-            changed = true;
+        if cache.get(&key).is_none_or(|f| f.size != size || f.mtime != mtime) {
+            let file = cache.remove(&key).unwrap_or_default();
+            todo.push(Todo { path, key: key.clone(), size, mtime, file });
         }
-        let f = &cache[&key];
+        wanted.push(key);
+    }
+    let changed = gone || !todo.is_empty();
+    cache.extend(read_all(todo, if game::playing().is_empty() { THREADS } else { 1 }));
+    let mut out = Usage::default();
+    for f in wanted.iter().filter_map(|key| cache.get(key)) {
         for (into, from_file) in [(&mut out.main, &f.main), (&mut out.advisor, &f.advisor)] {
             for (day, models) in from_file.iter().filter(|(d, _)| d.as_str() >= since) {
                 for (model, c) in models {
@@ -155,7 +232,7 @@ pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
         }
     }
     if changed && let Ok(raw) = serde_json::to_vec(&(FORMAT, &cache)) {
-        let _ = fs::write(home.join(CACHE), raw);
+        let _ = wisply_core::note(home.join(CACHE), raw);
     }
     out
 }
@@ -168,12 +245,42 @@ mod tests {
     fn models_advisor_and_turn_time_come_out_of_a_transcript() {
         let answer = r#"{"type":"assistant","timestamp":"2026-12-03T10:00:09.000Z","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":10,"cache_read_input_tokens":100,"output_tokens":7,"iterations":[{"type":"advisor_message","model":"claude-opus-5-5","input_tokens":50,"output_tokens":5},{"type":"message","input_tokens":2}]}}}"#;
         let asked = r#"{"type":"user","timestamp":"2026-12-03T10:00:05.000Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
-        let f = parse(&[asked, answer, answer].join("\n"));
+        let mut f = File::default();
+        [asked, answer, answer].iter().for_each(|line| f.line(line));
         assert_eq!(f.main["2026-12-03"]["claude-sonnet-5-5"], [1, 2, 10, 100, 7]);
         assert_eq!(f.advisor["2026-12-03"]["claude-opus-5-5"], [1, 50, 0, 0, 5]);
         assert_eq!(f.turns.get(&4), Some(&1));
         let u = Usage { turns: f.turns, ..Usage::default() };
         assert_eq!(u.turn_seconds(), Some(4));
         assert_eq!(Usage::default().turn_seconds(), None);
+    }
+
+    #[test]
+    fn a_chat_that_grew_is_read_on_and_nothing_counts_twice() {
+        let base = std::env::temp_dir().join(format!("wisply-usage-{}", std::process::id()));
+        let (home, dir) = (base.join("home"), base.join("claude/projects/p"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let line = |id: &str| {
+            format!(
+                "{{\"type\":\"assistant\",\"timestamp\":\"2026-12-03T10:00:09.000Z\",\"message\":{{\"id\":\"{id}\",\
+                 \"model\":\"claude-sonnet-5-5\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":2}}}}}}\n"
+            )
+        };
+        let chat = dir.join("a.jsonl");
+        let sum = |text: String| {
+            fs::write(&chat, text).unwrap();
+            load(&home, &base.join("claude"), "").main.get("2026-12-03").map(|m| m["claude-sonnet-5-5"])
+        };
+        let first = line("m1");
+        assert_eq!(sum(first.clone()), Some([1, 1, 0, 0, 2]));
+        // The same answer goes on in the next line, and the one after it is not written to its end yet.
+        let grown = format!("{first}{first}{}", line("m2"));
+        assert_eq!(sum(format!("{grown}{}", &line("m3")[..60])), Some([2, 2, 0, 0, 4]));
+        assert_eq!(sum(format!("{grown}{}", line("m3"))), Some([3, 3, 0, 0, 6]));
+        assert_eq!(sum(line("m9")), Some([1, 1, 0, 0, 2]), "a shorter file is another one");
+        fs::remove_file(&chat).unwrap();
+        assert!(load(&home, &base.join("claude"), "").main.is_empty());
+        let _ = fs::remove_dir_all(&base);
     }
 }

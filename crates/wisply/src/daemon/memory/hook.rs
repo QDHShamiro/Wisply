@@ -129,6 +129,9 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     }
     if data_text(&data, "source") == "compact" {
         let handoff = super::handoff::take(&d.home, &sid);
+        if handoff.is_some() {
+            super::ledger::handed_over(&d.home, &sid);
+        }
         let told = handoff.as_deref().unwrap_or("");
         let here = if here.is_empty() { super::handoff::project_in(told).unwrap_or_default() } else { here };
         let text = with_store(d, |s| compact_text(s, &here, &super::handoff::goal_in(told), &sid))?;

@@ -9,35 +9,121 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
-- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
-  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
-  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
-  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
-  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
-- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
-- Forge keeps what it has computed. Built again after a small change, only the changed parts are computed; the file is
-  byte for byte the same as without the store. The store lies in `~/.wisply/forge/cache` and stays under 256 MB
-  (`FORGE_CACHE_MB` sets another limit).
-- Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
-  `use NAME at x y z` places it in a new scene. Finished models are never deleted.
-- Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
-- Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
-  colors and textures. Damaged files give a message instead of a crash.
 - Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
   clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
 - Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
 - Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
   with soft edges, and round edges where a plate is cut.
+- `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
+  again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
+- `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
+  million tokens, up to 29,000 characters in every chat; with the smaller `skillListingBudgetFraction` it was 9,000, and
+  the skills used most kept their description. All names stay, so every skill can still be called.
+- `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
+  make that cheaper; before, `wisply lean` only named the number.
+- A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
+  paid again. The command runs on in the background.
+- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
 - Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
 - The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
   exports only when the task needs it (`wisply-forge grammar motion`).
 - `wisply forge prove part.forge` checks before printing: walls too thin, overhangs, whether it stands, and whether it
   holds a load (`--load "shelf 50N"`), with a heat picture of the weak places. The results are estimates.
 
-## [6.1.1] - 2026-12-23
+### Changed
+
+- `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
+  and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
+  program still wait until the game is closed.
+- Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
+  about a long `/goal` every 200 requests instead of every 100.
+- The lock on file edits for a new build task is out of the way sooner. It opens with your first answer, never holds up a
+  helper, and leaves alone new folders and prompts that begin with "send", "show" or "find". In six days it had refused
+  ten commands, most of them downloads and scripts of its own. Its text is a third shorter.
+- `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
+  picks lines there, also in JSON that came as one long line.
+- The skill `anti-ai-slop` is less than half as long, its tables stand in `references/tells.md`. Claude Code loads every
+  skill a chat has used again after each summary: about 1,400 tokens less in every request from then on.
+- A list in the window that did not change is no longer sent again every few seconds, only a short stamp. "Who saved what" counts
+  the chats and the shortened commands side by side.
+- The status line fits the window. Claude Code cut a long one off at the right, so the plan limits, the helpers and what
+  was saved were often missing. Now the line says things shorter and leaves out the least important ones, and the time
+  left stays whole. `wisply statusline preview 80` shows it for 80 columns.
+
+### Fixed
+
+- `wisply code <name>` finds a name that was written a moment ago. For three seconds after a question it said "nothing named".
+- A film in full screen no longer slows down what you ask for: the first question about a big project, `wisply slop`,
+  `wisply secure` and the token page worked as if a game ran. `wisply secure fix` no longer waits for the film to end.
+- `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it
+  works like `watch`. It used to stop with "needs the ref of a video".
+- `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
+- Claude Code no longer drops a command with "the hook's new input was read after its timeout" when the PC is busy. The
+  Wisply hooks still answer within three seconds, but a slow start of the program now has 15 seconds instead of five.
+- `wisply js` gives back what a function in the code returns. As soon as the word `return` stood anywhere, also inside
+  `(() => { return 5; })()` or a `map`, the answer was `undefined`, and a promise from an async function came back as
+  `{}`. Now the engine itself says whether a `return` stands alone.
+- `wisply wait 2` and `--timeout 30` mean seconds. A bare number below 100 was read as milliseconds, so the step after it
+  came too early. `jobs`, `skills`, `logs`, `history` and `cost` run the command that is meant.
+- `viewport` without a size says the current one instead of failing.
+- In Firefox `js` gives back what a function returns on a page with a strict policy too.
+- After a summary the handoff names what changed since the last one. It still listed the files and pull requests of the
+  days before, and an old `/goal` stayed there when a new one was set. A pull request counts as soon as `gh` opened it.
+- Notes of a chat outside a project go to the project its commands work in, not to a folder with pictures it looked at.
+- `credits`, `lean`, `tokens` and "Who saved what" take the date and size of the chats from the folder listing instead of
+  opening each of the thousands of files. `lean` no longer copies its whole cache in memory, and `tokens` writes its own only after a change.
+- `wisply help` names `read <url>` and `code`. Both were missing there, `wisply read --help` only told of app windows, and
+  `wisply code --help` listed the ten commands of the group with that name.
+- `wisply help tokens`, `help frames`, `help do` and 16 more answer in a line or two. They had no row in the help and
+  printed all of it, 16,900 characters.
+- `wisply codemode steps.js` and `wisply js steps.js` run the file. Without `--file` the name was taken as code.
+- What the window asks for itself no longer counts as tokens a model read.
+- In a low window the side bar shows as many running sessions as fit; two of them had pushed "Settings" out of sight.
+- `wisply js` that waits for a promise which never ends says so. It used to say that the browser did not answer, so agents
+  ran the same script again, 25 seconds each time. When the page itself is stuck, it says that instead.
+- `wisply open <url> --new` closes its tab again when the page does not load, and names the tab that the next command works
+  on. The dead tab used to stay open, also after `wisply done`.
+- `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
+- The plan figure in `wisply usage` and `wisply credits` no longer jumps back to an older one while a second chat rests in
+  another window. The status line also left a small `.tmp` file in `~/.wisply` whenever Claude Code stopped it halfway;
+  Wisply now removes such files.
+- `wisply watch` of a short video names times for a closer look that the video has.
+- `wisply watch` no longer holds everything back for minutes when only the sound or only the frames of a video are slow.
+  After about 45 seconds it shows what is there. The rest loads on, and the same command has it a little later.
+- The page "Tokens" in the window no longer holds up `recall`, `remember` and the other pages. Counting the chats of a week
+  took almost two minutes on a PC with many of them, and everything of the memory waited behind it. It now runs beside
+  them, in four threads, and of a chat that grew it reads only the new lines.
+- `wisply code` in a project whose map is still being built no longer holds up questions about other projects. Six in a
+  row waited up to two and a half minutes. After the last file it also does not wait half a minute for git to look for new
+  ones.
+- The page for blind comparisons loads the two versions it shows, not those of all open comparisons (20 MB here).
+- On the page "Agents" the tiles of finished chats were a green block with text nobody could read. The titles on "Projects"
+  stand below each other, and a long list there shows the first 40. "Live" names the chats with new notes and only counts
+  the others.
+- The bars on "Speed and errors" show what the table is sorted by. They always showed the time, also under "Most used" and
+  "Most tokens". On "Settings" the short names stand below their setting again.
+- The side bar of the window shows all 13 pages at once in a window of normal size. Five were below its edge, "Settings" too.
+  On "To-dos" a long status stays in its column and the times stay in one line.
+- Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
+  sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
+- The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
+  between threw away everything since the last 32 MB.
+
+## [7.0.0] - 2026-12-24
+
+Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14
+and 26 %), 54 of 54 answers right (6.1.0: 52, too few to prove a difference). On the 17 of them never used while building
+it: 29 % and 15 %. That holds after `wisply setup` or `wisply lean` has left out the tools and skills of Claude Code
+nobody used for 14 days; with all of them left in, 7.0 needs as many tokens as 6.1. Time was not compared. Details:
+`docs/numbers.md`.
 
 ### Added
 
+- `wisply lean` also finds the kinds of helpers (subagents) Claude Code describes in every request though you never
+  start them, like `web-fetch` or `statusline-setup`. Setup leaves them out after 14 days without a use, which saves up
+  to 800 tokens per request. Your own helpers stay, `wisply lean undo helpers` brings the others back.
+- `wisply lean` switches off Claude Code's own memory while no project has a note in it and Wisply's memory is on: about
+  890 tokens less per request. `wisply lean undo memory` brings it back.
 - The graph has designs, switched right in it: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. "Customize" makes
   your own with colors, background, dot size, glow, motion and dust. `wisply graph new <name> ...` does the same, so any
   AI can make one for you; it shows at once. Your designs stay in `~/.wisply/graph.json` on your PC.
@@ -48,45 +134,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   shows what was solved, the tokens and the time. It runs only when you press it and not on a nearly full plan.
 - Wisply is a normal Windows app: `Wisply-Setup.exe` sets it up with a double-click, and the Start menu has an entry, also
   after an update of an older install. `wisply ui` works as before.
-
-### Changed
-
-- The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
-  below the new one.
-
-### Fixed
-
-- While a game runs, the first code search in a small project no longer waits up to 30 seconds. Projects with more than
-  200 files to read still make room for the game.
-- When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
-  opened it again, and the flat one reloaded the whole window.
-### Changed
-
-- `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of the
-  program, nothing is sent anywhere), what the commits say about the code they changed, constants, settings files,
-  scripts and workflows. Questions in German work too. `--max <n>` names more files. Every map reads its files once more
-  after the update.
-- `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
-  names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
-  map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
-  the ten closest files. On 98 questions a right place is in the answer 97 times. On the 30 hard ones about
-  Wisply itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 9.1 s (median) and
-  $0.015, with 6.1.0 the hard ones took 5.2 s and $0.004: it asked one helper.
-- Two helpers (Haiku) now answer a `wisply scout` question at the same time. What they agree on is taken together. A third
-  one checks the first answer against the code of its places meanwhile. Sonnet decides where the two name different
-  places or the third one doubts; it reads both answers, the code of their places and only the names of the rest.
-- Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
-  answer. Before, it only failed.
-- The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,
-  which made the same call 37 % cheaper.
-- `wisply scout` waits for a code map that is slow on a busy PC. Before, an answer that was on its way got lost.
-
-### Fixed
-
-- Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
-  hangs no longer keeps `wisply scout` waiting for ever.
-### Added
-
 - Outputs that are still longer than 8,000 characters after shortening are capped to about 4,000: the top, the end, every
   line with an error and the parts that fit the words of the call. If the whole text is asked for again too often, the cap
   doubles by itself. `wisply board headroom --text` shows how it is doing. The same goes for the outputs over 30,000
@@ -100,6 +147,51 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
+- `wisply proof review` and `wisply secure fix` start their helper with only the tools it may use. A small test task took
+  16k to 24k tokens instead of 54k and about 5 s instead of 8 s, with the same answer.
+- Every helper Wisply starts (`scout`, `job`, reviews, fixes) skips the requests Claude Code makes beside the work: its
+  answer is there 0.3 to 0.6 s earlier, and one with tools loads 5 % fewer tokens.
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
+- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and
+  3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The
+  MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
+- Forge keeps what it has computed. Built again after a small change, only the changed parts are computed; the file is
+  byte for byte the same as without the store. The store lies in `~/.wisply/forge/cache` and stays under 256 MB
+  (`FORGE_CACHE_MB` sets another limit).
+- Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
+  `use NAME at x y z` places it in a new scene. Finished models are never deleted.
+- Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
+- Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
+  colors and textures. Damaged files give a message instead of a crash.
+- The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
+  below the new one.
+- `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of
+  the program, nothing is sent anywhere), what the commits say about the code they changed, constants, settings files,
+  scripts and workflows. Questions in German work too. `--max <n>` names more files. Every map reads its files once more
+  after the update.
+- `wisply scout` finds places it missed before. Its helper first says the question in other words, as the comment and the
+  names a programmer could have given the function, and names words that must stand in its code; Wisply searches the code
+  map and the files with all of them. The helper also sees the short functions a place calls and the other functions of
+  the ten closest files. On 98 questions a right place is in the answer 94 times. On the 30 hard ones about Wisply
+  itself the exact function is named 29 times, 6.1.0 named it 21 times. A question takes 6.6 s (median) and $0.013; the
+  one helper of 6.1.0 took 5.2 s and $0.004.
+- Two helpers (Haiku) now answer a `wisply scout` question at the same time. A third one checks the first answer against
+  the code of its places as soon as it is there, and when it fits, nobody waits for more. Sonnet decides only when that
+  settles nothing; it reads both answers, the code of their places and only the names of the rest.
+- While you work on code, Wisply keeps up to three helpers ready, so that `wisply scout` does not wait for Claude Code to
+  start: from the first question about code until ten minutes after the last one, and only while the PC has 2 GB of
+  memory to spare. A helper that waits costs nothing. `wisply config scout_ready off` turns it off.
+- `wisply scout` and the code map read the file list, the ignored files and the last commit from the git folder
+  themselves. Starting git for each took up to a second on a busy PC.
+- Without a helper, as at a usage limit, `wisply scout` lists the closest names of the code map and says why there is no
+  answer. Before, it only failed.
+- The helpers of `wisply scout`, `wisply job` and the reviews keep what they read for five minutes instead of an hour,
+  which made the same call 37 % cheaper.
+- `wisply scout` waits for a code map that is slow on a busy PC. Before, an answer that was on its way got lost.
 - `wisply watch <link> "question"` answers from the captions first and looks at the video only when they are not enough.
   Only the answer comes back, no longer the skim and the screen text behind it (`--full` still gives them).
 - Questions about several videos no longer wait for each other: only loading the same video is done one after the other,
@@ -154,8 +246,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   pages always come anew from your server, never from the browser's cache (`wisply open <url> --uncached`). Only
   pages on your computer or network unless you add `--live`, passwords come from an environment variable and are never
   kept, `wisply config web_tests off` turns it off.
-- Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
-  is worth keeping, and several steps as one script with the rules that keep it from timing out.
+- Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for
+  what is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
 - The phone page does what needed the app so far, in the browser of any phone: `wisply mobile pair` prints the link.
@@ -167,15 +259,26 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
     and secret files.
   - Speak instead of typing: the PC writes it down, you send it. Answers can be read aloud.
   - A new task in one of your projects.
-
-### Changed
-
+- `wisply research` is rebuilt: 1 to 5 sources that really fit, each with the sentences that answer, in about 1,500
+  characters (`--quick` 900, `--deep` 5,000). A clear question gets one source instead of five, menus, cookie lines and
+  copies of the same text are left out, and when nothing fits well it says so. Other sessions no longer wait while one
+  researches.
+- `wisply research` with an error message asks Stack Overflow (the answers, not the page) and GitHub issues for exactly
+  that message. With a language in the question it asks crates.io, npm or PyPI too and names the matching `wisply docs`
+  call. Paths, addresses, e-mails and secrets in a pasted error are not sent.
+- `wisply research` with an error message shows the fix: the command or the code to change, not a page that repeats the
+  error. On the saved pages of 27 errors the answer is in the report 20 times instead of 16, in the first source 14
+  times instead of 8.
+- `wisply research --since 2026` (or `2026-06`, `30d`) takes only sources from then on. Almost the same question within
+  7 days gets the saved report, `--fresh` searches again. Google is asked only when the free sources have too little, in
+  a background tab of your browser.
+- `wisply research` knows the newest version of languages and tools and how long they are supported (endoflife.date),
+  opens the official page of a Rust error code, and puts packages, repositories and answers many people use first. A
+  page that never names the thing or the year you asked about no longer counts as fitting.
 - The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
   back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
   Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
   316 MB after 200 seconds; a page is back in 0.5 to 1.7 seconds.
-- `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
-  `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
   fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
   `wisply memory before` shows the rest.
@@ -192,6 +295,29 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Forge cuts and joins bodies exactly. A hole in a plate now has its real edge and size, thin walls stay, and a plate with
+  many holes needs far fewer triangles. Bodies that cannot be cut exactly still go through the grid as before.
+- While a game runs, the first code search in a small project no longer waits up to 30 seconds. Projects with more than
+  200 files to read still make room for the game.
+- When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
+  opened it again, and the flat one reloaded the whole window.
+- Status lines that never got to run no longer pile up on Windows. Claude Code ends a status line as soon as the next one
+  is due; in the middle of its start that left a sleeping `wisply.exe` behind, which also held the files of old versions.
+  The daemon ends such leftovers of Wisply every ten minutes.
+- Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
+  hangs no longer keeps `wisply scout` waiting for ever.
+- Learned fixes keep only the way that worked, never the name of a button, an address, a typed text or `--yes`: "click
+  Add record" came back at every failed click on that site. The ones already learned are sorted once, with a backup.
+- A spoken "yes" of one second is written down. On this PC, without an online service, recordings under two seconds ended
+  in an error.
+- Speech-to-text on this PC no longer waits behind builds and other work: a short sentence took 7 instead of 9 seconds
+  on a busy computer. While a game runs it stays in the background as before.
+- A film in full screen no longer counts as a game for speech-to-text and the other models on this PC, so you can speak
+  from the phone while it runs. Windows and notices still stay away from the film.
+- `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
+  computer speaks.
+- `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
+  showed before, whose answers the browser had already let go.
 - The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
   own priority at the start stayed at normal.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
@@ -203,8 +329,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   minutes is loaded as a whole first.
 - `wisply watch <link> --from ... --to ...` gives the times of the whole video, not some counted from the start of the
   part, and no longer a literal `m:ss` in their place. The same for a question to `wisply listen` about a part.
-- A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
-  four of five guesses were ordinary words.
+- A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom").
+  Before, four of five guesses were ordinary words.
 - Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.
 - `wisply stop` and an update end the ffmpeg and yt-dlp of a `wisply watch` that still runs. They worked on for nobody,
   up to four at a time with 350 MB each. A screen recording is still finished.
@@ -218,7 +344,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
   program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
   not paused by a full disk any more, because it holds the lock of the repository while it waits.
-- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service first.
+- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service
+  first.
 
 ## [6.1.0] - 2026-12-23
 

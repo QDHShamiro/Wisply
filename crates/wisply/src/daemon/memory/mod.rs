@@ -91,7 +91,6 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         "suggest" => hook::suggest(d, ctx, c),
         "memory" => status::memory(d, ctx, c),
         "wiki" => wiki::wiki(d, c),
-        "code" => code::code(d, ctx, c),
         "board" => board::board(d, ctx, c),
         "insight" => insight::run(d, c),
         "graph" => looks::run(d, c),

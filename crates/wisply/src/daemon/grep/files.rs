@@ -7,6 +7,7 @@ use std::thread;
 
 use fancy_regex::{Match, Regex};
 use regex::Regex as Plain;
+use wisply_code::repo::Repo;
 
 use super::pattern::Opts;
 
@@ -84,14 +85,28 @@ pub fn fnmatch(name: &str, glob: &str) -> bool {
     cache.get(glob).is_some_and(|rx| rx.is_match(&fold(name)))
 }
 
-fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
+/// The files of a checkout and the folders of others in it; from git only what it alone reads right.
+fn listed(root: &Path) -> Option<Vec<String>> {
+    if wisply_code::repo::outside(root) {
+        return None;
+    }
+    let repo = Repo::of(root);
+    if let Some((mut all, loose)) = repo.and_then(|repo| Some((repo.tracked()?, repo.loose(&[], None)?))) {
+        all.extend(loose);
+        return Some(all);
+    }
     let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["ls-files", "-z", "-co", "--exclude-standard", "."]);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
     crate::v2::hide(&mut cmd);
     let out = cmd.output().ok()?;
-    let text = if out.status.success() { String::from_utf8_lossy(&out.stdout).into_owned() } else { String::new() };
-    let mut names: Vec<&str> = text.split('\0').filter(|n| !n.is_empty()).collect();
+    let text = String::from_utf8_lossy(&out.stdout);
+    out.status.success().then(|| text.split('\0').filter(|n| !n.is_empty()).map(String::from).collect())
+}
+
+fn git_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let all = listed(root)?;
+    let mut names: Vec<&str> = all.iter().map(String::as_str).collect();
     names.sort_unstable();
     names.dedup();
     let nested: Vec<&str> = names.iter().copied().filter(|n| n.ends_with('/')).collect();

@@ -20,7 +20,7 @@ use wisply_core::{Call, Fail};
 
 use super::ctx::Ctx;
 use super::secure::{allow, closed_game};
-use super::{Daemon, Out, config, media, web};
+use super::{Daemon, Out, config, game, media, web};
 use report::{AREAS, Meta, Report, Sev};
 
 const WAIT: Duration = Duration::from_secs(600);
@@ -147,7 +147,9 @@ fn run_site(d: &Daemon, c: &Call, arg: &str, common: Common) -> Result<Out, Fail
             ));
         }
     }
-    closed_game()?;
+    if attack || perf {
+        closed_game()?;
+    }
     let home = d.home.clone();
     let json = common.json;
     let opts = live::Opts { attack, perf, skip: common.skip.clone() };
@@ -195,11 +197,13 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if !start.is_dir() {
         return Err(Fail::hint(format!("no file or folder {}", start.display()), USAGE));
     }
-    closed_game()?;
     let root = if named { start } else { wisply_memory::root_of(&start).unwrap_or(start) };
     let opts = scan::Opts { skip: common.skip.clone(), deps: !c.on("no-deps") };
     let hint = "wisply slop --no-deps (skips the online package check)";
-    Ok(later("slop", hint, json, move || Ok(common.render(&scan::folder(&root, &opts)))))
+    Ok(later("slop", hint, json, move || {
+        game::yield_to_game();
+        Ok(common.render(&scan::folder(&root, &opts)))
+    }))
 }
 
 #[cfg(test)]
@@ -226,8 +230,10 @@ mod tests {
     fn every_check_the_skill_names_exists() {
         let known: HashSet<&str> = rules::TABLE.rules.iter().map(|r| r.id).chain(checks().map(|m| m.id)).collect();
         let named = regex::Regex::new(&format!(r"`((?:{})\.[a-z0-9.-]+)`", AREAS.join("|"))).unwrap();
-        let skill = include_str!("../../../../../skills/anti-ai-slop/SKILL.md");
-        let ids: Vec<&str> = named.captures_iter(skill).map(|c| c.get(1).unwrap().as_str()).collect();
+        let tells = include_str!("../../../../../skills/anti-ai-slop/references/tells.md");
+        // `launch.md` is the file beside it and no check.
+        let ids: Vec<&str> =
+            named.captures_iter(tells).map(|c| c.get(1).unwrap().as_str()).filter(|id| !id.ends_with(".md")).collect();
         assert!(ids.len() >= 20, "{ids:?}");
         for id in ids {
             assert!(known.contains(id), "the skill names {id}, which is no check");

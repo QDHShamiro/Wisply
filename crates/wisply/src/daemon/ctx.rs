@@ -96,6 +96,7 @@ pub struct Ctx {
     pub cwd: String,
     pub notes: Vec<String>,
     pub cut: usize,
+    pub steps: Vec<(String, u64)>,
     pub image: String,
     pub shots: HashMap<String, Vec<u8>>,
     pub told: HashMap<String, f64>,
@@ -139,6 +140,7 @@ impl Ctx {
             cwd: String::new(),
             notes: Vec::new(),
             cut: 0,
+            steps: Vec::new(),
             image: String::new(),
             shots: HashMap::new(),
             told: HashMap::new(),
@@ -171,6 +173,7 @@ impl Ctx {
         self.cwd = cwd;
         self.notes.clear();
         self.cut = 0;
+        self.steps.clear();
         self.image.clear();
     }
 

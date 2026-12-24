@@ -16,7 +16,7 @@ const WORD_MIN: usize = 3;
 const LINE_CHARS: usize = 140;
 const NEAR_WAIT: f64 = 8.0;
 
-static TIME: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$"));
+static TIME: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds?|m|min|minutes?|h)?\s*$"));
 
 pub fn spec(c: &Call) -> Result<Map<String, Value>, Fail> {
     if c.pos.is_empty() {
@@ -30,12 +30,30 @@ pub fn spec(c: &Call) -> Result<Map<String, Value>, Fail> {
         s.insert("css".into(), json!(css));
     } else if REF_RE.is_match(&p) {
         s.insert("ref".into(), json!(p));
-    } else if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
-        s.insert("ms".into(), json!(p.parse::<u64>().unwrap_or(u64::MAX)));
+    } else if let Some(ms) = span_ms(&p).filter(|_| !c.on("gone")) {
+        s.insert("ms".into(), json!(ms));
     } else {
         s.insert("text".into(), json!(p));
     }
     Ok(s)
+}
+
+/// Nobody waits for two milliseconds: a bare number this small counts seconds, as `sleep 2` does.
+const SECONDS_BELOW: f64 = 100.0;
+
+/// `1500`, `300ms`, `2s`, `2` or `1.5 min` in milliseconds.
+fn span_ms(text: &str) -> Option<u64> {
+    let low = text.to_lowercase();
+    let m = TIME.captures(&low)?;
+    let n: f64 = m[1].parse().ok()?;
+    let unit = match m.get(2).map(|u| u.as_str()) {
+        Some("s" | "sec" | "second" | "seconds") => 1000.0,
+        Some("m" | "min" | "minute" | "minutes") => 60_000.0,
+        Some("h") => 3_600_000.0,
+        None if n < SECONDS_BELOW => 1000.0,
+        _ => 1.0,
+    };
+    Some((n * unit) as u64)
 }
 
 pub fn parse_ms(value: Option<&Flag>, default: u64) -> Result<u64, Fail> {
@@ -43,17 +61,7 @@ pub fn parse_ms(value: Option<&Flag>, default: u64) -> Result<u64, Fail> {
     if raw.is_empty() {
         return Ok(default);
     }
-    let low = raw.to_lowercase();
-    let bad = || Fail::hint(format!("cannot read the time '{raw}'"), "use 90s, 10m or milliseconds");
-    let m = TIME.captures(&low).ok_or_else(bad)?;
-    let n: f64 = m[1].parse().map_err(|_| bad())?;
-    let unit = match m.get(2).map(|u| u.as_str()) {
-        Some("s") => 1000.0,
-        Some("m") => 60_000.0,
-        Some("h") => 3_600_000.0,
-        _ => 1.0,
-    };
-    Ok((n * unit) as u64)
+    span_ms(raw).ok_or_else(|| Fail::hint(format!("cannot read the time '{raw}'"), "use 90s, 10m or milliseconds"))
 }
 
 pub fn wait(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
@@ -178,7 +186,14 @@ mod tests {
         assert_eq!(spec(&call_of(&["wait", "url:/done"])).unwrap()["url"], "/done");
         assert_eq!(spec(&call_of(&["wait", "css:.ok"])).unwrap()["css"], ".ok");
         assert_eq!(spec(&call_of(&["wait", "e12"])).unwrap()["ref"], "e12");
-        assert_eq!(spec(&call_of(&["wait", "1500"])).unwrap()["ms"], 1500);
+        for (word, ms) in [("1500", 1500), ("300ms", 300), ("2s", 2000), ("1.5s", 1500), ("1 min", 60_000)] {
+            assert_eq!(spec(&call_of(&["wait", word])).unwrap()["ms"], ms, "{word}");
+        }
+        for (word, ms) in [("2", 2000), ("0", 0), ("99", 99_000), ("100", 100), ("50ms", 50)] {
+            assert_eq!(spec(&call_of(&["wait", word])).unwrap()["ms"], ms, "{word}");
+        }
+        assert_eq!(spec(&call_of(&["wait", "3s", "--gone"])).unwrap()["text"], "3s");
+        assert_eq!(spec(&call_of(&["wait", "3 items"])).unwrap()["text"], "3 items");
         let s = spec(&call_of(&["wait", "All", "checks", "--gone"])).unwrap();
         assert_eq!((s["text"].as_str(), s["gone"].as_bool()), (Some("All checks"), Some(true)));
         assert!(spec(&call_of(&["wait"])).is_err());

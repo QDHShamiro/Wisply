@@ -99,6 +99,8 @@ const ALIAS: &[(&str, &str)] = &[
     ("-o", "out"),
 ];
 pub(crate) const SAME: &[(&str, &str)] = &[("batch", "do"), ("video", "watch"), ("sound", "listen")];
+/// Words agents type to see how full the plan is: they run `tokens limits`.
+pub(crate) const PLAN: &[&str] = &["usage", "limits", "limit", "quota"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flag {
@@ -150,6 +152,10 @@ pub fn parse(argv: &[String]) -> Call {
     let raw = argv.first().map(|a| a.to_lowercase()).unwrap_or_default();
     let name = SAME.iter().find(|(from, _)| *from == raw).map_or(raw, |(_, to)| (*to).to_string());
     let mut call = Call { name, ..Call::default() };
+    if PLAN.contains(&call.name.as_str()) {
+        call.name = "tokens".into();
+        call.pos.push("limits".into());
+    }
     let mut i = 1;
     while i < argv.len() {
         let a = argv[i].as_str();
@@ -221,6 +227,11 @@ mod tests {
         assert_eq!(call.flags.get("max"), Some(&Flag::On));
         assert!(call.on("all") && !call.on("none"));
         assert_eq!(parse(&argv(&["video", "--", "--x=1"])).name, "watch");
+        for word in ["usage", "Limits", "quota"] {
+            let call = parse(&argv(&[word, "--json"]));
+            assert_eq!((call.name.as_str(), call.pos[0].as_str()), ("tokens", "limits"), "{word}");
+            assert!(crate::names::is_command(&word.to_lowercase()), "{word}");
+        }
         let found = parse(&argv(&["find", "Save", "draft"]));
         assert_eq!((found.name.as_str(), found.pos.len(), found.flags.get("f")), ("snap", 0, Some(&val("Save draft"))));
         assert_eq!(parse(&argv(&["find"])).name, "find");

@@ -11,7 +11,6 @@
 mod codex;
 mod jobs;
 mod kinds;
-mod plan;
 mod spend;
 
 use std::collections::BTreeMap;
@@ -249,11 +248,6 @@ pub fn summary(home: &Path, german: bool, inside: bool) -> Option<String> {
         }
     }
     said(&text, german)
-}
-
-/// Notes what Claude Code told the status line about the weekly plan limit.
-pub fn note_plan(home: &Path, input: &serde_json::Value) {
-    plan::note(home, input);
 }
 
 fn said(text: &str, german: bool) -> Option<String> {

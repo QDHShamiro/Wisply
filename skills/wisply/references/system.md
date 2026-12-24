@@ -3,8 +3,8 @@
 ## Status, config, logs
 - `wisply status` shows the daemon, connected browsers and the current target.
 - `wisply config` lists settings (`browser`, `pointer`, `ocr_lang`, `shot_width`, ...); `config <key> on|off|<value>` sets one.
-- `wisply log [n]` shows the last actions (typed text and secrets are never logged). `log stats` sums them up per command: runs, error rate, time, output tokens and how often a `snap` followed an action.
-- `wisply tokens [today|<days>|all] [day|week|month]` shows the tokens used and saved, grouped per day, week or month. `--stats` after any command prints its time and token estimate.
+- `wisply log [n]` shows the last actions (typed text and secrets are never logged). `log stats` sums them up per command (runs, errors, time, tokens).
+- `wisply tokens [today|<days>|all] [day|week|month]` shows the tokens used and saved. `--stats` after any command prints its time and token estimate.
 - Big outputs are cut and the full text is saved to `~/.wisply/out/` (path printed): search that file instead of running the command again.
 - The status line shows how far the task is. A plan tool (TodoWrite, TaskCreate, `update_plan`) does that by itself; else: `wisply progress 3/8 "what you are doing"` or `wisply progress 40`, and `wisply progress clear` at the end. It shows the time left: never guess one.
 
@@ -33,7 +33,7 @@
 - `wisply config models on|off`: Sonnet codes, Opus advises, Haiku searches, hard tasks go to the `opus-hard` agent. Without a word it shows the state. `/model` and `/effort` stay free. A `note:` about a blocked Agent tool means only the advisor works; the user decides about that rule.
 
 ## Cheaper Claude Code (only when the user asks)
-- `wisply lean spent [days]` shows where the tokens went, helpers included. `wisply lean` lists per group what could go (14 days): `skills`, `connectors`, `tools` (built-in ones; in brackets: what stops working), `effort`, `compact`, `texts`. Its line `groups with a setting to change: ...` names what to apply; ask the user per group before `wisply lean apply <group>`. `lean undo [group]` puts the old values back, `lean check` lists texts that are too long, `lean report` compares before and after 20 sessions. Never edit those settings keys by hand.
+- `wisply lean spent [days]` shows where the tokens went, helpers included. `wisply lean` lists per group what could go (14 days): `skills`, `connectors`, `tools` (in brackets: what stops working), `helpers` (subagents never started), `memory` (Claude Code's own, if empty), `effort`, `compact`, `cache` (how long the prompt cache lives), `texts`. Its line `groups with a setting to change: ...` names them; ask the user before each `wisply lean apply <group>`. `lean undo [group]` goes back, `lean check` lists too long texts, `lean report` compares before and after 20 sessions. Never edit those keys by hand.
 - Wisply notes each Claude Code session after every answer (no model) and hands that over after a compact or `/clear`. A first typed message into a session whose prompt cache expired is held back once when re-sending the context costs $0.50 or more; the same message sent again goes through, `wisply config coldcache off` turns it off. The status line segment `price` shows the context cost of the next step.
 
 ## Trouble

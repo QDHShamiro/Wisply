@@ -1,15 +1,15 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::Value;
-use wisply_core::stamp_secs;
+use wisply_core::{entry_meta, stamp_of, stamp_secs};
 use wisply_memory::{raw_rows, side_row};
 
-use super::cache::{self, Cache, Stamp};
+use super::cache::{Cache, Stamp};
 
 pub const WINDOW_DAYS: u64 = 14;
 pub const DAY: u64 = 86_400;
@@ -35,8 +35,16 @@ const HEADLESS: &str = "sdk-cli";
 /// `<chat>/subagents/...` holds the transcripts of the helpers of `<chat>.jsonl`.
 const HELPERS: &str = "subagents";
 const HELPER_DEPTH: usize = 3;
-const MARKS: [&str; 6] =
-    ["compact_boundary", SUMMARY, "skill_listing", "deferred_tools_delta", "mcp_instructions_delta", "invoked_skills"];
+const DEFAULT_KIND: &str = "general-purpose";
+const MARKS: [&str; 7] = [
+    "compact_boundary",
+    SUMMARY,
+    "skill_listing",
+    "deferred_tools_delta",
+    "mcp_instructions_delta",
+    "invoked_skills",
+    "agent_listing_delta",
+];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Req {
@@ -82,6 +90,8 @@ pub struct Session {
     pub server_chars: BTreeMap<String, u64>,
     /// Size of the text of each built-in tool in the tool list.
     pub tool_chars: BTreeMap<String, u64>,
+    pub kinds_used: BTreeMap<String, u64>,
+    pub kind_chars: BTreeMap<String, u64>,
     /// Started by a script (`claude -p`), not a chat of the user.
     pub headless: bool,
     pub models: BTreeMap<String, String>,
@@ -104,6 +114,7 @@ impl Session {
             (&mut self.skills_used, helper.skills_used),
             (&mut self.servers_used, helper.servers_used),
             (&mut self.tools_used, helper.tools_used),
+            (&mut self.kinds_used, helper.kinds_used),
         ];
         for (into, from) in pairs {
             for (name, n) in from {
@@ -245,6 +256,11 @@ impl Reader {
                 None => *self.session.tools_used.entry(name.to_string()).or_default() += 1,
             }
             let skill = block.get("input").map_or("", |i| text(i, "skill"));
+            if matches!(name, "Agent" | "Task") {
+                let kind = block.get("input").map_or("", |i| text(i, "subagent_type"));
+                let kind = if kind.is_empty() { DEFAULT_KIND } else { kind };
+                *self.session.kinds_used.entry(kind.to_string()).or_default() += 1;
+            }
             if name == "Skill" && !skill.is_empty() {
                 *self.session.skills_used.entry(skill.to_string()).or_default() += 1;
             }
@@ -261,6 +277,12 @@ impl Reader {
             let schema = tool.get("schema").map_or(0, |s| s.to_string().chars().count());
             let chars = name.chars().count() + text(tool, "description").chars().count() + schema;
             self.session.tool_chars.entry(name.to_string()).or_insert(chars as u64);
+        }
+    }
+
+    fn kind_list(&mut self, a: &Value) {
+        for (name, line) in strings(a, "addedTypes").zip(strings(a, "addedLines")) {
+            self.session.kind_chars.insert(name.to_string(), line.chars().count() as u64 + 1);
         }
     }
 
@@ -318,6 +340,7 @@ impl Reader {
             "deferred_tools_delta" => self.live.tools(a),
             "mcp_instructions_delta" => self.live.notes(a),
             "prompt_snapshot" => self.tool_list(a),
+            "agent_listing_delta" => self.kind_list(a),
             "skill_listing" => {
                 let names: Vec<&str> = strings(a, "names").collect();
                 let found = listing(text(a, "content"), &names);
@@ -408,34 +431,34 @@ pub fn read_file(path: &Path) -> Session {
     reader.session
 }
 
-fn transcripts(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+/// The transcript behind an entry of a folder and its stamp, none when it is something else.
+fn dated(entry: &DirEntry) -> Option<(PathBuf, Stamp)> {
+    let path = entry.path();
+    let ours = path.extension().is_some_and(|e| e == "jsonl");
+    ours.then(|| entry_meta(entry).as_ref().and_then(stamp_of)).flatten().map(|stamp| (path, stamp))
+}
+
+fn transcripts(dir: &Path, depth: usize, found: &mut Vec<(PathBuf, Stamp)>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "jsonl") {
-            found.push(path);
-        } else if depth > 0 {
-            transcripts(&path, depth - 1, found);
+        match dated(&entry) {
+            Some(one) => found.push(one),
+            None if depth > 0 => transcripts(&entry.path(), depth - 1, found),
+            None => {}
         }
     }
 }
 
 fn recent(claude: &Path, now: u64, days: u64) -> Vec<(PathBuf, Stamp)> {
-    let mut paths = Vec::new();
+    let mut files = Vec::new();
     for dir in fs::read_dir(claude.join("projects")).into_iter().flatten().flatten() {
         for entry in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "jsonl") {
-                paths.push(path);
-            } else {
-                transcripts(&path.join(HELPERS), HELPER_DEPTH, &mut paths);
+            match dated(&entry) {
+                Some(one) => files.push(one),
+                None => transcripts(&entry.path().join(HELPERS), HELPER_DEPTH, &mut files),
             }
         }
     }
-    let mut files: Vec<(PathBuf, Stamp)> = paths
-        .into_iter()
-        .filter_map(|path| cache::stamp(&path).map(|stamp| (path, stamp)))
-        .filter(|(_, stamp)| now.saturating_sub(stamp.0) <= days * DAY)
-        .collect();
+    files.retain(|(_, stamp)| now.saturating_sub(stamp.0) <= days * DAY);
     files.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| a.0.cmp(&b.0)));
     files
 }
@@ -560,13 +583,14 @@ pub mod tests {
             r#"{"type":"attachment","attachment":{"type":"skill_listing","content":"- loop: Run a prompt\n- init","names":["loop","init"]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"deferred_tools_delta","addedNames":["mcp__iris__watch_video","Read"],"removedNames":[]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"mcp_instructions_delta","addedNames":["plugin:wisply:wisply"],"addedBlocks":["0123456789"]}}"#.to_string(),
+            r#"{"type":"attachment","attachment":{"type":"agent_listing_delta","addedTypes":["Plan","Explore"],"addedLines":["- Plan: x","- Explore: finds"]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":["You are"]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","tools":[{"name":"Bash","description":"Runs","schema":{"a":1}},{"name":"mcp__iris__x","description":"Far too much","schema":{}}]}}"#.to_string(),
             r#"{"type":"attachment","attachment":{"type":"prompt_snapshot","tools":[{"name":"Late","description":"","schema":{}}]}}"#.to_string(),
             r#"{"type":"user","message":{"content":"<command-name>/grill-me</command-name>"}}"#.to_string(),
             assistant("m1", "claude-opus-5-5", "xhigh", &usage(1000, 100, 5), skill),
             assistant("m1", "claude-opus-5-5", "xhigh", &usage(1000, 100, 50), ""),
-            assistant("side", "claude-haiku-5-5", "low", &usage(1, 1, 1), r#"{"type":"tool_use","name":"Grep","input":{}}"#)
+            assistant("side", "claude-haiku-5-5", "low", &usage(1, 1, 1), r#"{"type":"tool_use","name":"Grep","input":{}},{"type":"tool_use","name":"Agent","input":{"subagent_type":"Plan"}},{"type":"tool_use","name":"Agent","input":{}}"#)
                 .replacen('{', r#"{"isSidechain":true,"#, 1),
             r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":168000}}"#.to_string(),
             r#"{"type":"user","isCompactSummary":true,"message":{"content":"0123456789012345678"}}"#.to_string(),
@@ -586,7 +610,12 @@ pub mod tests {
         assert_eq!(c.skills, [("feature-god".to_string(), 8)]);
         assert_eq!(s.skills_used, BTreeMap::from([("git-flow".to_string(), 1), ("grill-me".to_string(), 1)]));
         assert_eq!(s.servers_used["iris"], 1);
-        assert_eq!(s.tools_used, BTreeMap::from([("Grep".to_string(), 1), ("Skill".to_string(), 1)]));
+        assert_eq!(
+            s.tools_used,
+            BTreeMap::from([("Agent".to_string(), 2), ("Grep".to_string(), 1), ("Skill".to_string(), 1)])
+        );
+        assert_eq!(s.kinds_used, BTreeMap::from([("Plan".to_string(), 1), ("general-purpose".to_string(), 1)]));
+        assert_eq!(s.kind_chars, BTreeMap::from([("Explore".to_string(), 17), ("Plan".to_string(), 10)]));
         assert_eq!(s.tool_chars, BTreeMap::from([("Bash".to_string(), 15)]));
         assert_eq!((s.server_chars["iris"], s.server_chars["plugin_wisply_wisply"]), (23, 10));
         assert_eq!(s.models["sonnet"], "claude-sonnet-5-5");
@@ -658,7 +687,7 @@ pub mod tests {
         )
         .unwrap();
         fs::write(flow.join("journal.jsonl"), "{}").unwrap();
-        let now = cache::stamp(&project.join("one.jsonl")).unwrap().0;
+        let now = stamp_of(&fs::metadata(project.join("one.jsonl")).unwrap()).unwrap().0;
         for _ in 0..2 {
             let found = scan(&root, Some(&root.join("cache")), now);
             assert_eq!(found.len(), 2);

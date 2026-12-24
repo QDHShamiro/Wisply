@@ -49,12 +49,21 @@ pub(crate) mod sys {
         }
 
         pub fn recv(&self, limit: Option<Duration>) -> io::Result<Vec<u8>> {
-            self.0.set_read_timeout(limit)?;
+            self.wait_at_most(limit)?;
             let got = self.read_message();
             if limit.is_some() {
-                self.0.set_read_timeout(None)?;
+                self.wait_at_most(None)?;
             }
             got.map_err(|e| if e.kind() == io::ErrorKind::WouldBlock { io::ErrorKind::TimedOut.into() } else { e })
+        }
+
+        /// macOS refuses a limit once the other side is gone. What it said can still be read, and no read waits then.
+        fn wait_at_most(&self, limit: Option<Duration>) -> io::Result<()> {
+            const EINVAL: i32 = 22;
+            match self.0.set_read_timeout(limit) {
+                Err(e) if e.raw_os_error() == Some(EINVAL) => Ok(()),
+                done => done,
+            }
         }
 
         fn read_message(&self) -> io::Result<Vec<u8>> {

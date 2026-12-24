@@ -44,7 +44,7 @@ fn under(p: &Path, root: &Path) -> bool {
     p == root || p.starts_with(&format!("{root}/"))
 }
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(var).map(PathBuf::from).unwrap_or_default()
 }
@@ -92,6 +92,11 @@ pub fn root_of(p: &Path) -> Option<PathBuf> {
         }
     }
     Some(root.to_path_buf())
+}
+
+/// Whether the folder belongs to something with a repository or a build file, or to the copy of a server.
+pub(crate) fn is_project(p: &Path) -> bool {
+    mirror(p).is_some() || root_of(p).is_some()
 }
 
 fn main_of(root: &Path) -> PathBuf {
