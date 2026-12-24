@@ -192,7 +192,7 @@ fn cli_lod_collider_variants() {
 #[test]
 fn grammar_is_short_and_complete() {
     let core = wisply_forge::grammar::text::<&str>(&[]).unwrap();
-    assert!(core.lines().count() <= 185 && core.len() <= 12_500, "{} lines, {}", core.lines().count(), core.len());
+    assert!(core.lines().count() <= 130 && core.len() <= 9_000, "{} lines, {}", core.lines().count(), core.len());
     let g = wisply_forge::grammar::text(&["all"]).unwrap();
     for w in [
         "style realistic",

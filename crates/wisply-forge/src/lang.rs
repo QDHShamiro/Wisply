@@ -2,7 +2,7 @@
 
 use crate::diag::{Diag, nearest};
 use crate::expr::{self, Scope};
-use crate::math::{V3, Xf, v3};
+use crate::math::{Aabb, V3, Xf, v3};
 use crate::scene::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -2501,7 +2501,9 @@ impl Interp<'_> {
             return Ok(spec);
         }
         match crate::material::lookup(&name) {
-            Some((p, c, _)) => {
+            // `steel`, `white_plastic`: known words, nothing to say
+            Some((p, c, false)) => spec.base = MatBase::Preset { name: p.to_string(), color: color.or(c) },
+            Some((p, c, true)) => {
                 let shown = match c {
                     Some(_) => format!(
                         "{p}({})",
@@ -2581,8 +2583,50 @@ impl Interp<'_> {
         Ok(())
     }
 
+    /// A part of `-` lines alone (`part slots`) cuts the parts it touches, or only its written parent.
+    fn cutters(&mut self) {
+        let reach = |p: &Part, op: Op| {
+            let own = p.bodies.iter().filter(move |b| b.op == op);
+            own.flat_map(|b| b.copies.iter().map(|c| b.prim.local_bounds().transform(c))).collect::<Vec<_>>()
+        };
+        let mut i = 0;
+        while i < self.scene.parts.len() {
+            let p = &self.scene.parts[i];
+            if p.bodies.is_empty() || p.bodies.iter().any(|b| b.op != Op::Sub) {
+                i += 1;
+                continue;
+            }
+            let cut = reach(p, Op::Sub);
+            let meets = |a: &Aabb, b: &Aabb| {
+                a.min.arr().iter().zip(b.max.arr()).all(|(lo, hi)| *lo < hi)
+                    && b.min.arr().iter().zip(a.max.arr()).all(|(lo, hi)| *lo < hi)
+            };
+            let hit: Vec<usize> = (0..self.scene.parts.len())
+                .filter(|&k| k != i && p.parent.as_ref().is_none_or(|n| *n == self.scene.parts[k].name))
+                .filter(|&k| reach(&self.scene.parts[k], Op::Add).iter().any(|b| cut.iter().any(|c| meets(b, c))))
+                .collect();
+            if hit.is_empty() {
+                i += 1;
+                continue;
+            }
+            let names: Vec<&str> = hit.iter().map(|&k| self.scene.parts[k].name.as_str()).collect();
+            let msg = format!("part '{}' only cuts: taken out of {}", p.name, names.join(", "));
+            let d = Diag::warn(&p.file, p.line, msg);
+            self.diags.push(d);
+            let bodies = p.bodies.clone();
+            for k in hit {
+                let to = &mut self.scene.parts[k];
+                // it has a shape of its own now, not that of the model it came from
+                to.of = None;
+                to.bodies.extend(bodies.iter().cloned());
+            }
+            self.scene.parts.remove(i);
+        }
+    }
+
     fn finish(&mut self) {
         self.flush_room();
+        self.cutters();
         // models without joints keep the parents they always had
         let near = std::mem::take(&mut self.near_parents);
         if !self.joints.is_empty() {
@@ -2639,8 +2683,8 @@ impl Interp<'_> {
                     &p.file,
                     p.line,
                     1,
-                    format!("part '{}' only subtracts", p.name),
-                    "start with a + shape, then - shapes",
+                    format!("part '{}' only cuts and touches no other part", p.name),
+                    "write its - lines into the part they cut",
                 );
                 self.diags.push(d);
             }
@@ -2729,6 +2773,9 @@ mod tests {
     fn run(src: &str) -> Parsed {
         parse("t.forge", src, &|_| Err(std::io::Error::other("no")), false)
     }
+    fn warns(p: &Parsed) -> Vec<String> {
+        p.diags.iter().filter(|d| !d.is_error()).map(|d| d.to_string()).collect()
+    }
     fn errs(p: &Parsed) -> Vec<String> {
         p.diags.iter().filter(|d| d.is_error()).map(|d| d.to_string()).collect()
     }
@@ -2784,6 +2831,26 @@ part back mat=oak_old
 part cushion mat=fabric_wool tint=#7a2020 ~0.02
   box 0.4 0.03 0.38 at 0 h+0.035 0 round 0.015
 ";
+
+    #[test]
+    fn a_part_that_only_cuts_cuts_what_it_touches() {
+        let src = "part box\n  box 1 1 1\npart lid\n  box 1 0.1 1 at 0 2 0\npart slots\n  - box 0.1 0.5 2\n";
+        let p = run(src);
+        assert!(errs(&p).is_empty(), "{:?}", errs(&p));
+        let left: Vec<_> = p.scene.parts.iter().map(|p| (p.name.as_str(), p.bodies.len())).collect();
+        assert_eq!(left, [("box", 2), ("lid", 1)]);
+        let w = warns(&p);
+        assert!(w.iter().any(|w| w.contains("part 'slots' only cuts: taken out of box")), "{w:?}");
+        // in the air it stays a mistake
+        let p = run("part box\n  box 1 1 1\npart slots\n  - box 0.1 0.5 0.1 at 5 0 0\n");
+        assert!(errs(&p).iter().any(|e| e.contains("touches no other part")), "{:?}", errs(&p));
+    }
+
+    #[test]
+    fn known_material_words_are_no_warning() {
+        let p = run("part a mat=steel\n  box 1 1 1\npart b mat=white_plastic\n  box 1 1 1 at 0 1 0\n");
+        assert!(warns(&p).is_empty(), "{:?}", warns(&p));
+    }
 
     #[test]
     fn spec_example() {

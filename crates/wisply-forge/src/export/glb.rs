@@ -659,6 +659,8 @@ mod tests {
             let json = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
             glb.len() - json
         };
-        assert_eq!(size(1), size(3));
+        // only the finest level has the tiny edge bevel, the coarser ones are the same box
+        assert_eq!(size(2), size(3));
+        assert!(size(1) < size(2));
     }
 }

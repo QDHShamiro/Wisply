@@ -379,6 +379,9 @@ fn floating(
         let (p, body) = (&parts[pieces[i].part], pieces[i].body);
         let what = if count > 1 { format!("{} and {} more", p.name, count - 1) } else { p.name.clone() };
         let to = to.map_or("the ground", |j| parts[pieces[j].part].name.as_str());
+        // the loose piece and what it misses can be one part
+        let same = count == 1 && to == p.name;
+        let (what, to) = if same { (format!("a piece of {what}"), "the rest") } else { (what, to) };
         let mut d = Diag::warn(&body.file, body.line, format!("{what} floats {} off {to}", length(gap)));
         d.hint = format!("move it by {}", moved(way));
         if more > 0 && diags.iter().all(|d| !d.msg.ends_with("float too")) {

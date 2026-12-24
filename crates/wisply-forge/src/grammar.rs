@@ -57,6 +57,6 @@ mod tests {
         assert!(two.contains("height=1.68") && two.contains("joint door hinge") && !two.contains("## Shapes"));
         assert_eq!(two.matches("height=1.68").count(), 1, "a chapter is printed once");
         assert!(text(&["cooking"]).unwrap_err().contains("human creature motion"));
-        assert!(text(&["all"]).unwrap().len() < 15_000);
+        assert!(text(&["all"]).unwrap().len() < 13_000);
     }
 }
