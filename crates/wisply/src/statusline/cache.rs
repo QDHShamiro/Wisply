@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
@@ -134,12 +133,6 @@ pub fn prune(map: &mut Map2, now: u64) {
     });
 }
 
-/// A name of its own for each write: the daemon draws the lines of several sessions at once.
-pub fn temp_of(path: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    path.with_extension(format!("tmp{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
-}
-
 /// Held from a load to its save, so two looks at once never drop each other's entry.
 pub fn changing() -> MutexGuard<'static, ()> {
     static CHANGING: Mutex<()> = Mutex::new(());
@@ -148,12 +141,8 @@ pub fn changing() -> MutexGuard<'static, ()> {
 
 pub fn save(home: &Path, map: &Map2) -> Result<(), String> {
     let path = file(home);
-    let tmp = temp_of(&path);
     let text = serde_json::to_string(&Value::Object(map.clone())).map_err(|e| e.to_string())?;
-    fs::create_dir_all(dir(home))
-        .and_then(|()| fs::write(&tmp, text))
-        .and_then(|()| fs::rename(&tmp, &path))
-        .map_err(|e| format!("cannot save {}: {e}", path.display()))
+    wisply_core::note(&path, text).map_err(|e| format!("cannot save {}: {e}", path.display()))
 }
 
 #[cfg(test)]
