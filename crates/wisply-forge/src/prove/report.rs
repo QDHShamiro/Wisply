@@ -87,7 +87,8 @@ pub fn print_problems(p: &Print, o: &Options) -> Vec<String> {
 fn print_lines(p: &Print, o: &Options, out: &mut String) {
     let [w, d, h] = p.size;
     let kind = if o.resin { "resin" } else { "fdm" };
-    let wall = p.wall.as_ref().map_or("?".into(), |w| short(w.0));
+    // a solid without two opposite faces (a pyramid) has no wall to name
+    let wall = p.wall.as_ref().map_or(String::new(), |w| format!("; thinnest wall {} mm", short(w.0)));
     let gap = p.gap.as_ref().map_or(String::new(), |g| format!(", joint gap {} mm", short(g.0)));
     let amount = if o.resin {
         format!("{} ml, {} g", short(p.volume), short(p.grams))
@@ -102,7 +103,7 @@ fn print_lines(p: &Print, o: &Options, out: &mut String) {
         p.turn
     };
     out.push_str(&format!(
-        "print   {kind} {} x {} x {} mm, {way}; thinnest wall {wall} mm{gap}; {amount}\n",
+        "print   {kind} {} x {} x {} mm, {way}{wall}{gap}; {amount}\n",
         short(w),
         short(d),
         short(h)
@@ -145,15 +146,20 @@ fn verdict(safety: f64) -> &'static str {
     }
 }
 
+/// A real but tiny result must not read as "0".
+fn tiny(v: f64) -> String {
+    if v > 0.0 && v < 5e-5 { "under 0.0001".into() } else { short(v) }
+}
+
 fn stress_lines(s: &Stress, shift: P3, out: &mut String) {
     let safety = if s.safety > 1000.0 { "over 1000".into() } else { short(s.safety) };
     out.push_str(&format!(
         "stress  {} N: max {} MPa in {} at {}, moves {} mm, safety {safety} ({} {} MPa)",
         short(s.newtons),
-        short(s.max_vm / 1e6),
+        tiny(s.max_vm / 1e6),
         s.part,
         place(sub(s.at, shift)),
-        short(s.deflection * 1000.0),
+        tiny(s.deflection * 1000.0),
         s.material,
         short(s.strength / 1e6),
     ));
@@ -264,9 +270,9 @@ impl Report {
         if let Some(s) = &self.stress {
             let notes: Vec<String> = s.notes.iter().map(|n| quote(n)).collect();
             parts.push(format!(
-                "\"stress\":{{\"newtons\":{},\"max_mpa\":{},\"part\":{},\"at\":{},\"deflection_mm\":{},\"safety\":{},\"material\":{},\"infill_factor\":{},\"cells\":{},\"iterations\":{},\"residual\":{:e},\"notes\":[{}]}}",
+                "\"stress\":{{\"newtons\":{},\"max_mpa\":{},\"part\":{},\"at\":{},\"deflection_mm\":{},\"safety\":{},\"material\":{},\"infill_factor\":{},\"cells\":{},\"residual\":{:e},\"notes\":[{}]}}",
                 num(s.newtons), num(s.max_vm / 1e6), quote(&s.part), triple(sub(s.at, self.shift)), num(s.deflection * 1000.0),
-                num(s.safety), quote(s.material), s.infill.map_or("null".into(), |i| num(i.1)), s.cells, s.iterations, s.residual,
+                num(s.safety), quote(s.material), s.infill.map_or("null".into(), |i| num(i.1)), s.cells, s.residual,
                 notes.join(",")
             ));
         }

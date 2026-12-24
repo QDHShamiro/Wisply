@@ -8,7 +8,7 @@ use super::mech::{self, Class, Mech};
 use super::solid::{P3, Solid, add, len, mul, p3, sub, unit};
 use super::voxel::{self, Voxels};
 
-pub const DEFAULT_CELLS: usize = 16_000;
+pub const DEFAULT_CELLS: usize = 10_000;
 
 #[derive(Clone, Debug)]
 pub struct Load {
@@ -53,9 +53,9 @@ pub struct Stress {
     pub infill: Option<(f64, f64)>,
     pub newtons: f64,
     /// where each force acts (middle of its faces) and its direction
-    pub arrows: Vec<(P3, P3)>,
+    /// where each load acts, its direction and its force in N
+    pub arrows: Vec<(P3, P3, f64)>,
     pub cells: usize,
-    pub iterations: usize,
     pub residual: f64,
     pub notes: Vec<String>,
 }
@@ -282,11 +282,14 @@ fn clamp_zones(v: &Voxels, fixed: &[bool], longest: f64, cell: f64) -> Vec<(Box3
             for o in 0..27usize {
                 let to: [Option<usize>; 3] =
                     std::array::from_fn(|a| at[a].checked_add_signed((o / [1, 3, 9][a] % 3) as isize - 1));
-                if let [Some(x), Some(y), Some(z)] = to {
-                    if x < w && y < h && z < d && edge[g.node_index(x, y, z)] {
-                        edge[g.node_index(x, y, z)] = false;
-                        group.push(g.node_index(x, y, z));
-                    }
+                if let [Some(x), Some(y), Some(z)] = to
+                    && x < w
+                    && y < h
+                    && z < d
+                    && edge[g.node_index(x, y, z)]
+                {
+                    edge[g.node_index(x, y, z)] = false;
+                    group.push(g.node_index(x, y, z));
                 }
             }
         }
@@ -309,7 +312,7 @@ struct Pushed {
     newtons: f64,
     /// the force acts on something soft, so soft places count
     soft: bool,
-    arrows: Vec<(P3, P3)>,
+    arrows: Vec<(P3, P3, f64)>,
 }
 
 fn push_loads(model: &Model, v: &Voxels, mechs: &[Mech], fixed: &[bool], list: &[Load]) -> Result<Pushed, Fail> {
@@ -349,7 +352,7 @@ fn push_loads(model: &Model, v: &Voxels, mechs: &[Mech], fixed: &[bool], list: &
         out.soft |= (0..v.cells.len()).any(|c| mine(c) && mechs[v.cells[c].mat as usize].class == Class::Soft);
         out.newtons += load.newtons;
         let middle = faces.iter().fold([0.0; 3], |s, f| add(s, mul(f.centre(&v.grid), f.area(&v.grid) / area)));
-        out.arrows.push((middle, dir));
+        out.arrows.push((middle, dir, load.newtons));
     }
     Ok(out)
 }
@@ -455,11 +458,20 @@ pub fn run(model: &Model, solid: &Solid, setup: &Setup) -> Result<Stress, Fail> 
     }
     let mut kept = v.cells.clone();
     fem::joined(&v.grid, &mut kept, &fixed);
-    let dropped: Vec<usize> = (0..model.nodes.len())
-        .filter(|&n| {
-            let has = |cells: &[fem::Cell]| cells.iter().zip(&v.part).any(|(c, &p)| c.frac > 0.0 && p as usize == n);
-            has(&v.cells) && !has(&kept)
+    // a whole part or a single piece of one (one book of a row): both are drawn grey, so say which
+    let dropped: Vec<String> = (0..model.nodes.len())
+        .filter_map(|n| {
+            let fill = |cells: &[fem::Cell]| -> f32 {
+                cells.iter().zip(&v.part).filter(|&(_, &p)| p as usize == n).map(|(c, _)| c.frac).sum()
+            };
+            let (all, left) = (fill(&v.cells), fill(&kept));
+            // under one percent is a sliver of the voxel grid, not a piece of the model
+            (all - left > all * 0.01).then(|| {
+                let name = &model.nodes[n].name;
+                if left > 0.0 { format!("part of {name}") } else { name.clone() }
+            })
         })
+        .take(4)
         .collect();
     v.cells = kept;
 
@@ -480,8 +492,7 @@ pub fn run(model: &Model, solid: &Solid, setup: &Setup) -> Result<Stress, Fail> 
 
     let mut notes = Vec::new();
     if !dropped.is_empty() {
-        let names: Vec<&str> = dropped.iter().take(4).map(|&n| model.nodes[n].name.as_str()).collect();
-        notes.push(format!("not attached to the fixing, left out: {}", names.join(", ")));
+        notes.push(format!("not attached to the fixing, left out (grey): {}", dropped.join(", ")));
     }
     if m.class == Class::Wood {
         notes.push("wood: along-grain values; across the grain it is about 20 x weaker".into());
@@ -490,7 +501,7 @@ pub fn run(model: &Model, solid: &Solid, setup: &Setup) -> Result<Stress, Fail> 
         notes.push("soft material: it gives way long before it breaks".into());
     }
     if s.residual > 1e-3 {
-        notes.push("the solver stopped early, the numbers are rough".into());
+        notes.push("very uneven cells, the numbers are rough".into());
     }
     if deflection > solid.size * 0.1 {
         notes.push("bends so far that the linear model no longer holds".into());
@@ -517,7 +528,6 @@ pub fn run(model: &Model, solid: &Solid, setup: &Setup) -> Result<Stress, Fail> 
         newtons,
         arrows,
         cells: v.filled(),
-        iterations: s.iterations,
         residual: s.residual,
         notes,
         u: s.u,

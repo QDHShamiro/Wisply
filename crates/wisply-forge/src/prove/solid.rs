@@ -276,10 +276,10 @@ impl Solid {
         let mut i = 0;
         while i < buf.len() {
             let t = buf[i].t;
-            if let Some(&(_, owner, _)) = active.iter().min() {
-                if t > open {
-                    out.push((open, t, owner));
-                }
+            if let Some(&(_, owner, _)) = active.iter().min()
+                && t > open
+            {
+                out.push((open, t, owner));
             }
             let mut j = i;
             while j < buf.len() && buf[j].t - t <= self.tol {

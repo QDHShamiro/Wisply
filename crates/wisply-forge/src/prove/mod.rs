@@ -1,6 +1,7 @@
 //! `wisply-forge prove`: will a built model print, stand and carry a load. Every number is an
 //! estimate from the mesh, not a certificate.
 
+pub mod chol;
 pub mod fem;
 pub mod heat;
 pub mod mech;
@@ -155,7 +156,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
                 Some(("infill", v)) => {
                     a.options.infill = number("infill", v.trim_end_matches('%'), 0.0, 100.0)? / 100.0;
                 }
-                Some(("cells", v)) => a.cells = number("cells", v, 500.0, 200_000.0)? as usize,
+                Some(("cells", v)) => a.cells = number("cells", v, 500.0, 60_000.0)? as usize,
                 Some(("mat", v)) => {
                     a.mat = Some(mech::by_name(v).ok_or_else(|| {
                         format!("mat={v}: unknown; try pla, petg, abs, resin, plywood, pine, oak, steel, aluminium")

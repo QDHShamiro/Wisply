@@ -1,11 +1,13 @@
 //! Linear elastic voxel finite elements on a rectilinear grid: 8-node hexahedra with
-//! incompatible modes, matrix-free conjugate gradients preconditioned by geometric multigrid.
+//! incompatible modes, solved directly ([`super::chol`]).
 //!
 //! Why incompatible modes (Wilson): a plain trilinear brick "locks" in bending and is far too
 //! stiff with one or two elements across a board. These elements give pure bending exactly.
 //! Every sum runs in a fixed order, so the result is the same for any number of threads.
 
 use rayon::prelude::*;
+
+use super::chol;
 
 /// Isotropic material (Pa).
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +74,6 @@ pub struct Solution {
     pub vm: Vec<f32>,
     /// solid around each node (sum of the cell shares, 0 = no solid)
     pub weight: Vec<f32>,
-    pub iterations: usize,
     /// remaining residual relative to the load
     pub residual: f64,
 }
@@ -196,38 +197,22 @@ fn element(size: [f64; 3], m: Elastic, mat: usize) -> Kind {
     Kind { k, t, size, mat }
 }
 
-/// One solid cell of a level.
+/// One solid cell.
 struct Elem {
     node: [u32; 8],
     kind: u32,
     frac: f64,
 }
 
-/// The grid of one multigrid level with only the solid cells and their nodes.
-struct Level {
-    grid: Grid,
-    cells: Vec<Cell>,
+/// Only the solid cells and their nodes.
+struct Mesh {
     elems: Vec<Elem>,
     /// compact node -> grid node
     node: Vec<usize>,
-    /// cells around each compact node: (element, corner)
-    adj_at: Vec<u32>,
-    adj: Vec<(u32, u8)>,
-    fixed: Vec<bool>,
-    /// inverse of the 3 x 3 diagonal block of every node
-    inv: Vec<[f64; 9]>,
-    omega: f64,
-    /// to the coarser level: (coarse node, weight) of every fine node, and the reverse lists
-    up: Vec<(u32, f64)>,
-    up_at: Vec<u32>,
-    down_at: Vec<u32>,
-    down: Vec<(u32, f64)>,
 }
 
-const CHUNK: usize = 256;
-
-impl Level {
-    fn new(grid: Grid, cells: Vec<Cell>, held: &[bool], kinds: &[Kind], kind_of: &[u32]) -> Level {
+impl Mesh {
+    fn new(grid: &Grid, cells: &[Cell], kind_of: &[u32]) -> Mesh {
         let n = grid.cells();
         let mut id = vec![u32::MAX; grid.node_count()];
         let mut node = Vec::new();
@@ -250,325 +235,34 @@ impl Level {
                 }
             }
         }
-        let mut adj_at = vec![0u32; node.len() + 1];
-        for e in &elems {
-            for &v in &e.node {
-                adj_at[v as usize + 1] += 1;
-            }
-        }
-        for i in 0..node.len() {
-            adj_at[i + 1] += adj_at[i];
-        }
-        let mut fill = adj_at.clone();
-        let mut adj = vec![(0u32, 0u8); elems.len() * 8];
-        for (ei, e) in elems.iter().enumerate() {
-            for (a, &v) in e.node.iter().enumerate() {
-                adj[fill[v as usize] as usize] = (ei as u32, a as u8);
-                fill[v as usize] += 1;
-            }
-        }
-        let fixed: Vec<bool> = node.iter().map(|&g| held[g]).collect();
-        let inv: Vec<[f64; 9]> = (0..node.len())
-            .into_par_iter()
-            .map(|v| {
-                if fixed[v] {
-                    return [0.0; 9];
-                }
-                let mut b = [0.0; 9];
-                for &(e, a) in &adj[adj_at[v] as usize..adj_at[v + 1] as usize] {
-                    let (e, a) = (&elems[e as usize], a as usize);
-                    let k = &kinds[e.kind as usize].k;
-                    for r in 0..3 {
-                        for c in 0..3 {
-                            b[r * 3 + c] += e.frac * k[(3 * a + r) * 24 + 3 * a + c];
-                        }
-                    }
-                }
-                invert3(b)
-            })
-            .collect();
-        Level {
-            grid,
-            cells,
-            elems,
-            node,
-            adj_at,
-            adj,
-            fixed,
-            inv,
-            omega: 0.5,
-            up: Vec::new(),
-            up_at: Vec::new(),
-            down_at: Vec::new(),
-            down: Vec::new(),
-        }
+        Mesh { elems, node }
     }
 
-    fn dofs(&self) -> usize {
-        self.node.len() * 3
-    }
-
-    /// `out = K u` (held dofs stay 0). Each node gathers from its own cells: no shared writes.
-    fn mul(&self, kinds: &[Kind], u: &[f64], out: &mut [f64]) {
-        out.par_chunks_mut(3 * CHUNK).enumerate().for_each(|(ch, part)| {
-            for (i, o) in part.chunks_mut(3).enumerate() {
-                let v = ch * CHUNK + i;
-                let mut s = [0.0f64; 3];
-                if !self.fixed[v] {
-                    for &(e, a) in &self.adj[self.adj_at[v] as usize..self.adj_at[v + 1] as usize] {
-                        let (e, a) = (&self.elems[e as usize], a as usize);
-                        let k = &kinds[e.kind as usize].k;
-                        let mut x = [0.0f64; 24];
-                        for (b, &n) in e.node.iter().enumerate() {
-                            let n = n as usize * 3;
-                            x[3 * b..3 * b + 3].copy_from_slice(&u[n..n + 3]);
-                        }
-                        for (r, s) in s.iter_mut().enumerate() {
-                            let row = &k[(3 * a + r) * 24..(3 * a + r + 1) * 24];
-                            let mut t = 0.0;
-                            for c in 0..24 {
-                                t += row[c] * x[c];
-                            }
-                            *s += e.frac * t;
-                        }
-                    }
-                }
-                o.copy_from_slice(&s);
-            }
-        });
-    }
-
-    /// `x += omega D^-1 (rhs - K x)`
-    fn smooth(&self, kinds: &[Kind], rhs: &[f64], x: &mut [f64], tmp: &mut [f64]) {
-        self.mul(kinds, x, tmp);
-        x.par_chunks_mut(3).enumerate().for_each(|(v, x)| {
-            let m = &self.inv[v];
-            let r: [f64; 3] = std::array::from_fn(|c| rhs[3 * v + c] - tmp[3 * v + c]);
-            for c in 0..3 {
-                x[c] += self.omega * (m[3 * c] * r[0] + m[3 * c + 1] * r[1] + m[3 * c + 2] * r[2]);
-            }
-        });
-    }
-
-    /// Damping from the largest eigenvalue of D^-1 K (power iteration with a fixed start).
-    fn tune(&mut self, kinds: &[Kind]) {
-        let n = self.dofs();
-        let mut x: Vec<f64> =
-            (0..n)
-                .map(|i| {
-                    if self.fixed[i / 3] { 0.0 } else { (crate::math::hash32(i as u32) as f64 / u32::MAX as f64) - 0.5 }
-                })
-                .collect();
-        let mut y = vec![0.0; n];
-        let mut top = 1.0;
-        for _ in 0..12 {
-            let len = dot(&x, &x).sqrt();
-            if len.is_nan() || len <= 0.0 {
-                break;
-            }
-            x.iter_mut().for_each(|v| *v /= len);
-            self.mul(kinds, &x, &mut y);
-            x.par_chunks_mut(3).enumerate().for_each(|(v, x)| {
-                let m = &self.inv[v];
-                for c in 0..3 {
-                    x[c] = m[3 * c] * y[3 * v] + m[3 * c + 1] * y[3 * v + 1] + m[3 * c + 2] * y[3 * v + 2];
-                }
-            });
-            top = dot(&x, &x).sqrt();
-        }
-        self.omega = (1.3 / (1.1 * top).max(1e-9)).min(1.0);
-    }
-}
-
-fn invert3(m: [f64; 9]) -> [f64; 9] {
-    let c = [
-        m[4] * m[8] - m[5] * m[7],
-        m[2] * m[7] - m[1] * m[8],
-        m[1] * m[5] - m[2] * m[4],
-        m[5] * m[6] - m[3] * m[8],
-        m[0] * m[8] - m[2] * m[6],
-        m[2] * m[3] - m[0] * m[5],
-        m[3] * m[7] - m[4] * m[6],
-        m[1] * m[6] - m[0] * m[7],
-        m[0] * m[4] - m[1] * m[3],
-    ];
-    let det = m[0] * c[0] + m[1] * c[3] + m[2] * c[6];
-    if det == 0.0 || !det.is_finite() {
-        return [0.0; 9];
-    }
-    c.map(|v| v / det)
-}
-
-/// Dot product with fixed chunks, so the rounding does not depend on the thread count.
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let parts: Vec<f64> =
-        a.par_chunks(4096).zip(b.par_chunks(4096)).map(|(a, b)| a.iter().zip(b).map(|(a, b)| a * b).sum()).collect();
-    parts.iter().sum()
-}
-
-/// Dense Cholesky factor of the free dofs of the coarsest level.
-struct Direct {
-    free: Vec<usize>,
-    l: Vec<f64>,
-}
-
-impl Direct {
-    fn new(lv: &Level, kinds: &[Kind]) -> Direct {
-        let free: Vec<usize> = (0..lv.dofs()).filter(|d| !lv.fixed[d / 3]).collect();
-        let n = free.len();
-        let mut at = vec![usize::MAX; lv.dofs()];
-        for (i, &d) in free.iter().enumerate() {
-            at[d] = i;
-        }
-        let mut a = vec![0.0f64; n * n];
-        for e in &lv.elems {
+    /// `K u`, three values per compact node.
+    fn mul(&self, kinds: &[Kind], u: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; u.len()];
+        for e in &self.elems {
             let k = &kinds[e.kind as usize].k;
-            for r in 0..24 {
-                let i = at[e.node[r / 3] as usize * 3 + r % 3];
-                if i == usize::MAX {
-                    continue;
-                }
-                for c in 0..24 {
-                    let j = at[e.node[c / 3] as usize * 3 + c % 3];
-                    if j != usize::MAX {
-                        a[i * n + j] += e.frac * k[r * 24 + c];
-                    }
-                }
+            let x: [f64; 24] = std::array::from_fn(|i| u[e.node[i / 3] as usize * 3 + i % 3]);
+            for (r, row) in k.chunks_exact(24).enumerate() {
+                out[e.node[r / 3] as usize * 3 + r % 3] += e.frac * row.iter().zip(&x).map(|(k, x)| k * x).sum::<f64>();
             }
         }
-        let top = (0..n).map(|i| a[i * n + i]).fold(0.0f64, f64::max);
-        for j in 0..n {
-            let s: f64 = (0..j).map(|k| a[j * n + k] * a[j * n + k]).sum();
-            let d = (a[j * n + j] - s).max(top * 1e-12).sqrt().max(f64::MIN_POSITIVE);
-            a[j * n + j] = d;
-            for i in j + 1..n {
-                let s: f64 = a[i * n..i * n + j].iter().zip(&a[j * n..j * n + j]).map(|(x, y)| x * y).sum();
-                a[i * n + j] = (a[i * n + j] - s) / d;
-            }
-        }
-        Direct { free, l: a }
-    }
-
-    fn solve(&self, b: &[f64], x: &mut [f64]) {
-        let n = self.free.len();
-        let l = &self.l;
-        let mut y = vec![0.0; n];
-        for i in 0..n {
-            let s: f64 = (0..i).map(|k| l[i * n + k] * y[k]).sum();
-            y[i] = (b[self.free[i]] - s) / l[i * n + i];
-        }
-        for i in (0..n).rev() {
-            let s: f64 = (i + 1..n).map(|k| l[k * n + i] * y[k]).sum();
-            y[i] = (y[i] - s) / l[i * n + i];
-        }
-        x.fill(0.0);
-        for (i, &d) in self.free.iter().enumerate() {
-            x[d] = y[i];
-        }
+        out
     }
 }
 
-struct Multigrid {
-    levels: Vec<Level>,
-    direct: Option<Direct>,
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// Small enough for a dense factorisation.
-const DIRECT_DOFS: usize = 900;
-
-impl Multigrid {
-    fn cycle(&self, kinds: &[Kind], at: usize, rhs: &[f64], x: &mut [f64]) {
-        let lv = &self.levels[at];
-        let n = lv.dofs();
-        let mut tmp = vec![0.0; n];
-        x.fill(0.0);
-        if at + 1 == self.levels.len() {
-            match &self.direct {
-                Some(d) => d.solve(rhs, x),
-                None => (0..60).for_each(|_| lv.smooth(kinds, rhs, x, &mut tmp)),
-            }
-            return;
-        }
-        for _ in 0..2 {
-            lv.smooth(kinds, rhs, x, &mut tmp);
-        }
-        lv.mul(kinds, x, &mut tmp);
-        let res: Vec<f64> = rhs.iter().zip(&tmp).map(|(a, b)| a - b).collect();
-        let coarse = &self.levels[at + 1];
-        let mut down = vec![0.0; coarse.dofs()];
-        down.par_chunks_mut(3).enumerate().for_each(|(c, out)| {
-            if coarse.fixed[c] {
-                return;
-            }
-            for &(f, w) in &lv.down[lv.down_at[c] as usize..lv.down_at[c + 1] as usize] {
-                let f = f as usize;
-                if !lv.fixed[f] {
-                    for a in 0..3 {
-                        out[a] += w * res[3 * f + a];
-                    }
-                }
-            }
-        });
-        let mut fix = vec![0.0; coarse.dofs()];
-        self.cycle(kinds, at + 1, &down, &mut fix);
-        x.par_chunks_mut(3).enumerate().for_each(|(f, x)| {
-            if lv.fixed[f] {
-                return;
-            }
-            for &(c, w) in &lv.up[lv.up_at[f] as usize..lv.up_at[f + 1] as usize] {
-                for a in 0..3 {
-                    x[a] += w * fix[3 * c as usize + a];
-                }
-            }
-        });
-        for _ in 0..2 {
-            lv.smooth(kinds, rhs, x, &mut tmp);
-        }
-    }
-}
-
-/// Which axes to halve next: the finely divided ones first, so cells stay close to cubes.
-fn coarsen_axes(g: &Grid) -> [bool; 3] {
-    let n = g.cells();
-    let typical: [f64; 3] = std::array::from_fn(|a| (g.x[a][n[a]] - g.x[a][0]) / n[a] as f64);
-    let small = (0..3).filter(|&a| n[a] > 1).map(|a| typical[a]).fold(f64::INFINITY, f64::min);
-    std::array::from_fn(|a| n[a] > 1 && typical[a] <= small * 1.6)
-}
-
-/// Grid with every second node line removed along the chosen axes, and for every old node line
-/// the two new ones it lies between: (index, index, share of the second).
-fn coarse_axis(x: &[f64], halve: bool) -> (Vec<f64>, Vec<(usize, usize, f64)>, Vec<usize>) {
-    let n = x.len() - 1;
-    let keep: Vec<usize> = if halve { (0..n).step_by(2).chain([n]).collect() } else { (0..=n).collect() };
-    let coarse: Vec<f64> = keep.iter().map(|&i| x[i]).collect();
-    let mut between = Vec::with_capacity(x.len());
-    let mut c = 0;
-    for i in 0..x.len() {
-        while c + 1 < keep.len() && keep[c + 1] <= i {
-            c += 1;
-        }
-        if keep[c] == i {
-            between.push((c, c, 0.0));
-        } else {
-            between.push((c, c + 1, (x[i] - coarse[c]) / (coarse[c + 1] - coarse[c])));
-        }
-    }
-    // coarse cell of every fine cell
-    let cell = (0..n).map(|i| between[i].0).collect();
-    (coarse, between, cell)
-}
-
-/// Element kinds of a level: one per box size and material that occurs.
+/// Element kinds: one per box size and material that occurs.
 fn kinds_for(g: &Grid, cells: &[Cell], mats: &[Elastic], kinds: &mut Vec<Kind>) -> Vec<u32> {
     let n = g.cells();
     let span = (0..3).map(|a| g.x[a][n[a]] - g.x[a][0]).fold(0.0f64, f64::max);
     // widths that differ only by rounding share one matrix
     let q = |w: f64| (w / span.max(1e-30) * 1e7).round() as i64;
-    let mut seen: std::collections::BTreeMap<(i64, i64, i64, u8), u32> = kinds
-        .iter()
-        .enumerate()
-        .map(|(i, k)| ((q(k.size[0]), q(k.size[1]), q(k.size[2]), k.mat as u8), i as u32))
-        .collect();
+    let mut seen = std::collections::BTreeMap::new();
     let mut of = vec![0u32; cells.len()];
     for k in 0..n[2] {
         for j in 0..n[1] {
@@ -589,194 +283,72 @@ fn kinds_for(g: &Grid, cells: &[Cell], mats: &[Elastic], kinds: &mut Vec<Kind>) 
     of
 }
 
-/// The next coarser level of `fine`, with the transfer weights stored in `fine`.
-fn coarsen(fine: &mut Level, held: &[bool], mats: &[Elastic], kinds: &mut Vec<Kind>) -> Option<(Level, Vec<bool>)> {
-    let axes = coarsen_axes(&fine.grid);
-    if !axes.iter().any(|a| *a) {
-        return None;
-    }
-    let parts: Vec<_> = (0..3).map(|a| coarse_axis(&fine.grid.x[a], axes[a])).collect();
-    let grid = Grid { x: std::array::from_fn(|a| parts[a].0.clone()) };
-    let n = fine.grid.cells();
-    let mut vol = vec![0.0f64; grid.cell_count()];
-    let mut best: Vec<(f64, u8)> = vec![(0.0, 0); grid.cell_count()];
-    for k in 0..n[2] {
-        for j in 0..n[1] {
-            for i in 0..n[0] {
-                let cell = fine.cells[fine.grid.cell_index(i, j, k)];
-                if cell.frac <= 0.0 {
-                    continue;
-                }
-                let x = &fine.grid.x;
-                let v = cell.frac as f64 * (x[0][i + 1] - x[0][i]) * (x[1][j + 1] - x[1][j]) * (x[2][k + 1] - x[2][k]);
-                let c = grid.cell_index(parts[0].2[i], parts[1].2[j], parts[2].2[k]);
-                vol[c] += v;
-                if v > best[c].0 {
-                    best[c] = (v, cell.mat);
-                }
-            }
-        }
-    }
-    let m = grid.cells();
-    let mut cells = vec![Cell::default(); grid.cell_count()];
-    for k in 0..m[2] {
-        for j in 0..m[1] {
-            for i in 0..m[0] {
-                let c = grid.cell_index(i, j, k);
-                if vol[c] > 0.0 {
-                    let x = &grid.x;
-                    let full = (x[0][i + 1] - x[0][i]) * (x[1][j + 1] - x[1][j]) * (x[2][k + 1] - x[2][k]);
-                    cells[c] = Cell { mat: best[c].1, frac: (vol[c] / full).min(1.0) as f32 };
-                }
-            }
-        }
-    }
-    // a coarse node is held when the fine node in the same place is
-    let mut coarse_held = vec![false; grid.node_count()];
-    let fine_at: [Vec<usize>; 3] = std::array::from_fn(|a| {
-        parts[a].0.iter().map(|x| fine.grid.x[a].iter().position(|f| f == x).unwrap_or(0)).collect()
-    });
-    for k in 0..grid.x[2].len() {
-        for j in 0..grid.x[1].len() {
-            for i in 0..grid.x[0].len() {
-                coarse_held[grid.node_index(i, j, k)] =
-                    held[fine.grid.node_index(fine_at[0][i], fine_at[1][j], fine_at[2][k])];
-            }
-        }
-    }
-    let kind_of = kinds_for(&grid, &cells, mats, kinds);
-    let coarse = Level::new(grid, cells, &coarse_held, kinds, &kind_of);
-    let mut id = vec![u32::MAX; coarse.grid.node_count()];
-    for (c, &g) in coarse.node.iter().enumerate() {
-        id[g] = c as u32;
-    }
-    let width = fine.grid.x[0].len();
-    let height = fine.grid.x[1].len();
-    fine.up_at = vec![0];
-    for &g in &fine.node {
-        let ijk = [g % width, g / width % height, g / (width * height)];
-        let b: [(usize, usize, f64); 3] = std::array::from_fn(|a| parts[a].1[ijk[a]]);
-        for corner in 0..8 {
-            let mut w = 1.0;
-            let at: [usize; 3] = std::array::from_fn(|a| {
-                let second = corner >> a & 1 == 1;
-                w *= if second { b[a].2 } else { 1.0 - b[a].2 };
-                if second { b[a].1 } else { b[a].0 }
-            });
-            if w > 0.0 {
-                let c = id[coarse.grid.node_index(at[0], at[1], at[2])];
-                if c != u32::MAX {
-                    fine.up.push((c, w));
-                }
-            }
-        }
-        fine.up_at.push(fine.up.len() as u32);
-    }
-    let mut down_at = vec![0u32; coarse.node.len() + 1];
-    for &(c, _) in &fine.up {
-        down_at[c as usize + 1] += 1;
-    }
-    for i in 0..coarse.node.len() {
-        down_at[i + 1] += down_at[i];
-    }
-    let mut fill = down_at.clone();
-    let mut down = vec![(0u32, 0.0); fine.up.len()];
-    for f in 0..fine.node.len() {
-        for &(c, w) in &fine.up[fine.up_at[f] as usize..fine.up_at[f + 1] as usize] {
-            down[fill[c as usize] as usize] = (f as u32, w);
-            fill[c as usize] += 1;
-        }
-    }
-    fine.down_at = down_at;
-    fine.down = down;
-    Some((coarse, coarse_held))
-}
-
 /// Solve `K u = f`. Every solid cell must be joined by faces to a held node, otherwise the
 /// loose piece can move freely and there is no answer ([`joined`] removes such pieces).
 pub fn solve(p: &Problem) -> Result<Solution, String> {
     let mut kinds: Vec<Kind> = Vec::new();
     let kind_of = kinds_for(&p.grid, &p.cells, &p.mats, &mut kinds);
-    let top = Level::new(p.grid.clone(), p.cells.clone(), &p.fixed, &kinds, &kind_of);
-    if top.elems.is_empty() {
+    let mesh = Mesh::new(&p.grid, &p.cells, &kind_of);
+    if mesh.elems.is_empty() {
         return Err("nothing solid to compute".into());
     }
-    if !top.fixed.iter().any(|f| *f) {
+    if !mesh.node.iter().any(|&g| p.fixed[g]) {
         return Err("nothing is held".into());
     }
-    let n = top.dofs();
-    let mut f = vec![0.0; n];
-    {
-        let mut id = vec![usize::MAX; p.grid.node_count()];
-        for (c, &g) in top.node.iter().enumerate() {
-            id[g] = c;
+    // the unknowns are the nodes that are not held
+    let mut free = vec![None; mesh.node.len()];
+    let mut at = Vec::new();
+    let (width, height) = (p.grid.x[0].len(), p.grid.x[1].len());
+    for (c, &g) in mesh.node.iter().enumerate() {
+        if !p.fixed[g] {
+            free[c] = Some(at.len() as u32);
+            at.push([(g % width) as u32, (g / width % height) as u32, (g / (width * height)) as u32]);
         }
-        for &(g, v) in &p.loads {
-            let c = id.get(g).copied().unwrap_or(usize::MAX);
-            if c != usize::MAX && !top.fixed[c] {
-                for a in 0..3 {
-                    f[3 * c + a] += v[a];
-                }
+    }
+    let elems: Vec<chol::Elem> = mesh
+        .elems
+        .iter()
+        .map(|e| chol::Elem { node: e.node.map(|n| free[n as usize]), k: &kinds[e.kind as usize].k, scale: e.frac })
+        .collect();
+    let mut compact = vec![None; p.grid.node_count()];
+    for (c, &g) in mesh.node.iter().enumerate() {
+        compact[g] = free[c];
+    }
+    let mut f = vec![0.0; at.len() * 3];
+    for &(g, v) in &p.loads {
+        if let Some(n) = compact.get(g).copied().flatten() {
+            for a in 0..3 {
+                f[3 * n as usize + a] += v[a];
             }
         }
     }
-    let mut levels = vec![top];
-    let mut held = p.fixed.clone();
-    while levels.last().is_some_and(|l| l.dofs() > DIRECT_DOFS) && levels.len() < 16 {
-        let Some(last) = levels.last_mut() else { break };
-        let Some((next, next_held)) = coarsen(last, &held, &p.mats, &mut kinds) else { break };
-        held = next_held;
-        levels.push(next);
+    let x = chol::Factor::new(&at, &elems)?.solve(&f);
+    let mut u = vec![0.0; mesh.node.len() * 3];
+    for (c, n) in free.iter().enumerate() {
+        if let Some(n) = n {
+            u[3 * c..3 * c + 3].copy_from_slice(&x[3 * *n as usize..][..3]);
+        }
     }
-    for l in &mut levels {
-        l.tune(&kinds);
+    if u.iter().any(|v| !v.is_finite()) {
+        return Err("the equations have no finite answer".into());
     }
-    let direct = levels.last().filter(|l| l.dofs() <= DIRECT_DOFS * 4).map(|l| Direct::new(l, &kinds));
-    let mg = Multigrid { levels, direct };
-    let fine = &mg.levels[0];
-
-    // preconditioned conjugate gradients
-    let mut u = vec![0.0; n];
-    let mut r = f.clone();
-    let mut z = vec![0.0; n];
-    let mut q = vec![0.0; n];
-    mg.cycle(&kinds, 0, &r, &mut z);
-    let mut d = z.clone();
-    let mut rz = dot(&r, &z);
+    // what is left over, on the free nodes
+    let mut left = mesh.mul(&kinds, &u);
+    for (c, &g) in mesh.node.iter().enumerate() {
+        for a in 0..3 {
+            left[3 * c + a] = match compact[g] {
+                Some(n) => f[3 * n as usize + a] - left[3 * c + a],
+                None => 0.0,
+            };
+        }
+    }
     let load = dot(&f, &f).sqrt();
-    let mut rel = if load > 0.0 { 1.0 } else { 0.0 };
-    let mut it = 0;
-    while it < MAX_ITERATIONS && rel > TOLERANCE {
-        fine.mul(&kinds, &d, &mut q);
-        let dq = dot(&d, &q);
-        if dq.is_nan() || dq <= 0.0 {
-            break;
-        }
-        let alpha = rz / dq;
-        u.par_iter_mut().zip(&d).for_each(|(u, d)| *u += alpha * d);
-        r.par_iter_mut().zip(&q).for_each(|(r, q)| *r -= alpha * q);
-        it += 1;
-        rel = dot(&r, &r).sqrt() / load;
-        if !rel.is_finite() || rel <= TOLERANCE {
-            break;
-        }
-        mg.cycle(&kinds, 0, &r, &mut z);
-        let next = dot(&r, &z);
-        let beta = next / rz;
-        rz = next;
-        d.par_iter_mut().zip(&z).for_each(|(d, z)| *d = z + beta * *d);
-    }
-    if !rel.is_finite() || u.iter().any(|v| !v.is_finite()) {
-        return Err("the solver did not converge".into());
-    }
-    Ok(results(p, fine, &kinds, &u, it, rel))
+    let residual = if load > 0.0 { dot(&left, &left).sqrt() / load } else { 0.0 };
+    Ok(results(p, &mesh, &kinds, &u, residual))
 }
 
-const MAX_ITERATIONS: usize = 600;
-const TOLERANCE: f64 = 1e-6;
-
 /// Displacements and nodal stresses on the grid.
-fn results(p: &Problem, lv: &Level, kinds: &[Kind], u: &[f64], iterations: usize, residual: f64) -> Solution {
+fn results(p: &Problem, lv: &Mesh, kinds: &[Kind], u: &[f64], residual: f64) -> Solution {
     let nn = p.grid.node_count();
     let mut out = vec![[0.0; 3]; nn];
     for (c, &g) in lv.node.iter().enumerate() {
@@ -825,7 +397,7 @@ fn results(p: &Problem, lv: &Level, kinds: &[Kind], u: &[f64], iterations: usize
             solid[g] = w as f32;
         }
     }
-    Solution { u: out, vm, weight: solid, iterations, residual }
+    Solution { u: out, vm, weight: solid, residual }
 }
 
 pub fn von_mises(s: [f64; 6]) -> f64 {
@@ -925,14 +497,13 @@ mod tests {
             let want = p * len.powi(3) / (3.0 * STEEL.e * i) + p * len / (5.0 / 6.0 * g * w * h);
             let off = tip / want - 1.0;
             println!(
-                "cantilever L/h={slender}: {:.4} mm, formula {:.4} mm, {:+.1}%, {} it",
+                "cantilever L/h={slender}: {:.4} mm, formula {:.4} mm, {:+.1}%",
                 tip * 1e3,
                 want * 1e3,
-                off * 100.0,
-                s.iterations
+                off * 100.0
             );
             assert!(off.abs() < 0.10, "L/h={slender}: {off}");
-            assert!(s.residual <= TOLERANCE, "residual {}", s.residual);
+            assert!(s.residual < 1e-6, "residual {}", s.residual);
         }
     }
 
@@ -977,9 +548,9 @@ mod tests {
         let pr = beam(0.2, 0.02, 0.02, [80, 8, 8], [0.0, -10.0, 0.0], STEEL);
         let run = |t| rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap().install(|| solve(&pr).unwrap());
         let (a, b) = (run(1), run(4));
-        assert_eq!(a.iterations, b.iterations);
         assert!(a.u.iter().zip(&b.u).all(|(a, b)| a == b) && a.vm == b.vm);
-        println!("81x9x9 nodes: {} iterations", a.iterations);
+        assert!(a.residual < 1e-6, "{}", a.residual);
+        println!("81x9x9 nodes: residual {:.1e}", a.residual);
     }
 
     #[test]

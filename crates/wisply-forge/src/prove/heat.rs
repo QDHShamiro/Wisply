@@ -119,53 +119,47 @@ impl Canvas {
     }
 }
 
-/// 3 x 5 dots per character, the rows as bits.
-fn glyph(c: char) -> [u8; 5] {
-    match c {
-        '0' => [7, 5, 5, 5, 7],
-        '1' => [2, 6, 2, 2, 7],
-        '2' => [7, 1, 7, 4, 7],
-        '3' => [7, 1, 3, 1, 7],
-        '4' => [5, 5, 7, 1, 1],
-        '5' => [7, 4, 7, 1, 7],
-        '6' => [7, 4, 7, 5, 7],
-        '7' => [7, 1, 1, 2, 2],
-        '8' => [7, 5, 7, 5, 7],
-        '9' => [7, 5, 7, 1, 7],
-        '.' => [0, 0, 0, 0, 2],
-        '-' => [0, 0, 7, 0, 0],
-        ',' => [0, 0, 0, 2, 4],
-        'M' => [5, 7, 7, 5, 5],
-        'P' => [7, 5, 7, 4, 4],
-        'N' => [5, 7, 7, 7, 5],
-        'a' => [0, 3, 5, 5, 3],
-        'm' => [0, 6, 7, 5, 5],
-        's' => [0, 3, 6, 1, 6],
-        'g' => [0, 3, 5, 3, 6],
-        'x' => [0, 5, 2, 2, 5],
-        'd' => [1, 3, 5, 5, 3],
-        'r' => [0, 6, 4, 4, 4],
-        'w' => [0, 5, 5, 7, 7],
-        'n' => [0, 6, 5, 5, 5],
-        'o' => [0, 2, 5, 5, 2],
-        'e' => [2, 5, 7, 4, 3],
-        'k' => [4, 5, 6, 6, 5],
-        _ => [0; 5],
-    }
+/// The small letters the legend needs, on the grid of the engine's stroke font (x-height 4):
+/// writing units in capitals would turn mm into Mm.
+fn small(c: char) -> Option<&'static str> {
+    Some(match c {
+        'a' => "0.5,4 3,4 4,3 4,0;4,2 1,2 0,1 1,0 3,0 4,1",
+        'd' => "4,6 4,0;4,3 3,4 1,4 0,3 0,1 1,0 3,0 4,1",
+        'e' => "0,2 4,2 4,3 3,4 1,4 0,3 0,1 1,0 3.5,0",
+        'm' => "0,0 0,4;0,3 1,4 2,3 2,0;2,3 3,4 4,3 4,0",
+        'n' => "0,0 0,4;0,3 1,4 3,4 4,3 4,0",
+        'o' => "1,0 3,0 4,1 4,3 3,4 1,4 0,3 0,1 1,0",
+        'r' => "0,0 0,4;0,3 1,4 3,4 4,3",
+        's' => "4,4 1,4 0,3 1,2 3,2 4,1 3,0 0,0",
+        'v' => "0,4 2,0 4,4",
+        'w' => "0,4 1,0 2,3 3,0 4,4",
+        'x' => "0,0 4,4;0,4 4,0",
+        _ => return None,
+    })
 }
 
-fn text(c: &mut Canvas, x: usize, y: usize, size: usize, s: &str) {
+/// `s` with its capital height 6 `unit` pixels and its top left corner at (x, y).
+fn text(c: &mut Canvas, x: f64, y: f64, unit: f64, s: &str) {
+    let mut strokes = Vec::new();
     for (n, ch) in s.chars().enumerate() {
-        for (row, bits) in glyph(ch).iter().enumerate() {
-            for col in 0..3 {
-                if bits >> (2 - col) & 1 == 1 {
-                    for d in 0..size * size {
-                        let px = x + (n * 4 + col) * size + d % size;
-                        let py = y + row * size + d / size;
-                        c.put(px as isize, py as isize, INK);
-                    }
-                }
-            }
+        let Some(def) = small(ch).or_else(|| crate::text::strokes(ch.to_ascii_uppercase())) else { continue };
+        for stroke in def.split(';') {
+            let points: Vec<Px> = stroke
+                .split_whitespace()
+                .filter_map(|p| {
+                    let (u, v) = p.split_once(',')?;
+                    let (u, v): (f64, f64) = (u.parse().ok()?, v.parse().ok()?);
+                    Some([x + (n as f64 * 5.6 + u) * unit, y + (6.0 - v) * unit, 0.0])
+                })
+                .collect();
+            strokes.push(points);
+        }
+    }
+    // a white rim first, so a label that lands on the coloured model stays readable
+    let ink = (unit * 0.8).round() as usize;
+    for (width, colour) in [(ink + 3 * SS, [255; 3]), (ink, INK)] {
+        for w in strokes.iter().flat_map(|s| s.windows(2)) {
+            c.line(w[0], w[1], width, colour, None);
         }
     }
 }
@@ -219,8 +213,8 @@ fn folds(solid: &Solid) -> Vec<[P3; 2]> {
         .collect()
 }
 
-/// `arrows`: where a force acts and its direction.
-pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
+/// `arrows`: where a force acts, its direction and size.
+pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3, f64)]) -> Img {
     let size = solid.size;
     let view = unit([0.52, 0.48, 0.72]);
     let right = unit(cross([0.0, 1.0, 0.0], view));
@@ -268,7 +262,7 @@ pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     let ghost = edges.iter().flatten().copied();
-    let tips = arrows.iter().flat_map(|&(p, d)| [p, sub(p, mul(unit(d), arrow_len * 1.3))]);
+    let tips = arrows.iter().flat_map(|&(p, d, _)| [p, sub(p, mul(unit(d), arrow_len * 1.3))]);
     for p in tris.iter().flatten().map(|v| v.0).chain(ghost).chain(tips) {
         let q = flat(p);
         for a in 0..2 {
@@ -297,7 +291,7 @@ pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
     for [a, b] in &moved_edges {
         canvas.line(px(*a), px(*b), SS, INK, Some(size * 0.004));
     }
-    for &(p, d) in arrows {
+    for &(p, d, newtons) in arrows {
         let d = unit(d);
         let head = shown(p, 1.0).0;
         let tail = sub(head, mul(d, arrow_len));
@@ -307,9 +301,10 @@ pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
             let wing = add(sub(head, mul(d, arrow_len * 0.28)), mul(side, s * arrow_len * 0.15));
             canvas.line(px(wing), px(head), 3 * SS, INK, None);
         }
-        let label = format!("{} N", short(stress.newtons));
+        // beside the tail, clear of the shaft
         let at = px(tail);
-        text(&mut canvas, (at[0] + 8.0).max(0.0) as usize, (at[1] - 24.0).max(0.0) as usize, 3 * SS, &label);
+        let (x, y) = ((at[0] + 14.0 * SS as f64).max(0.0), at[1].max(0.0));
+        text(&mut canvas, x, y, 2.0 * SS as f64, &format!("{} N", short(newtons)));
     }
     // ring around the worst place
     let worst = px(shown(stress.at, 1.0).0);
@@ -323,7 +318,7 @@ pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
 
     let x0 = (W - LEGEND) * SS + 10 * SS;
     let (top, bar) = (90 * SS, 420 * SS);
-    text(&mut canvas, x0, 50 * SS, 4 * SS, "MPa");
+    text(&mut canvas, x0 as f64, (50 * SS) as f64, 2.6 * SS as f64, "MPa");
     for y in 0..bar {
         let c = colour(1.0 - y as f64 / (bar - 1) as f64).map(|v| v as u8);
         for x in 0..28 * SS {
@@ -338,11 +333,11 @@ pub fn render(solid: &Solid, stress: &Stress, arrows: &[(P3, P3)]) -> Img {
             }
         }
         let v = stress.max_vm / 1e6 * i as f64 / 4.0;
-        text(&mut canvas, x0 + 44 * SS, y.saturating_sub(7 * SS), 3 * SS, &short(v));
+        text(&mut canvas, (x0 + 44 * SS) as f64, y.saturating_sub(6 * SS) as f64, 2.0 * SS as f64, &short(v));
     }
     let mut y = top + bar + 30 * SS;
-    for line in [format!("sag {} mm", short(stress.deflection * 1000.0)), format!("drawn x {}", short(scale))] {
-        text(&mut canvas, x0, y, 3 * SS, &line);
+    for line in [format!("moves {} mm", short(stress.deflection * 1000.0)), format!("drawn x {}", short(scale))] {
+        text(&mut canvas, x0 as f64, y as f64, 1.9 * SS as f64, &line);
         y += 26 * SS;
     }
     canvas.down(SS)
