@@ -27,6 +27,10 @@ Recherche im Web.
 | Videos | ein Video-Tool | `wisply frames` |
 | Recherche | ein Recherche-Tool | `wisply research` |
 
+Dazu kommen: Fragen von Claude am Handy beantworten und den PC von dort steuern, Datenbanken lesen, Webseiten nach
+jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text.
+Alles auf einen Blick (Englisch): [docs/features.md](../features.md).
+
 ## Gemessen
 
 Eine Seite ansehen: ~15.850 Tokens mit Screenshots, ~440 mit Wisply (−97 %). Ein 14-Minuten-Video: ~14.100 gegen
