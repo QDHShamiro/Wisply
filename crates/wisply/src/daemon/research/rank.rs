@@ -28,6 +28,9 @@ const OTHER_YEAR: f64 = 0.75;
 const JUNK_COST: f64 = 0.35;
 const ASKING_COST: f64 = 0.2;
 const SHORT: usize = 140;
+const FIX_GAIN: f64 = 0.15;
+const BARE_COST: f64 = 0.3;
+const BARE: usize = 24;
 
 static JUNK: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -43,11 +46,17 @@ static DEFINES: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(?:is|are|ist|sind|means|bezeichnet)\s+(?:an?|the|eine?|einer|der|die|das|ein)\b"));
 static PICTURE: LazyLock<Regex> =
     LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]|\[\s*[§↑¶#]?\s*\]|[§¶]\s?"));
+static FIXES: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:fix(?:e[sd]|ing)?|solution|solve[sd]?|resolve[sd]?|because|caused by|reason|happens (?:when|if)|you (?:need|have) to|you (?:should|must|can)|instead|make sure|try|add|change|replace|initiali[sz]e|upgrade|reinstall|lösung|behoben|ursache|weil|stattdessen)\b",
+    )
+});
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r#"!?\[([^\[\]]*)\]\((?:https?://|mailto:|#|\.{0,2}/|[\w./-]+\.(?:md|html?)\b)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)"#,
     )
 });
+static BOLD: LazyLock<Regex> = LazyLock::new(|| re(r"\*\*([^*\s](?:[^*]*[^*\s])?)\*\*"));
 static SHORT_FORM: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?i)(?:^|[\s(])(?:e\.g|i\.e|etc|vs|no|nr|dr|mr|mrs|st|fig|approx|ca|bzw|z\.\s?b|d\.\s?h|u\.\s?a|abs|art|inc|ltd|\d{1,3}|[a-z])\.$",
@@ -71,6 +80,7 @@ struct Unit {
     weak: f64,
     mask: u64,
     years: bool,
+    fix: bool,
 }
 
 struct Terms<'a> {
@@ -215,6 +225,7 @@ impl Doc {
             }
             let t = PICTURE.replace_all(line.trim(), "");
             let t = LINK.replace_all(&t, "$1");
+            let t = BOLD.replace_all(&t, "$1");
             let t = t.trim();
             if t.starts_with(['{', '[']) && t.contains("\"@") {
                 continue;
@@ -262,7 +273,7 @@ impl Doc {
         let text = if kind == Kind::Code {
             text
         } else {
-            let text = text.replace("**", "").replace("__", "").replace("\\_", "_");
+            let text = text.replace("\\_", "_");
             let mut words: Vec<&str> = text.split_whitespace().collect();
             words.dedup_by(|a, b| a == b && a.len() > 3);
             words.join(" ")
@@ -281,7 +292,8 @@ impl Doc {
             _ => 0.0,
         };
         let years = terms.years.iter().any(|y| y.is_in(&hay));
-        self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years });
+        let fix = kind != Kind::Code && FIXES.is_match(&text);
+        self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years, fix });
     }
 
     fn best(&self, q: &Question, terms: &Terms, weights: &[f64], limit: usize, n: usize) -> Vec<Window> {
@@ -289,7 +301,8 @@ impl Doc {
         let count = self.units.len().max(1) as f64;
         let mut all: Vec<Window> = Vec::new();
         for from in 0..self.units.len() {
-            let (mut mask, mut size, mut weak, mut code, mut digits, mut years) = (0, 0, 0.0, false, false, false);
+            let (mut mask, mut size, mut weak) = (0, 0, 0.0);
+            let (mut code, mut digits, mut years, mut fix) = (false, false, false, false);
             let first = &self.units[from];
             let head = self.heads[first.section];
             let mut top: Option<Window> = None;
@@ -306,6 +319,7 @@ impl Doc {
                 };
                 digits |= u.mask != 0 && NUMBER.is_match(&u.text);
                 years |= u.years;
+                fix |= u.fix;
                 let has = |m: u64, i: usize| m & (1 << i) != 0;
                 let text = terms.share(&plain, &[], |i| f64::from(u8::from(has(mask, i))));
                 if mask == 0 && head == 0 {
@@ -329,6 +343,9 @@ impl Doc {
                 score += 0.05 * (1.0 - from as f64 / count);
                 score += if years { 0.15 } else { 0.0 };
                 score += if code { 0.1 } else { 0.0 };
+                score += if q.trouble && fix { FIX_GAIN } else { 0.0 };
+                score -=
+                    if q.phrase.as_ref().is_some_and(|p| size <= p.chars().count() + BARE) { BARE_COST } else { 0.0 };
                 score += if q.amount && digits { 0.12 } else { 0.0 };
                 score += if from == 0 || self.units[from - 1].section != first.section { 0.04 } else { 0.0 };
                 score -= if first.text.ends_with('?') || u.text.ends_with(['?', ':']) { 0.1 } else { 0.0 };
@@ -549,6 +566,31 @@ mod tests {
             ["Use e.g. ureq 3.1.", "It is small!", "Is it?", "Yes, v1.2 works."]
         );
         assert_eq!(sentences("Ab 1. Januar 2027 gilt z. B. der Lohn."), ["Ab 1. Januar 2027 gilt z. B. der Lohn."]);
+    }
+
+    #[test]
+    fn a_fix_wins_over_the_bare_error() {
+        let text = "## The error\n\nTypeError: Cannot read properties of undefined (reading 'map')\n\n## Why\n\n\
+            Cannot read properties of undefined (reading 'map') happens when the list is still undefined on the first \
+            render. Start the state with an empty array.";
+        let q = question("TypeError: Cannot read properties of undefined (reading 'map')");
+        let pages = [page("https://a.dev/map", "Cannot read properties of undefined", text)];
+        let ranking = Ranking::new(&q, &pages, |_| 0.0);
+        let quotes = ranking.quotes(0, 400, 1);
+        assert!(quotes[0].contains("Start the state with an empty array."), "{quotes:?}");
+    }
+
+    #[test]
+    fn names_with_stars_and_underscores_stay_whole() {
+        let text =
+            "**Python init:** the `__init__` method takes `**kwargs` and **every keyword** you pass to the class.";
+        let q = question("python __init__ kwargs");
+        let pages = [page("https://a.dev/init", "Python init kwargs", text)];
+        let ranking = Ranking::new(&q, &pages, |_| 0.0);
+        assert_eq!(
+            ranking.quotes(0, 400, 2),
+            ["Python init: the `__init__` method takes `**kwargs` and every keyword you pass to the class."]
+        );
     }
 
     #[test]

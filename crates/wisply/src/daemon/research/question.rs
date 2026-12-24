@@ -38,7 +38,7 @@ const VERSION: &str = "version versions release releases released lts eol";
 const PACKAGE: &str = "library libraries lib package packages crate crates module bibliothek paket npm pypi cargo pip";
 const WEB: &str = "css html javascript js dom svg webgl webgpu flexbox fetch websocket browser wasm aria mdn selector";
 const TROUBLE: &str = "error errors exception crash crashes crashed fails failed failing bug bugs broken panic panicked \
-    fehler absturz stürzt kaputt freezes hangs leak timeout";
+    fehler absturz stürzt kaputt freezes hangs leak timed";
 const FRESH: &str = "latest newest current today news price prices cost release released version changelog roadmap \
     aktuell aktuelle aktueller aktuellen neueste neuester neuesten heute nachrichten preis preise kostet kosten";
 const AMOUNT: &str = "many much when version price cost size long limit maximum minimum date release number wieviel \
@@ -457,6 +457,7 @@ mod tests {
         let said = &q.wordings[0].text;
         assert!(!said.contains("Someone") && !said.contains("main.rs"), "{said}");
         assert!(q.phrase.is_some() && q.trouble && q.technical);
+        assert!(!Question::new(&["ureq request timeout rust".into()], None, None, None).trouble);
         let q = ask("error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable");
         assert_eq!(q.phrase.as_deref(), Some("cannot borrow v as mutable because it is also borrowed"));
         assert!(q.wordings[0].keys(3).contains("e0502"));
