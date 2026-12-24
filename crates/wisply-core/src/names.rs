@@ -119,6 +119,7 @@ pub const CLIENT: &[&str] = &[
     "analyze",
     "statusline",
     "credits",
+    "test",
     "mcp",
     "host",
     "daemon",
@@ -275,7 +276,7 @@ mod tests {
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record refactor reload remember \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
-                    status statusline stop storage tab table tabs text think todo tokens tools type ui uninstall unread update upload version \
+                    status statusline stop storage tab table tabs test text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";
         assert_eq!(known(), want.split(' ').collect::<Vec<_>>());
     }

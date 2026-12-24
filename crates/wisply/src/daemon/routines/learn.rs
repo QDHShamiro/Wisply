@@ -353,6 +353,16 @@ pub fn current_steps(d: &Daemon, ctx: &Ctx) -> Result<(Vec<Value>, usize, Value)
     ))
 }
 
+/// The steps of the running task as JSON, for `wisply test save`.
+pub fn steps_json(d: &Daemon, ctx: &Ctx, last: Option<&str>) -> Result<String, Fail> {
+    let (steps, _, _) = current_steps(d, ctx)?;
+    let n: usize = match last {
+        Some(n) => n.parse().map_err(|_| Fail::hint("--last needs a number", "wisply test save NAME --last 3"))?,
+        None => steps.len(),
+    };
+    Ok(json!({"steps": super::super::record::tidy(&steps[steps.len().saturating_sub(n)..])}).to_string())
+}
+
 pub fn save_episode(
     d: &Daemon,
     ctx: &mut Ctx,
