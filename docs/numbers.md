@@ -55,7 +55,7 @@ repeat with a command.
 ### Version 7.0 against 6.1
 
 27 tasks of the same kind, each done twice per version by Haiku 5.5, 54 runs each. 17 of them were never used while
-tuning.
+tuning. The 7.0 build was made shortly before the release; what went in after it is not part of these numbers.
 
 | Mean per task | 6.1 | 7.0 | Difference (95% range) |
 |---|---:|---:|---:|
