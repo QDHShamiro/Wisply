@@ -108,6 +108,24 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 
 .intel-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat.accent .value { color: var(--accent); }
+.smart-top { margin-top: 16px; }
+.smart .stats { margin: 16px 0 0; }
+.smart .stat { background: var(--raise); }
+.smart-head { display: flex; align-items: center; gap: 18px; }
+.smart-score { font-size: 56px; font-weight: 700; letter-spacing: -2px; line-height: 1; }
+.smart .good, .smart-table .good { color: var(--good); }
+.smart .bad, .smart-table .bad { color: var(--bad); }
+.smart-top > div > .footnote { margin: 0 0 16px; }
+.smart-compare .note { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.smart-compare progress { width: 100%; accent-color: var(--accent); }
+.smart-compare .error { margin: 8px 0; }
+.smart-compare summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 8px 0; }
+.smart-table { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+.smart-table th { text-align: left; color: var(--muted); font-weight: 500; }
+.smart-table th, .smart-table td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); }
+.smart-table td + td { font-family: var(--mono); }
+.smart-table th:first-child, .smart-table td:first-child { width: 40%; }
+.intel-old { margin-top: 28px; }
 .intel-chart h2 { margin: 0 0 12px; }
 .intel-chart h2 .big { font-family: var(--mono); color: var(--text); font-size: 15px; }
 .intel-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

@@ -1,0 +1,15 @@
+model robot
+part body mat=paint_chipped(#e0a020) wear=0.3 round 0.02
+  box 0.3 0.34 0.22 at 0 0.42 0
+part head mat=steel_brushed round 0.02
+  box 0.22 0.16 0.18 at 0 0.68 0
+  cyl 0.006 0.1 at 0.06 0.8 0
+  sphere 0.016 at 0.06 0.85 0
+part eyes mat=screen_on
+  box 0.14 0.04 0.01 at 0 0.69 0.09 round 0.005
+part arms mat=gunmetal
+  capsule 0.03 0.3 at 0.19 0.42 0 rot 0 0 8 mirror x
+  sphere 0.04 at 0.21 0.27 0 mirror x
+part legs mat=gunmetal round 0.01
+  box 0.08 0.2 0.1 at 0.08 0.15 0 mirror x
+  box 0.1 0.05 0.16 at 0.08 0.025 0.02 mirror x

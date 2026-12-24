@@ -6,6 +6,7 @@ globalThis.WebGL2RenderingContext = { UNSIGNED_BYTE: 5121 };
 const stores = { sessionStorage: new Map(), localStorage: new Map() };
 for (const [name, map] of Object.entries(stores)) globalThis[name] = { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) };
 globalThis.window = { matchMedia: () => ({ matches: false }), devicePixelRatio: 2 };
+globalThis.location = { pathname: "/" };
 
 const entry = `
 export { HALO, TAU, clock, guard, halo } from "./src/views/graph-glow";

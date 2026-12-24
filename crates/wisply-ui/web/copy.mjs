@@ -8,6 +8,6 @@ if (process.argv[2] === "clean") {
   for (const f of ["index.html", ...STYLES, ...DESK, "icon.svg"]) copyFileSync(`static/${f}`, `dist/${f}`);
   mkdirSync("dist/phone", { recursive: true });
   copyFileSync("static/phone.html", "dist/phone/phone.html");
-  writeFileSync("dist/phone/phone.css", STYLES.map((f) => readFileSync(`static/${f}`, "utf8")).join(""));
+  writeFileSync("dist/phone/phone.css", [...STYLES, "phone.css"].map((f) => readFileSync(`static/${f}`, "utf8")).join(""));
   copyFileSync("static/icon.svg", "dist/phone/icon.svg");
 }

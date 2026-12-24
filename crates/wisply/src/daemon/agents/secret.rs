@@ -42,12 +42,30 @@ static PATHS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 static MAILS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+").expect("mail"));
 
-pub fn scrub(text: &str, max: usize) -> String {
+/// Long runs of letters and digits; a path or an identifier is no key, so all three kinds of characters must be there.
+static LONG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z0-9+_-]{40,}={0,2}").expect("long token"));
+
+fn masked(text: &str, rules: &[Regex]) -> String {
     let mut out: String = text.chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
-    for rx in TOKENS.iter() {
+    for rx in rules {
         out = rx.replace_all(&out, SECRET).into_owned();
     }
-    out = ASSIGN.replace_all(&out, format!("${{1}}${{2}}{SECRET}").as_str()).into_owned();
+    ASSIGN.replace_all(&out, format!("${{1}}${{2}}{SECRET}").as_str()).into_owned()
+}
+
+/// For the paired phone, where the user decides about the text: keys are masked, paths, mails and lines stay.
+pub fn hide(text: &str) -> String {
+    let out = masked(text, &TOKENS[..TOKENS.len() - 1]);
+    let key = |s: &str| {
+        let has = |kind: fn(&char) -> bool| s.chars().any(|c| kind(&c));
+        has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase) && has(char::is_ascii_digit)
+    };
+    let swap = |c: &regex::Captures| if key(&c[0]) { SECRET.to_string() } else { c[0].to_string() };
+    LONG.replace_all(&out, swap).into_owned()
+}
+
+pub fn scrub(text: &str, max: usize) -> String {
+    let mut out = masked(text, &TOKENS);
     out = MAILS.replace_all(&out, MAIL).into_owned();
     for (i, rx) in PATHS.iter().enumerate() {
         out = if i == 2 {
@@ -98,6 +116,16 @@ mod tests {
         let out = scrub(r"edited C:\Users\someone\proj\a.rs and /home/x/y/b.rs, mail me@example.com", 200);
         assert!(!out.contains("someone") && !out.contains("/home") && !out.contains("example.com"), "{out}");
         assert!(out.contains(PATH) && out.contains(MAIL));
+    }
+
+    #[test]
+    fn the_own_phone_sees_paths_and_lines_but_no_keys() {
+        let text = "cp C:/Users/me/a.txt ~/b\nmail me@example.com\nthis_is_a_very_long_function_name_in_snake_case_x";
+        assert_eq!(hide(text), text);
+        for key in ["sk-ant-abcdefghijklmnop1234", "Abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH", "password=hunter2"] {
+            let out = hide(&format!("run {key} now"));
+            assert!(out.contains(SECRET) && out.ends_with(" now"), "{out}");
+        }
     }
 
     #[test]

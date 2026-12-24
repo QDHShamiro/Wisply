@@ -4,7 +4,7 @@ mod bench;
 mod browsers;
 mod demo;
 mod serve;
-mod stack;
+pub(in crate::daemon) mod stack;
 mod web;
 mod web2;
 

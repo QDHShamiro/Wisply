@@ -1,0 +1,10 @@
+model sofa
+part frame mat=fabric_wool tint=#5d6b78 round 0.03
+  box 2.0 0.22 0.9 at 0 0.24 0
+  box 2.0 0.5 0.2 at 0 0.55 -0.35
+  box 0.2 0.38 0.9 at 0.9 0.48 0 mirror x
+part cushions mat=fabric_wool tint=#6b7a88 round 0.04
+  box 0.79 0.14 0.66 at -0.4 0.42 0.1 rep 2 0.8 0 0
+  box 0.79 0.42 0.14 at -0.4 0.62 -0.2 rep 2 0.8 0 0 rot -8 0 0
+part legs mat=walnut
+  cone 0.025 0.018 0.13 at 0.9 0.065 0.38 mirror xz

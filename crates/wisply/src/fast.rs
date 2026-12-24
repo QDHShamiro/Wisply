@@ -29,6 +29,8 @@ mod kept;
 mod more;
 #[path = "peek.rs"]
 mod peek;
+#[path = "permit.rs"]
+mod permit;
 #[path = "prewarn.rs"]
 mod prewarn;
 #[path = "progress.rs"]
@@ -96,6 +98,7 @@ const LOCAL: &[&str] = &[
     "codemode",
     "job",
     "scout",
+    "forge",
 ];
 
 /// Firefox starts the native host as `wisply <host file>.json <add-on id>` (the id is `setup::place::GECKO_ID`).
@@ -151,6 +154,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let home = wisply_proto::home();
+    if first == "hook" && raw.get(1).is_some_and(|a| a == "permission") {
+        return permit::run(&home);
+    }
     if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
         return status_line(&home, &raw);
     }

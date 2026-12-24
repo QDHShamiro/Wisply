@@ -1,0 +1,19 @@
+model kitchen_chair
+let h = 0.45
+let sw = 0.4
+let lw = 0.035
+part seat mat=oak round 0.006
+  box sw 0.035 sw at 0 h-0.0175 0 round 0.008
+part legs mat=oak_old
+  box lw h lw at 0.18 h/2 0.18 round 0.006 mirror xz
+part stretchers mat=oak_old
+  box 0.012 0.012 0.33 at 0.18 0.12 0 round 0.003 mirror x
+  box 0.33 0.012 0.012 at 0 0.12 0.18 round 0.003 mirror z
+part back_posts mat=oak_old
+  box lw 0.45 lw at 0.18 h+0.225 -0.18 round 0.006 mirror x
+part back_rails mat=oak round 0.005
+  box 0.36 0.05 0.022 at 0 h+0.2 -0.18 round 0.006
+  box 0.36 0.05 0.022 at 0 h+0.36 -0.18 round 0.006
+part slats mat=oak round 0.004
+  box 0.3 0.06 0.012 at 0 h+0.28 -0.18 rep 2 0 0.0 0 round 0.003
+  box 0.03 0.22 0.012 at 0 h+0.27 -0.18 mirror x round 0.003

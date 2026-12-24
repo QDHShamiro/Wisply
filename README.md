@@ -91,7 +91,12 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
 that yourself:
 
-**Windows** (PowerShell or Git Bash)
+**Windows, as a normal app:** download
+[Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
+is done, the window opens; later press the Windows key and type *Wisply*. It keeps itself up to date. The file has no
+paid signature, so Windows may ask once: *More info*, then *Run anyway*.
+
+**Windows** (PowerShell or Git Bash, does the same)
 
 ```
 curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
@@ -361,6 +366,21 @@ and code, and the **Blind** page where you pick between two versions in `wisply 
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
 lists the skills with runs, time and tokens saved.
+
+The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
+or press **Customize** and set colors, background, dot size, glow, motion and dust. You can also tell your AI *"make me
+a graph design like lava"*: it runs the command below, and the window shows it at once. Your designs stay on your PC in
+`~/.wisply/graph.json`.
+
+```
+wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=1.6
+wisply graph use Galaxy
+```
+
+The Intelligence page answers whether your AI works better with Wisply. It counts the errors, the repeated errors, the
+tokens per step and the looks into the memory in your own chats and makes one score per week: 100 is your first measured
+week, higher is better. "Start comparison" gives Claude Haiku eight small tasks, each once with and once without Wisply,
+and shows both results. The comparison uses a little of your Claude plan; the weekly score costs nothing.
 
 ## Compact earlier, keep the thread
 
@@ -783,14 +803,32 @@ one at a time and never during a game; a pinned one stays (`wisply config agents
 - Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
   `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
   (`wisply config agents_notify off`) and appear on the phone feed.
-- Agents on the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address) in the phone browser; it pairs once and shows the same Agents page as `wisply ui`. Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
+- On the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
+  it pairs once. Four tabs, all in the browser, no app needed:
+  - **Sessions**: the Agents page of `wisply ui`, with answers, a new task in any of your projects, and reading aloud.
+  - **Questions**: when Claude Code asks for a permission or has a question, it shows up here too, with the exact command
+    or change. Allow, always allow, deny and say what to do instead, or pick an answer. The dialog on the PC stays
+    usable, whoever answers first wins, and only an exact yes allows something. Keys are masked. Without a paired phone
+    nothing leaves the session; `wisply config phone_permit off` turns it off. Plans (`ExitPlanMode`) are answered on
+    the PC only: a hook there would switch off Claude Code's own plan view.
+  - **Screen**: see the PC, tap, drag, scroll, zoom, or use the phone as a touchpad and keyboard; lock, volume, media,
+    restart (asks twice) and the programs in `phone_apps`.
+  - **Files**: your Downloads, Desktop, Documents, Pictures and projects. Look at a file, save it on the phone, or send
+    files to the PC (`Downloads/Wisply`, or the open folder), up to 1 GB, never over a file that is there. Hidden files,
+    keys and Wisply's own folder are left out.
+  - Every text field has a microphone: the PC writes down what you say (the same speech-to-text as `wisply watch`), you
+    read it and send it. Browsers give a page the microphone only over HTTPS (a relay, or `tailscale serve`); without
+    it the phone's own recorder hands over the recording.
+- Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
 - Phone API: `wisply mobile pair [--name handy]` shows a QR code (and a PNG) for the Wisply app; `mobile list`,
   `mobile revoke <name>`, `mobile status`, `mobile off`. The server answers only on `127.0.0.1` and Tailscale
   addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`; `phone_bind` can add more of those, never `0.0.0.0`), port
   `phone_port` (47841). Every call needs the device token (`Authorization: Bearer`), 20 requests per second per token;
   without a valid token the answer is always `401`. The pairing code works once for 10 minutes; only a hash of
   each token is stored. Endpoints: `GET /v1/agents`, `/v1/agents/{id}`, `/v1/status`, `/v1/events` (server-sent
-  events), `POST /v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/pair`.
+  events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
+  `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
+  `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.
 
 ## The numbers
 
@@ -1015,7 +1053,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
-| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
+| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) · `graph` (its designs) |
 | **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
@@ -1023,6 +1061,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |

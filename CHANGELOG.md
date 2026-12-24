@@ -7,6 +7,35 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
+## [6.1.1] - 2026-12-23
+
+### Added
+
+- The graph has designs, switched right in it: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. "Customize" makes
+  your own with colors, background, dot size, glow, motion and dust. `wisply graph new <name> ...` does the same, so any
+  AI can make one for you; it shows at once. Your designs stay in `~/.wisply/graph.json` on your PC.
+- The Intelligence page shows whether your AI works better with Wisply: a score per week from the errors, the repeated
+  errors, the tokens per step and the looks into the memory in your own chats. 100 is your first measured week, higher is
+  better, and it may fall. Weeks stay counted after their chats are deleted. Codex, Gemini and Qwen get their own score.
+- "Start comparison" on the same page gives Claude Haiku eight small tasks, each once with and once without Wisply, and
+  shows what was solved, the tokens and the time. It runs only when you press it and not on a nearly full plan.
+- Wisply is a normal Windows app: `Wisply-Setup.exe` sets it up with a double-click, and the Start menu has an entry, also
+  after an update of an older install. `wisply ui` works as before.
+
+### Changed
+
+- The old intelligence score, which only counted what Wisply has stored, is now called "Collected knowledge" and stands
+  below the new one.
+
+### Fixed
+
+- While a game runs, the first code search in a small project no longer waits up to 30 seconds. Projects with more than
+  200 files to read still make room for the game.
+- When the graphics card drops the 3D graph, the flat one takes over by itself. Before, the graph was gone until you
+  opened it again, and the flat one reloaded the whole window.
 ### Changed
 
 - `wisply code "what it does"` compares meanings and reads more: a table of word meanings (64 numbers per word, part of the
@@ -105,9 +134,22 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
+- The phone page does what needed the app so far, in the browser of any phone: `wisply mobile pair` prints the link.
+  - Permissions and questions of Claude Code show up on the phone with the exact command or change. Allow, always allow,
+    deny with a word on what to do instead, or pick an answer. The dialog on the PC stays usable and whoever answers
+    first wins (`wisply config phone_permit off` turns it off).
+  - The screen of the PC with tap, drag, scroll and zoom, a touchpad, a keyboard, and lock, volume and media buttons.
+  - Files both ways, up to 1 GB, going on after a gap in the connection: your own folders and projects, without hidden
+    and secret files.
+  - Speak instead of typing: the PC writes it down, you send it. Answers can be read aloud.
+  - A new task in one of your projects.
 
 ### Changed
 
+- The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
+  back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
+  Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
+  316 MB after 200 seconds; a page is back in 0.5 to 1.7 seconds.
 - `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
   `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
@@ -130,6 +172,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   computer speaks.
 - `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
   showed before, whose answers the browser had already let go.
+- The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
+  own priority at the start stayed at normal.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
   taken for it, and the answer was `cannot script this page (about:blank)`.
 - `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
@@ -154,6 +198,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
   program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
   not paused by a full disk any more, because it holds the lock of the repository while it waits.
+- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service first.
 
 ## [6.1.0] - 2026-12-23
 
