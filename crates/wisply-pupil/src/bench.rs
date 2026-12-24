@@ -196,7 +196,7 @@ fn judge(config: &Config, job: &Job, truth: &[Segment], reply: Reply, dir: &Path
     let window = Window { start: outcome.window.0, end: outcome.window.1 };
     let (answer, items, checks) = quality::check(&reply.text, &reply.finish, &window, truth, &config.bench);
     let length = outcome.window.1 - outcome.window.0;
-    outcome.realtime = (reply.seconds.total > 0.0).then(|| length / reply.seconds.total);
+    outcome.realtime = (reply.seconds.total > 0.0).then_some(length / reply.seconds.total);
     let prefix = format!("{}-{}", outcome.model, outcome.case.name);
     outcome.thumbs = thumbs(config, job, &reply.frames, dir, &prefix);
     outcome.answer = answer;

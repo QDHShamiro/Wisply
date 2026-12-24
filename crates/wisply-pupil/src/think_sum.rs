@@ -47,7 +47,7 @@ pub(super) fn summary(
     let cut = replies.iter().filter(|r| r.finish == "length").count();
     out.insert("cut_answers".into(), json!(cut));
     out.insert("wall_s".into(), json!(wall));
-    let errors = (!rows.is_empty()).then(|| 1.0 - replies.len() as f64 / rows.len() as f64);
+    let errors = (!rows.is_empty()).then_some(1.0 - replies.len() as f64 / rows.len() as f64);
     out.insert("error_rate".into(), json!(errors));
     out
 }
