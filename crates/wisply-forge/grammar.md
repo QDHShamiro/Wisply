@@ -33,7 +33,7 @@ lathe "PROFILE"                      # revolve profile (x = radius, y = height) 
 sweep "PROFILE" path "x,y,z x,y,z .." [smooth] [closed]  # profile along a path (rails, pipes, frames)
 cable "x,y,z x,y,z" r=0.006 sag=0.15  # hanging wire/rope between points (world points, no `at`)
 text "OPEN 24/7" h=0.2 depth=0.02 [font="x.ttf"]  # 3D letters, h = letter height, centred, facing +Z
-mesh "crate.glb" [fit=0.5] [pick=name]  # a .glb/.obj next to the .forge file, fit = biggest size
+mesh "crate.glb" [fit=0.5] [pick=name] [unit=cm]  # .glb/.obj/.stl/.3mf next to the .forge file, fit = biggest size
 ```
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
 `at` then shifts it (use `at 0 0 0` when the profile is already in place).

@@ -833,6 +833,9 @@ pub fn info(p: &Path) -> Result<String, String> {
     if matches!(ext_of(p).as_str(), "step" | "stp") {
         return crate::export::step_read::info(p, &data);
     }
+    if matches!(ext_of(p).as_str(), "stl" | "3mf" | "obj") {
+        return crate::import::info(p, data.len());
+    }
     let g = crate::export::glb::read(&data)?;
     Ok(format!(
         "{} nodes={} tris={} mats={} textures={} size={}x{}x{} bytes={}",

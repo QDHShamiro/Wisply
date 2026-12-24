@@ -18,8 +18,8 @@ const USAGE: &str =
                         --bake 0 = off)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
-       wisply-forge info file.glb|step
-       wisply-forge doctor file.glb|obj [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
+       wisply-forge info file.glb|step|stl|3mf|obj
+       wisply-forge doctor file.glb|obj|stl|3mf [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
        wisply-forge find WORDS [--png]   (models built before, German or English; place one: use NAME at x y z)
        wisply-forge grammar | mats | morphs";
 

@@ -1908,15 +1908,16 @@ impl Interp<'_> {
             _ => {
                 let path = Path::new(&*l.file).parent().unwrap_or(Path::new(".")).join(&arg);
                 let f = crate::import::read_file(&path).map_err(|e| {
-                    self.err(l, &q, e, "mesh \"props/crate.glb\" (path next to the .forge file, .glb or .obj)")
+                    self.err(l, &q, e, "mesh \"props/crate.glb\" (.glb, .obj, .stl or .3mf next to the .forge file)")
                 })?;
                 let pick = opts.get("pick").map(|(v, _)| v.clone());
                 let mut raw = crate::mesh::Raw::default();
-                for m in f.meshes.iter().filter(|m| pick.as_ref().is_none_or(|p| &m.name == p)) {
+                let things = crate::import::wholes(&f);
+                for m in things.iter().filter(|m| pick.as_ref().is_none_or(|p| &m.name == p)) {
                     raw.append(&crate::import::clean(&m.raw).0);
                 }
                 if raw.tri.is_empty() {
-                    let names: Vec<&str> = f.meshes.iter().map(|m| m.name.as_str()).collect();
+                    let names: Vec<&str> = things.iter().map(|m| m.name.as_str()).collect();
                     return Err(self.err(
                         l,
                         &q,
@@ -1928,7 +1929,23 @@ impl Interp<'_> {
                 // centred on its own origin like every shape, standing on y = -h/2
                 let mut shift = -b.center();
                 let fit = num(self, "fit", 0.0)?;
-                let k = if fit > 0.0 { fit / b.size().max_elem().max(1e-9) } else { 1.0 };
+                let unit = match opts.get("unit") {
+                    Some((u, t)) => match (crate::import::unit_of(u), f.unit) {
+                        (None, _) => return Err(self.err(l, t, format!("unknown unit '{u}'"), "unit=mm|cm|m|in|ft")),
+                        (Some(k), Some(own)) => k / own,
+                        (Some(_), None) => {
+                            self.warn(l, format!("{arg} knows its own unit; unit={u} ignored, use fit= or scale"));
+                            1.0
+                        }
+                    },
+                    None => 1.0,
+                };
+                let k = if fit > 0.0 { fit / b.size().max_elem().max(1e-9) } else { unit };
+                if fit <= 0.0 && f.unit == Some(0.001) && !opts.contains_key("unit") {
+                    let (s, n) = (b.size(), |x: f32| ((x * 1e3).round() / 1e3).to_string());
+                    let size = format!("{}x{}x{} m", n(s.x), n(s.y), n(s.z));
+                    self.warn(l, format!("{arg} has no unit, read as mm: {size}; change it with unit=cm|m|in or fit="));
+                }
                 shift = shift * k;
                 for p in raw.pos.iter_mut() {
                     *p = *p * k + shift;

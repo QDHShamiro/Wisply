@@ -493,8 +493,8 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
     let views = j.get("bufferViews").map(|v| v.arr()).unwrap_or(&[]);
     let accs = j.get("accessors").map(|v| v.arr()).unwrap_or(&[]);
     for v in views {
-        let end = v.get("byteOffset").map(|x| x.num()).unwrap_or(0.0) as usize
-            + v.get("byteLength").map(|x| x.num()).unwrap_or(0.0) as usize;
+        let end = (v.get("byteOffset").map(|x| x.num()).unwrap_or(0.0) as usize)
+            .saturating_add(v.get("byteLength").map(|x| x.num()).unwrap_or(0.0) as usize);
         if end > bin.len() {
             return Err("bufferView out of range".into());
         }
@@ -507,15 +507,16 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
         _ => 16,
     };
     for a in accs {
-        let v = &views[a.get("bufferView").map(|x| x.num()).unwrap_or(0.0) as usize];
+        // without a view all values are 0
+        let Some(v) = a.get("bufferView") else { continue };
+        let v = views.get(v.num() as usize).ok_or("accessor without its bufferView")?;
         let size = match a.get("componentType").map(|x| x.num() as u32).unwrap_or(0) {
             5120 | 5121 => 1,
             5122 | 5123 => 2,
             _ => 4,
         };
-        let need = a.get("count").map(|x| x.num()).unwrap_or(0.0) as usize
-            * comp(a.get("type").map(|x| x.str()).unwrap_or(""))
-            * size;
+        let need = (a.get("count").map(|x| x.num()).unwrap_or(0.0) as usize)
+            .saturating_mul(comp(a.get("type").map(|x| x.str()).unwrap_or("")) * size);
         if need > v.get("byteLength").map(|x| x.num()).unwrap_or(0.0) as usize {
             return Err("accessor larger than its bufferView".into());
         }
@@ -526,7 +527,7 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
     let mut parent = vec![None; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         for c in n.get("children").map(|v| v.arr()).unwrap_or(&[]) {
-            parent[c.num() as usize] = Some(i);
+            *parent.get_mut(c.num() as usize).ok_or("node with a missing child")? = Some(i);
         }
     }
     let local = |i: usize| -> [f32; 3] {
@@ -539,7 +540,12 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
     for (i, n) in nodes.iter().enumerate() {
         let mut w = local(i);
         let mut p = parent[i];
+        let mut up = 0;
         while let Some(q) = p {
+            up += 1;
+            if up > 1000 {
+                return Err("node tree too deep (loop?)".into());
+            }
             let l = local(q);
             for k in 0..3 {
                 w[k] += l[k];
@@ -547,12 +553,19 @@ pub fn read(b: &[u8]) -> Result<GlbInfo, String> {
             p = parent[q];
         }
         let Some(mi) = n.get("mesh") else { continue };
-        for pr in meshes[mi.num() as usize].get("primitives").map(|v| v.arr()).unwrap_or(&[]) {
-            let ia = &accs[pr.get("indices").map(|x| x.num()).unwrap_or(0.0) as usize];
-            info.tris += ia.get("count").map(|x| x.num()).unwrap_or(0.0) as usize / 3;
+        let mesh = meshes.get(mi.num() as usize).ok_or("node with a missing mesh")?;
+        for pr in mesh.get("primitives").map(|v| v.arr()).unwrap_or(&[]) {
             let attrs = pr.get("attributes");
+            let pa = attrs.and_then(|a| a.get("POSITION")).and_then(|x| accs.get(x.num() as usize));
+            let pa = pa.ok_or("mesh without positions")?;
+            // without indices every three points are a triangle
+            let ia = match pr.get("indices") {
+                Some(x) => accs.get(x.num() as usize).ok_or("mesh without its indices")?,
+                None => pa,
+            };
+            let tris = ia.get("count").map(|x| x.num()).unwrap_or(0.0) as usize / 3;
+            info.tris = info.tris.saturating_add(tris);
             info.has_tangents |= attrs.and_then(|a| a.get("TANGENT")).is_some();
-            let pa = &accs[attrs.and_then(|a| a.get("POSITION")).map(|x| x.num()).unwrap_or(0.0) as usize];
             let (amn, amx) =
                 (pa.get("min").map(|v| v.arr()).unwrap_or(&[]), pa.get("max").map(|v| v.arr()).unwrap_or(&[]));
             if amn.len() == 3 && amx.len() == 3 {

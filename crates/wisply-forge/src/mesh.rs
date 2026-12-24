@@ -9,7 +9,7 @@ pub struct Raw {
     pub tri: Vec<[u32; 3]>,
 }
 
-fn qkey(p: V3) -> (i64, i64, i64) {
+pub(crate) fn qkey(p: V3) -> (i64, i64, i64) {
     let q = |x: f32| (x as f64 * 1e6).round() as i64;
     (q(p.x), q(p.y), q(p.z))
 }
