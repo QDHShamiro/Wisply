@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,31 +44,23 @@ struct Seen {
     checked: bool,
 }
 
-thread_local! {
-    static STAMPS: RefCell<HashMap<PathBuf, (Instant, Instant)>> = RefCell::new(HashMap::new());
-}
-
+/// Whoever asks next to somebody else waits for the same look at the files and needs none of its own.
 fn throttle(root: &Path) -> Seen {
-    STAMPS.with(|cell| {
-        let mut stamps = cell.borrow_mut();
-        let now = Instant::now();
-        match stamps.get_mut(root) {
-            Some((checked, written)) => {
-                let seen = Seen { used: written.elapsed() < USED_EVERY, checked: checked.elapsed() < RECHECK };
-                if !seen.checked {
-                    *checked = now;
-                }
-                if !seen.used {
-                    *written = now;
-                }
-                seen
-            }
-            None => {
-                stamps.insert(root.to_path_buf(), (now, now));
-                Seen { used: false, checked: false }
-            }
-        }
-    })
+    static STAMPS: LazyLock<Mutex<HashMap<PathBuf, (Instant, Instant)>>> = LazyLock::new(Mutex::default);
+    let mut stamps = STAMPS.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    let Some((checked, written)) = stamps.get_mut(root) else {
+        stamps.insert(root.to_path_buf(), (now, now));
+        return Seen { used: false, checked: false };
+    };
+    let seen = Seen { used: written.elapsed() < USED_EVERY, checked: checked.elapsed() < RECHECK };
+    if !seen.checked {
+        *checked = now;
+    }
+    if !seen.used {
+        *written = now;
+    }
+    seen
 }
 
 fn needs_files(c: &Call) -> bool {
@@ -197,11 +188,12 @@ fn pick(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<(PathBuf, String), Fail> {
 /// Answers at once, or beside the queue when the map is still read: one project that takes long holds no other up.
 pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let (root, told) = pick(d, ctx, c)?;
+    crate::scout::ready::warm(&d.home);
     let fresh = throttle(&root);
     if !fresh.used {
         used(&d.home, &root);
     }
-    let look = !fresh.checked || needs_files(c) || missed(&d.home, &root, c);
+    let look = !fresh.checked || needs_files(c) || !wisply_code::mapped(&d.home, &root) || missed(&d.home, &root, c);
     let asked = maps::ask(&d.home, &root, look);
     if let Some(state) = asked.ready() {
         return say(d, ctx, c, &root, &told, &state).map(Out::Text);

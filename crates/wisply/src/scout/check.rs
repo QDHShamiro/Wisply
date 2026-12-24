@@ -155,12 +155,16 @@ pub fn rel(raw: &str, root: &Path) -> Option<String> {
     inside(raw, root).filter(|path| root.join(path).is_file())
 }
 
-/// A path the helper shortened (`scout/check.rs`), when exactly one project file ends with it.
-fn by_end(raw: &str, root: &Path, files: &[String]) -> Option<String> {
+/// A path the helper shortened (`scout/check.rs`), when exactly one project file ends with it, or exactly one of those
+/// the helper has seen.
+fn by_end(raw: &str, root: &Path, files: &[String], search: Option<&Search>) -> Option<String> {
     let end = format!("/{}", inside(raw, root)?);
-    let mut hits = files.iter().filter(|f| f.ends_with(&end) && root.join(f).is_file());
-    let hit = hits.next()?;
-    hits.next().is_none().then(|| hit.clone())
+    let only = |hits: &[&String]| if let [hit] = hits { Some((*hit).clone()) } else { None };
+    let mut hits: Vec<&String> = files.iter().filter(|f| f.ends_with(&end) && root.join(f).is_file()).collect();
+    only(&hits).or_else(|| {
+        hits.retain(|hit| search.is_some_and(|search| search.shown(hit)));
+        only(&hits)
+    })
 }
 
 /// The code files of the project; none outside one, where the folder can be a whole drive.
@@ -209,6 +213,20 @@ fn key(line: &str) -> Option<(String, usize, String)> {
     None
 }
 
+/// `12, 40` from a helper that names only the lines of its places.
+fn numbers(line: &str) -> Option<Vec<usize>> {
+    let parts = bare(line).split([',', ';', ' ', '`', '[', ']']).filter(|part| !part.is_empty());
+    let all: Option<Vec<usize>> = parts.map(|part| part.split('-').next()?.parse().ok()).collect();
+    all.filter(|all| !all.is_empty())
+}
+
+/// The file of such a line: that of the first place, or of the only other one whose range holds it.
+fn holder(places: &[Place], line: usize) -> Option<String> {
+    let mut holding = places.iter().enumerate().filter(|(_, p)| (p.start..=p.end).contains(&line));
+    let (at, place) = holding.next()?;
+    (at == 0 || holding.next().is_none()).then(|| place.path.clone())
+}
+
 /// The line a number names, when there is something on it.
 fn filled(lines: &[String], at: usize) -> Option<usize> {
     let i = at.checked_sub(1)?;
@@ -232,6 +250,8 @@ pub fn parse(text: &str) -> (Said, Vec<String>, Vec<String>) {
             match name {
                 "answer" => said.answer = rest,
                 "missing" => said.missing = rest,
+                "places" if !rest.is_empty() => places.push(rest),
+                "keys" if !rest.is_empty() => keys.push(rest),
                 _ => {}
             }
             continue;
@@ -290,7 +310,7 @@ pub fn verify(text: &str, root: &Path, search: Option<&Search>) -> Said {
     };
     let all: OnceCell<Vec<String>> = OnceCell::new();
     let files = || search.map_or_else(|| project_files(root), |search| search.files.clone());
-    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(files)));
+    let locate = |raw: &str| rel(raw, root).or_else(|| by_end(raw, root, all.get_or_init(files), search));
     for line in places {
         let Some((raw, start, end, what)) = place(&line) else { continue };
         let checked = locate(&raw).and_then(|path| {
@@ -311,9 +331,15 @@ pub fn verify(text: &str, root: &Path, search: Option<&Search>) -> Said {
             None => said.dropped += 1,
         }
     }
+    let mut named: Vec<(Option<String>, usize, String)> = Vec::new();
     for line in keys {
-        let Some((raw, at, code)) = key(&line) else { continue };
-        let checked = locate(&raw).and_then(|path| {
+        match numbers(&line) {
+            Some(all) => named.extend(all.into_iter().map(|n| (holder(&said.places, n), n, String::new()))),
+            None => named.extend(key(&line).map(|(raw, at, code)| (Some(raw), at, code))),
+        }
+    }
+    for (raw, at, code) in named {
+        let checked = raw.and_then(|raw| locate(&raw)).and_then(|path| {
             let lines = read(&path)?;
             let i = if code.is_empty() { filled(&lines, at)? } else { find_line(&lines, at, &code)? };
             Some(Key { path, line: i + 1, code: cut(&lines[i], CODE_CHARS) })

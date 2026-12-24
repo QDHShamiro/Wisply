@@ -73,6 +73,7 @@ mod sys {
     const BUFFER: u32 = 64 * 1024;
     const ERROR_ACCESS_DENIED: u32 = 5;
     const ERROR_PIPE_CONNECTED: u32 = 535;
+    const ERROR_NO_DATA: u32 = 232;
     const TOKEN_QUERY: u32 = 8;
     const TOKEN_USER: u32 = 1;
     const SDDL_REVISION_1: u32 = 1;
@@ -202,7 +203,8 @@ mod sys {
                 return Ok(());
             }
             match GetLastError() {
-                ERROR_PIPE_CONNECTED => Ok(()),
+                // With the second one the client is gone already; what it said can still be read.
+                ERROR_PIPE_CONNECTED | ERROR_NO_DATA => Ok(()),
                 ERROR_IO_PENDING => {
                     if GetOverlappedResult(pipe.0, &mut ov, &mut done, 1) != 0 {
                         Ok(())
@@ -277,6 +279,23 @@ mod tests {
         }
         assert_eq!(clients.join().unwrap(), [b"aaa!".to_vec(), b"bbb!".to_vec(), b"ccc!".to_vec()]);
         assert_eq!(Listener::bind(&home).err().map(|e| e.kind()), Some(std::io::ErrorKind::AddrInUse));
+        drop(listener);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_client_that_does_not_wait_is_heard() {
+        let home = scratch("gone");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut listener = Listener::bind(&home).unwrap();
+        for msg in [b"first".to_vec(), vec![b'x'; 3000]] {
+            let Ok(link) = Link::connect(&home) else { panic!("no link to the listener") };
+            link.send(&msg).unwrap();
+            drop(link);
+            let link = listener.accept().unwrap();
+            assert_eq!(link.recv_within(Duration::from_secs(5)).unwrap(), msg);
+            let _ = link.send(b"nobody reads this");
+        }
         drop(listener);
         let _ = std::fs::remove_dir_all(&home);
     }
