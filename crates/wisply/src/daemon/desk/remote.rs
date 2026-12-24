@@ -31,6 +31,14 @@ pub fn screen(width: u32) -> Option<Shot> {
     Some(Shot { jpeg, w: img.width(), h: img.height() })
 }
 
+/// Where the pointer is, as a part of the whole picture: the picture itself does not show it.
+pub fn cursor() -> Option<(f64, f64)> {
+    let (l, t, r, b) = win::virtual_screen();
+    let (x, y) = input::cursor();
+    let part = |at: i32, from: i32, to: i32| (f64::from(at - from) / f64::from((to - from).max(1))).clamp(0.0, 1.0);
+    (r > l && b > t).then(|| (part(x, l, r), part(y, t, b)))
+}
+
 pub fn input(i: &Input) -> Result<(), Fail> {
     match i {
         Input::Move(x, y) => {

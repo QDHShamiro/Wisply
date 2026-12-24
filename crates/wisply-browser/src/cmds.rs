@@ -43,6 +43,23 @@ const NO_TAB: &[&str] = &[
 ];
 const BY_TEXT: &[&str] = &["click", "type", "select", "check", "hover", "fill"];
 const BY_REF: &[&str] = &["click", "type", "select", "check", "hover"];
+const READS: &[&str] = &[
+    "where",
+    "console",
+    "net",
+    "snap",
+    "text",
+    "table",
+    "wait",
+    "expect",
+    "search-field",
+    "fetch",
+    "shot",
+    "frames",
+    "pdf",
+    "cookies",
+    "reload",
+];
 const ANSWER: &str = "wisply dialog accept|dismiss";
 const NO_TAB_YET: &str = "no tab yet -> try: wisply open <url>  (or wisply tabs + wisply tab <id>)";
 const USE_BRAVE: &str = "-> try: wisply browser use brave";
@@ -339,18 +356,26 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     let existing = if on(a, "new") { None } else { tab_of(b, requested) };
     let created = existing.is_none();
     let tab = match existing {
-        Some(t) => t,
+        Some(t) => {
+            b.rouse(&t, false)?;
+            t
+        }
         None => {
             let group = Some(if s(a, "group").is_empty() { GROUP.to_string() } else { s(a, "group").to_string() });
             let t = b.new_tab(group)?;
             first_load(&t);
-            if b.use_cdp {
-                let _ = b.cdp(&t, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
-            }
+            b.focus(&t);
             t
         }
     };
     b.set_target(Some(tab.id));
+    let uncached = on(a, "uncached");
+    tab.acted.store(uncached, SeqCst);
+    if uncached && b.use_cdp {
+        // Scripts and styles only obey the second call while the first one is in force.
+        let _ = b.cdp(&tab, "Network.enable", json!({"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}));
+        let _ = b.cdp(&tab, "Network.setCacheDisabled", json!({"cacheDisabled": true}));
+    }
     lap("tab", &mut at);
     let url = with_scheme(s(a, "url"));
     let watch = tab.watch();
@@ -359,6 +384,11 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
         return Err("the browser is closing".into());
     }
     let st = watch.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    if uncached && !b.use_cdp && tab.dialog_line().is_none() {
+        let again = tab.watch();
+        b.send(Ev::Hist { tab: tab.id, kind: Hist::Fresh });
+        again.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    }
     lap("load", &mut at);
     let now = tab.url();
     let held = |d: String| json!({"out": format!("[{}] {}\n{d} -> {ANSWER}", tab.name(), short(&url, 80)), "created": created});
@@ -378,7 +408,8 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
     lap("snap", &mut at);
     if let Some(out) = res.get("out").and_then(Value::as_str).map(str::to_string) {
         // Sign in by itself when the vault already knows this site; otherwise just point it out.
-        let known = || crate::login::auto(b, &tab).or_else(|| crate::login::hint(b, &tab));
+        let signed = || crate::login::auto(b, &tab).inspect(|_| tab.acted.store(true, SeqCst));
+        let known = || signed().or_else(|| crate::login::hint(b, &tab));
         if let Some(extra) = (!b.is_safari()).then(known).flatten() {
             res["out"] = json!(format!("{out}\n{extra}"));
         }
@@ -437,6 +468,9 @@ fn no_tab(b: &Browser, cmd: &str, a: &Value) -> Out {
         "record-stop" => media::rec_stop(b),
         "record-status" => media::rec_status(b),
         "show" => {
+            if let Some(tab) = tab_id(s(a, "id")).and_then(|id| b.tab(id)).or_else(|| b.target()) {
+                b.rouse(&tab, true)?;
+            }
             b.send(Ev::Show(tab_id(s(a, "id")), true));
             Ok(json!("the Wisply browser window is on screen (wisply browser hide puts it away)"))
         }
@@ -458,6 +492,9 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
         return close(b, a, requested);
     }
     let tab = &need_tab(b, requested)?;
+    if !READS.contains(&cmd) {
+        tab.acted.store(true, SeqCst);
+    }
     if !s(a, "frame").is_empty() {
         return match cmd {
             "snap" => frame::snap(b, tab, a),
@@ -542,9 +579,7 @@ pub fn popup(b: &Browser, from: u32, url: String) {
         return;
     };
     first_load(&tab);
-    if b.use_cdp {
-        let _ = b.cdp(&tab, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
-    }
+    b.focus(&tab);
     b.send(Ev::Load { tab: tab.id, url });
     popped(b, &src, &tab);
 }
@@ -611,6 +646,9 @@ pub fn run(b: &Arc<Browser>, cmd: &str, a: &Value, requested: Option<&str>) -> O
     look(b, cmd, requested)?;
     if NO_TAB.contains(&cmd) {
         return no_tab(b, cmd, a);
+    }
+    if let Some(tab) = tab_of(b, requested).filter(|_| !["open", "tab", "close"].contains(&cmd)) {
+        b.rouse(&tab, true)?;
     }
     stale(b, cmd, a, requested)?;
     let target = describe(b, cmd, a, requested);

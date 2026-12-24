@@ -15,9 +15,9 @@ use super::super::{Daemon, config};
 use super::{QUERY_BUDGET, embed, group, index, with_store};
 
 const USAGE: &str = "wisply board home | pulse | project <name> | note <id> | save <path> --mtime <ms> | todo <id> <status> | \
-                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
+                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | looks | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
                      headroom [today|<days>|all] | learning | skills | \
-                     memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
+                     memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | smart | compare [start|stop] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
 const MEMORY_PAGE: usize = 200;
 const SNIPPET: usize = 160;
 const NOTES_SHOWN: usize = 400;
@@ -391,6 +391,9 @@ fn unlearn(d: &Daemon, c: &Call) -> Result<Value, Fail> {
 }
 
 pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
+    if c.pos.first().is_some_and(|w| w == "headroom") && c.on("text") {
+        return super::room::text(&d.home, c.pos.get(1).map_or(super::room::DEFAULT_SPAN, String::as_str));
+    }
     if let Some(out) = super::listview::board(d, ctx, c).or_else(|| super::seen::board(d, c)) {
         return Ok(out?.to_string());
     }
@@ -409,6 +412,9 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "search" => search(d, c)?,
         "group" => group::board(d, c)?,
         "graph" => graph(d, c)?,
+        "looks" => super::looks::board(d),
+        "smart" => super::smart::board(d),
+        "compare" => super::compare::board(d, c)?,
         "live" => live(d)?,
         "side" => side_view(d)?,
         "insight" => super::insight::board(d)?,

@@ -2,7 +2,7 @@ import { every, h, mount, pick } from "../dom";
 import { T } from "../text";
 import { bar } from "./agent-bar";
 import { type Agent, type Overview, STATUSES, type Status, clock, list, modelLabel, overview, tokens, watch } from "./agent-data";
-import { detail } from "./agent-detail";
+import { type Extras, detail } from "./agent-detail";
 
 const POLL_MS = 4000;
 const TICK_MS = 1000;
@@ -19,7 +19,7 @@ const SORTS: Record<Sort, (a: Agent, b: Agent) => number> = {
   cost: (a, b) => b.cost_est - a.cost_est,
 };
 
-export async function agents(view: HTMLElement): Promise<() => void> {
+export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLElement): Promise<() => void> {
   let rows: Agent[] = [];
   let info: Overview | null = null;
   let loaded = false;
@@ -61,7 +61,7 @@ export async function agents(view: HTMLElement): Promise<() => void> {
   }, T.agents.byProject);
   const page = h("div", { class: "page ag-page" });
   const tools = h("div", { class: "ag-tools" }, search, sorter, groupBtn);
-  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", {}, T.agents.title), sum)), stats.el, tools, chips, grid);
+  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", {}, T.agents.title), sum)), top ?? null, stats.el, tools, chips, grid);
 
   const count = (s: Status | "all") => (s === "all" ? rows.length : rows.filter((r) => r.status === s).length);
 
@@ -185,7 +185,7 @@ export async function agents(view: HTMLElement): Promise<() => void> {
       );
       void pull();
     };
-    const d = detail(a, back);
+    const d = detail(a, back, extras);
     open = d;
     morph(
       () => mount(page, d.el),

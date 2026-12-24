@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use wisply_proto::{Conn, Reply, Request};
 
+#[path = "aim.rs"]
+mod aim;
 #[path = "brief.rs"]
 mod brief;
 #[path = "filelock.rs"]
@@ -20,10 +22,15 @@ mod hook;
 mod hookform;
 #[path = "junk.rs"]
 mod junk;
+#[allow(dead_code)] // the resume, the status line and `read` use the rest in wisply-full
+#[path = "kept.rs"]
+mod kept;
 #[path = "more.rs"]
 mod more;
 #[path = "peek.rs"]
 mod peek;
+#[path = "permit.rs"]
+mod permit;
 #[path = "prewarn.rs"]
 mod prewarn;
 #[path = "progress.rs"]
@@ -40,6 +47,8 @@ mod readview;
 mod startrules;
 #[path = "waits.rs"]
 mod waits;
+#[allow(dead_code)] // wisply-full runs the tests, the hook only marks and starts them
+mod webmark;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -54,6 +63,7 @@ const BUSY_LIMIT: Duration = Duration::from_secs(12);
 const CHILD_POLL: Duration = Duration::from_millis(10);
 const HOOK_WORDS: &[&str] = &["hook", "suggest", "done"];
 const LOCAL: &[&str] = &[
+    "archive",
     "update",
     "setup",
     "install",
@@ -64,9 +74,11 @@ const LOCAL: &[&str] = &[
     "auto",
     "ui",
     "squeeze",
+    "test",
     "mcp",
     "host",
     "statusline",
+    "credits",
     "version",
     "--version",
     "daemon",
@@ -100,8 +112,13 @@ fn runs_in_full(first: &str, raw: &[String]) -> bool {
         || (first.ends_with(".json") && second == Some(GECKO_ID))
         || raw.iter().any(|a| a == "--env")
         || matches!((first, second), ("memory", Some("bench")) | ("wait", Some("ci" | "until")))
-        // `rc --here` restarts the Claude above this process, which the daemon cannot see.
-        || (first == "rc" && raw.iter().any(|a| a == "--here"))
+        // The search over kept outputs needs SQLite, which only wisply-full carries.
+        || (first == "more" && crate::search_wanted(raw))
+}
+
+/// `wisply more --search "words"` (or `-s`): the search over kept outputs.
+pub fn search_wanted(raw: &[String]) -> bool {
+    raw.iter().any(|a| a == "--search" || a == "-s" || a.starts_with("--search="))
 }
 
 /// Both binaries carry the same version, so a bare `wisply version` needs no start of wisply-full.
@@ -138,6 +155,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let home = wisply_proto::home();
+    if first == "hook" && raw.get(1).is_some_and(|a| a == "permission") {
+        return permit::run(&home);
+    }
     if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
         return status_line(&home, &raw);
     }
@@ -326,7 +346,12 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
     };
     let buf = match got {
         Got::Reply(buf) => buf,
-        Got::Full => return full(raw, pass, limit),
+        // The command may have done its work already: sent again, a click or a message would happen twice.
+        Got::Gone if idle.is_none() && !silent => {
+            eprintln!("wisply: the daemon closed the connection, see {}", home.join("daemon.log").display());
+            return ExitCode::from(1);
+        }
+        Got::Gone | Got::Full => return full(raw, pass, limit),
     };
     if let Some((argv, rest)) = wisply_proto::handoff(&Reply::decode(&buf).out) {
         let code = full(&argv, None, None);
@@ -355,8 +380,7 @@ fn status_line(home: &Path, raw: &[String]) -> ExitCode {
 
 fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
     let token = wisply_proto::key_token(home)?;
-    let direct = if env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty()) { "direct" } else { "" };
-    let argv = ["statusline".to_string(), input.replace('\0', " "), direct.to_string()];
+    let argv = ["statusline".to_string(), input.replace('\0', " ")];
     let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
     let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
     let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };
@@ -366,6 +390,8 @@ fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
 
 enum Got {
     Reply(Vec<u8>),
+    /// The daemon took the command and ended before it answered.
+    Gone,
     Full,
 }
 
@@ -373,7 +399,7 @@ fn ask_daemon(home: &Path, req: &[u8], idle: Option<&str>, deadline: Instant) ->
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Got::Reply(buf),
-            Ok(_) => return Got::Full,
+            Ok(_) => return Got::Gone,
             Err(Conn::Busy) if Instant::now() < deadline => thread::sleep(BUSY_WAIT),
             Err(Conn::Busy) => return Got::Full,
             Err(Conn::Missing) => {
@@ -495,15 +521,6 @@ mod tests {
         assert_eq!(answer_here(&args(&["version", "--help"])), None);
         assert_eq!(answer_here(&args(&["todo"])), None);
         assert_eq!(answer_here(&[]), None);
-    }
-
-    #[test]
-    fn a_remote_control_restart_runs_here_and_not_in_the_daemon() {
-        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        let here = args(&["rc", "--here", "--session", "abc"]);
-        assert!(runs_in_full("rc", &here));
-        assert!(runs_in_full("rc", &args(&["rc", "--here", "off"])));
-        assert!(!runs_in_full("rc", &args(&["rc"])));
     }
 
     #[test]

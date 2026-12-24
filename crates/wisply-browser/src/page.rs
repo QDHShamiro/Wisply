@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -20,6 +20,7 @@ const LOOK_WAIT: Duration = Duration::from_secs(100);
 const REST_AT: &[u64] = &[10, 25, 40, 70];
 const IN_USE: Duration = Duration::from_secs(30);
 const LEFT_ALONE: Duration = Duration::from_secs(600);
+const SLEEP_AT: Duration = Duration::from_secs(180);
 const SHUT_KEPT: usize = 40;
 const EARLY: &[&str] = &[
     "snap",
@@ -48,6 +49,8 @@ pub enum Hist {
     Back,
     Forward,
     Reload,
+    /// A reload that takes nothing from the cache.
+    Fresh,
 }
 
 /// The side that owns the pages: the event loop of the own windows, or the user's Safari.
@@ -103,6 +106,9 @@ pub enum Ev {
     },
     Warm,
     Close {
+        tab: u32,
+    },
+    Sleep {
         tab: u32,
     },
     Park {
@@ -184,6 +190,9 @@ pub struct Tab {
     pub full: AtomicBool,
     pub site: Mutex<String>,
     pub asleep: AtomicBool,
+    pub acted: AtomicBool,
+    slept: Mutex<Option<String>>,
+    turn: Mutex<()>,
     /// Made ahead of time and not handed out yet: no command sees it.
     pub spare: AtomicBool,
     /// Opened by the user in their own Safari: listed, and only used when a command names it.
@@ -225,6 +234,17 @@ impl Tab {
         let open = lock(&self.dialog);
         let (kind, said) = open.as_ref()?;
         Some(format!("dialog open: {kind} \"{}\"", said.chars().take(80).collect::<String>()))
+    }
+
+    fn forget(&self) {
+        self.asleep.store(false, SeqCst);
+        self.attached.store(false, SeqCst);
+        self.rests.store(0, SeqCst);
+        lock(&self.sessions).clear();
+        lock(&self.frames).clear();
+        lock(&self.drag).take();
+        #[cfg(not(windows))]
+        lock(&self.children).clear();
     }
 
     pub fn loaded_once(&self) -> bool {
@@ -365,6 +385,7 @@ pub struct Browser {
     pub rec: Mutex<Rec>,
     shut: Mutex<VecDeque<(u32, String)>>,
     pub opening: AtomicU32,
+    pub fetching: AtomicI32,
     pub use_cdp: bool,
     pub brand: &'static str,
     pub version: String,
@@ -394,6 +415,7 @@ impl Browser {
             rec: Mutex::default(),
             shut: Mutex::default(),
             opening: AtomicU32::new(0),
+            fetching: AtomicI32::new(0),
             use_cdp: cfg!(windows) && std::env::var_os("WISPLY_BROWSER_DOM").is_none(),
             brand: "wisply",
             version: String::new(),
@@ -423,19 +445,39 @@ impl Browser {
     }
 
     pub fn rest(&self) -> bool {
-        if self.shown.load(SeqCst) || self.is_safari() {
+        self.rest_at(Instant::now())
+    }
+
+    fn rest_at(&self, now: Instant) -> bool {
+        let tabs = self.tabs();
+        if self.shown.load(SeqCst) {
+            tabs.iter().for_each(|t| t.acted.store(true, SeqCst));
+            return false;
+        }
+        if self.is_safari() {
             return false;
         }
         let mut rested = false;
-        let tabs = self.tabs();
+        let held = self.held();
         let used = |t: &Tab| *lock(&t.used);
         for tab in &tabs {
             let group = lock(&tab.group).clone();
             let newest = tabs.iter().filter(|t| *lock(&t.group) == group).filter_map(|t| used(t)).max();
             let _one = lock(&self.park);
-            let Some(at) = used(tab).filter(|at| Some(*at) != newest) else { continue };
-            let due = REST_AT.get(tab.rests.load(SeqCst) as usize).copied();
-            if due.is_some_and(|after| at.elapsed() >= Duration::from_secs(after)) {
+            if lock(&tab.slept).is_some() {
+                continue;
+            }
+            let Some(at) = used(tab) else { continue };
+            let (idle, last) = (now.saturating_duration_since(at), Some(at) == newest);
+            if idle >= if last { LEFT_ALONE } else { SLEEP_AT } && !held.contains(&tab.id) && self.sleepy(tab) {
+                *lock(&tab.slept) = Some(tab.url());
+                tab.forget();
+                (self.sink)(Ev::Sleep { tab: tab.id });
+                rested = true;
+                continue;
+            }
+            let due = REST_AT.get(tab.rests.load(SeqCst) as usize).copied().filter(|_| !last);
+            if due.is_some_and(|after| idle >= Duration::from_secs(after)) {
                 tab.rests.fetch_add(1, SeqCst);
                 tab.asleep.store(true, SeqCst);
                 (self.sink)(Ev::Park { tab: tab.id, on: true });
@@ -445,13 +487,60 @@ impl Browser {
         rested
     }
 
+    fn sleepy(&self, tab: &Tab) -> bool {
+        let url = tab.url();
+        !tab.acted.load(SeqCst)
+            && !tab.theirs.load(SeqCst)
+            && lock(&tab.group).is_some()
+            && self.fetching.load(SeqCst) <= 0
+            && (url.starts_with("https://") || url.starts_with("http://"))
+    }
+
+    fn held(&self) -> Vec<u32> {
+        let mut held = lock(&self.rec).tabs.clone();
+        held.extend(lock(&self.pending).values().map(|(tab, _)| *tab));
+        held.extend(self.tabs().iter().filter(|t| lock(&t.dialog).is_some()).map(|t| t.id));
+        held
+    }
+
+    pub fn rouse(&self, tab: &Arc<Tab>, load: bool) -> Result<(), String> {
+        let _turn = lock(&tab.turn);
+        let url = {
+            let _one = lock(&self.park);
+            *lock(&tab.used) = Some(Instant::now());
+            lock(&tab.slept).clone()
+        };
+        let Some(url) = url else { return Ok(()) };
+        let fresh = tab.watch();
+        self.make(tab.id)?;
+        *lock(&tab.slept) = None;
+        fresh.wait(3000, 3000, None);
+        self.focus(tab);
+        if !load {
+            return Ok(());
+        }
+        let back = tab.watch();
+        self.send(Ev::Load { tab: tab.id, url: url.clone() });
+        let st = back.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+        if st.started || st.dcl {
+            return Ok(());
+        }
+        *lock(&tab.url) = url.clone();
+        Err(format!("{} was asleep and its page did not load again -> try: wisply open {url}", tab.name()))
+    }
+
+    pub fn focus(&self, tab: &Tab) {
+        if self.use_cdp {
+            let _ = self.cdp(tab, "Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
+        }
+    }
+
     pub fn fit(&self) -> bool {
         let max = lock(&self.cfg).tabs;
         if max == 0 || self.shown.load(SeqCst) {
             return false;
         }
-        let recorded = lock(&self.rec).tabs.clone();
-        let asked: Vec<u32> = lock(&self.pending).values().map(|(tab, _)| *tab).collect();
+        let held = self.held();
         let seats: Vec<Seat> = self
             .tabs()
             .iter()
@@ -460,10 +549,7 @@ impl Browser {
                 id: t.id,
                 group: lock(&t.group).clone(),
                 idle: lock(&t.used).map(|at| at.elapsed()),
-                held: self.is_target(t.id)
-                    || recorded.contains(&t.id)
-                    || asked.contains(&t.id)
-                    || lock(&t.dialog).is_some(),
+                held: self.is_target(t.id) || held.contains(&t.id),
             })
             .collect();
         let over = over(&seats, max);
@@ -574,18 +660,22 @@ impl Browser {
         let id = self.next_tab.fetch_add(1, SeqCst);
         let tab = Arc::new(Tab { id, group: Mutex::new(group), ..Tab::default() });
         lock(&self.tabs).insert(id, Arc::clone(&tab));
+        if let Err(e) = self.make(id) {
+            lock(&self.tabs).remove(&id);
+            return Err(e);
+        }
+        self.warm();
+        Ok(tab)
+    }
+
+    fn make(&self, id: u32) -> Result<(), String> {
         let (tx, rx) = mpsc::sync_channel(1);
         let made = if self.send(Ev::NewTab { id, reply: tx }) {
             rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| Err("the browser window did not open".into()))
         } else {
             Err("the browser is closing".into())
         };
-        if let Err(e) = made {
-            lock(&self.tabs).remove(&id);
-            return Err(format!("could not open a tab: {e}"));
-        }
-        self.warm();
-        Ok(tab)
+        made.map_err(|e| format!("could not open a tab: {e}"))
     }
 
     pub fn close_tab(&self, id: u32) {
@@ -982,6 +1072,102 @@ mod tests {
     fn seat(id: u32, group: &str, idle: u64) -> Seat {
         let group = (!group.is_empty()).then(|| group.to_string());
         Seat { id, group, idle: Some(Duration::from_secs(idle)), held: false }
+    }
+
+    fn browser() -> (Arc<Browser>, Arc<Mutex<Vec<String>>>) {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&said);
+        let b = Arc::new_cyclic(|me: &std::sync::Weak<Browser>| {
+            let me = me.clone();
+            let loaded = move |tab: u32, url: &str| {
+                if let Some(b) = me.upgrade() {
+                    b.on_load(tab, true, url.into());
+                    b.on_msg(tab, Map::from_iter([("ev".into(), json!("dcl")), ("url".into(), json!(url))]));
+                }
+            };
+            let sink = move |ev: Ev| {
+                let line = match ev {
+                    Ev::NewTab { id, reply } => {
+                        let _ = reply.try_send(Ok(()));
+                        loaded(id, "about:blank");
+                        format!("new t{id}")
+                    }
+                    Ev::Load { tab, url } => {
+                        loaded(tab, &url);
+                        format!("load t{tab} {url}")
+                    }
+                    Ev::Sleep { tab } => format!("sleep t{tab}"),
+                    _ => return true,
+                };
+                lock(&log).push(line);
+                true
+            };
+            let mut b = Browser::new(PathBuf::new(), Arc::new(sink), "s".into());
+            b.use_cdp = false;
+            b
+        });
+        (b, said)
+    }
+
+    fn read(b: &Browser, url: &str, at: Instant) -> Arc<Tab> {
+        let tab = b.new_tab(Some("a".into())).unwrap();
+        b.send(Ev::Load { tab: tab.id, url: url.into() });
+        *lock(&tab.used) = Some(at);
+        tab
+    }
+
+    #[test]
+    fn a_tab_that_was_only_read_sleeps_and_loads_again_on_use() {
+        let (b, said) = browser();
+        let now = Instant::now();
+        let old = read(&b, "https://a.example/x", now);
+        let new = read(&b, "https://b.example/", now + Duration::from_secs(1));
+        lock(&said).clear();
+        b.rest_at(now + SLEEP_AT - Duration::from_secs(1));
+        assert_eq!(*lock(&said), Vec::<String>::new());
+        b.rest_at(now + SLEEP_AT + Duration::from_secs(5));
+        b.rest_at(now + SLEEP_AT + Duration::from_secs(9));
+        assert_eq!(*lock(&said), ["sleep t1"]);
+        assert_eq!(old.url(), "https://a.example/x");
+        b.rouse(&old, true).unwrap();
+        b.rouse(&old, true).unwrap();
+        assert_eq!(*lock(&said), ["sleep t1", "new t1", "load t1 https://a.example/x"]);
+        lock(&said).clear();
+        *lock(&old.used) = Some(now);
+        b.rest_at(now + LEFT_ALONE + Duration::from_secs(5));
+        assert_eq!(*lock(&said), ["sleep t1", "sleep t2"]);
+        b.rouse(&new, false).unwrap();
+        assert_eq!(*lock(&said), ["sleep t1", "sleep t2", "new t2"]);
+    }
+
+    #[test]
+    fn a_tab_with_work_in_it_never_sleeps() {
+        let (b, said) = browser();
+        let now = Instant::now();
+        let tabs: Vec<Arc<Tab>> = (0..5).map(|n| read(&b, &format!("https://{n}.example/"), now)).collect();
+        read(&b, "about:blank", now);
+        tabs[0].acted.store(true, SeqCst);
+        *lock(&tabs[1].dialog) = Some(("confirm".into(), "Leave?".into()));
+        lock(&b.rec).tabs.push(tabs[2].id);
+        *lock(&tabs[3].group) = None;
+        let (_, _answer) = b.wait_id(tabs[4].id);
+        lock(&said).clear();
+        let late = now + LEFT_ALONE * 2;
+        b.rest_at(late);
+        assert_eq!(*lock(&said), Vec::<String>::new());
+        lock(&b.pending).clear();
+        b.fetching.store(1, SeqCst);
+        b.rest_at(late);
+        assert_eq!(*lock(&said), Vec::<String>::new());
+        b.fetching.store(0, SeqCst);
+        b.shown.store(true, SeqCst);
+        b.rest_at(late);
+        b.shown.store(false, SeqCst);
+        b.rest_at(late);
+        assert_eq!(*lock(&said), Vec::<String>::new());
+        tabs[4].acted.store(false, SeqCst);
+        b.rest_at(late);
+        assert_eq!(*lock(&said), ["sleep t5"]);
     }
 
     #[test]

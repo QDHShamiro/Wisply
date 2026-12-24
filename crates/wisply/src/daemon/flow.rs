@@ -124,7 +124,7 @@ impl Job {
                 ctx.image.clear();
                 match (step.pending.poll)(d, ctx, final_poll) {
                     Ok(None) if !final_poll => {
-                        step.pending.due = Instant::now() + step.pending.interval;
+                        step.pending.again();
                         self.current = Some(step);
                         return Ok(None);
                     }

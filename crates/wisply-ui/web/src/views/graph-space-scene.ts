@@ -1,4 +1,5 @@
-import { build, hole } from "./graph-hole";
+import type { Design } from "./graph-design";
+import { build, hole, shade } from "./graph-hole";
 import { dice, gauss, type Pose } from "./graph-space-layout";
 import { LINE_FS, LINE_VS, POINT_FS, POINT_VS } from "./graph-space-shaders";
 
@@ -51,10 +52,11 @@ function batch(gl: WebGLRenderingContext, program: WebGLProgram, parts: [string,
   };
 }
 
-function dust(): Float32Array {
+function dust(share: number): Float32Array {
   const rand = dice(7);
-  const out = new Float32Array(DUST * POINT_STRIDE);
-  for (let i = 0; i < DUST; i++) {
+  const count = Math.round(DUST * share);
+  const out = new Float32Array(count * POINT_STRIDE);
+  for (let i = 0; i < count; i++) {
     const r = 10.5 + Math.pow(rand(), 1.4) * 10;
     const height = gauss(rand) * 0.6 * (r / 10.5);
     out.set([r, height, rand() * Math.PI * 2, 1, 0.97, 0.93, 0.18 + rand() * 0.32, rand(), 0.2 + rand() * 0.45, 0, 1], i * POINT_STRIDE);
@@ -88,14 +90,14 @@ function aim(gl: WebGLRenderingContext, u: Uniforms, camera: Pose): void {
 }
 
 /** Draws the hole, the stars, their links, the dust ring and the comets. Null without a real GPU. */
-export function scene(canvas: HTMLCanvasElement): Scene | null {
+export function scene(canvas: HTMLCanvasElement, design: Design): Scene | null {
   const gl = canvas.getContext("webgl", { alpha: false, antialias: true, depth: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
   const points = gl && build(gl, POINT_VS, POINT_FS);
   const lines = gl && build(gl, LINE_VS, LINE_FS);
-  const behind = gl && hole(gl);
+  const behind = gl && hole(gl, shade(design.accent, design.background), design.glow);
   if (!gl || !points || !lines || !behind) return null;
   const uniforms = (program: WebGLProgram, names: string[]): Uniforms => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(program, n)]));
-  const pu = uniforms(points, [...CAMERA, "uTime", "uScale"]);
+  const pu = uniforms(points, [...CAMERA, "uTime", "uScale", "uGlow"]);
   const lu = uniforms(lines, [...CAMERA, "uHead", "uLen", "uDim"]);
   const cloud = batch(gl, points, POINT_PARTS);
   const ring = batch(gl, points, POINT_PARTS);
@@ -107,7 +109,7 @@ export function scene(canvas: HTMLCanvasElement): Scene | null {
     drawn.fill(c.line);
     return { ...c, drawn };
   });
-  ring.fill(dust());
+  ring.fill(dust(design.dust));
 
   const threads = (camera: Pose, seconds: number, dimmed: boolean) => {
     gl.useProgram(lines);
@@ -146,9 +148,13 @@ export function scene(canvas: HTMLCanvasElement): Scene | null {
       gl.useProgram(points);
       aim(gl, pu, camera);
       gl.uniform1f(pu.uTime, seconds);
-      gl.uniform1f(pu.uScale, tall / (2 * camera.lens[1]));
+      gl.uniform1f(pu.uGlow, design.glow);
+      const scale = tall / (2 * camera.lens[1]);
+      gl.uniform1f(pu.uScale, scale);
       ring.draw(gl.POINTS);
+      gl.uniform1f(pu.uScale, scale * design.size);
       cloud.draw(gl.POINTS);
+      gl.uniform1f(pu.uScale, scale);
       heads.draw(gl.POINTS);
     },
     stop: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),

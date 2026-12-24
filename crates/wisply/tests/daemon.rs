@@ -426,11 +426,16 @@ fn vault_and_claude_memory_files_are_found_by_recall() {
     fs::create_dir_all(&inbox).unwrap();
     let draft = "---\ntype: rule\nproject: web\ndraft: true\n---\n# Use pnpm\n";
     fs::write(inbox.join("2026-10-30 rule Use pnpm.md"), draft).unwrap();
-    let list = home.run(&["wiki"]).1;
+    // A draft that names nothing is only counted; `all` lists it with its number and why it waits.
+    let empty = "name no file, command or number";
+    let short = home.run(&["wiki"]).1;
     assert!(
-        list.starts_with("1 drafts wait in ") && list.ends_with("\n  1 rule [web]: 2026-10-30 rule Use pnpm"),
-        "{list}"
+        short.starts_with("1 drafts wait in ") && short.ends_with(&format!("\n1 {empty}: wisply wiki drop empty")),
+        "{short}"
     );
+    let list = home.run(&["wiki", "all"]).1;
+    let row = format!("\n  1 rule [web]: 2026-10-30 rule Use pnpm ({})", empty.replacen("name", "names", 1));
+    assert!(list.starts_with("1 drafts wait in ") && list.ends_with(&row), "{list}");
     let accepted = "accepted -> Rules/Use pnpm.md (registered in its INDEX)";
     assert_eq!(home.run(&["wiki", "accept", "1"]), (0, accepted.into()));
     assert!(!fs::read_to_string(rules.join("Use pnpm.md")).unwrap().contains("draft: true"));
@@ -451,7 +456,11 @@ fn hooks_show_the_start_info_and_keep_what_the_user_says() {
             && info.contains("): wisply recall \"<words>\" searches 0 notes"),
         "{info}"
     );
-    assert!(info.contains("\nOpen to-dos:\n  to-dos:\n    #1 ship it"), "{info}");
+    assert!(info.contains("\nOpen to-dos: 1 (wisply todo)") && !info.contains("ship it"), "{info}");
+    let go_on = json!({"cwd": cwd, "session_id": "it-1", "prompt": "mach weiter"}).to_string();
+    let (_, open) = home.run(&["suggest", &go_on]);
+    assert!(open.contains("Open to-dos:\n  to-dos:\n    #1 ship it"), "{open}");
+    assert_eq!(home.run(&["suggest", &go_on]).1, "", "said once");
     let loose = json!({"cwd": std::env::temp_dir().display().to_string(), "session_id": "it-2", "source": "startup"});
     let (_, none) = home.run(&["hook", "start", &loose.to_string()]);
     assert!(none.starts_with("Wisply memory (no project)"), "{none}");

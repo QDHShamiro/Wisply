@@ -1,5 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde_json::{Value, json};
@@ -8,13 +8,15 @@ use wisply_core::Fail;
 use super::api::{Api, Backend};
 use super::auth::Auth;
 use super::board;
+use super::files;
 use super::jobs;
 use super::limit::Guard;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
+use super::permit;
 use super::relay;
 use super::remote;
-use super::tasks::{self, Start};
+use super::tasks::{self, Answer, Start};
 use crate::daemon::config;
 use crate::daemon::pc;
 
@@ -25,7 +27,7 @@ static API: OnceLock<Arc<Api>> = OnceLock::new();
 static RUNNING: Mutex<Option<Server>> = Mutex::new(None);
 
 struct Live {
-    home: std::path::PathBuf,
+    home: PathBuf,
 }
 
 impl Backend for Live {
@@ -57,7 +59,7 @@ impl Backend for Live {
     }
 
     fn projects(&self) -> Vec<Value> {
-        let rows = board::snapshot(false).unwrap_or_default();
+        let rows = board::known();
         let cfg = config::load(&self.home);
         let mut roots: Vec<String> = config::text(&cfg, "phone_roots").split(',').map(str::to_string).collect();
         if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
@@ -71,16 +73,32 @@ impl Backend for Live {
     }
 
     fn asks(&self) -> Vec<Value> {
-        crate::call::open_asks(&self.home)
+        let mut all = permit::list();
+        for mut ask in crate::call::open_asks(&self.home) {
+            ask["kind"] = json!("call");
+            all.push(ask);
+        }
+        all
     }
 
-    fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
-        crate::call::answer_ask(&self.home, id, text)
+    fn answer(&self, id: &str, a: &Answer) -> Result<Value, u16> {
+        match permit::answer(id, a) {
+            Err(404) => {
+                let text = if a.note.is_empty() { a.text.clone() } else { format!("{} {}", a.text, a.note) };
+                crate::call::answer_ask(&self.home, id, &text).map_err(|_| 404)
+            }
+            done => done,
+        }
     }
 
     #[cfg(windows)]
     fn screen(&self, width: u32) -> Option<remote::Shot> {
         crate::daemon::desk::remote::screen(width)
+    }
+
+    #[cfg(windows)]
+    fn cursor(&self) -> Option<(f64, f64)> {
+        crate::daemon::desk::remote::cursor()
     }
 
     #[cfg(windows)]
@@ -109,6 +127,22 @@ impl Backend for Live {
         open.iter()
             .map(|t| json!({"id": t.id, "project": t.project, "task": t.task, "priority": t.priority, "status": t.status}))
             .collect()
+    }
+
+    fn folders(&self) -> Vec<(String, PathBuf)> {
+        files::user_folders()
+    }
+
+    fn received(&self, path: &Path) {
+        if config::on(&config::load(&self.home), "agents_notify") && crate::daemon::game::running().is_empty() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            wisply_pc::notify::send(&format!("{name} came from the phone"), &dir);
+        }
+    }
+
+    fn speech(&self, file: &Path, lang: Option<&str>) -> Result<String, Fail> {
+        crate::daemon::media::said(&self.home, file, lang)
     }
 
     fn status(&self) -> Value {
@@ -166,6 +200,8 @@ pub fn ensure(home: &Path) -> Result<Vec<String>, String> {
     let list = server.addrs.iter().map(ToString::to_string).collect();
     *slot = Some(server);
     relay::start(home, port(home));
+    // So the folders of the sessions are there when the phone asks for its first list.
+    let _ = board::known();
     Ok(list)
 }
 
@@ -196,6 +232,19 @@ pub fn pair_url(addrs: &[String]) -> String {
             IpAddr::V4(ip) => format!("http://{ip}:{}", a.port()),
         },
     )
+}
+
+/// `paired <names>`, `refused` (switched off by hand), `ready on|off` or `none` (no address a phone could open).
+pub fn reach(home: &Path) -> String {
+    let names: Vec<String> = api(home).auth.list().into_iter().map(|d| d.name).collect();
+    let on = config::on(&config::load(home), "phone_api");
+    let route = relay::phone_url(home).is_some() || addresses(home).0.iter().any(|ip| !ip.is_loopback());
+    match (names.is_empty(), on || !config::is_set(home, "phone_api"), route) {
+        (false, true, _) => format!("paired {}", names.join(", ")),
+        (_, false, _) => "refused".to_string(),
+        (true, true, true) => format!("ready {}", if on { "on" } else { "off" }),
+        (true, true, false) => "none".to_string(),
+    }
 }
 
 pub fn describe(home: &Path) -> String {

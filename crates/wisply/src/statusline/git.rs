@@ -96,7 +96,7 @@ pub fn parse_status(text: &str) -> Sync {
 }
 
 fn git(root: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.arg("-C").arg(root).arg("--no-optional-locks").env("GIT_OPTIONAL_LOCKS", "0");
     cmd
 }

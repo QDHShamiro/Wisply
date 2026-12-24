@@ -308,15 +308,17 @@ export async function groupTabs(label) {
   return out;
 }
 
-export function watchNav(tabId) {
+// With `to`, the end of the page before (one that a closed dialog lets go on) is not taken for the end of the new one.
+export function watchNav(tabId, to) {
   const st = { started: false, committed: false, dcl: false, done: false, error: null, spa: false };
   const mine = (d) => d.tabId === tabId && d.frameId === 0;
+  const ends = (d) => mine(d) && (!to || st.started || d.url === to);
   const on = {
     onBeforeNavigate: (d) => { if (mine(d)) st.started = true; },
     onCommitted: (d) => { if (mine(d)) { st.started = true; st.committed = true; } },
-    onDOMContentLoaded: (d) => { if (mine(d)) st.dcl = true; },
-    onCompleted: (d) => { if (mine(d)) { st.dcl = true; st.done = true; } },
-    onErrorOccurred: (d) => { if (mine(d) && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(d.error)) { st.error = d.error; st.dcl = true; st.done = true; } },
+    onDOMContentLoaded: (d) => { if (ends(d)) st.dcl = true; },
+    onCompleted: (d) => { if (ends(d)) { st.dcl = true; st.done = true; } },
+    onErrorOccurred: (d) => { if (ends(d) && !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(d.error)) { st.error = d.error; st.dcl = true; st.done = true; } },
     onHistoryStateUpdated: (d) => { if (mine(d)) st.spa = true; },
     onReferenceFragmentUpdated: (d) => { if (mine(d)) st.spa = true; },
   };
@@ -338,7 +340,7 @@ export function watchNav(tabId) {
 }
 
 export async function navigate(tabId, url, loadBudget, committedBudget) {
-  const nav = watchNav(tabId);
+  const nav = watchNav(tabId, url);
   await chrome.tabs.update(tabId, { url });
   await nav.wait(3000, loadBudget, committedBudget);
   return nav;
