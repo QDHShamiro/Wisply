@@ -77,7 +77,7 @@ pub fn words(text: &str, bench: &Bench) -> HashSet<String> {
 }
 
 fn ratio(hits: usize, count: usize) -> Option<f64> {
-    (count > 0).then(|| hits as f64 / count as f64)
+    (count > 0).then_some(hits as f64 / count as f64)
 }
 
 fn normalised(text: &str) -> String {
