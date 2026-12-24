@@ -159,6 +159,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
   program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
   not paused by a full disk any more, because it holds the lock of the repository while it waits.
+- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service first.
 
 ## [6.1.0] - 2026-12-23
 
