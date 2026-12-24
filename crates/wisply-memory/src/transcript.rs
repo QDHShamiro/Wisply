@@ -376,7 +376,7 @@ pub fn project_of_files(paths: &[String]) -> String {
 
 /// Folders of a real project (a repository, a build file) decide; the name of another folder counts only without one.
 pub fn project_of_work(paths: &[String], servers: &[String]) -> String {
-    let (mut projects, mut plain): (Vec<(String, usize)>, Vec<(String, usize)>) = (Vec::new(), Vec::new());
+    let (mut projects, mut plain) = (Vec::new(), Vec::new());
     let mut known: HashMap<&Path, (String, bool)> = HashMap::new();
     for f in paths {
         let Some(parent) = Path::new(f).parent().filter(|_| Path::new(f).is_absolute()) else { continue };
