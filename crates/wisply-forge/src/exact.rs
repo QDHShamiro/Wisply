@@ -472,7 +472,9 @@ pub fn fillet(p: &[[f32; 2]], r: f32, steps: u32, ok: impl Fn(&[f32; 2]) -> bool
             da += std::f32::consts::TAU;
         }
         let k = steps.max(1) as f32 * (da.abs() / std::f32::consts::FRAC_PI_2).max(0.5);
-        let k = k.round().max(1.0) as u32;
+        // one flat face over a sharp tip would cut the tip off
+        let least = if da.abs() > 1.75 { 2.0 } else { 1.0 };
+        let k = k.round().max(least) as u32;
         for s in 0..=k {
             let a = a1 + da * s as f32 / k as f32;
             out.push([c[0] + rad * a.cos(), c[1] + rad * a.sin()]);
@@ -876,7 +878,8 @@ mod tests {
         let plain = check(Prim::Ext { shape: leg.clone(), h: 0.026 }, 0.0);
         let r = check(Prim::Ext { shape: leg, h: 0.026 }, 0.004);
         let (a, b) = (plain.bounds(), r.bounds());
-        assert!((a.size() - b.size()).len() < 2e-3, "same size {:?} {:?}", a.size(), b.size());
+        // the tip has 67 degrees: an arc of radius r ends r * (1 / sin(33.7) - 1) before it, 3.7 mm here
+        assert!((a.size() - b.size()).len() < 4e-3, "same size {:?} {:?}", a.size(), b.size());
         assert!(r.volume() < plain.volume() && r.volume() > plain.volume() * 0.9);
         assert!(r.tri_count() < 400, "{}", r.tri_count());
         // the known volume: a square plate, all edges rounded, against the rounded box
@@ -894,7 +897,7 @@ mod tests {
         // no room for the round in a star with sharp thin points: not exact, never broken
         let star = |i: usize| {
             let (s, c) = sincos_deg(i as f32 * 18.0);
-            let r = if i % 2 == 0 { 0.5 } else { 0.1 };
+            let r = if i.is_multiple_of(2) { 0.5 } else { 0.1 };
             [r * c, r * s]
         };
         let star = poly((0..20).map(star).collect());
@@ -927,7 +930,7 @@ mod tests {
         assert!((wall(&sh) - 0.014).abs() < 0.003, "wall {}", wall(&sh));
         let r = shell(&Prim::Ext { shape: sh, h: 0.6 }, 0.004, 0.0, None, 2.0, 0.6).expect("exact path");
         assert!(r.is_closed(), "closed");
-        // a chunky block keeps the SDF round
+        // a chunky block is exact too: a little less than its 4 litres, and never the slow way
         let sq = Shape2 {
             items: vec![crate::scene::Shape2Item {
                 op: crate::scene::Op::Add,
@@ -936,7 +939,8 @@ mod tests {
                 rot: 0.0,
             }],
         };
-        assert!(shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).is_none());
+        let r = shell(&Prim::Ext { shape: sq, h: 0.1 }, 0.004, 0.0, None, 2.0, 0.2).expect("exact path");
+        assert!(r.is_closed() && r.volume() < 0.004 && r.volume() > 0.00395, "{}", r.volume());
     }
 
     #[test]

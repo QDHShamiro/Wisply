@@ -436,6 +436,8 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             let bump = match k {
                 Kind::Ceramic => 0.015,
                 Kind::Paint => 0.03,
+                // polished plastic mirrors the room: the smallest dent would show as a lump
+                _ if p.rough < 0.25 => 0.0,
                 _ => 0.05,
             };
             t.col = mul3(c1, 1.0 + amt * ((lo - 0.5) * 0.06 + (peel - 0.5) * 0.03));
