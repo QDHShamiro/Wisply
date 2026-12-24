@@ -26,6 +26,7 @@ mod local;
 mod mcp;
 mod more;
 mod peek;
+mod permit;
 mod pipe;
 mod prewarn;
 mod proctree;
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
         "mcp" => mcp::serve(args.iter().any(|a| a == "--plugin")),
         "host" => host::serve(args.get(1).map(String::as_str).unwrap_or("")),
         "hook" if args.get(1).is_some_and(|a| a == "post") => hook::post(),
+        "hook" if args.get(1).is_some_and(|a| a == "permission") => return permit::run(&wisply_proto::home()),
         origin if origin.starts_with("chrome-extension://") => host::serve(origin),
         // Firefox starts the host with the host file and the add-on id.
         file if file.ends_with(".json") && args.get(1).is_some_and(|id| id == setup::place::GECKO_ID) => {
