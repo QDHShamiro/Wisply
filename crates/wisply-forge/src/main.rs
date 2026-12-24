@@ -20,6 +20,7 @@ const USAGE: &str =
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb|step
        wisply-forge doctor file.glb|obj [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
+       wisply-forge find WORDS [--png]   (models built before, German or English; place one: use NAME at x y z)
        wisply-forge mats | morphs";
 
 fn main() -> ExitCode {
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
             }
         },
         "cutout" => cutout(&args[1..]),
+        "find" => find(&args[1..]),
         "doctor" => doctor(&args[1..]),
         "mats" => {
             for p in wisply_forge::material::PRESETS {
@@ -77,6 +79,20 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `find stuhl [--png]`: the models of the library that fit, one line each.
+fn find(args: &[String]) -> ExitCode {
+    let png = args.iter().any(|a| a == "--png");
+    if png {
+        wisply_forge::load::gentle();
+        wisply_forge::store::open();
+    }
+    let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--png").collect();
+    let (text, found) = wisply_forge::library::find(&words.join(" "), png);
+    print!("{text}");
+    wisply_forge::store::finish();
+    if found { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
 /// `doctor file [--fix] [-o out]`: what breaks the file in a game engine; `--fix` writes it clean.
@@ -260,6 +276,10 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
     if png_auto {
         opts.png = Some(PathBuf::from(&name).with_extension("png"));
     }
+    if !check {
+        wisply_forge::load::gentle();
+        wisply_forge::store::open();
+    }
     let res = if check { wisply_forge::check(&name, &text) } else { wisply_forge::build(&name, &text, &opts) };
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     if json {
@@ -267,5 +287,7 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
     } else {
         print!("{}", res.text(ms));
     }
+    wisply_forge::library::keep(&name, &text, &res);
+    wisply_forge::store::finish();
     if res.ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }

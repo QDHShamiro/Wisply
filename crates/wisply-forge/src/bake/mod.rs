@@ -194,7 +194,7 @@ pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
             [r * a.cos(), r * a.sin(), (1.0 - r * r).max(0.0).sqrt()]
         })
         .collect();
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 32);
+    let threads = crate::load::threads().clamp(1, 32);
     let chunk = (res * res).div_ceil(threads);
     let mut ao: Vec<u8> = Vec::with_capacity(res * res);
     std::thread::scope(|sc| {

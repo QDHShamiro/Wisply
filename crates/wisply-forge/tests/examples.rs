@@ -165,7 +165,7 @@ fn cli_lod_collider_variants() {
     std::fs::write(&src, "style cartoon\npart seat mat=oak\n  cyl 0.17 0.04 at 0 0.45 0\npart legs mat=steel_brushed\n  leg 0.43 0.015*(1+rnd(seed)) at 0.11 0 0 ring 3 0.11\n").unwrap();
     let exe = env!("CARGO_BIN_EXE_wisply-forge");
     let run = |args: &[&str]| {
-        let o = std::process::Command::new(exe).args(args).output().unwrap();
+        let o = std::process::Command::new(exe).args(args).env("FORGE_HOME", dir.join("home")).output().unwrap();
         String::from_utf8_lossy(&o.stdout).to_string()
     };
     let s = src.to_str().unwrap();
@@ -192,7 +192,7 @@ fn cli_lod_collider_variants() {
 #[test]
 fn grammar_is_short_and_complete() {
     let g = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/grammar.md")).unwrap();
-    assert!(g.lines().count() <= 170, "{} lines", g.lines().count());
+    assert!(g.lines().count() <= 185 && g.len() <= 12_500, "{} lines", g.lines().count());
     for w in [
         "style realistic",
         "use \"std\"",
@@ -210,6 +210,8 @@ fn grammar_is_short_and_complete() {
         "window ",
         "scatter ",
         "doctor",
+        "use \"chair\"",
+        "wisply-forge find",
     ] {
         assert!(g.contains(w), "{w}");
     }
@@ -403,6 +405,7 @@ fn game_person_has_lods_one_rig_and_clips() {
     let exe = env!("CARGO_BIN_EXE_wisply-forge");
     let (glb, fbx_path) = (dir.join("hiker.glb"), dir.join("hiker.fbx"));
     let o = std::process::Command::new(exe)
+        .env("FORGE_HOME", dir.join("home"))
         .args([
             "build",
             src.to_str().unwrap(),
@@ -454,6 +457,7 @@ fn game_person_has_lods_one_rig_and_clips() {
     assert!(limbs > 20 && limbs < bones, "one LimbNode set: {limbs}");
     // --bake 0 / --lod 1 turn the game defaults off
     let o = std::process::Command::new(exe)
+        .env("FORGE_HOME", dir.join("home"))
         .args([
             "build",
             src.to_str().unwrap(),
