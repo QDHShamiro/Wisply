@@ -12,6 +12,7 @@ mod plan;
 pub(crate) mod price;
 mod push;
 mod qr;
+mod quiet;
 mod relay;
 mod remote;
 mod rotate;

@@ -43,7 +43,8 @@ fn job(path: &Path) -> Job {
         text: false,
         lang: None,
         local: false,
-        count: 12,
+        local_audio: false,
+        count: Some(12),
         question: None,
         fps: None,
         frames: true,
@@ -69,7 +70,7 @@ fn measure() {
         let j = job(&clip);
         let t0 = Instant::now();
         let meta = scenes::meta_of(&home, &j, &dir).unwrap();
-        let (tiles, readable, how) = scenes::pictures(&home, &j, &meta, &dir, 0.0, None).unwrap();
+        let scenes::Seen { tiles, readable, how, .. } = scenes::pictures(&home, &j, &meta, &dir, 0.0, None).unwrap();
         let imgs: Vec<DynamicImage> = tiles.iter().map(|(_, i)| DynamicImage::ImageRgb8(i.clone())).collect();
         let stamps: Vec<String> = tiles.iter().map(|(t, _)| super::tools::clock(*t)).collect();
         let sh = DynamicImage::ImageRgb8(sheet(&imgs, &stamps));
@@ -77,7 +78,7 @@ fn measure() {
         let bytes = jpeg(&fit, 70);
         let secs = t0.elapsed().as_secs_f64();
         let t1 = Instant::now();
-        let text = if readable { scenes::read_text(&tiles) } else { Vec::new() };
+        let text = if readable { scenes::read_text(&tiles, true) } else { Vec::new() };
         let ocr = t1.elapsed().as_secs_f64();
         let chars: usize = text.iter().map(String::len).sum();
         fs::write(out.join(format!("{name}.jpg")), &bytes).unwrap();

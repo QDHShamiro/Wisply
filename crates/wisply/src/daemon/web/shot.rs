@@ -27,6 +27,7 @@ const FINE: (u32, u32) = (128, 72);
 const FINE_STEP: u8 = 40;
 const SHEET_W: u32 = 1008;
 const SHEET_ROWS_MAX: u32 = 28;
+const TILE_MIN: u32 = 5;
 const SNAP_SLACK: u32 = 3;
 const CAPTION_CHARS: usize = 140;
 const GLYPH_SCALE: u32 = 2;
@@ -326,7 +327,23 @@ fn grid(n: u32, aspect: f64, width: u32) -> (u32, u32, u32) {
             best = Some((score, cols, tw, th));
         }
     }
-    best.map_or((1, width, width), |(_, cols, tw, th)| (cols, tw, th))
+    match best {
+        Some(((unfit, ..), cols, tw, th)) if unfit == 0 || aspect >= 1.0 => (cols, tw, th),
+        _ => tall(n, aspect, units),
+    }
+}
+
+/// The layout for pictures that are too tall for the usual one, as phone clips: the widest tiles whose rows still fit.
+fn tall(n: u32, aspect: f64, units: u32) -> (u32, u32, u32) {
+    let height = |tw: u32| ((f64::from(tw) / aspect).ceil() as u32).max(1);
+    let fit = |cols: u32| {
+        let most = SHEET_ROWS_MAX / n.div_ceil(cols).max(1);
+        (((f64::from(most) * aspect) as u32).min(units / cols), cols)
+    };
+    let widest = (1..=n.clamp(1, 9)).map(fit).max_by_key(|(tw, cols)| (*tw, u32::MAX - cols));
+    let (tw, cols) =
+        widest.filter(|(tw, _)| *tw >= TILE_MIN).unwrap_or((TILE_MIN, (units / TILE_MIN).clamp(1, n.max(1))));
+    (cols, tw * TOKEN_PX, height(tw) * TOKEN_PX)
 }
 
 pub fn sheet_in(tiles: &[DynamicImage], stamps: &[String], width: u32) -> RgbImage {
@@ -463,6 +480,16 @@ mod tests {
         let (cols, _, _) = grid(12, 1.0, 1008);
         assert_eq!(cols, 4);
         assert_eq!(grid(1, 1.5, 1008).0, 1);
+        let cost = |n: u32| {
+            let (cols, tw, th) = grid(n, 9.0 / 16.0, 1008);
+            assert!(cols * tw <= 1008 && tw >= TILE_MIN * TOKEN_PX, "{n}: {cols} x {tw}");
+            cols * tw / TOKEN_PX * (n.div_ceil(cols) * th / TOKEN_PX)
+        };
+        for n in 1..=24 {
+            assert!(cost(n) <= 1300, "{n} phone pictures cost {}", cost(n));
+        }
+        assert_eq!(cost(12), 792);
+        assert_eq!(grid(2, 16.0 / 9.0, 756).1, 756, "wide pictures keep their width");
     }
 
     #[test]

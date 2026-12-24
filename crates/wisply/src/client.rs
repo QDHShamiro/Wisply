@@ -53,11 +53,6 @@ pub fn run(raw: &[String]) -> ExitCode {
     if first == "lean" {
         return crate::daemon::lean(&home, &args[1..]);
     }
-    if first == "auto" {
-        let (text, ok) = crate::daemon::auto_command(&home, &args[1..]);
-        println!("{text}");
-        return if ok { ExitCode::SUCCESS } else { ExitCode::from(2) };
-    }
     if first == "ui" {
         return open_ui(&home);
     }
@@ -81,13 +76,13 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     }
     let rest = &args[1.min(args.len())..];
     Some(match first {
+        "more" if crate::search::wanted(rest) => crate::search::run(home, rest),
         "more" => crate::more::run(home, rest),
         "peek" => crate::peek::run(rest),
         "progress" => crate::progress::run(home, rest),
         "kit" => crate::kit::run(home, rest),
         "skill" => crate::skill::run(home, rest),
         "update" => crate::update::run(home, rest),
-        "rc" if rest.iter().any(|a| a == "--here") => crate::update::rc_here(home, rest),
         "lint" | "safe" => crate::lint::run(home, rest),
         "review" | "analyze" => crate::review::run(home, rest),
         "setup" | "install" | "uninstall" => crate::setup::run(home, args),
@@ -97,6 +92,7 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
         "job" => crate::job::run(home, rest),
         "scout" => crate::scout::run(home, rest),
         "forge" => crate::forge::run(rest),
+        "test" => crate::webtest::run(home, rest),
         _ => return None,
     })
 }
@@ -188,7 +184,9 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     };
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = Request { token: &token, cwd: &cwd, sid: &sid, secret: secret.as_deref(), argv: &argv }.encode();
-    let limit = wisply_proto::hook_limit(args).map(|d| started + d);
+    // A test on a slow computer wants the answer, however long it takes.
+    let patient = env::var_os("WISPLY_TEST_PATIENT").is_some();
+    let limit = wisply_proto::hook_limit(args).filter(|_| !patient).map(|d| started + d);
     let home_owned = home.to_path_buf();
     let reply = match bounded(move || exchange(&home_owned, &req, idle), idle, limit) {
         Ok(reply) => Reply::decode(&reply),
@@ -275,6 +273,8 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Ok(buf),
+            // A daemon that is just ending still takes the connection: ask again until it is gone.
+            Ok(_) if idle.is_some() && Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
             Ok(_) => return Err("the daemon closed the connection".into()),
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);
@@ -349,6 +349,12 @@ fn json_str(text: &str, key: &str) -> String {
 }
 
 fn wants_stdin(argv: &[String]) -> bool {
+    let call = wisply_core::parse(argv);
+    if call.name == "refactor" {
+        let writes = matches!(call.pos.first().map(String::as_str), Some("replace" | "insert"));
+        let open = call.pos.len() == 2 || (call.pos.len() == 3 && call.pos[2] == "-");
+        return writes && open && !call.flags.contains_key("input");
+    }
     let words: Vec<&str> = argv.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     let has = |flag: &str| argv.iter().any(|a| a == flag || a.starts_with(&format!("{flag}=")));
     if words.first() != Some(&"think") || has("--input") {

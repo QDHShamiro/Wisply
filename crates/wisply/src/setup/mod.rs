@@ -1,17 +1,21 @@
 mod agents;
-pub(crate) mod auto;
 mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
+mod doubles;
+mod extras;
 pub(crate) mod firefox;
 pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
+mod merge;
 mod migrate;
 pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
 mod reg;
+#[cfg(windows)]
+mod start_menu;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +29,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The daemon ends its self-test after four minutes; more than this and it hangs in one single step.
 const SELFTEST_LIMIT: Duration = Duration::from_secs(360);
 const PURGE_DIRS: &[&str] = &["out", "extension", place::GECKO_EXTENSION, "bin", "routines"];
+/// Setup for someone who double-clicked `Wisply-Setup.exe`: no self-test that moves the mouse, the window at the end.
+const APP: &str = "--app";
 const NO_BROWSER: &str = "browser none ";
 const UNLINKED: &str = "browser none connected";
 const OWN_BROWSER: &str = "browser wisply ";
@@ -41,6 +47,42 @@ const PURGE_FILES: &[&str] = &[
     MARKER,
 ];
 
+/// `Wisply-Setup.exe` (also as `Wisply-Setup (1).exe`), opened without a command, is the setup itself.
+pub fn double_clicked(exe: &Path, args: &[String]) -> bool {
+    let name = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    args.is_empty() && name.starts_with("wisply-setup")
+}
+
+/// The setup in its own console window, which stays open on a problem, so the reason can be read.
+pub fn from_double_click(home: &Path) -> ExitCode {
+    println!("Setting up Wisply. This takes a few minutes, the window opens when it is done.\n");
+    let done = run(home, &["setup".to_string(), APP.to_string()]);
+    let window = home.join("bin").join(place::exe_name("wisply-ui"));
+    let problem = if done != ExitCode::SUCCESS {
+        "Setup did not finish, the reason is above. Start it again, or see https://github.com/QDHShamiro/Wisply/issues"
+    } else if !window.is_file() || !crate::spawn::detached(&window, &[], home, &home.join("ui.log")) {
+        "Wisply is set up, but its window is missing. Start this setup again when you are online."
+    } else {
+        return done;
+    };
+    println!("\n{problem}\nPress Enter to close.");
+    let _ = std::io::stdin().read_line(&mut String::new());
+    ExitCode::from(1)
+}
+
+#[cfg(windows)]
+fn start_menu(home: &Path) {
+    let app = home.join("bin").join(place::exe_name("wisply-ui"));
+    if !app.is_file() {
+        return;
+    }
+    match start_menu::add(&app) {
+        Ok(true) => println!("Wisply is in the Start menu now: press the Windows key and type Wisply"),
+        Ok(false) => {}
+        Err(e) => println!("could not add Wisply to the Start menu: {e}"),
+    }
+}
+
 pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let first = args.first().map(String::as_str).unwrap_or("");
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -54,7 +96,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         return models_only(&args[at + 1..]);
     }
     if first == "setup" && flag("--undo") {
-        return undo(home);
+        return answer("--undo", undo(home));
+    }
+    if let Some(at) = args.iter().position(|a| a == "--off") {
+        return answer("--off", doubles::command(home, &args[at + 1..]));
     }
     let global = flag("--register") || wisply_proto::home_var().is_none();
     if first == "setup"
@@ -69,7 +114,12 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         "install" => install(home, args.get(1).map(String::as_str).unwrap_or(""), global),
         _ => setup(
             home,
-            flag("--manual"),
+            Wants {
+                manual: flag("--manual"),
+                app: flag(APP),
+                search: !flag("--no-search"),
+                phone: !flag("--no-phone"),
+            },
             global,
             args.iter().skip(1).find(|a| !a.starts_with("--")).map(String::as_str),
         ),
@@ -112,47 +162,43 @@ fn from_release(home: &Path, args: &[String]) -> Option<ExitCode> {
     }
 }
 
-fn undo(home: &Path) -> ExitCode {
-    match backup::undo(home) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("wisply setup --undo: {e}");
-            ExitCode::from(1)
-        }
-    }
-}
-
-fn compact_only(rest: &[String]) -> ExitCode {
-    let size: Vec<String> = rest.iter().take(1).cloned().collect();
-    match compact::command(&claude_env::settings_file(), &size) {
+fn answer(what: &str, done: Result<String, String>) -> ExitCode {
+    match done {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("wisply setup --compact: {e}");
+            eprintln!("wisply setup {what}: {e}");
             ExitCode::from(1)
         }
     }
+}
+
+fn undo(home: &Path) -> Result<String, String> {
+    let Some(done) = backup::undo(home)? else { return Ok("nothing to undo, there is no setup backup".to_string()) };
+    let mut lines = done.lines.clone();
+    lines.extend(extras::undo(home, &done.did));
+    done.finish();
+    if lines.is_empty() {
+        lines.push("everything was back already".to_string());
+    }
+    if done.left > 0 {
+        lines.push(format!("{} earlier setup(s) can be undone too: run it again", done.left));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn compact_only(rest: &[String]) -> ExitCode {
+    let size: Vec<String> = rest.iter().take(1).cloned().collect();
+    answer("--compact", compact::command(&claude_env::settings_file(), &size))
 }
 
 fn models_only(rest: &[String]) -> ExitCode {
     if rest.first().is_some_and(|a| a == "hook") {
         return legacy_lock::hook();
     }
-    match models::command(&claude_env::settings_file(), rest) {
-        Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("wisply setup --models: {e}");
-            ExitCode::from(1)
-        }
-    }
+    answer("--models", models::command(&claude_env::settings_file(), rest))
 }
 
 fn refresh(home: &Path, global: bool) -> Result<(Option<String>, std::path::PathBuf, bool), String> {
@@ -216,9 +262,11 @@ impl Browsers {
     }
 }
 
-/// The files setup may change outside its own folder; they are copied before a change (`setup --undo`).
-fn watched(apps: &[&str]) -> Vec<PathBuf> {
+/// The files setup may change outside its own folder, and what lean remembers about them; they are copied before a
+/// change (`setup --undo`).
+fn watched(home: &Path, apps: &[&str]) -> Vec<PathBuf> {
     let mut files = vec![claude_env::settings_file(), claude::memory_file(), claude::agents_file()];
+    files.push(crate::daemon::lean::state_file(home));
     files.extend(crate::update::plugin_files());
     files.extend(apps.iter().flat_map(|name| agents::files(name)));
     files
@@ -320,10 +368,20 @@ fn selftest(home: &Path, exe: &Path) {
     let _ = installed(home, exe, &["stop"]);
 }
 
-fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Result<(), String> {
+/// What the user left on; `--manual` only copies and registers.
+struct Wants {
+    manual: bool,
+    app: bool,
+    search: bool,
+    phone: bool,
+}
+
+fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Result<(), String> {
+    let manual = wants.manual;
     let full = global && !manual;
     let apps = if full { agents::found() } else { Vec::new() };
-    let snap = backup::Snapshot::take(if full { watched(&apps) } else { Vec::new() });
+    let mut snap = backup::Snapshot::take(if full { watched(home, &apps) } else { Vec::new() });
+    let mut extras = extras::Extras::default();
     let old = wisply_proto::old_home();
     let moved = migrate::from_old(home, &old).map_err(|e| format!("could not copy {}: {e}", old.display()))?;
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
@@ -357,6 +415,8 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             Ok(None) => {}
             Err(e) => println!("could not add {} to PATH: {e}", exe.display()),
         }
+        #[cfg(windows)]
+        start_menu(home);
         let file = claude_env::settings_file();
         match claude_env::point(&file, &exe) {
             Ok(true) => println!(
@@ -373,7 +433,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
             println!("the Wisply hooks of Claude Code start without a shell from the next session on");
         }
         let _ = installed(home, &exe, &["status"]);
-        if let Some(line) = crate::daemon::sync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
@@ -382,6 +442,7 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         if full {
             claude_code(&file, home);
             ai_apps(&apps, &exe);
+            extras.save(home);
         }
     } else {
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
@@ -395,9 +456,9 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
     {
         println!("{access}");
     }
-    match snap.keep(home) {
+    match snap.keep(home, &[]) {
         Ok(Some((dir, n))) => {
-            println!("copied the {n} changed files to {} first ({})", dir.display(), backup::UNDO_HINT)
+            println!("copied the {n} changed files to {} first ({} puts them back)", dir.display(), backup::UNDO)
         }
         Ok(None) => {}
         Err(e) => println!("{e}"),
@@ -422,9 +483,22 @@ fn setup(home: &Path, manual: bool, global: bool, browser: Option<&str>) -> Resu
         println!("{line}");
     }
     if full {
-        selftest(home, &exe);
+        if !wants.app {
+            selftest(home, &exe);
+        }
         println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
         now = Browsers::now(home, &exe);
+        if wants.search {
+            extras.search(home);
+        }
+        if wants.phone {
+            extras.phone(home);
+        }
+        extras.doubles();
+        if let Err(e) = snap.keep(home, &extras.did) {
+            println!("{e}");
+        }
+        extras.show();
     }
     let (ready, dark) = (now.opens_pages(), crate::daemon::no_screen());
     if ready {
@@ -567,11 +641,15 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
             Ok(false) => {}
             Err(e) => println!("{e}"),
         }
-        if let Some(line) = crate::daemon::unsync_auto(home) {
+        if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
         #[cfg(windows)]
         let _ = reg::run_entry("Wisply Remote Control", None);
+        #[cfg(windows)]
+        if start_menu::remove() {
+            println!("removed Wisply from the Start menu");
+        }
         match claude::disallow(&file) {
             Ok(true) => println!("removed the Wisply allow rules from {}", file.display()),
             Ok(false) => {}
@@ -612,7 +690,7 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Browsers, id_line, manual_steps, missing};
+    use super::{Browsers, double_clicked, id_line, manual_steps, missing};
 
     #[test]
     fn only_a_browser_of_the_user_makes_the_manual_steps_needless() {
@@ -646,6 +724,15 @@ mod tests {
         let both = manual_steps(None, &["brave", "firefox"], "C:/x/extension");
         assert_eq!(both[1], "  1. open brave://extensions in brave");
         assert_eq!(both[4], "in firefox:");
+    }
+
+    #[test]
+    fn only_the_setup_file_without_a_command_is_a_double_click() {
+        let click = |name: &str, args: &[&str]| {
+            double_clicked(std::path::Path::new(name), &args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>())
+        };
+        assert!(click("Wisply-Setup.exe", &[]) && click("wisply-setup (1).exe", &[]));
+        assert!(!click("Wisply-Setup.exe", &["status"]) && !click("wisply.exe", &[]) && !click("wisply-full.exe", &[]));
     }
 
     #[test]

@@ -23,10 +23,8 @@ const PAGE_WEIGHT: f64 = 0.5;
 const DOMAINS: &str = "research/domains.txt";
 const VAULT_DIR: &str = "Research";
 const REPORT_MARK: &str = "<!-- report -->";
-const PASSAGES_PER_PAGE: usize = 3;
-const PASSAGE_CHARS: usize = 320;
-const REPORT_PAGES: usize = 8;
-const AGREED_MAX: usize = 8;
+const AGREED_MAX: usize = 6;
+const TITLE_MAX: usize = 70;
 const AGREED_FROM: usize = 40;
 const EXPAND_TERMS: usize = 3;
 const EXPAND_FROM: usize = 10;
@@ -43,11 +41,46 @@ struct Level {
     first: usize,
     later: usize,
     budget: Duration,
+    pages: usize,
+    passages: usize,
+    chars: usize,
+    size: usize,
+    tag: &'static str,
 }
 
-const QUICK: Level = Level { rounds: 1, first: 6, later: 0, budget: Duration::from_secs(12) };
-const NORMAL: Level = Level { rounds: 2, first: 8, later: 5, budget: Duration::from_secs(25) };
-const DEEP: Level = Level { rounds: 3, first: 10, later: 6, budget: Duration::from_secs(45) };
+const QUICK: Level = Level {
+    rounds: 1,
+    first: 6,
+    later: 0,
+    budget: Duration::from_secs(12),
+    pages: 3,
+    passages: 2,
+    chars: 150,
+    size: 1600,
+    tag: " quick",
+};
+const NORMAL: Level = Level {
+    rounds: 2,
+    first: 8,
+    later: 5,
+    budget: Duration::from_secs(25),
+    pages: 5,
+    passages: 2,
+    chars: 160,
+    size: 2350,
+    tag: "",
+};
+const DEEP: Level = Level {
+    rounds: 3,
+    first: 10,
+    later: 6,
+    budget: Duration::from_secs(45),
+    pages: 8,
+    passages: 3,
+    chars: 260,
+    size: 6000,
+    tag: " deep",
+};
 
 struct Page {
     url: String,
@@ -86,7 +119,7 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     };
     let site = c.val("site").filter(|s| !s.is_empty());
     let now = local_now();
-    let file = vault(&d.home).join(VAULT_DIR).join(format!("{} {}.md", &now[..10], slug(&queries, site)));
+    let file = vault(&d.home).join(VAULT_DIR).join(format!("{} {}{}.md", &now[..10], slug(&queries, site), level.tag));
     if !c.on("fresh")
         && let Ok(saved) = fs::read_to_string(&file)
         && let Some((_, report)) = saved.split_once(REPORT_MARK)
@@ -103,13 +136,16 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         ));
     }
     let year = now[..4].parse().unwrap_or(2026);
-    let body = report(&found, year, started.elapsed());
     let texts = save_texts(&d.home, &found.pages);
+    let more = format!("\nmore: wisply read <url>, --deep · full texts: {}", texts.display());
+    let saved = format!("\nsaved: vault {VAULT_DIR}/{}", file.file_name().unwrap_or_default().to_string_lossy());
+    let room = level.size.saturating_sub(more.chars().count() + saved.chars().count());
+    let body = report(&found, level, year, started.elapsed(), room);
     let stored = save(&file, &queries, &now, &body);
     let mut out = body;
-    out.push_str(&format!("\nnext: wisply read <url> for a whole page · full texts: {}", texts.display()));
+    out.push_str(&more);
     if stored {
-        out.push_str(&format!("\nsaved: vault {VAULT_DIR}/{}", file.file_name().unwrap_or_default().to_string_lossy()));
+        out.push_str(&saved);
     }
     Ok(out)
 }
@@ -213,7 +249,7 @@ fn search(
                 if found.notes.iter().any(|n| n.starts_with(&said)) {
                     continue;
                 }
-                found.notes.push(format!("{} blocked ({}), skipped for 30 min", e.name, web::head(&why, 40)));
+                found.notes.push(format!("{} blocked ({})", e.name, web::head(&why, 40)));
             }
             Outcome::Failed => {}
         }
@@ -317,7 +353,10 @@ fn one_line(text: &str, n: usize) -> String {
     }
 }
 
-fn report(found: &Found, year: i32, took: Duration) -> String {
+/// The answer: header, then the best `level.pages` sources with quotes cut around the asked words.
+/// Quotes go round by round (first quote of every source, then second ones) while `room` chars last,
+/// so the whole answer stays near the level's size; every source keeps at least one quote.
+fn report(found: &Found, level: &Level, year: i32, took: Duration, room: usize) -> String {
     let (all, scores) = ranked(&found.pages, &found.queries[..found.asked], &found.queries[found.asked..], year);
     let mut best: Vec<(usize, f64)> = (0..found.pages.len())
         .map(|i| {
@@ -328,7 +367,7 @@ fn report(found: &Found, year: i32, took: Duration) -> String {
         .collect();
     best.sort_by(|a, b| b.1.total_cmp(&a.1));
     let asked: Vec<String> = found.queries.iter().take(found.asked).map(|q| format!("\"{q}\"")).collect();
-    let mut out = vec![format!(
+    let mut head = vec![format!(
         "research {} ({} round{}, {} pages, {:.1} s, {})",
         asked.join(" + "),
         found.rounds,
@@ -337,16 +376,17 @@ fn report(found: &Found, year: i32, took: Duration) -> String {
         took.as_secs_f64(),
         found.used.iter().cloned().collect::<Vec<_>>().join(", ")
     )];
-    out.extend(found.notes.iter().map(|n| format!("! {n}")));
-    let mut agreed_from: Vec<(String, &str)> = Vec::new();
-    for (n, (i, _)) in best.iter().take(REPORT_PAGES).enumerate() {
+    if !found.notes.is_empty() {
+        head.push(format!("! {}", found.notes.join("; ")));
+    }
+    let mut sources: Vec<(String, Vec<usize>)> = Vec::new();
+    for (n, (i, _)) in best.iter().take(level.pages).enumerate() {
         let page = &found.pages[*i];
-        let mut meta = vec![engines::host_of(&page.url)];
-        meta.extend(page.date.clone());
+        let mut meta: Vec<String> = page.date.iter().cloned().collect();
         if page.engines > 1 {
             meta.push(format!("{} engines", page.engines));
         }
-        out.push(format!("[{}] {} · {} · {}", n + 1, one_line(&page.title, 80), page.url, meta.join(" · ")));
+        let tail: String = meta.iter().map(|m| format!(" · {m}")).collect();
         let mut own: Vec<(usize, f64)> = all
             .iter()
             .enumerate()
@@ -355,21 +395,90 @@ fn report(found: &Found, year: i32, took: Duration) -> String {
             .filter(|(_, s)| *s > 0.0)
             .collect();
         own.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for (k, _) in own.iter().take(PASSAGES_PER_PAGE) {
-            out.push(format!("    > {}", one_line(&all[*k].text, PASSAGE_CHARS)));
-        }
+        let title = format!("[{}] {} · {}{tail}", n + 1, one_line(&page.title, TITLE_MAX), page.url);
+        sources.push((title, own.iter().take(level.passages).map(|(k, _)| *k).collect()));
     }
     let mut order: Vec<usize> = (0..all.len()).filter(|k| scores[*k] > 0.0).collect();
     order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
-    for k in order.into_iter().take(AGREED_FROM) {
-        agreed_from.push((engines::host_of(&found.pages[all[k].page].url), all[k].text.as_str()));
-    }
+    let agreed_from: Vec<(String, &str)> = order
+        .into_iter()
+        .take(AGREED_FROM)
+        .map(|k| (engines::host_of(&found.pages[all[k].page].url), all[k].text.as_str()))
+        .collect();
     let agreed = rank::agreed(&agreed_from, &query_words(&found.queries[..found.asked]), AGREED_MAX);
-    if !agreed.is_empty() {
+    let agreed = (!agreed.is_empty()).then(|| {
         let list: Vec<String> = agreed.iter().map(|(name, n)| format!("{name} ({n})")).collect();
-        out.push(format!("said by several sources: {}", list.join(", ")));
+        format!("said by several sources: {}", list.join(", "))
+    });
+    let lines = head.iter().chain(sources.iter().map(|(t, _)| t)).chain(agreed.iter());
+    let mut left = room.saturating_sub(lines.map(|l| l.chars().count() + 1).sum());
+    let words = query_words(&found.queries[..found.asked]);
+    let mut quotes: Vec<Vec<String>> = vec![Vec::new(); sources.len()];
+    for round in 0..level.passages {
+        for (s, (_, own)) in sources.iter().enumerate() {
+            let Some(k) = own.get(round) else { continue };
+            let quote = format!("    > {}", focus(&all[*k].text, &words, level.chars));
+            let cost = quote.chars().count() + 1;
+            if round > 0 && cost > left {
+                continue;
+            }
+            left = left.saturating_sub(cost);
+            quotes[s].push(quote);
+        }
     }
+    let mut out = head;
+    for ((title, _), own) in sources.into_iter().zip(quotes) {
+        out.push(title);
+        out.extend(own);
+    }
+    out.extend(agreed);
     out.join("\n")
+}
+
+/// Up to `n` chars of `text` on one line: the stretch with the most asked words, marked with … where cut.
+fn focus(text: &str, words: &[String], n: usize) -> String {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let flat = tokens.join(" ");
+    if flat.chars().count() <= n {
+        return flat;
+    }
+    let hits: Vec<usize> =
+        tokens.iter().map(|t| usize::from(rank::words(t).iter().any(|w| words.contains(w)))).collect();
+    let size: Vec<usize> = tokens.iter().map(|t| t.chars().count() + 1).collect();
+    let room = n.saturating_sub(4);
+    let (mut from, mut best, mut start, mut width, mut score) = (0, 0, 0, 0, 0);
+    for end in 0..tokens.len() {
+        width += size[end];
+        score += hits[end];
+        while width > room + 1 && start < end {
+            width -= size[start];
+            score -= hits[start];
+            start += 1;
+        }
+        if score > best {
+            best = score;
+            from = start;
+        }
+    }
+    let mut out = if from > 0 { String::from("… ") } else { String::new() };
+    let mut used = out.chars().count();
+    let mut next = from;
+    for token in &tokens[from..] {
+        let add = token.chars().count() + usize::from(next > from);
+        if next > from && used + add > n.saturating_sub(2) {
+            break;
+        }
+        if next > from {
+            out.push(' ');
+        }
+        out.push_str(token);
+        used += add;
+        next += 1;
+    }
+    if next < tokens.len() {
+        out.push_str(" …");
+    }
+    out
 }
 
 fn slug(queries: &[String], site: Option<&str>) -> String {
@@ -446,5 +555,22 @@ mod tests {
     fn lines_are_cut() {
         assert_eq!(one_line("a\n  b", 10), "a b");
         assert_eq!(one_line("abcdef", 3), "abc …");
+    }
+
+    #[test]
+    fn quotes_center_on_the_asked_words_and_keep_to_n_chars() {
+        let words = vec!["folia".to_string(), "scheduler".to_string()];
+        assert_eq!(focus("short text", &words, 50), "short text");
+        let text = format!(
+            "{} Folia uses a region scheduler instead of the Bukkit scheduler. {}",
+            "intro ".repeat(30),
+            "tail ".repeat(30)
+        );
+        let quote = focus(&text, &words, 80);
+        assert!(quote.starts_with("… ") && quote.ends_with(" …"), "{quote}");
+        assert!(quote.contains("Folia uses a region scheduler"), "{quote}");
+        assert!(quote.chars().count() <= 80, "{quote}");
+        let plain = focus(&"word ".repeat(40), &words, 30);
+        assert!(!plain.starts_with('…') && plain.ends_with(" …") && plain.chars().count() <= 30, "{plain}");
     }
 }

@@ -1,8 +1,10 @@
+mod aim;
 mod brief;
 mod browsers;
 mod call;
 mod client;
 mod codemode;
+mod credits;
 mod daemon;
 mod filelock;
 mod forge;
@@ -13,6 +15,7 @@ mod hookform;
 mod host;
 mod job;
 mod junk;
+mod kept;
 mod kit;
 #[cfg(windows)]
 mod launch;
@@ -34,6 +37,7 @@ mod readview;
 mod review;
 mod risk;
 mod scout;
+mod search;
 mod setup;
 mod skill;
 mod spawn;
@@ -47,14 +51,20 @@ mod v2;
 mod voice;
 mod waitfor;
 mod waits;
+mod webmark;
+mod webtest;
 
 use std::env;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    spawn::seal_output();
     wisply_proto::pin_home();
     update::path_git();
     let args: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if env::current_exe().is_ok_and(|exe| setup::double_clicked(&exe, &args)) {
+        return setup::from_double_click(&wisply_proto::home());
+    }
     let first = args.first().map(String::as_str).unwrap_or("");
     if let Some(text) = own_help(&args) {
         println!("{text}");
@@ -70,6 +80,7 @@ fn main() -> ExitCode {
             host::serve(&format!("moz-extension://{}", setup::place::GECKO_ID))
         }
         "statusline" => return statusline::run(&args[1..]),
+        "credits" => return credits::run(&args[1..]),
         "version" | "--version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "daemon" if daemon::may_serve() => return daemon::serve(),
         #[cfg(windows)]

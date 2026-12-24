@@ -154,6 +154,11 @@ pub fn names_line(home: &Path, prompt: &str, ctx: &mut Ctx) -> Option<String> {
     contacts::note(home, prompt, &mut ctx.told, now())
 }
 
+/// Every name, nickname and handle of the known people.
+pub fn people_words(home: &Path) -> Vec<String> {
+    contacts::words(home)
+}
+
 pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     if c.name != "go" {
         if discover::wants(c) {

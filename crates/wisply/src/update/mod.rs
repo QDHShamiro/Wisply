@@ -2,7 +2,6 @@ mod apply;
 mod auto;
 mod plugins;
 pub use plugins::{add as add_plugin, codex_dir, drop_added as drop_plugin, files as plugin_files, path_git};
-mod rc;
 mod release;
 mod restart;
 mod state;
@@ -13,7 +12,6 @@ use std::process::ExitCode;
 use serde_json::json;
 
 pub use auto::{Gate, start};
-pub use rc::run as rc_here;
 pub use release::REPO;
 pub(crate) use release::unpack;
 pub use restart::{offer_line, waiting};
