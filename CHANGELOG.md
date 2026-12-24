@@ -18,6 +18,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   works like `watch`. It used to stop with "needs the ref of a video".
 - `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
 - `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
+- Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
+  sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
+- `wisply stop` and the hooks no longer report an error while the daemon is just closing.
 
 ## [6.1.1] - 2026-12-23
 

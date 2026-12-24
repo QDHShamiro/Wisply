@@ -272,7 +272,13 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
     loop {
         match wisply_proto::exchange_once(home, req) {
             Ok(buf) if !buf.is_empty() => return Ok(buf),
-            Ok(_) => return Err("the daemon closed the connection".into()),
+            // On its way out the daemon still takes a call and closes it: that is the same as no daemon.
+            Ok(_) => {
+                return match idle {
+                    Some(text) => Ok(format!("0\0\0{text}").into_bytes()),
+                    None => Err("the daemon closed the connection".into()),
+                };
+            }
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);
                 if !busy && !spawned {
