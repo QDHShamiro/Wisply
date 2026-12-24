@@ -25,6 +25,7 @@ image.workspace = true
 qrcode.workspace = true
 wisply-code.workspace = true
 wisply-core.workspace = true
+wisply-db.workspace = true
 wisply-memory.workspace = true
 wisply-proto.workspace = true
 wisply-squeeze.workspace = true

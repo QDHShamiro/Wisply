@@ -1,4 +1,4 @@
-# Wisply: memory, to-dos and the code map
+# Wisply: memory and to-dos
 
 ## Recall and keep
 - `recall "words"` searches notes, the vault and session notes by words and meaning; notes of the current project rank first, `--all` shows other projects with `[project]`, `recall 42` prints one note in full, `--max n` limits the hits.
@@ -8,12 +8,6 @@
 - `wiki` lists drafts in the vault inbox, `wiki show 1`, `wiki accept|drop 1`.
 - By itself: the session start prints a summary, a prompt can show up to 2 fitting notes of the same project (`Wisply memory may help`), and a session is learned once it has been quiet for 10 minutes or ended.
 - Session coach: once a session has been quiet for 10 minutes Wisply reads its transcript (Claude, Codex) and keeps up to 3 hints for the project (same file read 3x, same error 2x, code edited but never built or tested, big tool outputs). The next start of any AI in that project shows them as `Coach (last session): ...`. `config coach off` stops it.
-
-## Code, before reading many files
-- `code` (overview of the project), `code Name` (find a function or class by name), `code "what it does"` (closest by name, comment, body, commits and meaning, one line per file, also settings, scripts and pages; `--max 20` names more than 8 files), `code callers Name`, `code path From To` (the chain of calls from one function to another, each with file:line), `code body Name`, `code outline file` (Markdown headings, SQL tables and the steps of a workflow too), `code impact [--base main]` (what the changes against HEAD or a base touch). `--project <path>` for another folder; outside any project it uses the last used one and says which.
-- `scout "where/how is X done"` (ask in English, code is) replaces a burst of grep and read calls with one: the code map answers a plain where-question alone, otherwise Wisply searches and a cheap helper (Haiku, or Codex with `--with codex`) picks what answers it: ANSWER, PLACES (`path:12-30 what`), KEY LINES, the code of the first place and who calls it, in about 5 s. Every place and line is checked against the files; what does not match is dropped. A complete answer is kept until one of its files changes and becomes a `code` note. `--fresh` asks again, `--dir d` searches in that folder alone, `--timeout 2m`.
-- `peek a.rs b.rs src/ [--outline] [--head 10]` gives size, lines and advice (`whole`, `parts`, `grep`, `skip`) for all of them in one call. Read `parts` files with offset and limit, leave `skip` files (lock files, build output, binaries).
-- A tool output that Wisply shortened names a ref: `more <ref>` shows it in full, `--lines a-b` or `--grep "word|other"` a part.
 
 ## The local model
 - Store: `~/.wisply/memory/memory.db` (SQLite) on this computer.

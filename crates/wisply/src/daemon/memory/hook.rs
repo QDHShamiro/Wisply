@@ -10,7 +10,7 @@ use wisply_memory::{DRAFTS_MAX, DbResult, Hit, Store, date, day, now, oneline, p
 
 use super::super::ctx::Ctx;
 use super::super::{Daemon, config, routines};
-use super::{LINE, embed, keep, pins, todo_line, todo_list, with_store};
+use super::{LINE, embed, first, keep, pins, todo_line, todo_list, with_store};
 use crate::startrules;
 
 const START_TODOS: usize = 12;
@@ -18,8 +18,8 @@ const START_SESSIONS: usize = 3;
 const START_RULES: usize = 5;
 const START_NOTES: usize = 3;
 const GOAL_NOTES: usize = 5;
-const TITLE_CHARS: usize = 50;
-const NEXT_CHARS: usize = 90;
+pub(super) const TITLE_CHARS: usize = 50;
+pub(super) const NEXT_CHARS: usize = 90;
 const RULE_LINE: usize = 70;
 const NOTE_LINE: usize = 50;
 const NUMBERED_LINE: usize = 40;
@@ -62,7 +62,7 @@ static PATH: LazyLock<Regex> =
 const ANSWER_START: &str =
     "Answers to the user: the result first, then only what they must decide or check. No recap, no offers.";
 
-fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
+pub(super) fn data_text<'a>(data: &'a Value, key: &str) -> &'a str {
     data.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -105,7 +105,10 @@ fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &
     }
 }
 
-pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
+/// How many kept outputs of the session the resume after a compact lists.
+const RESUME_KEPT: usize = 8;
+
+pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if !config::on(&config::load(&d.home), "memory") {
         return Ok(String::new());
     }
@@ -121,6 +124,9 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         return Ok(String::new());
     }
     super::index::session_started();
+    if ["compact", "resume"].contains(&data_text(&data, "source")) {
+        first::settled(ctx);
+    }
     if data_text(&data, "source") == "compact" {
         let handoff = super::handoff::take(&d.home, &sid);
         let told = handoff.as_deref().unwrap_or("");
@@ -134,7 +140,9 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
             None => text,
         }
         .lines()
-        .chain(start_rules(d))
+        .map(str::to_string)
+        .chain(crate::kept::resume_lines(&crate::kept::state(&d.home), &sid, RESUME_KEPT))
+        .chain(start_rules(d).into_iter().map(str::to_string))
         .collect::<Vec<_>>()
         .join(
             "
@@ -146,6 +154,7 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
     let text = with_store(d, |s| if resumed { resume_text(s, &here, &sid) } else { start_text(s, &here, &sid) })?;
     let cleared =
         if data_text(&data, "source") == "clear" { super::handoff::take_cleared(&d.home, &cwd) } else { None };
+    let cleared = cleared.map(|text| first::park(&d.home, &sid, &text));
     let coach = super::coach::line(&d.home, &here);
     let lean = crate::daemon::lean::start_line(&d.home);
     let hinted = !resumed && config::on(&config::load(&d.home), "folder_hint");
@@ -155,19 +164,10 @@ pub fn hook(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         if long { line.split(" | ").next().unwrap_or_default().to_string() } else { line }
     });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
-    let parts: Vec<String> = [
-        cleared,
-        Some(text),
-        folder,
-        coach,
-        lean,
-        rules,
-        crate::update::notice(&d.home),
-        crate::daemon::auto_notice(&d.home),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let parts: Vec<String> = [cleared, Some(text), folder, coach, lean, rules, crate::update::notice(&d.home)]
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(parts.join("\n"))
 }
 
@@ -262,7 +262,7 @@ fn distinct(rows: Vec<(i64, String)>, n: usize) -> Vec<(i64, String)> {
         .collect()
 }
 
-fn todo_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
+pub(super) fn todo_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
     let mut open = s.todos(Some(here).filter(|h| !h.is_empty()), true)?;
     if open.is_empty() {
         return Ok(Vec::new());
@@ -300,9 +300,18 @@ fn header(s: &Store, here: &str, rules_unlisted: bool) -> DbResult<String> {
     ))
 }
 
+/// How many to-dos wait: which of them matter is known with the first message.
+fn todo_count(s: &Store, here: &str) -> DbResult<Vec<String>> {
+    if here.is_empty() {
+        return todo_lines(s, here, true);
+    }
+    let open = s.todos(Some(here), true)?.len();
+    Ok((open > 0).then(|| format!("Open to-dos: {open} (wisply todo)")).into_iter().collect())
+}
+
 /// The newest session by name; an older one matters while something in it is still open. A short text names only
 /// what is still open. `wisply recall` has the rest.
-fn session_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
+pub(super) fn session_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<String>> {
     let mut rows = Vec::new();
     for (i, r) in s.sessions(here, START_SESSIONS)?.into_iter().enumerate() {
         if r.next.is_empty() && (short || i > 0) {
@@ -330,12 +339,10 @@ fn resume_text(s: &mut Store, here: &str, sid: &str) -> DbResult<String> {
 fn start_lines(s: &mut Store, here: &str, short: bool, ids: &mut Vec<i64>) -> DbResult<Vec<String>> {
     let rules = s.titles(here, true, START_RULES)?;
     let mut lines = vec![header(s, here, short && !rules.is_empty())?];
-    lines.extend(todo_lines(s, here, short)?);
-    lines.extend(session_lines(s, here, short)?);
+    lines.extend(todo_count(s, here)?);
     lines.extend(pinned(s, here, short, ids));
     if !short {
         lines.extend(listed("Project rules:", rules, RULE_LINE, ids));
-        lines.extend(listed("Remembered:", s.titles(here, false, START_NOTES)?, NOTE_LINE, ids));
     }
     Ok(lines)
 }
@@ -366,7 +373,7 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn without_paths(text: &str) -> String {
+pub(super) fn without_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     let mut at = 0;
@@ -392,7 +399,7 @@ fn stem(w: &str) -> String {
     w.chars().take(STEM).collect()
 }
 
-fn stems(text: &str) -> HashSet<String> {
+pub(super) fn stems(text: &str) -> HashSet<String> {
     words(text).iter().map(|w| stem(w)).collect()
 }
 
@@ -419,6 +426,8 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     lines.extend(routines::offer(d, ctx, typed));
     if config::on(&config::load(&d.home), "memory") {
         lines.extend(super::super::go::names_line(&d.home, &prompt, ctx));
+        lines.extend(super::heard::note(d, ctx, &prompt));
+        lines.extend(first::note(d, ctx, &data, &prompt));
         let notes = super::projects::hint(ctx, &data, &prompt);
         if !notes.is_empty() {
             lines.push(notes);

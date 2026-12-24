@@ -121,7 +121,7 @@ fn local_link(e: &Value, cfg: &Map<String, Value>) -> Result<Provider, String> {
 
 fn key_of(e: &Value, preset: Option<&Preset>) -> Result<Option<String>, String> {
     let Some(name) = word(e, "key").or_else(|| preset.map(|p| p.key.to_string())) else { return Ok(None) };
-    chat::api_key(&name).map(Some).ok_or(format!("no {name}"))
+    crate::credits::job_key(&name).or_else(|| chat::api_key(&name)).map(Some).ok_or(format!("no {name}"))
 }
 
 fn remote_link(e: &Value, cfg: &Map<String, Value>, name: &str) -> Result<Provider, String> {

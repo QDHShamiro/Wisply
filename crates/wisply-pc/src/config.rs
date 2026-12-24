@@ -72,7 +72,7 @@ impl Default for Config {
             net_busy_mbit: 15,
             pausable: strings(&[
                 "cargo", "rustc", "gradle", "gradlew", "node", "mvn", "javac", "kotlinc", "tsc", "link", "lld-link",
-                "rust-lld", "cl", "python", "python3", "pythonw", "py", "uv", "pip", "curl", "wget", "aria2c", "git",
+                "rust-lld", "cl", "python", "python3", "pythonw", "py", "uv", "pip", "curl", "wget", "aria2c",
                 "yt-dlp", "ffmpeg", "robocopy", "rclone", "7z", "tar",
             ]),
             grow_mb: 800,

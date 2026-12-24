@@ -2,7 +2,7 @@
 //! the first 2 KB, so the next calls look into that file (160 of 207 real cases). Here the model gets a useful part at
 //! once: the start of a text it wanted to read, or the short form of a log, a search or JSON.
 
-use super::{Paths, answer, goes_on, head, held, kept_ref, slashed, top, untouchable};
+use super::{Paths, answer, capped, goes_on, head, held, keep, kept_name, kept_ref, slashed, top, untouchable};
 use serde_json::{Map, Value, json};
 use std::fs::{self, File};
 use std::io::Read;
@@ -24,8 +24,6 @@ const LINE_CHARS: usize = 2000;
 const READ_MAX: u64 = 8_000_000;
 /// Of a bigger file only the start is read.
 const HEAD_BYTES: u64 = 1_000_000;
-/// Folding JSON takes the longest, about 120 ms per MB.
-pub const WAIT: Duration = Duration::from_millis(400);
 
 fn saved_file(event: &Value) -> Option<&str> {
     let reply = &event["tool_response"];
@@ -74,12 +72,27 @@ pub fn reply(event: &mut Value, paths: &Paths, wait: Duration, entry: &mut Map<S
     let kept = untouchable(&cmd).map(|(_, why)| why);
     let wanted = kept.is_some() || kept_ref(&cmd).is_some();
     let text = Arc::new(text);
-    let short = (whole && (!wanted || records(&text)))
+    let mut short = (whole && (!wanted || records(&text)))
         .then(|| squeezed(&text, head::head(&cmd) == "curl", wait))
         .flatten()
-        .filter(|s| s.chars_out <= room && (s.json || !wanted));
+        .filter(|s| s.json || !wanted);
+    let mut rest = None;
+    if let Some(s) = short.as_mut().filter(|s| !s.json) {
+        let name = kept_name(event, &s.plain);
+        if let Some(hint) = capped(s, event, &name, paths, entry) {
+            // A copy with a ref: `wisply more` finds it, and reading it whole counts against the cap.
+            let copy = paths.out.join(format!("{name}.txt"));
+            keep(&paths.out, &copy, &s.plain).ok()?;
+            entry.insert("ref".into(), json!(name));
+            rest = Some((copy, hint));
+        }
+    }
+    let short = short.filter(|s| s.chars_out <= room);
     let view = match &short {
-        Some(s) => top(s, &file) + &s.body,
+        Some(s) => {
+            let (all, hint) = rest.as_ref().map_or((&file, ""), |(copy, hint)| (copy, hint.as_str()));
+            top(s, all) + &s.body + hint
+        }
         None => {
             let room = if kept == Some("listing") { room.min(LIST_CHARS) } else { room };
             let end = if whole && goes_on(&cmd) { END_CHARS.min(room / 4) } else { 0 };

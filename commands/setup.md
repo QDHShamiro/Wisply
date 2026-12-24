@@ -25,12 +25,16 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    several steps is left out where this plugin's session start says it), adds the MCP server to
    every other AI app it finds, runs `doctor --fix` and `doctor ai --fix` and ends with the self-test. Do not repeat
    any of that by hand.
-   Report the lines it prints, at most 12: what it changed, any `FAIL`/`warn` line and the `self-test: N/M passed`
-   line. Tell the user to restart Claude Code once, and that `wisply setup --undo` puts the changed files back.
+   Report the lines it prints, at most 12: what it changed, the lines under `set up besides:`, any `FAIL`/`warn` line
+   and the `self-test: N/M passed` line. Tell the user to restart Claude Code once, and that `wisply setup --undo`
+   takes all of it back.
+   - `phone: open http://...`: give the user that link as it is. It works once, for 10 minutes.
+   - `does the same as Wisply: ...`: ask the user which of them to switch off, one question for all. On yes run the
+     printed `wisply setup --off <names>` with only the picked names. Never switch one off without a yes.
 2. macOS only: if it says Accessibility or Screen Recording is missing, tell the user to allow the terminal app (and
    Brave/Chrome for the browser link) in System Settings > Privacy & Security, then run setup again.
-3. Make Claude Code cheaper. Run `wisply lean` and show its output as it is. It reads the last 14 days of this
-   user's sessions and changes nothing by itself.
+3. Make Claude Code cheaper. Setup has left out what nobody used for 14 days. Run `wisply lean` for the rest and show
+   its output as it is. It reads the last 14 days of this user's sessions and changes nothing by itself.
    - Its line `groups with a setting to change: ...` names the groups that have something to apply. For each of
      them ask the user yes or no, one question per group, and say in one sentence what changes (for `tools`: what
      stops working without them, it stands in brackets behind each one). On yes run `wisply lean apply <group>` and

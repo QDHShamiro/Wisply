@@ -27,6 +27,7 @@ const LEAN: &str = "lean";
 const TEXTS: &str = "texts";
 const ALL: &str = "all";
 const SETTINGS: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, tune::EFFORT, tune::COMPACT];
+const IDLE: [&str; 3] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
 const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|effort|compact|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
@@ -260,6 +261,32 @@ fn apply(home: &Path, seen: &Seen, wanted: &[String]) -> Result<Vec<String>, Str
     Ok(out)
 }
 
+/// How many idle skills, connectors and tools setup took out of every request, by group. Nothing that was used in the
+/// last 14 days is touched; effort and compact size stay the user's choice.
+pub(crate) fn save_idle(home: &Path) -> Result<Vec<(&'static str, usize)>, String> {
+    idle_of(home, &Seen::look(home)?)
+}
+
+fn idle_of(home: &Path, seen: &Seen) -> Result<Vec<(&'static str, usize)>, String> {
+    if seen.sessions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = |state: &State, group: &str| state.applied.iter().filter(|a| a.group == group).count();
+    let before = State::load(home);
+    apply(home, seen, &IDLE.map(str::to_string))?;
+    let after = State::load(home);
+    Ok(IDLE
+        .into_iter()
+        .map(|group| (group, count(&after, group).saturating_sub(count(&before, group))))
+        .filter(|(_, n)| *n > 0)
+        .collect())
+}
+
+/// What lean remembers for its undo; setup copies it with the settings it belongs to.
+pub(crate) fn state_file(home: &Path) -> PathBuf {
+    state::file(home)
+}
+
 fn undo(home: &Path, wanted: &[String]) -> Result<Vec<String>, String> {
     if let Some(bad) = unknown("undo", wanted) {
         return Err(bad);
@@ -451,6 +478,19 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("claude").join("settings.json")).unwrap(), original);
         assert_eq!(State::load(&home), State::default());
         assert_eq!(undo(&home, &[]).unwrap(), ["nothing to undo"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn setup_takes_out_what_is_idle_and_counts_it_once() {
+        let (root, seen) = seen("idle", "{}");
+        let home = root.join("home");
+        assert_eq!(idle_of(&home, &seen).unwrap(), [(plan::SKILLS, 2), (plan::CONNECTORS, 1)]);
+        let seen = reread(seen);
+        assert!(seen.settings.get("effortLevel").is_none() && seen.settings.get("env").is_none());
+        assert!(idle_of(&home, &seen).unwrap().is_empty());
+        let empty = Seen { sessions: Vec::new(), ..seen };
+        assert!(idle_of(&home, &empty).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 

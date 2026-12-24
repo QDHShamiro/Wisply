@@ -25,6 +25,7 @@ const BLOCKED: &[&str] = &[
     "uninstall",
     "codemode",
     "statusline",
+    "credits",
     "hook",
     "ui",
     "update",
@@ -35,7 +36,7 @@ const BLOCKED: &[&str] = &[
 ];
 const OWN: &[&str] = &[
     "more", "peek", "progress", "kit", "skill", "lint", "safe", "review", "analyze", "setup", "pupil", "headless",
-    "doctor", "lean", "auto", "squeeze", "call", "local",
+    "doctor", "lean", "squeeze", "call", "local",
 ];
 const HOLE_OPEN: char = '\u{E000}';
 const HOLE_CLOSE: char = '\u{E001}';

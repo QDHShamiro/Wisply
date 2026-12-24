@@ -1,4 +1,4 @@
-//! The little HTTP the Weiche speaks on 127.0.0.1: read one request, write one answer (plain or chunked).
+//! The little HTTP the old address speaks on 127.0.0.1: read one request, write one answer (plain or chunked).
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -18,11 +18,6 @@ pub struct Request {
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
-
-    /// The path without the query.
-    pub fn path(&self) -> &str {
-        self.target.split('?').next().unwrap_or("")
     }
 }
 
