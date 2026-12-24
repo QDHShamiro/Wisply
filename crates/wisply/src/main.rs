@@ -7,6 +7,7 @@ mod codemode;
 mod credits;
 mod daemon;
 mod filelock;
+mod forge;
 mod goalbrake;
 mod headless;
 mod hook;
@@ -24,6 +25,7 @@ mod local;
 mod mcp;
 mod more;
 mod peek;
+mod permit;
 mod pipe;
 mod prewarn;
 mod proctree;
@@ -50,6 +52,8 @@ mod v2;
 mod voice;
 mod waitfor;
 mod waits;
+mod webmark;
+mod webtest;
 
 use std::env;
 use std::process::ExitCode;
@@ -59,6 +63,9 @@ fn main() -> ExitCode {
     wisply_proto::pin_home();
     update::path_git();
     let args: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if env::current_exe().is_ok_and(|exe| setup::double_clicked(&exe, &args)) {
+        return setup::from_double_click(&wisply_proto::home());
+    }
     let first = args.first().map(String::as_str).unwrap_or("");
     if let Some(text) = own_help(&args) {
         println!("{text}");
@@ -68,6 +75,7 @@ fn main() -> ExitCode {
         "mcp" => mcp::serve(args.iter().any(|a| a == "--plugin")),
         "host" => host::serve(args.get(1).map(String::as_str).unwrap_or("")),
         "hook" if args.get(1).is_some_and(|a| a == "post") => hook::post(),
+        "hook" if args.get(1).is_some_and(|a| a == "permission") => return permit::run(&wisply_proto::home()),
         origin if origin.starts_with("chrome-extension://") => host::serve(origin),
         // Firefox starts the host with the host file and the add-on id.
         file if file.ends_with(".json") && args.get(1).is_some_and(|id| id == setup::place::GECKO_ID) => {

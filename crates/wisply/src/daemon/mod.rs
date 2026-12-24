@@ -234,6 +234,7 @@ pub use memory::bench::run as memory_bench;
 #[cfg(windows)]
 pub use memory::chat::api_key;
 pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
+pub(crate) use routines::{argv_of as step_argv, step_line, transient};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
 pub use web::{browser_exe, installed_browsers, no_screen};
@@ -302,6 +303,7 @@ pub fn serve() -> ExitCode {
     web::rest_windowless(&d);
     servers::start(d.home.clone());
     skillsync::start(d.home.clone());
+    memory::smart::start(d.home.clone());
     start_update(&d);
     let mut sessions = Some(sessions);
     let mut senders = Vec::with_capacity(LANES.len());
@@ -363,6 +365,13 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     // Not a command of anyone: it comes every few seconds and must not keep the daemon looking busy.
     if name == "statusline" && fast {
         let line = crate::statusline::drawn(&d.home, &msg.argv[1..]);
+        let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
+        let _ = link.send(&reply.encode());
+        return;
+    }
+    // The hook that waits for an answer from the phone, for hours if need be: it does not keep the daemon busy either.
+    if name == "hook" && fast && msg.argv.get(1).is_some_and(|w| w.starts_with("permission-")) {
+        let line = agents::permit(&d.home, &msg.argv[1..]);
         let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
         let _ = link.send(&reply.encode());
         return;

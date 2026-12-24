@@ -72,6 +72,13 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
         !e && o.starts_with("ok after 1 reload")
     });
     r.step("close count tab", &["close"], ok);
+    srv.visits.store(0, Ordering::SeqCst);
+    r.step("page that may be kept", &["open", &at("kept"), "--new"], |o, e| !e && o.contains("Kept"));
+    r.step("open --uncached", &["open", &at("kept"), "--uncached"], |o, e| !e && o.contains("Kept"));
+    r.step("page and script came anew", &["js", "document.body.innerText"], |o, e| {
+        !e && o.contains("Page ") && o.contains("script ") && !o.contains("Page 1,") && !o.contains("script 2.")
+    });
+    r.step("close kept tab", &["close"], ok);
     r.step("finder page", &["open", &at("finder"), "--new"], |o, e| !e && o.contains("Finder"));
     let got = r.step("search learns the URL", &["search", "wisply"], |o, e| !e && has(OWN_SEARCH, o));
     if !has(OWN_SEARCH, &got) {
@@ -97,6 +104,9 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.step("net lists it", &["net"], |o, e| !e && has(r"n1 GET 127\.0\.0\.1:\d+/api/items \(json \d+ KB\)", o));
     r.step("net shows its shape", &["net", "1"], |o, e| {
         !e && o.contains("items[] (40) {id: 0") && o.contains("total: 40")
+    });
+    r.step("next page counts anew", &["open", &at("quiet")], |o, e| {
+        !e && o.contains("text: Only text here") && !o.contains("data: ")
     });
     r.step("webmcp tools", &["tools"], |o, e| !e && (o.contains("no WebMCP tools") || o.contains('(')));
     r.step("close data tab", &["close"], ok);

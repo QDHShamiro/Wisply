@@ -34,6 +34,10 @@ const ICONS: Record<string, string> = {
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4-4",
   dark: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z",
   light: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  asks: "M4 5h16v11H9l-5 4zM12 8v3M12 13.2v.1",
+  screen: "M3 5h18v11H3zM8 20h8M12 16v4",
+  files: "M6 3h8l4 4v14H6zM14 3v4h4",
+  mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
   glass: "M5 4h14l-1.5 16h-11zM6 9h12",
 };
 

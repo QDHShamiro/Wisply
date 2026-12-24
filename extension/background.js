@@ -112,6 +112,7 @@ async function open(a, tab) {
 // page makes while it loads. An empty page of its own goes first there.
 const EMPTY_PAGE = "data:text/html,";
 let sleepy = false;
+const UNCACHED_MS = 500;
 
 async function attachAwake(tabId) {
   const blank = await chrome.tabs.get(tabId).then((t) => (t.pendingUrl || t.url || "about:blank") === "about:blank", () => false);
@@ -132,6 +133,11 @@ async function openTab(a, tab) {
   a.tabId = tabId;
   lap("tab");
   await attachAwake(tabId).catch(() => {});
+  // Holds for the whole tab as long as the debugger is on it. A tab without a page may stay silent, so nobody waits long.
+  if (a.uncached && C.CDP) {
+    const off = C.send(tabId, "Network.setCacheDisabled", { cacheDisabled: true }).catch(() => {});
+    await Promise.race([off, T.sleep(UNCACHED_MS)]);
+  }
   lap("attach");
   const went = performance.now();
   const going = T.navigate(tabId, a.url, LOAD_MS, LOADING_WAIT_MS);
@@ -145,6 +151,11 @@ async function openTab(a, tab) {
       const t = await chrome.tabs.get(tabId);
       return header(tabId, { title: t.title, url: t.url }) + "\n" + e.message;
     }
+  }
+  if (a.uncached && !C.CDP) {
+    const again = T.watchNav(tabId);
+    await chrome.tabs.reload(tabId, { bypassCache: true });
+    await again.wait(3000, LOAD_MS, LOADING_WAIT_MS);
   }
   lap("load");
   const calm = await calmOnOpen(tabId, performance.now() - went);
