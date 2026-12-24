@@ -66,14 +66,16 @@ tuning. The 7.0 build was made shortly before the release; what went in after it
 | Cost at list prices | $0.0043 | **$0.0034** | **−20%** (−26 to −14) |
 | Right answers | 52 of 54 | 54 of 54 | too few to prove a difference |
 
-Almost all of it comes from the new setup. It takes 16 built-in tools of Claude Code out of every request when nobody
-used them for 14 days (Jupyter notebooks, worktrees, claude.ai pages and others), and of the skills that come with
-Claude Code and were not used either it leaves only the names. The runs had both off, like on a computer with two weeks
-of chats that never needed them. An earlier series on the same tasks shows the steps one by one: with everything left in,
-7.0 needs as many tokens as 6.1 (−1%, −10 to +8). With only the tools out it needs 27% fewer (−34 to −19), but costs the
-same (+3%, −5 to +12), because the tokens saved are the cheap ones that Claude reads from its cache.
-Time is not in the table. 7.0 ran while the computer was busy with large builds and took longer there, 6.1 ran after
-them, so the two times cannot be compared.
+Almost all of it comes from the new setup. It takes built-in tools of Claude Code out of every request when nobody used
+them for 14 days (Jupyter notebooks, worktrees, claude.ai pages and others, up to 16; in these runs it was 9 of 29),
+and of the skills that come with Claude Code and were not used either it leaves only the names. The runs had both off,
+like on a computer with two weeks of chats that never needed them. An earlier series on the same tasks shows the steps
+one by one: with everything left in, 7.0 needs as many tokens as 6.1 (−1%, −10 to +8). With only the tools out it needs
+27% fewer (−34 to −19), but costs the same (+3%, −5 to +12), because the tokens saved are the cheap ones that Claude
+reads from its cache.
+
+Time is not in the table: the versions did not run in turn. 7.0 ran while the computer was busy with large builds and
+took longer there, 6.1 ran after them, so the two times cannot be compared.
 
 ### One program instead of a stack of plugins
 
