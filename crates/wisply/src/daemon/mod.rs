@@ -352,6 +352,13 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         let _ = link.send(&reply.encode());
         return;
     }
+    // The hook that waits for an answer from the phone, for hours if need be: it does not keep the daemon busy either.
+    if name == "hook" && fast && msg.argv.get(1).is_some_and(|w| w.starts_with("permission-")) {
+        let line = agents::permit(&d.home, &msg.argv[1..]);
+        let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
+        let _ = link.send(&reply.encode());
+        return;
+    }
     let _busy = Busy::new(d);
     let res = if name == "abort" {
         d.abort_all(lanes);

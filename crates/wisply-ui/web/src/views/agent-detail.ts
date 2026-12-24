@@ -5,7 +5,9 @@ import { type Agent, type Detail, clock, modelLabel, say, show, stop, tokens } f
 const TAIL_MS = 2500;
 const ARM_MS = 4000;
 
-export function detail(agent: Agent, onClose: () => void): { el: HTMLElement; close: () => void } {
+export type Extras = (input: HTMLInputElement, note: HTMLElement, text: () => string) => HTMLElement[];
+
+export function detail(agent: Agent, onClose: () => void, extras?: Extras): { el: HTMLElement; close: () => void } {
   const out = h("div", { class: "ag-out", tabindex: "0" });
   const meta = h("div", { class: "ag-meta" });
   const note = h("div", { class: "ag-note" });
@@ -114,6 +116,7 @@ export function detail(agent: Agent, onClose: () => void): { el: HTMLElement; cl
     out,
     result,
     h("div", { class: "row ag-send" }, input, send),
+    extras ? h("div", { class: "ph-extras" }, ...extras(input, note, () => (result.hidden ? last.slice(-3).join("\n") : (result.textContent ?? "")))) : null,
     note,
   );
   out.append(h("div", { class: "ag-line skel-line" }, T.agents.noOutput));

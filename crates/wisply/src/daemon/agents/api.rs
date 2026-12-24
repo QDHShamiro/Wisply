@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -7,10 +7,12 @@ use wisply_core::Fail;
 use super::auth::{Auth, PairError, Verdict};
 use super::board::safe_id;
 use super::extra;
+use super::files;
 use super::model::{Row, Status};
 use super::plan;
 use super::remote::{self, Input, Shot};
-use super::tasks::{self, Start};
+use super::speech;
+use super::tasks::{self, Answer, Start};
 
 pub const BODY_MAX: usize = 16 * 1024;
 const REPLY_MAX: usize = 4000;
@@ -30,10 +32,14 @@ pub trait Backend: Send + Sync {
     fn asks(&self) -> Vec<Value> {
         Vec::new()
     }
-    fn answer(&self, _: &str, _: &str) -> Result<Value, Fail> {
-        Err(Fail::new("no such question"))
+    /// The code of the refusal: 404 without such an open question, 409 for one that is already past.
+    fn answer(&self, _: &str, _: &Answer) -> Result<Value, u16> {
+        Err(404)
     }
     fn screen(&self, _: u32) -> Option<Shot> {
+        None
+    }
+    fn cursor(&self) -> Option<(f64, f64)> {
         None
     }
     fn input(&self, _: &Input) -> Result<(), Fail> {
@@ -51,6 +57,14 @@ pub trait Backend: Send + Sync {
     fn todos(&self) -> Vec<Value> {
         Vec::new()
     }
+    /// The user's own folders the phone may look into, the one for files from the phone first.
+    fn folders(&self) -> Vec<(String, PathBuf)> {
+        Vec::new()
+    }
+    fn received(&self, _: &Path) {}
+    fn speech(&self, _: &Path, _: Option<&str>) -> Result<String, Fail> {
+        Err(Fail::new("no speech-to-text here"))
+    }
 }
 
 pub struct Api {
@@ -59,9 +73,15 @@ pub struct Api {
     pub backend: Box<dyn Backend>,
 }
 
+pub type Work = Box<dyn FnOnce(&Api) -> Value + Send>;
+
 pub enum Reply {
     Json(u16, Value),
     Stream(u64),
+    /// A part of a file and the size of the whole one.
+    Bytes(Vec<u8>, u64),
+    /// Takes longer than a relay waits for a first word.
+    Slow(Work),
 }
 
 pub fn fail(code: u16, word: &str) -> Reply {
@@ -126,6 +146,8 @@ impl Api {
             ("POST", ["v1", "asks", id, "answer"]) => self.answer(id, body),
             (m, p) => remote::route(self, m, p, query, body)
                 .or_else(|| plan::route(self, m, p, query, body))
+                .or_else(|| files::route(self, m, p, query, body))
+                .or_else(|| speech::route(self, m, p, query, body))
                 .unwrap_or_else(|| fail(404, "not found")),
         }
     }
@@ -146,10 +168,11 @@ impl Api {
         if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return fail(404, "not found");
         }
-        let Some(text) = tasks::parse_answer(body) else { return fail(400, "answer needed") };
-        match self.backend.answer(id, &text) {
+        let Some(answer) = tasks::parse_answer(body) else { return fail(400, "answer needed") };
+        match self.backend.answer(id, &answer) {
             Ok(v) => Reply::Json(200, v),
-            Err(_) => fail(404, "no open question"),
+            Err(409) => fail(409, "already answered"),
+            Err(code) => fail(code, "no open question"),
         }
     }
 
@@ -206,6 +229,7 @@ pub mod fake {
     #[derive(Default)]
     pub struct Fake {
         pub calls: Mutex<Vec<String>>,
+        pub folders: Vec<(String, PathBuf)>,
     }
 
     pub fn row(id: &str, status: Status) -> Row {
@@ -255,12 +279,15 @@ pub mod fake {
             Ok(())
         }
 
-        fn answer(&self, id: &str, text: &str) -> Result<Value, Fail> {
+        fn answer(&self, id: &str, a: &Answer) -> Result<Value, u16> {
             if id != "q1" {
-                return Err(Fail::new("no"));
+                return Err(404);
             }
-            self.calls.lock().unwrap().push(format!("answer {id} {text}"));
-            Ok(json!({"id": id, "answer": text}))
+            if a.step.is_some_and(|s| s != 0) {
+                return Err(409);
+            }
+            self.calls.lock().unwrap().push(format!("answer {id} {}", a.text));
+            Ok(json!({"id": id, "answer": a.text}))
         }
 
         fn screen(&self, width: u32) -> Option<Shot> {
@@ -283,6 +310,15 @@ pub mod fake {
 
         fn todos(&self) -> Vec<Value> {
             vec![json!({"id": 7, "project": "p", "task": "Mathe lernen", "priority": "high", "status": "open"})]
+        }
+
+        fn folders(&self) -> Vec<(String, PathBuf)> {
+            self.folders.clone()
+        }
+
+        fn speech(&self, file: &Path, lang: Option<&str>) -> Result<String, Fail> {
+            let heard = std::fs::read_to_string(file).unwrap();
+            if heard == "game" { Err(Fail::new("paused")) } else { Ok(format!("{heard} {}", lang.unwrap_or("?"))) }
         }
 
         fn status(&self) -> Value {
@@ -315,7 +351,7 @@ mod tests {
     fn code_of(r: Reply) -> u16 {
         match r {
             Reply::Json(c, _) => c,
-            Reply::Stream(_) => 200,
+            _ => 200,
         }
     }
 
@@ -398,6 +434,7 @@ mod tests {
         assert_eq!(go("/v1/agents", r#"{"dir":"C:/Windows","text":"bau es"}"#), 403);
         assert_eq!(go("/v1/agents", r#"{"dir":"E:/known","text":""}"#), 400);
         assert_eq!(go("/v1/asks/q1/answer", r#"{"answer":"ja"}"#), 200);
+        assert_eq!(go("/v1/asks/q1/answer", r#"{"answer":"ja","step":1}"#), 409);
         assert_eq!(go("/v1/asks/q2/answer", r#"{"answer":"ja"}"#), 404);
         assert_eq!(go("/v1/asks/q..1/answer", r#"{"answer":"ja"}"#), 404);
         assert_eq!(code_of(api.handle("GET", "/v1/projects", h, None, "p", b"")), 200);
@@ -421,6 +458,9 @@ mod tests {
         let Reply::Json(200, shot) = api.handle("GET", "/v1/screen?w=640", h, None, "p", b"") else { panic!() };
         assert_eq!(shot["jpeg"], "AAACgA==");
         assert_eq!(shot["h"], 320);
+        let again = format!("/v1/screen?w=640&seen={}", shot["hash"].as_str().unwrap());
+        let Reply::Json(200, same) = api.handle("GET", &again, h, None, "p", b"") else { panic!() };
+        assert_eq!(same, json!({"same": true, "hash": shot["hash"], "at": null}));
         let Reply::Json(200, list) = api.handle("GET", "/v1/actions", h, None, "p", b"") else { panic!() };
         assert_eq!(list["apps"], json!(["Brave"]));
         assert_eq!(code_of(api.handle("GET", "/v1/screen", None, None, "p", b"")), 401);

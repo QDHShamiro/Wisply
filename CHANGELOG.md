@@ -58,6 +58,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
+- The phone page does what needed the app so far, in the browser of any phone: `wisply mobile pair` prints the link.
+  - Permissions and questions of Claude Code show up on the phone with the exact command or change. Allow, always allow,
+    deny with a word on what to do instead, or pick an answer. The dialog on the PC stays usable and whoever answers
+    first wins (`wisply config phone_permit off` turns it off).
+  - The screen of the PC with tap, drag, scroll and zoom, a touchpad, a keyboard, and lock, volume and media buttons.
+  - Files both ways, up to 1 GB, going on after a gap in the connection: your own folders and projects, without hidden
+    and secret files.
+  - Speak instead of typing: the PC writes it down, you send it. Answers can be read aloud.
+  - A new task in one of your projects.
 
 ### Changed
 
