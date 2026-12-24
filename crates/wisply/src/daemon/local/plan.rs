@@ -1,3 +1,4 @@
+use super::super::game::is_film;
 use super::Kind;
 
 pub const FLIGHT_MAX_S: f64 = 180.0;
@@ -67,7 +68,7 @@ pub fn budget(limit_mb: u64, running: &[Live], want: Kind, expect_mb: u64) -> Bu
 }
 
 pub fn gaming(mode: &str, playing: &str) -> bool {
-    mode != "allow" && !playing.is_empty()
+    mode != "allow" && !playing.is_empty() && !is_film(playing)
 }
 
 pub fn idle_of(kind: Kind, idle_s: u64) -> u64 {
@@ -213,6 +214,8 @@ mod tests {
         assert!(gaming("pause", "javaw.exe"));
         assert!(!gaming("pause", ""));
         assert!(!gaming("allow", "javaw.exe"));
+        assert!(!gaming("pause", "fullscreen brave.exe"));
+        assert!(gaming("pause", "fullscreen hades.exe"));
         assert_eq!(priority(Kind::Llm, "allow", "javaw.exe"), Prio::Idle);
         assert_eq!(priority(Kind::Llm, "allow", ""), Prio::Low);
         assert_eq!(priority(Kind::Llm, "pause", ""), Prio::Low);
