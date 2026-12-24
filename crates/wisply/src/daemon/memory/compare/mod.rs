@@ -79,7 +79,7 @@ fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
     cmd.args(["-p", "--model", MODEL, "--output-format", "stream-json", "--verbose", "--setting-sources", "project"])
         .args(["--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"])
         .args(["--max-budget-usd", BUDGET, "--tools", TOOLS, "--allowedTools", TOOLS]);
-    helper::clean_env(home, &mut cmd, DIR);
+    helper::clean_env(&mut cmd, DIR);
     cmd.envs(NO_RULES.map(|name| (name, "1")));
     if with {
         cmd.args(["--append-system-prompt", WITH]);
