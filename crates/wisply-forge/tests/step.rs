@@ -37,15 +37,15 @@ fn mesh_volume(m: &Model) -> f64 {
     v / 6.0
 }
 
-/// The mesh lies inside the exact shape (circles are polygons, sharp boxes get a small bevel), so
-/// the file may be bigger by `tol` but never smaller.
-fn same_box(name: &str, m: &Model, c: &Check, tol: f64) {
+/// Sizes that differ by more than `tol`. The mesh is no exact measure: circles are polygons, sharp
+/// boxes get a small bevel, and the grid mesh of a cut part bulges a little at the edges of a hole.
+fn other_size(m: &Model, c: &Check, tol: f64) -> Option<String> {
     let s = m.bounds.size();
-    for (k, want) in [s.x, s.z, s.y].into_iter().enumerate() {
-        let (got, want) = (c.max[k] - c.min[k], want as f64 * 1000.0);
-        let ok = got >= want - 0.1 && got <= want * (1.0 + tol) + 0.1;
-        assert!(ok, "{name}: size {k} is {got} mm, mesh {want} mm");
-    }
+    let far = [s.x, s.z, s.y].into_iter().enumerate().filter_map(|(k, mesh)| {
+        let (file, mesh) = (c.max[k] - c.min[k], mesh as f64 * 1000.0);
+        ((file - mesh).abs() > mesh * tol + 0.1).then(|| format!("size {k} is {file} mm, mesh {mesh} mm"))
+    });
+    far.reduce(|a, b| a + ", " + &b)
 }
 
 /// The same scene with 96 corners per circle: the game mesh of a thin capsule is up to 10 % smaller
@@ -75,7 +75,7 @@ fn every_example_is_a_clean_step_file() {
         assert!(c.parts.iter().eq(parts), "{name}: parts {:?}", c.parts);
         assert_eq!(c.open, 0, "{name}: open surfaces");
         assert!(c.colors >= c.solids, "{name}: a solid has no colour");
-        same_box(&name, &m, &c, 0.004);
+        assert_eq!(other_size(&m, &c, 0.004), None, "{name}");
         // 3.5 %: the tube of a thin torus still has only 8 sides, a tenth less than a round one
         let v = fine_volume(&m);
         assert!((c.volume - v).abs() < 0.035 * v, "{name}: volume {} mm3, mesh {v} mm3", c.volume);
@@ -167,7 +167,7 @@ fn shapes_keep_their_exact_surfaces() {
                 c.faces, c.volume, c.problems
             ));
         }
-        same_box(line, &m, &c, 0.02);
+        bad.extend(other_size(&m, &c, 0.02).map(|e| format!("{line}: {e}")));
     }
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
@@ -207,7 +207,7 @@ fn hard_cases_are_still_solid() {
         let m = model(line, &format!("model t\npart a mat=red\n  {line}\n"));
         let c = read(line, &m);
         assert_eq!(c.open, 0, "{line}");
-        same_box(line, &m, &c, 0.01);
+        assert_eq!(other_size(&m, &c, 0.01), None, "{line}");
         let v = mesh_volume(&m);
         assert!((c.volume / v - 1.0).abs() < 0.03, "{line}: volume {} mm3, mesh {v} mm3", c.volume);
     }
