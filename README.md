@@ -467,7 +467,7 @@ its share of the cost:
 ```
 wisply lean spent            # where your tokens went, helpers included (or: spent 3 for three days)
 wisply lean                  # read-only: what could go, and what it costs you now
-wisply lean apply skills     # one group: skills, connectors, tools, effort, compact, texts, or all
+wisply lean apply skills     # one group: skills, connectors, tools, helpers, memory, effort, compact, texts, or all
 wisply lean undo             # every key back to its old value (or: undo skills)
 wisply lean check            # CLAUDE.md, MEMORY.md and own skills that are too long
 wisply lean report           # after a week: start load and cost per request, before and after
@@ -481,6 +481,11 @@ wisply lean report           # after a week: start load and cost per request, be
   their text every time, up to 2.3k tokens each; on Windows the PowerShell tool alone is about 4.9k. The ones you never
   called go to `permissions.deny` (PowerShell: its own switch, Bash stays), each named with what stops working without
   it. Core tools like Read, Edit, Bash or Agent are never on that list.
+- **helpers**: Claude Code also describes every kind of helper (subagent) it can start, about 800 tokens for the three
+  that few people use: `web-fetch`, `Plan` and `statusline-setup`. The ones you never started go to `permissions.deny`.
+  `Explore`, `general-purpose` and your own helpers stay.
+- **memory**: Claude Code explains its own note files in every request, about 890 tokens, also when there is no note.
+  While no project has one and Wisply's memory is on, `autoMemoryEnabled` goes off.
 - **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
 - **texts**: `apply texts` saves the long files first, so a rewrite can be undone.
