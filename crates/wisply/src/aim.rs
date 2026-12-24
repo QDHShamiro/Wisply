@@ -20,7 +20,7 @@ fn transcript(event: &Value) -> Option<PathBuf> {
     own.is_file().then_some(own)
 }
 
-fn tail(path: &Path) -> Option<String> {
+pub(crate) fn tail(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let from = file.metadata().ok()?.len().saturating_sub(TAIL);
     file.seek(SeekFrom::Start(from)).ok()?;

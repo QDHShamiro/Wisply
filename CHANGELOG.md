@@ -13,7 +13,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 
-- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `load 2.1s`.
+- `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
+  make that cheaper; before, `wisply lean` only named the number.
+- A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
+  paid again. The command runs on in the background.
+- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
 
 ### Changed
 
