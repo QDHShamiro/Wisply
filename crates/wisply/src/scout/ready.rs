@@ -81,7 +81,9 @@ impl Role {
 
 fn counts(name: &str) -> bool {
     let name = name.to_uppercase();
-    SIGN_IN.iter().any(|start| name.starts_with(start)) || SIGN_IN_ONE.contains(&name.as_str())
+    // Claude Code sets `CLAUDE_CODE_USE_POWERSHELL_TOOL` for the shells it starts; that is no service like Bedrock.
+    let service = !name.ends_with("_TOOL") && SIGN_IN.iter().any(|start| name.starts_with(start));
+    service || SIGN_IN_ONE.contains(&name.as_str())
 }
 
 /// The program and the sign-in as one number. The daemon was started by somebody else at some other time, and a helper
@@ -490,6 +492,7 @@ mod tests {
         };
         let plain = key(&[]);
         assert_eq!(plain, key(&[("PATH", "/bin"), ("CLAUDECODE", "1"), ("ANTHROPIC_API_KEY", "")]));
+        assert_eq!(plain, key(&[("CLAUDE_CODE_USE_POWERSHELL_TOOL", "1")]), "every session has it");
         assert_ne!(plain, key(&[("ANTHROPIC_API_KEY", "a")]));
         assert_ne!(key(&[("ANTHROPIC_API_KEY", "a")]), key(&[("ANTHROPIC_API_KEY", "b")]));
         assert_ne!(plain, key(&[("https_proxy", "http://localhost:1")]));
