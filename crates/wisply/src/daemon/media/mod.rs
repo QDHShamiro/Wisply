@@ -35,10 +35,18 @@ const ASK_WAIT: Duration = Duration::from_secs(300);
 const LONG_WAIT: Duration = Duration::from_secs(4 * 3600);
 const LINK_WAIT: Duration = Duration::from_secs(3600);
 
+/// Whether the user wants no recording to leave this PC (`wisply config audio local`).
+pub(crate) fn stays_here(home: &Path) -> bool {
+    config::text(&config::load(home), "audio") == "local"
+}
+
 /// What is said in a short recording. The folder it lies in takes the smaller copy for the speech model.
 pub(crate) fn said(home: &Path, file: &Path, lang: Option<&str>) -> Result<String, Fail> {
     let small = listen::shrink(home, file, file.parent().unwrap_or(home));
-    let heard = listen::transcribe(home, &small, lang, false)?;
+    let heard = listen::transcribe(home, &small, lang, stays_here(home)).map_err(|e| match e.hint.as_deref() {
+        Some(listen::NO_ASR) => Fail::hint(e.msg, "once on the PC: wisply local get --only asr"),
+        _ => e,
+    })?;
     let words = heard.segs.iter().map(|(_, text)| text.trim()).collect::<Vec<_>>().join(" ");
     if words.trim().is_empty() { Err(Fail::new("no words heard")) } else { Ok(words.trim().to_string()) }
 }
@@ -143,7 +151,7 @@ fn question(c: &Call) -> Option<String> {
 }
 
 fn local_audio(d: &Daemon, c: &Call) -> bool {
-    c.on("local") || config::text(&config::load(&d.home), "audio") == "local"
+    c.on("local") || stays_here(&d.home)
 }
 
 fn lang(c: &Call) -> Option<String> {

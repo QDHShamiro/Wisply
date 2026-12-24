@@ -59,7 +59,7 @@ impl Backend for Live {
     }
 
     fn projects(&self) -> Vec<Value> {
-        let rows = board::snapshot(false).unwrap_or_default();
+        let rows = board::known();
         let cfg = config::load(&self.home);
         let mut roots: Vec<String> = config::text(&cfg, "phone_roots").split(',').map(str::to_string).collect();
         if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
@@ -200,6 +200,8 @@ pub fn ensure(home: &Path) -> Result<Vec<String>, String> {
     let list = server.addrs.iter().map(ToString::to_string).collect();
     *slot = Some(server);
     relay::start(home, port(home));
+    // So the folders of the sessions are there when the phone asks for its first list.
+    let _ = board::known();
     Ok(list)
 }
 

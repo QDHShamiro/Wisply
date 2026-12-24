@@ -2,6 +2,7 @@
 //! Pictures) and the projects, never the whole disk, and nothing hidden or secret. What it sends goes to
 //! `Downloads/Wisply` unless it names one of these folders, and never over a file that is there already.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -82,30 +83,45 @@ fn user_home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-fn places(api: &Api) -> Vec<Place> {
-    let own = api.backend.folders().into_iter().map(|(name, dir)| Place { name, dir, project: false });
-    let projects = api.backend.projects().into_iter().filter_map(|p| {
-        Some(Place { name: p["name"].as_str()?.to_string(), dir: PathBuf::from(p["dir"].as_str()?), project: true })
-    });
-    let home = user_home().and_then(|h| fs::canonicalize(h).ok()).map(|h| norm(&h)).unwrap_or_default();
-    let wisply = wisply_dir(api);
-    let mut seen: Vec<String> = Vec::new();
-    own.chain(projects)
-        .filter_map(|p| Some(Place { dir: fs::canonicalize(&p.dir).ok().filter(|d| d.is_dir())?, ..p }))
-        .filter(|p| {
-            let key = norm(&p.dir);
-            let whole = key.len() < 3 || inside(&home, &key) || inside(&wisply, &key) || inside(&key, &wisply);
-            let fresh = !whole && !seen.contains(&key);
-            if fresh {
-                seen.push(key);
-            }
-            fresh
-        })
-        .collect()
+/// What stays closed whatever is asked for: the whole home, the whole disk and the folder Wisply keeps its own data in.
+struct Limits {
+    home: String,
+    wisply: String,
 }
 
-fn wisply_dir(api: &Api) -> String {
-    norm(&fs::canonicalize(&api.home).unwrap_or_else(|_| api.home.clone()))
+impl Limits {
+    fn of(api: &Api) -> Limits {
+        let real = |dir: PathBuf| norm(&fs::canonicalize(&dir).unwrap_or(dir));
+        Limits { home: user_home().map(real).unwrap_or_default(), wisply: real(api.home.clone()) }
+    }
+
+    fn root(&self, dir: &Path) -> Option<PathBuf> {
+        let dir = fs::canonicalize(dir).ok().filter(|d| d.is_dir())?;
+        let key = norm(&dir);
+        let whole =
+            key.len() < 3 || inside(&self.home, &key) || inside(&self.wisply, &key) || inside(&key, &self.wisply);
+        (!whole).then_some(dir)
+    }
+}
+
+fn own(api: &Api) -> impl Iterator<Item = Place> {
+    api.backend.folders().into_iter().map(|(name, dir)| Place { name, dir, project: false })
+}
+
+fn projects(api: &Api) -> impl Iterator<Item = Place> {
+    api.backend.projects().into_iter().filter_map(|p| {
+        Some(Place { name: p["name"].as_str()?.to_string(), dir: PathBuf::from(p["dir"].as_str()?), project: true })
+    })
+}
+
+fn places(api: &Api) -> Vec<Place> {
+    let limits = Limits::of(api);
+    let mut seen = HashSet::new();
+    own(api)
+        .chain(projects(api))
+        .filter_map(|p| Some(Place { dir: limits.root(&p.dir)?, ..p }))
+        .filter(|p| seen.insert(norm(&p.dir)))
+        .collect()
 }
 
 fn private(name: &str) -> bool {
@@ -128,11 +144,16 @@ fn hidden(_: &fs::Metadata) -> bool {
 /// The real path when the phone may see it. Links are followed first, so none leads out of the folders.
 fn find(api: &Api, raw: &str) -> Option<PathBuf> {
     let real = fs::canonicalize(raw).ok()?;
-    let path = norm(&real);
-    let roots = places(api).into_iter().map(|p| norm(&p.dir)).filter(|root| inside(&path, root));
-    let root = roots.max_by_key(String::len)?;
-    let clean = !path[root.len()..].split('/').any(|part| !part.is_empty() && private(part));
-    (clean && !inside(&path, &wisply_dir(api))).then_some(real)
+    let (path, limits) = (norm(&real), Limits::of(api));
+    if inside(&path, &limits.wisply) {
+        return None;
+    }
+    let opens = |p: Place| {
+        let Some(root) = limits.root(&p.dir).map(|r| norm(&r)).filter(|r| inside(&path, r)) else { return false };
+        !path[root.len()..].split('/').any(|part| !part.is_empty() && private(part))
+    };
+    // The projects are many folders to look at, so the user's own four come first.
+    (own(api).any(opens) || projects(api).any(opens)).then_some(real)
 }
 
 fn list(api: &Api, dir: &str) -> Reply {
@@ -270,7 +291,8 @@ fn target(api: &Api, dir: Option<&str>) -> Option<PathBuf> {
     if let Some(dir) = dir {
         return find(api, dir).filter(|d| d.is_dir());
     }
-    let own = places(api).into_iter().find(|p| !p.project)?.dir.join(OWN);
+    let limits = Limits::of(api);
+    let own = own(api).find_map(|p| limits.root(&p.dir))?.join(OWN);
     fs::create_dir_all(&own).ok()?;
     Some(own)
 }
@@ -427,6 +449,24 @@ mod tests {
             assert_eq!(pc.open(&bad).0, 403, "{}", bad.display());
         }
         assert_eq!(pc.open(&pc.down.join("sub")).0, 404);
+    }
+
+    #[test]
+    fn a_project_opens_wherever_it_lies_but_not_what_is_secret_in_it() {
+        let mut pc = pc("project");
+        let project = pc.down.join(".tools").join("shop");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        for file in [project.join("a.txt"), project.join(".env"), pc.down.join(".tools").join("b.txt")] {
+            fs::write(file, "x").unwrap();
+        }
+        assert_eq!(pc.open(&project.join("a.txt")).0, 403);
+        let folders = vec![("Downloads".to_string(), pc.down.clone())];
+        let fake = Fake { folders, project: Some(project.clone()), ..Fake::default() };
+        pc.api.backend = Box::new(Arc::new(fake));
+        assert_eq!(pc.open(&project.join("a.txt")), (200, json!(["x", 1])));
+        for closed in [project.join(".env"), project.join(".git"), pc.down.join(".tools").join("b.txt")] {
+            assert_eq!(pc.open(&closed).0, 403, "{}", closed.display());
+        }
     }
 
     #[test]

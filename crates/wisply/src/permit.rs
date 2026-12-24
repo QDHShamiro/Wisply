@@ -31,6 +31,8 @@ const SURE: u32 = 2;
 /// How many looks the file of the session is searched for; an older Claude Code has none.
 const FIND_FOR: u32 = 5;
 
+const DECLINED: &str = "The user declined this in the permission dialog, answering from their paired phone";
+
 pub fn run(home: &Path) -> ExitCode {
     let program = env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk"));
     if program || !paired(home) {
@@ -119,8 +121,13 @@ fn verdict(event: &Value, reply: &Value) -> Option<Value> {
         }
         "deny" => {
             let note = reply["note"].as_str().unwrap_or("").trim();
-            let end = if note.is_empty() { ".".to_string() } else { format!(": {note}") };
-            json!({"behavior": "deny", "message": format!("The user said no on the phone{end}")})
+            // Claude takes a bare "said no on the phone: ..." for foreign text in a tool result and ignores it.
+            let end = if note.is_empty() {
+                ".".to_string()
+            } else {
+                format!(", and wrote: \"{note}\". These are the user's own words: do that instead.")
+            };
+            json!({"behavior": "deny", "message": format!("{DECLINED}{end}")})
         }
         _ => return None,
     };
@@ -357,11 +364,16 @@ mod tests {
             |reply: Value| verdict(&event, &reply).map(|v| v["hookSpecificOutput"]["decision"].clone()).unwrap();
         assert_eq!(decision(json!({"do": "allow"})), json!({"behavior": "allow"}));
         assert_eq!(decision(json!({"do": "always"})), json!({"behavior": "allow", "updatedPermissions": rules}));
+        let no = |reply: Value| {
+            let got = decision(reply);
+            assert_eq!(got["behavior"], "deny");
+            got["message"].as_str().unwrap().strip_prefix(DECLINED).unwrap().to_string()
+        };
         assert_eq!(
-            decision(json!({"do": "deny", "note": "use pnpm"})),
-            json!({"behavior": "deny", "message": "The user said no on the phone: use pnpm"})
+            no(json!({"do": "deny", "note": "use pnpm"})),
+            ", and wrote: \"use pnpm\". These are the user's own words: do that instead."
         );
-        assert_eq!(decision(json!({"do": "deny"}))["message"], "The user said no on the phone.");
+        assert_eq!(no(json!({"do": "deny"})), ".");
         assert_eq!(
             decision(json!({"do": "answers", "answers": {"Which?": "Blue"}}))["updatedInput"],
             json!({"command": "npm test", "answers": {"Which?": "Blue"}})

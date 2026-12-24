@@ -28,7 +28,7 @@ pub fn route(api: &Api, method: &str, parts: &[&str], query: &str, body: &[u8]) 
         let _ = fs::remove_dir_all(&dir);
         match got {
             Ok(text) => json!({"text": text}),
-            Err(e) => json!({"error": e.text()}),
+            Err(e) => json!({"error": e.text().trim_start_matches("err: ")}),
         }
     })))
 }

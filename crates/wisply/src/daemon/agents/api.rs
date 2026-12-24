@@ -230,6 +230,7 @@ pub mod fake {
     pub struct Fake {
         pub calls: Mutex<Vec<String>>,
         pub folders: Vec<(String, PathBuf)>,
+        pub project: Option<PathBuf>,
     }
 
     pub fn row(id: &str, status: Status) -> Row {
@@ -271,7 +272,8 @@ pub mod fake {
         }
 
         fn projects(&self) -> Vec<Value> {
-            vec![json!({"dir": "E:/known", "name": "known"})]
+            let dir = self.project.clone().unwrap_or_else(|| "E:/known".into());
+            vec![json!({"dir": dir, "name": "known"})]
         }
 
         fn start(&self, s: &Start) -> Result<(), Fail> {
