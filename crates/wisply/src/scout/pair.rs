@@ -1,9 +1,10 @@
 //! Two cheap helpers answer the same question side by side. As soon as the first one is done, a third one looks whether
-//! the code of its answer does what the question asks; when it fits, nobody waits for more. When both name the same
-//! place, what only one of them found is added. That alone proves nothing: on a hard question both take the same place
-//! that is only near, and the look finds most of these. In doubt a second answer that differs gets the same look, and
-//! when that settles nothing a stronger helper decides, with both answers and their code before it: that costs ten times
-//! as much, and not many questions need it.
+//! the code of its answer does what the question asks; when it fits, nobody waits long for the other one. When both
+//! name the same place, what only one of them found is added. That alone proves nothing: on a hard question both take
+//! the same place that is only near, and the look finds most of these. In doubt a second answer that differs gets the
+//! same look. When that settles nothing, or the first answer fits and the second still names another place, a stronger
+//! helper decides, with both answers and their code before it: that costs ten times as much, and not many questions
+//! need it.
 
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -22,6 +23,9 @@ const JUDGED_LINES: usize = 80;
 const UNREAD: [&str; 4] = ["not read", "not shown", "not seen", "unread"];
 /// Every helper stops at the end of the question by itself; this long after it none will say anything more.
 const GRACE: Duration = Duration::from_secs(2);
+/// So long an answer that fits waits for the other one: of a hundred pairs eight differ, and half of these hold a wrong
+/// answer that looks right.
+const OTHER_WAIT: Duration = Duration::from_secs(1);
 
 pub struct Pair {
     pub said: Said,
@@ -177,10 +181,16 @@ pub(super) fn run(quest: &Arc<Quest>) -> Result<Option<Pair>, String> {
         match next(left()) {
             Ok(News::Answer(Ok(Some(two)))) => second = Some(two),
             Ok(News::Looked(Verdict::Fits, _)) => {
-                return Ok(Some(match second {
-                    Some(two) if !two.guessed && agree(&one.said, &two.said) => one.with(*two),
-                    _ => one.alone(),
-                }));
+                let late = || match told.recv_timeout(OTHER_WAIT) {
+                    Ok(News::Answer(Ok(two))) => two,
+                    _ => None,
+                };
+                match second.or_else(late) {
+                    Some(two) if !two.guessed && agree(&one.said, &two.said) => return Ok(Some(one.with(*two))),
+                    Some(two) if two.good() => second = Some(two),
+                    _ => return Ok(Some(one.alone())),
+                }
+                looked = true;
             }
             Ok(News::Looked(verdict, by)) => {
                 (check, looked) = (by, true);
