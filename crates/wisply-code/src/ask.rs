@@ -194,6 +194,15 @@ impl Index {
         Ok(out)
     }
 
+    /// Whether the map has a definition of this name and a use of it.
+    pub fn knows(&self, name: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "select exists (select 1 from symbols where low = ?1) and exists (select 1 from refs where low = ?1)",
+            [name.to_lowercase()],
+            |r| r.get(0),
+        )
+    }
+
     pub fn lookup(&self, name: &str) -> rusqlite::Result<String> {
         let low = name.to_lowercase();
         let mut defs = syms(

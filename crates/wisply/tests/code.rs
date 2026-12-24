@@ -69,6 +69,9 @@ fn the_code_map_finds_definitions_callers_outlines_and_bodies() {
     );
     let (_, out) = home.run(&["code", "nothing_here", "--project", &at]);
     assert!(out.starts_with("nothing named \"nothing_here\" in demo"), "{out}");
+    fs::write(project.join("src").join("late.rs"), "fn just_written() {}\n").unwrap();
+    let (_, out) = home.run(&["code", "just_written", "--project", &at]);
+    assert!(out.starts_with("defined:\n  src/late.rs:1 function just_written"), "right after the edit: {out}");
     let outside = home.0.clone();
     let (code, out) = home.run_in(&outside, &["code", "helper"]);
     assert_eq!(code, 0, "{out}");

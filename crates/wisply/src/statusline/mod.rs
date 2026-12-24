@@ -1,6 +1,7 @@
 mod agents;
 mod cache;
 pub(crate) mod config;
+mod fit;
 mod git;
 mod github;
 pub(crate) mod install;
@@ -23,14 +24,17 @@ use wisply_proto::home;
 
 use cache::Entry;
 use config::Config;
+use fit::Piece;
 use github::Outcome;
 use render::Git;
 
 const INPUT_MAX: u64 = 256 * 1024;
 const VERSION_WAIT: Duration = Duration::from_secs(5);
 const COMMAND_SHOWN: usize = 90;
-const USAGE: &str = "wisply statusline [on [--force] | off | status | set <segment> on|off | preview]";
+const USAGE: &str = "wisply statusline [on [--force] | off | status | set <segment> on|off | preview [<columns>]]";
 const SET_USAGE: &str = "set needs a segment and on or off -> try: wisply statusline set <segment> on|off";
+/// Claude Code says here how wide its window is.
+const COLUMNS: &str = "COLUMNS";
 const GH_OK: &str = "ok";
 const GH_MISSING: &str = "missing";
 const GH_FAILED: &str = "failed";
@@ -45,7 +49,8 @@ pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str).unwrap_or("") {
         "" => {
             panic::set_hook(Box::new(|_| {}));
-            let line = panic::catch_unwind(|| draw(&home(), read_input(), false)).unwrap_or_default();
+            let room = env::var(COLUMNS).ok().and_then(|c| fit::room(&c));
+            let line = panic::catch_unwind(|| draw(&home(), read_input(), room, false)).unwrap_or_default();
             let mut out = io::stdout().lock();
             let _ = out.write_all(line.as_bytes());
             let _ = out.flush();
@@ -59,7 +64,10 @@ pub fn run(args: &[String]) -> ExitCode {
         "off" => report(switch_off(&root)),
         "status" => report(Ok(status(&root))),
         "set" => report(set(&root, rest)),
-        "preview" => report(Ok(preview(&root))),
+        "preview" => {
+            let columns = rest.first().cloned().or_else(|| env::var(COLUMNS).ok()).unwrap_or_default();
+            report(Ok(preview(&root, fit::room(&columns))))
+        }
         other => report(Err(format!("unknown statusline command '{other}' -> try: {USAGE}"))),
     }
 }
@@ -85,14 +93,15 @@ fn read_input() -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-/// The line as the daemon draws it: `args` is the JSON from Claude Code. None leaves the drawing to the client: the
-/// first ever line also starts the history scan, which needs the environment of that session.
+/// The line as the daemon draws it: `args` is the JSON from Claude Code and the columns of its window. None leaves the
+/// drawing to the client: the first ever line also starts the history scan, which needs the environment of that session.
 pub fn drawn(home: &Path, args: &[String]) -> Option<String> {
     if !home.join(crate::progress::SEEDED).exists() {
         return None;
     }
     let input = args.first().and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
-    panic::catch_unwind(AssertUnwindSafe(|| draw(home, input, true))).ok()
+    let room = args.get(1).and_then(|columns| fit::room(columns));
+    panic::catch_unwind(AssertUnwindSafe(|| draw(home, input, room, true))).ok()
 }
 
 fn cwd_of(input: &Value) -> Option<PathBuf> {
@@ -100,27 +109,32 @@ fn cwd_of(input: &Value) -> Option<PathBuf> {
     from(input.get("workspace").and_then(|w| w.get("current_dir"))).or_else(|| from(input.get("cwd")))
 }
 
-fn draw(home: &Path, input: Value, inside: bool) -> String {
+fn draw(home: &Path, input: Value, room: Option<usize>, inside: bool) -> String {
     let cfg = Config::load(home);
     if !cfg.enabled {
         return String::new();
     }
     let time = now();
     limits::keep(home, &input, time);
-    crate::credits::note_plan(home, &input);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
-    let line = render::line(&input, git.as_ref(), time, &cfg);
-    let line = render::with_extra(line, cfg.shown("pc").then(|| pc::field(home, time)).flatten(), cfg.ascii);
-    let line = render::with_extra(line, cfg.shown("agents").then(|| agents::field(home, time)).flatten(), cfg.ascii);
-    let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten(), cfg.ascii);
-    let saved = cfg.shown("saved").then(|| saved::field(home, input["session_id"].as_str(), cfg.german)).flatten();
-    let line = render::with_extra(line, saved, cfg.ascii);
-    let credits = cfg.shown("credits").then(|| crate::credits::summary(home, cfg.german, inside)).flatten();
-    let line = render::with_extra(line, credits, cfg.ascii);
+    let mut pieces = render::pieces(&input, git.as_ref(), time, &cfg);
+    pieces.extend(cfg.shown("pc").then(|| pc::field(home, time)).flatten());
+    let mut add = |name: &'static str, make: &dyn Fn() -> Option<String>| {
+        pieces.extend(cfg.shown(name).then(make).flatten().map(|text| Piece::new(name, text)));
+    };
+    add("agents", &|| agents::field(home, time));
+    add("jobs", &|| jobs::field(home, time));
+    add("saved", &|| saved::field(home, input["session_id"].as_str(), cfg.german));
+    add("credits", &|| crate::credits::summary(home, cfg.german, inside));
     let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
-    render::with_task(line, task, clock, cfg.ascii)
+    rows(pieces, task, clock, room, cfg.ascii)
+}
+
+fn rows(pieces: Vec<Piece>, task: Option<String>, clock: Option<String>, room: Option<usize>, ascii: bool) -> String {
+    let both = [fit::row(pieces, room, ascii), fit::under(task, clock, room, ascii)];
+    both.into_iter().filter(|row| !row.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 fn time_field(home: &Path, input: &Value, cwd: Option<&Path>, time: u64, cfg: &Config) -> Option<String> {
@@ -344,7 +358,7 @@ fn status(home: &Path) -> String {
     lines.join("\n")
 }
 
-fn preview(home: &Path) -> String {
+fn preview(home: &Path, room: Option<usize>) -> String {
     let cfg = Config::load(home);
     let time = now();
     let sample = json!({
@@ -361,7 +375,7 @@ fn preview(home: &Path) -> String {
         sync: Some(git::Sync { dirty: true, ahead: 2, behind: 1 }),
         pr: Some(github::Pr { number: 41, state: github::State::Open, checks: github::Checks::Pass }),
     };
-    let line = render::line(&sample, Some(&view), time, &cfg);
+    let pieces = render::pieces(&sample, Some(&view), time, &cfg);
     let step = crate::progress::paint::draw(Some(40), "2/5", "Running the tests", Some("Bash cargo test"), cfg.ascii);
     let clock = crate::progress::paint::Clock::Running {
         elapsed: 185,
@@ -371,7 +385,7 @@ fn preview(home: &Path) -> String {
         helpers_left: None,
     };
     let clock = cfg.shown("time").then(|| crate::progress::paint::clock(&clock, cfg.ascii, cfg.german));
-    render::with_task(line, step.filter(|_| cfg.shown("progress")), clock, cfg.ascii)
+    rows(pieces, step.filter(|_| cfg.shown("progress")), clock, room, cfg.ascii)
 }
 
 #[cfg(test)]

@@ -71,7 +71,7 @@ fn lean_reads_first_and_apply_and_undo_touch_only_their_key() {
     assert!(out.contains("\nskills\n  2 listed, about "), "{out}");
     assert!(out.contains("\n  1 idle for 14 days with a description: idle\n"), "{out}");
     assert!(out.contains("\n  -> wisply lean apply skills   (settings to change: 1)"), "{out}");
-    assert!(out.contains("\ngroups with a setting to change: skills, memory\n"), "{out}");
+    assert!(out.contains("\ngroups with a setting to change: skills, memory, cache\n"), "{out}");
     assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(home.settings()).unwrap()).unwrap(), before);
 
     let (_, out) = home.run(&["doctor", "ai", "claude"]);
@@ -88,14 +88,14 @@ fn lean_reads_first_and_apply_and_undo_touch_only_their_key() {
     assert_eq!(now, json!({"env": {"KEEP": "1"}, "skillOverrides": {"idle": "name-only"}}));
     let (_, out) = home.run(&["lean"]);
     assert!(!out.contains("lean apply skills") && out.contains("\napplied by lean: skills 1\n"), "{out}");
-    assert!(out.contains("\ngroups with a setting to change: memory\n"), "{out}");
+    assert!(out.contains("\ngroups with a setting to change: memory, cache\n"), "{out}");
     let (code, out) = home.run(&["lean", "report"]);
     assert!(code == 0 && out.starts_with("lean report: too early, 0 sessions since lean was applied"), "{code} {out}");
 
     let (code, out) = home.run(&["lean", "apply", "memory"]);
     assert!(code == 0 && out.starts_with("set autoMemoryEnabled = false ("), "{code} {out}");
     let (_, out) = home.run(&["lean"]);
-    assert!(out.contains("\ngroups with a setting to change: none\n"), "{out}");
+    assert!(out.contains("\ngroups with a setting to change: cache\n"), "{out}");
     let (code, out) = home.run(&["lean", "undo", "memory"]);
     assert!(code == 0 && out == "removed autoMemoryEnabled", "{code} {out}");
 
@@ -124,7 +124,9 @@ fn lean_says_what_is_wrong_and_checks_the_texts() {
     let (code, out) = home.run(&["lean", "--help"]);
     assert!(
         code == 0
-            && out.starts_with("lean | lean apply <skills|connectors|tools|helpers|memory|effort|compact|texts|all>"),
+            && out.starts_with(
+                "lean | lean apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all>"
+            ),
         "{out}"
     );
 }

@@ -79,18 +79,18 @@ fn routines_from_2x_run_with_params_and_count_their_runs() {
 #[test]
 fn tasks_become_episodes_that_can_be_saved_offered_and_forgotten() {
     let home = Home::new("episodes");
-    assert_eq!(home.run(&["wait", "50"]).0, 0);
-    assert_eq!(home.run(&["wait", "60"]).0, 0);
+    assert_eq!(home.run(&["wait", "150"]).0, 0);
+    assert_eq!(home.run(&["wait", "160"]).0, 0);
     assert_eq!(home.run(&["routine", "learn"]), (0, "nothing new to learn".into()));
     let kept = fs::read_to_string(home.0.join("episodes.jsonl")).unwrap();
     let ep: Value = serde_json::from_str(kept.lines().next().unwrap()).unwrap();
     assert_eq!(ep["steps"].as_array().unwrap().len(), 2, "{kept}");
-    assert_eq!((ep["steps"][0]["cmd"].as_str(), ep["steps"][1]["args"].clone()), (Some("wait"), json!(["60"])));
-    let (code, out) = home.run(&["routine", "save", "two waits", "ms=60"]);
-    assert_eq!((code, out.as_str()), (0, "saved routine two-waits (2 steps) -> wisply run two-waits ms=60"));
+    assert_eq!((ep["steps"][0]["cmd"].as_str(), ep["steps"][1]["args"].clone()), (Some("wait"), json!(["160"])));
+    let (code, out) = home.run(&["routine", "save", "two waits", "ms=160"]);
+    assert_eq!((code, out.as_str()), (0, "saved routine two-waits (2 steps) -> wisply run two-waits ms=160"));
     let (_, shown) = home.run(&["routine", "show", "two-waits"]);
-    assert!(shown.contains("\n1 wait 50\n2 wait {ms}\n"), "{shown}");
-    let (code, out) = home.run(&["run", "two-waits", "ms=70"]);
+    assert!(shown.contains("\n1 wait 150\n2 wait {ms}\n"), "{shown}");
+    let (code, out) = home.run(&["run", "two-waits", "ms=170"]);
     assert!(code == 0 && out.starts_with("ok two-waits: 2 steps in "), "{out}");
     let routine = json!({"name": "github-issues", "version": 1, "source": "learned", "created": NEVER_OLD,
         "params": {"page": "x"}, "steps": [{"cmd": "open", "args": ["https://github.com/QDHShamiro/{page}"], "flags": {}}],
@@ -109,7 +109,7 @@ fn tasks_become_episodes_that_can_be_saved_offered_and_forgotten() {
 #[test]
 fn a_routine_offered_twice_without_a_run_is_not_offered_again() {
     let home = Home::new("offers");
-    assert_eq!(home.run(&["wait", "10"]).0, 0);
+    assert_eq!(home.run(&["wait", "110"]).0, 0);
     fs::create_dir_all(home.0.join("routines")).unwrap();
     for (name, offered) in [("github-issues", 2), ("github-pulls", 1)] {
         let routine = json!({"name": name, "version": 1, "source": "learned", "created": NEVER_OLD,
@@ -132,18 +132,21 @@ fn a_failed_routine_is_repaired_from_the_steps_done_by_hand() {
     let home = Home::new("repair");
     fs::create_dir_all(home.0.join("routines")).unwrap();
     let routine = json!({"name": "fixme", "version": 1, "source": "saved", "created": "2026-10-30 18:00",
-        "params": {}, "steps": [{"cmd": "wait", "args": ["20"], "flags": {}}, {"cmd": "nonsense", "args": [], "flags": {}}],
+        "params": {}, "steps": [{"cmd": "wait", "args": ["120"], "flags": {}}, {"cmd": "nonsense", "args": [], "flags": {}}],
         "check": null, "cost": 300, "stats": {"runs": 0, "ok": 0, "fail": 0, "ms": 0, "saved": 0, "seen": 1, "recent": []},
         "flaky": false});
     fs::write(home.0.join("routines").join("fixme.json"), routine.to_string()).unwrap();
     let (code, out) = home.run(&["run", "fixme"]);
     assert!(code == 1 && out.starts_with("err: fixme stopped at step 2/2 (nonsense): "), "{out}");
-    home.run(&["wait", "30"]);
-    home.run(&["wait", "40"]);
+    home.run(&["wait", "130"]);
+    home.run(&["wait", "140"]);
     let (_, out) = home.run(&["routine", "learn"]);
     assert_eq!(out, "learned fixme\n! repaired routine fixme (v2) from your fix");
     let (_, shown) = home.run(&["routine", "show", "fixme"]);
-    assert!(shown.starts_with("fixme v2 (saved, ") && shown.contains("\n1 wait 20\n2 wait 30\n3 wait 40\n"), "{shown}");
+    assert!(
+        shown.starts_with("fixme v2 (saved, ") && shown.contains("\n1 wait 120\n2 wait 130\n3 wait 140\n"),
+        "{shown}"
+    );
 }
 
 #[test]

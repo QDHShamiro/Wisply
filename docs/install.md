@@ -36,7 +36,7 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
 itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply` on your PATH. For Claude Code it adds the plugin `wisply@wisply` if there is none (this needs
-Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
+Git), sets `WISPLY_BIN` (on Windows also `PYTHONIOENCODING`) in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
 and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.

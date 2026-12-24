@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde_json::{Value, json};
 use wisply_core::{Call, Fail};
@@ -49,6 +50,20 @@ fn run_json(r: &Run) -> Value {
            "last": r.last, "status": r.status})
 }
 
+/// The whole list with a stamp of what stands in it, or the stamp alone for a page that has this list already: it asks
+/// every few seconds, and a long list is a megabyte.
+fn unless_seen(mut list: Value, seen: Option<&str>, at: f64) -> Value {
+    let mut hash = DefaultHasher::new();
+    list.to_string().hash(&mut hash);
+    let stamp = format!("{:016x}", hash.finish());
+    if seen == Some(stamp.as_str()) {
+        return json!({"stamp": stamp});
+    }
+    list["stamp"] = json!(stamp);
+    list["now"] = json!(at);
+    list
+}
+
 fn list(d: &Daemon, c: &Call) -> Result<Value, Fail> {
     let scope = c.val("project").map(str::trim).filter(|p| !p.is_empty()).map(String::from);
     let at = now();
@@ -67,14 +82,15 @@ fn list(d: &Daemon, c: &Call) -> Result<Value, Fail> {
         .iter()
         .map(|m| json!({"fingerprint": m.fingerprint, "server": m.server, "title": m.title, "at": m.at}))
         .collect();
-    Ok(json!({
+    let list = json!({
         "rows": rows.iter().map(|t| row_json(t, &names)).collect::<Vec<_>>(),
         "mutes": mutes,
         "sessions": runs.iter().map(run_json).collect::<Vec<_>>(),
         "servers": servers,
         "projects": projects.into_iter().map(|(p, _)| p).collect::<Vec<_>>(),
-        "kinds": KINDS, "prios": PRIOS, "statuses": STATUSES, "waits": WAITS, "now": at,
-    }))
+        "kinds": KINDS, "prios": PRIOS, "statuses": STATUSES, "waits": WAITS,
+    });
+    Ok(unless_seen(list, c.val("seen"), at))
 }
 
 fn entry(d: &Daemon, c: &Call) -> Result<Value, Fail> {
@@ -224,4 +240,21 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Option<Result<Value, Fail>> {
         "server" => server(d, c),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_gets_a_list_it_already_has_only_once() {
+        let list = |task: &str| json!({"rows": [{"id": 1, "task": task}]});
+        let first = unless_seen(list("paint"), None, 5.0);
+        assert_eq!([&first["rows"][0]["task"], &first["now"]], [&json!("paint"), &json!(5.0)]);
+        let stamp = first["stamp"].as_str().unwrap();
+        assert_eq!(unless_seen(list("paint"), Some(stamp), 9.0), json!({"stamp": stamp}));
+        let changed = unless_seen(list("sand"), Some(stamp), 9.0);
+        assert_eq!(changed["rows"][0]["task"], "sand");
+        assert_ne!(changed["stamp"], stamp);
+    }
 }

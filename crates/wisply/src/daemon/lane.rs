@@ -192,6 +192,7 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
         }
         add_notes(d, ctx, &mut out);
     }
+    let stages: Vec<(&str, u64)> = ctx.steps.iter().map(|(step, ms)| (step.as_str(), *ms)).collect();
     let row = Row {
         name,
         argv: &req.argv,
@@ -203,7 +204,7 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
         sid: &req.sid,
         id: &req.id,
         queued_ms: req.started.duration_since(req.recv).as_millis() as u64,
-        stages: &req.stages,
+        stages: &stages,
     };
     if logged(name, &req.sid, code) {
         d.log.write(&row);

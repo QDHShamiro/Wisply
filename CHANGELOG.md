@@ -7,6 +7,101 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
+  clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
+- Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
+- Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
+  with soft edges, and round edges where a plate is cut.
+- `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
+  again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
+- `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
+  million tokens, up to 29,000 characters in every chat; with the smaller `skillListingBudgetFraction` it was 9,000, and
+  the skills used most kept their description. All names stay, so every skill can still be called.
+- `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
+  make that cheaper; before, `wisply lean` only named the number.
+- A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
+  paid again. The command runs on in the background.
+- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
+
+### Changed
+
+- `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
+  and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
+  program still wait until the game is closed.
+- Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
+  about a long `/goal` every 200 requests instead of every 100.
+- The lock on file edits for a new build task is out of the way sooner. It opens with your first answer, never holds up a
+  helper, and leaves alone new folders and prompts that begin with "send", "show" or "find". In six days it had refused
+  ten commands, most of them downloads and scripts of its own. Its text is a third shorter.
+- `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
+  picks lines there, also in JSON that came as one long line.
+- The skill `anti-ai-slop` is less than half as long, its tables stand in `references/tells.md`. Claude Code loads every
+  skill a chat has used again after each summary: about 1,400 tokens less in every request from then on.
+- A list in the window that did not change is no longer sent again every few seconds, only a short stamp. "Who saved what" counts
+  the chats and the shortened commands side by side.
+- The status line fits the window. Claude Code cut a long one off at the right, so the plan limits, the helpers and what
+  was saved were often missing. Now the line says things shorter and leaves out the least important ones, and the time
+  left stays whole. `wisply statusline preview 80` shows it for 80 columns.
+
+### Fixed
+
+- `wisply code <name>` finds a name that was written a moment ago. For three seconds after a question it said "nothing named".
+- A film in full screen no longer slows down what you ask for: the first question about a big project, `wisply slop`,
+  `wisply secure` and the token page worked as if a game ran. `wisply secure fix` no longer waits for the film to end.
+- `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it
+  works like `watch`. It used to stop with "needs the ref of a video".
+- `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
+- Claude Code no longer drops a command with "the hook's new input was read after its timeout" when the PC is busy. The
+  Wisply hooks still answer within three seconds, but a slow start of the program now has 15 seconds instead of five.
+- `wisply js` gives back what a function in the code returns. As soon as the word `return` stood anywhere, also inside
+  `(() => { return 5; })()` or a `map`, the answer was `undefined`, and a promise from an async function came back as
+  `{}`. Now the engine itself says whether a `return` stands alone.
+- `wisply wait 2` and `--timeout 30` mean seconds. A bare number below 100 was read as milliseconds, so the step after it
+  came too early. `jobs`, `skills`, `logs`, `history` and `cost` run the command that is meant.
+- `viewport` without a size says the current one instead of failing.
+- In Firefox `js` gives back what a function returns on a page with a strict policy too.
+- After a summary the handoff names what changed since the last one. It still listed the files and pull requests of the
+  days before, and an old `/goal` stayed there when a new one was set. A pull request counts as soon as `gh` opened it.
+- Notes of a chat outside a project go to the project its commands work in, not to a folder with pictures it looked at.
+- `credits`, `lean`, `tokens` and "Who saved what" take the date and size of the chats from the folder listing instead of
+  opening each of the thousands of files. `lean` no longer copies its whole cache in memory, and `tokens` writes its own only after a change.
+- `wisply help` names `read <url>` and `code`. Both were missing there, `wisply read --help` only told of app windows, and
+  `wisply code --help` listed the ten commands of the group with that name.
+- `wisply help tokens`, `help frames`, `help do` and 16 more answer in a line or two. They had no row in the help and
+  printed all of it, 16,900 characters.
+- `wisply codemode steps.js` and `wisply js steps.js` run the file. Without `--file` the name was taken as code.
+- What the window asks for itself no longer counts as tokens a model read.
+- In a low window the side bar shows as many running sessions as fit; two of them had pushed "Settings" out of sight.
+- `wisply js` that waits for a promise which never ends says so. It used to say that the browser did not answer, so agents
+  ran the same script again, 25 seconds each time. When the page itself is stuck, it says that instead.
+- `wisply open <url> --new` closes its tab again when the page does not load, and names the tab that the next command works
+  on. The dead tab used to stay open, also after `wisply done`.
+- `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
+- The plan figure in `wisply usage` and `wisply credits` no longer jumps back to an older one while a second chat rests in
+  another window. The status line also left a small `.tmp` file in `~/.wisply` whenever Claude Code stopped it halfway;
+  Wisply now removes such files.
+- `wisply watch` of a short video names times for a closer look that the video has.
+- `wisply watch` no longer holds everything back for minutes when only the sound or only the frames of a video are slow.
+  After about 45 seconds it shows what is there. The rest loads on, and the same command has it a little later.
+- The page "Tokens" in the window no longer holds up `recall`, `remember` and the other pages. Counting the chats of a week
+  took almost two minutes on a PC with many of them, and everything of the memory waited behind it. It now runs beside
+  them, in four threads, and of a chat that grew it reads only the new lines.
+- `wisply code` in a project whose map is still being built no longer holds up questions about other projects. Six in a
+  row waited up to two and a half minutes. After the last file it also does not wait half a minute for git to look for new
+  ones.
+- The page for blind comparisons loads the two versions it shows, not those of all open comparisons (20 MB here).
+- On the page "Agents" the tiles of finished chats were a green block with text nobody could read. The titles on "Projects"
+  stand below each other, and a long list there shows the first 40. "Live" names the chats with new notes and only counts
+  the others.
+- The bars on "Speed and errors" show what the table is sorted by. They always showed the time, also under "Most used" and
+  "Most tokens". On "Settings" the short names stand below their setting again.
+- The side bar of the window shows all 13 pages at once in a window of normal size. Five were below its edge, "Settings" too.
+  On "To-dos" a long status stays in its column and the times stay in one line.
+- Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
+  sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
+
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14

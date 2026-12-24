@@ -157,6 +157,13 @@ fn the_command_line_is_read() {
         Err("--timeout takes a time like 90s or 5m".into())
     );
     assert_eq!(parse(&args(&["--timeout=30m", "x"]), none).unwrap().unwrap().limit, LIMIT);
+    let file = std::env::temp_dir().join(format!("wisply-bare-{}.js", std::process::id()));
+    std::fs::write(&file, "return 1 + 1").unwrap();
+    let bare = parse(&args(&[&file.to_string_lossy(), "--yes"]), none).unwrap().unwrap();
+    assert_eq!((bare.code.as_str(), bare.yes), ("return 1 + 1", true), "the name of a script alone runs it");
+    std::fs::remove_file(&file).unwrap();
+    let gone = parse(&args(&[&file.to_string_lossy()]), none).unwrap().unwrap();
+    assert_eq!(gone.code, file.to_string_lossy());
     assert_eq!(parse(&args(&["help"]), none), Ok(None));
     assert_eq!(parse(&args(&[]), none), Ok(None));
     let piped = parse(&args(&["-y", "-"]), || Ok("await sleep(1)".into())).unwrap().unwrap();

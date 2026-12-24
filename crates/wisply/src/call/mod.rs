@@ -36,10 +36,10 @@ pub fn answer_ask(home: &Path, id: &str, text: &str) -> Result<serde_json::Value
     store::submit(home, id, text, "phone").map(|a| a.to_json())
 }
 
-const HELP: &str = "wisply call ask \"<question>\" [--choices ja,nein] [--wait 300] [--channels ntfy,callmebot] [--force] (rings him, waits, prints the answer)
+const HELP: &str = "wisply call ask \"<question>\" [--choices ja,nein] [--wait 300] [--channels ntfy,callmebot] [--force] (rings the user, waits, prints the answer)
 wisply call notice \"<text>\" [--title t] [--channels x] [--force] (rings, does not wait)
 wisply call answer <id|last> \"<text>\" | result <id> | list (answers and open questions)
-wisply call away on|off|status (the hook only rings while he is away; automatic after away_after_min without input)
+wisply call away on|off|status (the hook only rings while the user is away; automatic after away_after_min without input)
 wisply call briefing [--channels x] [--dry] | schedule on [HH:MM] | schedule off | schedule status
 wisply call setup [copy] | test [channel] | set key=value ... | config | hook-config | status
 wisply call set understand=auto|off (unclear answers go to the local model from wisply local get, default auto)";

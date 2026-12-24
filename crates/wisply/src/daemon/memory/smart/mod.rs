@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::super::{Daemon, game};
-use super::maps::behind;
+use super::super::Daemon;
+use super::super::game::{self, behind};
 use scan::Week;
 
 const FIRST: Duration = Duration::from_secs(10 * 60);
@@ -107,7 +107,7 @@ pub fn board(d: &Daemon) -> Value {
     if now.saturating_sub(at) > STALE_S && !COUNTING.load(Ordering::Acquire) {
         let home = d.home.clone();
         let _ = thread::Builder::new().name("smart-now".into()).spawn(move || {
-            if !game::running().is_empty() {
+            if !game::playing().is_empty() {
                 behind();
             }
             count(&home);

@@ -29,12 +29,12 @@ use crate::setup::claude_env;
 const LEAN: &str = "lean";
 const TEXTS: &str = "texts";
 const ALL: &str = "all";
-const SETTINGS: [&str; 7] =
-    [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY, tune::EFFORT, tune::COMPACT];
+const SETTINGS: [&str; 8] =
+    [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY, tune::EFFORT, tune::COMPACT, tune::CACHE];
 const IDLE: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
-const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|helpers|memory|effort|compact|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
+const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
 const BACK: &str =
     "undo all: wisply lean undo   undo one group: wisply lean undo <group>   after a week: wisply lean report";
 
@@ -119,6 +119,7 @@ fn groups(f: &Facts) -> Vec<Group> {
         memory::memory(f),
         tune::effort(f),
         tune::compact(f),
+        tune::cache(f),
     ]
 }
 
@@ -166,9 +167,6 @@ fn status(seen: &Seen, state: &State) -> Vec<String> {
         let hint = (count > 0).then(|| format!("wisply lean apply {}   (settings to change: {count})", group.name));
         open.extend(hint.is_some().then_some(group.name));
         block(&mut out, group.name, &group.lines, hint);
-    }
-    if let Some(line) = tune::cache_line(&f) {
-        block(&mut out, "cache", &[line], None);
     }
     let long = check::failing(&check::findings(&seen.env, &seen.sessions, &seen.settings));
     let texts = if long == 0 {
@@ -487,10 +485,10 @@ mod tests {
         let all = apply(&home, &seen, &words(&["all"])).unwrap();
         assert_eq!(all[0], "set disableClaudeAiConnectors = true (no claude.ai connector used for 14 days)");
         let shown = status(&reread(seen), &State::load(&home));
-        assert!(shown.contains(&"applied by lean: connectors 1, skills 2".to_string()), "{shown:?}");
+        assert!(shown.contains(&"applied by lean: cache 1, connectors 1, skills 2".to_string()), "{shown:?}");
         assert_eq!(undo(&home, &words(&["connectors"])).unwrap(), ["removed disableClaudeAiConnectors"]);
         assert!(State::load(&home).touched());
-        assert_eq!(undo(&home, &words(&["all"])).unwrap().len(), 2);
+        assert_eq!(undo(&home, &words(&["all"])).unwrap().len(), 3);
         assert_eq!(fs::read_to_string(root.join("claude").join("settings.json")).unwrap(), original);
         assert_eq!(State::load(&home), State::default());
         assert_eq!(undo(&home, &[]).unwrap(), ["nothing to undo"]);
@@ -542,7 +540,7 @@ mod tests {
         assert_eq!(due(&home, NOW + WEEK + 1), (false, None));
         let seen = Seen { now: NOW + WEEK + 1, ..reread(seen) };
         let line = measure(&home, &seen).unwrap();
-        assert_eq!(line, "Wisply lean: new savings found (1), run `wisply lean`");
+        assert_eq!(line, "Wisply lean: new savings found (2), run `wisply lean`");
         assert_eq!(due(&home, NOW + WEEK + 2), (false, Some(line)));
         assert_eq!(due(&home, NOW + WEEK + 3), (false, None));
         assert_eq!(State::load(&home).next_measure_at, NOW + 2 * WEEK + 1);

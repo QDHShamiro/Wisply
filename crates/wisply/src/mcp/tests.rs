@@ -168,6 +168,7 @@ fn long_waits_stretch_the_timeout() {
     assert_eq!(secs("snap --timeout 10m"), 0.0);
     assert_eq!(parse_ms(" 2H "), Some(7_200_000.0));
     assert_eq!(parse_ms("250"), Some(250.0));
+    assert_eq!(parse_ms("30"), Some(30_000.0));
     assert_eq!(parse_ms(".5s"), None);
     assert_eq!(parse_ms("5.s"), None);
     assert_eq!(parse_ms("1.2.3s"), None);

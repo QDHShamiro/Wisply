@@ -10,7 +10,7 @@ use std::time::Duration;
 use wisply_proto::home;
 
 use super::kinds::{self, KINDS, Kind};
-use super::{Account, Route, Settings, claude_home, codex, iso, now_secs, plan, read_key, route_for, tail, used};
+use super::{Account, Route, Settings, claude_home, codex, iso, now_secs, read_key, route_for, tail, used};
 
 const USAGE: &str = "wisply credits [status | on [provider] | off [provider] | key [provider] [--clipboard] | key [provider] rm | budget [provider] <usd> | spent [provider] <usd> | price <provider> <in> <out> | plan <usd>]  (provider: claude, openai, gemini, groq, openrouter)";
 const STDIN_MAX: u64 = 4096;
@@ -216,7 +216,7 @@ fn status(home: &Path) -> String {
     let claude = claude_home();
     let mut lines: Vec<String> = KINDS.iter().map(|k| provider_line(k, &s, home, &claude, at)).collect();
     lines.push(plan_line(&s));
-    lines.push(match plan::week(home, at) {
+    lines.push(match crate::statusline::limits::week(home, at) {
         Some(w) => format!(
             "plan: {:.0} % of the weekly Claude limit used{}",
             w.percent,

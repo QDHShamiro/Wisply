@@ -420,7 +420,7 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
         let file = claude_env::settings_file();
         match claude_env::point(&file, &exe) {
             Ok(true) => println!(
-                "set WISPLY_BIN in {}: new Claude sessions start the MCP server from this drive",
+                "wrote Wisply's env values to {}: new Claude sessions start the MCP server from this drive",
                 file.display()
             ),
             Ok(false) => {}

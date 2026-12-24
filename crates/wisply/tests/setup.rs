@@ -76,6 +76,22 @@ fn setup_fills_a_home_without_touching_the_browser_and_uninstall_clears_it() {
     assert!(!home.0.join("dev.qdhshamiro.wisply.json").exists());
 }
 
+/// Claude Code loads every skill a chat has used again after each summary, and it stays in all requests after that.
+/// Measured on 1222 summaries: the skills were as long as the summaries themselves.
+#[test]
+fn every_skill_is_short_and_keeps_its_details_in_references() {
+    let skills = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../skills");
+    for skill in fs::read_dir(skills).unwrap().flatten().map(|entry| entry.path()) {
+        let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
+        let name = skill.file_name().unwrap().to_string_lossy().to_string();
+        assert!(text.len() <= 4_500, "{name}/SKILL.md grew to {} bytes (budget 4500): use references/", text.len());
+        for file in fs::read_dir(skill.join("references")).into_iter().flatten().flatten() {
+            let file = file.file_name().to_string_lossy().to_string();
+            assert!(text.contains(&format!("references/{file}")), "{name}/SKILL.md never names references/{file}");
+        }
+    }
+}
+
 #[test]
 fn the_skill_stays_within_its_byte_budget() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../skills/wisply");

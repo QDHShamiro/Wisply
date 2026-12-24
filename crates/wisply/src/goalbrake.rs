@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 const START: u64 = 300;
-const EVERY: u64 = 100;
+const EVERY: u64 = 200;
 const CHUNK: u64 = 4 * 1024 * 1024;
 const KEEP_FOR: Duration = Duration::from_secs(7 * 86_400);
 const GOAL_MARK: &str = "\"goal_status\"";
@@ -99,7 +99,7 @@ impl Tally {
         }
         self.told = self.requests;
         Some(format!(
-            "wisply: this /goal session has made {} requests. Each one re-reads the whole context (now ~{}k tokens, {:.1}M tokens read so far), so many small steps cost a lot. Do the rest in few large steps: one codemode script or one background build and test run instead of many small calls, no polling, no re-reading what you already know. When the goal is open-ended, finish the current piece, report what is done and what is left, and suggest the user ends the goal or starts a new session.",
+            "wisply: {} requests in this /goal session, each re-reads the context (~{}k tokens, {:.1}M so far). Do the rest in few large steps: one script or one background run, no polling, no re-reading. If the goal is open-ended, finish this piece, report, and suggest ending the goal or a new session.",
             self.requests,
             self.context / 1000,
             self.read as f64 / 1e6
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_goal_session_is_told_at_300_and_then_every_100_requests() {
+    fn a_long_goal_session_is_told_at_300_and_then_every_200_requests() {
         let root = home("goal");
         let transcript = root.join("t.jsonl");
         let mut text = String::from(
@@ -185,12 +185,12 @@ mod tests {
         let said: Value = serde_json::from_str(&told).unwrap();
         let said = said["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
         assert!(said.contains("300 requests") && said.contains("~102k tokens") && said.contains("30.0M"), "{said}");
-        text.extend((300..399).map(request));
+        text.extend((300..499).map(request));
         fs::write(&transcript, &text).unwrap();
         assert_eq!(hint(&root, &event(&transcript)), None);
-        text.push_str(&request(399));
+        text.push_str(&request(499));
         fs::write(&transcript, &text).unwrap();
-        assert!(hint(&root, &event(&transcript)).unwrap().contains("400 requests"));
+        assert!(hint(&root, &event(&transcript)).unwrap().contains("500 requests"));
         let _ = fs::remove_dir_all(&root);
     }
 

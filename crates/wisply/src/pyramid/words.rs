@@ -86,6 +86,9 @@ static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)^\W*(?:wie|was|warum|wieso|weshalb|wo|wann|welche[srnm]?|gibt\s+es|ist|sind|how|what|why|where|when|which|is|are|does|do\s+you)\b",
     )
 });
+/// "sende mir einen Link ...": the answer is something found, whatever is built later on.
+static FETCH: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^\W*(?:sende?|schick(?:e|st)?|zeige?|suche?|finde?|send|show|search)\b"));
 static PRONOUN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^\W*(?:bau\w*|mach\w*|erstell\w*|build|create|implement\w*)\s+(?:das|es|dies|this|that|it)\b")
 });
@@ -143,8 +146,7 @@ static WRITES: LazyLock<Regex> = LazyLock::new(|| {
         seg = SEGMENT
     ))
 });
-static MOVES: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i){SEGMENT}(cp|mv|rm|rmdir|mkdir|touch|ln)\s+([^;&|\n]*)")));
+static MOVES: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i){SEGMENT}(cp|mv|rm|touch|ln)\s+([^;&|\n]*)")));
 static INTO_FOLDER: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?:git|unzip|tar)\b[^;&|\n]*?\s-[Cd]\s+({WORD})")));
 static TEE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\|)\s*tee\s+((?:-\S+\s+)*)([^\s;&|]+)"));
@@ -167,9 +169,9 @@ static SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SCRIPT_WRITES: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
-        r#"\bopen\s*\(.{0,200}?,\s*(?:mode\s*=\s*)?['"][rbt]?[wax][bt]?\+?['"]|\.(?:write_text|write_bytes|touch|mkdir)\s*\(|"#,
+        r#"\bopen\s*\(.{0,200}?,\s*(?:mode\s*=\s*)?['"][rbt]?[wax][bt]?\+?['"]|\.(?:write_text|write_bytes|touch)\s*\(|"#,
         r"\b(?:os|shutil|fs|fsp|FileUtils|File)\.(?:promises\.)?\w*(?:[wW]rite|[aA]ppend|[cC]opy|[mM]ove|[rR]ename|",
-        r"[rR]eplace|[rR]emove|[uU]nlink|[mM]kdir|makedirs|rmtree|rm|cp|touch)\w*\s*\(|",
+        r"[rR]eplace|[rR]emove|[uU]nlink|rmtree|rm|cp|touch)\w*\s*\(|",
         r"\b(?:writeFileSync|appendFileSync|createWriteStream|edit)\s*\(",
     ))
 });
@@ -207,7 +209,7 @@ fn object(rest: &str) -> Option<String> {
 pub fn build_task(prompt: &str) -> bool {
     let head = head(prompt);
     let words = head.split_whitespace().count();
-    if words < MIN_WORDS || NOT_TYPED.is_match(&head) || QUESTION.is_match(&head) {
+    if words < MIN_WORDS || NOT_TYPED.is_match(&head) || QUESTION.is_match(&head) || FETCH.is_match(&head) {
         return false;
     }
     let Some(verb) = BUILD.find(&head).or_else(|| WANT.find(&head)) else { return false };
@@ -359,7 +361,8 @@ fn part_writes(part: &str, temp: bool) -> bool {
         || REDIRECT.captures_iter(part).any(|c| !c[1].starts_with('&') && outside(&c[1]))
 }
 
-/// A Bash command that changes files of the project, as far as the command line tells.
+/// A Bash command that changes files of the project, as far as the command line tells. A new
+/// folder alone changes none.
 pub fn bash_writes(command: &str) -> bool {
     let bare = bare(command);
     let known = variables(&bare);

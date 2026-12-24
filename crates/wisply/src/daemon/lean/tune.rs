@@ -9,6 +9,11 @@ use crate::setup::compact::short as window;
 
 pub const EFFORT: &str = "effort";
 pub const COMPACT: &str = "compact";
+pub const CACHE: &str = "cache";
+const CACHE_KEY: &str = "promptCacheTtl";
+const CACHE_ENV: [&str; 2] = ["CLAUDE_CODE_PROMPT_CACHE_TTL", "FORCE_PROMPT_CACHING_5M"];
+const FIVE: &str = "5m";
+const MIN_CACHE: f64 = 1.0;
 const CAPS: [(&str, &str); 1] = [("sonnet", "medium")];
 const RECENT_DAYS: u64 = 7;
 const MIN_REQS: usize = 100;
@@ -203,14 +208,37 @@ fn replay(f: &Facts) -> Group {
     group
 }
 
-pub fn cache_line(f: &Facts) -> Option<String> {
+/// A write for five minutes costs less than one for an hour, a pause in between costs the context again. Which is
+/// cheaper depends on the pauses, so only the sessions themselves can tell.
+pub fn cache(f: &Facts) -> Group {
+    let mut group = Group::new(CACHE);
     let (w5, w1h) = f.sessions.iter().flat_map(|s| &s.reqs).fold((0, 0), |(a, b), r| (a + r.w5, b + r.w1h));
-    if w1h == 0 || w5 > w1h {
-        return None;
+    if w5 + w1h == 0 {
+        return group.say("no cache writes seen in 14 days");
+    }
+    if w5 > w1h {
+        return group.say("writes use the 5 minute cache");
     }
     let change = percent(&minus(&five_minute(f.sessions), &f.total), &f.total);
     let word = if change >= 0.0 { "more" } else { "less" };
-    Some(format!("writes use the 1 hour cache; the 5 minute cache would cost {} {word}", pct(change.abs())))
+    group =
+        group.say(format!("writes use the 1 hour cache; the 5 minute cache would cost {} {word}", pct(change.abs())));
+    let env = f.settings.get(ENV);
+    if f.settings.get(CACHE_KEY).and_then(Value::as_str) == Some(FIVE) {
+        return group.say("promptCacheTtl is 5m by now, new sessions use it");
+    }
+    if let Some(key) = CACHE_ENV.iter().find(|key| env.and_then(|e| e.get(**key)).is_some()) {
+        return group.say(format!("{key} in env decides"));
+    }
+    if f.enough && change <= -MIN_CACHE {
+        group.changes.push(Change {
+            group: CACHE,
+            path: vec![CACHE_KEY.to_string()],
+            after: json!(FIVE),
+            why: format!("saves about {} of the cost with your pauses", pct(-change)),
+        });
+    }
+    group
 }
 
 #[cfg(test)]
@@ -357,12 +385,33 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_line_compares_both_lifetimes() {
-        let sessions = busy("git-flow", "iris");
+    fn the_shorter_cache_is_offered_when_the_pauses_allow_it() {
+        let mut sessions = busy("git-flow", "iris");
         let map = settings("{}");
-        let line = cache_line(&facts(&sessions, &map)).unwrap();
+        let group = cache(&facts(&sessions, &map));
+        let line = &group.lines[0];
         assert!(line.starts_with("writes use the 1 hour cache; the 5 minute cache would cost "), "{line}");
         assert!(line.ends_with("less"), "{line}");
-        assert!(cache_line(&facts(&[], &map)).is_none());
+        assert_eq!(
+            (group.changes[0].path.as_slice(), &group.changes[0].after),
+            (&["promptCacheTtl".to_string()][..], &json!("5m"))
+        );
+        for (set, said) in [
+            (r#"{"promptCacheTtl":"5m"}"#, "promptCacheTtl is 5m by now, new sessions use it"),
+            (r#"{"env":{"CLAUDE_CODE_PROMPT_CACHE_TTL":"1h"}}"#, "CLAUDE_CODE_PROMPT_CACHE_TTL in env decides"),
+        ] {
+            let map = settings(set);
+            let group = cache(&facts(&sessions, &map));
+            assert!(group.changes.is_empty() && group.lines[1] == said, "{:?}", group.lines);
+        }
+        for s in &mut sessions {
+            let start = s.reqs[0].t;
+            let paused =
+                |i: u64| Req { t: start + i * 1_200, ctx: 101_000, read: 100_000, w1h: 1_000, ..Req::default() };
+            s.reqs.extend((1..6).map(paused));
+        }
+        let group = cache(&facts(&sessions, &map));
+        assert!(group.changes.is_empty() && group.lines[0].ends_with("more"), "{:?}", group.lines);
+        assert_eq!(cache(&facts(&[], &map)).lines, ["no cache writes seen in 14 days"]);
     }
 }
