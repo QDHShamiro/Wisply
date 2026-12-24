@@ -13,6 +13,7 @@ use super::rank;
 
 const RRF_K: f64 = 60.0;
 const PER_DOMAIN: usize = 2;
+pub const PACKAGES: usize = 3;
 const PAGE_WAIT: Duration = Duration::from_secs(7);
 const ENOUGH_AFTER: Duration = Duration::from_millis(900);
 const SOME_AFTER: Duration = Duration::from_millis(2800);
@@ -33,6 +34,7 @@ const TRUSTED: &[&str] = &[
     "arxiv.org",
     "sqlite.org",
     "microsoft.com",
+    "endoflife.date",
     "europa.eu",
     "bund.de",
 ];
@@ -74,6 +76,7 @@ pub struct Page {
     pub date: Option<String>,
     pub score: f64,
     pub snippet: bool,
+    pub package: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -141,7 +144,7 @@ impl Pool {
                 continue;
             }
             let c = self.by_url.entry(normalize(&hit.url)).or_default();
-            c.score += (0.4 + cover) / (RRF_K + rank as f64 + 1.0);
+            c.score += (0.4 + cover) * (1.0 + hit.boost) / (RRF_K + rank as f64 + 1.0);
             if c.hit.url.is_empty() {
                 c.hit = hit;
                 continue;
@@ -173,7 +176,7 @@ impl Pool {
         all.retain(|(key, _)| {
             let n = per.entry(host_of(key)).or_default();
             *n += 1;
-            *n <= PER_DOMAIN
+            *n <= if self.by_url[key].hit.package.is_some() { PACKAGES } else { PER_DOMAIN }
         });
         all.truncate(n);
         all.into_iter().filter_map(|(key, score)| self.by_url.remove(&key).map(|c| Candidate { score, ..c })).collect()
@@ -239,6 +242,7 @@ fn snippet_page(c: Candidate) -> Option<Page> {
         date: c.hit.date,
         score: c.score,
         snippet: !c.hit.ready,
+        package: c.hit.package.is_some(),
     })
 }
 
@@ -253,7 +257,7 @@ fn question_page(c: Candidate, said: Vec<Answer>) -> Option<Page> {
     }
     let Hit { url, title, date, .. } = c.hit;
     let title = title.trim_end_matches(" - Stack Overflow").to_string();
-    Some(Page { url, title, text, date, score: c.score, snippet: false })
+    Some(Page { url, title, text, date, score: c.score, ..Page::default() })
 }
 
 fn readable(url: &str) -> String {
@@ -272,6 +276,11 @@ fn readable(url: &str) -> String {
     url.to_string()
 }
 
+fn body(text: &str) -> &str {
+    let Some(rest) = text.trim_start().strip_prefix("---\n") else { return text };
+    rest.split_once("\n---").map_or(text, |(_, body)| body.trim_start_matches('-'))
+}
+
 fn page(c: Candidate) -> Option<Page> {
     if c.hit.ready {
         return snippet_page(c);
@@ -279,10 +288,11 @@ fn page(c: Candidate) -> Option<Page> {
     let own = |text: String, title: &str, date: Option<String>, c: &Candidate| Page {
         url: c.hit.url.clone(),
         title: if title.trim().is_empty() { c.hit.title.clone() } else { title.trim().to_string() },
-        text: text.chars().take(TEXT_MAX).collect(),
+        text: body(&text).chars().take(TEXT_MAX).collect(),
         date: c.hit.date.clone().or(date),
         score: c.score,
         snippet: false,
+        package: c.hit.package.is_some(),
     };
     if let Some(name) = PYPI.captures(&c.hit.url) {
         return match engines::pypi_text(&name[1]) {
@@ -365,6 +375,12 @@ mod tests {
         assert_eq!(date("https://a.com", head).as_deref(), Some("2025-03-04"));
         assert_eq!(date("https://a.com/2023/05/x", "").as_deref(), Some("2023-05"));
         assert_eq!(date("https://a.com", r#"<time datetime="2999-01-01">"#), None);
+    }
+
+    #[test]
+    fn the_settings_on_top_of_a_text_are_no_text() {
+        assert_eq!(body("---\nname: x\n---\nReal text"), "\nReal text");
+        assert_eq!(body("Plain\n---\ntext"), "Plain\n---\ntext");
     }
 
     #[test]

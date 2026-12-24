@@ -48,6 +48,18 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .build()
         .into()
 });
+const FEW_STARS: u64 = 3;
+const PRODUCTS: &[(&str, &str)] = &[
+    ("node", "nodejs"),
+    ("node.js", "nodejs"),
+    ("postgres", "postgresql"),
+    ("java", "openjdk-builds-from-oracle"),
+    ("jdk", "openjdk-builds-from-oracle"),
+    ("golang", "go"),
+    ("c#", "dotnet"),
+    (".net", "dotnet"),
+];
+const RELEASES: usize = 6;
 static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,6 +76,7 @@ pub enum Engine {
     Npm,
     PyPi,
     Mdn,
+    Versions,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,6 +87,7 @@ pub struct Hit {
     pub date: Option<String>,
     pub ready: bool,
     pub package: Option<String>,
+    pub boost: f64,
 }
 
 pub struct Answer {
@@ -109,6 +123,7 @@ impl Engine {
             Engine::Npm => "npm",
             Engine::PyPi => "pypi",
             Engine::Mdn => "mdn",
+            Engine::Versions => "endoflife.date",
         }
     }
 
@@ -129,6 +144,7 @@ impl Engine {
             Engine::Npm => "npmjs.com",
             Engine::PyPi => "pypi.org",
             Engine::Mdn => "developer.mozilla.org",
+            Engine::Versions => "endoflife.date",
         }
     }
 
@@ -164,12 +180,18 @@ impl Engine {
                 "https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&site=stackoverflow&pagesize=6&filter=withbody&q={q}{}",
                 dated(format!("&fromdate={secs}"))
             ),
-            Engine::Crates => format!("https://crates.io/api/v1/crates?per_page=5&q={q}"),
+            Engine::Crates => format!("https://crates.io/api/v1/crates?per_page=10&sort=downloads&q={q}"),
             Engine::Npm => format!("https://registry.npmjs.org/-/v1/search?size=5&text={q}"),
             Engine::PyPi => format!("https://pypi.org/pypi/{q}/json"),
             Engine::Mdn => format!("https://developer.mozilla.org/api/v1/search?locale=en-US&q={q}"),
+            Engine::Versions => format!("https://endoflife.date/api/{}.json", product(query)),
         }
     }
+}
+
+fn product(name: &str) -> String {
+    let known = PRODUCTS.iter().find(|(said, _)| *said == name).map_or(name, |(_, id)| id);
+    quote(known).to_lowercase()
 }
 
 pub fn quote(text: &str) -> String {
@@ -263,8 +285,11 @@ pub fn plan(q: &Question) -> Vec<Ask> {
         match q.lang {
             Some(Lang::Cargo) => out.push((Engine::Crates, en.package_words())),
             Some(Lang::Npm) => out.push((Engine::Npm, en.package_words())),
-            Some(Lang::Pip) => out.push((Engine::PyPi, en.names())),
+            Some(Lang::Pip) if !q.package => out.push((Engine::PyPi, en.names())),
             _ => {}
+        }
+        if q.version {
+            out.push((Engine::Versions, en.products()));
         }
     }
     if q.web {
@@ -274,6 +299,16 @@ pub fn plan(q: &Question) -> Vec<Ask> {
         .filter(|(_, queries)| !queries.is_empty())
         .filter_map(|(e, queries)| on_site(e, queries, q.site.as_deref()))
         .collect()
+}
+
+pub fn known(q: &Question) -> Vec<Hit> {
+    let page = |code: &String| Hit {
+        url: format!("https://doc.rust-lang.org/error_codes/{code}.html"),
+        title: format!("Rust error code {code}"),
+        boost: 1.0,
+        ..Hit::default()
+    };
+    if q.site.is_some() { Vec::new() } else { q.rust_code.iter().map(page).collect() }
 }
 
 pub fn again(q: &Question, more: &[String]) -> Vec<Ask> {
@@ -309,10 +344,14 @@ pub fn ask(a: &Ask, since: Option<&str>, base: Option<&str>) -> Outcome {
             Some(base) => format!("{}/{}?q={}", base.trim_end_matches('/'), a.engine.name(), quote(q)),
             None => a.engine.address(q, since),
         };
-        match fetch(&url).map(|body| parse(a.engine, &body)) {
+        let said = fetch(&url).map(|body| match a.engine {
+            Engine::Versions => releases(q, &body),
+            _ => parse(a.engine, &body),
+        });
+        match said {
             Ok(Outcome::Hits(hits)) if hits.is_empty() => {}
             Ok(done) => return done,
-            Err(Outcome::Failed) if a.engine == Engine::PyPi => {}
+            Err(Outcome::Failed) if matches!(a.engine, Engine::PyPi | Engine::Versions) => {}
             Err(fail) => return fail,
         }
     }
@@ -364,6 +403,45 @@ pub fn parse(engine: Engine, body: &str) -> Outcome {
         Ok(v) => Outcome::Hits(api_hits(engine, &v).into_iter().take(PER_ENGINE).collect()),
         Err(_) => Outcome::Failed,
     }
+}
+
+fn releases(name: &str, body: &str) -> Outcome {
+    let Ok(v) = serde_json::from_str::<Value>(body) else { return Outcome::Failed };
+    let today = &local_now()[..10];
+    let over = |r: &Value| r["eol"].as_bool().unwrap_or(false) || r["eol"].as_str().is_some_and(|d| d <= today);
+    let line = |r: &Value| {
+        let latest = Some(text_of(r, "latest")).filter(|l| !l.is_empty()).unwrap_or_else(|| text_of(r, "cycle"));
+        let day = day_of(r, "latestReleaseDate").or_else(|| day_of(r, "releaseDate")).unwrap_or_default();
+        let lts = match (&r["lts"], day_of(r, "lts")) {
+            (Value::Bool(true), _) => ", LTS".to_string(),
+            (_, Some(d)) => format!(", LTS {} {d}", if d.as_str() <= today { "since" } else { "from" }),
+            _ => String::new(),
+        };
+        let end = match day_of(r, "eol") {
+            Some(d) if over(r) => format!(", support ended {d}"),
+            Some(d) => format!(", supported until {d}"),
+            None if over(r) => ", no longer supported".into(),
+            None => String::new(),
+        };
+        (latest, day, format!("{lts}{end}"))
+    };
+    let all = v.as_array().map_or(&[][..], Vec::as_slice);
+    let Some(newest) = all.first() else { return Outcome::Failed };
+    let (latest, day, more) = line(newest);
+    let mut text = format!("The latest stable release of {name} is version {latest}, released {day}{more}.");
+    for r in all.iter().skip(1).filter(|r| !over(r)).chain(all.iter().skip(1).filter(|r| over(r))).take(RELEASES - 1) {
+        let (latest, day, more) = line(r);
+        text.push_str(&format!("\n- {}: {latest}, released {day}{more}", text_of(r, "cycle")));
+    }
+    Outcome::Hits(vec![Hit {
+        url: format!("https://endoflife.date/{}", product(name)),
+        title: format!("{name} releases and support dates"),
+        snippet: text,
+        date: Some(day).filter(|d| !d.is_empty()),
+        ready: true,
+        boost: 1.0,
+        ..Hit::default()
+    }])
 }
 
 fn clean(html: &str) -> String {
@@ -442,9 +520,14 @@ fn thousands(n: u64) -> String {
     }
 }
 
+fn liked(n: u64, much: f64) -> f64 {
+    ((n as f64).ln_1p() / much.ln()).min(1.0)
+}
+
 fn package(name: String, url: String, about: String, tail: String, date: Option<String>) -> Hit {
     let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
-    Hit { url, title: name.clone(), snippet: format!("{about} ({tail})"), date, ready: true, package: Some(name) }
+    let snippet = format!("{about} ({tail})");
+    Hit { url, title: name.clone(), snippet, date, ready: true, package: Some(name), ..Hit::default() }
 }
 
 fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
@@ -460,12 +543,14 @@ fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
         Engine::Repos => list_of(v, &["items"])
             .iter()
             .map(|r| {
-                let stars = thousands(r["stargazers_count"].as_u64().unwrap_or(0));
+                let n = r["stargazers_count"].as_u64().unwrap_or(0);
+                let stars = thousands(n);
                 Hit {
                     url: text_of(r, "html_url"),
                     title: text_of(r, "full_name"),
                     snippet: format!("{} ({stars} stars)", cut(&text_of(r, "description"), SNIPPET)),
                     date: day_of(r, "pushed_at"),
+                    boost: if n < FEW_STARS { -0.4 } else { liked(n, 1e5) },
                     ..Hit::default()
                 }
             })
@@ -489,6 +574,7 @@ fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
                 title: clean(&text_of(r, "title")),
                 snippet: cut(&html_text(&text_of(r, "body"), "https://stackoverflow.com"), BODY_CHARS),
                 date: r["last_activity_date"].as_i64().map(super::question::day),
+                boost: liked(r["score"].as_u64().unwrap_or(0), 1e3),
                 ..Hit::default()
             })
             .collect(),
@@ -510,10 +596,12 @@ fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
             .iter()
             .map(|r| {
                 let name = text_of(r, "name");
-                let used = thousands(r["recent_downloads"].as_u64().unwrap_or(0));
-                let tail = format!("crate {}, {used} downloads in 90 days", text_of(r, "max_stable_version"));
+                let n = r["recent_downloads"].as_u64().unwrap_or(0);
+                let tail =
+                    format!("Rust crate {}, {} downloads in 90 days", text_of(r, "max_stable_version"), thousands(n));
                 let url = format!("https://crates.io/crates/{name}");
-                package(name, url, text_of(r, "description"), tail, day_of(r, "updated_at"))
+                let hit = package(name, url, text_of(r, "description"), tail, day_of(r, "updated_at"));
+                Hit { boost: liked(n, 1e8), ..hit }
             })
             .collect(),
         Engine::Npm => list_of(v, &["objects"])
@@ -521,10 +609,11 @@ fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
             .map(|r| {
                 let p = &r["package"];
                 let name = text_of(p, "name");
-                let used = thousands(r["downloads"]["weekly"].as_u64().unwrap_or(0));
-                let tail = format!("npm {}, {used} downloads a week", text_of(p, "version"));
+                let n = r["downloads"]["weekly"].as_u64().unwrap_or(0);
+                let tail = format!("npm package {}, {} downloads a week", text_of(p, "version"), thousands(n));
                 let url = format!("https://www.npmjs.com/package/{name}");
-                package(name, url, text_of(p, "description"), tail, day_of(p, "date"))
+                let hit = package(name, url, text_of(p, "description"), tail, day_of(p, "date"));
+                Hit { boost: liked(n, 1e8), ..hit }
             })
             .collect(),
         Engine::PyPi => {
@@ -544,7 +633,7 @@ fn api_hits(engine: Engine, v: &Value) -> Vec<Hit> {
                 ..Hit::default()
             })
             .collect(),
-        Engine::DuckDuckGo | Engine::Brave => Vec::new(),
+        Engine::DuckDuckGo | Engine::Brave | Engine::Versions => Vec::new(),
     };
     hits.into_iter().filter(|h| !h.url.is_empty() && !h.title.is_empty()).collect()
 }
@@ -628,7 +717,7 @@ mod tests {
         assert_eq!((h.len(), h[0].title.as_str(), h[0].date.as_deref()), (1, "A <b>", Some("2023-11-15")));
         let krate = r#"{"crates":[{"name":"ureq","description":"Simple HTTP","max_stable_version":"3.1.2","recent_downloads":12000000,"updated_at":"2026-01-02T03:04:05Z"}]}"#;
         let h = &hits(Engine::Crates, krate)[0];
-        assert_eq!(h.snippet, "Simple HTTP (crate 3.1.2, 12.0M downloads in 90 days)");
+        assert_eq!(h.snippet, "Simple HTTP (Rust crate 3.1.2, 12.0M downloads in 90 days)");
         assert!(h.ready && h.package.as_deref() == Some("ureq"));
     }
 
@@ -643,6 +732,26 @@ mod tests {
         assert_eq!(engines(&asks), ["duckduckgo", "wikipedia-de"]);
         let asks = plan(&question("css grid subgrid", None));
         assert!(engines(&asks).contains(&"mdn"), "{asks:?}");
+    }
+
+    #[test]
+    fn releases_become_one_plain_answer() {
+        let body = r#"[{"cycle":"1.100","releaseDate":"2026-11-12","eol":false,"latest":"1.100.1","latestReleaseDate":"2026-11-27","lts":false},
+            {"cycle":"1.2","releaseDate":"2020-01-01","eol":"2020-02-01","latest":"1.2.3","latestReleaseDate":"2020-01-05","lts":true}]"#;
+        let Outcome::Hits(hits) = releases("rust", body) else { panic!("no releases") };
+        assert_eq!(
+            hits[0].snippet,
+            "The latest stable release of rust is version 1.100.1, released 2026-11-27.\n\
+             - 1.2: 1.2.3, released 2020-01-05, LTS, support ended 2020-02-01"
+        );
+        assert!(hits[0].ready && hits[0].url == "https://endoflife.date/rust");
+        assert_eq!(Engine::Versions.address("node", None), "https://endoflife.date/api/nodejs.json");
+        let asks = plan(&question("latest stable rust version", None));
+        assert!(asks.iter().any(|a| a.engine == Engine::Versions && a.queries[0] == "rust"), "{asks:?}");
+        let asks = plan(&question("python library extract text from pdf", None));
+        assert!(!engines(&asks).contains(&"pypi"), "{asks:?}");
+        let page = known(&question("error[E0502]: cannot borrow `v` as mutable", None));
+        assert_eq!(page[0].url, "https://doc.rust-lang.org/error_codes/E0502.html");
     }
 
     #[test]

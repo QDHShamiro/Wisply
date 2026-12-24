@@ -32,6 +32,9 @@ static URL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(https?|file)://"));
 static BLOCKED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)bot check|http status: (401|403|429|451|503)\b"));
 static CODE: LazyLock<Regex> = LazyLock::new(|| re(r"```[\s\S]*?```|`[^`\n]*`"));
 static LINK: LazyLock<Regex> = LazyLock::new(|| re(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)"));
+static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"```[\s\S]*?```"));
+static CODE_LINK: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\[((?:[^\[\]\n`]*`[^`\n]*`)+[^\[\]\n`]*)\]\((?:[^()\s]|\([^()\s]*\))*\)"));
 static FOOT: LazyLock<Regex> = LazyLock::new(|| re(r"\[\^[^\]]+\](:?)"));
 static PARA: LazyLock<Regex> = LazyLock::new(|| re(r"\n\s*\n"));
 const HEAD_CHARS: usize = 60_000;
@@ -354,6 +357,15 @@ fn pdf_text(raw: &[u8]) -> Result<(String, usize), Fail> {
 }
 
 pub fn plain_links(md: &str) -> String {
+    let mut whole = String::with_capacity(md.len());
+    let mut last = 0;
+    for fence in FENCE.find_iter(md) {
+        whole.push_str(&CODE_LINK.replace_all(&md[last..fence.start()], "$1"));
+        whole.push_str(fence.as_str());
+        last = fence.end();
+    }
+    whole.push_str(&CODE_LINK.replace_all(&md[last..], "$1"));
+    let md = whole.as_str();
     let mut out = String::with_capacity(md.len());
     let mut last = 0;
     for code in CODE.find_iter(md) {
@@ -385,6 +397,7 @@ mod tests {
     fn markdown_loses_links_but_keeps_code() {
         let md = "see [docs](https://a.de/x_(y)) and ![pic](p.png) note[^1]\n[^1]: foot\n`[k](v)` ```\n[a](b)\n```";
         assert_eq!(plain_links(md), "see docs and pic note\n[^1]: foot\n`[k](v)` ```\n[a](b)\n```");
+        assert_eq!(plain_links("see [`a::b`](/a/b.html) or [the `c` way](d.e/f)"), "see `a::b` or the `c` way");
         let text = "alpha one\n\nbeta two\n  \ngamma alpha";
         assert_eq!(paragraphs(text, "ALPHA"), "alpha one\n\ngamma alpha");
         assert_eq!(paragraphs(text, "zeta"), "(no paragraph contains 'zeta')");
