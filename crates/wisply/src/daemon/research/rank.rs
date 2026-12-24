@@ -1,407 +1,459 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use wisply_core::local_now;
 use wisply_memory::stop_word;
 
 use super::engines::host_of;
+use super::pages::Page;
+use super::question::{Question, Word, flat, re};
 
-const RRF_K: f64 = 60.0;
+pub const FITS: f64 = 0.6;
+const NEAR: f64 = 0.35;
+const TEXT_SHARE: f64 = 0.3;
+const IN_HEAD: f64 = 0.6;
+const IN_TITLE: f64 = 0.35;
+const WIDE: usize = 420;
+const CODE_CHARS: usize = 420;
+const CODE_LINES: usize = 10;
+const SAME: f64 = 0.7;
 const PER_DOMAIN: usize = 2;
-const PASSAGE_MIN: usize = 400;
-const PASSAGE_MAX: usize = 900;
-const BM25_K1: f64 = 1.2;
-const BM25_B: f64 = 0.75;
-const TRUSTED: &[&str] = &[
-    "wikipedia.org",
-    "github.com",
-    "stackoverflow.com",
-    "stackexchange.com",
-    "readthedocs.io",
-    "mozilla.org",
-    "rust-lang.org",
-    "python.org",
-    "papermc.io",
-    "docs.rs",
-    "arxiv.org",
-    "news.ycombinator.com",
-];
-const WEAK: &[&str] = &["pinterest.com", "quora.com", "facebook.com", "instagram.com", "tiktok.com", "linkedin.com"];
-const TRACKING: &[&str] = &["utm_", "fbclid", "gclid", "ref", "ref_src", "si", "mc_cid", "mc_eid"];
+const SECOND: f64 = 0.72;
+const MASK: usize = 64;
 
-static WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{L}\p{N}][\p{L}\p{N}._+#-]*[\p{L}\p{N}+#]|[\p{L}\p{N}]").expect("fixed pattern"));
-static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d+(?:\.\d+){1,3}\b").expect("fixed pattern"));
-static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b\d+(?:[.,]\d+)?\s?(?:ms|s|MB|GB|KB|TB|%|fps|tps|GHz|MHz|k|M)\b").expect("fixed pattern")
+static JUNK: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\bcookies?\b|privacy policy|datenschutz|impressum|newsletter|subscribe|sign (?:in|up)|log ?in|anmelden|share this|all rights reserved|skip to|table of contents|on this page|edit this page|was this (?:page )?helpful|enable javascript|advertisement|anzeige|leave a (?:comment|reply)|min read|copy link|report abuse|you must be|reload to refresh",
+    )
 });
-static CAMEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b").expect("fixed pattern"));
-static QUOTED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"`([^`\n]{3,40})`|"([^"\n]{3,40})""#).expect("fixed pattern"));
-static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(19|20)\d{2}\b").expect("fixed pattern"));
-static DATES: LazyLock<[Regex; 4]> = LazyLock::new(|| {
-    [
-        Regex::new(r#"(?i)(?:article:published_time|datePublished|dateModified|article:modified_time)["']?\s*(?:content=|:)\s*["'](\d{4}-\d{2}-\d{2})"#).expect("fixed pattern"),
-        Regex::new(r#"(?i)<time[^>]*datetime=["'](\d{4}-\d{2}-\d{2})"#).expect("fixed pattern"),
-        Regex::new(r#"(?i)"(?:created_at|updated_at|pushed_at)"\s*:\s*"(\d{4}-\d{2}-\d{2})"#).expect("fixed pattern"),
-        Regex::new(r"/((?:19|20)\d{2})/(\d{2})/").expect("fixed pattern"),
-    ]
+static PICTURE: LazyLock<Regex> = LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]"));
+static SHORT_FORM: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)(?:^|[\s(])(?:e\.g|i\.e|etc|vs|no|nr|dr|mr|mrs|st|fig|approx|ca|bzw|z\.\s?b|d\.\s?h|u\.\s?a|abs|art|inc|ltd|\d{1,3}|[a-z])\.$",
+    )
 });
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"\d"));
 
-pub fn words(text: &str) -> Vec<String> {
-    WORD.find_iter(&text.to_lowercase()).map(|m| m.as_str().to_string()).filter(|w| !stop_word(w)).collect()
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Text,
+    Item,
+    Row,
+    Code,
 }
 
-pub fn normalize(url: &str) -> String {
-    let (no_frag, _) = url.split_once('#').unwrap_or((url, ""));
-    let (base, query) = no_frag.split_once('?').unwrap_or((no_frag, ""));
-    let rest = base.split_once("://").map_or(base, |(_, r)| r);
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = host.to_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host);
-    let kept: Vec<&str> = query
-        .split('&')
-        .filter(|kv| !kv.is_empty())
-        .filter(|kv| {
-            let key = kv.split('=').next().unwrap_or("").to_lowercase();
-            !TRACKING.iter().any(|t| if t.ends_with('_') { key.starts_with(t) } else { key == *t })
-        })
-        .collect();
-    let path = path.trim_end_matches('/');
-    let mut out = format!("https://{host}");
-    if !path.is_empty() {
-        out.push('/');
-        out.push_str(path);
+struct Unit {
+    section: usize,
+    kind: Kind,
+    text: String,
+    size: usize,
+    weak: bool,
+    mask: u64,
+    years: bool,
+}
+
+struct Terms<'a> {
+    words: Vec<&'a Word>,
+    wordings: Vec<Range<usize>>,
+    years: Vec<&'a Word>,
+}
+
+struct Doc {
+    title: u64,
+    heads: Vec<u64>,
+    units: Vec<Unit>,
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    from: usize,
+    to: usize,
+    score: f64,
+    cover: f64,
+}
+
+pub struct Judged {
+    pub page: usize,
+    pub score: f64,
+    pub cover: f64,
+}
+
+pub struct Ranking<'a> {
+    q: &'a Question,
+    terms: Terms<'a>,
+    docs: Vec<Doc>,
+    weights: Vec<f64>,
+    pub order: Vec<Judged>,
+}
+
+impl<'a> Terms<'a> {
+    fn new(q: &'a Question) -> Terms<'a> {
+        let mut out = Terms { words: Vec::new(), wordings: Vec::new(), years: Vec::new() };
+        for w in &q.wordings {
+            let from = out.words.len();
+            out.words.extend(w.words.iter().take(MASK - from));
+            out.wordings.push(from..out.words.len());
+            out.years.extend(&w.years);
+        }
+        out.wordings.retain(|r| !r.is_empty());
+        out
     }
-    if !kept.is_empty() {
-        out.push('?');
-        out.push_str(&kept.join("&"));
+
+    fn mask(&self, hay: &str) -> u64 {
+        self.words.iter().enumerate().filter(|(_, w)| w.is_in(hay)).fold(0, |m, (i, _)| m | 1 << i)
     }
+
+    fn share(&self, weights: &[f64], worth: impl Fn(usize) -> f64) -> f64 {
+        let one = |r: &Range<usize>| {
+            let all: f64 = weights[r.clone()].iter().sum();
+            let held: f64 = r.clone().map(|i| weights[i] * worth(i)).sum();
+            if all > 0.0 { held / all } else { 0.0 }
+        };
+        self.wordings.iter().map(one).fold(0.0, f64::max)
+    }
+
+    fn plain(&self) -> Vec<f64> {
+        self.words.iter().map(|w| w.weight).collect()
+    }
+}
+
+fn sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    let marks: Vec<(usize, char)> = text.char_indices().collect();
+    for (n, (i, c)) in marks.iter().enumerate() {
+        if !matches!(c, '.' | '!' | '?') {
+            continue;
+        }
+        let end = i + c.len_utf8();
+        let mut rest = marks[n + 1..].iter().map(|(_, c)| *c);
+        let closes = rest.next().is_none_or(char::is_whitespace)
+            && rest.next().is_none_or(|c| c.is_uppercase() || c.is_ascii_digit() || matches!(c, '"' | '`' | '„' | '('));
+        if closes && !(*c == '.' && SHORT_FORM.is_match(&text[from..end])) {
+            out.push(text[from..end].trim().to_string());
+            from = end;
+        }
+    }
+    out.push(text[from..].trim().to_string());
+    out.retain(|s| !s.is_empty());
     out
 }
 
-pub fn prior(host: &str, extra: &[(String, f64)]) -> f64 {
-    let on = |list: &[&str]| list.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
-    if let Some((_, v)) = extra.iter().find(|(d, _)| host == d || host.ends_with(&format!(".{d}"))) {
-        return *v;
-    }
-    if on(TRUSTED) || host.starts_with("docs.") || host.starts_with("developer.") {
-        0.3
-    } else if on(WEAK) {
-        -0.5
-    } else {
-        0.0
-    }
-}
-
-#[derive(Default, Clone)]
-pub struct Candidate {
-    pub url: String,
-    pub title: String,
-    pub score: f64,
-    pub engines: HashSet<String>,
-}
-
-#[derive(Default)]
-pub struct Pool {
-    pub by_url: HashMap<String, Candidate>,
-}
-
-impl Pool {
-    pub fn add(&mut self, engine: &str, hits: &[(String, String)]) {
-        for (rank, (url, title)) in hits.iter().enumerate() {
-            let key = normalize(url);
-            let c = self.by_url.entry(key).or_insert_with(|| Candidate {
-                url: url.clone(),
-                title: title.clone(),
-                ..Candidate::default()
-            });
-            c.score += 1.0 / (RRF_K + rank as f64 + 1.0);
-            c.engines.insert(engine.to_string());
+fn code_parts(lines: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur: Vec<&str> = Vec::new();
+    let whole: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    let mut size = 0;
+    for line in lines {
+        let n = line.chars().count() + 1;
+        let full = size + n > CODE_CHARS || cur.len() >= CODE_LINES;
+        if !cur.is_empty() && (full || (whole > CODE_CHARS && line.trim().is_empty())) {
+            out.push(cur.join("\n"));
+            cur.clear();
+            size = 0;
+        }
+        if !(cur.is_empty() && line.trim().is_empty()) {
+            cur.push(line);
+            size += n;
         }
     }
+    out.push(cur.join("\n"));
+    out.retain(|c| !c.trim().is_empty());
+    out
+}
 
-    pub fn best(&self, extra: &[(String, f64)], skip: &HashSet<String>, n: usize) -> Vec<Candidate> {
-        let mut all: Vec<Candidate> = self
-            .by_url
-            .iter()
-            .filter(|(k, _)| !skip.contains(*k))
-            .map(|(_, c)| {
-                let mut c = c.clone();
-                c.score *= 1.0 + prior(&host_of(&c.url), extra);
-                c
+impl Doc {
+    fn new(page: &Page, terms: &Terms) -> Doc {
+        let mut doc = Doc { title: terms.mask(&flat(&page.title)), heads: vec![0], units: Vec::new() };
+        let mut para = String::new();
+        let mut code: Option<Vec<&str>> = None;
+        for line in page.text.lines() {
+            let t = line.trim();
+            if t.starts_with("```") {
+                doc.close(&mut para, terms);
+                match code.take() {
+                    Some(lines) => code_parts(&lines).into_iter().for_each(|c| doc.push(Kind::Code, c, terms)),
+                    None => code = Some(Vec::new()),
+                }
+                continue;
+            }
+            if let Some(lines) = code.as_mut() {
+                lines.push(line.trim_end());
+                continue;
+            }
+            let rest = t.trim_start_matches('#');
+            if (1..=6).contains(&(t.len() - rest.len())) && rest.starts_with(' ') {
+                doc.close(&mut para, terms);
+                doc.heads.push(terms.mask(&flat(rest)));
+                continue;
+            }
+            let item = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "));
+            if t.is_empty() || item.is_some() {
+                doc.close(&mut para, terms);
+            }
+            if let Some(item) = item {
+                doc.push(Kind::Item, item.to_string(), terms);
+            } else if t.contains(" | ") {
+                doc.close(&mut para, terms);
+                doc.push(Kind::Row, t.to_string(), terms);
+            } else if !t.is_empty() {
+                para.push(' ');
+                para.push_str(t);
+            }
+        }
+        if let Some(lines) = code {
+            code_parts(&lines).into_iter().for_each(|c| doc.push(Kind::Code, c, terms));
+        }
+        doc.close(&mut para, terms);
+        doc
+    }
+
+    fn close(&mut self, para: &mut String, terms: &Terms) {
+        for s in sentences(para) {
+            self.push(Kind::Text, s, terms);
+        }
+        para.clear();
+    }
+
+    fn push(&mut self, kind: Kind, text: String, terms: &Terms) {
+        let text = if kind == Kind::Code {
+            text
+        } else {
+            let text = PICTURE.replace_all(&text, "").replace("**", "").replace("__", "");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
+        let size = text.chars().count();
+        let hay = flat(&text);
+        let mask = terms.mask(&hay);
+        if words == 0 || (kind != Kind::Code && size < 200 && mask == 0 && (words < 3 || JUNK.is_match(&text))) {
+            return;
+        }
+        let weak = kind != Kind::Code && (words < 5 || (size < 160 && JUNK.is_match(&text)));
+        let years = terms.years.iter().any(|y| y.is_in(&hay));
+        self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years });
+    }
+
+    fn best(&self, q: &Question, terms: &Terms, weights: &[f64], limit: usize, n: usize) -> Vec<Window> {
+        let plain = terms.plain();
+        let count = self.units.len().max(1) as f64;
+        let mut all: Vec<Window> = Vec::new();
+        for from in 0..self.units.len() {
+            let (mut mask, mut size, mut weak, mut code, mut digits, mut years) = (0, 0, 0, false, false, false);
+            let first = &self.units[from];
+            let head = self.heads[first.section];
+            let mut top: Option<Window> = None;
+            for (to, u) in self.units.iter().enumerate().skip(from) {
+                if u.section != first.section || (to > from && size + u.size > limit) {
+                    break;
+                }
+                mask |= u.mask;
+                size += u.size + 1;
+                weak += usize::from(u.weak);
+                code |= u.kind == Kind::Code || (u.text.contains('`') && u.mask != 0);
+                digits |= u.mask != 0 && NUMBER.is_match(&u.text);
+                years |= u.years;
+                let has = |m: u64, i: usize| m & (1 << i) != 0;
+                let text = terms.share(&plain, |i| f64::from(u8::from(has(mask, i))));
+                if mask == 0 && head == 0 {
+                    continue;
+                }
+                let cover = terms.share(&plain, |i| f64::from(u8::from(has(mask | head | self.title, i))));
+                let mut score = terms.share(weights, |i| {
+                    if has(mask, i) {
+                        1.0
+                    } else if has(head, i) {
+                        IN_HEAD
+                    } else if has(self.title, i) {
+                        IN_TITLE
+                    } else {
+                        0.0
+                    }
+                });
+                let units = (to - from + 1) as f64;
+                score -= 0.35 * weak as f64 / units + 0.05 * size as f64 / WIDE as f64;
+                score += 0.05 * (1.0 - from as f64 / count);
+                score += if years { 0.15 } else { 0.0 };
+                score += if q.technical && code { 0.1 } else { 0.0 };
+                score += if q.amount && digits { 0.12 } else { 0.0 };
+                score += if from == 0 || self.units[from - 1].section != first.section { 0.04 } else { 0.0 };
+                score -= if first.text.ends_with('?') || u.text.ends_with(['?', ':']) { 0.1 } else { 0.0 };
+                score -= if text < TEXT_SHARE { 0.25 } else { 0.0 };
+                if top.is_none_or(|t| score > t.score) {
+                    top = Some(Window { from, to, score, cover });
+                }
+            }
+            all.extend(top);
+        }
+        all.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.from.cmp(&b.from)));
+        let mut out: Vec<Window> = Vec::new();
+        for w in all {
+            let fresh = out.iter().all(|o| w.to < o.from || w.from > o.to);
+            if fresh && out.first().is_none_or(|b| w.score >= b.score * SECOND) {
+                out.push(w);
+            }
+            if out.len() >= n {
+                break;
+            }
+        }
+        out
+    }
+
+    fn text(&self, w: Window, terms: &Terms, limit: usize) -> String {
+        let mut out = String::new();
+        let mut before = Kind::Text;
+        for u in &self.units[w.from..=w.to] {
+            if !out.is_empty() {
+                out.push(if u.kind == Kind::Text && before == Kind::Text { ' ' } else { '\n' });
+            }
+            match u.kind {
+                Kind::Item => out.push_str(&format!("- {}", focus(&u.text, terms, limit))),
+                Kind::Code => out.push_str(&dedent(&u.text)),
+                _ => out.push_str(&focus(&u.text, terms, limit)),
+            }
+            before = u.kind;
+        }
+        out
+    }
+}
+
+fn dedent(code: &str) -> String {
+    let indent = |l: &&str| l.len() - l.trim_start().len();
+    let least = code.lines().filter(|l| !l.trim().is_empty()).map(|l| indent(&l)).min().unwrap_or(0);
+    code.lines().map(|l| l.get(least..).unwrap_or("")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn focus(text: &str, terms: &Terms, n: usize) -> String {
+    if text.chars().count() <= n {
+        return text.to_string();
+    }
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let hits: Vec<u32> = tokens.iter().map(|t| terms.mask(&flat(t)).count_ones()).collect();
+    let size: Vec<usize> = tokens.iter().map(|t| t.chars().count() + 1).collect();
+    let room = n.saturating_sub(4);
+    let (mut from, mut to, mut best, mut start, mut width, mut score) = (0, 0, 0, 0, 0, 0);
+    for end in 0..tokens.len() {
+        width += size[end];
+        score += hits[end];
+        while width > room + 1 && start < end {
+            width -= size[start];
+            score -= hits[start];
+            start += 1;
+        }
+        if score > best || (score == best && start == from) {
+            (best, from, to) = (score, start, end);
+        }
+    }
+    let cut = tokens[from..=to].join(" ");
+    let cut: String = cut.chars().take(room).collect();
+    format!("{}{cut}{}", if from > 0 { "… " } else { "" }, if to + 1 < tokens.len() { " …" } else { "" })
+}
+
+pub fn fits(page: &Page, q: &Question) -> bool {
+    let terms = Terms::new(q);
+    let doc = Doc::new(page, &terms);
+    doc.best(q, &terms, &terms.plain(), WIDE, 1).first().is_some_and(|w| w.cover >= FITS)
+}
+
+fn freshness(date: Option<&str>, year: i32) -> f64 {
+    match date.and_then(|d| d.get(..4)).and_then(|y| y.parse::<i32>().ok()).map(|y| year - y) {
+        Some(..=0) => 1.0,
+        Some(1) => 0.92,
+        Some(2) => 0.82,
+        Some(_) => 0.65,
+        None => 0.88,
+    }
+}
+
+fn alike(a: &HashSet<String>, b: &HashSet<String>) -> bool {
+    let both = a.intersection(b).count() as f64;
+    both / a.len().min(b.len()).max(1) as f64 >= SAME
+}
+
+impl<'a> Ranking<'a> {
+    pub fn new(q: &'a Question, pages: &[Page], prior: impl Fn(&str) -> f64) -> Ranking<'a> {
+        let terms = Terms::new(q);
+        let docs: Vec<Doc> = pages.iter().map(|p| Doc::new(p, &terms)).collect();
+        let total = docs.iter().map(|d| d.units.len()).sum::<usize>() as f64;
+        let rare: Vec<f64> = (0..terms.words.len())
+            .map(|i| {
+                let n = docs.iter().flat_map(|d| &d.units).filter(|u| u.mask & (1 << i) != 0).count() as f64;
+                (1.0 + (total - n + 0.5) / (n + 0.5)).ln()
             })
             .collect();
-        all.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.url.cmp(&b.url)));
+        let most = rare.iter().copied().fold(0.001, f64::max);
+        let weights: Vec<f64> =
+            terms.words.iter().zip(&rare).map(|(w, r)| w.weight * (0.45 + 0.55 * r / most)).collect();
+        let top = pages.iter().map(|p| p.score).fold(0.001, f64::max);
+        let year = local_now()[..4].parse().unwrap_or(2026);
+        let mut found: Vec<(Judged, HashSet<String>)> = Vec::new();
+        for (page, doc) in docs.iter().enumerate() {
+            let Some(w) = doc.best(q, &terms, &weights, WIDE, 1).first().copied() else { continue };
+            let p = &pages[page];
+            let age = if q.fresh { freshness(p.date.as_deref(), year) } else { 1.0 };
+            let seen = if p.snippet { 0.85 } else { 1.0 };
+            let trust = 0.8 + 0.2 * p.score / top + 0.15 * prior(&host_of(&p.url));
+            let words = flat(&doc.text(w, &terms, WIDE)).split_whitespace().map(str::to_string).collect();
+            found.push((Judged { page, score: w.score.max(0.0) * trust * age * seen, cover: w.cover }, words));
+        }
+        found.retain(|(j, _)| j.cover >= NEAR && j.score > 0.0);
+        found.sort_by(|a, b| {
+            let good = |j: &Judged| j.cover >= FITS;
+            good(&b.0).cmp(&good(&a.0)).then(b.0.score.total_cmp(&a.0.score)).then(a.0.page.cmp(&b.0.page))
+        });
+        let mut order: Vec<Judged> = Vec::new();
+        let mut kept: Vec<HashSet<String>> = Vec::new();
         let mut per: HashMap<String, usize> = HashMap::new();
-        all.into_iter()
-            .filter(|c| {
-                let n = per.entry(host_of(&c.url)).or_default();
-                *n += 1;
-                *n <= PER_DOMAIN
+        for (j, words) in found {
+            let n = per.entry(host_of(&pages[j.page].url)).or_default();
+            if *n >= PER_DOMAIN || kept.iter().any(|k| alike(k, &words)) {
+                continue;
+            }
+            *n += 1;
+            order.push(j);
+            kept.push(words);
+        }
+        Ranking { q, terms, docs, weights, order }
+    }
+
+    pub fn good(&self) -> usize {
+        self.order.iter().filter(|j| j.cover >= FITS).count()
+    }
+
+    pub fn quotes(&self, page: usize, limit: usize, n: usize) -> Vec<String> {
+        let doc = &self.docs[page];
+        let mut best = doc.best(self.q, &self.terms, &self.weights, limit, n);
+        best.sort_by_key(|w| w.from);
+        best.into_iter().map(|w| doc.text(w, &self.terms, limit)).collect()
+    }
+
+    pub fn expand(&self, n: usize) -> Vec<String> {
+        let mut pages: HashMap<String, usize> = HashMap::new();
+        for j in self.order.iter().take(5) {
+            let text = self.quotes(j.page, WIDE, 2).join(" ");
+            for w in flat(&text).split_whitespace().map(str::to_string).collect::<HashSet<_>>() {
+                *pages.entry(w).or_default() += 1;
+            }
+        }
+        let units: Vec<String> = self.docs.iter().flat_map(|d| &d.units).map(|u| flat(&u.text)).collect();
+        let mut out: Vec<(f64, String)> = pages
+            .into_iter()
+            .filter(|(w, by)| {
+                *by >= 2
+                    && w.chars().count() >= 4
+                    && !stop_word(w)
+                    && !w.chars().all(|c| c.is_ascii_digit())
+                    && self.terms.mask(&format!(" {w} ")) == 0
             })
-            .take(n)
-            .collect()
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Passage {
-    pub page: usize,
-    pub heading: String,
-    pub text: String,
-}
-
-pub fn passages(page: usize, text: &str) -> Vec<Passage> {
-    let mut out = Vec::new();
-    let mut heading = String::new();
-    let mut buf = String::new();
-    let flush = |buf: &mut String, heading: &str, out: &mut Vec<Passage>| {
-        let t = buf.trim();
-        if t.chars().count() >= 40 {
-            out.push(Passage { page, heading: heading.to_string(), text: t.to_string() });
-        }
-        buf.clear();
-    };
-    for (is_heading, block) in blocks(text) {
-        let block = block.trim();
-        if is_heading {
-            flush(&mut buf, &heading, &mut out);
-            heading = block.to_string();
-            continue;
-        }
-        if !buf.is_empty() && buf.chars().count() + block.chars().count() > PASSAGE_MAX {
-            flush(&mut buf, &heading, &mut out);
-        }
-        if block.chars().count() > PASSAGE_MAX {
-            for piece in split_long(block) {
-                buf.push_str(&piece);
-                flush(&mut buf, &heading, &mut out);
-            }
-            continue;
-        }
-        if !buf.is_empty() {
-            buf.push_str("\n\n");
-        }
-        buf.push_str(block);
-        if buf.chars().count() >= PASSAGE_MIN {
-            flush(&mut buf, &heading, &mut out);
-        }
-    }
-    flush(&mut buf, &heading, &mut out);
-    out
-}
-
-fn heading_of(line: &str) -> Option<&str> {
-    let rest = line.trim_start_matches('#');
-    let marks = line.len() - rest.len();
-    ((1..=6).contains(&marks) && rest.starts_with(' ')).then(|| rest.trim())
-}
-
-fn blocks(text: &str) -> Vec<(bool, String)> {
-    let close = |cur: &mut String, out: &mut Vec<(bool, String)>| {
-        if !cur.trim().is_empty() {
-            out.push((false, std::mem::take(cur)));
-        }
-        cur.clear();
-    };
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut code = false;
-    for line in text.lines() {
-        let t = line.trim();
-        let fence = t.starts_with("```");
-        if fence {
-            code = !code;
-        }
-        if let Some(h) = (!code && !fence).then(|| heading_of(t)).flatten() {
-            close(&mut cur, &mut out);
-            out.push((true, h.to_string()));
-            continue;
-        }
-        if t.is_empty() && !code {
-            close(&mut cur, &mut out);
-            continue;
-        }
-        if !cur.is_empty() {
-            cur.push('\n');
-        }
-        cur.push_str(line);
-    }
-    close(&mut cur, &mut out);
-    out
-}
-
-fn split_long(block: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    for sentence in block.split_inclusive(['.', '!', '?', '\n']) {
-        if cur.chars().count() + sentence.chars().count() > PASSAGE_MAX && !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
-        }
-        cur.push_str(sentence);
-        while cur.chars().count() > PASSAGE_MAX {
-            let cut = cur.char_indices().nth(PASSAGE_MAX).map_or(cur.len(), |(i, _)| i);
-            out.push(cur[..cut].to_string());
-            cur = cur[cut..].to_string();
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn stem(w: &str) -> String {
-    match w.strip_suffix('s') {
-        Some(base) if w.len() > 4 && !base.ends_with('s') => base.to_string(),
-        _ => w.to_string(),
-    }
-}
-
-pub fn bm25(passages: &[Passage], query: &[String]) -> Vec<f64> {
-    let docs: Vec<Vec<String>> = passages
-        .iter()
-        .map(|p| words(&format!("{} {}", p.heading, p.text)).into_iter().map(|w| stem(&w)).collect())
-        .collect();
-    let query: Vec<String> = query.iter().map(|w| stem(w)).collect();
-    let n = docs.len().max(1) as f64;
-    let avg = docs.iter().map(Vec::len).sum::<usize>() as f64 / n;
-    let terms: HashSet<&String> = query.iter().collect();
-    let df: HashMap<&String, f64> =
-        terms.iter().map(|t| (*t, docs.iter().filter(|d| d.contains(t)).count() as f64)).collect();
-    docs.iter()
-        .map(|d| {
-            let len = d.len() as f64;
-            terms
-                .iter()
-                .map(|t| {
-                    let tf = d.iter().filter(|w| w == t).count() as f64;
-                    if tf == 0.0 {
-                        return 0.0;
-                    }
-                    let idf = ((n - df[t] + 0.5) / (df[t] + 0.5) + 1.0).ln();
-                    idf * tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * len / avg.max(1.0)))
-                })
-                .sum()
-        })
-        .collect()
-}
-
-pub fn boost(p: &Passage, phrases: &[String], query: &[String], technical: bool) -> f64 {
-    let lower = p.text.to_lowercase();
-    let mut f = 1.0;
-    if phrases.iter().any(|ph| ph.contains(' ') && lower.contains(ph.as_str())) {
-        f += 0.5;
-    }
-    let head = p.heading.to_lowercase();
-    if query.iter().any(|q| head.contains(q.as_str())) {
-        f += 0.3;
-    }
-    if technical && (p.text.contains("```") || p.text.contains('`')) {
-        f += 0.2;
-    }
-    f
-}
-
-pub fn technical(queries: &[String]) -> bool {
-    queries.iter().any(|q| {
-        VERSION.is_match(q)
-            || q.split_whitespace()
-                .any(|w| w.contains(['.', '_', ':', '(']) || (w.chars().any(char::is_uppercase) && w.len() > 2))
-    })
-}
-
-pub fn expand(top: &[&Passage], all: &[Passage], query: &[String], n: usize) -> Vec<String> {
-    let total = all.len().max(1) as f64;
-    let mut df: HashMap<String, f64> = HashMap::new();
-    for p in all {
-        for w in words(&p.text).into_iter().collect::<HashSet<_>>() {
-            *df.entry(w).or_default() += 1.0;
-        }
-    }
-    let mut tf: HashMap<String, f64> = HashMap::new();
-    for p in top {
-        for w in words(&p.text) {
-            *tf.entry(w).or_default() += 1.0;
-        }
-    }
-    let mut scored: Vec<(String, f64)> = tf
-        .into_iter()
-        .filter(|(w, c)| {
-            *c >= 2.0 && w.chars().count() >= 3 && !query.contains(w) && !w.chars().all(|c| c.is_ascii_digit())
-        })
-        .map(|(w, c)| {
-            let idf = (total / df.get(&w).copied().unwrap_or(1.0)).ln() + 1.0;
-            (w, c * idf)
-        })
-        .collect();
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    scored.into_iter().take(n).map(|(w, _)| w).collect()
-}
-
-pub fn cited(pages: &[(String, Vec<String>)], read: &HashSet<String>) -> Vec<String> {
-    let mut count: BTreeMap<String, (String, HashSet<String>)> = BTreeMap::new();
-    for (from, links) in pages {
-        let own = host_of(from);
-        for link in links {
-            let key = normalize(link);
-            if host_of(link) == own || read.contains(&key) {
-                continue;
-            }
-            count.entry(key).or_insert_with(|| (link.clone(), HashSet::new())).1.insert(own.clone());
-        }
-    }
-    let mut out: Vec<(usize, String)> =
-        count.into_values().filter(|(_, by)| by.len() >= 2).map(|(url, by)| (by.len(), url)).collect();
-    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    out.into_iter().map(|(_, url)| url).collect()
-}
-
-pub fn agreed(items: &[(String, &str)], query: &[String], n: usize) -> Vec<(String, usize)> {
-    let mut seen: HashMap<String, (String, HashSet<String>)> = HashMap::new();
-    for (host, text) in items {
-        let mut found: Vec<String> = Vec::new();
-        found.extend(VERSION.find_iter(text).map(|m| m.as_str().to_string()));
-        found.extend(AMOUNT.find_iter(text).map(|m| m.as_str().to_string()));
-        found.extend(CAMEL.find_iter(text).map(|m| m.as_str().to_string()));
-        found.extend(QUOTED.captures_iter(text).filter_map(|c| c.get(1).or(c.get(2))).map(|m| m.as_str().to_string()));
-        for f in found {
-            let key = f.to_lowercase();
-            if query.contains(&key) {
-                continue;
-            }
-            seen.entry(key).or_insert_with(|| (f.clone(), HashSet::new())).1.insert(host.clone());
-        }
-    }
-    let mut out: Vec<(String, usize)> =
-        seen.into_values().filter(|(_, by)| by.len() >= 2).map(|(name, by)| (name, by.len())).collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out.truncate(n);
-    out
-}
-
-pub fn date(url: &str, head: &str) -> Option<String> {
-    for re in DATES.iter().take(3) {
-        if let Some(c) = re.captures(head) {
-            return Some(c[1][..7].to_string());
-        }
-    }
-    DATES[3].captures(url).map(|c| format!("{}-{}", &c[1], &c[2]))
-}
-
-pub fn wants_fresh(queries: &[String]) -> bool {
-    queries.iter().any(|q| YEAR.is_match(q) || VERSION.is_match(q) || q.to_lowercase().contains("latest"))
-}
-
-pub fn freshness(date: Option<&str>, this_year: i32) -> f64 {
-    let year = date.and_then(|d| d.get(..4)).and_then(|y| y.parse::<i32>().ok());
-    match year {
-        Some(y) if y >= this_year - 1 => 1.2,
-        Some(y) if y >= this_year - 3 => 1.05,
-        Some(_) => 0.9,
-        None => 1.0,
+            .map(|(w, by)| {
+                let held = units.iter().filter(|u| u.contains(&format!(" {w} "))).count().max(1);
+                (by as f64 * (units.len() as f64 / held as f64).ln(), w)
+            })
+            .collect();
+        out.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        out.into_iter().take(n).map(|(_, w)| w).collect()
     }
 }
 
@@ -409,84 +461,90 @@ pub fn freshness(date: Option<&str>, this_year: i32) -> f64 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn urls_are_normalized() {
-        assert_eq!(normalize("http://www.GitHub.com/a/b/?utm_source=x&tab=1#top"), "https://github.com/a/b?tab=1");
-        assert_eq!(normalize("https://example.com/"), "https://example.com");
+    fn question(text: &str) -> Question {
+        Question::new(&[text.to_string()], None, None, None)
+    }
+
+    fn page(url: &str, title: &str, text: &str) -> Page {
+        Page { url: url.into(), title: title.into(), text: text.into(), score: 0.02, ..Page::default() }
     }
 
     #[test]
-    fn pool_merges_engines_and_caps_domains() {
-        let mut pool = Pool::default();
-        let a = |u: &str| (u.to_string(), "t".to_string());
-        pool.add("bing", &[a("https://x.com/1"), a("https://x.com/2"), a("https://x.com/3"), a("https://y.org")]);
-        pool.add("ddg", &[a("https://y.org/"), a("https://x.com/1")]);
-        let best = pool.best(&[], &HashSet::new(), 10);
-        let urls: Vec<&str> = best.iter().map(|c| c.url.as_str()).collect();
-        assert_eq!(urls.len(), 3);
-        assert_eq!(best[0].engines.len(), 2);
-        assert!(urls.contains(&"https://y.org"));
-        assert_eq!(prior("en.wikipedia.org", &[]), 0.3);
-        assert_eq!(prior("www.pinterest.com".trim_start_matches("www."), &[]), -0.5);
-        assert_eq!(prior("a.dev", &[("a.dev".into(), -1.0)]), -1.0);
-    }
-
-    #[test]
-    fn passages_are_split_and_ranked() {
-        let text = format!(
-            "# Intro\n\nShort.\n\n## Scheduler\n\nFolia has a region scheduler for every region. {}\n\nOther text about cats and dogs that is long enough to count as a passage on its own here.",
-            "Use it for blocks. ".repeat(30)
-        );
-        let ps = passages(0, &text);
-        assert!(ps.iter().all(|p| p.text.chars().count() <= PASSAGE_MAX));
-        assert_eq!(ps[0].heading, "Scheduler");
-        let q = words("folia region scheduler");
-        let scores = bm25(&ps, &q);
-        let best = scores.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
-        assert!(ps[best].text.contains("region scheduler"));
-        assert!(boost(&ps[best], &["region scheduler".into()], &q, false) > 1.5);
-        let tight = passages(
-            1,
-            "# Guide\n## Region\nFolia replaces the Bukkit scheduler with a region scheduler.\n```\n# not a heading\n```",
-        );
-        assert_eq!(tight.len(), 1);
-        assert_eq!(tight[0].heading, "Region");
-        assert!(tight[0].text.starts_with("Folia replaces") && tight[0].text.contains("# not a heading"));
-    }
-
-    #[test]
-    fn feedback_terms_links_and_agreement() {
-        let all = vec![
-            Passage { page: 0, heading: String::new(), text: "FoliaLib wraps schedulers. FoliaLib is small.".into() },
-            Passage { page: 1, heading: String::new(), text: "Try FoliaLib or MorePaperLib.".into() },
-            Passage { page: 2, heading: String::new(), text: "Unrelated cooking text with butter.".into() },
-        ];
-        let top: Vec<&Passage> = all.iter().take(2).collect();
-        assert_eq!(expand(&top, &all, &words("folia scheduler"), 1), ["folialib"]);
-        let pages = vec![
-            ("https://a.com/x".to_string(), vec!["https://lib.dev/".to_string(), "https://a.com/self".to_string()]),
-            ("https://b.com/y".to_string(), vec!["https://lib.dev".to_string()]),
-        ];
-        assert_eq!(cited(&pages, &HashSet::new()), ["https://lib.dev/"]);
-        let items = vec![
-            ("a.com".to_string(), "Use FoliaLib 0.4.3 on 1.21.11"),
-            ("b.com".to_string(), "FoliaLib works on 1.21.11, 50 ms"),
-            ("b.com".to_string(), "MorePaperLib"),
-        ];
-        let got = agreed(&items, &[], 5);
-        assert_eq!(got, [("1.21.11".to_string(), 2), ("FoliaLib".to_string(), 2)]);
-    }
-
-    #[test]
-    fn dates_and_freshness() {
+    fn sentences_end_where_they_end() {
         assert_eq!(
-            date("https://a.com/x", r#"<meta property="article:published_time" content="2025-03-04T10:00">"#)
-                .as_deref(),
-            Some("2025-03")
+            sentences("Use e.g. ureq 3.1. It is small! Is it? Yes, v1.2 works."),
+            ["Use e.g. ureq 3.1.", "It is small!", "Is it?", "Yes, v1.2 works."]
         );
-        assert_eq!(date("https://a.com/2024/07/post", "").as_deref(), Some("2024-07"));
-        assert!(wants_fresh(&["paper 1.21.11".into()]));
-        assert!(freshness(Some("2026-01"), 2026) > freshness(Some("2019-01"), 2026));
-        assert!(technical(&["Bukkit.getScheduler()".into()]));
+        assert_eq!(sentences("Ab 1. Januar 2027 gilt z. B. der Lohn."), ["Ab 1. Januar 2027 gilt z. B. der Lohn."]);
+    }
+
+    #[test]
+    fn the_passage_that_answers_wins_over_menus_and_talk() {
+        let text = "- Home\n- Scheduler\n- Folia\n\nWe use cookies on this folia page.\n\n# Intro\n\nFolia is a fork of Paper. \
+            It is fun.\n\n## Region scheduler\n\nUse the region scheduler to run a task at a location. \
+            It ticks with the region.\n\n```\nBukkit.getRegionScheduler().run(plugin, location, task -> {});\n```\n\n\
+            ## Other\n\nCooking recipes and garden tips.";
+        let pages = [page("https://a.com", "Folia docs", text)];
+        let q = question("folia region scheduler run task at location");
+        let r = Ranking::new(&q, &pages, |_| 0.0);
+        let said = r.quotes(0, 300, 1).join("");
+        assert!(said.starts_with("Use the region scheduler to run a task at a location."), "{said}");
+        assert!(said.contains("getRegionScheduler().run("), "{said}");
+        assert!(!said.contains("cookies") && !said.contains("Home") && !said.contains("Cooking"), "{said}");
+        assert_eq!(r.good(), 1);
+    }
+
+    #[test]
+    fn poor_pages_and_copies_are_left_out() {
+        let good = "The per request timeout of ureq is set with config().timeout_global(Some(d)) on the request.";
+        let pages = [
+            page("https://a.com/1", "ureq", good),
+            page("https://b.com/2", "ureq mirror", good),
+            page("https://c.com/3", "Bread", "Bake it for an hour. The timeout of the oven is short and sweet."),
+        ];
+        let q = question("ureq 3 timeout per request rust");
+        let r = Ranking::new(&q, &pages, |_| 0.0);
+        assert_eq!(r.good(), 1);
+        assert_eq!(r.order[0].page, 0);
+        assert!(!r.order.iter().any(|j| j.page == 1));
+        assert!(fits(&pages[0], &q) && !fits(&pages[2], &q));
+    }
+
+    #[test]
+    fn numbers_and_the_year_asked_for_come_first() {
+        let text = "Der Mindestlohn ist ein Lohn, den alle zahlen.\n\nDer Mindestlohn lag 2025 bei 12,82 Euro.\n\n\
+            Zum 1. Januar 2027 steigt der Mindestlohn auf 14,60 Euro.";
+        let pages = [page("https://a.com", "Mindestlohn", text)];
+        let q = question("Wie hoch ist der Mindestlohn 2027");
+        let r = Ranking::new(&q, &pages, |_| 0.0);
+        assert!(r.quotes(0, 70, 1)[0].contains("14,60"), "{:?}", r.quotes(0, 70, 1));
+    }
+
+    #[test]
+    fn long_code_is_shown_in_parts_and_long_lines_are_cut() {
+        let lines: Vec<String> = (0..40).map(|i| format!("    let value_{i} = {i};")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert!(code_parts(&refs).iter().all(|c| c.lines().count() <= CODE_LINES));
+        assert_eq!(dedent("    a\n      b\n\n    c"), "a\n  b\nc");
+        let q = question("folia scheduler");
+        let terms = Terms::new(&q);
+        let text = format!("{} the folia scheduler runs {}", "intro ".repeat(30), "tail ".repeat(30));
+        let cut = focus(&text, &terms, 80);
+        assert!(cut.starts_with("… ") && cut.ends_with(" …") && cut.contains("folia scheduler"), "{cut}");
+        assert!(cut.chars().count() <= 80, "{cut}");
+    }
+
+    #[test]
+    fn words_of_several_good_pages_widen_the_search() {
+        let pages = [
+            page(
+                "https://a.com",
+                "A",
+                "Folia scheduler tasks run through FoliaLib in my plugin.\n\nNothing else here.",
+            ),
+            page("https://b.com", "B", "With FoliaLib the folia scheduler is simple to call.\n\nOther words again."),
+        ];
+        let q = question("folia scheduler");
+        assert_eq!(Ranking::new(&q, &pages, |_| 0.0).expand(1), ["folialib"]);
     }
 }

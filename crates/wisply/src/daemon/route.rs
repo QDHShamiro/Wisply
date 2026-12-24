@@ -176,7 +176,7 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "pc" => super::pc::run(d, c),
         "agents" | "mobile" | "notify" => agents::run(d, ctx, c),
         "fallback" => super::relay::run(d, c),
-        "research" => super::research::run(d, ctx, c).map(Out::Text),
+        "research" => super::research::run(d, ctx, c),
         "docs" => super::docs::run(d, ctx, c).map(Out::Text),
         "db" => super::db::run(d, ctx, c).map(Out::Text),
         "refactor" => super::refactor::run(d, ctx, c).map(Out::Text),

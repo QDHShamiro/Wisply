@@ -1,518 +1,370 @@
 mod engines;
+mod kept;
+mod pages;
+mod question;
 mod rank;
 
-use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_core::{Call, Fail, local_now, out_file};
+use wisply_core::{Call, Fail};
 
-use super::Daemon;
 use super::ctx::Ctx;
-use super::memory::index::vault;
-use super::web;
-use engines::{ENGINES, Kind, Outcome};
-use rank::{Candidate, Passage, Pool};
+use super::docs::project_kind;
+use super::{Daemon, Out, Pending, web};
+use engines::{Ask, Engine, Hit, Outcome};
+use pages::{Page, Pool};
+use question::Question;
+use rank::Ranking;
 
-const EXPAND_WEIGHT: f64 = 0.4;
-const PAGE_WEIGHT: f64 = 0.5;
 const DOMAINS: &str = "research/domains.txt";
-const VAULT_DIR: &str = "Research";
-const REPORT_MARK: &str = "<!-- report -->";
-const AGREED_MAX: usize = 6;
-const TITLE_MAX: usize = 70;
-const AGREED_FROM: usize = 40;
-const EXPAND_TERMS: usize = 3;
-const EXPAND_FROM: usize = 10;
-const CITED_MAX: usize = 3;
-const SEARCH_WAIT: Duration = Duration::from_secs(6);
-const PAGE_WAIT: Duration = Duration::from_secs(8);
-const SLUG_MAX: usize = 60;
+const SEARCH_WAIT: Duration = Duration::from_secs(5);
+const LATE: Duration = Duration::from_millis(500);
+const TICK: Duration = Duration::from_millis(40);
+const SPARE_TIME: Duration = Duration::from_secs(25);
+const TITLE_MAX: usize = 80;
+const EXPAND: usize = 2;
+const CLOSEST: usize = 2;
+const WEAKER: f64 = 0.62;
 const GOOGLE: &str = "https://www.google.com/search?hl=en&q=";
-const GOOGLE_JS: &str =
-    "[...document.querySelectorAll('a h3')].map(h => h.closest('a').href + '\\t' + h.textContent).join('\\n')";
+const GOOGLE_JS: &str = "[...document.querySelectorAll('a h3')].map(h => { \
+    const a = h.closest('a'); const box = a.closest('[data-hveid]') || a.parentElement.parentElement; \
+    const flat = t => (t || '').replace(/\\s+/g, ' ').trim(); \
+    return [a.href, flat(h.textContent), flat(box.innerText).slice(0, 400)].join('\\t') }).join('\\n')";
 
 struct Level {
-    rounds: usize,
-    first: usize,
-    later: usize,
+    rank: usize,
+    read: usize,
+    enough: usize,
     budget: Duration,
-    pages: usize,
-    passages: usize,
-    chars: usize,
+    sources: usize,
+    first: usize,
+    other: usize,
+    quotes: usize,
     size: usize,
-    tag: &'static str,
 }
 
 const QUICK: Level = Level {
-    rounds: 1,
-    first: 6,
-    later: 0,
-    budget: Duration::from_secs(12),
-    pages: 3,
-    passages: 2,
-    chars: 150,
-    size: 1600,
-    tag: " quick",
+    rank: 0,
+    read: 5,
+    enough: 1,
+    budget: Duration::from_secs(9),
+    sources: 2,
+    first: 380,
+    other: 220,
+    quotes: 1,
+    size: 900,
 };
 const NORMAL: Level = Level {
-    rounds: 2,
-    first: 8,
-    later: 5,
-    budget: Duration::from_secs(25),
-    pages: 5,
-    passages: 2,
-    chars: 160,
-    size: 2350,
-    tag: "",
+    rank: 1,
+    read: 8,
+    enough: 3,
+    budget: Duration::from_secs(15),
+    sources: 5,
+    first: 420,
+    other: 260,
+    quotes: 1,
+    size: 1500,
 };
 const DEEP: Level = Level {
-    rounds: 3,
-    first: 10,
-    later: 6,
-    budget: Duration::from_secs(45),
-    pages: 8,
-    passages: 3,
-    chars: 260,
-    size: 6000,
-    tag: " deep",
+    rank: 2,
+    read: 12,
+    enough: 7,
+    budget: Duration::from_secs(30),
+    sources: 8,
+    first: 420,
+    other: 420,
+    quotes: 2,
+    size: 5000,
 };
 
-struct Page {
-    url: String,
-    title: String,
-    text: String,
-    date: Option<String>,
-    links: Vec<String>,
-    score: f64,
-    engines: usize,
+struct Job {
+    home: PathBuf,
+    q: Question,
+    level: &'static Level,
+    base: Option<String>,
+    extra: Vec<(String, f64)>,
+    started: Instant,
 }
 
+#[derive(Default)]
 struct Found {
-    asked: usize,
-    queries: Vec<String>,
     pages: Vec<Page>,
-    used: BTreeSet<String>,
+    package: Option<String>,
     notes: Vec<String>,
-    rounds: usize,
+    good: usize,
 }
 
-pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
-    let queries: Vec<String> =
-        c.pos.iter().map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|q| !q.is_empty()).collect();
-    if queries.is_empty() {
-        return Err(Fail::hint(
-            "research needs a question",
-            "wisply research \"folia scheduler\" \"folia scheduler library\"",
-        ));
+pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
+    let asked: Vec<String> = c.pos.iter().filter(|q| q.chars().any(char::is_alphanumeric)).cloned().collect();
+    let example = "wisply research \"folia region scheduler run task\" --since 2025";
+    if asked.is_empty() {
+        return Err(Fail::hint("research needs a question", example));
     }
-    let level = if c.on("quick") {
-        &QUICK
-    } else if c.on("deep") {
-        &DEEP
-    } else {
-        &NORMAL
+    let level = match (c.on("quick"), c.on("deep")) {
+        (true, _) => &QUICK,
+        (_, true) => &DEEP,
+        _ => &NORMAL,
     };
-    let site = c.val("site").filter(|s| !s.is_empty());
-    let now = local_now();
-    let file = vault(&d.home).join(VAULT_DIR).join(format!("{} {}{}.md", &now[..10], slug(&queries, site), level.tag));
+    let since = match c.val("since").filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(question::since(s).ok_or_else(|| {
+            Fail::hint(format!("--since cannot read \"{}\"", web::head(s, 40)), "--since 2026, 2026-06 or 30d")
+        })?),
+        None => None,
+    };
+    let q = Question::new(
+        &asked,
+        c.val("site").map(str::trim).filter(|s| !s.is_empty()),
+        since,
+        project_kind(Path::new(&ctx.cwd)),
+    );
+    if q.wordings.is_empty() {
+        return Err(Fail::hint("nothing to search for is left without paths, addresses and secrets", example));
+    }
     if !c.on("fresh")
-        && let Ok(saved) = fs::read_to_string(&file)
-        && let Some((_, report)) = saved.split_once(REPORT_MARK)
+        && let Some(report) = kept::find(&d.home, &q, level.rank)
     {
-        return Ok(format!("{}\n(saved earlier today; --fresh searches again)", report.trim()));
+        return Ok(Out::Text(report));
     }
-    let started = Instant::now();
-    let found = gather(d, ctx, &queries, site, level, started + level.budget);
-    if found.pages.is_empty() {
-        let why = if found.notes.is_empty() { String::new() } else { format!(" ({})", found.notes.join("; ")) };
-        return Err(Fail::hint(
-            format!("research found no readable pages{why}"),
-            "other words, or wisply search google \"words\" in the browser",
-        ));
-    }
-    let year = now[..4].parse().unwrap_or(2026);
-    let texts = save_texts(&d.home, &found.pages);
-    let more = format!("\nmore: wisply read <url>, --deep · full texts: {}", texts.display());
-    let saved = format!("\nsaved: vault {VAULT_DIR}/{}", file.file_name().unwrap_or_default().to_string_lossy());
-    let room = level.size.saturating_sub(more.chars().count() + saved.chars().count());
-    let body = report(&found, level, year, started.elapsed(), room);
-    let stored = save(&file, &queries, &now, &body);
-    let mut out = body;
-    out.push_str(&more);
-    if stored {
-        out.push_str(&saved);
-    }
-    Ok(out)
+    let job = Arc::new(Job {
+        home: d.home.clone(),
+        q,
+        level,
+        base: std::env::var(engines::BASE_VAR).ok().filter(|b| !b.is_empty()),
+        extra: domains(&d.home),
+        started: Instant::now(),
+    });
+    let mut work = start(&job, |job| gather(&job))?;
+    let mut browser = job.base.is_none();
+    Ok(Out::Wait(Pending::new(level.budget + SPARE_TIME, TICK, move |d, ctx, last| match work.try_recv() {
+        Ok(found) => {
+            if found.good == 0 && std::mem::take(&mut browser) && web::any_browser(d) {
+                let hits = google(d, ctx, &job.q);
+                if !hits.is_empty() {
+                    work = start(&job, move |job| after_google(&job, found, hits))?;
+                    return Ok(None);
+                }
+            }
+            report(&job, &found).map(Some)
+        }
+        Err(TryRecvError::Empty) if last => Err(Fail::new("research took too long")),
+        Err(TryRecvError::Empty) => Ok(None),
+        Err(TryRecvError::Disconnected) => Err(Fail::new("research failed: the worker stopped")),
+    })))
 }
 
-fn gather(
-    d: &Daemon,
-    ctx: &mut Ctx,
-    queries: &[String],
-    site: Option<&str>,
-    level: &Level,
-    deadline: Instant,
-) -> Found {
-    let base = std::env::var(engines::BASE_VAR).ok().filter(|b| !b.is_empty());
-    let extra = domains(&d.home);
-    let year = local_now()[..4].parse().unwrap_or(2026);
-    let mut found = Found {
-        asked: queries.len(),
-        queries: queries.to_vec(),
-        pages: Vec::new(),
-        used: BTreeSet::new(),
-        notes: Vec::new(),
-        rounds: 0,
-    };
+pub fn note(home: &Path, asked: &str) -> PathBuf {
+    kept::file(home, &Question::new(&[asked.to_string()], None, None, None), QUICK.rank)
+}
+
+fn start(job: &Arc<Job>, work: impl FnOnce(Arc<Job>) -> Found + Send + 'static) -> Result<Receiver<Found>, Fail> {
+    let (tx, rx) = mpsc::channel();
+    let job = job.clone();
+    thread::Builder::new()
+        .name("research".into())
+        .spawn(move || {
+            let _ = tx.send(work(job));
+        })
+        .map_err(|e| Fail::new(format!("research could not start a worker: {e}")))?;
+    Ok(rx)
+}
+
+fn gather(job: &Job) -> Found {
+    let (q, level) = (&job.q, job.level);
+    let deadline = job.started + level.budget;
+    let mut found = Found::default();
     let mut pool = Pool::default();
-    let mut tried: HashSet<String> = HashSet::new();
-    let mut current = queries.to_vec();
-    for round in 0..level.rounds {
-        if Instant::now() >= deadline || d.abort.load(Ordering::Relaxed) {
-            break;
-        }
-        search(d, ctx, &current, site, base.as_deref(), &mut pool, &mut found);
-        let n = if round == 0 { level.first } else { level.later };
-        let mut todo: Vec<Candidate> = pool.best(&extra, &tried, n);
-        if round > 0 {
-            let links: Vec<(String, Vec<String>)> =
-                found.pages.iter().map(|p| (p.url.clone(), p.links.clone())).collect();
-            for url in rank::cited(&links, &tried).into_iter().take(CITED_MAX) {
-                todo.push(Candidate { url, title: String::new(), score: 0.0, engines: HashSet::new() });
-            }
-        }
-        tried.extend(todo.iter().map(|c| rank::normalize(&c.url)));
-        found.pages.extend(fetch(&todo, deadline));
-        found.rounds = round + 1;
-        if round + 1 < level.rounds {
-            let (all, scores) = ranked(&found.pages, queries, &[], year);
-            let mut order: Vec<usize> = (0..all.len()).collect();
-            order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
-            let top: Vec<&Passage> =
-                order.iter().take(EXPAND_FROM).filter(|i| scores[**i] > 0.0).map(|i| &all[*i]).collect();
-            let terms = rank::expand(&top, &all, &query_words(queries), EXPAND_TERMS);
-            if terms.is_empty() {
-                current = Vec::new();
-            } else {
-                current = queries.iter().map(|q| format!("{q} {}", terms.join(" "))).collect();
-                found.queries.extend(current.iter().cloned());
-            }
+    let web = search(job, engines::plan(q), &mut pool, &mut found);
+    if !web && let Some(ask) = engines::spare(q) {
+        search(job, vec![ask], &mut pool, &mut found);
+    }
+    read(job, &mut pool, &mut found, deadline);
+    if (found.good < level.enough || level.rank == DEEP.rank) && Instant::now() < deadline {
+        let more = if level.rank == QUICK.rank { Vec::new() } else { ranking(job, &found.pages).expand(EXPAND) };
+        let before = pool.len();
+        search(job, engines::again(q, &more), &mut pool, &mut found);
+        if before + pool.len() > 0 {
+            read(job, &mut pool, &mut found, deadline);
         }
     }
     found
 }
 
-fn search(
-    d: &Daemon,
-    ctx: &mut Ctx,
-    queries: &[String],
-    site: Option<&str>,
-    base: Option<&str>,
-    pool: &mut Pool,
-    found: &mut Found,
-) {
+fn after_google(job: &Job, mut found: Found, hits: Vec<Hit>) -> Found {
+    let mut pool = Pool::default();
+    pool.add(Engine::DuckDuckGo, hits, &job.q);
+    found.notes.push("Google ran in your browser, the free sources had nothing".into());
+    read(job, &mut pool, &mut found, Instant::now() + job.level.budget);
+    found
+}
+
+fn ranking<'a>(job: &'a Job, pages: &[Page]) -> Ranking<'a> {
+    Ranking::new(&job.q, pages, |host| pages::prior(host, &job.extra))
+}
+
+fn read(job: &Job, pool: &mut Pool, found: &mut Found, deadline: Instant) {
+    let todo = pool.take(&job.extra, job.level.read);
+    let want = job.level.sources.saturating_sub(found.good).max(1);
+    found.pages.extend(pages::read_all(todo, &job.q, want, deadline, job.base.as_deref()));
+    found.good = ranking(job, &found.pages).good();
+}
+
+fn search(job: &Job, asks: Vec<Ask>, pool: &mut Pool, found: &mut Found) -> bool {
     let (tx, rx) = mpsc::channel();
-    let mut asked = 0;
-    for e in ENGINES.iter().filter(|e| !engines::blocked(&d.home, e.name)) {
-        for q in queries {
-            let Some(q) = engines::site_query(e, q, site) else { continue };
-            let url = engines::address(e, &q, base);
-            let tx = tx.clone();
-            asked += 1;
-            let _ = thread::Builder::new().name("research".into()).spawn(move || {
-                let _ = tx.send((e, engines::ask(e, &url)));
-            });
-        }
+    let mut open = 0;
+    let mut pages_open = 0;
+    for ask in asks.into_iter().filter(|a| !engines::blocked(&job.home, a.engine)) {
+        let (tx, since, base) = (tx.clone(), job.q.since.clone(), job.base.clone());
+        open += 1;
+        pages_open += usize::from(ask.engine.is_page());
+        let _ = thread::Builder::new().name("research-ask".into()).spawn(move || {
+            let _ = tx.send((ask.engine, engines::ask(&ask, since.as_deref(), base.as_deref())));
+        });
     }
     drop(tx);
-    let until = Instant::now() + SEARCH_WAIT;
-    let mut pages_answered = false;
-    for _ in 0..asked {
-        let Ok((e, outcome)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
+    let mut until = Instant::now() + SEARCH_WAIT;
+    let mut web = false;
+    while open > 0 {
+        let Ok((engine, outcome)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
+        open -= 1;
         match outcome {
-            Outcome::Hits(hits) if !hits.is_empty() => {
-                engines::mark(&d.home, e.name, false);
-                pages_answered |= e.kind == Kind::Page;
-                found.used.insert(e.name.to_string());
-                let pairs: Vec<(String, String)> = hits.into_iter().map(|h| (h.url, h.title)).collect();
-                pool.add(e.name, &pairs);
-            }
-            Outcome::Hits(_) => {}
-            Outcome::Blocked(why) => {
-                engines::mark(&d.home, e.name, true);
-                let said = format!("{} blocked", e.name);
-                if found.notes.iter().any(|n| n.starts_with(&said)) {
-                    continue;
+            Outcome::Hits(hits) => {
+                if !hits.is_empty() {
+                    engines::mark(&job.home, engine, false);
+                    web |= engine.is_page();
                 }
-                found.notes.push(format!("{} blocked ({})", e.name, web::head(&why, 40)));
+                pool.add(engine, hits, &job.q);
+            }
+            Outcome::Blocked(why) => {
+                engines::mark(&job.home, engine, true);
+                if engine.is_page() {
+                    found.notes.push(format!("{} blocked ({})", engine.name(), web::head(&why, 40)));
+                }
             }
             Outcome::Failed => {}
         }
-    }
-    if !pages_answered && base.is_none() && web::any_browser(d) {
-        browser_search(d, ctx, queries, site, pool, found);
-    }
-}
-
-fn browser_search(
-    d: &Daemon,
-    ctx: &mut Ctx,
-    queries: &[String],
-    site: Option<&str>,
-    pool: &mut Pool,
-    found: &mut Found,
-) {
-    let Some(q) = queries.first() else { return };
-    let q = site.map_or_else(|| q.clone(), |s| format!("{q} site:{s}"));
-    let Ok(text) = web::browser_js(d, ctx, &format!("{GOOGLE}{}", engines::quote(&q)), GOOGLE_JS) else { return };
-    let pairs: Vec<(String, String)> = text
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .filter(|(u, t)| u.starts_with("http") && !engines::host_of(u).contains("google.") && !t.trim().is_empty())
-        .map(|(u, t)| (u.to_string(), t.trim().to_string()))
-        .collect();
-    if !pairs.is_empty() {
-        pool.add("google", &pairs);
-        found.used.insert("google (your browser)".into());
-        found.notes.push("every search page was blocked, so Google ran in your browser".into());
-    }
-}
-
-fn fetch(todo: &[Candidate], deadline: Instant) -> Vec<Page> {
-    let (tx, rx) = mpsc::channel();
-    for (i, c) in todo.iter().enumerate() {
-        let tx = tx.clone();
-        let url = c.url.clone();
-        let _ = thread::Builder::new().name("research-read".into()).spawn(move || {
-            let _ = tx.send((i, web::fetch_page(&url)));
-        });
-    }
-    drop(tx);
-    let until = deadline.min(Instant::now() + PAGE_WAIT);
-    let mut out = Vec::new();
-    for _ in 0..todo.len() {
-        let Ok((i, got)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
-        let Ok(f) = got else { continue };
-        if f.text.trim().chars().count() < 200 {
-            continue;
+        if engine.is_page() {
+            pages_open -= 1;
+            if pages_open == 0 {
+                until = until.min(Instant::now() + LATE);
+            }
         }
-        let c = &todo[i];
-        let title = if f.title.trim().is_empty() { c.title.clone() } else { f.title.trim().to_string() };
-        out.push(Page {
-            date: rank::date(&f.place, &f.head),
-            url: c.url.clone(),
-            title,
-            text: f.text,
-            links: f.links,
-            score: c.score.max(0.001),
-            engines: c.engines.len(),
-        });
     }
-    out
+    let words: Vec<String> = job.q.wordings.iter().flat_map(|w| w.names()).collect();
+    found.package = found.package.take().or_else(|| pool.package_named(&words));
+    web
 }
 
-fn query_words(queries: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    queries.iter().flat_map(|q| rank::words(q)).filter(|w| seen.insert(w.clone())).collect()
-}
-
-fn ranked(pages: &[Page], queries: &[String], extra: &[String], year: i32) -> (Vec<Passage>, Vec<f64>) {
-    let all: Vec<Passage> = pages.iter().enumerate().flat_map(|(i, p)| rank::passages(i, &p.text)).collect();
-    let words = query_words(queries);
-    let more: Vec<String> = query_words(extra).into_iter().filter(|w| !words.contains(w)).collect();
-    let bonus = rank::bm25(&all, &more);
-    let phrases: Vec<String> = queries.iter().map(|q| q.to_lowercase()).collect();
-    let bm = rank::bm25(&all, &words);
-    let technical = rank::technical(queries);
-    let fresh = rank::wants_fresh(queries);
-    let top = pages.iter().map(|p| p.score).fold(0.001, f64::max);
-    let scores = all
-        .iter()
-        .zip(bm.into_iter().zip(bonus))
-        .map(|(p, (s, b))| {
-            let page = &pages[p.page];
-            let age = if fresh { rank::freshness(page.date.as_deref(), year) } else { 1.0 };
-            let trust = 1.0 - PAGE_WEIGHT + PAGE_WEIGHT * page.score / top;
-            (s + EXPAND_WEIGHT * b) * rank::boost(p, &phrases, &words, technical) * trust * age
+fn google(d: &Daemon, ctx: &mut Ctx, q: &Question) -> Vec<Hit> {
+    let mut text = q.wordings[0].search_text(q.phrase.as_deref());
+    if let Some(site) = &q.site {
+        text.push_str(&format!(" site:{site}"));
+    }
+    if let Some(since) = &q.since {
+        text.push_str(&format!(" after:{since}"));
+    }
+    let Ok(said) = web::browser_js(d, ctx, &format!("{GOOGLE}{}", engines::quote(&text)), GOOGLE_JS) else {
+        return Vec::new();
+    };
+    said.lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, '\t');
+            let (url, title) = (parts.next()?.trim(), parts.next()?.trim());
+            let fits = url.starts_with("http") && !engines::host_of(url).contains("google.") && !title.is_empty();
+            fits.then(|| Hit {
+                url: url.into(),
+                title: title.into(),
+                snippet: parts.next().unwrap_or("").trim().into(),
+                ..Hit::default()
+            })
         })
-        .collect();
-    (all, scores)
+        .collect()
 }
 
 fn one_line(text: &str, n: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= n {
-        flat
-    } else {
-        format!("{} …", flat.chars().take(n).collect::<String>().trim_end())
-    }
+    if flat.chars().count() <= n { flat } else { format!("{} …", web::head(&flat, n).trim_end()) }
 }
 
-/// The answer: header, then the best `level.pages` sources with quotes cut around the asked words.
-/// Quotes go round by round (first quote of every source, then second ones) while `room` chars last,
-/// so the whole answer stays near the level's size; every source keeps at least one quote.
-fn report(found: &Found, level: &Level, year: i32, took: Duration, room: usize) -> String {
-    let (all, scores) = ranked(&found.pages, &found.queries[..found.asked], &found.queries[found.asked..], year);
-    let mut best: Vec<(usize, f64)> = (0..found.pages.len())
-        .map(|i| {
-            let top = all.iter().zip(&scores).filter(|(p, _)| p.page == i).map(|(_, s)| *s).fold(0.0, f64::max);
-            (i, top)
-        })
-        .filter(|(_, s)| *s > 0.0)
-        .collect();
-    best.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let asked: Vec<String> = found.queries.iter().take(found.asked).map(|q| format!("\"{q}\"")).collect();
-    let mut head = vec![format!(
-        "research {} ({} round{}, {} pages, {:.1} s, {})",
-        asked.join(" + "),
-        found.rounds,
-        if found.rounds == 1 { "" } else { "s" },
-        found.pages.len(),
-        took.as_secs_f64(),
-        found.used.iter().cloned().collect::<Vec<_>>().join(", ")
-    )];
-    if !found.notes.is_empty() {
-        head.push(format!("! {}", found.notes.join("; ")));
-    }
-    let mut sources: Vec<(String, Vec<usize>)> = Vec::new();
-    for (n, (i, _)) in best.iter().take(level.pages).enumerate() {
-        let page = &found.pages[*i];
-        let mut meta: Vec<String> = page.date.iter().cloned().collect();
-        if page.engines > 1 {
-            meta.push(format!("{} engines", page.engines));
-        }
-        let tail: String = meta.iter().map(|m| format!(" · {m}")).collect();
-        let mut own: Vec<(usize, f64)> = all
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.page == *i)
-            .map(|(k, _)| (k, scores[k]))
-            .filter(|(_, s)| *s > 0.0)
-            .collect();
-        own.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let title = format!("[{}] {} · {}{tail}", n + 1, one_line(&page.title, TITLE_MAX), page.url);
-        sources.push((title, own.iter().take(level.passages).map(|(k, _)| *k).collect()));
-    }
-    let mut order: Vec<usize> = (0..all.len()).filter(|k| scores[*k] > 0.0).collect();
-    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
-    let agreed_from: Vec<(String, &str)> = order
-        .into_iter()
-        .take(AGREED_FROM)
-        .map(|k| (engines::host_of(&found.pages[all[k].page].url), all[k].text.as_str()))
-        .collect();
-    let agreed = rank::agreed(&agreed_from, &query_words(&found.queries[..found.asked]), AGREED_MAX);
-    let agreed = (!agreed.is_empty()).then(|| {
-        let list: Vec<String> = agreed.iter().map(|(name, n)| format!("{name} ({n})")).collect();
-        format!("said by several sources: {}", list.join(", "))
-    });
-    let lines = head.iter().chain(sources.iter().map(|(t, _)| t)).chain(agreed.iter());
-    let mut left = room.saturating_sub(lines.map(|l| l.chars().count() + 1).sum());
-    let words = query_words(&found.queries[..found.asked]);
-    let mut quotes: Vec<Vec<String>> = vec![Vec::new(); sources.len()];
-    for round in 0..level.passages {
-        for (s, (_, own)) in sources.iter().enumerate() {
-            let Some(k) = own.get(round) else { continue };
-            let quote = format!("    > {}", focus(&all[*k].text, &words, level.chars));
-            let cost = quote.chars().count() + 1;
-            if round > 0 && cost > left {
-                continue;
-            }
-            left = left.saturating_sub(cost);
-            quotes[s].push(quote);
-        }
-    }
-    let mut out = head;
-    for ((title, _), own) in sources.into_iter().zip(quotes) {
-        out.push(title);
-        out.extend(own);
-    }
-    out.extend(agreed);
-    out.join("\n")
+fn count(text: &str) -> usize {
+    text.chars().count()
 }
 
-/// Up to `n` chars of `text` on one line: the stretch with the most asked words, marked with … where cut.
-fn focus(text: &str, words: &[String], n: usize) -> String {
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    let flat = tokens.join(" ");
-    if flat.chars().count() <= n {
-        return flat;
-    }
-    let hits: Vec<usize> =
-        tokens.iter().map(|t| usize::from(rank::words(t).iter().any(|w| words.contains(w)))).collect();
-    let size: Vec<usize> = tokens.iter().map(|t| t.chars().count() + 1).collect();
-    let room = n.saturating_sub(4);
-    let (mut from, mut best, mut start, mut width, mut score) = (0, 0, 0, 0, 0);
-    for end in 0..tokens.len() {
-        width += size[end];
-        score += hits[end];
-        while width > room + 1 && start < end {
-            width -= size[start];
-            score -= hits[start];
-            start += 1;
+fn source(n: usize, page: &Page, dated: bool, quotes: &[String]) -> String {
+    let date = match &page.date {
+        Some(d) => format!(" · {d}"),
+        None if dated => " · no date".into(),
+        None => String::new(),
+    };
+    let part = if page.snippet { " · only the search text, the page gave none" } else { "" };
+    let mut out = format!("[{n}] {} · {}{date}{part}", one_line(&page.title, TITLE_MAX), page.url);
+    for quote in quotes {
+        for line in quote.lines() {
+            out.push_str(&format!("\n  {line}"));
         }
-        if score > best {
-            best = score;
-            from = start;
-        }
-    }
-    let mut out = if from > 0 { String::from("… ") } else { String::new() };
-    let mut used = out.chars().count();
-    let mut next = from;
-    for token in &tokens[from..] {
-        let add = token.chars().count() + usize::from(next > from);
-        if next > from && used + add > n.saturating_sub(2) {
-            break;
-        }
-        if next > from {
-            out.push(' ');
-        }
-        out.push_str(token);
-        used += add;
-        next += 1;
-    }
-    if next < tokens.len() {
-        out.push_str(" …");
     }
     out
 }
 
-fn slug(queries: &[String], site: Option<&str>) -> String {
-    let mut words: Vec<String> =
-        queries.iter().flat_map(|q| rank::words(q)).collect::<BTreeSet<_>>().into_iter().collect();
-    words.extend(site.map(|s| format!("site-{}", engines::host_of(s))));
-    let raw: String = words.join("-").chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    let cut: String = raw.chars().take(SLUG_MAX).collect();
-    let cut = cut.trim_matches('-').to_string();
-    if cut.is_empty() { "research".into() } else { cut }
-}
-
-fn save(file: &Path, queries: &[String], now: &str, body: &str) -> bool {
-    let Some(dir) = file.parent() else { return false };
-    if fs::create_dir_all(dir).is_err() {
-        return false;
+fn report(job: &Job, found: &Found) -> Result<String, Fail> {
+    let (q, level) = (&job.q, job.level);
+    let blocked = found.notes.iter().map(|n| format!("\n! {n}")).collect::<String>();
+    let ranking = ranking(job, &found.pages);
+    if ranking.order.is_empty() {
+        let read = found.pages.len();
+        return Err(Fail::hint(
+            format!("research found nothing that fits ({read} pages read){blocked}"),
+            "ask in other words or in English, or without --site and --since",
+        ));
     }
-    let list: Vec<String> = queries.iter().map(|q| format!("  - \"{}\"", q.replace('"', "'"))).collect();
-    let text = format!(
-        "---\ntype: research\ndate: {now}\nqueries:\n{}\n---\n\n# Research: {}\n\n{REPORT_MARK}\n{body}\n",
-        list.join("\n"),
-        queries.first().map_or("", String::as_str)
+    let good = ranking.good();
+    let texts = kept::texts(&job.home, &found.pages);
+    let head = format!(
+        "{} of {} pages fit, {:.1} s{}{blocked}",
+        good,
+        found.pages.len(),
+        job.started.elapsed().as_secs_f64(),
+        if good == 0 { ". Nothing fits well, this is the closest:" } else { "" }
     );
-    fs::write(file, text).is_ok()
-}
-
-fn save_texts(home: &Path, pages: &[Page]) -> PathBuf {
-    let path = out_file(&home.join("out"), "research", "md");
-    let text: Vec<String> = pages.iter().map(|p| format!("# {}\n{}\n\n{}\n", p.title, p.url, p.text)).collect();
-    if let Some(dir) = path.parent() {
-        let _ = fs::create_dir_all(dir);
+    let docs = found.package.as_ref().filter(|_| q.lang.is_some()).map(|p| {
+        let rest: Vec<String> = q.english().names().into_iter().filter(|w| w != p).collect();
+        format!("how to use it: wisply docs {p} \"{}\"\n", rest.join(" "))
+    });
+    let foot =
+        format!("{}one page: wisply read <url> -q \"…\" · all texts: {}", docs.unwrap_or_default(), texts.display());
+    let room = level.size.saturating_sub(count(&head) + count(&foot) + 2);
+    let dated = q.fresh || q.since.is_some();
+    let shown = if good == 0 { CLOSEST } else { good.min(level.sources) };
+    let best = ranking.order[0].score;
+    let mut out: Vec<String> = Vec::new();
+    let mut used = 0;
+    for j in ranking.order.iter().take(shown) {
+        if level.rank < DEEP.rank && !out.is_empty() && j.score < best * WEAKER {
+            break;
+        }
+        let page = &found.pages[j.page];
+        let limit = if out.is_empty() { level.first } else { level.other };
+        let mut quotes = ranking.quotes(j.page, limit, level.quotes);
+        let mut text = source(out.len() + 1, page, dated, &quotes);
+        while quotes.len() > 1 && used + count(&text) > room {
+            quotes.pop();
+            text = source(out.len() + 1, page, dated, &quotes);
+        }
+        if !out.is_empty() && used + count(&text) > room {
+            continue;
+        }
+        used += count(&text) + 1;
+        out.push(text);
     }
-    let _ = fs::write(&path, text.join("\n\n"));
-    path
+    let body = format!("{head}\n{}\n{foot}", out.join("\n"));
+    if good > 0 {
+        kept::keep(&job.home, q, level.rank, &body);
+    }
+    Ok(body)
 }
 
 fn domains(home: &Path) -> Vec<(String, f64)> {
@@ -537,13 +389,29 @@ fn domains(home: &Path) -> Vec<(String, f64)> {
 mod tests {
     use super::*;
 
+    fn job(home: &Path, text: &str, level: &'static Level) -> Job {
+        Job {
+            home: home.to_path_buf(),
+            q: Question::new(&[text.to_string()], None, None, None),
+            level,
+            base: None,
+            extra: Vec::new(),
+            started: Instant::now(),
+        }
+    }
+
+    fn page(n: usize, text: &str) -> Page {
+        Page {
+            url: format!("https://site{n}.com/a"),
+            title: format!("Page {n}"),
+            text: text.into(),
+            score: 0.02,
+            ..Page::default()
+        }
+    }
+
     #[test]
-    fn slugs_and_domain_lists() {
-        assert_eq!(
-            slug(&["Folia Scheduler".into(), "folia scheduler library".into()], None),
-            "folia-library-scheduler"
-        );
-        assert_eq!(slug(&["a".into()], Some("https://github.com")), "site-github-com");
+    fn the_domain_list_is_read() {
         let home = std::env::temp_dir().join(format!("wisply-research-{}", std::process::id()));
         fs::create_dir_all(home.join("research")).unwrap();
         fs::write(home.join(DOMAINS), "+docs.example.com\n--spam.example\nnot a rule\n").unwrap();
@@ -552,25 +420,28 @@ mod tests {
     }
 
     #[test]
-    fn lines_are_cut() {
-        assert_eq!(one_line("a\n  b", 10), "a b");
-        assert_eq!(one_line("abcdef", 3), "abc …");
-    }
-
-    #[test]
-    fn quotes_center_on_the_asked_words_and_keep_to_n_chars() {
-        let words = vec!["folia".to_string(), "scheduler".to_string()];
-        assert_eq!(focus("short text", &words, 50), "short text");
-        let text = format!(
-            "{} Folia uses a region scheduler instead of the Bukkit scheduler. {}",
-            "intro ".repeat(30),
-            "tail ".repeat(30)
-        );
-        let quote = focus(&text, &words, 80);
-        assert!(quote.starts_with("… ") && quote.ends_with(" …"), "{quote}");
-        assert!(quote.contains("Folia uses a region scheduler"), "{quote}");
-        assert!(quote.chars().count() <= 80, "{quote}");
-        let plain = focus(&"word ".repeat(40), &words, 30);
-        assert!(!plain.starts_with('…') && plain.ends_with(" …") && plain.chars().count() <= 30, "{plain}");
+    fn a_report_stays_short_and_says_when_nothing_fits() {
+        let home = std::env::temp_dir().join(format!("wisply-report-{}", std::process::id()));
+        let kinds = ["global", "entity", "async", "delayed", "repeating", "nested", "cancelled", "chunk"];
+        let pages: Vec<Page> = kinds
+            .iter()
+            .enumerate()
+            .map(|(n, k)| {
+                let tail = format!("{k} work number{n} belongs to {k} owners who {k}ly wait for {k} ticks. ").repeat(3);
+                page(n, &format!("The folia scheduler runs {k} tasks. {tail}\n\nMore {k} words."))
+            })
+            .collect();
+        for level in [&QUICK, &NORMAL, &DEEP] {
+            let job = job(&home, "folia scheduler", level);
+            let found = Found { pages: pages.clone(), good: 8, ..Found::default() };
+            let said = report(&job, &found).unwrap();
+            assert!(count(&said) <= level.size, "{} of {}\n{said}", count(&said), level.size);
+            assert!(said.starts_with("8 of 8 pages fit") && said.contains("\n[1] Page "), "{said}");
+            assert!(kept::file(&home, &job.q, level.rank).is_file());
+        }
+        let odd = job(&home, "kafka consumer lag metrics", &NORMAL);
+        let found = Found { pages: vec![page(1, "Bread is baked in an oven for an hour.")], ..Found::default() };
+        assert!(report(&odd, &found).unwrap_err().text().contains("nothing that fits (1 pages read)"));
+        let _ = fs::remove_dir_all(&home);
     }
 }

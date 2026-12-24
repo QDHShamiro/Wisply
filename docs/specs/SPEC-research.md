@@ -1,91 +1,65 @@
 # SPEC: `wisply research` (web research without an AI model)
 
-Decided with QDHShamiro on 2026-10-31 (grill-me). Wisply itself calls no language model and no embedding
-model here: everything is search, fetching and arithmetic. Runs while a game is running.
+First decided with QDHShamiro on 2026-10-31, rebuilt on 2026-12-24 for 7.0 (short answers, better sources, faster).
+Wisply itself calls no language model and no embedding model here: everything is search, fetching and arithmetic.
+Runs while a game is running.
 
 ## Command
 
 ```
-wisply research "query" ["query 2" ...] [--quick | --deep] [--site host] [--fresh] [--full]
+wisply research "question" ["same in English" ...] [--quick | --deep] [--site host] [--since 2026|2026-06|30d] [--fresh]
 ```
 
-- Several queries in one call (Claude passes a German and an English wording); all are searched at once
-  and the results are merged.
-- Levels: `--quick` 1 round, default **2 rounds**, `--deep` 3 rounds with more pages.
-  | level | rounds | pages read round 1 | pages per later round | time budget |
-  |---|---|---|---|---|
-  | quick | 1 | 6 | – | ~4 s |
-  | default | 2 | 8 | 5 | ~10 s |
-  | deep | 3 | 10 | 6 | ~25 s |
-- `--site github.com` limits every engine to a site. `--fresh` skips the stored report. `--full` prints the
-  full extracted text path list instead of only the report (the texts always go to a file in `out/`).
+| level | sources shown | pages read per round | characters at most | time budget |
+|---|---|---|---|---|
+| `--quick` | 1–2 | 5 | 900 | 9 s |
+| default | 1–5 | 8 | 1,500 | 15 s |
+| `--deep` | up to 8 | 12 | 5,000 | 30 s |
 
-## Output (a short report, ~1,500 tokens)
+## Output
 
 ```
-research "folia scheduler" + "folia scheduler library paper" (2 rounds, 13 pages, 7.4 s, 6 engines)
-[1] FoliaLib - GitHub · github.com/TechnicallyCoded/FoliaLib · 2026-08 · 4 engines
-    > FoliaLib wraps the global, region and entity schedulers ... (best 2-3 passages, ~300 chars each)
+5 of 9 pages fit, 2.4 s
+[1] Folia scheduling guide · https://docs.papermc.io/folia/... · 2026-08-01
+  Use the region scheduler to run a task at a location.
 [2] ...
-said by several sources:
-- FoliaLib (5 sources), MorePaperLib (3), "RegionScheduler" (4), 1.21.11 (3)
-next: wisply read <url> for a whole page · full texts: ~/.wisply/out/....md
-saved: vault Research/2026-10-31 folia-scheduler.md (#15601)
+how to use it: wisply docs ureq "timeout"
+one page: wisply read <url> -q "…" · all texts: ~/.wisply/out/....md
 ```
 
-## Pipeline
+The first source gets up to 420 characters, the others 260. A source much weaker than the best one is left out, so a clear
+question gets one source, not five. "only the search text" marks a page that could not be read. When nothing fits well the
+first line says so and the two closest are shown.
 
-1. **Search** (parallel threads, 4 s timeout each, the shared `read` HTTP agent):
-   DuckDuckGo HTML, Bing, Brave Search, Mojeek (result pages parsed), Wikipedia search API (de + en),
-   GitHub search API, Stack Exchange API, Reddit search JSON. Each engine is a small parser with a fixture test.
-   Base URLs can be overridden for tests (`WISPLY_RESEARCH_BASE`).
-2. **Blocked engines**: a captcha, 403/429 or a page without results marks the engine as blocked for 30 min
-   (`research/engines.json`). If every page engine is blocked, the search runs in the user's browser
-   (the existing `search` path, Google), in the background without focus.
-3. **Merge**: normalize URLs (scheme, `www.`, trailing slash, tracking params), Reciprocal Rank Fusion (k = 60)
-   over all engines and queries, at most 2 results per domain, a domain trust prior (official docs, GitHub,
-   Wikipedia, Stack Overflow up; a small list of content farms down, `research/domains.txt` editable).
-4. **Read**: the top pages through the existing `read` pipeline (HTML → Markdown, PDF, gated pages skipped),
-   in parallel, 6 s per page.
-5. **Passages**: split each page at headings and paragraphs into ~400-800 character passages; BM25 against the
-   union of query terms (stopwords de + en), plus boosts for phrase hits, hits in headings, code blocks when the
-   query looks technical, and page score from step 3. Top 3 passages per page, then the best pages overall.
-6. **Next round** (default and deep): pseudo-relevance feedback without a model: the terms that are much more
-   frequent in the top passages than across all passages (tf-idf against the round's pool) extend each query by
-   2-3 terms; links that two or more read pages point to are read too. Pages already read are skipped.
-7. **Said by several sources**: names, versions, numbers with units and quoted terms that appear in passages of
-   two or more different domains, counted per domain.
-8. **Date**: `article:published_time`, JSON-LD `datePublished`, `<time datetime>`, or a year in the URL. Newer pages
-   get a small boost when the query has a year or a version.
+## Pipeline (`daemon/research/`)
 
-## Storage
+1. **`question.rs`** reads the question: telling words with a weight (error codes and identifiers heavy, language names
+   and numbers light, filler gone), an error message as an exact phrase, the language, whether it is about a package, an
+   amount or something fresh. Paths, addresses, e-mails, ids and secrets never leave the computer.
+2. **`engines.rs`** asks only where the question can be answered, all at once, 4 s each: DuckDuckGo for every wording,
+   Stack Overflow, GitHub issues for errors, else GitHub, Hacker News, Wikipedia, and crates.io, npm or PyPI when the
+   language is named. APIs match every word, so they get 4, then 3, then 2 words until something comes. Brave is asked only
+   when DuckDuckGo gives nothing. A page engine that blocks rests for 30 minutes, an API for 90 seconds
+   (`research/engines.json`).
+3. **`pages.rs`** joins the hits (same address once, reciprocal rank with k = 60 times how much of the question is in the
+   title and text, at most 2 per domain, `research/domains.txt` for own `+host` and `--host` rules) and reads the best at
+   once. It stops waiting 0.9 s after the start when enough fitting pages are there. Script pages are read elsewhere:
+   GitHub through the raw README, npm through unpkg, crates.io through docs.rs, Stack Overflow through its answers.
+4. **`rank.rs`** cuts a page into sentences, list items, table rows and code, and looks for the best run of neighbours
+   inside the length limit: words by weight and rarity, a word only in the heading or title counts less, bonus for code
+   (technical question), numbers (amount) and the year asked for, minus for menus, cookie lines and questions. A page fits
+   when the run covers 60 % of the question. Copies of the same passage are shown once.
+5. **Second round** when fewer pages fit than wanted (deep always): fewer words, and words that several good pages share.
+6. **Google in the user's browser**, in a background tab, only when nothing fits and a browser is there.
 
-- Every report goes to the vault as `Research/<date> <slug>.md` (sources, passages, the queries) and into the
-  memory as a note (kind `research`), so `wisply recall` finds it later.
-- Same queries (normalized, order-free) on the same day → the stored report comes back at once (`--fresh` skips).
-- The full extracted texts go to `out/` like other big outputs (24 h).
+## Storage (`kept.rs`)
 
-## Claude
-
-- The wisply skill: for research use `wisply research` first, with a German and an English wording when the
-  question is German; built-in WebSearch only when Wisply finds nothing.
-- MCP: the same command line through the `wisply` tool.
-
-## Privacy and docs
-
-- CODE_SIGNING.md privacy policy and SECURITY.md: research sends the search words to the engines listed above
-  and loads the result pages, like a browser would.
-- README: one row in "What it does", the command in Commands, a line in the skill.
+- Every report is a note `Research/<date> <words>.md` in the vault with the questions, words, level and place.
+- Almost the same question (80 % of the words, the same numbers, the same matter: comparing, not, how much, error) gets the
+  report of the last 7 days back; a question about something fresh only one of today. `--fresh` searches anew.
+- The full texts go to `out/` like other big outputs (24 h).
 
 ## Tests
 
-- Unit: each engine parser on a saved result page, URL normalization, RRF, BM25, query expansion, the
-  several-sources list, date extraction, blocked detection.
-- Integration (`tests/research.rs`): a local HTTP server plays all engines and pages; checks the report, the
-  2-round flow, blocked engines, the vault file and the same-day cache. The browser fallback (Google in the
-  user's browser when every search page is blocked) is checked by hand, it needs a real browser.
-
-## Not in scope
-
-- No language model, no embeddings, no translation.
-- No crawling beyond the rounds above, no login-only pages (those stay with `open`).
+`WISPLY_RESEARCH_BASE` sends every engine to a local server (`/<engine>?q=`, answers under `/answers?ids=`) and keeps the
+browser out; `tests/research.rs` runs the whole way through it.

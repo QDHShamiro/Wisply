@@ -54,8 +54,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
-- `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
-  `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
+- `wisply research` is rebuilt: 1 to 5 sources that really fit, each with the sentences that answer, in at most 1,500
+  characters (`--quick` 900, `--deep` 5,000). A clear question gets one source instead of five, menus, cookie lines and
+  copies of the same text are left out, and when nothing fits well it says so. Other sessions no longer wait while one
+  researches.
+- `wisply research` with an error message asks Stack Overflow (the answers, not the page) and GitHub issues for exactly that
+  message. With a language in the question it asks crates.io, npm or PyPI too and names the matching `wisply docs` call.
+  Paths, addresses, e-mails and secrets in a pasted error are not sent.
+- `wisply research --since 2026` (or `2026-06`, `30d`) takes only sources from then on. Almost the same question within 7 days
+  gets the saved report, `--fresh` searches again. Google is asked only when the free sources have nothing, in a background
+  tab of your browser.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
   fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
   `wisply memory before` shows the rest.
