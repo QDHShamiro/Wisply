@@ -57,6 +57,7 @@ fn defaults() -> Map<String, Value> {
         ("shot_width", json!(SHOT_WIDTH)),
         ("learn", json!(true)),
         ("cleanup", json!(true)),
+        ("web_tests", json!(true)),
         ("audio", json!("auto")),
         ("whisper_api", json!("")),
         ("whisper_model", json!("whisper-1")),

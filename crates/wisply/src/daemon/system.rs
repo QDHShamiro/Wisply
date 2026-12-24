@@ -27,6 +27,7 @@ web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [
         dialog accept|dismiss [text]   downloads   console   net [n] [-f x] (JSON the page loaded)
         pdf [--out page.pdf] [--landscape]   cookies [url] [--values]   storage [--values] (localStorage and sessionStorage)
         proof start [name] | proof stop | proof status | proof cancel | proof review [folder] [--model opus] (video, a screenshot per step and the page errors of a browser test in one folder; review lets a second AI judge it)
+        test start <name> <url> | test stop | test run [name] | test accept <name> (click through a page of your project once, then Wisply checks it after every change: test help)
         tools   call <tool> '{json}' [--yes] (WebMCP)
         research \"question\" [\"same in English\" ...] [--quick|--deep] [--site host] [--since 2026|30d] [--fresh] (the sentences that answer, from the web, code and package sites, no AI)
         docs <library>[@version] [\"question\"] [--from npm|pip|cargo|maven|go] [--max N] [--offline] (in your project's version)

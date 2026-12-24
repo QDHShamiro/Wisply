@@ -55,3 +55,9 @@ wisply read w6              (o1 "Singleplayer" @960,420 ...)
 wisply click o1
 wisply press w --game
 ```
+
+## Tests that stay (`wisply test`)
+- `test start login http://localhost:3000`, click through the page once (`fill`, `click`, or the user by hand), `test stop`. Wisply plays the steps twice in a tab of its own and keeps the texts the page showed both times; clocks, dates and changing numbers do not count. `test save login --last 4` makes one from the steps just done.
+- From then on it runs by itself when Claude is done and files of the project changed. Broken = twice in a row a text is missing, a step does not work, or a new error or failed request appears. Claude gets that once per failure with the step and what is there instead. No server or an open game: not run, said once.
+- `test run [name]` runs now (exit code 1 = broken), `test accept login` when the page changed on purpose, `test`, `test show login`, `test rm login`. Off: `config web_tests off`.
+- Only pages on this computer or the own network. `--live` allows others: those run only with `test run` and never confirm a dialog of Wisply. `--fresh` starts every run signed out. Passwords are never kept: `test stop --env SHOP_PW` types them from that variable.
