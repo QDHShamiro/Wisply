@@ -155,6 +155,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
+  own priority at the start stayed at normal.
 - `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
   taken for it, and the answer was `cannot script this page (about:blank)`.
 - `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
