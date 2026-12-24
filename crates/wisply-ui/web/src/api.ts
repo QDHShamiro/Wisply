@@ -97,6 +97,7 @@ export type ListData = {
   statuses: string[];
   waits: string[];
   now: number;
+  stamp: string;
 };
 export type MemoryRow = NoteRow & { snippet: string; hits: number };
 export type MemoryData = {

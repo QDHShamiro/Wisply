@@ -7,6 +7,7 @@ import { boardView, serversView } from "./list-board";
 export const TABS = ["open", "board", "warnings", "servers", "done", "suggestions"] as const;
 export type ListTab = (typeof TABS)[number];
 const POLL_MS = 10000;
+const AGES_MS = 60000;
 const DONE_DAYS = 30;
 const OPEN = ["todo", "doing", "waiting"];
 const PRIO_ORDER: Record<string, number> = { high: 0, mid: 1, low: 2 };
@@ -213,7 +214,7 @@ function tabLinks(data: ListData, tab: ListTab, scope: string): HTMLElement[] {
 }
 
 function context(data: ListData, args: string[], p: Parts, redraw: () => void): Ctx {
-  let seen = JSON.stringify(data);
+  let drawn = Date.now();
   let opened = 0;
   const c: Ctx = {
     data,
@@ -222,11 +223,10 @@ function context(data: ListData, args: string[], p: Parts, redraw: () => void): 
       void entryPanel(p.drawer, id, () => void c.refresh());
     },
     refresh: async () => {
-      const next = await board<ListData>(...args).catch(() => null);
-      const text = next ? JSON.stringify(next) : seen;
-      if (!next || text === seen) return;
-      seen = text;
-      c.data = next;
+      const next = await board<ListData | { stamp: string }>(...args, `--seen=${c.data.stamp}`).catch(() => null);
+      if (next && "rows" in next) c.data = next;
+      else if (!next || Date.now() - drawn < AGES_MS) return;
+      drawn = Date.now();
       redraw();
     },
     set: async (id, field, value) => {
