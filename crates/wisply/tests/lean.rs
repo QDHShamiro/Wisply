@@ -115,5 +115,9 @@ fn lean_says_what_is_wrong_and_checks_the_texts() {
     let (code, out) = home.run(&["lean", "check"]);
     assert!(code == 1 && out.starts_with("FAIL CLAUDE.md (user): 2.5k tokens in every session (limit 2.0k)"), "{out}");
     let (code, out) = home.run(&["lean", "--help"]);
-    assert!(code == 0 && out.starts_with("lean | lean apply <skills|connectors|tools|helpers|memory|effort|compact|texts|all>"), "{out}");
+    assert!(
+        code == 0
+            && out.starts_with("lean | lean apply <skills|connectors|tools|helpers|memory|effort|compact|texts|all>"),
+        "{out}"
+    );
 }
