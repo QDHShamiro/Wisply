@@ -44,6 +44,10 @@ pub fn dir(home: &Path) -> PathBuf {
     home.join(DIR)
 }
 
+pub fn file(home: &Path) -> PathBuf {
+    dir(home).join(FILE)
+}
+
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -67,7 +71,7 @@ fn applied(v: &Value) -> Option<Applied> {
 
 impl State {
     pub fn load(home: &Path) -> Self {
-        let stored = fs::read_to_string(dir(home).join(FILE)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let stored = fs::read_to_string(file(home)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
         let Some(v) = stored.filter(|v| number(v, "version") == VERSION) else { return State::default() };
         let texts = v.get("texts").filter(|t| t.is_object()).map(|t| (number(t, "at"), text(t, "dir")));
         State {
@@ -97,7 +101,7 @@ impl State {
             "line": self.line,
             "line_shown": self.line_shown,
         });
-        let file = dir(home).join(FILE);
+        let file = file(home);
         let pretty = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;
         wisply_core::save(&file, pretty).map_err(|e| format!("{}: {e}", file.display()))
     }

@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -25,6 +27,7 @@ const CAPTION_WAIT: Duration = Duration::from_secs(120);
 const AUDIO_WAIT: Duration = Duration::from_secs(240);
 const CHUNK_S: f64 = 60.0;
 const GEMINI_PART_S: f64 = 120.0;
+const PARTS_AT_ONCE: usize = 8;
 const ASK_TRANSCRIBE: &str = "Transcribe this audio word for word in its original language. One line per sentence or phrase, each line starting with its time as m:ss. No other text. If nothing is spoken, write only: (no speech)";
 const MIN_PART_BYTES: u64 = 64_000;
 const SHRINK_WAIT: Duration = Duration::from_secs(300);
@@ -36,11 +39,12 @@ const LIVE_MIN_S: f64 = 5.0;
 const EMPTY_BYTES: usize = 1000;
 const NO_SPEECH: &str = "(no speech: only music or silence; on-screen text: wisply frames)";
 const NO_ASR: &str = "wisply listen <link|file> --local (on this PC, no key; once: wisply local get --only asr, default: wisply config audio local), or set GROQ_API_KEY (free key: console.groq.com/keys) or wisply config whisper_api <LocalAI url>";
-const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said with m:ss times where it helps. Plain text, complete but compact.\nQuestion: ";
+const ASK_AUDIO: &str = "Answer the question about this audio. Quote what is said, with times as minutes:seconds (for example 2:41) where it helps. Plain text, complete but compact.\nQuestion: ";
 const ASK_TEXT: &str = "Answer the question about this transcript (lines start with m:ss). Plain text, complete but compact, cite times.\nQuestion: ";
 
 static AGENT: LazyLock<ureq::Agent> =
     LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+static SPLITS: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Live {
     pub host: Arc<Host>,
@@ -151,9 +155,19 @@ pub fn fetch_audio(
     let mut args: Vec<String> = ["-f", SOUND_FORMAT, "--no-playlist", "--quiet", "--no-warnings", "-o", out.as_str()]
         .map(String::from)
         .to_vec();
-    if (lo.is_some() || hi.is_some()) && tools::ffmpeg(home).is_some() {
+    if (lo.is_some() || hi.is_some())
+        && let Some(ffmpeg) = tools::ffmpeg(home)
+    {
         let end = hi.map_or("inf".to_string(), |h| h.to_string());
         args.extend(["--download-sections".into(), format!("*{}-{end}", lo.unwrap_or(0.0))]);
+        if super::watch::youtube(url).is_some() && tools::bounded(&ffmpeg) {
+            let pieces = format!("ffmpeg_i:{} {}", tools::PIECES, tools::PIECE_BYTES);
+            let quick = [args.as_slice(), &["--downloader-args".to_string(), pieces]].concat();
+            let _ = tools::run_on(home, page, url, &quick, AUDIO_WAIT);
+            if let Some(got) = first_file(dir, "audio.") {
+                return Ok(got);
+            }
+        }
     }
     let ran = tools::run_on(home, page, url, &args, AUDIO_WAIT)?;
     first_file(dir, "audio.").ok_or_else(|| Fail::new(format!("could not download the audio: {}", ran.why())))
@@ -393,7 +407,9 @@ struct Parts {
 
 fn split_audio(home: &Path, path: &Path, seconds: f64, codec: &[&str], ext: &str) -> Option<Parts> {
     let exe = tools::ffmpeg(home)?;
-    let dir = std::env::temp_dir().join(format!("wisply-asr-{}-{ext}", std::process::id()));
+    // one folder for each call: two videos at once would delete each other's parts
+    let nth = SPLITS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("wisply-asr-{}-{nth}-{ext}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).ok()?;
     let pattern = dir.join(format!("part%04d.{ext}")).display().to_string();
@@ -446,11 +462,28 @@ fn gemini_transcript(home: &Path, path: &Path) -> Result<Heard, Fail> {
         .ok_or_else(|| Fail::new("could not cut the audio"))?;
     let mut segs: Vec<Seg> = Vec::new();
     let mut failure = None;
-    for (i, file) in parts.files.iter().enumerate() {
-        let part = g.file_part(file, "audio/ogg", &parts.dir.join(format!("gemini-{i}.json")));
-        let asked = part.and_then(|p| g.ask(home, vec![p, json!({"text": ASK_TRANSCRIBE})], false));
+    let mut model = g.model.clone();
+    let mut said: Vec<Result<Answer, Fail>> = Vec::new();
+    for (nth, group) in parts.files.chunks(PARTS_AT_ONCE).enumerate() {
+        if said.iter().any(Result::is_err) {
+            break;
+        }
+        let (g, dir) = (&g, &parts.dir);
+        thread::scope(|s| {
+            let ask = |i: usize, file: &Path| {
+                let part = g.file_part(file, "audio/ogg", &dir.join(format!("gemini-{i}.json")))?;
+                g.ask(home, vec![part, json!({"text": ASK_TRANSCRIBE})], false)
+            };
+            let first = nth * PARTS_AT_ONCE;
+            let runs: Vec<_> =
+                group.iter().enumerate().map(|(i, file)| s.spawn(move || ask(first + i, file))).collect();
+            said.extend(runs.into_iter().map(|r| r.join().unwrap_or_else(|_| Err(Fail::new("worker stopped")))));
+        });
+    }
+    for (i, asked) in said.into_iter().enumerate() {
         match asked {
             Ok(a) => {
+                model = a.model;
                 let shift = i as f64 * GEMINI_PART_S;
                 let lines = timed_lines(&a.text, shift);
                 if lines.is_empty() && !a.text.to_lowercase().contains("no speech") {
@@ -473,7 +506,7 @@ fn gemini_transcript(home: &Path, path: &Path) -> Result<Heard, Fail> {
     if segs.is_empty() {
         return Err(Fail::new("Gemini heard no speech"));
     }
-    let engine = format!("Gemini {}, fast: a few words may be skipped, --local for every word", g.model);
+    let engine = format!("Gemini {model}, fast: a few words may be skipped, --local for every word");
     Ok(Heard { segs, lang: "?".into(), engine })
 }
 
@@ -504,15 +537,15 @@ fn capture(live: &Live, ms: f64, lo: Option<f64>, dir: &Path) -> Result<(PathBuf
     Ok((path, start, msg.get("blocked").and_then(Value::as_bool).unwrap_or(false)))
 }
 
-fn answered(a: &Answer, model: &str, took: f64) -> String {
-    format!("answer (Gemini {model}, {} tokens, call {} today, {took:.1} s):\n{}", a.tokens, a.calls, a.text)
+fn answered(a: &Answer, took: f64) -> String {
+    format!("answer (Gemini {}, {} tokens, call {} today, {took:.1} s):\n{}", a.model, a.tokens, a.calls, a.text)
 }
 
 pub fn ask_text(home: &Path, question: &str, lines: &[String], took: Instant) -> Result<String, Fail> {
     let g = gemini::gemini(home)?;
     let prompt = format!("{ASK_TEXT}{}\n\n{}", wisply_memory::scrub(question), lines.join("\n"));
     let a = g.ask(home, vec![json!({"text": prompt})], false)?;
-    Ok(answered(&a, &g.model, took.elapsed().as_secs_f64()))
+    Ok(answered(&a, took.elapsed().as_secs_f64()))
 }
 
 pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
@@ -547,8 +580,10 @@ pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
     if let Some(q) = &job.question {
         let g = gemini::gemini(home)?;
         let part = g.file_part(&path, "audio/ogg", &dir.join("gemini-file.json"))?;
-        let a = g.ask(home, vec![part, json!({"text": format!("{ASK_AUDIO}{}", wisply_memory::scrub(q))})], false)?;
-        return Ok(answered(&a, &g.model, t0.elapsed().as_secs_f64()));
+        let mut a =
+            g.ask(home, vec![part, json!({"text": format!("{ASK_AUDIO}{}", wisply_memory::scrub(q))})], false)?;
+        a.text = tools::moved(&a.text, offset); // the model hears a file that begins with the part
+        return Ok(answered(&a, t0.elapsed().as_secs_f64()));
     }
     let heard = transcribe(home, &path, lang, job.local)?;
     let lines = lines_of(&heard.segs, offset, None, None);

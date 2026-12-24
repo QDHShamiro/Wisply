@@ -205,6 +205,19 @@ pub fn codex_files(user: &Path) -> Vec<PathBuf> {
     SOURCES.iter().filter(|s| s.codex).flat_map(|s| files_of(user, s)).collect()
 }
 
+/// Every chat file of the apps read here, with the app's name.
+pub fn all_files(user: &Path) -> impl Iterator<Item = (&'static str, PathBuf)> {
+    SOURCES.iter().flat_map(move |s| files_of(user, s).into_iter().map(|p| (s.id, p)))
+}
+
+pub fn tally(id: &str, path: &Path) -> Tally {
+    match SOURCES.iter().find(|s| s.id == id) {
+        Some(source) if source.codex => codex(path),
+        Some(_) => chat(path),
+        None => Tally::default(),
+    }
+}
+
 pub fn weeks_in(user: &Path, id: &str, now: u64) -> [Tally; 2] {
     let mut weeks: [Tally; 2] = Default::default();
     let Some(source) = SOURCES.iter().find(|s| s.id == id) else { return weeks };

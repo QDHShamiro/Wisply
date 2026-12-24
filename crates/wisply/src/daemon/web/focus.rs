@@ -74,6 +74,35 @@ pub fn focus(d: &Daemon, title: &str, text: &str, question: &str) -> String {
     cut(title, text, question, &whole)
 }
 
+/// A long text in parts, each with the heading it stands under.
+pub fn chapters(text: &str) -> Vec<(String, String)> {
+    parts(text).into_iter().map(|p| (p.head, p.text)).collect()
+}
+
+/// How well each `(heading, text)` answers the question, and which share of the question the best three hold:
+/// a rare word counts more than a common one.
+pub fn rank_parts(list: Vec<(String, String)>, question: &str) -> (Vec<f64>, f64) {
+    let list: Vec<Part> = list.into_iter().map(|(head, text)| Part { text, head }).collect();
+    let page = Page::new("", &list);
+    let scores = page.query(question);
+    let mut order: Vec<usize> = (0..scores.len()).filter(|&i| scores[i] > 0.0).collect();
+    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+    order.truncate(3);
+    let (mut all, mut held) = (0.0, 0.0);
+    let mut asked = terms(question);
+    asked.sort();
+    asked.dedup();
+    for t in asked {
+        let weight = page.idf(&t);
+        all += weight;
+        let there = |u: &String| *u == t || (t.chars().count() >= NEAR_MIN && one_apart(&t, u));
+        if order.iter().any(|&i| page.docs[i].contains_key(&t) || page.docs[i].keys().any(there)) {
+            held += weight;
+        }
+    }
+    (scores, if all > 0.0 { held / all } else { 0.0 })
+}
+
 /// The kept parts in page order, `[...]` where something was left out, under a line that says what was kept and
 /// where the whole page is.
 fn cut(title: &str, text: &str, question: &str, whole: &str) -> String {

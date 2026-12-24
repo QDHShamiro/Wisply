@@ -23,7 +23,6 @@ const POLL: Duration = Duration::from_millis(200);
 const DRAIN: Duration = Duration::from_secs(5);
 /// Calls past the step limit before the helper is stopped; the guard already refuses them.
 const OVERRUN: u32 = 3;
-const AUTO_PORT: u64 = 47851;
 const SESSION_VARS: [&str; 9] = [
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
@@ -35,6 +34,10 @@ const SESSION_VARS: [&str; 9] = [
     "CLAUDE_EFFORT",
     "CLAUDE_CODE_CHILD_NOTES_DIR",
 ];
+
+/// Claude Code keeps what a helper reads for an hour, and writing that costs 60 % more than for five minutes. A helper
+/// asks again within seconds.
+pub(crate) const SHORT_CACHE: (&str, &str) = ("FORCE_PROMPT_CACHING_5M", "1");
 
 /// Raised by the runner's watcher: the user asked to stop, or came back while a heavy job ran.
 #[derive(Clone, Default)]
@@ -136,19 +139,12 @@ fn codex(job: &Job, exe: &Path) -> Command {
     cmd
 }
 
-pub(crate) fn clean_env(home: &Path, cmd: &mut Command, id: &str) {
+pub(crate) fn clean_env(cmd: &mut Command, id: &str) {
     for var in SESSION_VARS {
         cmd.env_remove(var);
     }
-    if let Ok(url) = env::var("ANTHROPIC_BASE_URL") {
-        let cfg = crate::daemon::config::load(home);
-        let port = cfg.get("auto_port").and_then(Value::as_u64).unwrap_or(AUTO_PORT);
-        let low = url.to_lowercase();
-        if low.contains(&format!("127.0.0.1:{port}")) || low.contains(&format!("localhost:{port}")) {
-            cmd.env_remove("ANTHROPIC_BASE_URL");
-        }
-    }
-    cmd.env("WISPLY_JOB", id);
+    crate::daemon::parting::drop_old(cmd);
+    cmd.env("WISPLY_JOB", id).env(SHORT_CACHE.0, SHORT_CACHE.1);
 }
 
 fn num(v: &Value) -> u64 {
@@ -234,7 +230,7 @@ fn start(home: &Path, job: &Job, by: &str, exe: &Path, retry: Option<&str>) -> R
     } else {
         (claude(home, job, exe, by)?, answer::task(job, retry))
     };
-    clean_env(home, &mut cmd, &job.id);
+    clean_env(&mut cmd, &job.id);
     let err = File::create(jobdir.join("helper.err")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     cmd.current_dir(&job.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(err);
     #[cfg(unix)]

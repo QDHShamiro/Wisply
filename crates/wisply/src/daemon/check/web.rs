@@ -13,6 +13,9 @@ use super::serve::Server;
 const SEARCH_PROBE: &str = "[location.href, document.visibilityState, document.hasFocus(), document.activeElement ? document.activeElement.outerHTML.slice(0, 60) : '-', (document.querySelector('input[name=q]') || {}).value].join(' | ')";
 const SETTLE: Duration = Duration::from_millis(500);
 
+/// The page's own search, not the one of the browser's address bar.
+const OWN_SEARCH: &str = r"learned the search URL of 127\.0\.0\.1";
+
 pub fn has(re: &str, text: &str) -> bool {
     Regex::new(re).is_ok_and(|r| r.is_match(text))
 }
@@ -69,9 +72,16 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
         !e && o.starts_with("ok after 1 reload")
     });
     r.step("close count tab", &["close"], ok);
+    srv.visits.store(0, Ordering::SeqCst);
+    r.step("page that may be kept", &["open", &at("kept"), "--new"], |o, e| !e && o.contains("Kept"));
+    r.step("open --uncached", &["open", &at("kept"), "--uncached"], |o, e| !e && o.contains("Kept"));
+    r.step("page and script came anew", &["js", "document.body.innerText"], |o, e| {
+        !e && o.contains("Page ") && o.contains("script ") && !o.contains("Page 1,") && !o.contains("script 2.")
+    });
+    r.step("close kept tab", &["close"], ok);
     r.step("finder page", &["open", &at("finder"), "--new"], |o, e| !e && o.contains("Finder"));
-    let got = r.step("search learns the URL", &["search", "wisply"], |o, e| !e && o.contains("learned the search URL"));
-    if !got.contains("learned the search URL") {
+    let got = r.step("search learns the URL", &["search", "wisply"], |o, e| !e && has(OWN_SEARCH, o));
+    if !has(OWN_SEARCH, &got) {
         r.diag(&["tabs"]);
         r.diag(&["js", SEARCH_PROBE]);
     } else if got.contains("did not reach the page") {

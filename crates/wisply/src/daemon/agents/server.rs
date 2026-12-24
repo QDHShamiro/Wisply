@@ -198,6 +198,19 @@ pub fn pair_url(addrs: &[String]) -> String {
     )
 }
 
+/// `paired <names>`, `refused` (switched off by hand), `ready on|off` or `none` (no address a phone could open).
+pub fn reach(home: &Path) -> String {
+    let names: Vec<String> = api(home).auth.list().into_iter().map(|d| d.name).collect();
+    let on = config::on(&config::load(home), "phone_api");
+    let route = relay::phone_url(home).is_some() || addresses(home).0.iter().any(|ip| !ip.is_loopback());
+    match (names.is_empty(), on || !config::is_set(home, "phone_api"), route) {
+        (false, true, _) => format!("paired {}", names.join(", ")),
+        (_, false, _) => "refused".to_string(),
+        (true, true, true) => format!("ready {}", if on { "on" } else { "off" }),
+        (true, true, false) => "none".to_string(),
+    }
+}
+
 pub fn describe(home: &Path) -> String {
     let cfg = config::load(home);
     let on = config::on(&cfg, "phone_api");

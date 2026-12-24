@@ -22,7 +22,7 @@ const FILES: usize = 8;
 
 const ARMED: &str = "Wisply prompt pyramid: this is a new build task, so file edits stay locked until you researched it and the user answered.
 1 Goal: one line on what the result must achieve (not how) and a pass/fail check (test, command or yes/no list).
-2 Research: read the code it touches; `wisply pyramid \"<goal>\"` shows notes, known answers and examples in one call; a new topic or API: `wisply research \"<question>\"`.
+2 Research: read the code it touches; `wisply pyramid \"<goal>\"` shows notes, known answers and examples in one call; a library: `wisply docs <library> \"<question>\"`; a new topic: `wisply research \"<question>\"`.
 3 Interview: ask what you cannot predict with AskUserQuestion (up to 4 questions, recommended answer first); known answers and what the code shows are decided, not asked.
 4 Examples: build to the user's examples; if none fit, ask for one.
 Only if goal and check were already agreed with the user earlier in this conversation: `wisply pyramid ok \"<goal> | <check>\"`.";

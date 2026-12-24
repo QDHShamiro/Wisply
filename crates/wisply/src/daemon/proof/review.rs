@@ -10,6 +10,7 @@ use wisply_core::{Call, Fail};
 use super::super::Daemon;
 use super::super::claude::{claude_exe, clean};
 use super::{DIR, lock, short};
+use crate::job::helper::SHORT_CACHE;
 
 const REVIEW_WAIT: Duration = Duration::from_secs(360);
 const REVIEW_LINES: usize = 15;
@@ -29,10 +30,12 @@ pub(super) fn run_review(dir: &Path, model: &str) -> Result<String, Fail> {
     let mut cmd = Command::new(claude_exe());
     clean(&mut cmd)
         .args(["-p", REVIEW_PROMPT, "--model", model, "--allowedTools", "Read,Glob,Grep"])
+        .env(SHORT_CACHE.0, SHORT_CACHE.1)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::credits::apply_here(&mut cmd);
     crate::v2::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| Fail::hint(format!("cannot start claude: {e}"), "install Claude Code"))?;
     let pipe = |r: Option<Box<dyn Read + Send>>| {

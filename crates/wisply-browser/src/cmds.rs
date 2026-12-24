@@ -351,6 +351,12 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
         }
     };
     b.set_target(Some(tab.id));
+    let uncached = on(a, "uncached");
+    if uncached && b.use_cdp {
+        // Scripts and styles only obey the second call while the first one is in force.
+        let _ = b.cdp(&tab, "Network.enable", json!({"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}));
+        let _ = b.cdp(&tab, "Network.setCacheDisabled", json!({"cacheDisabled": true}));
+    }
     lap("tab", &mut at);
     let url = with_scheme(s(a, "url"));
     let watch = tab.watch();
@@ -359,6 +365,11 @@ fn open(b: &Browser, a: &Value, requested: Option<&str>) -> Out {
         return Err("the browser is closing".into());
     }
     let st = watch.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    if uncached && !b.use_cdp && tab.dialog_line().is_none() {
+        let again = tab.watch();
+        b.send(Ev::Hist { tab: tab.id, kind: Hist::Fresh });
+        again.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    }
     lap("load", &mut at);
     let now = tab.url();
     let held = |d: String| json!({"out": format!("[{}] {}\n{d} -> {ANSWER}", tab.name(), short(&url, 80)), "created": created});

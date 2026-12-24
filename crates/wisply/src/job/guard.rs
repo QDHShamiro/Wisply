@@ -119,7 +119,8 @@ const GIT_READ: [&str; 34] = [
     "show-branch",
     "verify-commit",
 ];
-const WISPLY_OK: [&str; 9] = ["recall", "code", "research", "more", "peek", "help", "version", "routines", "watch"];
+const WISPLY_OK: [&str; 10] =
+    ["recall", "code", "research", "docs", "more", "peek", "help", "version", "routines", "watch"];
 
 pub fn run(home: &Path, id: &str) -> ExitCode {
     let mut raw = String::new();
