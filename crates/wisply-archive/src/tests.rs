@@ -1,6 +1,8 @@
+use std::cell::Cell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -58,6 +60,35 @@ fn a_growing_chat_comes_back_byte_for_byte() {
     assert_eq!(back, fs::read(&log).unwrap());
     let info = a.info().unwrap();
     assert_eq!((info.docs, info.chats, info.bytes), (1, 1, back.len() as u64));
+}
+
+#[test]
+fn a_slow_round_saves_as_it_goes() {
+    let dir = temp("slow");
+    let logs: Vec<PathBuf> = (0..3).map(|i| dir.join(format!("{i}.jsonl"))).collect();
+    for (i, log) in logs.iter().enumerate() {
+        add(log, &lines(i * 100, i * 100 + 100));
+    }
+    let sources: Vec<Source> = logs.iter().map(|log| chat(log)).collect();
+    let kept = dir.join("kept");
+    let seen = |hold: Duration| {
+        let _ = fs::remove_dir_all(&kept);
+        let mut a = Archive::open(&kept).unwrap();
+        a.hold = hold;
+        let reader = Archive::read(&kept).unwrap().unwrap();
+        let most = Cell::new(0);
+        a.sync(&sources, &|| {
+            most.set(reader.info().unwrap().docs.max(most.get()));
+            false
+        })
+        .unwrap();
+        for (i, log) in logs.iter().enumerate() {
+            assert_eq!(a.get(i as i64 + 1).unwrap().unwrap().1, fs::read(log).unwrap());
+        }
+        most.get()
+    };
+    assert_eq!(seen(Duration::from_secs(600)), 0);
+    assert_eq!(seen(Duration::ZERO), 3);
 }
 
 #[test]
