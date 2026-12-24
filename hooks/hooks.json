@@ -42,7 +42,7 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5,
+            "timeout": 15,
             "onFailure": "continue"
           }
         ]
@@ -54,7 +54,7 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5
+            "timeout": 15
           },
           {
             "type": "command",
@@ -81,7 +81,7 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -92,7 +92,7 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -103,12 +103,12 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5
+            "timeout": 15
           },
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" suggest",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -120,7 +120,7 @@
           {
             "type": "command",
             "command": "L=\"${WISPLY_HOME:-$HOME/.wisply}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || L=\"${CLAUDE_PLUGIN_ROOT}/bin/${WISPLY_CLIENT:-wisply.exe}\"; [ -f \"$L\" ] || exit 0; \"$L\" hook post",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }

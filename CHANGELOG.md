@@ -32,6 +32,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply frames` without a ref takes the video of the page, the playing or the largest one, and with a link or a file it
   works like `watch`. It used to stop with "needs the ref of a video".
 - `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
+- Claude Code no longer drops a command with "the hook's new input was read after its timeout" when the PC is busy. The
+  Wisply hooks still answer within three seconds, but a slow start of the program now has 15 seconds instead of five.
 - `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
