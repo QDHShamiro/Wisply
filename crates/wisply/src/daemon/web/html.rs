@@ -170,9 +170,10 @@ struct Converter<'a> {
     out: Vec<String>,
     cur: String,
     pre: usize,
-    href: Option<String>,
+    href: Option<(String, usize)>,
     title: String,
     in_title: bool,
+    titled: bool,
     cells: Option<Vec<String>>,
 }
 
@@ -239,8 +240,8 @@ impl Converter<'_> {
                 self.out.push("```".into());
             }
             "code" if self.pre == 0 => self.cur.push('`'),
-            "a" => {
-                self.href = attr(attrs, "href").map(String::from);
+            "a" if self.pre == 0 && !self.stack.iter().any(|(t, ..)| t == "code") => {
+                self.href = Some((attr(attrs, "href").unwrap_or_default().to_string(), self.cur.len()));
                 self.cur.push('[');
             }
             "tr" => self.cells = Some(Vec::new()),
@@ -263,9 +264,13 @@ impl Converter<'_> {
         }
         match tag {
             "a" => {
-                let link = self.href.take().unwrap_or_default();
+                let Some((link, at)) = self.href.take() else { return };
                 if link.is_empty() || link.starts_with('#') || link.starts_with("javascript:") {
-                    self.cur.push(']');
+                    if self.cur.get(at..).is_some_and(|t| t.starts_with('[')) {
+                        self.cur.remove(at);
+                    } else {
+                        self.cur.push(']');
+                    }
                 } else {
                     let short: String = short_link(self.base, &link).chars().take(LINK_CHARS).collect();
                     self.cur.push_str(&format!("]({short})"));
@@ -296,6 +301,7 @@ impl Converter<'_> {
     fn end(&mut self, tag: &str) {
         if tag == "title" {
             self.in_title = false;
+            self.titled |= !self.title.trim().is_empty();
         }
         if let Some(at) = self.stack.iter().rposition(|(t, ..)| t == tag) {
             let open: Vec<(String, bool, bool)> = self.stack.drain(at..).collect();
@@ -307,7 +313,9 @@ impl Converter<'_> {
 
     fn data(&mut self, text: &str) {
         if self.in_title {
-            self.title.push_str(text);
+            if !self.titled {
+                self.title.push_str(text);
+            }
             return;
         }
         if self.skip == 0 && self.inside > 0 {
@@ -420,6 +428,7 @@ fn run(html: &str, base: &str, scope: Option<&str>, hide: &[String]) -> (String,
         href: None,
         title: String::new(),
         in_title: false,
+        titled: false,
         cells: None,
     };
     c.feed(html);
@@ -477,6 +486,16 @@ mod tests {
             "[img: logo]",
             "[out](other.org/x/y) [rel](/up/z)",
         ] {
+            assert!(text.contains(want), "missing {want:?} in\n{text}");
+        }
+        let page = concat!(
+            "<html><head><title>One</title></head><body><main><svg><title>Two</title></svg>",
+            "<h2>Use<a href=\"#use\">§</a></h2><pre>fn <a href=\"/a\">run</a>()</pre>",
+            "<p><code>x: <a href=\"/b\">Option</a></code> and <a href=\"/c\"><code>y</code></a></p></main></body></html>"
+        );
+        let (title, text) = convert(page, "https://example.com/");
+        assert_eq!(title, "One");
+        for want in ["## Use§", "fn run()", "`x: Option` and [`y`](/c)"] {
             assert!(text.contains(want), "missing {want:?} in\n{text}");
         }
         assert_eq!(short_link("https://a.de/x/", "mailto:me@a.de"), "me@a.de");

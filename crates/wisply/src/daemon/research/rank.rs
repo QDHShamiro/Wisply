@@ -7,7 +7,7 @@ use wisply_core::local_now;
 use wisply_memory::stop_word;
 
 use super::engines::host_of;
-use super::pages::Page;
+use super::pages::{PACKAGES, Page};
 use super::question::{Question, Word, flat, re};
 
 pub const FITS: f64 = 0.6;
@@ -23,13 +23,25 @@ const SAME: f64 = 0.7;
 const PER_DOMAIN: usize = 2;
 const SECOND: f64 = 0.72;
 const MASK: usize = 64;
+const OFF_TOPIC: f64 = 0.65;
+const OTHER_YEAR: f64 = 0.75;
+const JUNK_COST: f64 = 0.35;
+const ASKING_COST: f64 = 0.2;
 
 static JUNK: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?i)\bcookies?\b|privacy policy|datenschutz|impressum|newsletter|subscribe|sign (?:in|up)|log ?in|anmelden|share this|all rights reserved|skip to|table of contents|on this page|edit this page|was this (?:page )?helpful|enable javascript|advertisement|anzeige|leave a (?:comment|reply)|min read|copy link|report abuse|you must be|reload to refresh",
+        r"(?i)\bcookies?\b|privacy policy|datenschutz|impressum|newsletter|subscribe|sign (?:in|up)|log ?in|anmelden|share this|all rights reserved|skip to|table of contents|on this page|edit this page|was this (?:page )?helpful|enable javascript|advertisement|anzeige|leave a (?:comment|reply)|min read|copy link|report abuse|you must be|reload to refresh|from wikipedia, the free|aus wikipedia, der freien|\bedit links\b|\bretrieved (?:on )?(?:\d|[a-z]+ \d)|\babgerufen am\b|\barchived from\b|\bopened on [a-z]+ \d|\bnew issue\b|companion repo",
     )
 });
-static PICTURE: LazyLock<Regex> = LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]"));
+static ASKING: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\bi want to\b|\bi(?:'|’| a)m trying\b|\bi have (?:an?|the|this)\b|\bmy (?:question|problem|issue)\b|\bhow (?:do|can|should) i\b|\bany (?:help|ideas?)\b|\bthanks in advance\b|\bi was wondering\b|\bi don(?:'|’)t (?:know|understand)\b|\bich (?:möchte|versuche|habe ein)\b",
+    )
+});
+static DEFINES: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)\b(?:is|are|ist|sind|means|bezeichnet)\s+(?:an?|the|eine?|einer|der|die|das|ein)\b"));
+static PICTURE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]|\[\s*[§↑¶#]?\s*\]|[§¶]\s?"));
 static SHORT_FORM: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?i)(?:^|[\s(])(?:e\.g|i\.e|etc|vs|no|nr|dr|mr|mrs|st|fig|approx|ca|bzw|z\.\s?b|d\.\s?h|u\.\s?a|abs|art|inc|ltd|\d{1,3}|[a-z])\.$",
@@ -50,7 +62,7 @@ struct Unit {
     kind: Kind,
     text: String,
     size: usize,
-    weak: bool,
+    weak: f64,
     mask: u64,
     years: bool,
 }
@@ -65,6 +77,7 @@ struct Doc {
     title: u64,
     heads: Vec<u64>,
     units: Vec<Unit>,
+    topic: Vec<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,13 +119,19 @@ impl<'a> Terms<'a> {
         self.words.iter().enumerate().filter(|(_, w)| w.is_in(hay)).fold(0, |m, (i, _)| m | 1 << i)
     }
 
-    fn share(&self, weights: &[f64], worth: impl Fn(usize) -> f64) -> f64 {
-        let one = |r: &Range<usize>| {
+    fn share(&self, weights: &[f64], topic: &[f64], worth: impl Fn(usize) -> f64) -> f64 {
+        let one = |(n, r): (usize, &Range<usize>)| {
             let all: f64 = weights[r.clone()].iter().sum();
             let held: f64 = r.clone().map(|i| weights[i] * worth(i)).sum();
-            if all > 0.0 { held / all } else { 0.0 }
+            if all > 0.0 { topic.get(n).unwrap_or(&1.0) * held / all } else { 0.0 }
         };
-        self.wordings.iter().map(one).fold(0.0, f64::max)
+        self.wordings.iter().enumerate().map(one).fold(0.0, f64::max)
+    }
+
+    fn topic(&self, seen: u64, dated: bool, package: bool) -> Vec<f64> {
+        let year = if self.years.is_empty() || dated { 1.0 } else { OTHER_YEAR };
+        let known = |r: &Range<usize>| package || r.clone().all(|i| !self.words[i].subject || seen & (1 << i) != 0);
+        self.wordings.iter().map(|r| if known(r) { year } else { year * OFF_TOPIC }).collect()
     }
 
     fn plain(&self) -> Vec<f64> {
@@ -167,7 +186,8 @@ fn code_parts(lines: &[&str]) -> Vec<String> {
 
 impl Doc {
     fn new(page: &Page, terms: &Terms) -> Doc {
-        let mut doc = Doc { title: terms.mask(&flat(&page.title)), heads: vec![0], units: Vec::new() };
+        let title = terms.mask(&flat(&page.title));
+        let mut doc = Doc { title, heads: vec![0], units: Vec::new(), topic: Vec::new() };
         let mut para = String::new();
         let mut code: Option<Vec<&str>> = None;
         for line in page.text.lines() {
@@ -208,6 +228,11 @@ impl Doc {
             code_parts(&lines).into_iter().for_each(|c| doc.push(Kind::Code, c, terms));
         }
         doc.close(&mut para, terms);
+        let place = flat(&format!("{} {} {}", page.title, page.url, page.date.as_deref().unwrap_or("")));
+        let seen =
+            doc.units.iter().map(|u| u.mask).chain(doc.heads.iter().copied()).fold(terms.mask(&place), |a, b| a | b);
+        let dated = doc.units.iter().any(|u| u.years) || terms.years.iter().any(|y| y.is_in(&place));
+        doc.topic = terms.topic(seen, dated, page.package);
         doc
     }
 
@@ -222,8 +247,10 @@ impl Doc {
         let text = if kind == Kind::Code {
             text
         } else {
-            let text = PICTURE.replace_all(&text, "").replace("**", "").replace("__", "");
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
+            let text = PICTURE.replace_all(&text, "").replace("**", "").replace("__", "").replace("\\_", "_");
+            let mut words: Vec<&str> = text.split_whitespace().collect();
+            words.dedup_by(|a, b| a == b && a.len() > 3);
+            words.join(" ")
         };
         let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count();
         let size = text.chars().count();
@@ -232,7 +259,12 @@ impl Doc {
         if words == 0 || (kind != Kind::Code && size < 200 && mask == 0 && (words < 3 || JUNK.is_match(&text))) {
             return;
         }
-        let weak = kind != Kind::Code && (words < 5 || (size < 160 && JUNK.is_match(&text)));
+        let weak = match kind {
+            Kind::Code => 0.0,
+            _ if words < 5 || (size < 240 && JUNK.is_match(&text)) => JUNK_COST,
+            _ if ASKING.is_match(&text) => ASKING_COST,
+            _ => 0.0,
+        };
         let years = terms.years.iter().any(|y| y.is_in(&hay));
         self.units.push(Unit { section: self.heads.len() - 1, kind, text, size, weak, mask, years });
     }
@@ -242,7 +274,7 @@ impl Doc {
         let count = self.units.len().max(1) as f64;
         let mut all: Vec<Window> = Vec::new();
         for from in 0..self.units.len() {
-            let (mut mask, mut size, mut weak, mut code, mut digits, mut years) = (0, 0, 0, false, false, false);
+            let (mut mask, mut size, mut weak, mut code, mut digits, mut years) = (0, 0, 0.0, false, false, false);
             let first = &self.units[from];
             let head = self.heads[first.section];
             let mut top: Option<Window> = None;
@@ -252,7 +284,7 @@ impl Doc {
                 }
                 mask |= u.mask;
                 size += u.size + 1;
-                weak += usize::from(u.weak);
+                weak += u.weak;
                 code |= match u.kind {
                     Kind::Code => q.technical || u.mask.count_ones() >= CODE_HITS,
                     _ => q.technical && u.mask != 0 && u.text.contains('`'),
@@ -260,12 +292,12 @@ impl Doc {
                 digits |= u.mask != 0 && NUMBER.is_match(&u.text);
                 years |= u.years;
                 let has = |m: u64, i: usize| m & (1 << i) != 0;
-                let text = terms.share(&plain, |i| f64::from(u8::from(has(mask, i))));
+                let text = terms.share(&plain, &[], |i| f64::from(u8::from(has(mask, i))));
                 if mask == 0 && head == 0 {
                     continue;
                 }
-                let cover = terms.share(&plain, |i| f64::from(u8::from(has(mask | head | self.title, i))));
-                let mut score = terms.share(weights, |i| {
+                let cover = terms.share(&plain, &self.topic, |i| f64::from(u8::from(has(mask | head | self.title, i))));
+                let mut score = terms.share(weights, &self.topic, |i| {
                     if has(mask, i) {
                         1.0
                     } else if has(head, i) {
@@ -277,7 +309,8 @@ impl Doc {
                     }
                 });
                 let units = (to - from + 1) as f64;
-                score -= 0.35 * weak as f64 / units + 0.05 * size as f64 / WIDE as f64;
+                score -= weak / units + 0.05 * size as f64 / WIDE as f64;
+                score += if q.define && first.mask != 0 && DEFINES.is_match(&first.text) { 0.12 } else { 0.0 };
                 score += 0.05 * (1.0 - from as f64 / count);
                 score += if years { 0.15 } else { 0.0 };
                 score += if code { 0.1 } else { 0.0 };
@@ -398,7 +431,8 @@ impl<'a> Ranking<'a> {
             let p = &pages[page];
             let age = if q.fresh { freshness(p.date.as_deref(), year) } else { 1.0 };
             let seen = if p.snippet { 0.85 } else { 1.0 };
-            let trust = 0.8 + 0.2 * p.score / top + 0.15 * prior(&host_of(&p.url));
+            let wanted = if q.package && p.package { 0.3 } else { 0.0 };
+            let trust = 0.75 + 0.25 * p.score / top + 0.15 * prior(&host_of(&p.url)) + wanted;
             let words = flat(&doc.text(w, &terms, WIDE)).split_whitespace().map(str::to_string).collect();
             found.push((Judged { page, score: w.score.max(0.0) * trust * age * seen, cover: w.cover }, words));
         }
@@ -411,8 +445,10 @@ impl<'a> Ranking<'a> {
         let mut kept: Vec<HashSet<String>> = Vec::new();
         let mut per: HashMap<String, usize> = HashMap::new();
         for (j, words) in found {
+            let package = pages[j.page].package;
             let n = per.entry(host_of(&pages[j.page].url)).or_default();
-            if *n >= PER_DOMAIN || kept.iter().any(|k| alike(k, &words)) {
+            let most = if package && q.package { PACKAGES } else { PER_DOMAIN };
+            if *n >= most || (!package && kept.iter().any(|k| alike(k, &words))) {
                 continue;
             }
             *n += 1;
@@ -512,6 +548,35 @@ mod tests {
         assert_eq!(r.order[0].page, 0);
         assert!(!r.order.iter().any(|j| j.page == 1));
         assert!(fits(&pages[0], &q) && !fits(&pages[2], &q));
+    }
+
+    #[test]
+    fn a_page_about_something_else_does_not_fit() {
+        let q = question("minecraft paper custom model data component 1.21.4");
+        let other = "A custom model for paper images: the data component loads the custom data for the model.";
+        let right = "In Minecraft 1.21.4 Paper sets the custom model data component of an item.";
+        let pages = [page("https://a.com", "Images", other), page("https://b.com", "Items", right)];
+        let r = Ranking::new(&q, &pages, |_| 0.0);
+        assert_eq!((r.good(), r.order[0].page), (1, 1));
+        let q = question("Herbstferien Hessen 2026");
+        let old = page("https://a.com", "Ferien", "Die Herbstferien in Hessen beginnen 2019 am 30. September.");
+        let new = page("https://b.com", "Ferien", "Die Herbstferien in Hessen beginnen 2026 am 5. Oktober.");
+        let r = Ranking::new(&q, &[old, new], |_| 0.0);
+        assert_eq!(r.order[0].page, 1);
+    }
+
+    #[test]
+    fn answers_win_over_questions_and_a_definition_opens() {
+        let text = "I want to know how tokio select cancel safety works in my loop.\n\n## Answer\n\n\
+            A branch of tokio select has cancel safety when dropping its future loses no data.";
+        let q = question("tokio select cancel safety");
+        let r = Ranking::new(&q, std::slice::from_ref(&page("https://a.com", "Forum", text)), |_| 0.0);
+        assert!(r.quotes(0, 200, 1)[0].starts_with("A branch of tokio"), "{:?}", r.quotes(0, 200, 1));
+        let text = "Edit links From Wikipedia, the free encyclopedia Model Context Protocol\n\n\
+            The Model Context Protocol (MCP) is an open standard.\n\nThe Model Context Protocol has servers.";
+        let q = question("what is the model context protocol");
+        let r = Ranking::new(&q, std::slice::from_ref(&page("https://a.com", "MCP", text)), |_| 0.0);
+        assert!(r.quotes(0, 90, 1)[0].starts_with("The Model Context Protocol (MCP) is"), "{:?}", r.quotes(0, 90, 1));
     }
 
     #[test]

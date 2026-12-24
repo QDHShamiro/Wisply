@@ -32,6 +32,9 @@ const LANGS: &[(&str, Lang)] = &[
 ];
 const LANG_WORDS: &str = "rust java python javascript typescript js ts css html node nodejs kotlin golang c++ c# php ruby \
     windows linux macos android ios minecraft library github";
+const SUBJECTS: &str = "rust java python javascript typescript css html node kotlin c++ c# php ruby windows linux macos \
+    android ios minecraft git docker sqlite postgres postgresql mysql redis";
+const VERSION: &str = "version versions release releases released lts eol";
 const PACKAGE: &str = "library libraries lib package packages crate crates module bibliothek paket npm pypi cargo pip";
 const WEB: &str = "css html javascript js dom svg webgl webgpu flexbox fetch websocket browser wasm aria mdn selector";
 const TROUBLE: &str = "error errors exception crash crashes crashed fails failed failing bug bugs broken panic panicked \
@@ -53,6 +56,9 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| {
         r"\b(?:E\d{4}|TS\d{4,5}|CS\d{4}|LNK\d{4}|CVE-\d{4}-\d+|0x[0-9A-Fa-f]{8}|ERR_[A-Z_]+|SQLITE_[A-Z_]+|E[A-Z]{4,14}|STATUS_[A-Z_]+)\b",
     )
 });
+static DEFINE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^(?:what (?:is|are)|was (?:ist|sind)|who is|wer ist|what does .+ mean)\b"));
+static RUST_CODE: LazyLock<Regex> = LazyLock::new(|| re(r"\bE0\d{3}\b"));
 static THROWN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:\w+[.:]+)*[A-Z]\w*(?:Exception|Error)\b"));
 static SAYS_ERROR: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -92,6 +98,7 @@ fn listed(list: &str, word: &str) -> bool {
 pub struct Word {
     pub text: String,
     pub weight: f64,
+    pub subject: bool,
     needle: Needle,
 }
 
@@ -113,7 +120,8 @@ impl Word {
             let keep = if n <= 7 { n - 1 } else { (n - ending).min(8) };
             Needle::Start(format!(" {}", flat.chars().take(keep).collect::<String>()))
         };
-        Word { text: text.to_lowercase(), weight, needle }
+        let text = text.to_lowercase();
+        Word { subject: listed(SUBJECTS, &text), text, weight, needle }
     }
 
     pub fn count(&self, hay: &str) -> usize {
@@ -240,6 +248,12 @@ impl Wording {
             let ((wa, la), (wb, lb)) = (size(*a), size(*b));
             wb.total_cmp(&wa).then(lb.cmp(&la)).then(a.cmp(b))
         });
+        if n >= KEYS
+            && let Some(at) = order.iter().position(|i| self.words[*i].subject)
+            && at >= n
+        {
+            order.swap(at, n - 1);
+        }
         order.truncate(n);
         order.sort_unstable();
         order.into_iter().map(|i| self.words[i].text.as_str()).collect::<Vec<_>>().join(" ")
@@ -247,6 +261,13 @@ impl Wording {
 
     pub fn names(&self) -> Vec<String> {
         self.words.iter().filter(|w| w.weight > LIGHT).map(|w| w.text.clone()).take(NAMES).collect()
+    }
+
+    pub fn products(&self) -> Vec<String> {
+        let mut out: Vec<&Word> =
+            self.words.iter().filter(|w| !NUMBER.is_match(&w.text) && !listed(VERSION, &w.text)).collect();
+        out.sort_by_key(|w| !w.subject);
+        out.into_iter().take(NAMES).map(|w| w.text.clone()).collect()
     }
 
     pub fn package_words(&self) -> Vec<String> {
@@ -275,6 +296,10 @@ pub struct Question {
     pub technical: bool,
     pub fresh: bool,
     pub amount: bool,
+    pub package: bool,
+    pub define: bool,
+    pub version: bool,
+    pub rust_code: Option<String>,
     pub since: Option<String>,
     pub site: Option<String>,
     pub mood: String,
@@ -308,6 +333,10 @@ impl Question {
             technical,
             fresh: dated || has(FRESH),
             amount,
+            package,
+            define: raw.iter().any(|t| DEFINE.is_match(t)),
+            version: has(VERSION) && !trouble,
+            rust_code: raw.iter().find_map(|t| RUST_CODE.find(t).map(|m| m.as_str().to_string())),
             phrase,
             since,
             site: site.map(|s| s.trim_end_matches('/').to_string()),
@@ -433,6 +462,17 @@ mod tests {
         assert!(q.wordings[0].keys(3).contains("e0502"));
         assert_eq!(private("mail me@example.com at /home/me/x token=abcdef123456"), "mail at token=");
         assert_eq!(ask("folia region scheduler").phrase, None);
+    }
+
+    #[test]
+    fn what_a_question_is_about_is_kept() {
+        let q = ask("git undo last commit keep changes");
+        assert!(q.wordings[0].keys(4).starts_with("git "), "{}", q.wordings[0].keys(4));
+        let q = ask("latest stable rust version");
+        assert!(q.version && q.wordings[0].products()[0] == "rust", "{:?}", q.wordings[0].products());
+        assert!(ask("rust http client crate").package && !ask("rust panic in release build").version);
+        let q = ask("error[E0502]: cannot borrow `v` as mutable");
+        assert_eq!(q.rust_code.as_deref(), Some("E0502"));
     }
 
     #[test]

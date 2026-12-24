@@ -30,6 +30,9 @@ const TITLE_MAX: usize = 80;
 const EXPAND: usize = 2;
 const CLOSEST: usize = 2;
 const WEAKER: f64 = 0.62;
+const THIN: usize = 2;
+const NO_WEB: &str =
+    "no search engine answered (bot check), only StackOverflow, GitHub, Wikipedia and package lists did";
 const GOOGLE: &str = "https://www.google.com/search?hl=en&q=";
 const GOOGLE_JS: &str = "[...document.querySelectorAll('a h3')].map(h => { \
     const a = h.closest('a'); const box = a.closest('[data-hveid]') || a.parentElement.parentElement; \
@@ -91,12 +94,19 @@ struct Job {
     started: Instant,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Found {
     pages: Vec<Page>,
     package: Option<String>,
     notes: Vec<String>,
     good: usize,
+    web: bool,
+}
+
+impl Found {
+    fn is_thin(&self, level: &Level) -> bool {
+        self.good == 0 || (!self.web && self.good < THIN.min(level.enough))
+    }
 }
 
 pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
@@ -140,18 +150,24 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     });
     let mut work = start(&job, |job| gather(&job))?;
     let mut browser = job.base.is_none();
+    let mut before: Option<Found> = None;
     Ok(Out::Wait(Pending::new(level.budget + SPARE_TIME, TICK, move |d, ctx, last| match work.try_recv() {
         Ok(found) => {
-            if found.good == 0 && std::mem::take(&mut browser) && web::any_browser(d) {
+            let early = job.started.elapsed() < level.budget;
+            if found.is_thin(level) && std::mem::take(&mut browser) && early && web::any_browser(d) {
                 let hits = google(d, ctx, &job.q);
                 if !hits.is_empty() {
+                    before = Some(found.clone());
                     work = start(&job, move |job| after_google(&job, found, hits))?;
                     return Ok(None);
                 }
             }
             report(&job, &found).map(Some)
         }
-        Err(TryRecvError::Empty) if last => Err(Fail::new("research took too long")),
+        Err(TryRecvError::Empty) if last => match before.take() {
+            Some(found) => report(&job, &found).map(Some),
+            None => Err(Fail::new("research took too long")),
+        },
         Err(TryRecvError::Empty) => Ok(None),
         Err(TryRecvError::Disconnected) => Err(Fail::new("research failed: the worker stopped")),
     })))
@@ -178,9 +194,17 @@ fn gather(job: &Job) -> Found {
     let deadline = job.started + level.budget;
     let mut found = Found::default();
     let mut pool = Pool::default();
-    let web = search(job, engines::plan(q), &mut pool, &mut found);
-    if !web && let Some(ask) = engines::spare(q) {
-        search(job, vec![ask], &mut pool, &mut found);
+    if job.base.is_none() {
+        pool.add(Engine::DuckDuckGo, engines::known(q), q);
+    }
+    found.web = search(job, engines::plan(q), &mut pool, &mut found);
+    if !found.web
+        && let Some(ask) = engines::spare(q)
+    {
+        found.web = search(job, vec![ask], &mut pool, &mut found);
+    }
+    if !found.web && job.base.is_none() {
+        found.notes = vec![NO_WEB.into()];
     }
     read(job, &mut pool, &mut found, deadline);
     if (found.good < level.enough || level.rank == DEEP.rank) && Instant::now() < deadline {
@@ -197,7 +221,8 @@ fn gather(job: &Job) -> Found {
 fn after_google(job: &Job, mut found: Found, hits: Vec<Hit>) -> Found {
     let mut pool = Pool::default();
     pool.add(Engine::DuckDuckGo, hits, &job.q);
-    found.notes.push("Google ran in your browser, the free sources had nothing".into());
+    found.notes = vec!["Google ran in your browser, the free sources had too little".into()];
+    found.web = true;
     read(job, &mut pool, &mut found, Instant::now() + job.level.budget);
     found
 }
@@ -330,7 +355,9 @@ fn report(job: &Job, found: &Found) -> Result<String, Fail> {
         job.started.elapsed().as_secs_f64(),
         if good == 0 { ". Nothing fits well, this is the closest:" } else { "" }
     );
-    let docs = found.package.as_ref().filter(|_| q.lang.is_some()).map(|p| {
+    let best = ranking.order.iter().map(|j| &found.pages[j.page]).find(|p| p.package).map(|p| &p.title);
+    let package = if q.package { best } else { found.package.as_ref() };
+    let docs = package.filter(|_| q.lang.is_some()).map(|p| {
         let rest: Vec<String> = q.english().names().into_iter().filter(|w| w != p).collect();
         format!("how to use it: wisply docs {p} \"{}\"\n", rest.join(" "))
     });
