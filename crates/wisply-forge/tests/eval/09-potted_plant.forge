@@ -1,0 +1,22 @@
+model potted_plant
+let terra = terracotta tint=#b5562f
+
+part saucer mat=terra
+  cyl 0.11 0.012 at 0 0.006 0 round 0.004
+
+part pot mat=terra
+  lathe "poly 0,0.012 0.06,0.012 0.09,0.2 0.1,0.2 0.1,0.21 0,0.21" at 0 0 0
+
+part soil mat=bark tint=#3a2616
+  cyl 0.088 0.02 at 0 0.2 0 round 0.004
+
+part stems mat=leaf tint=#3a5a20
+  capsule 0.006 0.4 at 0 0.42 0 rot 0 0 4
+  capsule 0.005 0.22 at 0.03 0.32 0 rot 0 0 -25
+  capsule 0.005 0.18 at -0.03 0.36 0.02 rot 20 0 0
+
+part leaves mat=leaf tint=#3f7a2a
+  sphere 0.09 scale 0.2 0.03 0.45 at 0 0.3 0.08 rot -25 0 0 ring 6 0.0 round 0.01
+  sphere 0.08 scale 0.2 0.03 0.42 at 0 0.42 0.07 rot -45 0 0 ring 5 0.0 round 0.01
+  sphere 0.06 scale 0.2 0.03 0.36 at 0 0.52 0.05 rot -60 0 0 ring 4 0.0 round 0.01
+  sphere 0.06 scale 0.3 0.03 0.5 at 0 0.58 0 round 0.01

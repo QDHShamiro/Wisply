@@ -51,7 +51,8 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         db (the databases this project knows, from its files and settings)   db <which> (tables, columns, row counts)   db <which> <table>   db <which> \"select ...\" [--max n] [--full] [--show] (reads only: SQLite, Postgres, MySQL, MariaDB; Redis: db <which> \"player:*\" | <key> | hget <key> <field>; which = number, name, file or address, not needed when there is one)
         refactor rename <name|Type.name|function.variable> <new> [--file p[:line]] [--all] [--also path:line,...] [--dry] (every place that means it; doubtful ones, comments and texts are listed, not changed)
         refactor replace|insert <name> [\"code\"] [--before] (else the code comes on stdin)   refactor delete <name>   refactor undo (takes the last change back)   [--yes] skips the checks
-        ui (a window: projects, notes, to-dos, graph, what each session does)
+        ui (a window: projects, notes, to-dos, graph, what each session does; on Windows also in the Start menu as Wisply)
+        graph | graph use <name> | graph new <name> [from=<design>] look=hole|galaxy|plain colors=#ff7a1f,#ffe014 accent=#ff6a1a background=#120806 size=1 glow=1.4 motion=1 dust=1 | graph set <name> key=value | graph show|rename|delete <name> (designs of the graph in the window; a new one shows at once and stays on this PC)
 keys    keys [site] [-f x]   keys add <site> \"ctrl+k=what\"   keys rm <site> <key>
 cleanup done [--quiet]   keep [t]   config cleanup on|off
 browser browser [status] | browser show | browser hide | browser use auto|wisply|brave|safari|<name> (Wisply's own light browser runs hidden and closes after 5 idle minutes; show brings its window up)
@@ -98,6 +99,7 @@ code    codemode \"<javascript>\" [--yes] [--timeout 5m] [--file f | -] (many sh
         learn [\"<task>\"] | learn save <name> \"<what it does>\" --file run.js --check check.js [k=v] | learn ok|practice|show|drop <name> (skills: taught once, practiced with a check, then one call; send-message, read-form, find-file, pr-ci come with Wisply)
         job \"<task>\" --check \"<command>\" | --done \"a|b\" [--edit dir,dir] [--with claude|codex] [--model haiku|sonnet] [--now|--idle] [--bg] [--steps 12] [--timeout 15m] [--dir d] | job list | job show|wait|stop <id> | job stats (hands a routine job to a cheap helper in the background: a learned kit tool first, then Haiku with one Sonnet retry, Sonnet for a job without a check; only the result and the proof come back; builds and tests wait until the PC is idle; a job that passed with a repeat command becomes a kit tool)
         scout \"<question>\" [--dir d] [--with claude|codex] [--fresh] [--timeout 90s] (where/how something is done in code, in one call, best asked in English: a cheap helper searches in parallel and returns file:line places and key lines checked against the files, with the code and callers of the first place; a short \"where is <name>\" comes from the code map, answers are kept until their files change)
+        forge build x.forge [-o x.glb|fbx|obj|stl|3mf] [--png x.png] | forge check|info|mats|grammar (3D models from .forge code in one call, one result line and a 2x2 preview PNG to look at; everything goes 1:1 to wisply-forge; MCP tool forge takes code, path, out, png)
 
 Any action takes -f \"a|b\" to show the matching lines of the result in the same call.
 Output is plain text, one line per action. Big results go to a file (path printed).

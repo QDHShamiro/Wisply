@@ -1,0 +1,9 @@
+model sword
+part blade mat=steel_brushed
+  ext "poly -0.025,0 0.025,0 0.02,0.66 0,0.74 -0.02,0.66" 0.006 at 0 0.2 0
+part guard mat=brass round 0.005
+  box 0.2 0.025 0.035 at 0 0.19 0
+part grip mat=leather_black
+  cyl 0.015 0.14 at 0 0.1 0
+part pommel mat=brass
+  sphere 0.024 at 0 0.022 0

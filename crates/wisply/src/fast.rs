@@ -98,6 +98,7 @@ const LOCAL: &[&str] = &[
     "codemode",
     "job",
     "scout",
+    "forge",
 ];
 
 /// Firefox starts the native host as `wisply <host file>.json <add-on id>` (the id is `setup::place::GECKO_ID`).

@@ -1,0 +1,31 @@
+model cash_register
+let w = 0.4
+let d = 0.4
+let h = 0.3
+let body_h = 0.18
+let metal_c = plastic_grey
+
+part body mat=plastic_grey
+  box w body_h d at 0 body_h/2 0 round 0.012
+
+part keypad_slope mat=plastic_black
+  wedge 0.3 0.06 0.14 at 0 body_h+0.03 0.1 rot 0 180 0 round 0.004
+
+part keys mat=plastic_black
+  box 0.26 0.004 0.1 at 0 body_h+0.063 0.1 round 0.002
+
+part drawer mat=steel_brushed
+  box 0.36 0.035 0.02 at 0 0.06 d/2 + 0.005 round 0.003
+  - box 0.3 0.02 0.03 at 0 0.06 d/2 + 0.01 round 0.004
+
+part stand mat=plastic_black
+  box 0.04 0.1 0.03 at 0.12 body_h+0.05 -0.12 round 0.005
+
+part display mat=screen_on tint=#1a3a2a
+  box 0.14 0.07 0.012 at 0.12 body_h+0.12 -0.12 round 0.004
+
+part bezel mat=plastic_black
+  box 0.16 0.09 0.01 at 0.12 body_h+0.12 -0.125 round 0.005
+
+part base_trim mat=plastic_grey
+  box w 0.01 d at 0 0.005 0 round 0.003
