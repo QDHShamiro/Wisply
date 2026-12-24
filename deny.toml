@@ -27,6 +27,7 @@ exceptions = [
     { crate = "tiny-keccak", allow = ["CC0-1.0"] },
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
     { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "boolmesh", allow = ["MPL-2.0"] },
 ]
 
 [bans]
