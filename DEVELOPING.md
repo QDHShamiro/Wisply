@@ -23,6 +23,7 @@ crates/wisply/src/progress.rs                `wisply progress` and the status li
 crates/wisply/assets/fixture.html            selftest page (traps: hidden injection text, modal, confirm(), cookie banner, iframe, long lists, nameless button, video)
 crates/wisply-ui/                            the window (wry), web/ is TypeScript built into web/dist
 crates/wisply-core, wisply-proto, wisply-memory, wisply-code, wisply-squeeze   argument parsing, pipe protocol, memory DB, code map, Bash-output squeeze
+crates/wisply-archive/                       the archive: chats, code mode runs and saved output, kept for good (section 8)
 extension/                                     MV3 extension (ES modules) + page scripts + vendored Defuddle
 docs/                                          README graphics (compare/how SVGs), frames-example.jpg
 .github/workflows/                             v3.yml (every push/PR, 3 systems), release.yml (tag v* -> archives, clients, mcpb, SHA256SUMS), registry.yml
@@ -260,3 +261,43 @@ For routines: do one task twice with different values, `wisply routine learn`, t
 3. Never print secrets; `--env VAR` values stay out of logs and output.
 4. Blocklisted sites stay read-only; irreversible buttons need `--yes`.
 5. Every performance number in the README is measured and reproducible (`wisply bench`, `wisply bench stack`, `wisply selftest`, transcript timestamps).
+
+## 8. The archive (`wisply archive`)
+
+Everything that may be wanted again is kept in one SQLite file, `<archive_dir>/archive.db` (default `~/.wisply/kept`,
+`wisply archive move <folder>` or config `archive_dir`). It only grows: no code path deletes from it, and nothing may be
+added that does.
+
+- **What goes in** (`sources.rs`): Claude Code, Codex and Gemini transcripts where they exist, saved output in
+  `~/.wisply/out`, Headroom's full outputs, routines, and one line per code mode run in
+  `~/.wisply/runs/<day>.jsonl` (script, arguments, output, failed runs too). A run file goes once an older day of it
+  reads back from the archive byte for byte.
+- **How it is packed** (`pieces.rs`, `store.rs`): text is cut at line ends into pieces, each piece is stored once by its
+  SHA-256 and packed with zstd; a long base64 string (an image in a chat) is stored as the bytes it stands for.
+  `get` puts a file together again. A file that only grew adds only its new end, so a running chat costs little.
+- **Two steps** (`press.rs`): `sync` writes quickly into loose 8 MB blocks (text zstd 9, pictures as they are). `press`
+  then makes them small and may be stopped at any point: full text blocks are joined to 64 MB packs (zstd 19 with a
+  64 MB window; the newest block stays loose because it still grows), and picture blocks are rewritten picture by
+  picture. The heavy work runs without a database lock; the short write checks that the block is still loose. In
+  `block.pack` 0 is loose, -1 a finished picture block, above 0 the pack it lies in at offset `at`. `data` is the last
+  column so that the small ones are read without walking the blob's overflow pages.
+- **Pictures** (`pictures.rs`, `seg.how`): 1 is JPEG through lepton, 2 is PNG. For a PNG the deflate stream is undone
+  with preflate (its corrections rebuild the very same stream), and 8-bit RGB/RGBA pixels go through lossless WebP with
+  `exact` on, since WebP otherwise throws away colours under full transparency. A picture is only stored small when
+  unpacking gives the same bytes right then; everything else stays as it was.
+- **The coder under preflate is our own** (`crates/wisply-cabac`, package name `cabac`, `[patch.crates-io]`): the one on
+  crates.io is LGPL-3.0, which does not fit into one Apache-2.0 exe, and `cargo deny` stops it. Ours has the same traits
+  and names (`vp8::VP8Writer`), written from how preflate-rs calls them. Never change how it packs once a release has
+  written archives with it: every stored PNG needs the same coder to come back. A new preflate-rs may ask for another
+  `cabac` version; then the version in our `Cargo.toml` follows, or cargo silently takes the one from crates.io (deny
+  notices).
+- **Measured** (24.12.2026, 854 real chat files): 858.8 MB became 156.4 MB (-82 %). 784 files came back byte for byte, 70
+  differed only in masked secrets, none otherwise; unpacking all took 96 s, the slowest file 8.7 s.
+- The file shrinks through `incremental_vacuum`, which only works because `auto_vacuum` is set before the first table.
+- **Secrets** are cut out before anything is written (`wisply_memory::scrub_code`). It is stricter about what counts as
+  a secret than `scrub`, so that code comes back working: a value that is a variable or a call stays. A new secret
+  pattern goes into `text.rs` with a line in its test for what must stay.
+- **Search** is SQLite FTS5 over the text of the pieces, without a second copy of the text.
+- **The daemon** looks for new files every 10 minutes on a background-priority thread, only for the default home and not
+  while a game runs. Under 10 GB free on its disk it warns (session start, `doctor`, `wisply archive`), under 2 GB it
+  stops keeping until there is room.

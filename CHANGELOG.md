@@ -9,6 +9,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
 ## [6.1.1] - 2026-12-23
 

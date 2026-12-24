@@ -63,6 +63,7 @@ const BUSY_LIMIT: Duration = Duration::from_secs(12);
 const CHILD_POLL: Duration = Duration::from_millis(10);
 const HOOK_WORDS: &[&str] = &["hook", "suggest", "done"];
 const LOCAL: &[&str] = &[
+    "archive",
     "update",
     "setup",
     "install",

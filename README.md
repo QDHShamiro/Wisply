@@ -205,6 +205,17 @@ fixes and open points. Wisply first boils the log down to your messages, edits, 
 reads a fraction of it and does not repeat notes it already has. Search works by words and meaning, in any language. Everything stays in one SQLite file in
 `~/.wisply/memory`; keys and passwords are cut out before anything is stored.
 
+### Nothing you did is lost
+
+Every chat with its code and pictures, every code mode script with what it printed (failed ones too) and every saved
+output goes into one packed file that only grows. Claude Code removes its transcripts after 30 days; the copy stays.
+Measured on 854 real chat files with their pictures (859 MB): 156 MB packed, 82 % less, and every file came back byte
+for byte, apart from the passwords and keys that are cut out.
+`wisply archive find "<words>"` searches it, `wisply archive get <n>` gives a file back whole, and when a `recall`
+finds no note, matches from the archive are shown with it. Passwords and keys are cut out first. It stays on this PC
+(`wisply archive move <folder>` picks another disk, `wisply archive pack` packs at once what otherwise shrinks in the
+background, `wisply config archive off` stops keeping).
+
 ### Images and video
 
 <p align="center">
@@ -1170,7 +1181,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
+memory database, the archive (`kept\`), your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and

@@ -1,0 +1,11 @@
+[package]
+name = "cabac"
+version = "0.15.0"
+description = "Wisply's own binary range coder behind the interface preflate-rs asks for"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
