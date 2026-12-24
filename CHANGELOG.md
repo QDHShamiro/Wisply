@@ -102,6 +102,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 
+### Fixed
+
+- The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
+  between threw away everything since the last 32 MB.
+
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14
