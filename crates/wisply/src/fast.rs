@@ -45,6 +45,8 @@ mod readview;
 mod startrules;
 #[path = "waits.rs"]
 mod waits;
+#[allow(dead_code)] // wisply-full runs the tests, the hook only marks and starts them
+mod webmark;
 
 const MARKER: &str = "v3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -69,6 +71,7 @@ const LOCAL: &[&str] = &[
     "auto",
     "ui",
     "squeeze",
+    "test",
     "mcp",
     "host",
     "statusline",

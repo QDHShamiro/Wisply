@@ -106,6 +106,7 @@ pub fn post() {
             .or_else(|| crate::goalbrake::hint(&root, event))
             .or_else(|| crate::brief::ask(&root, event));
         let text = joined(text, ours.map(|o| o.render()));
+        let text = crate::webmark::stop(&root, event).or(text);
         if let Some(text) = crate::waits::with(&root, event, text) {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.as_bytes());
@@ -115,6 +116,7 @@ pub fn post() {
     }
     if let Ok(event) = &parsed {
         crate::pyramid::note(&root, event);
+        crate::webmark::note(&root, event);
     }
     if let Ok(event) = &parsed
         && crate::progress::note(&root, event)
