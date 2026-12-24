@@ -340,7 +340,8 @@ pub fn scroll(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
 
 pub fn js(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let mut code = c.pos.join(" ");
-    if let Some(file) = c.val("file").filter(|f| !f.is_empty()) {
+    let bare = (crate::codemode::script_file(&code) && local_file(ctx, &code).is_file()).then(|| code.clone());
+    if let Some(file) = c.val("file").filter(|f| !f.is_empty()).or(bare.as_deref()) {
         let path = local_file(ctx, file);
         code = fs::read_to_string(&path)
             .map_err(|e| Fail::new(format!("cannot read {}: {}", path.display(), reason(&e))))?;

@@ -54,6 +54,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply wait 300ms`, `2s` and `1 min` wait that long. They were looked for as text on the page until the time was up.
 - Claude Code no longer drops a command with "the hook's new input was read after its timeout" when the PC is busy. The
   Wisply hooks still answer within three seconds, but a slow start of the program now has 15 seconds instead of five.
+- `wisply js` gives back what a function in the code returns. As soon as the word `return` stood anywhere, also inside
+  `(() => { return 5; })()` or a `map`, the answer was `undefined`, and a promise from an async function came back as
+  `{}`. Now the engine itself says whether a `return` stands alone.
+- `wisply codemode steps.js` and `wisply js steps.js` run the file. Without `--file` the name was taken as code.
+- What the window asks for itself no longer counts as tokens a model read.
+- In a low window the side bar shows as many running sessions as fit; two of them had pushed "Settings" out of sight.
 - `wisply js` that waits for a promise which never ends says so. It used to say that the browser did not answer, so agents
   ran the same script again, 25 seconds each time. When the page itself is stuck, it says that instead.
 - `wisply open <url> --new` closes its tab again when the page does not load, and names the tab that the next command works

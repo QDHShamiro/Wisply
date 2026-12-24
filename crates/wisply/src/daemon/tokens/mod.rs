@@ -500,6 +500,7 @@ mod tests {
             json!({"t": "2026-10-31 01:05:02", "cmd": "board", "ok": true, "n": 42240, "sid": wisply_proto::WINDOW_SID}),
             json!({"t": "2026-10-31 01:05:03", "cmd": "todo", "ok": true, "n": 400, "sid": wisply_proto::WINDOW_SID}),
             json!({"t": "2026-10-31 01:05:04", "cmd": "todo", "ok": true, "n": 400, "sid": "a-session"}),
+            json!({"t": "2026-10-31 01:05:05", "cmd": "board", "ok": true, "n": 20_375_279, "sid": "a-session"}),
         ];
         let s = summarize(&days_of(&rows), &[]);
         assert_eq!(s.runs, 1);

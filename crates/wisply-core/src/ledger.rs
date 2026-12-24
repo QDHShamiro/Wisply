@@ -15,6 +15,8 @@ pub const FILE: &str = "tokens-days.json";
 pub const FOLDING: &str = "log.fold.jsonl";
 /// The window's own calls (wisply_proto::WINDOW_SID) are not model tokens.
 const WINDOW_SID: &str = "wisply-ui";
+/// Answers with the data of a page, up to 20 MB: only the window and the phone read that, never a model.
+const PAGES: &str = "board";
 
 pub type Day = BTreeMap<String, [i64; 5]>;
 
@@ -42,7 +44,7 @@ fn truthy(v: Option<&Value>) -> bool {
 /// Adds one log row. Test rows and window calls are skipped.
 pub fn add_row(days: &mut BTreeMap<String, Day>, r: &Value) {
     let (Some(cmd), Some(t)) = (r["cmd"].as_str(), r["t"].as_str()) else { return };
-    if cmd.is_empty() || t.len() < 10 || truthy(r.get("x")) || r["sid"] == WINDOW_SID {
+    if cmd.is_empty() || t.len() < 10 || truthy(r.get("x")) || r["sid"] == WINDOW_SID || cmd == PAGES {
         return;
     }
     let ok = r.get("ok").is_none_or(|v| truthy(Some(v)));
@@ -73,7 +75,7 @@ pub fn load(home: &Path) -> Ledger {
     if let Some(days) = v["days"].as_object() {
         for (day, cmds) in days {
             let d = l.days.entry(day.clone()).or_default();
-            for (cmd, a) in cmds.as_object().into_iter().flatten() {
+            for (cmd, a) in cmds.as_object().into_iter().flatten().filter(|(cmd, _)| *cmd != PAGES) {
                 let mut e = [0i64; 5];
                 for (i, x) in a.as_array().into_iter().flatten().take(5).enumerate() {
                     e[i] = x.as_i64().unwrap_or(0);

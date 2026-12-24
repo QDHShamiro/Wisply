@@ -698,7 +698,11 @@ mod tests {
     #[test]
     fn code_is_wrapped_like_the_extension_does() {
         assert_eq!(wrap("1+1"), "1+1");
-        assert_eq!(wrap("return 2"), "(async()=>{return 2\n})()");
+        assert_eq!(wrap("return 2"), "return 2");
+        assert_eq!(wrap("(() => { return 5; })()"), "(() => { return 5; })()");
+        assert_eq!(as_body("return 2"), "(async()=>{return 2\n})()");
+        assert!(loose("SyntaxError: Illegal return statement"));
+        assert!(!loose("SyntaxError: Unexpected end of input"));
         assert_eq!(wrap("const a = 1; a"), "{const a = 1; a\n}");
     }
 

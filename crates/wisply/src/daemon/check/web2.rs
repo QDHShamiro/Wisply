@@ -328,6 +328,11 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("js with const again", &["js", "const v = 2; v * 3"], |o, _| o.trim() == "6");
     r.step("js with await and const", &["js", "const r = await Promise.resolve(21); r * 2"], |o, _| o.trim() == "42");
     r.step("js await expression", &["js", "await Promise.resolve('ok')"], |o, _| o.trim() == "ok");
+    r.step("js as a function", &["js", "(() => { const v = 5; return v; })()"], |o, _| o.trim() == "5");
+    r.step("js as an async function", &["js", "(async () => { return await 6; })()"], |o, _| o.trim() == "6");
+    r.step("js with its own return", &["js", "const v = await 3; return [v].map((x) => { return x + 4; })"], |o, _| {
+        o.trim() == "[7]"
+    });
     r.step("fetch json-less", &["fetch", &at("frame")], |o, e| !e && o.contains("200"));
     r.step("snap iframe", &["snap", "--frame", "127.0.0.1"], |o, e| !e && o.contains("Frame button"));
     other_site_frame(r);
@@ -463,6 +468,7 @@ fn strict_page(r: &mut Run, url: &str) {
     r.step("js sees the page's variables there", &["js", "pageVar.list.map(x => x * 2)"], |o, _| o.trim() == "[2,4,6]");
     r.step("js statements there", &["js", "const v = 2; v * 3"], |o, _| o.trim() == "6");
     r.step("js await there", &["js", "await Promise.resolve(5)"], |o, _| o.trim() == "5");
+    r.step("js as a function there", &["js", "(() => { const v = 5; return v; })()"], |o, _| o.trim() == "5");
     r.step("js error there names a next step", &["js", "throw new Error('boom')"], |o, e| {
         e && o.contains("Error: boom") && o.contains(" -> try: ")
     });

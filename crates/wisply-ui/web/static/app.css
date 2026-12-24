@@ -140,6 +140,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .badge { font-style: normal; font-size: 11px; font-weight: 600; min-width: 18px; padding: 0 6px; line-height: 18px; text-align: center; border-radius: 9px; background: var(--accent); color: var(--bg, #fff); }
 .badge[hidden] { display: none; }
 #now, #actions { display: flex; flex-direction: column; gap: 4px; }
+/* The pages come first: of the sessions only as many as fit whole, the rest wraps into a column out of sight. */
+#now { flex: 0 1000 auto; flex-wrap: wrap; min-height: 0; overflow: hidden; }
+#now > * { flex: none; width: 100%; }
 #now .group, #actions .group { padding: 0 8px 2px; }
 #now .run { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; color: var(--muted); font-size: 12.5px; }
 #now .run:hover { background: var(--raise); color: var(--text); }
@@ -400,7 +403,7 @@ section + section { margin-top: 4px; }
 
 /* In a low window the list of pages comes first, the shortcuts and details give way. */
 @media (max-height: 960px) { #actions { display: none; } }
-@media (max-height: 760px) { #now, #light, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
+@media (max-height: 815px) { #now, #light, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
 @media (max-width: 860px) {
   #app { grid-template-columns: 64px minmax(0, 1fr); }
   .brand span, #nav a span, .search, #status, #now, #actions, #light, .group, .badge { display: none; }
