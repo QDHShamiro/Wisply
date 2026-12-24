@@ -18,6 +18,7 @@ refs: e12 web element | t77 tab | w3 window | d5 app element
 
 web     open <url> [-n] [-f \"a|b\"] [--text]   snap [-f \"a|b\"] [-s css|ref] [--all] [--full] [--diff] [--links]   text [-f txt] [--links]
         click <ref|\"text\"> [--yes] [--force]   fill \"Label=value\" ... [--submit]   search [site] \"words\"
+        read <url|file> [-q \"question\"] [-f \"a|b\"] (a page as clean text, pdf too, mostly without the browser; -q gives only the parts that answer)
         type <ref> <text> [--env VAR] [--append]   press <keys>   select <ref> <option>
         check <ref> [off]   hover <ref>   drag <ref> <ref>   scroll [ref|up|down] [--until \"text\"]
         wait <\"text\"|url:x|ms|ref> [--gone] [--reload 15s --timeout 10m] (\"a|b\" = either)   expect <\"text\"|url:x> [--gone]
@@ -48,6 +49,7 @@ memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | r
         memory bench [freeze | run | compare <old> <new> | open | judge] (measures the search on a frozen copy)
         wiki [all] | wiki sort (files the clear drafts, joins twins) | wiki accept <n> [folder] | wiki drop <n>|empty | wiki show <n>
         pyramid [\"goal\"] | pyramid ok \"goal | check\" (a new build task: notes, known answers and examples in one call; ok = goal and check agreed; in Claude Code edits wait for research and the user's answers, config pyramid off)   example [\"words\"] | example add <file|url|\"text\"> [\"why\"] | example rm <id> (what a good result looks like to the user; praise keeps one too)
+        code <name|\"what it does\"> [--max n] [--project p] | code outline <file> | code body <Type.name> | code callers <name> | code path <from> <to> | code impact [--base main] [--tests] (the code map: where a name is defined and used, one method instead of the file)
         db (the databases this project knows, from its files and settings)   db <which> (tables, columns, row counts)   db <which> <table>   db <which> \"select ...\" [--max n] [--full] [--show] (reads only: SQLite, Postgres, MySQL, MariaDB; Redis: db <which> \"player:*\" | <key> | hget <key> <field>; which = number, name, file or address, not needed when there is one)
         refactor rename <name|Type.name|function.variable> <new> [--file p[:line]] [--all] [--also path:line,...] [--dry] (every place that means it; doubtful ones, comments and texts are listed, not changed)
         refactor replace|insert <name> [\"code\"] [--before] (else the code comes on stdin)   refactor delete <name>   refactor undo (takes the last change back)   [--yes] skips the checks
@@ -158,7 +160,7 @@ pub fn run_one(d: &Daemon, ctx: &mut Ctx, argv: &[String]) -> Result<(Out, Strin
     }
     let asks_help = matches!(call.name.as_str(), "help" | "-h" | "--help");
     if !asks_help && wants_help(argv).is_some() {
-        return Ok((Out::Text(help(Some(&call.name))?), "help".into()));
+        return Ok((Out::Text(help_of(&call.name)?), "help".into()));
     }
     bare_filter(ctx, &mut call);
     second_command(&call)?;
@@ -242,6 +244,42 @@ fn old_client() -> Fail {
 
 const MORE: &str = "more: wisply help <topic> (web, apps ...) | wisply help <command> | wisply help all";
 
+/// Commands without a row of their own in the long help. Asked for by name, they used to print all of it.
+const MINOR: &[(&str, &str)] = &[
+    (
+        "brain",
+        "brain (what Wisply learned about pages and apps) | brain forget <site|app:name.exe> | brain reset --yes | config brain off",
+    ),
+    (
+        "contact",
+        "contact add <name> discord=<user> whatsapp=<chat> alias=a,b about=\"who that is\" | contact rm <name> | contact merge <keep> <other> | contacts",
+    ),
+    (
+        "contacts",
+        "contacts [word] [--all] | contacts check | contact add <name> discord=<user> alias=a,b | contact rm <name>",
+    ),
+    ("demo", "demo [--fast] [--pause 1.5] (shows the page commands on a test page in the browser)"),
+    ("do", "do \"click e3; type e4 hi; press Enter\" [--keep-going] [--quiet] (several steps in one call)"),
+    (
+        "frames",
+        "frames [e40|<link>|<file>] [--count 6] [--every 1500] [--from 1:30 --to 2:00] [--scenes] [--live] (stills of a video on one picture; without a name the video of the page)",
+    ),
+    (
+        "grep",
+        "grep <pattern> [folder|file ...] [-i] [-w] [-F] [-l] [-o] [-v] [-m 1] [-C 2] [--glob '*.py'] [--exclude-dir build] [--all]",
+    ),
+    ("help", "help [web|apps|memory|...] | help <command> | help all"),
+    ("improve", "improve [days] (which commands failed most in the last days, and what helps)"),
+    (
+        "record",
+        "record start <name> | record stop [name=value ...] | record cancel | record status (your own clicks as a routine)",
+    ),
+    (
+        "tokens",
+        "tokens [days|today|all] [day|week|month] [--cmds] (what your agent read from Wisply and what that saved) | tokens limits | tokens claude (lean finds what a chat pays for and does not need)",
+    ),
+];
+
 fn topics() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
     for row in HELP.split("\n\n").nth(1).unwrap_or("").lines() {
@@ -291,7 +329,9 @@ pub fn help(name: Option<&str>) -> Result<String, Fail> {
         return Ok(HELP.into());
     }
     if let Some(rows) = topic(&asked) {
-        return Ok(rows);
+        // `code` is a command and the name of a group that does not hold it: its own row comes first.
+        let own = about(&asked).filter(|own| !own.lines().all(|row| rows.contains(row)));
+        return Ok(own.map_or(rows.clone(), |own| format!("{own}\n\n{rows}")));
     }
     let real = same(&asked);
     let name = real.unwrap_or(&asked);
@@ -307,7 +347,9 @@ pub fn help(name: Option<&str>) -> Result<String, Fail> {
             "{name} is started by Wisply itself (daemon, browser host, voice, launcher); there is nothing to run by hand"
         )
     } else {
-        about(name).unwrap_or_else(|| HELP.into())
+        about(name).or_else(|| minor(name)).unwrap_or_else(|| {
+            format!("{name} is used by Wisply itself and has no row in the help (all commands: wisply help all)")
+        })
     };
     Ok(match real {
         Some(real) => format!(
@@ -316,6 +358,14 @@ pub fn help(name: Option<&str>) -> Result<String, Fail> {
         ),
         None => text,
     })
+}
+
+/// What `wisply <name> --help` says: the command, never the group that has the same name.
+fn help_of(name: &str) -> Result<String, Fail> {
+    match about(name).filter(|_| topic(name).is_some()) {
+        Some(row) => Ok(row),
+        None => help(Some(name)),
+    }
 }
 
 fn about(name: &str) -> Option<String> {
@@ -328,6 +378,10 @@ fn about(name: &str) -> Option<String> {
         })
         .collect();
     (!hits.is_empty()).then(|| hits.join("\n"))
+}
+
+fn minor(name: &str) -> Option<String> {
+    MINOR.iter().find(|(own, _)| *own == name).map(|(_, row)| (*row).to_string())
 }
 
 fn posix(path: &Path) -> String {
@@ -453,7 +507,7 @@ mod tests {
     fn bare_help_is_a_short_list_of_topics() {
         let text = help(None).unwrap();
         assert!(text.starts_with("wisply "), "{text}");
-        assert!(text.contains("\nweb     open snap text click fill search type press "), "{text}");
+        assert!(text.contains("\nweb     open snap text click fill search read type press "), "{text}");
         assert!(text.contains("\nchats   unread inbox reply"), "{text}");
         assert!(text.contains(MORE) && text.contains("\nSafety: risky clicks"), "{text}");
         assert!(text.len() * 3 < HELP.len(), "{} of {}", text.len(), HELP.len());
@@ -510,10 +564,32 @@ mod tests {
         assert!(about("wait").is_some_and(|rows| rows.contains("wait ci [--pr N") && rows.contains("wait until")));
         assert!(about("codemode").is_some_and(|row| row.starts_with("codemode \"<javascript>\" [--yes]")));
         assert!(about("mcp").is_some_and(|row| row.starts_with("mcp (MCP server")));
-        assert_eq!(help(Some("voice")).ok().as_deref(), Some(HELP));
         assert_eq!(help(Some("all")).ok().as_deref(), Some(HELP));
         assert!(help(Some("zzz")).is_err());
         assert!(help(Some("codemode")).is_ok_and(|text| text.starts_with("wisply codemode \"<javascript>\"")));
+    }
+
+    #[test]
+    fn a_command_with_the_name_of_a_group_shows_its_own_row() {
+        assert!(about("read").is_some_and(|rows| rows.starts_with("read <url|file> [-q")));
+        assert!(about("code").is_some_and(|row| row.starts_with("code <name|") && !row.contains("codemode")));
+        let code = help(Some("code")).unwrap();
+        assert!(code.starts_with("code <name|") && code.contains("\n\ncode    codemode"), "{code}");
+        assert_eq!(help_of("code").ok(), about("code"));
+        assert!(help_of("codemode").is_ok_and(|text| text.starts_with("wisply codemode")));
+        assert!(help(Some("browser")).unwrap().starts_with("browser browser [status]"));
+    }
+
+    #[test]
+    fn no_command_answers_with_the_whole_help() {
+        for (name, row) in MINOR {
+            assert!(built_later(name) && about(name).is_none(), "{name} has a row in the help by now");
+            assert!(row.starts_with(name), "{row}");
+            assert_eq!(help(Some(name)).unwrap(), *row);
+        }
+        for name in ["voice", "hook", "suggest", "board", "autoload", "ping"] {
+            assert!(help(Some(name)).unwrap().len() < 200, "{name}");
+        }
     }
 
     #[test]

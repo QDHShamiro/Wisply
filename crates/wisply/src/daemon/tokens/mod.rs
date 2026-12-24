@@ -296,7 +296,7 @@ fn report(home: &Path, s: &Sum, title: &str, by: By, since: &str, cmds: bool) ->
     } else if !best.is_empty() {
         let shown: Vec<String> = best.iter().take(TOP).map(|(v, c)| format!("{c} {}", short(*v as f64))).collect();
         out.push(String::new());
-        out.push(format!("most saved: {} (every command: wisply tokens {{days}} --cmds)", shown.join(", ")));
+        out.push(format!("most saved: {} (every command: wisply tokens --cmds)", shown.join(", ")));
     }
     out.extend(extras(home));
     if s.trim > 0 {
