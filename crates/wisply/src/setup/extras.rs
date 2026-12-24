@@ -19,6 +19,9 @@ pub struct Extras {
 }
 
 fn counted(n: usize, group: &str) -> String {
+    if group == lean::MEMORY {
+        return "the memory of Claude Code".to_string();
+    }
     let one = group.trim_end_matches('s');
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
@@ -146,6 +149,8 @@ mod tests {
     fn the_saving_line_counts_each_group() {
         let line = saved(&[("skills", 14), ("connectors", 1)]);
         assert!(line.starts_with("saving: 14 skills, 1 connector nobody used"), "{line}");
+        let line = saved(&[("helpers", 2), (lean::MEMORY, 1)]);
+        assert!(line.starts_with("saving: 2 helpers, the memory of Claude Code nobody used"), "{line}");
         assert!(saved(&[]).starts_with("saving: nothing unused"));
     }
 
