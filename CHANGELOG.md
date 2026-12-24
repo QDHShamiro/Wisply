@@ -176,6 +176,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- A spoken "yes" of one second is written down. On this PC, without an online service, recordings under two seconds ended
+  in an error.
+- Speech-to-text on this PC no longer waits behind builds and other work: a short sentence took 7 instead of 9 seconds on a
+  busy computer. While a game runs it stays in the background as before.
+- A film in full screen no longer counts as a game for speech-to-text and the other models on this PC, so you can speak
+  from the phone while it runs. Windows and notices still stay away from the film.
 - `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
   computer speaks.
 - `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab
