@@ -427,9 +427,15 @@ fn split_audio(home: &Path, path: &Path, seconds: f64, codec: &[&str], ext: &str
     if ok && !files.is_empty() { Some(Parts { dir, files }) } else { None }
 }
 
+/// The short rest at the end of a long recording holds no words. A short recording of its own does: "yes" takes a second.
+fn worth_hearing(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let long = |f: &PathBuf| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES);
+    files.into_iter().enumerate().filter(|(i, f)| *i == 0 || long(f)).map(|(_, f)| f).collect()
+}
+
 fn local_parts(home: &Path, path: &Path) -> Option<Parts> {
     let mut parts = split_audio(home, path, CHUNK_S, &["-c:a", "pcm_s16le"], "wav")?;
-    parts.files.retain(|f| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES));
+    parts.files = worth_hearing(parts.files);
     (!parts.files.is_empty()).then_some(parts)
 }
 
@@ -624,5 +630,20 @@ mod tests {
                 && text.contains("filename=\"a.ogg\"")
                 && text.contains("DATA")
         );
+    }
+
+    #[test]
+    fn a_short_answer_is_heard_and_a_short_rest_is_not() {
+        let dir = std::env::temp_dir().join(format!("wisply-asr-short-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let part = |name: &str, bytes: usize| {
+            let f = dir.join(name);
+            fs::write(&f, vec![0u8; bytes]).unwrap();
+            f
+        };
+        let (yes, minute, rest) = (part("yes.wav", 32_078), part("part0.wav", 1_920_044), part("part1.wav", 32_078));
+        assert_eq!(worth_hearing(vec![yes.clone()]), [yes]);
+        assert_eq!(worth_hearing(vec![minute.clone(), rest]), [minute]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
