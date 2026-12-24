@@ -32,7 +32,7 @@ wisply-forge mats                  # 87 material presets
 | Einheiten / units | metres, Y up, front faces +Z; FBX in cm |
 | Geometrie / geometry | exact shells, SDF (dual contouring) only for blends and curved booleans |
 | Materialien / materials | 87 PBR presets, `tint= scale= wear= dirt= age=` |
-| Beispiele / examples | `examples/*.forge` (20 models, all < 20 ms, watertight) |
+| Beispiele / examples | `examples/*.forge` (20 models, about 0.1 s each, watertight) |
 | Tests | `cargo test -p wisply-forge` (all exports re-read by our own parsers) |
 
 Spezifikation / specification: [SPEC.md](SPEC.md).
