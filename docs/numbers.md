@@ -52,6 +52,25 @@ never used while tuning Wisply.
 Tokens here are the API's own count. These tasks are not in the repository, so this is the one table you cannot
 repeat with a command.
 
+### Version 7.0 against 6.1
+
+27 tasks of the same kind, each done twice per version by Haiku 5.5, 54 runs each. 17 of them were never used while
+tuning.
+
+| Mean per task | 6.1 | 7.0 | Difference (95% range) |
+|---|---:|---:|---:|
+| Tokens, all requests together | 104,900 | **76,800** | **−27%** (−34 to −19) |
+| Requests | 4.0 | 3.7 | −7% (−15 to +1), no proven difference |
+| Tokens written | 1,752 | 1,690 | −4% (−11 to +5), no proven difference |
+| Cost at list prices | $0.0042 | $0.0043 | +3% (−5 to +12), no proven difference |
+| Right answers | 54 of 54 | 54 of 54 | the same |
+
+Almost all of it comes from one step of the new setup: it takes 16 built-in tools of Claude Code out of every request
+when nobody used them for 14 days (Jupyter notebooks, worktrees, claude.ai pages and others). The runs had them off, like
+on a computer with two weeks of chats that never needed them. With the tools left in, 7.0 needs as many tokens as 6.1
+(−1%, −10 to +8). The cost hardly moves because the tokens saved are the cheap ones that Claude reads from its cache.
+Time is not in the table: the versions did not all run at the same hour, on a computer that was busy with other work.
+
 ### One program instead of a stack of plugins
 
 `wisply bench stack` does each job three ways: by hand, with Wisply, and with the single-purpose tool when it is

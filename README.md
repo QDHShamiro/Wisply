@@ -157,7 +157,9 @@ never used while tuning Wisply.
 | Time | 12.8 s | 12.4 s | −3% (−7 to +1), no real difference |
 | Right answers | 208 of 208 | 208 of 208 | the same |
 
-How this was measured, single steps, other tools: [docs/numbers.md](docs/numbers.md).
+Version 7.0 needs 27% fewer tokens than 6.1 on tasks like these when setup may take out the tools of Claude Code that
+nobody used for 14 days, and as many as before when it may not. How all of this was measured, single steps, other
+tools: [docs/numbers.md](docs/numbers.md).
 
 ## What you need
 
