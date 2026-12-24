@@ -107,7 +107,6 @@ fn draw(home: &Path, input: Value, inside: bool) -> String {
     }
     let time = now();
     limits::keep(home, &input, time);
-    crate::credits::note_plan(home, &input);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);

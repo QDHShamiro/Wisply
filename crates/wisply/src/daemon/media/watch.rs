@@ -24,6 +24,8 @@ use super::tools::{clock, moved, noise, times_in};
 const KEEP_FILES: Duration = Duration::from_secs(24 * 3600);
 const KEEP_WORDS: Duration = Duration::from_secs(7 * 24 * 3600);
 const AT_ONCE: usize = 8;
+/// From this length on the times of the general hint are inside the video.
+const CLOSER_S: f64 = 165.0;
 const WORDS_S: f64 = 10.0;
 const WORDS_MIN: usize = 15;
 const SKIM_LEAST: usize = 60;
@@ -603,14 +605,33 @@ fn compose(
     }
     lines.extend(notes.into_iter().map(|n| format!("! {n}")));
     if job.lo.is_none() && job.hi.is_none() && job.at.is_empty() {
-        lines.push("closer: --from 1:00 --to 2:00 | exact frames: --at 1:23,2:45".into());
+        lines.push(closer(meta["duration"].as_f64().unwrap_or(0.0)));
     }
     Done { lines, sheet: picture }
+}
+
+/// How to look closer, with times that this video has.
+fn closer(dur: f64) -> String {
+    let at = |part: f64| clock((dur * part).floor());
+    match dur {
+        d if d <= 0.0 || d >= CLOSER_S => "closer: --from 1:00 --to 2:00 | exact frames: --at 1:23,2:45".into(),
+        d if d >= 60.0 => format!("closer: --from {} --to {} | exact frames: --at {}", at(0.25), at(0.5), at(0.7)),
+        _ => format!("exact frames: --at {},{}", at(0.3), at(0.7)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_to_look_closer_names_times_that_the_video_has() {
+        assert_eq!(closer(9.4), "exact frames: --at 0:02,0:06");
+        assert_eq!(closer(80.0), "closer: --from 0:20 --to 0:40 | exact frames: --at 0:56");
+        for long in [0.0, 165.0, 4000.0] {
+            assert_eq!(closer(long), "closer: --from 1:00 --to 2:00 | exact frames: --at 1:23,2:45");
+        }
+    }
 
     #[test]
     fn a_part_is_answered_in_the_times_of_the_whole_video() {

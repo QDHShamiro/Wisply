@@ -273,6 +273,9 @@ pub fn serve() -> ExitCode {
         let name = thread.name().unwrap_or("?");
         eprintln!("{} panic in {name}: {info}\n{}", local_now(), Backtrace::force_capture());
     }));
+    for dir in [home.clone(), home.join("pc"), home.join("think")] {
+        wisply_core::sweep(&dir);
+    }
     let mut sessions = Contexts::default();
     let hosts = Hosts::default();
     hosts.set_epochs(sessions.load(&home));

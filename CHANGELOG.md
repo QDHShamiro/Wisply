@@ -24,6 +24,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
   and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
   program still wait until the game is closed.
+- Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
+  about a long `/goal` every 200 requests instead of every 100.
 - `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
   picks lines there, also in JSON that came as one long line.
 
@@ -39,6 +41,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply open <url> --new` closes its tab again when the page does not load, and names the tab that the next command works
   on. The dead tab used to stay open, also after `wisply done`.
 - `wisply pc status` and `wisply todo help` answer, and `wisply game` names `wisply pc game`.
+- The plan figure in `wisply usage` and `wisply credits` no longer jumps back to an older one while a second chat rests in
+  another window. The status line also left a small `.tmp` file in `~/.wisply` whenever Claude Code stopped it halfway;
+  Wisply now removes such files.
+- `wisply watch` of a short video names times for a closer look that the video has.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 

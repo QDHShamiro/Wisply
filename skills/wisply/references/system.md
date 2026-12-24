@@ -3,8 +3,8 @@
 ## Status, config, logs
 - `wisply status` shows the daemon, connected browsers and the current target.
 - `wisply config` lists settings (`browser`, `pointer`, `ocr_lang`, `shot_width`, ...); `config <key> on|off|<value>` sets one.
-- `wisply log [n]` shows the last actions (typed text and secrets are never logged). `log stats` sums them up per command: runs, error rate, time, output tokens and how often a `snap` followed an action.
-- `wisply tokens [today|<days>|all] [day|week|month]` shows the tokens used and saved, grouped per day, week or month. `--stats` after any command prints its time and token estimate.
+- `wisply log [n]` shows the last actions (typed text and secrets are never logged). `log stats` sums them up per command (runs, errors, time, tokens).
+- `wisply tokens [today|<days>|all] [day|week|month]` shows the tokens used and saved. `--stats` after any command prints its time and token estimate.
 - Big outputs are cut and the full text is saved to `~/.wisply/out/` (path printed): search that file instead of running the command again.
 - The status line shows how far the task is. A plan tool (TodoWrite, TaskCreate, `update_plan`) does that by itself; else: `wisply progress 3/8 "what you are doing"` or `wisply progress 40`, and `wisply progress clear` at the end. It shows the time left: never guess one.
 

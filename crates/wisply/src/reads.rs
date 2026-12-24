@@ -10,6 +10,8 @@ use std::sync::LazyLock;
 const MIN_STUB_CHARS: usize = 600;
 const BIG_CHARS: usize = 12_000;
 const JUNK_CHARS: usize = 2_000;
+/// Writing a smaller file again costs less than the hint that says so.
+const WRITE_HINT_BYTES: u64 = 1_500;
 const GARBLED_SAMPLE: usize = 4_000;
 
 static CAT: LazyLock<Regex> = LazyLock::new(|| {
@@ -76,17 +78,19 @@ pub fn other_event(state: &Path, event: &Value) -> Option<String> {
         }
         "PreToolUse" if event["tool_name"].as_str() == Some("Write") && !off(state) => {
             let raw = event["tool_input"]["file_path"].as_str()?;
-            if !fs::metadata(raw).is_ok_and(|m| m.is_file()) {
+            if !fs::metadata(raw).is_ok_and(|m| m.is_file() && m.len() >= WRITE_HINT_BYTES) {
                 return None;
             }
             let path = normal(raw);
             let table = load(&file);
             let known = table.edited.contains(&path) || table.seen.keys().any(|k| k.0 == path);
-            if !known {
+            if !known || table.told {
                 return None;
             }
+            append(&file, &["T".to_string()]);
             let text = format!(
-                "wisply: {raw} already exists and you read or changed it in this session. Edit sends only the changed lines, Write sends the whole file again; use Edit unless you really replace everything."
+                "wisply: {} exists and you know it. Edit sends only the changed lines, Write the whole file again.",
+                file_name(raw)
             );
             Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}).to_string())
         }
