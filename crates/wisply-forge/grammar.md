@@ -2,12 +2,17 @@
 
 One statement per line. `#` starts a comment (`#c83a2a` colours are kept). Indent bodies under their `part`.
 Units: metres. Angles: degrees. Y is up, the front of a model faces **+Z**. The model is put on the ground (min y = 0).
+**Chapters** (print one only when the task needs it): `wisply-forge grammar human` (people), `creature` (animals,
+dragons), `motion` (moving parts, camera, films), `rooms` (walls, doors, scatter), `photo`, `export` (LODs, viewer ..).
 
 ## Statements
 ```
 model name                      # optional, names the model
 let w = 0.45                    # variable; math: + - * / ^ ( ) sin cos tan sqrt min max abs pi (degrees)
 let wood = oak tint=#a06030     # a material/colour variable: mat=wood
+let body = "curve 0,0 0.2,0.1 0,0.5 mirror"   # an outline used more than once: ext body 0.1 | "body - circle 0.05"
+box .. at 0 n/10 0 for n=1..19  # any line once per value, both ends count (`step 0.5`; a list: n=3,5,7 or m=oak,pine)
+for n=1..3 | if n > 2 and m == oak | else   # or as a block with indented lines
 part name [mat=..] [~k] [parent=other] [pivot x y z] [round r]   # starts a node (own object in the export)
   SHAPE values [modifiers]      # body lines of the part (indented)
   - SHAPE ...                   # subtract from the part (exact)
@@ -43,8 +48,11 @@ ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes f
 multiplies the finished size (`sphere 0.2 scale 2 1 1` is 0.8 wide). Flat things (screens, doors, boards) are `box`.
 cyl/cone/capsule/tube run along Y (upright). `torus` stands in the XY plane like a wheel or a mug
 handle; `rot 90 0 0` lays it flat (a barrel hoop, a plate rim); `- box` over half of it leaves an arc (a lamp arm).
-PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `poly x,y x,y x,y ...`,
-each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
+PROFILE (2D): `rect w h`, `circle r`, `rounded w h r`, `ngon n r`, `star n r1 r2`, `bent w sag t` (bowed strip:
+ply shell, shade), `poly x,y x,y x,y ...`, each optionally `at x y` / `rot a`, joined with `+` / `-`. Example: `"rect 0.4 0.3 - circle 0.05 at 0.1 0"`.
+`curve x,y x,y ...` is a poly that runs smoothly through few points (the same point twice = a corner), `mirror` after the
+points adds the other half: `curve 0,0 0.2,0.1 0.13,0.3 0,0.5 mirror` = a guitar body. A vase: `lathe "curve 0,0 0.05,0 0.05,0 0.08,0.1 0,0.25"`.
+`sweep "circle 0.002" path body` runs along an outline.
 
 ## Modifiers (any order, after the values)
 ```
@@ -91,61 +99,25 @@ Words like `wood`, `metal`, `white_plastic`, `red_paint` are understood.
 - `cartoon`: brighter colours, no grime, soft rounded edges. `lowpoly`: few polygons, flat shading.
 Values you write yourself (`wear=0.1`, `round 0.02`) always win.
 
-## Part library (`use "std"`; calling a name also loads it)
-Each stands on y=0, centred, front +Z; every value is optional (`table` = 1.2 x 0.7 x 0.75 m).
-Fittings (knob handle button hinge) sit on z=0 and stick out along +Z. Your own def of the same name wins.
+## Part library (calling a name loads it)
+Finished, detailed parts: one line replaces ten, use them wherever they fit. Each stands on y=0, centred, front +Z;
+every value is optional (`table` = 1.2 x 0.7 x 0.75 m). The first row sits on a surface at z=0 and sticks out along +Z.
+Your own def of the same name wins.
 ```
-plank l w t   board w d t   leg h r   leg_square h s   leg_turned h r   post h s
-knob r   handle l r   button r   hinge h r   bolt r l   nut r   hoop R r   pipe_run l r
-drawer w h d   door_panel w h t   frame w h b t   slats w h n t   cushion w h d   pillow w h d
-wheel r w   screen w h t   bottle r h   jar r h   can r h   bulb r   trunk h r   bush r
-tree h r   rock r   table w d h   chair h w   shelf w h d n   cabinet w h d
+knob r   handle l r   button r   hinge h r   dial r h   lens r l   gauge r   handwheel r   vent w h n
+bolt r l   nut r   flange r t n   bearing r b w   spring r h   hoop R r   pipe_run l r   foot r h   castor r
+wheel r w   star_base r h n   grip l r   leg h r   leg_square h s   leg_turned h r   post h s   plank l w t
+board w d t   frame w h b t   slats w h n t   drawer w h d   door_panel w h t   cushion w h d   pillow w h d
+screen w h t   bulb r   bottle r h   jar r h   can r h   cup r h   saucer r   trunk h r   bush r   tree h r   rock r
+table w d h   chair h w   shelf w h d n   cabinet w h d
 ```
 Example: `part desk mat=walnut` / `  table 1.4 0.7 0.75` / `  drawer 0.4 0.12 0.5 at 0.4 0.55 0.35`.
-
-## Rooms and scatter
-`room shop 5 4 2.6 thick=0.15 wall=plaster floormat=tiles_white trim=0.1 [ceiling]` (inner w d h; floor top
-y=0) then `door s 1.0 2.1 at=-1.2`, `window e 1.2 1.0 sill=0.9`, `opening w 2 2.4` (wall n s e w, width, height,
-at = offset from the wall centre): parts shop_floor, shop_wall_n.. with exact holes. `scatter cup 6 on table top
-spacing=0.15 scale=0.8..1.2 rot=y|any [align]` places a `def` (no parameters) on the surface of a part above.
-
-## Export extras (command line)
-`--lod 3` adds `part_LOD1`, `part_LOD2` (half the detail each). `--collider [hull|box]` adds a convex
-`UCX_part` collision mesh per part. `--variants 5` builds seed 1..5 as `name_01.glb`.. plus a contact sheet
-`name_variants.png`: write `sphere 0.3*(0.8+0.4*rnd(seed))` for shape changes (without rnd only colours vary).
-`wisply-forge doctor x.glb [--fix -o out.glb]` checks a foreign mesh (scale, holes, NaN, doubled faces, normals, UVs).
-
-## Photo (`photo "img.jpg" az=0 el=10`, one line per photo)
-Projects a real photo onto the model: the object is cut out of the background, the camera (az = angle
-around Y, 0 = looking at the +Z front; el = height angle) is fitted to the silhouette, seen faces get the
-photo as texture, hidden faces get its mean colour. `crop=x0,y0,x1,y1` (0..1), `nofit`, `noback`, `notint`,
-`nowarp` (no outline warp), `norefit` (lathe radii are not fitted to the photo outline).
-`--fit sheet.png` shows photo | model | overlap; `--quality game|photo` (game: <=15k tris, people get
-Idle/Walk/Run clips, `--lod 3` and `--bake 1024` on, `--bake 0` = off; photo: 2x detail, 2K texture).
-
-## Human (`human anna height=1.68 sex=female age=30`)
-A rigged, clothed person (Unity Humanoid skeleton). Options: `muscle= weight= prop=` (0..1), `african=
-asian= caucasian=` (mix), `skin=#c99 eyes=#543`, `shoes=shoe|sneaker|dress|boot|flat:#222`, `hair=short|shoulder|long|ponytail|braid|bun|curly|bald:#321`,
-`top=tshirt|longsleeve|tank|crop|dress|shirt|jacket|coat|frock:#246` (frock = mid-thigh coat; jacket/coat open over `inner=#eee`; `tie=#222`
-makes it a suit; fabric `:pinstripe|plaid|denim|knit|linen|leather`), `bottom=pants|jeans|skinny|shorts|skirt|longskirt|gown:#333`,
-`beard=stubble|short|full:#321`, `collar=#fff cuffs=#fff belt=#222` (trims), `necklace=#db5[:long] bow=#c22[:neck] bag=#643` (crossbody), `hat=beanie:#454`, `glasses=sun|clear:#111`, `arms=45` (0 = T-pose), `at=x,y,z
-turn=deg`, `face=photo.png@lx,ly,rx,ry,mx,my` (photo face on the head; eye, eye, mouth as fractions of the photo). `morph nose-scale-vert 0.4` after it shapes one region (list: `wisply-forge morphs`).
-
-## Creature (`creature rex trex length=12`) - rigged animal, painted bump-mapped skin
-Kinds `trex raptor longneck horse dragon`; `length=` nose to tail (m); `neck= tail= leg= bulk= snout= jaw=` (multipliers); `legs=2|4
-wings[=s] nowings horns[=s] crest[=s]`; `color= belly= eyes= mane= hornc= pattern=scales|stripes|spots|plain|coat[:#mark] at=x,y,z turn=deg`.
-
-## Motion (clips in GLB and FBX; `--strip s.png` shows them, parts that collide are a warning)
-`joint door hinge at=left to=90` (axis=y, at=x,y,z), `joint drawer slide to=0.3` (axis=z), `joint fan spin turns=3`:
-there and back in `secs=2`; `once`, `clip=Open`, or any formula `by=30*sin(360*t)` with t 0..1. `joint b spin with=a`
-follows a (gears by their teeth), `lift=0.01` = cam; piston `joint p slide axis=y with=crank pin=x,y,z`, rod
-`joint rod link crank p pin=x,y,z end=x,y,z`. Film: `camera 0 at 2 1 3 look 0 0.5 0 fov=40`, `camera 1 at ..`, `--frames dir`.
 
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and
 commas are fine. Missing values get defaults with a warning (`box 0.3` = cube). Typos are corrected with a warning.
 
-## Example 1: chair
+## Example: chair
 ```
 model chair
 let h = 0.45
@@ -160,21 +132,15 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
   box 0.4 0.03 0.38 at 0 h+0.035 0 round 0.015
 ```
 
-## Example 2: mug (lathe + handle)
-```
-model mug
-part body mat=ceramic(#2a6ab0) round 0.003
-  tube 0.045 0.005 0.1 at 0 0.05 0
-  cyl 0.045 0.006 at 0 0.003 0
-part handle mat=ceramic(#2a6ab0)
-  torus 0.03 0.007 at 0.05 0.05 0                 # handle
-```
-
 ## Tips
 - First write the asked total size as a comment (`# 0.5 w x 0.45 h x 0.45 d`) and keep every part inside it.
 - Think in real sizes (a chair seat is 0.45 m high). Stack parts from the ground up: a part of height h
   on top of y0 gets `at 0 y0+h/2 0`; its top is y0+h. The last top must equal the total height asked for.
 - Height is always Y. "Standing upright" / "point up" means the long side goes along Y (a sword: `box 0.05 0.8 0.008`).
-- Use `round` on almost everything (0.002-0.02): real objects have soft edges. Prefer `mirror`, `rep`, `ring` over
-  copied lines (`box ... rep 4 0.1 0 0`). Keep parts few and named (seat, legs, back).
-- Output: `ok NAME tris=.. parts=.. mats=.. size=WxHxD 9ms` or `file:line:col: error: ... | hint: ...`.
+- Use `round` on almost everything (0.002-0.02): real objects have soft edges. Never write a line or an outline
+  twice: `mirror`, `rep`, `ring` (`box ... rep 4 0.1 0 0`), `for`, `def`, `let`. Keep parts few and named (seat, legs, back).
+- What makes it look real: rounded edges, thin gaps between parts, a second and third material, and the small things
+  (screws, seams, feet, buttons, labels, rims). Give the parts nearest to the eye the most detail.
+- Output: `ok NAME tris=.. parts=.. mats=.. size=WxHxD 9ms` or `file:line:col: error: ... | hint: ...`. Warnings name
+  what a picture would show: floating, hidden or flickering parts and a wrong size, with the move that repairs it.
+  Without a warning one look at the finished picture is enough.

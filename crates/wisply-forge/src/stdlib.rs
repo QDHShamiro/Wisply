@@ -25,7 +25,7 @@ mod tests {
     #[test]
     fn every_std_part_builds_clean() {
         let names = names();
-        assert!(names.len() >= 30, "{} parts", names.len());
+        assert!(names.len() >= 48, "{} parts", names.len());
         for n in &names {
             assert!(crate::lang::synonym(n).is_none(), "{n} is a synonym, it can never be called");
             let src = format!("use \"std\"\npart p mat=oak\n  {n}\n");

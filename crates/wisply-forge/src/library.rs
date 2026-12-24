@@ -244,7 +244,9 @@ green gruen
 yellow gelb
 black schwarz
 white weiss
-wood holz oak eiche
+wood wooden holz hoelzern oak eiche walnut nussbaum pine kiefer birch birke plywood sperrholz
+leather leder
+fabric stoff cloth
 metal metall steel stahl iron eisen
 old alt
 big gross large
@@ -290,7 +292,8 @@ fn hit(have: &str, ask: &str) -> u32 {
     }
 }
 
-/// Models that answer every asked word, the best first.
+/// Models that answer every asked word, the best first. When there is none, those that answer most of the words
+/// with their name or a part.
 fn search<'a>(all: &'a [Kept], ask: &str) -> Vec<(u32, &'a Kept)> {
     let groups: Vec<Vec<String>> = WORDS.lines().map(|l| words(l).map(fold).collect()).collect();
     let asked: Vec<(String, Vec<&str>)> = words(&fold(ask))
@@ -299,7 +302,8 @@ fn search<'a>(all: &'a [Kept], ask: &str) -> Vec<(u32, &'a Kept)> {
             (w.to_string(), same.flatten().map(String::as_str).collect())
         })
         .collect();
-    let mut out: Vec<(u32, &Kept)> = Vec::new();
+    // (words answered, how well, model)
+    let mut out: Vec<(usize, u32, &Kept)> = Vec::new();
     for k in all {
         let name = fold(&k.name);
         let parts = fold(&part_names(&k.text).join(" "));
@@ -315,12 +319,15 @@ fn search<'a>(all: &'a [Kept], ask: &str) -> Vec<(u32, &'a Kept)> {
             (score(w) * 2).max(other)
         });
         let each: Vec<u32> = each.collect();
-        if each.iter().all(|s| *s > 0) {
-            out.push((each.iter().sum(), k));
+        let n = each.iter().filter(|s| **s > 0).count();
+        if n == each.len() || each.iter().any(|s| *s >= 10) {
+            out.push((n, each.iter().sum(), k));
         }
     }
-    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
-    out
+    let most = out.iter().map(|o| o.0).max().unwrap_or(0);
+    out.retain(|o| o.0 == most);
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.name.cmp(&b.2.name)));
+    out.into_iter().map(|o| (o.1, o.2)).collect()
 }
 
 fn part_names(text: &str) -> Vec<&str> {
@@ -391,6 +398,17 @@ mod tests {
             size: String::new(),
             tris: String::new(),
         }
+    }
+
+    #[test]
+    fn a_word_no_model_knows_does_not_hide_the_others() {
+        let all =
+            [kept("chair", "part seat mat=plywood\n  box 1 1 1\n"), kept("table", "part top mat=steel\n  box 1 1 1\n")];
+        let names = |ask: &str| search(&all, ask).iter().map(|h| h.1.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names("wooden chair"), ["chair"]);
+        assert_eq!(names("ein schoener Stuhl"), ["chair"]);
+        assert_eq!(names("steel"), ["table"]);
+        assert!(names("purple elephant").is_empty());
     }
 
     #[test]

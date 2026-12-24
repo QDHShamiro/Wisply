@@ -11,5 +11,5 @@ part lever mat=steel_brushed round 0.004
   box 0.03 0.01 0.15 at 0 0.6 -0.01 rot -10 0 0
   box 0.03 0.01 0.12 at 0 0.585 0.03 rot 8 0 0
 part hose mat=rubber
-  capsule 0.011 0.4 at 0 0.38 0.1 rot 12 0 0
+  sweep "circle 0.011" path "0,0.57,0.07 0,0.565,0.11 0,0.52,0.14 0,0.35,0.14 0,0.19,0.135" smooth
   cone 0.02 0.012 0.06 at 0 0.17 0.135
