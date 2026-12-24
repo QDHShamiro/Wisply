@@ -7,6 +7,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
+  clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
+- Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
+
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14

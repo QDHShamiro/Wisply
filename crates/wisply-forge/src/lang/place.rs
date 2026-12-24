@@ -42,6 +42,7 @@ pub(super) struct Used {
     parts: Vec<Arc<Part>>,
     humans: Vec<HumanSpec>,
     creatures: Vec<CreatureSpec>,
+    motion: crate::motion::Motion,
 }
 
 /// Text of a used model, the file its paths are relative to, and its own file (against loops).
@@ -135,6 +136,7 @@ impl Interp<'_> {
                     file: l.file.clone(),
                 });
             }
+            self.scene.motion.place(&u.motion, &at, &new);
             // people and creatures stay upright: place, size and the way they look
             let still = (0..3).all(|i| (0..3).all(|j| if i == j { at.m[i][j] > 0.0 } else { at.m[i][j] == 0.0 }));
             let turned = |turn: f32| {
@@ -281,6 +283,7 @@ impl Interp<'_> {
             parts: sc.parts.into_iter().map(Arc::new).collect(),
             humans: sc.humans,
             creatures: sc.creatures,
+            motion: sc.motion,
         });
         self.models.insert(id, u.clone());
         Ok(u)

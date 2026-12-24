@@ -59,6 +59,7 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
             notes.push(format!("lathe refit {refit} points"));
         }
     }
+    crate::clash::check(&scene, &model, &mut diags);
     let step = |o: &PathBuf| matches!(pipeline::ext_of(o).as_str(), "step" | "stp");
     if opts.outs.iter().any(step) {
         model.cad = Some(std::sync::Arc::new(scene.clone()));

@@ -224,6 +224,7 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
         .k(pp("TimeSpanStop", "KTime", "Time", "", vec![Prop::I64(46_186_158_000)]))
         .k(pp("CustomFrameRate", "double", "Number", "", vec![Prop::F64(-1.0)])));
     let doc_id = id();
+    let clips = crate::motion::clips(model);
     let docs = Node::new("Documents").k(simple("Count", Prop::I32(1))).k(Node::new("Document")
         .p(Prop::I64(doc_id))
         .p(s("Scene"))
@@ -238,6 +239,7 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 .iter()
                 .find_map(|n| n.skin.as_ref())
                 .and_then(|sk| crate::anim::human_clips(sk).first().map(|c| c.name))
+                .or(clips.first().map(|c| c.name.as_str()))
                 .unwrap_or(""))],
         )))
         .k(simple("RootNode", Prop::I64(0))));
@@ -332,6 +334,8 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
     let mut n_geo = 0;
     let (mut n_bones, mut n_attr, mut n_deform, mut n_pose) = (0usize, 0usize, 0usize, 0usize);
     let mut bone_hier: Vec<Node> = Vec::new();
+    let fbx_track =
+        |t: &crate::motion::Track| crate::anim::Track { bone: String::new(), rot: t.rot.clone(), pos: t.pos.clone() };
     let mut anim_tracks: Vec<(&str, Vec<f32>, i64, crate::anim::Track)> = Vec::new();
     let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, Vec<i64>)> = Vec::new();
     for (ni, n) in model.nodes.iter().enumerate() {
@@ -609,6 +613,12 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
             conns.kids.push(c_oo(mat_ids[m], mid));
         }
     }
+    // `joint` clips move the models themselves
+    for c in &clips {
+        for t in &c.tracks {
+            anim_tracks.push((c.name.as_str(), c.times.clone(), model_ids[t.node], fbx_track(t)));
+        }
+    }
     // animation stacks: one per clip, Euler curves (XYZ order) per animated bone
     const KT: f64 = 46_186_158_000.0;
     let (mut n_stack, mut n_cnode, mut n_curve) = (0usize, 0usize, 0usize);
@@ -646,6 +656,10 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                 .rot
                 .iter()
                 .map(|q| {
+                    if t.bone.is_empty() {
+                        prev = crate::motion::euler_near(*q, prev);
+                        return prev;
+                    }
                     let e = crate::anim::to_euler_xyz(*q);
                     let mut v = [e.x, e.y, e.z];
                     for k in 0..3 {
@@ -655,7 +669,9 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                     v
                 })
                 .collect();
-            chans.push(("Lcl Rotation", "R", eul));
+            if !eul.is_empty() {
+                chans.push(("Lcl Rotation", "R", eul));
+            }
             if let Some(pos) = &t.pos {
                 let cm = CM as f32;
                 chans.push(("Lcl Translation", "T", pos.iter().map(|p| [p.x * cm, p.y * cm, p.z * cm]).collect()));

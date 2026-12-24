@@ -310,7 +310,10 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         }
         let indent = body.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
         let mut toks = split_commas(tokenize(body));
-        canon_toks(&mut toks);
+        // `spin` and `turn` are kinds of a joint there, not shapes and modifiers
+        if !(motion::is_line(&toks)) {
+            canon_toks(&mut toks);
+        }
         if toks.is_empty() {
             continue;
         }
@@ -349,6 +352,8 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
                     | "morph"
                     | "env"
                     | "creature"
+                    | "joint"
+                    | "camera"
             )
         {
             prev.toks.extend(toks);
@@ -467,6 +472,7 @@ fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
 }
 
 mod kit;
+mod motion;
 mod place;
 
 struct Frame {
@@ -498,6 +504,12 @@ struct Interp<'a> {
     models: HashMap<String, Arc<place::Used>>,
     groups: HashMap<String, u32>,
     nest: place::Nest,
+    /// `joint` lines, joined to their parts at the end
+    joints: Vec<crate::motion::Line>,
+    /// parts of a def with the parent of the same call
+    near_parents: Vec<(String, String)>,
+    /// what the `gear` line just read makes
+    gear: Option<crate::gear::Gear>,
 }
 
 struct ScopeView<'a>(&'a [HashMap<String, f64>]);
@@ -563,6 +575,7 @@ fn parse_in(
             humans: Vec::new(),
             creatures: Vec::new(),
             env: None,
+            motion: Default::default(),
         },
         cur: None,
         part_outer: vec![Xf::IDENTITY],
@@ -578,6 +591,9 @@ fn parse_in(
         models: HashMap::new(),
         groups: HashMap::new(),
         nest,
+        joints: Vec::new(),
+        near_parents: Vec::new(),
+        gear: None,
     };
     if let Ok(p) = std::fs::canonicalize(file) {
         it.used.insert(p);
@@ -744,7 +760,9 @@ impl Interp<'_> {
                 && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         };
-        if !valid(&name) || is_keyword(&name) || PRIM_NAMES.contains(&name.as_str()) {
+        // an own gear() from before there was the shape stays what it is
+        let own = matches!(name.as_str(), "gear" | "rack");
+        if !valid(&name) || is_keyword(&name) || (PRIM_NAMES.contains(&name.as_str()) && !own) {
             return (j, Err(self.err(l, rest[0], format!("bad def name '{name}'"), "use a new name, e.g. def leg(h)")));
         }
         for p in &params {
@@ -799,6 +817,9 @@ impl Interp<'_> {
                 self.opening_stmt(l, &head)
             }
             "scatter" if !self.defs.contains_key("scatter") => self.scatter_stmt(l),
+            "joint" | "camera" if motion::is_line(&l.toks) && !self.defs.contains_key(t0.s.as_str()) => {
+                if head == "joint" { self.joint_stmt(l) } else { self.camera_stmt(l) }
+            }
             _ => {
                 if l.toks.len() >= 3 && l.toks[1].s == "=" {
                     return self.let_stmt(l, 0);
@@ -891,7 +912,8 @@ impl Interp<'_> {
         if !valid {
             return Err(self.err(l, t, format!("bad variable name '{name}'"), "names use letters, digits and _"));
         }
-        if is_keyword(name) || PRIM_NAMES.contains(&name) || name == "pi" {
+        let own = matches!(name, "gear" | "rack");
+        if is_keyword(name) || (PRIM_NAMES.contains(&name) && !own) || name == "pi" {
             return Err(self.err(
                 l,
                 t,
@@ -1332,7 +1354,9 @@ impl Interp<'_> {
         let name_tok =
             l.toks.get(1).ok_or_else(|| self.err(l, &l.toks[0], "part needs a name", "part seat mat=oak"))?;
         let mut name = name_tok.s.trim_matches('"').to_string();
-        if name.contains('=') || is_keyword(&name) {
+        // `part ring mat=brass` is a part called ring, `part round 0.02` has no name
+        let number = |t: &Tok| t.s.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
+        if name.contains('=') || is_keyword(&name) && l.toks.get(2).is_some_and(number) {
             return Err(self.err(l, name_tok, "part needs a name first", "part seat mat=oak"));
         }
         let mods = self.mods(l, 2, true)?;
@@ -1349,6 +1373,13 @@ impl Interp<'_> {
         self.apply_mat_params(l, &mut mat, &mods.mat_params)?;
         let outer_frames: Vec<Xf> = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
         self.part_outer = if mods.is_transform() { cross(&outer_frames, &mods.copies()) } else { outer_frames };
+        // `parent=axle` in a def that is called twice means the axle of this call
+        if let Some(p) = mods.parent.as_deref().filter(|_| self.depth > 0) {
+            let own = self.latest(p);
+            if own != p {
+                self.near_parents.push((name.clone(), own));
+            }
+        }
         self.scene.parts.push(Part {
             name,
             parent: mods.parent.clone(),
@@ -1496,6 +1527,13 @@ impl Interp<'_> {
                 }
             }
         }
+        let ordered;
+        let l = if matches!(prim_name.as_str(), "gear" | "rack") {
+            ordered = motion::gear_first(l, k);
+            &ordered
+        } else {
+            l
+        };
         let need = prim_need(&prim_name);
         let start = k + 1 + usize::from(prim_name == "ext" || prim_name == "lathe");
         let mut c = 0;
@@ -1518,6 +1556,7 @@ impl Interp<'_> {
         } else {
             l
         };
+        self.gear = None;
         let (prim, next) = match self.prim(l, &prim_name, k + 1) {
             // a zero-size placeholder (`- box 0 0 0`) adds nothing: skip it instead of failing the model
             Err(e) if e.msg.contains("must be > 0") => {
@@ -1577,6 +1616,7 @@ impl Interp<'_> {
                 taper: mods.taper.unwrap_or(1.0),
                 subd: mods.subd.unwrap_or(0),
                 mat: mat.clone(),
+                gear: self.gear,
                 line: l.no,
                 file: l.file.clone(),
             });
@@ -1654,6 +1694,9 @@ impl Interp<'_> {
     fn prim(&mut self, l: &Line, name: &str, k: usize) -> Res<(Prim, usize)> {
         if matches!(name, "sweep" | "cable" | "text" | "mesh") {
             return self.prim_extra(l, name, k);
+        }
+        if matches!(name, "gear" | "rack") {
+            return self.gear_prim(l, name, k);
         }
         let need = prim_need(name) + usize::from(name == "ext" || name == "lathe");
         let mut vals = Vec::new();
@@ -2432,6 +2475,15 @@ impl Interp<'_> {
 
     fn finish(&mut self) {
         self.flush_room();
+        // models without joints keep the parents they always had
+        let near = std::mem::take(&mut self.near_parents);
+        if !self.joints.is_empty() {
+            for (name, parent) in near {
+                if let Some(p) = self.scene.parts.iter_mut().find(|p| p.name == name) {
+                    p.parent = Some(parent);
+                }
+            }
+        }
         // parents must exist
         let names: Vec<String> = self.scene.parts.iter().map(|p| p.name.clone()).collect();
         for i in 0..self.scene.parts.len() {
@@ -2493,6 +2545,7 @@ impl Interp<'_> {
             let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
             self.diags.push(d);
         }
+        crate::motion::resolve(&mut self.scene, std::mem::take(&mut self.joints), &mut self.diags);
         let _ = self.check_only;
     }
 }
@@ -2500,7 +2553,7 @@ impl Interp<'_> {
 /// Number of numeric values a shape takes (without the profile string).
 fn prim_need(name: &str) -> usize {
     match name {
-        "box" | "wedge" | "tube" | "cone" => 3,
+        "box" | "wedge" | "tube" | "cone" | "gear" | "rack" => 3,
         "cyl" | "capsule" | "torus" | "plane" => 2,
         "ext" | "sphere" => 1,
         _ => 0,

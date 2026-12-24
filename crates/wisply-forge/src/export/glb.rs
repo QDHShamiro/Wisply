@@ -251,7 +251,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
     let mut skins: Vec<String> = Vec::new();
     let mut joint_nodes: Vec<String> = Vec::new();
     let mut skin_of_node = vec![None; model.nodes.len()];
-    let mut anims: Vec<(&str, Vec<String>, Vec<String>)> = Vec::new();
+    let mut anims: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     let mut rigs: Vec<(&crate::human::Skin, crate::math::V3, usize)> = Vec::new();
     let mut joint_roots: Vec<Vec<String>> = vec![Vec::new(); model.nodes.len()];
     for (ni, n) in model.nodes.iter().enumerate() {
@@ -320,7 +320,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             let k = match anims.iter().position(|(n, _, _)| *n == c.name) {
                 Some(k) => k,
                 None => {
-                    anims.push((c.name, Vec::new(), Vec::new()));
+                    anims.push((c.name.to_string(), Vec::new(), Vec::new()));
                     anims.len() - 1
                 }
             };
@@ -348,6 +348,31 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
                 }
             }
         }
+    }
+    // `joint` clips move the nodes themselves
+    for c in crate::motion::clips(model) {
+        let tv = bin.push(&f32s(c.times.iter().copied()), None);
+        let n = c.times.len();
+        accessors.push(format!(
+            "{{\"bufferView\":{tv},\"componentType\":5126,\"count\":{n},\"type\":\"SCALAR\",\"min\":[0],\"max\":[{}]}}",
+            fnum(c.times.last().copied().unwrap_or(0.0))
+        ));
+        let ta = accessors.len() - 1;
+        let (mut samplers, mut channels) = (Vec::new(), Vec::new());
+        for t in &c.tracks {
+            let rot = (!t.rot.is_empty()).then(|| (f32s(t.rot.iter().flat_map(|q| *q)), "VEC4", "rotation"));
+            let pos = t.pos.as_ref().map(|p| (f32s(p.iter().flat_map(|p| p.arr())), "VEC3", "translation"));
+            for (data, ty, path) in rot.into_iter().chain(pos) {
+                let view = bin.push(&data, None);
+                accessors
+                    .push(format!("{{\"bufferView\":{view},\"componentType\":5126,\"count\":{n},\"type\":\"{ty}\"}}"));
+                let to = accessors.len() - 1;
+                samplers.push(format!("{{\"input\":{ta},\"output\":{to},\"interpolation\":\"LINEAR\"}}"));
+                let (from, node) = (samplers.len() - 1, t.node);
+                channels.push(format!("{{\"sampler\":{from},\"target\":{{\"node\":{node},\"path\":\"{path}\"}}}}"));
+            }
+        }
+        anims.push((esc(&c.name), samplers, channels));
     }
     // nodes with hierarchy
     let mut roots = Vec::new();

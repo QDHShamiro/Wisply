@@ -8,6 +8,7 @@ use std::time::Instant;
 const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step ...] [--png out.png] [--check] [--json]
                           [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
+                          [--strip out.png] [--frames dir [fps=24] [size=1280x720] [secs=S] [depth] [mask]]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
          --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
@@ -16,6 +17,8 @@ const USAGE: &str =
                         or photo (fine detail, 2048 photo textures)
          --bake [res]   lightmap UV2 + baked ambient occlusion (res x res, default 1024; GLB uv2 AO, FBX + _ao.png;
                         --bake 0 = off)
+         --strip        six frames of every `joint` clip next to each other
+         --frames dir   the film as 0001.png ... (all clips, the `camera` lines; depth/ and mask/ on request)
        wisply-forge check file.forge
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb|step|stl|3mf|obj
@@ -199,6 +202,35 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                     i += 1;
                 }
                 opts.collider = Some(kind.unwrap_or_default());
+            }
+            "--strip" => match args.get(i + 1) {
+                Some(p) if p.ends_with(".png") => {
+                    opts.strip = Some(PathBuf::from(p));
+                    i += 1;
+                }
+                _ => {
+                    eprintln!("--strip needs an output .png\n{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--frames" => {
+                let Some(dir) = args.get(i + 1).filter(|d| !d.starts_with('-') && !d.contains('=')) else {
+                    eprintln!("--frames needs a folder\n{USAGE}");
+                    return ExitCode::from(2);
+                };
+                let mut f = wisply_forge::film::Frames::new(dir);
+                i += 1;
+                while let Some(w) = args.get(i + 1) {
+                    match f.word(w) {
+                        Ok(true) => i += 1,
+                        Ok(false) => break,
+                        Err(e) => {
+                            eprintln!("--frames: {e}\n{USAGE}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                }
+                opts.frames = Some(f);
             }
             "--fit" => match args.get(i + 1) {
                 Some(p) if p.ends_with(".png") => {

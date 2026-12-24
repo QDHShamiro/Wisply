@@ -22,6 +22,7 @@ struct Vx {
     uv: [f32; 2],
 }
 
+#[derive(Clone)]
 struct Tri {
     v: [Vx; 3],
     mat: usize,
@@ -36,6 +37,8 @@ struct Cam {
     persp: bool,
     /// ortho: half height in metres; persp: tan(fov/2)
     scale: f32,
+    /// width of the picture through its height
+    aspect: f32,
 }
 
 impl Cam {
@@ -46,9 +49,9 @@ impl Cam {
         let (x, y) = (d.dot(self.right), d.dot(self.up));
         if self.persp {
             let zz = z.max(1e-4);
-            (x / (zz * self.scale), y / (zz * self.scale), z)
+            (x / (zz * self.scale * self.aspect), y / (zz * self.scale), z)
         } else {
-            (x / self.scale, y / self.scale, z)
+            (x / (self.scale * self.aspect), y / self.scale, z)
         }
     }
     fn ray_dir(&self, p: V3) -> V3 {
@@ -61,7 +64,7 @@ fn look(eye: V3, target: V3, persp: bool, scale: f32) -> Cam {
     let wup = if fwd.y.abs() > 0.99 { v3(0.0, 0.0, -1.0) } else { v3(0.0, 1.0, 0.0) };
     let right = fwd.cross(wup).norm();
     let up = right.cross(fwd);
-    Cam { eye, fwd, right, up, persp, scale }
+    Cam { eye, fwd, right, up, persp, scale, aspect: 1.0 }
 }
 
 // ---------------------------------------------------------------- shadow map
@@ -397,18 +400,20 @@ fn render_view(
     cam: &Cam,
     sh: &Shadow,
     l: V3,
-    n: usize,
+    (n, nh): (usize, usize),
     radius: f32,
     ground_y: f32,
     lt: Light,
+    mut depth: Option<&mut Vec<f32>>,
 ) -> Vec<V3> {
+    use rayon::prelude::*;
     let ss = 2;
-    let w = n * ss;
-    let mut g = vec![G { depth: f32::MAX, tri: u32::MAX, b: [0.0; 3] }; w * w];
+    let (w, h) = (n * ss, nh * ss);
+    let mut g = vec![G { depth: f32::MAX, tri: u32::MAX, b: [0.0; 3] }; w * h];
     let mut glass: Vec<usize> = Vec::new();
     let to_px = |p: V3| {
         let (x, y, z) = cam.project(p);
-        ((x * 0.5 + 0.5) * w as f32, (0.5 - y * 0.5) * w as f32, z)
+        ((x * 0.5 + 0.5) * w as f32, (0.5 - y * 0.5) * h as f32, z)
     };
     for (ti, t) in tris.iter().enumerate() {
         if mats[t.mat].base[3] < 0.999 || texs.get(t.mat).and_then(|x| x.as_ref()).is_some_and(|x| x.t.alpha) {
@@ -416,7 +421,7 @@ fn render_view(
             continue;
         }
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
-        raster(&q, w, w, |x, y, b, z| {
+        raster(&q, w, h, |x, y, b, z| {
             let i = y * w + x;
             if z < g[i].depth {
                 g[i] = G { depth: z, tri: ti as u32, b };
@@ -445,25 +450,24 @@ fn render_view(
         Vx { p, n: nn, t: [tg[0], tg[1], tg[2], if tg[3] < 0.0 { -1.0 } else { 1.0 }], uv }
     };
     // world positions for AO
-    let mut wp = vec![V3::ZERO; w * w];
-    for i in 0..w * w {
-        if g[i].tri != u32::MAX {
-            let t = &tris[g[i].tri as usize];
-            wp[i] = interp(t, persp_b(t, g[i].b)).p;
-        }
-    }
+    let mut wp = vec![V3::ZERO; w * h];
+    wp.par_iter_mut().zip(&g).filter(|(_, g)| g.tri != u32::MAX).for_each(|(p, g)| {
+        let t = &tris[g.tri as usize];
+        *p = interp(t, persp_b(t, g.b)).p;
+    });
     let ao_r = radius * 0.06;
-    let mut out = vec![V3::ZERO; w * w];
-    for y in 0..w {
+    let wide = cam.scale * cam.aspect;
+    let mut out = vec![V3::ZERO; w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         for x in 0..w {
             let i = y * w + x;
             // background: ground plane (y = ground_y) or sky gradient
-            let ndc = v3((x as f32 + 0.5) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / w as f32 * 2.0, 0.0);
+            let ndc = v3((x as f32 + 0.5) / w as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / h as f32 * 2.0, 0.0);
             if g[i].tri == u32::MAX {
                 let (ro, rd) = if cam.persp {
-                    (cam.eye, (cam.fwd + cam.right * (ndc.x * cam.scale) + cam.up * (ndc.y * cam.scale)).norm())
+                    (cam.eye, (cam.fwd + cam.right * (ndc.x * wide) + cam.up * (ndc.y * cam.scale)).norm())
                 } else {
-                    (cam.eye + cam.right * (ndc.x * cam.scale) + cam.up * (ndc.y * cam.scale), cam.fwd)
+                    (cam.eye + cam.right * (ndc.x * wide) + cam.up * (ndc.y * cam.scale), cam.fwd)
                 };
                 let mut bg = v3(0.62, 0.66, 0.72).lerp(v3(0.86, 0.87, 0.88), ndc.y * -0.5 + 0.5);
                 if let Some(e) = lt.env.filter(|e| e.bg) {
@@ -490,7 +494,7 @@ fn render_view(
                         c = gcol.lerp(bg, d.clamp(0.0, 1.0).powf(1.5));
                     }
                 }
-                out[i] = c;
+                row[x] = c;
                 continue;
             }
             let t = &tris[g[i].tri as usize];
@@ -503,12 +507,12 @@ fn render_view(
             // screen-space AO: neighbours in front of the tangent plane occlude
             let mut occ = 0.0;
             let mut cnt = 0.0f32;
-            let step = (ao_r / (2.0 * cam.scale * if cam.persp { g[i].depth } else { 1.0 }) * w as f32).clamp(2.0, 24.0)
+            let step = (ao_r / (2.0 * cam.scale * if cam.persp { g[i].depth } else { 1.0 }) * h as f32).clamp(2.0, 24.0)
                 as i32;
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
                 for k in [1, 2] {
                     let (sx, sy) = (x as i32 + dx * step * k / 2, y as i32 + dy * step * k / 2);
-                    if sx < 0 || sy < 0 || sx >= w as i32 || sy >= w as i32 {
+                    if sx < 0 || sy < 0 || sx >= w as i32 || sy >= h as i32 {
                         continue;
                     }
                     let j = sy as usize * w + sx as usize;
@@ -525,17 +529,31 @@ fn render_view(
                 }
             }
             let ssao = (1.0 - occ / cnt.max(1.0) * 2.2).clamp(0.35, 1.0);
-            out[i] = shade(&s, vx.p, v, l, lit, ssao, lt);
+            row[x] = shade(&s, vx.p, v, l, lit, ssao, lt);
         }
+    });
+    let small = |v: &mut dyn FnMut(usize, usize)| (0..w * h).for_each(|i| v(i, i / w / ss * n + i % w / ss));
+    if let Some(d) = depth.as_deref_mut() {
+        d.clear();
+        d.resize(n * nh, f32::INFINITY);
+        small(&mut |i, o| {
+            if g[i].tri != u32::MAX {
+                d[o] = d[o].min(g[i].depth);
+            }
+        });
     }
     // glass: forward blend over the opaque result
     for &ti in &glass {
         let t = &tris[ti];
         let q: Vec<(f32, f32, f32)> = t.v.iter().map(|v| to_px(v.p)).collect();
-        raster(&q, w, w, |x, y, b, z| {
+        raster(&q, w, h, |x, y, b, z| {
             let i = y * w + x;
             if z >= g[i].depth {
                 return;
+            }
+            if let Some(d) = depth.as_deref_mut() {
+                let o = y / ss * n + x / ss;
+                d[o] = d[o].min(z);
             }
             let vx = interp(t, persp_b(t, b));
             let m = &mats[t.mat];
@@ -548,8 +566,8 @@ fn render_view(
         });
     }
     // downsample
-    let mut o = vec![V3::ZERO; n * n];
-    for y in 0..n {
+    let mut o = vec![V3::ZERO; n * nh];
+    for y in 0..nh {
         for x in 0..n {
             let mut c = V3::ZERO;
             for sy in 0..ss {
@@ -588,6 +606,7 @@ fn glyph(c: char) -> [u8; 5] {
         '7' => [7, 1, 1, 2, 2],
         '8' => [7, 5, 7, 5, 7],
         '9' => [7, 5, 7, 1, 7],
+        '.' => [0, 0, 0, 0, 2],
         _ => [0; 5],
     }
 }
@@ -658,10 +677,11 @@ pub fn hero(model: &Model, texs: &[Option<Tex>], size: usize) -> Img {
         &three_quarter(c, radius),
         &sh,
         l,
-        size,
+        (size, size),
         radius,
         ground_y,
         key_light(model),
+        None,
     );
     let mut rgb = vec![0u8; size * size * 3];
     for (i, px) in v.iter().enumerate().take(size * size) {
@@ -681,7 +701,8 @@ pub fn ortho(model: &Model, texs: &[Option<Tex>], to_eye: V3, c: V3, half: f32, 
     let ground_y = if b.is_empty() { 0.0 } else { b.min.y };
     let mips: Vec<Option<Mips>> = texs.iter().map(|t| t.as_ref().map(Mips::new)).collect();
     let cam = look(c + to_eye.norm() * (radius * 4.0 + (c - mc).len()), c, false, half);
-    let v = render_view(&tris, &model.mats, &mips, &cam, &sh, l, size, radius, ground_y, key_light(model));
+    let v =
+        render_view(&tris, &model.mats, &mips, &cam, &sh, l, (size, size), radius, ground_y, key_light(model), None);
     let mut rgb = vec![0u8; size * size * 3];
     for (i, px) in v.iter().enumerate().take(size * size) {
         rgb[i * 3..i * 3 + 3].copy_from_slice(&to_srgb8(*px));
@@ -691,22 +712,148 @@ pub fn ortho(model: &Model, texs: &[Option<Tex>], to_eye: V3, c: V3, half: f32, 
 
 /// Tiles in a grid of up to `cols` columns with white gaps and a "V1".. label each.
 pub fn sheet(tiles: &[Img], cols: usize) -> Img {
-    let t = tiles.first().map(|i| i.w).unwrap_or(1);
+    let names: Vec<String> = (1..=tiles.len()).map(|k| format!("V{k}")).collect();
+    sheet_named(tiles, cols, &names)
+}
+
+/// [`sheet`] with own labels; all tiles have the size of the first one.
+pub fn sheet_named(tiles: &[Img], cols: usize, names: &[String]) -> Img {
+    let (t, th) = tiles.first().map_or((1, 1), |i| (i.w, i.h));
     let cols = cols.clamp(1, tiles.len().max(1));
     let rows = tiles.len().div_ceil(cols).max(1);
     let gap = 4;
-    let (w, h) = (cols * t + (cols + 1) * gap, rows * t + (rows + 1) * gap);
+    let (w, h) = (cols * t + (cols + 1) * gap, rows * th + (rows + 1) * gap);
     let mut rgb = vec![250u8; w * h * 3];
     for (k, tile) in tiles.iter().enumerate() {
-        let (ox, oy) = (gap + (k % cols) * (t + gap), gap + (k / cols) * (t + gap));
-        for y in 0..tile.h.min(t) {
+        let (ox, oy) = (gap + (k % cols) * (t + gap), gap + (k / cols) * (th + gap));
+        for y in 0..tile.h.min(th) {
             let src = &tile.rgb[y * tile.w * 3..(y * tile.w + tile.w.min(t)) * 3];
             let d = ((oy + y) * w + ox) * 3;
             rgb[d..d + src.len()].copy_from_slice(src);
         }
-        label(&mut rgb, w, ox + 6, oy + 6, &format!("V{}", k + 1));
+        label(&mut rgb, w, ox + 6, oy + 6, names.get(k).map_or("", |n| n));
     }
     Img { w, h, rgb }
+}
+
+/// Where a picture of a [`Stage`] is taken from.
+pub enum View {
+    /// the 3/4 view with everything in it
+    Whole,
+    Cam {
+        eye: V3,
+        look: V3,
+        /// degrees from bottom to top
+        fov: f32,
+    },
+}
+
+/// A model ready for many pictures: triangles and textures are prepared once, each picture only
+/// moves the parts. Light and ground stay the same in all of them.
+pub struct Stage<'a> {
+    model: &'a Model,
+    tris: Vec<Tri>,
+    /// first triangle of every node
+    first: Vec<usize>,
+    mips: Vec<Option<Mips<'a>>>,
+    b: crate::math::Aabb,
+    c: V3,
+    radius: f32,
+    l: V3,
+}
+
+impl<'a> Stage<'a> {
+    /// `b`: the room the model needs in all pictures.
+    pub fn new(model: &'a Model, texs: &'a [Option<Tex>], b: crate::math::Aabb) -> Stage<'a> {
+        use rayon::prelude::*;
+        let mut first = vec![0];
+        for n in &model.nodes {
+            let own: usize = n.prims.iter().map(|p| p.mesh.idx.len() / 3).sum();
+            first.push(first[first.len() - 1] + own);
+        }
+        let empty = b.is_empty();
+        Stage {
+            model,
+            tris: collect(model),
+            first,
+            mips: texs.par_iter().map(|t| t.as_ref().map(Mips::new)).collect(),
+            b,
+            c: if empty { V3::ZERO } else { b.center() },
+            radius: if empty { 1.0 } else { (b.size().len() * 0.5).max(1e-3) },
+            l: v3(-0.45, 0.85, 0.6).norm(),
+        }
+    }
+    fn cam(&self, v: &View, aspect: f32) -> Cam {
+        let cam = match v {
+            View::Whole => three_quarter(self.c, self.radius),
+            View::Cam { eye, look: at, fov } => look(*eye, *at, true, (fov / 2.0).to_radians().tan()),
+        };
+        // a tall picture keeps the width of the whole model
+        let scale = if aspect < 1.0 && matches!(v, View::Whole) { cam.scale / aspect } else { cam.scale };
+        Cam { aspect, scale, ..cam }
+    }
+    /// Nearest and farthest depth of the whole room from a view.
+    pub fn range(&self, v: &View) -> (f32, f32) {
+        let cam = self.cam(v, 1.0);
+        let z = (self.c - cam.eye).dot(cam.fwd);
+        let lo = (z - self.radius).max(self.radius * 0.01);
+        (lo, (z + self.radius).max(lo * 1.01))
+    }
+    /// One picture with every node at its place, and the depth in metres (infinite: background).
+    pub fn shot(&self, pose: &[crate::motion::Rigid], v: &View, w: usize, h: usize, depth: bool) -> (Img, Vec<f32>) {
+        use rayon::prelude::*;
+        let cam = self.cam(v, w as f32 / h as f32);
+        let mut tris = self.tris.clone();
+        for (n, r) in pose.iter().enumerate().take(self.model.nodes.len()) {
+            if *r == crate::motion::Rigid::STILL {
+                continue;
+            }
+            let turn = |d: V3| crate::anim::rotate(r.q, d);
+            tris[self.first[n]..self.first[n + 1]].par_iter_mut().flat_map_iter(|t| &mut t.v).for_each(|v| {
+                let t = turn(v3(v.t[0], v.t[1], v.t[2]));
+                *v = Vx { p: r.apply(v.p), n: turn(v.n), t: [t.x, t.y, t.z, v.t[3]], uv: v.uv };
+            });
+        }
+        let sh = Shadow::build(&tris, self.c, self.radius, self.l);
+        let near = self.radius * 1e-3;
+        if tris.iter().any(|t| t.v.iter().any(|v| (v.p - cam.eye).dot(cam.fwd) < near)) {
+            tris = tris.iter().flat_map(|t| clip(t, &cam, near)).collect();
+        }
+        let ground = if self.b.is_empty() { 0.0 } else { self.b.min.y };
+        let mut far = Vec::new();
+        let out = depth.then_some(&mut far);
+        let lt = key_light(self.model);
+        let mats = &self.model.mats;
+        let px = render_view(&tris, mats, &self.mips, &cam, &sh, self.l, (w, h), self.radius, ground, lt, out);
+        (Img { w, h, rgb: px.iter().flat_map(|c| to_srgb8(*c)).collect() }, far)
+    }
+}
+
+/// The part of a triangle in front of the camera.
+fn clip(t: &Tri, cam: &Cam, near: f32) -> Vec<Tri> {
+    let z = t.v.map(|v| (v.p - cam.eye).dot(cam.fwd) - near);
+    if z.iter().all(|z| *z >= 0.0) {
+        return vec![t.clone()];
+    }
+    let mut poly: Vec<Vx> = Vec::with_capacity(4);
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        if z[i] >= 0.0 {
+            poly.push(t.v[i]);
+        }
+        if (z[i] >= 0.0) != (z[j] >= 0.0) {
+            let k = z[i] / (z[i] - z[j]);
+            let (a, b) = (&t.v[i], &t.v[j]);
+            let mix = |x: f32, y: f32| x + (y - x) * k;
+            poly.push(Vx {
+                p: a.p.lerp(b.p, k),
+                n: a.n.lerp(b.n, k),
+                t: [mix(a.t[0], b.t[0]), mix(a.t[1], b.t[1]), mix(a.t[2], b.t[2]), a.t[3]],
+                uv: [mix(a.uv[0], b.uv[0]), mix(a.uv[1], b.uv[1])],
+            });
+        }
+    }
+    (2..poly.len()).map(|i| Tri { v: [poly[0], poly[i - 1], poly[i]], mat: t.mat }).collect()
 }
 
 /// Render the 2×2 preview, `size`×`size` pixels in total.
@@ -743,7 +890,7 @@ pub fn preview_env(model: &Model, texs: &[Option<Tex>], size: usize, env: Option
     let texs = &mips[..];
     let views: Vec<Vec<V3>> = cams
         .par_iter()
-        .map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, half, radius, ground_y, lt))
+        .map(|cam| render_view(&tris, &model.mats, texs, cam, &sh, l, (half, half), radius, ground_y, lt, None))
         .collect();
     let mut img = vec![0u8; size * size * 3];
     for (vi, v) in views.iter().enumerate() {

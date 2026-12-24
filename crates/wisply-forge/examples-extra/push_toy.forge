@@ -1,0 +1,37 @@
+# winged horse on wheels, 0.3 long: it rolls, the legs trot and the wings flap
+model push_toy
+part board mat=pine
+  box 0.11 0.015 0.3 at 0 0.045 0 round 0.005
+def axle z
+  part axle mat=steel_brushed
+    cyl 0.004 0.15 at 0 0.03 z rot 0 0 90
+  part wheels parent=axle mat=paint(red)
+    cyl 0.03 0.014 at 0.066 0.03 z rot 0 0 90 round 0.003 mirror x
+    - cyl 0.006 0.2 at 0 0.046 z rot 0 0 90 rep 2 0 -0.032 0
+  joint axle spin axis=x turns=2 secs=1.2
+axle 0.1
+axle -0.1
+part pole mat=brass
+  cyl 0.005 0.1 at 0 0.1 0
+part horse mat=paint(#f2ead8) ~0.012
+  capsule 0.034 0.17 at 0 0.165 0 rot 90 0 0
+  capsule 0.02 0.12 at 0 0.215 0.082 rot 35 0 0
+  capsule 0.017 0.075 at 0 0.255 0.122 rot 115 0 0
+  cone 0.008 0.002 0.025 at 0.01 0.28 0.105 mirror x
+part hair parent=horse mat=paint(red)
+  capsule 0.009 0.09 at 0 0.15 -0.1 rot 25 0 0
+  box 0.008 0.1 0.03 at 0 0.228 0.064 rot 35 0 0 round 0.003
+def leg x z s
+  part leg parent=horse mat=paint(#f2ead8)
+    capsule 0.011 0.09 at x 0.105 z
+  joint leg hinge axis=x at=x,0.145,z by=s*24*sin(360*t)
+leg 0.026 0.055 1
+leg -0.026 0.055 -1
+leg 0.026 -0.055 -1
+leg -0.026 -0.055 1
+def wing s
+  part wing parent=horse mat=lacquer_black
+    ext "poly 0,0.03 0,-0.03 s*0.1,-0.06 s*0.13,-0.03" 0.006 at s*0.028 0.19 0 rot 90 0 s*25
+  joint wing hinge axis=z at=s*0.028,0.19,0 by=s*25*sin(720*t)
+wing 1
+wing -1
