@@ -65,6 +65,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   `{}`. Now the engine itself says whether a `return` stands alone.
 - `wisply wait 2` and `--timeout 30` mean seconds. A bare number below 100 was read as milliseconds, so the step after it
   came too early. `jobs`, `skills`, `logs`, `history` and `cost` run the command that is meant.
+- `credits`, `lean` and `tokens` take the date and size of the chats from the folder listing instead of opening each of
+  the thousands of files. `lean` no longer copies its whole cache in memory, and `tokens` writes its own only after a change.
 - `wisply help` names `read <url>` and `code`. Both were missing there, `wisply read --help` only told of app windows, and
   `wisply code --help` listed the ten commands of the group with that name.
 - `wisply help tokens`, `help frames`, `help do` and 16 more answer in a line or two. They had no row in the help and

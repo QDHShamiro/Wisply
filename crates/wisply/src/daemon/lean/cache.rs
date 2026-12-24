@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use serde_json::{Map, Value, json};
 
@@ -114,21 +113,19 @@ fn decode(v: &Value) -> Option<Session> {
     })
 }
 
-pub fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = fs::metadata(path).ok()?;
-    let secs = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    Some((secs, meta.len()))
-}
-
 impl Cache {
     pub fn open(dir: Option<&Path>) -> Self {
         let path = dir.map(|d| d.join(FILE));
         let stored = path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|t| serde_json::from_str::<Map<String, Value>>(&t).ok())
             .filter(|v| v.get("version").and_then(Value::as_u64) == Some(VERSION));
-        let entries = stored.and_then(|v| v.get("files").and_then(Value::as_object).cloned()).unwrap_or_default();
+        // The file has megabytes: its entries are moved out, not copied.
+        let entries = match stored.and_then(|mut v| v.remove("files")) {
+            Some(Value::Object(files)) => files,
+            _ => Map::new(),
+        };
         Cache { path, entries, dirty: false }
     }
 
@@ -163,6 +160,10 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stamp(path: &Path) -> Option<Stamp> {
+        wisply_core::stamp_of(&fs::metadata(path).ok()?)
+    }
 
     #[test]
     fn a_session_survives_the_cache_and_a_changed_file_is_read_again() {

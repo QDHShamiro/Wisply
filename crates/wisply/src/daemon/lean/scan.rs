@@ -1,15 +1,15 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use serde_json::Value;
-use wisply_core::stamp_secs;
+use wisply_core::{entry_meta, stamp_of, stamp_secs};
 use wisply_memory::{raw_rows, side_row};
 
-use super::cache::{self, Cache, Stamp};
+use super::cache::{Cache, Stamp};
 
 pub const WINDOW_DAYS: u64 = 14;
 pub const DAY: u64 = 86_400;
@@ -408,34 +408,34 @@ pub fn read_file(path: &Path) -> Session {
     reader.session
 }
 
-fn transcripts(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+/// The transcript behind an entry of a folder and its stamp, none when it is something else.
+fn dated(entry: &DirEntry) -> Option<(PathBuf, Stamp)> {
+    let path = entry.path();
+    let ours = path.extension().is_some_and(|e| e == "jsonl");
+    ours.then(|| entry_meta(entry).as_ref().and_then(stamp_of)).flatten().map(|stamp| (path, stamp))
+}
+
+fn transcripts(dir: &Path, depth: usize, found: &mut Vec<(PathBuf, Stamp)>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "jsonl") {
-            found.push(path);
-        } else if depth > 0 {
-            transcripts(&path, depth - 1, found);
+        match dated(&entry) {
+            Some(one) => found.push(one),
+            None if depth > 0 => transcripts(&entry.path(), depth - 1, found),
+            None => {}
         }
     }
 }
 
 fn recent(claude: &Path, now: u64, days: u64) -> Vec<(PathBuf, Stamp)> {
-    let mut paths = Vec::new();
+    let mut files = Vec::new();
     for dir in fs::read_dir(claude.join("projects")).into_iter().flatten().flatten() {
         for entry in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "jsonl") {
-                paths.push(path);
-            } else {
-                transcripts(&path.join(HELPERS), HELPER_DEPTH, &mut paths);
+            match dated(&entry) {
+                Some(one) => files.push(one),
+                None => transcripts(&entry.path().join(HELPERS), HELPER_DEPTH, &mut files),
             }
         }
     }
-    let mut files: Vec<(PathBuf, Stamp)> = paths
-        .into_iter()
-        .filter_map(|path| cache::stamp(&path).map(|stamp| (path, stamp)))
-        .filter(|(_, stamp)| now.saturating_sub(stamp.0) <= days * DAY)
-        .collect();
+    files.retain(|(_, stamp)| now.saturating_sub(stamp.0) <= days * DAY);
     files.sort_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| a.0.cmp(&b.0)));
     files
 }
@@ -658,7 +658,7 @@ pub mod tests {
         )
         .unwrap();
         fs::write(flow.join("journal.jsonl"), "{}").unwrap();
-        let now = cache::stamp(&project.join("one.jsonl")).unwrap().0;
+        let now = stamp_of(&fs::metadata(project.join("one.jsonl")).unwrap()).unwrap().0;
         for _ in 0..2 {
             let found = scan(&root, Some(&root.join("cache")), now);
             assert_eq!(found.len(), 2);
