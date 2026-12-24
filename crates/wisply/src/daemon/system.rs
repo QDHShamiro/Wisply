@@ -61,6 +61,7 @@ browser browser [status] | browser show | browser hide | browser use auto|wisply
         bench browsers (own browser against your other one: memory, speed, same results on 10 pages)
 system  status   channels   stop   abort   config [key value]   log [n] | log stats [n]   version
         wait ci [--pr N|--branch B|--sha S] [--repo o/r] [--timeout 30m] (one green/red line)   wait until \"<command>\" [--every 5s --timeout 10m]
+        archive | archive find \"<words>\" | archive get <n> (every chat, code run and saved output, packed small, kept for good with passwords masked; archive sync, archive move <folder>, config archive off)
         more <ref> (a squeezed tool output in full, --lines a-b, --grep \"word|other\")
         squeeze <file> | <command> 2>&1 | wisply squeeze (keeps the lines of a long output that matter, the rest goes to a file)
         peek <file|folder> ... [--head 10] [--outline] (size, lines and read advice for many files in one call, before reading them)
@@ -299,6 +300,8 @@ pub fn help(name: Option<&str>) -> Result<String, Fail> {
     }
     let text = if name == "codemode" {
         crate::codemode::HELP.trim_end().into()
+    } else if name == "archive" {
+        crate::archive::HELP.into()
     } else if INTERNAL.contains(&name) {
         format!(
             "{name} is started by Wisply itself (daemon, browser host, voice, launcher); there is nothing to run by hand"

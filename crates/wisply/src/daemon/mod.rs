@@ -304,6 +304,7 @@ pub fn serve() -> ExitCode {
     relay::start(&d);
     web::rest_windowless(&d);
     servers::start(d.home.clone());
+    crate::archive::start(d.home.clone(), || !game::running().is_empty());
     skillsync::start(d.home.clone());
     memory::smart::start(d.home.clone());
     start_update(&d);
@@ -367,6 +368,13 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     // Not a command of anyone: it comes every few seconds and must not keep the daemon looking busy.
     if name == "statusline" && fast {
         let line = crate::statusline::drawn(&d.home, &msg.argv[1..]);
+        let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
+        let _ = link.send(&reply.encode());
+        return;
+    }
+    // The hook that waits for an answer from the phone, for hours if need be: it does not keep the daemon busy either.
+    if name == "hook" && fast && msg.argv.get(1).is_some_and(|w| w.starts_with("permission-")) {
+        let line = agents::permit(&d.home, &msg.argv[1..]);
         let reply = Reply { code: i32::from(line.is_none()), image: String::new(), out: line.unwrap_or_default() };
         let _ = link.send(&reply.encode());
         return;

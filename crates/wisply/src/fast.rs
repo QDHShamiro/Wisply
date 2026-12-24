@@ -29,6 +29,8 @@ mod kept;
 mod more;
 #[path = "peek.rs"]
 mod peek;
+#[path = "permit.rs"]
+mod permit;
 #[path = "prewarn.rs"]
 mod prewarn;
 #[path = "progress.rs"]
@@ -61,6 +63,7 @@ const BUSY_LIMIT: Duration = Duration::from_secs(12);
 const CHILD_POLL: Duration = Duration::from_millis(10);
 const HOOK_WORDS: &[&str] = &["hook", "suggest", "done"];
 const LOCAL: &[&str] = &[
+    "archive",
     "update",
     "setup",
     "install",
@@ -152,6 +155,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let home = wisply_proto::home();
+    if first == "hook" && raw.get(1).is_some_and(|a| a == "permission") {
+        return permit::run(&home);
+    }
     if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
         return status_line(&home, &raw);
     }
