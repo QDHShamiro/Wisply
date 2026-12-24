@@ -518,7 +518,7 @@ export const T = {
   memory: {
     title: "Memory",
     sub: "Everything Wisply knows: what you told it, what it learned, your vault, Claude memory and sessions",
-    shelves: { "": "All", user: "Remembered", session: "Learned", vault: "Vault", claude: "Claude memory", sessions: "Sessions" } as Record<string, string>,
+    shelves: { "": "All", user: "Remembered", session: "Learned", vault: "Vault", claude: "Claude memory", sessions: "Sessions", import: "Imported", pyramid: "Answers" } as Record<string, string>,
     find: "Filter…",
     allProjects: "All projects",
     allGroups: "All groups",

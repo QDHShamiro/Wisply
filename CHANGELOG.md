@@ -68,6 +68,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   the others.
 - The bars on "Speed and errors" show what the table is sorted by. They always showed the time, also under "Most used" and
   "Most tokens". On "Settings" the short names stand below their setting again.
+- The side bar of the window shows all 13 pages at once in a window of normal size. Five were below its edge, "Settings" too.
+  On "To-dos" a long status stays in its column and the times stay in one line.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 

@@ -55,7 +55,7 @@ export function rowsOf(data: ListData, tab: ListTab): Entry[] {
 export function statusPill(e: Entry): HTMLElement {
   const label = T.list.statuses[e.status] ?? e.status;
   const extra = e.status === "doing" && e.who ? ` · ${e.who}` : e.status === "waiting" && e.wait ? ` · ${T.list.waitShort[e.wait] ?? e.wait}` : "";
-  return h("span", { class: `pill st-${e.status}` }, label + extra);
+  return h("span", { class: `pill st-${e.status}`, title: extra ? label + extra : "" }, label + extra);
 }
 
 export function prioPill(e: Entry): HTMLElement {
@@ -82,9 +82,9 @@ function row(c: Ctx, e: Entry): HTMLElement {
     { class: `entry-row todo ${e.status} k-${e.kind}`, tabindex: "0", onclick: () => c.open(e.id), onkeydown: (k: Event) => (k as KeyboardEvent).key === "Enter" && c.open(e.id) },
     box,
     h("div", { class: "grow" }, h("div", { class: "task ellipsis" }, e.task), sub ? h("div", { class: "faint small ellipsis" }, sub) : null),
-    h("span", { class: `kind-tag k-${e.kind}` }, T.list.kinds[e.kind] ?? e.kind),
+    h("span", {}, h("span", { class: `kind-tag k-${e.kind}` }, T.list.kinds[e.kind] ?? e.kind)),
     prioPill(e),
-    statusPill(e),
+    h("span", {}, statusPill(e)),
     h("span", { class: "where ellipsis" }, where(e)),
     h("span", { class: "when" }, T.ago(ago(e.updated))),
   );

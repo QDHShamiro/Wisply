@@ -13,6 +13,8 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .work { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 6px; font-size: 12.5px; }
 .work .label { color: var(--muted); font-weight: 500; margin-right: 2px; }
 .work .run { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; padding: 3px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.work .run > * { flex: none; white-space: nowrap; }
+.work .run .ellipsis { flex: 0 1 auto; min-width: 0; }
 .work .run b { color: var(--text); font-weight: 600; }
 .work .run .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
 .work .run.working .dot, .work .run.running .dot { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
@@ -28,6 +30,8 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .entry-row > :nth-child(5) { width: 128px; flex: none; }
 .entry-row > :nth-child(6) { width: 150px; flex: none; color: var(--muted); font-size: 12.5px; }
 .entry-row > :nth-child(7) { width: 78px; flex: none; text-align: right; }
+.entry-row > :nth-child(3), .entry-row > :nth-child(5) { display: flex; align-items: center; }
+.entry-row.thead > :nth-child(6) { color: inherit; font-size: inherit; }
 .entry-row .when { color: var(--faint); font-size: 12.5px; white-space: nowrap; }
 .entry-row .task { color: var(--text); }
 .entry-row .acts { flex: none; }
@@ -95,7 +99,8 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .history li.undone { opacity: 0.5; text-decoration: line-through; }
 .history s { color: var(--faint); }
 
-.shelves { margin: 4px 0 12px; }
+.shelves { margin: 10px 0 12px; }
+.shelves + .row { margin-bottom: 10px; }
 .shelves .chip { border: 1px solid transparent; cursor: pointer; padding: 4px 11px; }
 .shelves .chip:hover { color: var(--text); }
 .shelves .chip.on { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
