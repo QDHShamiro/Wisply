@@ -20,7 +20,7 @@ const USAGE: &str =
        wisply-forge stdin [-o ...] [--png ...] [--json]   (source on stdin)
        wisply-forge info file.glb|step
        wisply-forge doctor file.glb|obj [--fix -o out.glb|fbx]   (scale, holes, normals, UVs, materials ...)
-       wisply-forge mats | morphs";
+       wisply-forge grammar | mats | morphs";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,6 +48,10 @@ fn main() -> ExitCode {
         },
         "cutout" => cutout(&args[1..]),
         "doctor" => doctor(&args[1..]),
+        "grammar" => {
+            print!("{}", include_str!("../grammar.md"));
+            ExitCode::SUCCESS
+        }
         "mats" => {
             for p in wisply_forge::material::PRESETS {
                 println!("{} - {}", p.name, p.desc);
