@@ -174,7 +174,7 @@ impl Kept {
     /// Gives it to the daemon; nobody has to wait for the note then.
     fn hand_over(&self, home: &Path) {
         let line = serde_json::to_string(self).unwrap_or_default();
-        if !matches!(crate::client::ask(home, &[KEEP, &line]), Ok((0, _))) {
+        if !crate::client::tell(home, &[KEEP, &line]) {
             self.keep(home, NOTE_WAIT.1);
         }
     }

@@ -115,8 +115,8 @@ fn to_judge(brief: &str, answers: [&str; 2], doubts: &[Option<String>; 2], code:
     format!("{brief}\n\nThe first helper said:\n{one}\n\nThe second helper said:\n{two}{doubts}{code}")
 }
 
-fn find(quest: &Quest, words: bool) -> Reply {
-    let Some(talked) = ask::converse(quest, words)? else { return Ok(None) };
+fn find(quest: &Quest) -> Reply {
+    let Some(talked) = ask::converse(quest)? else { return Ok(None) };
     let said = check::verify(&talked.answer, &quest.place.root, Some(&talked.search));
     let guessed = talked.search.unread(&said.answer);
     Ok(Some(Box::new(Found { said, talked, guessed })))
@@ -130,11 +130,9 @@ enum News {
 
 /// Starts both helpers. Nobody waits for the one that is not needed, so their threads stand on their own.
 fn both(quest: &Arc<Quest>, tell: &mpsc::Sender<News>) {
-    // Only to measure: one of them without the round for other words.
-    let direct = std::env::var_os("WISPLY_SCOUT_DIRECT").is_some();
-    for words in [true, !direct] {
+    for _ in 0..2 {
         let (quest, tell) = (Arc::clone(quest), tell.clone());
-        thread::spawn(move || tell.send(News::Answer(find(&quest, words))).is_ok());
+        thread::spawn(move || tell.send(News::Answer(find(&quest))).is_ok());
     }
 }
 

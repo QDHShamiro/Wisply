@@ -51,9 +51,6 @@ const WORDS_FIRST: &str = "First you get the question and say it in other words,
 message has the question, the files, the first hits of a plain word search, the functions that hold the words you \
 expect in the code, and what a code map finds closest in meaning: the code of its best places and the names of more. \
 All of it can be wrong or incomplete; a name or a file that fits the question is worth a look.";
-const CODE_FIRST: &str = "You get the question, the files, the first hits of a plain word search and what a code map \
-finds closest in meaning: the code of its best places and the names of more. All of it can be wrong or incomplete; a \
-name or a file that fits the question is worth a look.";
 const ANSWERS_FIRST: &str = "You get the question, the names of what a plain word search and a code map find for it, \
 and the answers of two helpers that saw the code of this and more, with the code of their places. They differ, one of \
 them guessed, or a check doubts them: either can be right, and both can be wrong or have read the question in another \
@@ -247,8 +244,6 @@ pub(super) fn feed<W: Write + Send + 'static>(mut pipe: W, question: String) -> 
 enum Way {
     /// Says the question in other words first, then finds the places.
     Words,
-    /// Finds the places at once.
-    Code,
     /// Finds them with the answers of two others before it.
     Judge,
     /// Says whether an answer fits its question.
@@ -258,7 +253,7 @@ enum Way {
 impl Way {
     fn role(self) -> Role {
         match self {
-            Self::Words | Self::Code => Role::Talk,
+            Self::Words => Role::Talk,
             Self::Judge => Role::Judge,
             Self::Check => Role::Check,
         }
@@ -268,7 +263,6 @@ impl Way {
     fn opens(self, text: &str) -> String {
         let (first, when) = match self {
             Self::Words => (WORDS_FIRST, SOON),
-            Self::Code => (CODE_FIRST, SOON),
             Self::Judge => (ANSWERS_FIRST, SURE),
             Self::Check => return format!("{CHECK}\n\n{text}"),
         };
@@ -594,14 +588,12 @@ pub(super) struct Talked {
     pub brief: String,
 }
 
-/// Lets a helper without tools find the places. With `words` it first says the question in other words, while the search
-/// and the code map look for its own; the other way is a second faster. `Ok(None)` when it gave no answer that way and
-/// should search by itself.
-pub(super) fn converse(quest: &Quest, words: bool) -> Result<Option<Talked>, String> {
+/// Lets a helper without tools find the places. First it says the question in other words, while the search and the
+/// code map look for its own. `Ok(None)` when it gave no answer that way and should search by itself.
+pub(super) fn converse(quest: &Quest) -> Result<Option<Talked>, String> {
     let place = &quest.place;
-    let way = if words { Way::Words } else { Way::Code };
     // It may take a moment to start, and the files are listed meanwhile.
-    let mut live = start(quest, way)?;
+    let mut live = start(quest, Way::Words)?;
     let (Some(mut search), Some(input)) = (quest.search(), live.input.take()) else {
         live.body.stop();
         return Ok(None);
@@ -614,16 +606,13 @@ pub(super) fn converse(quest: &Quest, words: bool) -> Result<Option<Talked>, Str
             let _ = tell.send(found.clone());
             found
         });
-        if words {
-            let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
-            let ask = in_other_words(&quest.question, &search.languages(), &search.intro(), &names);
-            let _ = input.send(message(&way.opens(&ask)));
-        }
+        let names = names_of(&early.recv_timeout(NAMES_WAIT).unwrap_or_default(), &place.within);
+        let ask = in_other_words(&quest.question, &search.languages(), &search.intro(), &names);
+        let _ = input.send(message(&Way::Words.opens(&ask)));
         first.join().unwrap_or_default()
     });
     let mut brief = String::new();
-    let said = if words { reply(&live.told, quest.until) } else { Ok(String::new()) };
-    let told = said.and_then(|said| {
+    let told = reply(&live.told, quest.until).and_then(|said| {
         let by = flash::until_after(&first);
         let mut near = vec![first];
         let written = thread::scope(|s| {
@@ -637,8 +626,7 @@ pub(super) fn converse(quest: &Quest, words: bool) -> Result<Option<Talked>, Str
         let hits = search.first(quest.hits(), known);
         let map = mapped(&mut search, near, &place.within, MAP_CODE.0);
         let written = search.written(&written);
-        let full = opening(&quest.question, &search.names(), &hits, &written, &map);
-        let _ = input.send(message(&if words { full } else { way.opens(&full) }));
+        let _ = input.send(message(&opening(&quest.question, &search.names(), &hits, &written, &map)));
         brief = opening(&quest.question, "", &by_name(&hits), &written, &by_name(&map));
         talk(
             &mut |lines| look(&mut search, lines, &place.within, |w| quest.near_to(w)),
@@ -836,7 +824,6 @@ mod tests {
             "{words}"
         );
         assert!(words.contains("reply with LOOK: and 4 to 12 lines") && words.contains("say it in other words"));
-        assert!(!Way::Code.opens("q").contains("say it in other words"));
         assert!(Way::Judge.opens("q").contains("the answers of two helpers") && !Way::Judge.opens("q").contains(SOON));
         assert!(Way::Check.opens("q").ends_with("at most 10 words why\n\nq"));
     }

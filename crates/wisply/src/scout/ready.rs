@@ -128,7 +128,7 @@ pub(super) fn give_back(home: &Path, ids: &[u64]) {
     }
     let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
     let words = ["helper", "drop"].into_iter().chain(ids.iter().map(String::as_str));
-    let _ = crate::client::ask(home, &words.collect::<Vec<_>>());
+    crate::client::tell(home, &words.collect::<Vec<_>>());
 }
 
 struct Helper {
