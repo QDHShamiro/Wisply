@@ -533,7 +533,7 @@ fn behind(
 /// Where a ray from the camera meets the drawn floor.
 fn floor_at(w: &World, cam: &Cam, rd: V3) -> Option<(f32, f32)> {
     let floor = w.ground?;
-    (rd.y < -1e-4 && cam.eye.y > floor).then(|| (floor, (floor - cam.eye.y) / rd.y))
+    (rd.y < -1e-4 && cam.eye.y > floor).then_some((floor, (floor - cam.eye.y) / rd.y))
 }
 
 /// The solid picture at one moment. `before`: camera and corners when the shutter opened.
