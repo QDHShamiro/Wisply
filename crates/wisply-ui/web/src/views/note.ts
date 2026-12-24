@@ -165,7 +165,7 @@ export async function note(view: HTMLElement, spec: { id?: number; title?: strin
       { class: "page" },
       h(
         "div",
-        { class: "note" },
+        { class: "note-page" },
         h(
           "div",
           {},

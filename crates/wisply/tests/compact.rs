@@ -162,6 +162,13 @@ fn what_the_stop_hook_noted_is_in_the_handoff_after_the_compact() {
     assert!(after.contains("Goal: Move the export job to the new queue"), "{after}");
     assert!(after.contains("Which queue? -> a new worker queue"), "{after}");
     assert!(after.contains("Pull requests:\n  - https://github.com/o/r/pull/12"), "{after}");
+    let opened = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2",
+        "content": "https://github.com/o/r/pull/13\n"}]}});
+    append(&path, &[opened]);
+    assert_eq!(home.run(&["hook", "compact", &hook_data(&path, json!({"trigger": "auto"}))]), (0, String::new()));
+    let (_, second) = home.run(&["hook", "start", &hook_data(&path, json!({"source": "compact"}))]);
+    assert!(second.contains("Pull requests:\n  - https://github.com/o/r/pull/13"), "{second}");
+    assert!(!second.contains("/pull/12") && !second.contains("Changed files:"), "{second}");
 }
 
 #[test]

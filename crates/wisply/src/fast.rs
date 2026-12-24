@@ -380,7 +380,8 @@ fn status_line(home: &Path, raw: &[String]) -> ExitCode {
 
 fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
     let token = wisply_proto::key_token(home)?;
-    let argv = ["statusline".to_string(), input.replace('\0', " ")];
+    let columns = env::var("COLUMNS").unwrap_or_default().replace('\0', " ");
+    let argv = ["statusline".to_string(), input.replace('\0', " "), columns];
     let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
     let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
     let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };

@@ -96,6 +96,36 @@ pub fn running() -> String {
     sys::running()
 }
 
+/// The game that what the user asks for makes room for. A film is none: it leaves the processor free, and next to
+/// one a big project was read on a single thread in the background while somebody waited.
+pub fn playing() -> String {
+    game_in(running())
+}
+
+fn game_in(found: String) -> String {
+    if is_film(&found) { String::new() } else { found }
+}
+
+/// Puts this thread behind everything else on the computer, for its processors and its disks.
+pub fn behind() {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const THREAD_MODE_BACKGROUND_BEGIN: i32 = 0x0001_0000;
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    }
+}
+
+/// For a scan on one thread of its own: with a game running it goes on, but behind the game.
+pub fn yield_to_game() {
+    if !playing().is_empty() {
+        behind();
+    }
+}
+
 #[cfg(windows)]
 mod sys {
     use std::os::windows::io::RawHandle;
@@ -302,5 +332,8 @@ mod tests {
         assert!(!is_film("fullscreen"));
         assert!(!is_film(MINECRAFT));
         assert!(!is_film(""));
+        assert_eq!(game_in("fullscreen brave.exe".into()), "");
+        assert_eq!(game_in("fullscreen hades.exe".into()), "fullscreen hades.exe");
+        assert_eq!(game_in(MINECRAFT.into()), MINECRAFT);
     }
 }

@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use wisply_core::local_to_utc;
+use wisply_core::{entry_meta, local_to_utc, stamp_of};
 
 use super::num::date_of;
 
@@ -219,30 +219,25 @@ fn parse_all(paths: &[&Path], misses: &[usize]) -> Vec<(usize, Option<Vec<Req>>)
 
 pub fn load(home: &Path, first_day: i64) -> Vec<Vec<Req>> {
     let cache_file = home.join(CACHE);
-    let cache: Map<String, Value> = fs::read_to_string(&cache_file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let cache: Map<String, Value> =
+        fs::read_to_string(&cache_file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let first = local_to_utc(first_day * DAY_S);
     let start = iso(first);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let keep_from = now - KEEP_DAYS * DAY_S;
-    let mut paths: Vec<PathBuf> = fs::read_dir(claude_home().join("projects"))
+    let mut paths: Vec<(PathBuf, (u64, u64))> = fs::read_dir(claude_home().join("projects"))
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|d| d.path().is_dir())
-        .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten().map(|f| f.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.is_file())
+        .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .filter(|f| f.path().extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|f| Some((f.path(), stamp_of(&entry_meta(&f).filter(fs::Metadata::is_file)?)?)))
         .collect();
     paths.sort();
     let (mut fresh, mut sessions, mut items) = (Map::new(), Vec::new(), Vec::new());
-    for path in paths {
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        let mtime =
-            meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-        let (key, sig) = (path.display().to_string(), format!("{FORMAT}:{}:{mtime}", meta.len()));
+    for (path, (secs, len)) in paths {
+        let mtime = secs as i64;
+        let (key, sig) = (path.display().to_string(), format!("{FORMAT}:{len}:{mtime}"));
         let hit = cache.get(&key);
         if mtime < first {
             if let Some(h) = hit.filter(|_| mtime >= keep_from) {
@@ -267,6 +262,8 @@ pub fn load(home: &Path, first_day: i64) -> Vec<Vec<Req>> {
             sessions.push(kept);
         }
     }
-    let _ = fs::write(&cache_file, Value::Object(fresh).to_string());
+    if fresh != cache {
+        let _ = fs::write(&cache_file, Value::Object(fresh).to_string());
+    }
     sessions
 }

@@ -149,12 +149,12 @@ fn a_typed_build_task_is_locked_agreed_checked_and_praised() {
     assert!(research.starts_with("prompt pyramid research for \"coffee shop landing page\":"), "{research}");
     assert!(research.contains(&format!("#{example}")), "{research}");
     let agreed = home.say(&["pyramid", "ok", "More preorders | a preorder button on every page | Stripe"]);
-    assert!(agreed.contains("edits open once you looked at the code"), "{agreed}");
+    assert!(agreed.contains("edits are open, run the check before you finish"), "{agreed}");
+    assert_eq!(decision(&home.hook(event("PreToolUse", write_at(&page)))), "", "the agreement alone opens the edits");
     home.hook(event(
         "PostToolUse",
         json!({"tool_name": "Glob", "tool_input": {"pattern": "*.html"}, "tool_response": {}}),
     ));
-    assert_eq!(decision(&home.hook(event("PreToolUse", write_at(&page)))), "");
     let state = home.say(&["pyramid"]);
     assert!(state.contains("goal: More preorders | check: a preorder button on every page"), "{state}");
     assert!(state.contains("researched yes | user answered yes | files changed 0"), "{state}");

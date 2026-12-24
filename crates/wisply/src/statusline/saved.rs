@@ -154,12 +154,7 @@ fn load(home: &Path) -> Seen {
 fn save(home: &Path, seen: &Seen) {
     let sids: Map<String, Value> =
         seen.sids.iter().map(|(k, t)| (k.clone(), json!([t.chars, t.steps, t.last]))).collect();
-    let path = file(home);
-    let tmp = super::cache::temp_of(&path);
-    let text = json!({"at": seen.at, "head": seen.head, "sids": sids}).to_string();
-    let _ = fs::create_dir_all(config::dir(home))
-        .and_then(|()| fs::write(&tmp, text))
-        .and_then(|()| fs::rename(&tmp, &path));
+    let _ = wisply_core::note(file(home), json!({"at": seen.at, "head": seen.head, "sids": sids}).to_string());
 }
 
 #[cfg(test)]

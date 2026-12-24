@@ -1,4 +1,5 @@
 use std::fs;
+use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -137,6 +138,28 @@ pub fn next_step_check(d: &Daemon, base: &str, safari: bool) -> (bool, String) {
     ])
 }
 
+/// Nothing listens at this address any more: the tab made for it closes again and the one before stays in use.
+pub fn refused_check(d: &Daemon, base: &str) -> (bool, String) {
+    let Ok(gone) = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()) else {
+        return (false, "no free port".into());
+    };
+    let gone = gone.to_string();
+    let mut c = Ctx::scratch("selftest-refused", "Wisply selftest r");
+    run(d, &mut c, &["open", &format!("{base}second")]);
+    let (said, failed) = once(d, &mut c, &argv(&["open", &format!("http://{gone}/"), "--new"]));
+    let tabs = run(d, &mut c, &["tabs"]);
+    let here = run(d, &mut c, &["snap", "--force"]);
+    run(d, &mut c, &["done"]);
+    if !failed {
+        return (true, format!("this browser opens its own error page: {}", said.lines().next().unwrap_or("")));
+    }
+    verdict(&[
+        ("said", said.contains("load failed") && said.contains("commands still go to t"), said.clone()),
+        ("closed", !tabs.contains(&gone) && !tabs.contains("chrome-error:"), tabs),
+        ("here", here.contains("Second"), here),
+    ])
+}
+
 /// The clock on this page never stops. A click must show what it added without the full wait for a calm page.
 pub fn moving_check(d: &Daemon, base: &str) -> (bool, String) {
     let mut c = Ctx::scratch("selftest-moving", "Wisply selftest m");
@@ -227,6 +250,7 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("unknown tab alias", &["tab", "t9999"], |o, e| e && o.contains("no tab t9999"));
     r.step("viewport 390x844", &["viewport", "390x844"], |o, e| !e && o.contains("(viewport 390x844"));
     r.step("viewport applied", &["js", "innerWidth"], |o, _| o.trim() == "390");
+    r.step("viewport says its size", &["viewport"], |o, e| !e && o.starts_with("390x"));
     r.step("viewport reset", &["viewport", "reset"], ok);
     r.step("viewport restored", &["js", "innerWidth"], |o, _| {
         let o = o.trim();
@@ -305,6 +329,11 @@ pub fn browser(r: &mut Run, srv: &Server, decoy: &str) {
     r.step("js with const again", &["js", "const v = 2; v * 3"], |o, _| o.trim() == "6");
     r.step("js with await and const", &["js", "const r = await Promise.resolve(21); r * 2"], |o, _| o.trim() == "42");
     r.step("js await expression", &["js", "await Promise.resolve('ok')"], |o, _| o.trim() == "ok");
+    r.step("js as a function", &["js", "(() => { const v = 5; return v; })()"], |o, _| o.trim() == "5");
+    r.step("js as an async function", &["js", "(async () => { return await 6; })()"], |o, _| o.trim() == "6");
+    r.step("js with its own return", &["js", "const v = await 3; return [v].map((x) => { return x + 4; })"], |o, _| {
+        o.trim() == "[7]"
+    });
     r.step("fetch json-less", &["fetch", &at("frame")], |o, e| !e && o.contains("200"));
     r.step("snap iframe", &["snap", "--frame", "127.0.0.1"], |o, e| !e && o.contains("Frame button"));
     other_site_frame(r);
@@ -440,6 +469,7 @@ fn strict_page(r: &mut Run, url: &str) {
     r.step("js sees the page's variables there", &["js", "pageVar.list.map(x => x * 2)"], |o, _| o.trim() == "[2,4,6]");
     r.step("js statements there", &["js", "const v = 2; v * 3"], |o, _| o.trim() == "6");
     r.step("js await there", &["js", "await Promise.resolve(5)"], |o, _| o.trim() == "5");
+    r.step("js as a function there", &["js", "(() => { const v = 5; return v; })()"], |o, _| o.trim() == "5");
     r.step("js error there names a next step", &["js", "throw new Error('boom')"], |o, e| {
         e && o.contains("Error: boom") && o.contains(" -> try: ")
     });

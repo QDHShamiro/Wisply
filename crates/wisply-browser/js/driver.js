@@ -721,8 +721,10 @@
     return { ok: true, prevented: !go };
   }
 
+  // What the engines say to a return outside of every function. They read all of the code first, so nothing ran yet.
+  const LOOSE = /Illegal return|return not in function|Return statements are only/;
+
   function wrap(code) {
-    if (/\breturn\b/.test(code)) return "(async()=>{" + code + "\n})()";
     if (/(^|[;{}\n])\s*(const|let|class)\s/.test(code)) return "{" + code + "\n}";
     return code;
   }
@@ -760,7 +762,15 @@
       throw new Error("__strict");
     }
     const text = String(code);
-    return said(() => (/\bawait\b/.test(text) && !/\breturn\b/.test(text) ? lastValue(text)() : (0, eval)(wrap(text))), text);
+    return said(() => {
+      if (/\bawait\b/.test(text)) return lastValue(text)();
+      try {
+        return (0, eval)(wrap(text));
+      } catch (e) {
+        if (!(e instanceof SyntaxError) || !LOOSE.test(e.message)) throw e;
+        return (0, eval)("(async()=>{" + text + "\n})()");
+      }
+    }, text);
   }
 
   // Safari takes the script itself where the page forbids eval, and hands over its promise.

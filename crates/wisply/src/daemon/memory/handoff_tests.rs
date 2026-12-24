@@ -132,6 +132,32 @@ fn a_followed_session_keeps_what_the_end_of_the_file_no_longer_shows() {
 }
 
 #[test]
+fn a_second_summary_names_only_what_came_after_the_first() {
+    let dir = folder("second");
+    let opened = |n: u32| {
+        serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1",
+            "content": format!("https://github.com/o/r/pull/{n}\n")}]}})
+        .to_string()
+    };
+    let mut rows =
+        vec![user("Port the importer to the new parser"), edit("/work/imp/a.rs"), edit("/work/imp/b.rs"), opened(7)];
+    let path = write_transcript(&dir, &rows);
+    let first = for_compact(&dir, "sess-9", &path, "web", |_| Vec::new());
+    assert!(first.contains("a.rs") && first.contains("b.rs") && first.contains("/pull/7"), "{first}");
+    assert_eq!(for_compact(&dir, "sess-9", &path, "web", |_| Vec::new()), first, "a summary that failed took nothing");
+    ledger::handed_over(&dir, "sess-9");
+    rows.extend([edit("/work/imp/b.rs"), edit("/work/imp/c.rs"), opened(8)]);
+    fs::write(&path, rows.join("\n") + "\n").unwrap();
+    let second = for_compact(&dir, "sess-9", &path, "web", |_| Vec::new());
+    assert!(second.contains("Changed files:\n  - /work/imp/b.rs\n  - /work/imp/c.rs"), "{second}");
+    assert!(second.contains("/pull/8") && !second.contains("a.rs") && !second.contains("/pull/7"), "{second}");
+    save_cleared(&dir, "C:/work/imp", "sess-9", &path);
+    let cleared = take_cleared(&dir, "C:/work/imp").unwrap();
+    assert!(cleared.contains("a.rs") && cleared.contains("/pull/7") && cleared.contains("/pull/8"), "{cleared}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn outside_a_project_the_touched_files_name_it_and_the_goal_comes_from_the_words() {
     let dir = folder("proj");
     let shop = dir.join("shop");

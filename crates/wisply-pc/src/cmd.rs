@@ -31,7 +31,7 @@ impl Pc {
         self.cfg = Config::load(&self.home);
         let rest = &args[args.len().min(1)..];
         match args.first().map(|a| a.to_lowercase()).as_deref().unwrap_or("") {
-            "" | "check" => Ok(self.check()),
+            "" | "check" | "status" => Ok(self.check()),
             "fix" => self.fix(rest),
             "clean" => Ok(self.clean(rest.iter().any(|a| a == "--dry"))),
             "startup" => self.startup(rest),

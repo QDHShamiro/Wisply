@@ -72,6 +72,11 @@ async function frames(a, tab) {
   if (!muted) await chrome.tabs.update(tabId, { muted: true }).catch(() => {});
   return T.showBriefly(tabId, async () => {
     await C.attach(tabId);
+    if (!a.ref) {
+      const found = await page(tabId, "firstMedia", [true]);
+      if (found.none) throw new Error("no video on this page -> try: wisply watch <link|file>");
+      a.ref = found.ref;
+    }
     const info = await page(tabId, "media", [a.ref, "info"]);
     if (info.gone) throw new Error(a.ref + " is gone -> try: wisply snap");
     if (info.notMedia) throw new Error(a.ref + " is not a video -> try: wisply snap -f video");
@@ -99,7 +104,7 @@ async function frames(a, tab) {
       await page(tabId, "media", [a.ref, "restore", live ? -1 : 0]).catch(() => {});
       if (!muted) await chrome.tabs.update(tabId, { muted: false }).catch(() => {});
     }
-    return { frames: out, live, duration: info.duration };
+    return { ref: a.ref, frames: out, live, duration: info.duration };
   });
 }
 
