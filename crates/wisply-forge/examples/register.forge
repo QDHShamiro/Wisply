@@ -5,7 +5,7 @@ part body mat=plastic_grey round 0.01
 part drawer mat=plastic_black round 0.004
   box 0.38 0.06 0.01 at 0 0.04 0.2
 part keys mat=plastic_white round 0.004
-  box 0.035 0.012 0.03 at -0.11 0.13 0.12 rep 4 0.045 0 0 rep 3 0 0.025 -0.05
+  box 0.035 0.014 0.03 at -0.11 0.128 0.12 rot 21.8 0 0 rep 4 0.045 0 0 rep 3 0 0.02 -0.05
 part display mat=plastic_black round 0.008
   box 0.2 0.1 0.04 at 0 0.24 -0.12 rot -15 0 0
   cyl 0.02 0.08 at 0 0.16 -0.12

@@ -4,6 +4,6 @@ part blade mat=steel_brushed
 part guard mat=brass round 0.005
   box 0.2 0.025 0.035 at 0 0.19 0
 part grip mat=leather_black
-  cyl 0.015 0.14 at 0 0.1 0
+  cyl 0.015 0.155 at 0 0.1075 0
 part pommel mat=brass
   sphere 0.024 at 0 0.022 0

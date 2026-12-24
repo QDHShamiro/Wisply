@@ -223,14 +223,34 @@ fn floating(
     }
     let n = pieces.len();
     let mut up: Vec<usize> = (0..=n).collect(); // the last one is the ground
-    for (i, p) in pieces.iter().enumerate() {
-        let b = &p.leaf.bounds;
-        // a blend swells under its pieces and moves the ground a little away from them
-        let near = tol + p.soft * 0.25;
-        let slab = Aabb { min: v3(b.min.x, ground, b.min.z), max: v3(b.max.x, ground + near, b.max.z) };
-        if b.min.y <= ground + near && (rough(p) || meet(&|q| p.dist(q), &|q: V3| q.y - ground, &slab, near)) {
-            up[i] = n;
+    // The finished mesh says what stands: its lowest corners belong to the nearest piece, however far a blend or
+    // a rough surface moved them away from it.
+    let mut from = 0;
+    while from < n {
+        let to = (from..n).find(|&i| pieces[i].part != pieces[from].part).unwrap_or(n);
+        if let Some(&node) = nodes.get(parts[pieces[from].part].name.as_str()) {
+            for q in mesh_points(model, node).filter(|q| q.y <= ground + tol) {
+                if up[from..to].iter().all(|&u| u == n) {
+                    break;
+                }
+                let mut best = (f32::MAX, from);
+                for (i, p) in pieces.iter().enumerate().take(to).skip(from) {
+                    let far = p.leaf.bounds.dist(q);
+                    if far > best.0.max(tol) {
+                        continue;
+                    }
+                    let d = p.dist(q);
+                    if d <= tol {
+                        up[i] = n;
+                    }
+                    if d < best.0 {
+                        best = (d, i);
+                    }
+                }
+                up[best.1] = n;
+            }
         }
+        from = to;
     }
     let mut order: Vec<usize> = (0..n).collect();
     let left = |i: usize| pieces[i].leaf.bounds.min.x;
