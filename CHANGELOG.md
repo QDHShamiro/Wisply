@@ -72,6 +72,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- The game mode sets a priority again when another program takes it back, up to three times. Before, a game that reset its
+  own priority at the start stayed at normal.
 - A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
   four of five guesses were ordinary words.
 - Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.
