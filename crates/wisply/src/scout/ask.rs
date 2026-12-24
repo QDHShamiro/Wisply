@@ -339,8 +339,9 @@ impl Body {
         Arc::new(Self { runs, stopped: Once::new() })
     }
 
-    /// It waits for the next message, so it is stopped before it starts to tidy up.
-    fn stop(&self) {
+    /// Ends it when it runs here. The number of one in the daemon, which has to be told.
+    fn let_go(&self) -> Option<u64> {
+        let mut there = None;
         self.stopped.call_once(|| match &self.runs {
             Runs::Here(child) => {
                 let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
@@ -350,8 +351,15 @@ impl Body {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            Runs::Ready(home, id) => ready::give_back(home, *id),
+            Runs::Ready(_, id) => there = Some(*id),
         });
+        there
+    }
+
+    fn stop(&self) {
+        if let (Some(id), Runs::Ready(home, _)) = (self.let_go(), &self.runs) {
+            ready::give_back(home, &[id]);
+        }
     }
 }
 
@@ -553,7 +561,8 @@ impl Quest {
     pub fn end(&self) -> Seen {
         let mut team = self.team.lock().unwrap_or_else(PoisonError::into_inner);
         team.over = true;
-        team.all.iter().for_each(|(body, _)| body.stop());
+        let ready: Vec<u64> = team.all.iter().filter_map(|(body, _)| body.let_go()).collect();
+        ready::give_back(&self.home, &ready);
         let seen = |one: &Mutex<Seen>| one.lock().map(|seen| seen.clone()).unwrap_or_default();
         team.all.iter().fold(Seen::default(), |all, (_, one)| sum(all, &seen(one)))
     }
@@ -664,7 +673,13 @@ pub(super) enum Verdict {
     Open,
 }
 
-/// A second look at an answer, by a helper that starts while the others still work.
+impl Verdict {
+    pub fn why(self) -> Option<String> {
+        if let Self::Doubt(why) = self { Some(why) } else { None }
+    }
+}
+
+/// A second look at an answer, by a helper of its own.
 pub(super) struct Check {
     live: Live,
     asked: bool,
@@ -702,9 +717,8 @@ fn verdict(reply: &str) -> Verdict {
     Verdict::Doubt(why.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`').trim().to_string())
 }
 
-/// Ends a helper that talked and gives its answer; nothing when it lost itself in searches.
+/// The answer of a helper that talked; nothing when it lost itself in searches. It ends with the question.
 fn finish(live: &Live, told: Result<u32, &'static str>) -> Result<Option<String>, String> {
-    live.body.stop();
     let mut seen = live.seen.lock().unwrap_or_else(PoisonError::into_inner);
     match told {
         Err("time") => Err("the claude helper ran out of time".into()),

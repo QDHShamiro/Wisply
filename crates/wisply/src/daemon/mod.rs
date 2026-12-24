@@ -377,6 +377,9 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     } else if name == "helper" {
         let (code, out) = crate::scout::ready::serve(&d.home, &msg.argv[1..]);
         Res::new(code, out)
+    } else if name == crate::scout::KEEP {
+        let (code, out) = crate::scout::keep_later(&d.home, &msg.argv[1..]);
+        Res::new(code, out)
     } else {
         let (reply, answer) = mpsc::sync_channel(1);
         let now = Instant::now();

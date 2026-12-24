@@ -17,8 +17,8 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,6 +39,8 @@ const PLAIN: &str = " makefile dockerfile justfile jenkinsfile rakefile gemfile 
 const DATA: &str = " html css scss json properties ini xml ";
 const CODE_BYTES: u64 = 1_500_000;
 const DATA_BYTES: u64 = 100_000;
+/// So much text stays in memory while a question is answered.
+const KEPT_BYTES: usize = 64_000_000;
 /// A longer line is generated or packed.
 const LINE_BYTES: usize = 400;
 /// The folders of something that is no git repo are listed for so long, and one pass over the files takes so long.
@@ -172,6 +174,7 @@ struct Shown {
 pub struct Search {
     root: PathBuf,
     pub files: Vec<String>,
+    texts: Arc<Texts>,
     read: HashMap<usize, Vec<String>>,
     seen: HashSet<(usize, Span)>,
     /// Room that is left in this message for the functions the shown ones call.
@@ -263,6 +266,30 @@ fn read(root: &Path, name: &str) -> Option<String> {
     fits.then(|| String::from_utf8_lossy(&raw).into_owned())
 }
 
+/// The texts of the files, each read from the disk once: a question goes over all of them several times.
+struct Texts {
+    kept: Vec<OnceLock<Option<String>>>,
+    bytes: AtomicUsize,
+}
+
+impl Texts {
+    fn new(files: usize) -> Self {
+        Self { kept: std::iter::repeat_with(OnceLock::new).take(files).collect(), bytes: AtomicUsize::new(0) }
+    }
+
+    fn with<T>(&self, file: usize, root: &Path, path: &str, work: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+        if let Some(text) = self.kept[file].get() {
+            return text.as_deref().and_then(work);
+        }
+        let text = read(root, path);
+        let bytes = text.as_ref().map_or(0, String::len);
+        if self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes > KEPT_BYTES {
+            return text.as_deref().and_then(work);
+        }
+        self.kept[file].get_or_init(|| text).as_deref().and_then(work)
+    }
+}
+
 fn lines_of(text: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
@@ -346,9 +373,11 @@ impl Search {
         // Without git the disk gives them in any order; equal hits would change places from run to run.
         files.sort_unstable();
         let code = files.iter().any(|f| is_code(f));
+        let texts = Arc::new(Texts::new(files.len()));
         code.then(|| Self {
             root: root.to_path_buf(),
             files,
+            texts,
             read: HashMap::new(),
             seen: HashSet::new(),
             room: called::ROOM,
@@ -394,7 +423,7 @@ impl Search {
             loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(path) = self.files.get(i).filter(|_| Instant::now() < until) else { return out };
-                let found = read(&self.root, path).and_then(|text| work(i, path, &text));
+                let found = self.texts.with(i, &self.root, path, |text| work(i, path, text));
                 out.extend(found.map(|t| (i, t)));
             }
         };
@@ -457,8 +486,9 @@ impl Search {
     }
 
     fn lines(&mut self, file: usize) -> &[String] {
-        let (root, files) = (&self.root, &self.files);
-        self.read.entry(file).or_insert_with(|| lines_of(&read(root, &files[file]).unwrap_or_default()))
+        let (root, path, texts) = (&self.root, &self.files[file], &self.texts);
+        let lines = || texts.with(file, root, path, |text| Some(lines_of(text))).unwrap_or_default();
+        self.read.entry(file).or_insert_with(lines)
     }
 
     /// A function with line numbers: whole up to `whole` lines, else its head and `near` lines around each hit.

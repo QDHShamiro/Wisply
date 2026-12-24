@@ -72,8 +72,7 @@ impl Role {
     /// How many should wait after one was taken for this.
     fn after(self) -> usize {
         match self {
-            Self::Talk => 2,
-            Self::Check => 1,
+            Self::Talk | Self::Check => 1,
             Self::Judge => 0,
         }
     }
@@ -123,8 +122,13 @@ pub(super) fn say(home: &Path, id: u64, line: &str) -> Result<Value, String> {
     if code == 0 { serde_json::from_str(&out).map_err(|e| e.to_string()) } else { Err(out) }
 }
 
-pub(super) fn give_back(home: &Path, id: u64) {
-    let _ = crate::client::ask(home, &["helper", "drop", &id.to_string()]);
+pub(super) fn give_back(home: &Path, ids: &[u64]) {
+    if ids.is_empty() {
+        return;
+    }
+    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+    let words = ["helper", "drop"].into_iter().chain(ids.iter().map(String::as_str));
+    let _ = crate::client::ask(home, &words.collect::<Vec<_>>());
 }
 
 struct Helper {
@@ -517,7 +521,7 @@ mod tests {
         pool.taken.insert(1, (Arc::clone(&helper), Instant::now()));
         assert_eq!(pool.wanted(), 0, "none was ready, so the taken one starts alone");
         pool.next = Role::Talk.after();
-        assert_eq!(pool.wanted(), 2);
+        assert_eq!(pool.wanted(), 1, "the others start after the answer");
         pool.waiting.push_back(Arc::clone(&helper));
         assert!(pool.sort_out(None).is_empty() && pool.waiting.len() == 1);
         assert_eq!(pool.sort_out(Some("new")).len(), 1, "started with another program");

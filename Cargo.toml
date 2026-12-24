@@ -43,6 +43,7 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 roxmltree = "0.21"
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 fancy-regex = { version = "0.20", default-features = false, features = ["std", "perf"] }
+ignore = "0.4.35"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
