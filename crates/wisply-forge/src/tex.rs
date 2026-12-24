@@ -698,9 +698,9 @@ fn normal_from_height(h: &[f32], n: usize, strength: f32) -> Vec<u8> {
 }
 
 /// A texture loaded from the user's PNG files.
-fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> (Tex, Option<String>) {
+fn bake_custom(m: &Material, albedo: &str, normal: Option<&str>) -> (Tex, Option<String>) {
     let mut warn = None;
-    let (w, h, px) = match read_png_rgba(&dir.join(albedo)) {
+    let (w, h, px) = match read_png_rgba(Path::new(albedo)) {
         Ok(x) => x,
         Err(e) => {
             warn = Some(format!("cannot read texture \"{albedo}\": {e} - using grey"));
@@ -710,7 +710,7 @@ fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> 
     let n = w.max(h).next_power_of_two().clamp(1, 2048);
     let base = resample(w, h, &px, n);
     let alpha = base.chunks_exact(4).any(|c| c[3] < 250);
-    let nrm = match normal.map(|nm| read_png_rgba(&dir.join(nm))) {
+    let nrm = match normal.map(|nm| read_png_rgba(Path::new(nm))) {
         Some(Ok((nw, nh, npx))) => resample(nw, nh, &npx, n).chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
         Some(Err(e)) => {
             warn = Some(format!("cannot read normal map: {e} - using flat"));
@@ -723,9 +723,9 @@ fn bake_custom(m: &Material, dir: &Path, albedo: &str, normal: Option<&str>) -> 
     (Tex { size: n, base, orm, nrm, emit: None, alpha, png: OnceLock::new() }, warn)
 }
 
-/// Bake all textured materials (None for plain colours). `dir` resolves custom PNG paths.
+/// Bake all textured materials (None for plain colours). Paths of own PNG files are complete here.
 /// Returns the textures plus warnings.
-pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>) {
+pub fn bake_all(mats: &[Material]) -> (Vec<Option<Tex>>, Vec<String>) {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let todo = mats.iter().filter(|m| m.textured).count().max(1);
     let per = (cores / todo).max(2);
@@ -746,7 +746,7 @@ pub fn bake_all(mats: &[Material], dir: &Path) -> (Vec<Option<Tex>>, Vec<String>
             }
             match (&m.spec.base, m.preset) {
                 (MatBase::Custom { albedo, normal }, _) => {
-                    let (t, w) = bake_custom(m, dir, albedo, normal.as_deref());
+                    let (t, w) = bake_custom(m, albedo, normal.as_deref());
                     (Some(t), w)
                 }
                 (_, Some(p)) => (Some(bake_preset(p, m, per)), None),

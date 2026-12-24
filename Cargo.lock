@@ -355,7 +355,7 @@ dependencies = [
  "arrayvec",
  "bitcode_derive",
  "bytemuck",
- "glam",
+ "glam 0.34.4",
  "serde",
 ]
 
@@ -473,6 +473,15 @@ checksum = "62ce3946557b35e71d1bbe07ec385073ce9eda05043f95de134eb578fcf1a298"
 dependencies = [
  "byteorder",
  "cipher 0.5.2",
+]
+
+[[package]]
+name = "boolmesh"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f785094b038622ef6fd5865a00570e68394731d56ac1c44b6447287f4e21ef8"
+dependencies = [
+ "glam 0.32.1",
 ]
 
 [[package]]
@@ -1881,6 +1890,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "glam"
+version = "0.32.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f70749695b063ecbf6b62949ccccde2e733ec3ecbbd71d467dca4e5c6c97cca0"
 
 [[package]]
 name = "glam"
@@ -6038,6 +6053,7 @@ dependencies = [
 name = "wisply-forge"
 version = "6.1.1"
 dependencies = [
+ "boolmesh",
  "flate2",
  "image",
  "png",

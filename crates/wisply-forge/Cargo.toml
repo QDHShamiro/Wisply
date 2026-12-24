@@ -8,6 +8,7 @@ publish.workspace = true
 description = "Wisply Forge: text to game-ready 3D models (GLB, FBX, OBJ, STL, 3MF)"
 
 [dependencies]
+boolmesh = "0.2.3"
 flate2.workspace = true
 png = "0.18"
 rayon = "1"

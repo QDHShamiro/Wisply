@@ -2,7 +2,7 @@
 
 use crate::math::{V3, v3};
 use crate::mesh::{Raw, cube};
-use crate::scene::{Op, Prim, Shape2, signed_area};
+use crate::scene::{Body, Op, Prim, Shape2, signed_area};
 
 /// sin/cos in degrees, exact at multiples of 90.
 pub fn sincos_deg(a: f32) -> (f32, f32) {
@@ -242,6 +242,34 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
     raw.weld();
     raw.orient_outward();
     Some(raw)
+}
+
+/// Radius that sets the circle segments of a body turned around its local Y.
+pub fn round_radius(prim: &Prim) -> Option<f32> {
+    match prim {
+        Prim::Sphere { r } | Prim::Cyl { r, .. } | Prim::Capsule { r, .. } | Prim::Tube { r, .. } => Some(*r),
+        Prim::Cone { r1, r2, .. } => Some(r1.max(*r2)),
+        Prim::Lathe { shape } => Some(shape.bounds().1[0].abs()),
+        _ => None,
+    }
+}
+
+/// Mesh of a body in its own space: shell, taper and subdivision. `unit` is the longest side of
+/// the whole model; a bevel wins over a round.
+pub fn body(b: &Body, round: f32, bevel: f32, seg: Option<u32>, detail: f32, unit: f32) -> Option<Raw> {
+    let unit = unit / b.scale_max();
+    let round = if bevel > 0.0 { 0.0 } else { round };
+    let mut got = if b.subd > 0 { None } else { shell(&b.prim, round, bevel, seg, detail, unit) };
+    if got.is_none() && (b.taper != 1.0 || b.subd > 0) {
+        // a taper needs the exact mesh: it wins over the round; subdivision starts from the
+        // sharp cage (it rounds every edge by itself)
+        got = shell(&b.prim, 0.0, 0.0, seg, detail, unit);
+    }
+    let mut s = got?;
+    if b.taper != 1.0 {
+        taper(&mut s, &b.prim, b.taper);
+    }
+    Some(if b.subd > 0 { crate::subd::catmull_clark(&s, b.subd) } else { s })
 }
 
 /// Rounded (or bevelled with steps=1) box: a sphere split into octants, pushed out to the core box.
