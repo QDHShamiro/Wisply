@@ -205,6 +205,17 @@ fixes and open points. Wisply first boils the log down to your messages, edits, 
 reads a fraction of it and does not repeat notes it already has. Search works by words and meaning, in any language. Everything stays in one SQLite file in
 `~/.wisply/memory`; keys and passwords are cut out before anything is stored.
 
+### Nothing you did is lost
+
+Every chat with its code and pictures, every code mode script with what it printed (failed ones too) and every saved
+output goes into one packed file that only grows. Claude Code removes its transcripts after 30 days; the copy stays.
+Measured on 854 real chat files with their pictures (859 MB): 156 MB packed, 82 % less, and every file came back byte
+for byte, apart from the passwords and keys that are cut out.
+`wisply archive find "<words>"` searches it, `wisply archive get <n>` gives a file back whole, and when a `recall`
+finds no note, matches from the archive are shown with it. Passwords and keys are cut out first. It stays on this PC
+(`wisply archive move <folder>` picks another disk, `wisply archive pack` packs at once what otherwise shrinks in the
+background, `wisply config archive off` stops keeping).
+
 ### Images and video
 
 <p align="center">
@@ -803,14 +814,32 @@ one at a time and never during a game; a pinned one stays (`wisply config agents
 - Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
   `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
   (`wisply config agents_notify off`) and appear on the phone feed.
-- Agents on the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address) in the phone browser; it pairs once and shows the same Agents page as `wisply ui`. Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
+- On the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
+  it pairs once. Four tabs, all in the browser, no app needed:
+  - **Sessions**: the Agents page of `wisply ui`, with answers, a new task in any of your projects, and reading aloud.
+  - **Questions**: when Claude Code asks for a permission or has a question, it shows up here too, with the exact command
+    or change. Allow, always allow, deny and say what to do instead, or pick an answer. The dialog on the PC stays
+    usable, whoever answers first wins, and only an exact yes allows something. Keys are masked. Without a paired phone
+    nothing leaves the session; `wisply config phone_permit off` turns it off. Plans (`ExitPlanMode`) are answered on
+    the PC only: a hook there would switch off Claude Code's own plan view.
+  - **Screen**: see the PC, tap, drag, scroll, zoom, or use the phone as a touchpad and keyboard; lock, volume, media,
+    restart (asks twice) and the programs in `phone_apps`.
+  - **Files**: your Downloads, Desktop, Documents, Pictures and projects. Look at a file, save it on the phone, or send
+    files to the PC (`Downloads/Wisply`, or the open folder), up to 1 GB, never over a file that is there. Hidden files,
+    keys and Wisply's own folder are left out.
+  - Every text field has a microphone: the PC writes down what you say (the same speech-to-text as `wisply watch`), you
+    read it and send it. Browsers give a page the microphone only over HTTPS (a relay, or `tailscale serve`); without
+    it the phone's own recorder hands over the recording.
+- Config: `agents_lock` (build lock folder) and `agents_work` (folder with `<agent>/RESULT.md`).
 - Phone API: `wisply mobile pair [--name handy]` shows a QR code (and a PNG) for the Wisply app; `mobile list`,
   `mobile revoke <name>`, `mobile status`, `mobile off`. The server answers only on `127.0.0.1` and Tailscale
   addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`; `phone_bind` can add more of those, never `0.0.0.0`), port
   `phone_port` (47841). Every call needs the device token (`Authorization: Bearer`), 20 requests per second per token;
   without a valid token the answer is always `401`. The pairing code works once for 10 minutes; only a hash of
   each token is stored. Endpoints: `GET /v1/agents`, `/v1/agents/{id}`, `/v1/status`, `/v1/events` (server-sent
-  events), `POST /v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/pair`.
+  events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
+  `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
+  `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.
 
 ## The numbers
 
@@ -1152,7 +1181,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 <summary><b>Files it creates, and how to remove it</b></summary>
 
 Everything lives in `~/.wisply/` (`%USERPROFILE%\.wisply\` on Windows): the programs in `bin\`, the extension, the
-memory database, your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
+memory database, the archive (`kept\`), your notes (`vault\`, plain Markdown), the code maps (`code\`, one that nobody asked for 30 days goes), the full text behind every Headroom
 cut (`headroom\out\`), routines, the last 300 tasks they are learned from (`wisply routine forget` clears them), a 24 h
 output cache and an action log without typed text or secrets. Windows also gets the browser link in the registry and
 `.wisply\bin` in your user `Path`; macOS and Linux get host files in each browser's `NativeMessagingHosts` folder and
