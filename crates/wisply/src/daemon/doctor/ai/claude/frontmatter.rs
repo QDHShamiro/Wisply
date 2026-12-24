@@ -160,10 +160,14 @@ mod tests {
     fn the_shipped_skills_parse_and_stay_short() {
         let shipped = [
             include_str!("../../../../../../../skills/anti-ai-slop/SKILL.md"),
+            include_str!("../../../../../../../skills/codemode/SKILL.md"),
             include_str!("../../../../../../../skills/feature-god/SKILL.md"),
             include_str!("../../../../../../../skills/grill-me/SKILL.md"),
             include_str!("../../../../../../../skills/job/SKILL.md"),
+            include_str!("../../../../../../../skills/memory/SKILL.md"),
+            include_str!("../../../../../../../skills/research/SKILL.md"),
             include_str!("../../../../../../../skills/watch/SKILL.md"),
+            include_str!("../../../../../../../skills/wisply/SKILL.md"),
         ];
         let mut all = 0;
         for text in shipped {
@@ -173,6 +177,6 @@ mod tests {
             assert!(!front.has("when_to_use") && about.chars().count() <= 350, "{about}");
             all += about.chars().count();
         }
-        assert!(all <= 1150, "every request pays for these {all} characters");
+        assert!(all <= 1700, "every request pays for these {all} characters");
     }
 }

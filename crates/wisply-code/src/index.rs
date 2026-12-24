@@ -134,7 +134,13 @@ pub fn lang_of(path: &str) -> Option<&'static str> {
     (!noise).then_some(lang)
 }
 
-fn slug(root: &Path) -> String {
+/// Where the parsers of the languages are kept.
+pub(crate) fn parsers_in(home: &Path) {
+    let dir = home.join("code").join("parsers");
+    let _ = configure(&PackConfig { cache_dir: Some(dir), ..PackConfig::default() });
+}
+
+pub(crate) fn slug(root: &Path) -> String {
     let name: String = root
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -186,7 +192,7 @@ impl Index {
         if stored.ok().is_none_or(|v: String| v != path) {
             db.execute("insert or replace into meta(k, v) values ('root', ?1)", [path.as_ref()])?;
         }
-        let _ = configure(&PackConfig { cache_dir: Some(dir.join("parsers")), ..PackConfig::default() });
+        parsers_in(home);
         Ok(Index { root: root.to_path_buf(), db, left: 0, lex: None })
     }
 
@@ -480,7 +486,7 @@ fn times_in(dir: &Path) -> HashMap<String, (f64, u64)> {
 }
 
 /// A failed download blocks a language for `RETRY`, so one network blip must not count: try once more first.
-fn fetch(wanted: &[&str]) {
+pub(crate) fn fetch(wanted: &[&str]) {
     if download(wanted).is_err() {
         std::thread::sleep(DOWNLOAD_PAUSE);
         let _ = download(wanted);

@@ -310,7 +310,7 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>, sent: mpsc::Sender<()>, wor
 /// Starts the helper; one that talks runs outside of the project, so it loads nothing but its rules.
 fn start(home: &Path, root: &Path, way: Way, exe: &Path, first: String) -> Result<Live, String> {
     let mut cmd = command(way, exe, root);
-    helper::clean_env(home, &mut cmd, "scout");
+    helper::clean_env(&mut cmd, "scout");
     cmd.env("WISPLY_SCOUT", "1");
     let own = home.join("scout");
     let talks = way.talks().is_some() && std::fs::create_dir_all(&own).is_ok();

@@ -2,7 +2,7 @@ use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, Parser, Tree};
 
 const CALLS: &[&str] = &[
     "call",
@@ -35,7 +35,7 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z_]\w*").expe
 
 /// What a kind of node is for the map.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Class {
+pub(crate) enum Class {
     Other,
     Def,
     Impl,
@@ -43,7 +43,7 @@ enum Class {
     Value,
 }
 
-fn class_of(kind: &str) -> Class {
+pub(crate) fn class_of(kind: &str) -> Class {
     if DEF.is_match(kind) {
         Class::Def
     } else if kind == "impl_item" {
@@ -72,6 +72,10 @@ impl Reader {
         let classes = kinds.map(|id| language.node_kind_for_id(id).map_or(Class::Other, class_of)).collect();
         let callee = CALLEE_FIELDS.iter().filter_map(|f| language.field_id_for_name(f)).collect();
         Some(Reader { parser, classes, callee })
+    }
+
+    pub(crate) fn parse(&mut self, data: &[u8]) -> Option<Tree> {
+        self.parser.parse(data, None)
     }
 }
 

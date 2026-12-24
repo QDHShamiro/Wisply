@@ -32,8 +32,117 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 - Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
   hangs no longer keeps `wisply scout` waiting for ever.
+### Added
+
+- Outputs that are still longer than 8,000 characters after shortening are capped to about 4,000: the top, the end, every
+  line with an error and the parts that fit the words of the call. If the whole text is asked for again too often, the cap
+  doubles by itself. `wisply board headroom --text` shows how it is doing. The same goes for the outputs over 30,000
+  characters that Claude Code itself only saves to a file.
+- `wisply more --search "words"` searches all kept outputs of the project (`--session`, `--all`), also long pages that
+  `wisply read` cut. After a compaction the chat gets a list of its newest kept outputs.
+- A try-out, off by default: a big file of handwritten code opened as a whole shows the parts that fit the task, word for
+  word, and names what each gap leaves out. A file `~/.wisply/headroom/fit-on` turns it on.
+- `wisply watch <link> <link> <file> "question"` watches several videos side by side, up to eight at a time. Each has its
+  own answer or its own error.
+
+### Changed
+
+- `wisply watch <link> "question"` answers from the captions first and looks at the video only when they are not enough.
+  Only the answer comes back, no longer the skim and the screen text behind it (`--full` still gives them).
+- Questions about several videos no longer wait for each other: only loading the same video is done one after the other,
+  and Gemini is asked up to 8 times a minute instead of once every 7 seconds. When its model is used up or busy, the
+  next free one goes on.
+- With `config audio local`, a question about a YouTube link may be answered by Gemini, which gets the link and nothing
+  else. Own files, other links and `--local` stay as they were.
+- ffmpeg and yt-dlp work below the programs in front and only a few at a time, so that a game or a page stays smooth.
+  An ffmpeg that gets no computing time for 10 s while a game runs is ended, and the small preview images of the site
+  stand in for its frames.
+- Sheets of phone clips are small enough to read: 24 pictures took about 55,000 tokens, now about 1,300. A clip up to a
+  minute shows 6 pictures instead of 12, screen text that adds no new word is left out, a skim ends with a sentence.
+- When YouTube wants a login from the network, `wisply watch` remembers it for 10 minutes: Gemini, which
+  opens the link by itself, answers at once, also without a question and with `config audio local` (not with `--local`).
+  An overview does the same when the video cannot be loaded for another reason. Frames cannot be had then, and it says
+  why. An empty page is no longer kept as the data of the video.
+- The words of a video and the answers about it are kept for 7 days, videos and pictures for 24 h as before.
+- `wisply heard`: names that speech input writes differently each time are recognised by their sound. "Kaskader" for a
+  project "Cascada" is told to the AI once, a doubtful one as a question. `wisply heard <word> <project>` teaches one,
+  `wisply heard rm <word>` forgets it.
+- `wisply wiki sort`, also after each learned session: a draft that names a file, command or number is filed, one that
+  repeats a page is joined with it, only the doubtful ones wait, with the reason. A rule the AI drafted is filed as
+  knowledge, only you make rules. `wisply wiki drop empty` clears those that name nothing.
+- A background session of Claude Code nobody answered for seven days ends by itself: one at a time, never during a game,
+  never a pinned one. Its talk stays (`claude attach <id>`), `wisply config agents_end_days 0` turns it off.
+- `wisply setup` does more by itself: it leaves out skills, connectors and tools nobody used for 14 days, loads the model
+  for the search by meaning in the background (never during a game, `--no-search` leaves it out) and prints a link that
+  pairs a phone when Tailscale is there (`--no-phone` leaves it out).
+- `wisply setup --off` names other tools that do the same as Wisply, `--off <names>` switches them off in Claude Code.
+- `wisply mobile pair --web` shows the QR code of the web page, for a phone without the app.
+- `wisply credits`: what is left of a prepaid API credit (Claude, OpenAI, Gemini, Groq, OpenRouter) and how much of the
+  weekly plan limit is used. With a key and a monthly budget of yours (`credits key openai --clipboard`, `credits budget
+  openai 20`, `credits on openai`) the runs that Wisply starts use that credit first and your plan after it. Without a
+  budget no key is ever used, sessions you start by hand are never touched.
+- `wisply docs <library> "question"`: what the documentation of a library says, in the version your project uses. It reads
+  the files npm, cargo, pip, Maven, Gradle or Go already keep on your PC, else the package from its registry, and asks
+  the library's own site (`llms.txt`) when those do not answer. No key and no AI model.
+- `wisply refactor rename <name> <new>`: a function, type, field or variable gets its new name in every place that means
+  it. Places the syntax cannot decide, comments and texts are listed and stay. `refactor replace`, `insert` and `delete`
+  change a whole function by its name, a file that would no longer be valid is not written, `refactor undo` takes the
+  last change back. No language server and no AI model.
+- `wisply db`: the databases a project knows, from its files and settings (`.env`, `config.yml`, Compose, JDBC addresses).
+  `db 1` shows the tables with columns and row counts, `db 1 players` one table with three rows, `db 1 "select ..."`
+  asks a question. SQLite, Postgres, MySQL and MariaDB, without another program. It only reads: every question runs in
+  a read-only transaction and ends after 15 seconds. Passwords from the settings are never printed, columns like
+  `password` or `token` stay hidden until `--show`. In a Redis `db 1` shows the kinds of keys, `db 1 "player:*"` the
+  keys behind a pattern, `db 1 player:7` what is in one, and `db 1 hget player:7 name` sends a command that only reads.
+- Skills `research`, `memory` and `codemode`: web questions through `wisply research` and `wisply read`, one place for what
+  is worth keeping, and several steps as one script with the rules that keep it from timing out.
+- The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
+  it.
+
+### Changed
+
+- `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
+  `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
+- A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
+  fit it, or all of them for "continue", "weiter" or "what is open". After `/clear` one line names the last goal and
+  `wisply memory before` shows the rest.
+- `wisply setup --undo` takes back everything of the last setup, also the model and the access for phones. What you wrote
+  into a changed file since then stays; if both changes cannot be told apart, your version is kept as a copy.
+
+### Removed
+
+- Wisply Auto, the entry in `/model` that sent every request of Claude Code through a local address and picked the model.
+  Claude Code switches Remote Control off as soon as such an address is set.
+  The first start after the update takes the address, the entry and `wisply-auto` as default model out of the Claude
+  settings and puts back an address of your own if there was one. Chats that are open during the update keep working:
+  for 14 days the old address passes their requests on unchanged. `/wisply:rc` and `wisply config auto*` are gone with it.
+
+### Fixed
+
+- `wisply open` right after a closed load alert waits for the new page. In Firefox the late end of the old page could be
+  taken for it, and the answer was `cannot script this page (about:blank)`.
+- `wisply watch <YouTube link> --from ... --to ...` and `--at` get their frames in seconds. YouTube slows down a request
+  without an end so far that no picture came in 25 s; Wisply waited 90 s for all of them and up to 90 s more for each
+  one, so a 10 s part could take 10 minutes. ffmpeg now asks for 256 KB at a time: 8 frames of a 10 s part in 6 to 7 s.
+  The sound of a part takes 6.5 s instead of 11 s. An older ffmpeg cannot do that; then a video of up to 15
+  minutes is loaded as a whole first.
+- `wisply watch <link> --from ... --to ...` gives the times of the whole video, not some counted from the start of the
+  part, and no longer a literal `m:ss` in their place. The same for a question to `wisply listen` about a part.
+- A person is only named to the AI where the sentence speaks to or about someone ("write Stella", "call with Tom"). Before,
+  four of five guesses were ordinary words.
+- Pictures and keys as base64 text no longer end up in the hand-over after `/clear` or a compaction.
+- `wisply stop` and an update end the ffmpeg and yt-dlp of a `wisply watch` that still runs. They worked on for nobody,
+  up to four at a time with 350 MB each. A screen recording is still finished.
+- A command whose daemon ends in the middle is no longer sent a second time. `wisply stop` during a `wisply watch` started
+  the daemon and the download again, and a click or a message could have happened twice. Now it ends with an error.
+- Vivaldi: `type`, `fill`, `search` and `press` reach the page while the browser's address bar has the focus, as in a
+  fresh tab. The text, a password too, landed in the address bar, and Enter searched the web for it.
 - `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
   any more, `token = ...` still is.
+- Game mode froze builds, renders and downloads for as long as you played: whatever filled a disk or the memory was
+  paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
+  program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
+  not paused by a full disk any more, because it holds the lock of the repository while it waits.
 
 ## [6.1.0] - 2026-12-23
 

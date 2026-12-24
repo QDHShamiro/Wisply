@@ -53,6 +53,7 @@ fn pick(with: Option<&str>, model: Option<&str>) -> Result<(String, Command), Fa
         "claude" if has_claude => {
             let mut cmd = Command::new(claude);
             clean(&mut cmd).env(SHORT_CACHE.0, SHORT_CACHE.1);
+            crate::credits::apply_here(&mut cmd);
             cmd.args(["-p", PROMPT, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Edit,Write,Glob,Grep"]);
             if let Some(m) = model {
                 cmd.args(["--model", m]);
@@ -64,6 +65,7 @@ fn pick(with: Option<&str>, model: Option<&str>) -> Result<(String, Command), Fa
                 return Err(Fail::hint("codex is not installed", "install it or use --with claude"));
             };
             let mut cmd = Command::new(exe);
+            crate::credits::apply_codex_here(&mut cmd);
             cmd.args(["exec", "--full-auto", PROMPT]);
             Ok(("codex".into(), cmd))
         }

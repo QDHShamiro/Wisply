@@ -4,9 +4,9 @@ use wisply_memory::{now, oneline};
 use super::super::ctx::Ctx;
 use super::super::route::later;
 use super::super::{Daemon, config, game};
-use super::{chain, embed, index, learner, projects, with_store};
+use super::{chain, embed, first, index, learner, projects, with_store};
 
-const MEMORY_HELP: &str = "wisply memory [learn | on | off | lessons | unlearn <n> | tidy [--apply] | bench | slim [--dry|--undo]] | search: wisply recall \"words\"";
+const MEMORY_HELP: &str = "wisply memory [learn | on | off | before | lessons | unlearn <n> | tidy [--apply] | bench | slim [--dry|--undo]] | search: wisply recall \"words\"";
 const FIX_CHARS: usize = 80;
 
 pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
@@ -21,6 +21,7 @@ pub fn memory(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "unlearn" => unlearn(d, c),
         "tidy" => tidy(d, c),
         "learn" => learn(d),
+        "before" => first::before(d, ctx),
         "slim" => projects::slim(d, ctx, c),
         "search" | "find" | "recall" => {
             super::recall(d, ctx, &Call { name: "recall".into(), pos: c.pos[1..].to_vec(), flags: c.flags.clone() })

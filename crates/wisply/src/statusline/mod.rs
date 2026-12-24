@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str).unwrap_or("") {
         "" => {
             panic::set_hook(Box::new(|_| {}));
-            let line = panic::catch_unwind(|| draw(&home(), read_input(), direct(), false)).unwrap_or_default();
+            let line = panic::catch_unwind(|| draw(&home(), read_input(), false)).unwrap_or_default();
             let mut out = io::stdout().lock();
             let _ = out.write_all(line.as_bytes());
             let _ = out.flush();
@@ -84,20 +84,14 @@ fn read_input() -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-fn direct() -> bool {
-    env::var_os("WISPLY_DIRECT").is_some_and(|v| !v.is_empty())
-}
-
-/// The line as the daemon draws it: `args` are the JSON from Claude Code and whether that session goes straight to
-/// Anthropic. None leaves the drawing to the client: the first ever line also starts the history scan, which needs the
-/// environment of that session.
+/// The line as the daemon draws it: `args` is the JSON from Claude Code. None leaves the drawing to the client: the
+/// first ever line also starts the history scan, which needs the environment of that session.
 pub fn drawn(home: &Path, args: &[String]) -> Option<String> {
     if !home.join(crate::progress::SEEDED).exists() {
         return None;
     }
     let input = args.first().and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
-    let direct = args.get(1).is_some_and(|a| a == "direct");
-    panic::catch_unwind(AssertUnwindSafe(|| draw(home, input, direct, true))).ok()
+    panic::catch_unwind(AssertUnwindSafe(|| draw(home, input, true))).ok()
 }
 
 fn cwd_of(input: &Value) -> Option<PathBuf> {
@@ -105,35 +99,13 @@ fn cwd_of(input: &Value) -> Option<PathBuf> {
     from(input.get("workspace").and_then(|w| w.get("current_dir"))).or_else(|| from(input.get("cwd")))
 }
 
-/// With "Wisply Auto" picked, the line shows what the Weiche chose for the newest request of this session. A Remote
-/// Control session from `/wisply:rc` or `wisply rc` (`WISPLY_DIRECT`) goes straight to Anthropic: there the line shows
-/// the model it runs on as `RC→Opus 5.5`, and warns when the Wisply Auto entry is picked, which cannot work there.
-fn with_auto_choice(home: &Path, mut input: Value, direct: bool) -> Value {
-    let named = |key: &str| input["model"][key].as_str().unwrap_or("").to_lowercase();
-    let auto =
-        [named("id"), named("display_name")].iter().any(|n| n.contains("wisply-auto") || n.contains("wisply auto"));
-    if direct {
-        input["wisply_auto"] = serde_json::json!({"direct": true, "picked": auto});
-        return input;
-    }
-    if !auto {
-        return input;
-    }
-    let chosen = input["session_id"].as_str().and_then(|s| crate::daemon::auto::record::read_last(home, s));
-    input["wisply_auto"] = match chosen {
-        Some(c) => serde_json::json!({"model": c["model"], "effort": c["effort"]}),
-        None => serde_json::json!({}),
-    };
-    input
-}
-
-fn draw(home: &Path, input: Value, direct: bool, inside: bool) -> String {
+fn draw(home: &Path, input: Value, inside: bool) -> String {
     let cfg = Config::load(home);
     if !cfg.enabled {
         return String::new();
     }
-    let input = with_auto_choice(home, input, direct);
     let time = now();
+    crate::credits::note_plan(home, &input);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let line = render::line(&input, git.as_ref(), time, &cfg);
@@ -142,6 +114,8 @@ fn draw(home: &Path, input: Value, direct: bool, inside: bool) -> String {
     let line = render::with_extra(line, cfg.shown("jobs").then(|| jobs::field(home, time)).flatten(), cfg.ascii);
     let saved = cfg.shown("saved").then(|| saved::field(home, input["session_id"].as_str(), cfg.german)).flatten();
     let line = render::with_extra(line, saved, cfg.ascii);
+    let credits = cfg.shown("credits").then(|| crate::credits::summary(home, cfg.german, inside)).flatten();
+    let line = render::with_extra(line, credits, cfg.ascii);
     let task = cfg.shown("progress").then(|| progress_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     let clock = cfg.shown("time").then(|| time_field(home, &input, cwd.as_deref(), time, &cfg)).flatten();
     render::with_task(line, task, clock, cfg.ascii)
