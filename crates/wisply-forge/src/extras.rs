@@ -203,7 +203,7 @@ pub fn build_variants(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
             r.ok = true;
         }
         tris.push(shown.tri_count().to_string());
-        let texs = pipeline::bake(file, &b.model, &mut r);
+        let texs = pipeline::bake(&b.model, &mut r);
         let outs: Vec<PathBuf> = opts.outs.iter().map(|o| numbered(o, k)).collect();
         pipeline::write_outs(file, &b.model, &texs, &outs, &mut r);
         tiles.push(crate::render::hero(&shown, &texs, 256));

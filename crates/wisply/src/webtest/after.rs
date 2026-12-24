@@ -57,6 +57,11 @@ fn answer(told: &mut Told, broken: &[String], skipped: &[String], ok: &[String])
     (!lines.is_empty()).then(|| json!({"systemMessage": format!("wisply test: {}", lines.join("; "))}).to_string())
 }
 
+/// A game keeps the computer for itself. A film does not: the pages are clicked through in a browser nobody sees.
+fn in_the_way(playing: &str) -> bool {
+    !playing.is_empty() && !game::is_film(playing)
+}
+
 pub fn run(home: &Path, sid: &str) -> Option<String> {
     let file = marks(home, sid);
     let marked = fs::read_to_string(&file).ok()?;
@@ -71,7 +76,7 @@ pub fn run(home: &Path, sid: &str) -> Option<String> {
         let at = Place { home, cwd: project.clone(), project, sid: String::new() };
         for test in store::all(home, &at.project).into_iter().filter(|t| !t.live) {
             let name = test.name.clone();
-            if !playing.is_empty() {
+            if in_the_way(&playing) {
                 skipped.push(format!("{name} not run while {playing} is open"));
                 continue;
             }
@@ -116,6 +121,12 @@ mod tests {
         assert!(!say(&["BROKEN cart at step 2"], &[]).contains("\"decision\""), "after three it is up to the user");
         assert!(say(&[], &["ok login (1.0 s)"]).contains("works again"));
         assert!(say(&["BROKEN login at step 2"], &[]).contains("block"), "a new failure after it worked");
+    }
+
+    #[test]
+    fn a_game_stops_the_tests_and_a_film_does_not() {
+        assert!(in_the_way("minecraft") && in_the_way("fullscreen hades.exe"));
+        assert!(!in_the_way("fullscreen brave.exe") && !in_the_way(""));
     }
 
     #[test]
