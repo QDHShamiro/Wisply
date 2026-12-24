@@ -67,12 +67,12 @@ each one by hand, with Wisply and with the single-purpose tool, and checks that 
 
 | Job | Usually | With Wisply | Measured (`wisply bench stack`) |
 |---|---|---|---|
-| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 258–279 tokens instead of ~2,561 (screenshot + text) |
-| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 123 tokens instead of 7,289 (the whole notes file) |
-| Find code | a code map (like graphify) | `code` | 44 tokens, 5/5 facts; graphify 57 tokens, 1/5 |
-| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](#headroom-long-logs-in-short) | 593 tokens; `rtk err` 738, both 9/9 facts |
+| Use web pages | a browser tool with screenshots | `open`, `snap`, `click` | 326–341 tokens instead of ~2,564 (screenshot + text) |
+| Remember across sessions | a memory plugin (like claude-mem) | `remember`, `recall` | 156 tokens instead of 7,289 (the whole notes file) |
+| Find code | a code map (like graphify) | `code` | 54 tokens, 6/6 facts; graphify 57 tokens, 1/6 |
+| Read long logs | a log squeezer (like rtk) | by itself, see [Headroom](#headroom-long-logs-in-short) | 602 tokens; `rtk err` 738, both 9/9 facts |
 | Watch videos | a video tool | `frames` | 648 tokens instead of ~14,100 (6 screenshots) |
-| Research | a research tool | `research` | ~1,418 tokens instead of 20,473 (the pages it read) |
+| Research | a research tool | `research` | 156–213 tokens instead of 9,255–10,217 (the pages it read) |
 
 Where another tool is still shorter, and what was not measured: [Honest numbers](docs/honest-numbers.md).
 
@@ -912,14 +912,14 @@ Windows 11, rtk 0.28.2, graphify 0.17.1, cargo 1.99.1.
 
 | Job | By hand | Single-purpose tool | Wisply | Result |
 |---|---:|---|---:|---|
-| Long test log, 530 lines | 4,785 (9/9) | `rtk err`: 738 (9/9)<br>`rtk log`: 275 (3/9)<br>`rtk test`: 43 (1/9) | **593 (9/9)** | **better**: −20% against `rtk err` with the same facts |
+| Long test log, 530 lines | 4,785 (9/9) | `rtk err`: 738 (9/9)<br>`rtk log`: 271–285 (3/9 to 5/9)<br>`rtk test`: 43 (1/9) | **602 (9/9)** | **better**: −18% against `rtk err` with the same facts |
 | Real `cargo test` run | 2,941 (9/9) | `rtk cargo test`: 216 (8/9)<br>`rtk err`: 275 (8/9)<br>`rtk test`: 155 (3/9) | **387 (9/9)** | `rtk cargo test` is shorter, but drops the compiler warning |
-| Find code by name | 149 (5/5, grep) | `graphify explain`: 57 (1/5) | **44 (5/5)** | **better**: −23% and 5/5 facts against 1/5 |
-| Find code by meaning | 23,803 (1/1, every file) | `graphify query`: 1,510 (0/1) | **98 (1/1)** | **better**: −94%, and graphify missed the function |
-| Memory, 201 notes | 7,289 (4/4) | | **123 (4/4)** | −98% against by hand |
-| Look at a page | ~2,561 (screenshot + text) | | **258–279 (7/7)** | −89% to −90% against by hand |
+| Find code by name | 163 (6/6, grep) | `graphify explain`: 57 (1/6) | **54 (6/6)** | **better**: −5% and 6/6 facts against 1/6 |
+| Find code by meaning | 29,337 (1/1, every file) | `graphify query`: 1,510 (0/1) | **138 (1/1)** | **better**: −91%, and graphify missed the function |
+| Memory, 201 notes | 7,289 (4/4) | | **156 (4/4)** | −98% against by hand |
+| Look at a page | ~2,564 (screenshot + text) | | **326–341 (7/7)** | −87% against by hand |
 | A video, 6 moments | ~14,100 (6 screenshots) | | **648 (1/1)** | −95% against by hand |
-| Research, live web | 20,473 (the pages it read) | | **1,418** | −93% against by hand |
+| Research, live web | 9,255–10,217 (the pages it read) | | **156–213** | −98% against by hand |
 
 `--md` prints this table from your own run, `--alone` leaves the other tools out, `--net` adds research. What the
 numbers leave out: graphify runs without its LLM pass (that needs an API key), claude-mem has no command line to
