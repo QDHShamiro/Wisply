@@ -24,7 +24,7 @@ fn node_raw(m: &Model, i: usize) -> Raw {
     let mut r = Raw::default();
     for p in &m.nodes[i].prims {
         let pos = p.mesh.pos.iter().map(|q| *q + m.nodes[i].pos).collect();
-        r.append(&Raw { pos, tri: p.mesh.idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect() });
+        r.append(&Raw { pos, tri: p.mesh.idx.as_chunks::<3>().0.to_vec() });
     }
     r
 }
