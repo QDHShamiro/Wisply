@@ -19,6 +19,7 @@ const FOR_LOAD: i32 = 1;
 const HOLD_MS: u64 = 60_000;
 /// After a pause the program runs at least this long before the next one.
 const REST_MS: u64 = 30_000;
+const AGAIN: u8 = 3;
 const BYTES_PER_MBIT: u64 = 125_000;
 /// Moving less than this, a program is not what fills a disk. Low, because small scattered reads fill a hard drive
 /// at half a MB per second.
@@ -68,6 +69,7 @@ struct Held {
     value: i32,
     /// When a pause began. Not saved: the clock starts again with the daemon.
     since: u64,
+    again: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -96,6 +98,7 @@ impl State {
                     name: r.get("name")?.as_str()?.to_string(),
                     value: r.get("value").and_then(Value::as_i64).unwrap_or(0) as i32,
                     since: 0,
+                    again: 0,
                 })
             })
             .collect()
@@ -216,14 +219,21 @@ impl Engine {
     }
 
     fn lower(&mut self, p: &mut dyn Platform, proc: &Proc, level: i32, why: &str) {
-        if self.state.prio.iter().any(|h| h.pid == proc.pid) {
+        if let Some(h) = self.state.prio.iter_mut().find(|h| h.pid == proc.pid) {
+            if h.again < AGAIN && p.priority(proc.pid).is_some_and(|now| now != level) {
+                h.again += 1;
+                if p.set_priority(proc.pid, level) {
+                    let what = format!("{} {why}, again", short_name(&proc.name));
+                    self.log.add("priority", &what, &format!("pid {}", proc.pid), 0);
+                }
+            }
             return;
         }
         let Some(orig) = p.priority(proc.pid) else { return };
         if orig == level {
             return;
         }
-        let held = Held { pid: proc.pid, name: proc.name.to_lowercase(), value: orig, since: 0 };
+        let held = Held { pid: proc.pid, name: proc.name.to_lowercase(), value: orig, since: 0, again: 0 };
         self.state.prio.push(held);
         self.save();
         if p.set_priority(proc.pid, level) {
@@ -253,7 +263,13 @@ impl Engine {
     }
 
     fn pause(&mut self, p: &mut dyn Platform, v: &Proc, value: i32, why: &str) {
-        self.state.suspended.push(Held { pid: v.pid, name: v.name.to_lowercase(), value, since: self.looked_ms });
+        self.state.suspended.push(Held {
+            pid: v.pid,
+            name: v.name.to_lowercase(),
+            value,
+            since: self.looked_ms,
+            again: 0,
+        });
         self.save();
         if p.suspend(v.pid) {
             self.log.add("pause", &format!("{} paused, {why}", short_name(&v.name)), &format!("pid {}", v.pid), 0);
@@ -718,6 +734,23 @@ mod tests {
         e.tick(&mut f, &s, &acting(), None, Mode::Off);
         assert_eq!(f.prio[&7], NORMAL);
         assert!(!f.trimmed.contains(&7));
+        fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn a_priority_that_something_else_took_back_is_set_again_three_times() {
+        let h = home("again");
+        let (mut e, mut f) = (Engine::load(&h), world());
+        for at in 1..=5 {
+            let s = snap(&mut f, at * 1000);
+            e.tick(&mut f, &s, &acting(), Some("minecraft"), Mode::Play);
+            assert_eq!(f.prio[&7], if at <= 4 { BOOST } else { NORMAL }, "look {at}");
+            f.prio.insert(7, NORMAL);
+        }
+        assert_eq!(f.calls.iter().filter(|c| *c == "prio 7 -5").count(), 4);
+        let s = snap(&mut f, 6000);
+        e.tick(&mut f, &s, &acting(), None, Mode::Off);
+        assert_eq!(f.prio[&7], NORMAL);
         fs::remove_dir_all(&h).ok();
     }
 }
