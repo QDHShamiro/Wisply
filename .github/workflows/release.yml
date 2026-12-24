@@ -55,19 +55,19 @@ jobs:
           mkdir out
           if [ "$RUNNER_OS" = macOS ]; then
             # One cargo run for both chips: the two fat-LTO links run side by side instead of one after the other.
-            cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin -p wisply -p wisply-ui -p wisply-browser
-            for b in wisply wisply-full wisply-ui wisply-browser; do
+            cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin -p wisply -p wisply-ui -p wisply-browser -p wisply-forge
+            for b in wisply wisply-full wisply-ui wisply-browser wisply-forge; do
               lipo -create -output "out/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
               # The linker signs each chip's half; the joined file gets one ad-hoc signature of its own (issue #245).
               codesign --force --sign - "out/$b"
               codesign --verify --strict "out/$b"
             done
           else
-            cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser
+            cargo build --release --locked -p wisply -p wisply-ui -p wisply-task -p wisply-browser -p wisply-forge
             if [ "$RUNNER_OS" = Windows ]; then
-              cp target/release/wisply.exe target/release/wisply-full.exe target/release/wisply-ui.exe target/release/wisply-task.exe target/release/wisply-browser.exe out/
+              cp target/release/wisply.exe target/release/wisply-full.exe target/release/wisply-ui.exe target/release/wisply-task.exe target/release/wisply-browser.exe target/release/wisply-forge.exe out/
             else
-              cp target/release/wisply target/release/wisply-full target/release/wisply-ui target/release/wisply-browser out/
+              cp target/release/wisply target/release/wisply-full target/release/wisply-ui target/release/wisply-browser target/release/wisply-forge out/
             fi
           fi
       - name: Unsigned Windows programs
@@ -116,6 +116,10 @@ jobs:
           "$L" --version
           T=out/wisply; [ "$RUNNER_OS" = Windows ] && T=out/wisply.exe
           "$T" --version
+          # The 3D engine lies next to wisply and builds a model through it.
+          mkdir -p "$RUNNER_TEMP/forge"
+          "$T" forge build crates/wisply-forge/examples/chair.forge -o "$RUNNER_TEMP/forge/chair.glb" --png "$RUNNER_TEMP/forge/chair.png"
+          test -s "$RUNNER_TEMP/forge/chair.glb" && test -s "$RUNNER_TEMP/forge/chair.png"
           d="wisply-$v-${{ matrix.pack }}"
           mkdir -p "pack/$d/skills" dist
           cp -R out/. "pack/$d/"
