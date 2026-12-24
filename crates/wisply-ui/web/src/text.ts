@@ -39,6 +39,7 @@ export const T = {
     unpin: "Unpin",
     sort: { active: "Active", notes: "Notes", name: "A–Z" },
     none: "No projects yet. Wisply fills this as Claude works.",
+    more: (n: number) => `Show ${n.toLocaleString("en-US")} more`,
     counts: (notes: number, todos: number, sessions: number) =>
       [`${notes} notes`, todos ? `${todos} open to-dos` : "", `${sessions} sessions`].filter(Boolean),
   },
@@ -665,6 +666,7 @@ export const T = {
     idle: (queued: number) => (queued ? `${queued} sessions wait to be learned` : "Nothing waits to be learned."),
     now: (part: number, via: string) => `part ${part || 1}${via ? ` · ${via}` : ""}`,
     added: (n: number) => (n === 1 ? "1 new note" : `${n} new notes`),
+    nothing: (n: number) => (n === 1 ? "1 chat read, nothing new in it" : `${n} chats read, nothing new in them`),
     chain: "Models",
   },
   skills: {

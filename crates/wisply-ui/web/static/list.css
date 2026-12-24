@@ -154,16 +154,16 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .legend b { color: var(--text); font-family: var(--mono); font-weight: 500; }
-.s-remembered { background: var(--accent); }
-.s-learned { background: var(--good); }
-.s-vault { background: #b48cff; }
-.s-claude { background: #e0a040; }
-.s-lessons { background: #ff6b8a; }
-.s-routines { background: #3cc8d0; }
-.s-sessions { background: var(--faint); }
-.s-done { background: var(--good); }
-.s-bugs { background: var(--bad); }
-.s-ideas { background: #b48cff; }
+:is(.sstack, .legend) .s-remembered { background: var(--accent); }
+:is(.sstack, .legend) .s-learned { background: var(--good); }
+:is(.sstack, .legend) .s-vault { background: #b48cff; }
+:is(.sstack, .legend) .s-claude { background: #e0a040; }
+:is(.sstack, .legend) .s-lessons { background: #ff6b8a; }
+:is(.sstack, .legend) .s-routines { background: #3cc8d0; }
+:is(.sstack, .legend) .s-sessions { background: var(--faint); }
+:is(.sstack, .legend) .s-done { background: var(--good); }
+:is(.sstack, .legend) .s-bugs { background: var(--bad); }
+:is(.sstack, .legend) .s-ideas { background: #b48cff; }
 
 @media (max-width: 1100px) {
   .intel-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }

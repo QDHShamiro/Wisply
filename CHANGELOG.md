@@ -63,6 +63,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   row waited up to two and a half minutes. After the last file it also does not wait half a minute for git to look for new
   ones.
 - The page for blind comparisons loads the two versions it shows, not those of all open comparisons (20 MB here).
+- On the page "Agents" the tiles of finished chats were a green block with text nobody could read. The titles on "Projects"
+  stand below each other, and a long list there shows the first 40. "Live" names the chats with new notes and only counts
+  the others.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 

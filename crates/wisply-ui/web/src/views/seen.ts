@@ -76,7 +76,9 @@ export function learningBlock(): { el: HTMLElement; draw: () => Promise<number> 
           h("span", { class: "when" }, T.ago(ago(d.now.since))),
         )
       : h("div", { class: "faint" }, T.learning.idle(d.queued));
-    const done = d.done.map((x) =>
+    const fresh = d.done.filter((x) => x.added > 0);
+    const empty = d.done.length - fresh.length;
+    const done = fresh.map((x) =>
       h(
         "div",
         { class: "item" },
@@ -88,7 +90,7 @@ export function learningBlock(): { el: HTMLElement; draw: () => Promise<number> 
     mount(
       el,
       head,
-      h("div", { class: "list live" }, now, ...done),
+      h("div", { class: "list live" }, now, ...done, empty ? h("div", { class: "faint" }, T.learning.nothing(empty)) : null),
       d.error ? h("div", { class: "error", style: "padding:6px 0" }, d.error) : null,
       d.chain.length ? h("div", { class: "faint", style: "padding-top:8px" }, `${T.learning.chain}: ${d.chain.map((c) => c.trim()).join(" · ")}`) : null,
     );

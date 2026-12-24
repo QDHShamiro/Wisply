@@ -252,12 +252,18 @@ h2 .n { color: var(--faint); font-family: var(--mono); font-weight: 400; margin-
 .seg button.on { background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--strong); }
 section + section { margin-top: 4px; }
 
-.cards { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
-.card {
+.cards {
   display: grid;
   grid-template-columns: minmax(150px, 1.1fr) minmax(0, 1.8fr) auto 88px 28px;
+  column-gap: 16px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+  overflow: hidden;
+}
+.card {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 16px;
   padding: 11px 16px;
   border-top: 1px solid var(--line);
   transition: background 0.12s var(--ease);
@@ -266,7 +272,7 @@ section + section { margin-top: 4px; }
 .card:hover { background: var(--raise); }
 .card .name { font-weight: 600; font-size: 14.5px; }
 .card .title { color: var(--muted); }
-.card .meta { display: flex; gap: 14px; color: var(--faint); font-size: 12.5px; font-family: var(--mono); white-space: nowrap; }
+.card .meta { display: flex; justify-content: flex-end; gap: 14px; color: var(--faint); font-size: 12.5px; font-family: var(--mono); white-space: nowrap; }
 .card .when { color: var(--faint); font-size: 12.5px; text-align: right; white-space: nowrap; }
 .card .pin { border: 0; background: transparent; padding: 0; color: var(--faint); font-size: 17px; line-height: 1; opacity: 0; width: 28px; height: 28px; border-radius: 6px; }
 .card:hover .pin, .card .pin.on, .card .pin:focus-visible { opacity: 1; }
@@ -395,7 +401,7 @@ section + section { margin-top: 4px; }
   #app { grid-template-columns: 64px minmax(0, 1fr); }
   .brand span, #nav a span, .search, #status, #now, #actions, #light, .group, .badge { display: none; }
   #nav a { justify-content: center; padding: 0; }
-  .card { grid-template-columns: minmax(0, 1fr) 28px; }
+  .cards { grid-template-columns: minmax(0, 1fr) 28px; }
   .card .title, .card .meta, .card .when { display: none; }
   .page { padding: 24px 20px 48px; }
   .note { grid-template-columns: 1fr; }
