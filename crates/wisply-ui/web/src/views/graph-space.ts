@@ -1,4 +1,5 @@
 import type { Attrs, Net } from "./graph-data";
+import type { Design } from "./graph-design";
 import { gaming } from "./graph-motion";
 import { frame } from "./graph-pace";
 import { orbit } from "./graph-space-camera";
@@ -23,8 +24,8 @@ export type Group = { key: string; name: string; count: number; hub: string };
 export type Touch = { hover: (n: string | null) => void; click: (n: string | null) => void; open: (n: string) => void; lost: () => void };
 
 /** Runs `step` every frame while the window is visible, motion is wanted and no game runs. */
-function loop(step: (dt: number) => void, once: () => void) {
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function loop(step: (dt: number) => void, once: () => void, motion: number) {
+  const still = motion === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let raf = 0;
   let last = 0;
   let game = true;
@@ -67,10 +68,10 @@ function loop(step: (dt: number) => void, once: () => void) {
 }
 
 /** The graph as stars around a black hole: drag turns it, the wheel zooms. Null without a real GPU. */
-export function space(stars: HTMLCanvasElement, labels: HTMLElement, g: Net, home: Map<string, string>, groups: Group[], touch: Touch): Space | null {
-  const sky = scene(stars);
+export function space(stars: HTMLCanvasElement, labels: HTMLElement, g: Net, home: Map<string, string>, groups: Group[], design: Design, touch: Touch): Space | null {
+  const sky = scene(stars, design);
   if (!sky) return null;
-  const net = web(g, home);
+  const net = web(g, home, design.colors.length > 0);
   const cam = orbit(
     () => stars.clientWidth,
     () => stars.clientHeight,
@@ -91,10 +92,10 @@ export function space(stars: HTMLCanvasElement, labels: HTMLElement, g: Net, hom
     tags(camera, wide, tall, ...net.wanted());
   };
   const run = loop((dt) => {
-    seconds += dt;
-    cam.step(dt, !hands.held() && net.hovered() === null);
+    seconds += dt * design.motion;
+    cam.step(dt, !hands.held() && net.hovered() === null ? design.motion : 0);
     paint();
-  }, paint);
+  }, paint, design.motion);
   const redraw = () => {
     if (run.running()) return;
     cam.jump();

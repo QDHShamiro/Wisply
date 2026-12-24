@@ -91,7 +91,12 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
 that yourself:
 
-**Windows** (PowerShell or Git Bash)
+**Windows, as a normal app:** download
+[Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
+is done, the window opens; later press the Windows key and type *Wisply*. It keeps itself up to date. The file has no
+paid signature, so Windows may ask once: *More info*, then *Run anyway*.
+
+**Windows** (PowerShell or Git Bash, does the same)
 
 ```
 curl.exe -fsSLO https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply.exe; ./wisply.exe setup
@@ -361,6 +366,21 @@ and code, and the **Blind** page where you pick between two versions in `wisply 
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
 lists the skills with runs, time and tokens saved.
+
+The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
+or press **Customize** and set colors, background, dot size, glow, motion and dust. You can also tell your AI *"make me
+a graph design like lava"*: it runs the command below, and the window shows it at once. Your designs stay on your PC in
+`~/.wisply/graph.json`.
+
+```
+wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=1.6
+wisply graph use Galaxy
+```
+
+The Intelligence page answers whether your AI works better with Wisply. It counts the errors, the repeated errors, the
+tokens per step and the looks into the memory in your own chats and makes one score per week: 100 is your first measured
+week, higher is better. "Start comparison" gives Claude Haiku eight small tasks, each once with and once without Wisply,
+and shows both results. The comparison uses a little of your Claude plan; the weekly score costs nothing.
 
 ## Compact earlier, keep the thread
 
@@ -1015,7 +1035,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Apps** | `launch spotify` · `windows` · `snap w2` · `read w2` (OCR) · `click d5` · `press ctrl+s` |
 | **Clean up** | `done` · `keep t3` (hand it to you) · `config cleanup off` |
 | **Routines** | `routines` · `run <name> k=v` · `record start` … `record stop` |
-| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) |
+| **Memory** | `remember "fact"` · `recall "words"` · `todo add "task"` · `wiki` (drafts) · `ui` (window) · `graph` (its designs) |
 | **Code** | `code` · `code Name` · `code "what it does"` · `code outline file` · `code path A B` · `code impact` |
 | **Script** | `codemode "<js>"` · `codemode --file x.js --arg k=v` · `codemode help` · MCP `code` argument |
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
@@ -1023,6 +1043,7 @@ Want every agent on your PC to prefer it? Put this in `CLAUDE.md` or `AGENTS.md`
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
 | **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `mobile pair` · `notify event done "title"` |
+| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
