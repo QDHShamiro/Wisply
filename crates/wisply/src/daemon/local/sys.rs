@@ -19,7 +19,10 @@ fn launcher(exe: &Path, _prio: Prio) -> Command {
 }
 
 #[cfg(not(windows))]
-fn launcher(exe: &Path, _prio: Prio) -> Command {
+fn launcher(exe: &Path, prio: Prio) -> Command {
+    if prio == Prio::Normal {
+        return Command::new(exe);
+    }
     let mut cmd = Command::new("nice");
     cmd.arg("-n").arg("10").arg(exe);
     cmd
@@ -31,7 +34,12 @@ fn flags(cmd: &mut Command, prio: Prio) {
     const NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL: u32 = 0x0000_4000;
     const IDLE: u32 = 0x0000_0040;
-    cmd.creation_flags(NO_WINDOW | if prio == Prio::Idle { IDLE } else { BELOW_NORMAL });
+    let class = match prio {
+        Prio::Normal => 0,
+        Prio::Low => BELOW_NORMAL,
+        Prio::Idle => IDLE,
+    };
+    cmd.creation_flags(NO_WINDOW | class);
 }
 
 #[cfg(not(windows))]

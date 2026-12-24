@@ -141,6 +141,12 @@ pub(super) fn image_path(p: &Owned) -> String {
     if ok == 0 { String::new() } else { String::from_utf16_lossy(&buf[..(size as usize).min(PATH_UNITS)]) }
 }
 
+/// Ends the process when `ours` accepts its path.
+pub(super) fn end(pid: u32, ours: impl Fn(&str) -> bool) -> bool {
+    Owned::open(QUERY_LIMITED | TERMINATE, pid)
+        .is_some_and(|h| ours(&image_path(&h)) && unsafe { TerminateProcess(h.0, 1) } != 0)
+}
+
 struct Counter {
     query: Handle,
     counter: Handle,

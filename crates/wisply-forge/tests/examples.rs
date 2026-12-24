@@ -134,6 +134,28 @@ fn eval_set_watertight_and_lean() {
     assert!(avg < 1592, "eval set: {avg} triangles on average");
 }
 
+/// A model built by a path with a folder finds its own pictures next to it.
+#[test]
+fn own_textures_are_found_from_any_folder() {
+    let dir = std::env::temp_dir().join(format!("forge_tex_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let red = [200u8, 30, 30].repeat(16 * 16);
+    wisply_forge::tex::write_png(&dir.join("sub/skin.png"), &red, 16, 16, 3).unwrap();
+    let src = "part tile\n  box 0.2 0.02 0.2 mat \"skin.png\"\n";
+    std::fs::write(dir.join("sub/tile.forge"), src).unwrap();
+    for (cwd, file) in [("", "sub/tile.forge"), ("sub", "tile.forge"), ("sub", "../sub/tile.forge")] {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wisply-forge"))
+            .args(["build", file, "-o", "tile.glb"])
+            .env("FORGE_HOME", dir.join("home"))
+            .current_dir(dir.join(cwd))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).to_string();
+        assert!(out.starts_with("ok tile") && !out.contains("cannot read"), "{file}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The command line flags of the ideas list, end to end through the exe.
 #[test]
 fn cli_lod_collider_variants() {

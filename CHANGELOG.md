@@ -15,6 +15,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
   on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
+
+### Fixed
+
+- Forge cuts and joins bodies exactly. A hole in a plate now has its real edge and size, thin walls stay, and a plate with
+  many holes needs far fewer triangles. Bodies that cannot be cut exactly still go through the grid as before.
+
 ## [6.1.1] - 2026-12-23
 
 ### Added
@@ -69,6 +75,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- Status lines that never got to run no longer pile up on Windows. Claude Code ends a status line as soon as the next one
+  is due; in the middle of its start that left a sleeping `wisply.exe` behind, which also held the files of old versions.
+  The daemon ends such leftovers of Wisply every ten minutes.
 - Wisply starts the real git program and not the wrapper of Git for Windows, which saves about 0.1 s per call. A git that
   hangs no longer keeps `wisply scout` waiting for ever.
 ### Added
@@ -178,6 +187,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- A spoken "yes" of one second is written down. On this PC, without an online service, recordings under two seconds ended
+  in an error.
+- Speech-to-text on this PC no longer waits behind builds and other work: a short sentence took 7 instead of 9 seconds on a
+  busy computer. While a game runs it stays in the background as before.
+- A film in full screen no longer counts as a game for speech-to-text and the other models on this PC, so you can speak
+  from the phone while it runs. Windows and notices still stay away from the film.
 - `wisply open shop.localhost/orders` works without `http://` in front. It tried https, which hardly any page on your own
   computer speaks.
 - `wisply open` and `wisply net` count only the JSON calls of the page that is open. They added those of the pages the tab

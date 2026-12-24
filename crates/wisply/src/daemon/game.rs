@@ -52,6 +52,25 @@ const WORK_EXES: &[&str] = &[
     "rustrover64.exe",
 ];
 
+const FULL_SCREEN: &str = "fullscreen ";
+const FILM_EXES: &[&str] = &[
+    "brave.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "vlc.exe",
+    "mpv.exe",
+    "mpc-hc64.exe",
+];
+
+/// Whether what `running` found is a film in a full-screen browser or player. No window or notice comes up over it, but
+/// what the user asks for goes on: somebody on the couch speaks to the phone while the film runs on the computer.
+pub fn is_film(found: &str) -> bool {
+    found.strip_prefix(FULL_SCREEN).is_some_and(|exe| FILM_EXES.contains(&exe))
+}
+
 fn file_name(path: &str) -> String {
     path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string()
 }
@@ -81,7 +100,7 @@ pub fn running() -> String {
 mod sys {
     use std::os::windows::io::RawHandle;
 
-    use super::{MINECRAFT, file_name, full_screen_game, is_game};
+    use super::{FULL_SCREEN, MINECRAFT, file_name, full_screen_game, is_film, is_game};
 
     type Handle = isize;
 
@@ -209,13 +228,18 @@ mod sys {
             return MINECRAFT.into();
         }
         let front = unsafe { GetForegroundWindow() };
+        let mut film = String::new();
         if fullscreen(front) {
             let exe = if front == 0 { String::new() } else { exe_of(pid_of(front)) };
             if full_screen_game(&exe) {
-                return format!("fullscreen {exe}").trim().to_string();
+                let shown = format!("{FULL_SCREEN}{exe}").trim().to_string();
+                if !is_film(&shown) {
+                    return shown;
+                }
+                film = shown;
             }
         }
-        wisply_pc::plat::table::find(is_game).map_or(String::new(), |p| file_name(&p))
+        wisply_pc::plat::table::find(is_game).map_or(film, |p| file_name(&p))
     }
 }
 
@@ -268,5 +292,15 @@ mod tests {
         assert!(full_screen_game("Hades.exe"));
         assert!(full_screen_game("chrome.exe"));
         assert!(full_screen_game(""));
+    }
+
+    #[test]
+    fn a_film_is_told_apart_from_a_game() {
+        assert!(is_film("fullscreen brave.exe"));
+        assert!(is_film("fullscreen vlc.exe"));
+        assert!(!is_film("fullscreen hades.exe"));
+        assert!(!is_film("fullscreen"));
+        assert!(!is_film(MINECRAFT));
+        assert!(!is_film(""));
     }
 }

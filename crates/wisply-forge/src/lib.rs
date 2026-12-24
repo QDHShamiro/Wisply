@@ -11,6 +11,7 @@ pub mod anim;
 pub mod bake;
 pub mod collider;
 pub mod creature;
+pub mod csg;
 pub mod diag;
 pub mod env;
 pub mod exact;

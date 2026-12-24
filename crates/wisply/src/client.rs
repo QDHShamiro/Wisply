@@ -17,6 +17,7 @@ const START_WAIT: Duration = Duration::from_secs(12);
 /// For a daemon that is busy with the clients before.
 const TELL_WAIT: Duration = Duration::from_millis(500);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const CLOSED: &str = "the daemon closed the connection";
 
 fn explained(home: &Path, reply: Reply) -> (i32, String) {
     let out = wisply_proto::older_daemon(home, reply.code, &reply.out, VERSION, wisply_core::built_later)
@@ -193,6 +194,10 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     let home_owned = home.to_path_buf();
     let reply = match bounded(move || exchange(&home_owned, &req, idle), idle, limit) {
         Ok(reply) => Reply::decode(&reply),
+        // It was ending already and took the command with it.
+        Err(why) if first == "stop" && why == CLOSED => {
+            Reply { code: 0, image: String::new(), out: idle.unwrap_or_default().to_string() }
+        }
         Err(why) => {
             eprintln!("wisply: {why}, see {}", home.join("daemon.log").display());
             return ExitCode::from(1);
@@ -293,7 +298,7 @@ fn exchange(home: &Path, req: &[u8], idle: Option<&str>) -> Result<Vec<u8>, Stri
             Ok(buf) if !buf.is_empty() => return Ok(buf),
             // A daemon that is just ending still takes the connection: ask again until it is gone.
             Ok(_) if idle.is_some() && Instant::now() < deadline => thread::sleep(Duration::from_millis(40)),
-            Ok(_) => return Err("the daemon closed the connection".into()),
+            Ok(_) => return Err(CLOSED.into()),
             Err(e) => {
                 let busy = matches!(e, Conn::Busy);
                 if !busy && !spawned {
