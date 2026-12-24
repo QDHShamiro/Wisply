@@ -83,6 +83,8 @@ fn defaults() -> Map<String, Value> {
         ("memory_files", json!("")),
         ("update", json!("auto")),
         ("agents", json!(true)),
+        ("archive", json!(true)),
+        ("archive_dir", json!("")),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
         ("agents_end_days", json!(7)),
@@ -108,6 +110,7 @@ fn defaults() -> Map<String, Value> {
         ("phone_relay", json!("")),
         ("phone_roots", json!("")),
         ("phone_apps", json!("")),
+        ("phone_permit", json!(true)),
         ("calendar_feeds", json!("")),
         ("plan_hours", json!("08:00-22:00")),
         ("push", json!("off")),
@@ -349,6 +352,8 @@ agents_resume = true
 agents_rotate = false
 agents_rotate_tokens = 100000
 agents_work = \"\"
+archive = true
+archive_dir = \"\"
 audio = \"auto\"
 brain = true
 browser = \"auto\""
@@ -362,7 +367,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, audio, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, archive, archive_dir, audio, brain"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

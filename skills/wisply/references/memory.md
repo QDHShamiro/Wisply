@@ -2,6 +2,7 @@
 
 ## Recall and keep
 - `recall "words"` searches notes, the vault and session notes by words and meaning; notes of the current project rank first, `--all` shows other projects with `[project]`, `recall 42` prints one note in full, `--max n` limits the hits.
+- `archive find "words"` searches every earlier chat (code and pictures included), code mode run and saved output, `archive get <n> [--out file]` gives one back whole. Look there when a script, a piece of code or an answer from before is wanted and `recall` has no note.
 - `remember "fact"` keeps a finding, `forget <id>` deletes one note.
 - `todo` lists the open steps, `todo add "task" --list x`, `todo done|doing|drop|open 12`, `todo note 12 "text"`, `todo tidy` lists stale ones (date passed, untouched 14 days), `todo tidy --done 3,7` or `--drop 4` closes them.
 - One list for bugs, features, tasks and ideas (`wisply ui` shows it): `todo add "text" --kind bug --prio high`, `todo wait 12 restart|you`, `todo undo 12`, `bug add <server> "what is broken"`, `list [--kind bug] [--server s]`, `list accept|reject 12` for suggestions. Server log errors come in as bugs by themselves once `config servers_file <path>` is set.

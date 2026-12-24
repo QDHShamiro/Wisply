@@ -53,7 +53,7 @@ pub use rows::{READ_AT_ONCE, raw_rows, rows, side_row};
 pub use sorting::{Doubt, Sorted, doubt, names_nothing, sort_drafts};
 pub use start::{Counts, DRAFTS_MAX, Session};
 pub use store::{Hit, NewNote, Note, Store, VEC_DIM, date, day, now};
-pub use text::{fact, fts_query, oneline, scrub, short, similar, stop_word};
+pub use text::{fact, fts_query, oneline, scrub, scrub_code, short, similar, stop_word};
 pub use tidy::{Kept, STALE_DAYS, Tidy, note_hash};
 pub use transcript::{
     CHUNK_CHARS, Condensed, Style, chunks, chunks_of, condense, condense_as, decisive, project_of_files,

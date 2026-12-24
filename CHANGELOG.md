@@ -9,7 +9,29 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply archive`: every chat (code and pictures included), every code mode run and every saved output is kept in one
+  packed file that nothing deletes from. `archive find "<words>"` searches it, `archive get <n>` gives a file back
+  whole, `archive move <folder>` puts it on another disk. A `recall` without a fitting note shows what the archive
+  has. Passwords and keys are cut out. Existing chats are taken in once; `wisply config archive off` stops it. Measured
+  on 854 chat files: 859 MB become 156 MB, and all come back byte for byte, apart from the secrets cut out.
 - `wisply forge <args>` hands everything 1:1 to `wisply-forge` (the 3D engine: `.forge` code to GLB, FBX, OBJ, STL and 3MF plus a preview PNG); the exe is found next to `wisply`, then in `~/.wisply/bin` (`wisply setup` copies it). The MCP has a `forge` tool (`code` or `path`, `out`, `png`) that returns the result line and the PNG path. Skill `forge`.
+- Forge keeps what it has computed. Built again after a small change, only the changed parts are computed; the file is
+  byte for byte the same as without the store. The store lies in `~/.wisply/forge/cache` and stays under 256 MB
+  (`FORGE_CACHE_MB` sets another limit).
+- Every model you build stays findable: `wisply forge find "chair"` lists it with size and picture, and one line
+  `use NAME at x y z` places it in a new scene. Finished models are never deleted.
+- Forge takes at most half the cores and runs at low priority, at the lowest while a game fills the screen.
+- Forge reads finished models: `mesh "crate.glb" fit=0.5` places a GLB, OBJ, STL or 3MF file in a scene, with its own
+  colors and textures. Damaged files give a message instead of a crash.
+- Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
+  clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
+- Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
+- Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
+  with soft edges, and round edges where a plate is cut.
+- Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
+- The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
+  exports only when the task needs it (`wisply-forge grammar motion`).
+
 ## [6.1.1] - 2026-12-23
 
 ### Added
@@ -134,9 +156,22 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   is worth keeping, and several steps as one script with the rules that keep it from timing out.
 - The status line shows what is left of a credit in use (`credit Claude $187`), `wisply statusline set credits off` hides
   it.
+- The phone page does what needed the app so far, in the browser of any phone: `wisply mobile pair` prints the link.
+  - Permissions and questions of Claude Code show up on the phone with the exact command or change. Allow, always allow,
+    deny with a word on what to do instead, or pick an answer. The dialog on the PC stays usable and whoever answers
+    first wins (`wisply config phone_permit off` turns it off).
+  - The screen of the PC with tap, drag, scroll and zoom, a touchpad, a keyboard, and lock, volume and media buttons.
+  - Files both ways, up to 1 GB, going on after a gap in the connection: your own folders and projects, without hidden
+    and secret files.
+  - Speak instead of typing: the PC writes it down, you send it. Answers can be read aloud.
+  - A new task in one of your projects.
 
 ### Changed
 
+- The Wisply browser needs less memory: a tab that was only read and that nobody used for three minutes gives its page
+  back and loads it again on the next command, and the graphics process no longer keeps a copy of every hidden page.
+  Tabs with something typed, clicked, signed in or shown on screen keep their page. Ten real pages: 1,235 MB fresh,
+  316 MB after 200 seconds; a page is back in 0.5 to 1.7 seconds.
 - `wisply research` answers in half the space: 5 sources with 2 passages each, cut around the words you asked for.
   `--deep` keeps the long report (8 sources, 3 passages), `--quick` gives 3 sources.
 - A new chat starts with the fixed rules only. Open to-dos and earlier sessions come with the first message, those that
@@ -181,6 +216,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   paused and only woken after the game, sometimes more than an hour later. A pause now lasts a minute at most, then the
   program runs for at least 30 s before the next one. A paused program whose window you open goes on at once. `git` is
   not paused by a full disk any more, because it holds the lock of the repository while it waits.
+- Speaking into the search bar follows `wisply config audio local`: before, the recording went to the online service first.
 
 ## [6.1.0] - 2026-12-23
 
