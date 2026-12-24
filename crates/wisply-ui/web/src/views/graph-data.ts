@@ -71,7 +71,15 @@ function communities(g: Net): Map<string, string> {
   return lab;
 }
 
-export function swell(g: Net, view: number): number {
+/** Draws every dot `k` times its size. */
+export function puff(g: Net, k: number): number {
+  g.forEachNode((_, a) => {
+    a.bulk = a.size * k;
+  });
+  return k;
+}
+
+export function swell(g: Net, view: number, size = 1): number {
   const x: [number, number] = [Infinity, -Infinity];
   const y: [number, number] = [Infinity, -Infinity];
   let linked = 0;
@@ -83,10 +91,7 @@ export function swell(g: Net, view: number): number {
     y[1] = Math.max(y[1], a.y);
   });
   const k = g.order ? reach(Math.max(x[1] - x[0], y[1] - y[0]), view, linked) : 1;
-  g.forEachNode((_, a) => {
-    a.bulk = a.size * k;
-  });
-  return k;
+  return puff(g, k * size);
 }
 
 export function seed(data: GraphData, other: string, palette: readonly string[] = PALETTE): { g: Net; colors: Map<string, string>; names: Map<string, string> } {

@@ -72,7 +72,9 @@ fn screen_video(exe: &Path, area: Rect, secs: u64, width: u32, out: &Path) -> Re
         format!("scale='min({width},iw)':-2"),
     ];
     args.extend(encode(out));
-    let ran = tools::run(exe, &args, Duration::from_secs(secs) + SPARE)?;
+    let mut cmd = Command::new(exe);
+    cmd.args(&args);
+    let ran = tools::run_cmd(cmd, Duration::from_secs(secs) + SPARE)?;
     if !ran.ok || !out.is_file() {
         return Err(failed(&ran.err, None));
     }

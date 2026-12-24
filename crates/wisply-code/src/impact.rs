@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -119,7 +119,7 @@ impl Index {
 }
 
 fn changed_ranges(root: &Path, base: &str) -> Result<BTreeMap<String, Vec<(i64, i64)>>, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["diff", "--relative", "-U0", base, "--"]);
     cmd.stdin(Stdio::null());
     #[cfg(windows)]

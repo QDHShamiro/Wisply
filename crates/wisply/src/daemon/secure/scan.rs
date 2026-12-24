@@ -89,7 +89,7 @@ pub fn secrets_in_line(line: &str, config: bool) -> Vec<String> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(args).stdin(Stdio::null()).stderr(Stdio::null());
     crate::v2::hide(&mut cmd);
     cmd

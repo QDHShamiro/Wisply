@@ -366,7 +366,12 @@ section + section { margin-top: 4px; }
 .graph .labels button:hover b { color: #f0a04b; }
 .graph .labels button.home, .graph .labels button.home:hover { background: rgba(20, 20, 22, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; padding: 4px 12px; backdrop-filter: blur(14px); }
 .graph .labels button.home b { font-weight: 500; font-size: 12px; }
-:root:not([data-theme="light"]) .graph .stage { background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--bg); }
+:root:not([data-theme="light"]) .graph .stage { background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--g-sky, var(--bg)); }
+.graph .stage.night { --g-sky: #0f1015; --g-shadow: rgba(0, 0, 0, 0.5); --g-label: #f4f5fb; --g-dim: #2b2f3c; --g-edge: rgba(244, 245, 251, 0.1); --g-edge-on: rgba(91, 140, 255, 0.95); --g-back: #1f222c; --g-back-line: rgba(244, 245, 251, 0.3); --g-other: #8b90a3; --g-ring: rgba(150, 170, 255, 0.55); --g-dust: #cfd8ff; --g-nebula-a: rgba(98, 62, 230, 0.34); --g-nebula-b: rgba(0, 170, 255, 0.16); --g-nebula-c: rgba(255, 56, 160, 0.14); background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--g-sky, var(--bg)); }
+.graph .stage.day { --g-shadow: rgba(18, 20, 30, 0.14); --g-label: #12141e; --g-dim: #d9dce5; --g-edge: rgba(18, 20, 30, 0.16); --g-edge-on: rgba(31, 69, 216, 0.95); --g-back: #ffffff; --g-back-line: rgba(18, 20, 30, 0.2); --g-other: #8a8fa0; }
+:root:not([data-theme="glass"]) .graph .stage.bare { background: var(--bg); }
+.graph .stage.dyed { background: radial-gradient(58% 54% at 50% 48%, var(--g-nebula-a), transparent 72%), radial-gradient(38% 38% at 27% 64%, var(--g-nebula-b), transparent 74%), radial-gradient(34% 34% at 75% 34%, var(--g-nebula-c), transparent 74%), var(--g-sky, var(--bg)) !important; }
+.graph .stage.bare.dyed { background: var(--g-sky, var(--bg)) !important; }
 :root:not([data-theme="light"]) .graph aside .swatch { box-shadow: 0 0 8px 1px var(--c, transparent); }
 :root:not([data-theme="light"]) .graph aside a.team { color: var(--c); text-shadow: 0 0 12px var(--c); }
 :root:not([data-theme="light"]) .graph aside a.team:hover { color: var(--text); }
@@ -477,3 +482,18 @@ section + section { margin-top: 4px; }
 
 :root[data-theme="light"] #nav a.on { background: var(--accent-soft); color: var(--accent); }
 :root[data-theme="light"] .pill { background: color-mix(in srgb, currentColor 12%, transparent); }
+.graph .design { display: flex; gap: 8px; align-items: center; flex: none; }
+.graph .design .pick > button { min-width: 120px; }
+.graph .design .pick ul { right: auto; left: 0; }
+.graph .editor label, .graph .editor .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; font-size: 13px; }
+.graph .editor label input[type="range"] { width: 120px; }
+.graph .editor label input[type="text"] { min-width: 0; width: 150px; }
+.graph .editor input[type="color"] { appearance: none; width: 30px; height: 26px; padding: 0; border: 1px solid var(--strong); border-radius: 7px; background: none; cursor: pointer; overflow: hidden; }
+.graph .editor input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.graph .editor input[type="color"]::-webkit-color-swatch { border: 0; }
+.graph .editor .colors { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.graph .editor .colors > span { display: inline-flex; align-items: center; gap: 2px; }
+.graph .editor .colors button, .graph .editor .row button { padding: 2px 8px; font-size: 12.5px; }
+.graph .editor .end { display: flex; align-items: center; gap: 8px; }
+.graph .editor .faint { margin-top: 14px; font-size: 12.5px; }
+@container (max-width: 760px) { .graph .tools .info { display: none; } }

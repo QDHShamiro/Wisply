@@ -275,15 +275,15 @@ export async function type(a, tab) {
   if (fo.box) throw new Error(f.ref + " is a " + fo.box + ", not a text field -> try: wisply check " + f.ref);
   if (!fo.focused) await I.click(tabId, r.x, r.y);
   const text = String(a.value || "");
-  await I.insertText(tabId, text);
+  const inside = await I.insertText(tabId, text, f.ref);
   const v = await page(tabId, "act.valueOf", [f.ref]).catch(() => ({ value: text }));
   if (typeof v.value === "string" && text && !v.value.includes(text)) await page(tabId, "act.setValue", [f.ref, a.append ? v.value + text : text]);
   const before = (await chrome.tabs.get(tabId)).url;
   const nav = T.watchNav(tabId);
-  let lost = "";
+  let lost = inside ? " (the keys did not reach the page, so they were sent inside it)" : "";
   if (a.enter) {
     await page(tabId, "act.armKey", [f.ref]).catch(() => {});
-    await I.press(tabId, "Enter");
+    await I.press(tabId, "Enter", f.ref);
     let seen = null;
     for (let i = 0; i < 3 && !(seen && seen.seen !== false); i++) {
       if (i) await new Promise((res) => setTimeout(res, 60));
@@ -324,7 +324,7 @@ export async function fill(a, tab) {
       await point(tabId, r.x, r.y);
       const fo = await page(tabId, "act.focusFor", [fld.ref, false]);
       if (!fo.focused) await I.click(tabId, r.x, r.y);
-      await I.insertText(tabId, String(value));
+      await I.insertText(tabId, String(value), fld.ref);
       const v = await page(tabId, "act.valueOf", [fld.ref]).catch(() => ({ value }));
       if (typeof v.value === "string" && value && !v.value.includes(String(value))) await page(tabId, "act.setValue", [fld.ref, String(value)]);
     }
@@ -344,7 +344,7 @@ export async function fill(a, tab) {
     dlg = await dispatch(tabId, I.click(tabId, r.x, r.y));
     extra += ", submitted via " + sub.ref;
   } else {
-    dlg = await dispatch(tabId, I.press(tabId, "Enter"));
+    dlg = await dispatch(tabId, I.press(tabId, "Enter", lastRef));
     extra += ", submitted with Enter";
   }
   if (dlg) {

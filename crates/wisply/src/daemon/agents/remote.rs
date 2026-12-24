@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use wisply_pc::model::Sample;
 use wisply_pc::plat::shell;
 
@@ -84,6 +85,15 @@ fn width(query: &str) -> u32 {
     query.split('&').find_map(|kv| kv.strip_prefix("w=")).and_then(|v| v.parse().ok()).unwrap_or(normal).clamp(min, max)
 }
 
+/// A picture the phone shows already is not sent again.
+fn picture(s: &Shot, at: Option<(f64, f64)>, query: &str) -> Value {
+    let hash: String = Sha256::digest(&s.jpeg).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    if query.split('&').any(|kv| kv.strip_prefix("seen=") == Some(hash.as_str())) {
+        return json!({"same": true, "hash": hash, "at": at});
+    }
+    json!({"jpeg": STANDARD.encode(&s.jpeg), "w": s.w, "h": s.h, "hash": hash, "at": at})
+}
+
 fn sure(body: &[u8]) -> bool {
     serde_json::from_slice::<Value>(body).is_ok_and(|v| v["sure"] == true)
 }
@@ -92,7 +102,7 @@ pub fn route(api: &Api, method: &str, parts: &[&str], query: &str, body: &[u8]) 
     let b = &api.backend;
     Some(match (method, parts) {
         ("GET", ["v1", "screen"]) => match b.screen(width(query)) {
-            Some(s) => Reply::Json(200, json!({"jpeg": STANDARD.encode(s.jpeg), "w": s.w, "h": s.h})),
+            Some(s) => Reply::Json(200, picture(&s, b.cursor(), query)),
             None => fail(503, "no screen"),
         },
         ("POST", ["v1", "input"]) => match parse_input(body).map(|i| b.input(&i)) {

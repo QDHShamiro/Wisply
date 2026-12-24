@@ -1,7 +1,7 @@
 import * as C from "./cdp.js";
 import * as T from "./tabs.js";
 
-export const cfg = { blocklist: [], risk: [], pointer: true, navLines: 40, navChars: 1600, abort: false };
+export const cfg = { brand: "", blocklist: [], risk: [], pointer: true, navLines: 40, navChars: 1600, abort: false };
 
 const LOAD_MS = 20000;
 const LOADING_WAIT_MS = 8000;

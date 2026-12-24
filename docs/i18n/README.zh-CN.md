@@ -35,6 +35,8 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 
 把本页链接发给你的 AI，说一句“帮我装好”，它会运行适合你系统的那一行。你也可以自己运行：
 
+**Windows，像普通应用一样安装：**下载 [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) 并打开。完成后窗口会自动打开；以后按 Windows 键输入 *Wisply* 即可。它会自动更新。文件没有付费签名，Windows 可能会询问一次：点“更多信息”，再点“仍要运行”。
+
 **Windows**（PowerShell 或 Git Bash）
 
 ```

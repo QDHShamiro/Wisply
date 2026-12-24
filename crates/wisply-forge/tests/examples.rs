@@ -478,3 +478,26 @@ fn game_person_has_lods_one_rig_and_clips() {
     assert!(!String::from_utf8_lossy(&b).contains("occlusionTexture"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every `wisply forge <command>` the skill tells an AI to run is known to the program.
+#[test]
+fn the_commands_of_the_skill_exist() {
+    let skill = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/forge/SKILL.md")).unwrap();
+    let mut words: Vec<&str> = skill
+        .split("`wisply forge ")
+        .skip(1)
+        .filter_map(|s| s.split([' ', '`']).next())
+        .filter(|w| w.chars().all(|c| c.is_ascii_lowercase()))
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+    assert!(words.contains(&"grammar") && words.contains(&"build"), "{words:?}");
+    for w in words {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_wisply-forge")).arg(w).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!said.contains("unknown command"), "wisply forge {w}: {said}");
+        if w == "grammar" {
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("## Shapes"));
+        }
+    }
+}
