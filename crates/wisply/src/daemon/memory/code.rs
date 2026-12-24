@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,31 +41,23 @@ struct Seen {
     checked: bool,
 }
 
-thread_local! {
-    static STAMPS: RefCell<HashMap<PathBuf, (Instant, Instant)>> = RefCell::new(HashMap::new());
-}
-
+/// Whoever asks next to somebody else waits for the same look at the files and needs none of its own.
 fn throttle(root: &Path) -> Seen {
-    STAMPS.with(|cell| {
-        let mut stamps = cell.borrow_mut();
-        let now = Instant::now();
-        match stamps.get_mut(root) {
-            Some((checked, written)) => {
-                let seen = Seen { used: written.elapsed() < USED_EVERY, checked: checked.elapsed() < RECHECK };
-                if !seen.checked {
-                    *checked = now;
-                }
-                if !seen.used {
-                    *written = now;
-                }
-                seen
-            }
-            None => {
-                stamps.insert(root.to_path_buf(), (now, now));
-                Seen { used: false, checked: false }
-            }
-        }
-    })
+    static STAMPS: LazyLock<Mutex<HashMap<PathBuf, (Instant, Instant)>>> = LazyLock::new(Mutex::default);
+    let mut stamps = STAMPS.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    let Some((checked, written)) = stamps.get_mut(root) else {
+        stamps.insert(root.to_path_buf(), (now, now));
+        return Seen { used: false, checked: false };
+    };
+    let seen = Seen { used: written.elapsed() < USED_EVERY, checked: checked.elapsed() < RECHECK };
+    if !seen.checked {
+        *checked = now;
+    }
+    if !seen.used {
+        *written = now;
+    }
+    seen
 }
 
 fn needs_files(c: &Call) -> bool {
@@ -182,11 +173,13 @@ fn pick(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<(PathBuf, String), Fail> {
 
 pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let (root, told) = pick(d, ctx, c)?;
+    crate::scout::ready::warm(&d.home);
     let fresh = throttle(&root);
     if !fresh.used {
         used(&d.home, &root);
     }
-    let state = maps::fresh(&d.home, &root, !fresh.checked || needs_files(c));
+    let look = !fresh.checked || needs_files(c) || !wisply_code::mapped(&d.home, &root);
+    let state = maps::fresh(&d.home, &root, look);
     let note = state.note().unwrap_or_default();
     // The first map of a project is not even begun: opening it now would keep it from starting as a copy.
     if state.nothing_yet() || !wisply_code::mapped(&d.home, &root) {
