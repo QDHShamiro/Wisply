@@ -28,6 +28,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
 - Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
   with soft edges, and round edges where a plate is cut.
+- Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
+- The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
+  exports only when the task needs it (`wisply-forge grammar motion`).
 
 ## [6.1.1] - 2026-12-23
 
