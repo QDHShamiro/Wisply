@@ -48,6 +48,8 @@ pub enum Hist {
     Back,
     Forward,
     Reload,
+    /// A reload that takes nothing from the cache.
+    Fresh,
 }
 
 /// The side that owns the pages: the event loop of the own windows, or the user's Safari.
