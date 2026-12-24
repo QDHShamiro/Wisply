@@ -104,7 +104,7 @@ impl PartialEq for MeshData {
 
 pub const PRIM_NAMES: &[&str] = &[
     "box", "sphere", "cyl", "cone", "capsule", "torus", "wedge", "ext", "lathe", "tube", "plane", "sweep", "cable",
-    "text", "mesh",
+    "text", "mesh", "gear", "rack",
 ];
 
 pub fn prim_usage(name: &str) -> &'static str {
@@ -126,6 +126,10 @@ pub fn prim_usage(name: &str) -> &'static str {
         "cable" => "cable \"x,y,z x,y,z\" r=0.006 sag=0.15, e.g. cable \"0,2.5,0 3,2.5,0\" sag=0.2",
         "text" => "text \"WORDS\" h=cap-height depth=d [font=\"x.ttf\"], e.g. text \"PIZZA\" h=0.2 depth=0.02",
         "mesh" => "mesh \"file.glb|obj|stl|3mf\" [pick=name] [fit=size] [unit=cm], e.g. mesh \"crate.glb\" fit=0.5",
+        "gear" => {
+            "gear teeth module width [bore=diameter] [ring=rim] [helix=deg], e.g. gear 20 0.002 0.01 bore=0.005 (axis z)"
+        }
+        "rack" => "rack teeth module width [base=h], e.g. rack 12 0.002 0.01 (along x, teeth up)",
         _ => "",
     }
 }
@@ -392,6 +396,8 @@ pub struct Body {
     /// Catmull-Clark subdivision levels (0 = none)
     pub subd: u32,
     pub mat: Option<MatSpec>,
+    /// made by a `gear` or `rack` line
+    pub gear: Option<crate::gear::Gear>,
     pub line: u32,
     pub file: Arc<str>,
 }
@@ -466,4 +472,6 @@ pub struct Scene {
     pub creatures: Vec<crate::creature::CreatureSpec>,
     /// `env` line: the light of the preview
     pub env: Option<crate::env::EnvSpec>,
+    /// `joint` and `camera` lines
+    pub motion: crate::motion::Motion,
 }

@@ -42,6 +42,8 @@ pub struct Model {
     pub lightmap: Option<std::sync::Arc<crate::bake::Lightmap>>,
     /// the scene behind the mesh, kept for STEP outputs (exact surfaces)
     pub cad: Option<std::sync::Arc<Scene>>,
+    /// joints and cameras (`joint`, `camera`)
+    pub motion: Option<std::sync::Arc<crate::motion::Motion>>,
 }
 
 impl Model {
@@ -86,6 +88,10 @@ pub struct BuildOpts {
     pub quality: Quality,
     /// `--bake [res]`: lightmap UV2 + ambient occlusion atlas of `res` texels (0 = off)
     pub bake: u32,
+    /// `--strip out.png`: a few frames of every clip
+    pub strip: Option<PathBuf>,
+    /// `--frames dir`: every frame of the film
+    pub frames: Option<crate::film::Frames>,
 }
 
 /// Quality level: `game` = few triangles, 1024 photo textures; `photo` = fine meshes, 2048 textures.
@@ -267,7 +273,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         let e = ext_of(o);
         e == "glb" || e == "fbx" || e == "obj"
     }) || opts.png.is_some();
-    let needs_tex = needs_tex || opts.fit.is_some();
+    let needs_tex = needs_tex || opts.fit.is_some() || opts.strip.is_some() || opts.frames.is_some();
     let mut texs = if needs_tex { bake(&b.model, &mut r) } else { Vec::new() };
     if needs_tex {
         for f in &b.photo.fits {
@@ -314,6 +320,12 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         });
         r.diags.extend(warn);
         write_png(file, p, &png, &mut r);
+    }
+    if let Some(p) = &opts.strip {
+        crate::film::strip(file, &shown, &texs, p, &mut r);
+    }
+    if let Some(f) = &opts.frames {
+        crate::film::frames(file, &shown, &texs, f, &mut r);
     }
     if let Some(p) = &opts.fit {
         let tiles: Vec<crate::render::Img> =
@@ -665,7 +677,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
-    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None }
+    let motion = Some(&scene.motion).filter(|m| !m.is_empty()).map(|m| std::sync::Arc::new(m.clone()));
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion }
 }
 
 /// Longest side of the whole scene (from the primitive bounds of all add-bodies).

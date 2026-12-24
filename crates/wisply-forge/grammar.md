@@ -34,6 +34,8 @@ sweep "PROFILE" path "x,y,z x,y,z .." [smooth] [closed]  # profile along a path 
 cable "x,y,z x,y,z" r=0.006 sag=0.15  # hanging wire/rope between points (world points, no `at`)
 text "OPEN 24/7" h=0.2 depth=0.02 [font="x.ttf"]  # 3D letters, h = letter height, centred, facing +Z
 mesh "crate.glb" [fit=0.5] [pick=name] [unit=cm]  # .glb/.obj/.stl/.3mf next to the .forge file, fit = biggest size
+gear 20 0.002 0.01 [bore=0.006] [ring=0.005] [helix=20] | rack 20 0.002 0.01  # teeth module width, axis Z;
+                                     # distance of two gears = module*(z1+z2)/2, teeth turn into the gaps by themselves
 ```
 ext and lathe keep the profile's own x,y numbers: `poly 0,0 0.05,0 0,0.7` goes from y=0 to y=0.7,
 `at` then shifts it (use `at 0 0 0` when the profile is already in place).
@@ -131,6 +133,12 @@ turn=deg`, `face=photo.png@lx,ly,rx,ry,mx,my` (photo face on the head; eye, eye,
 ## Creature (`creature rex trex length=12`) - rigged animal, painted bump-mapped skin
 Kinds `trex raptor longneck horse dragon`; `length=` nose to tail (m); `neck= tail= leg= bulk= snout= jaw=` (multipliers); `legs=2|4
 wings[=s] nowings horns[=s] crest[=s]`; `color= belly= eyes= mane= hornc= pattern=scales|stripes|spots|plain|coat[:#mark] at=x,y,z turn=deg`.
+
+## Motion (clips in GLB and FBX; `--strip s.png` shows them, parts that collide are a warning)
+`joint door hinge at=left to=90` (axis=y, at=x,y,z), `joint drawer slide to=0.3` (axis=z), `joint fan spin turns=3`:
+there and back in `secs=2`; `once`, `clip=Open`, or any formula `by=30*sin(360*t)` with t 0..1. `joint b spin with=a`
+follows a (gears by their teeth), `lift=0.01` = cam; piston `joint p slide axis=y with=crank pin=x,y,z`, rod
+`joint rod link crank p pin=x,y,z end=x,y,z`. Film: `camera 0 at 2 1 3 look 0 0.5 0 fov=40`, `camera 1 at ..`, `--frames dir`.
 
 ## Forgiving
 Synonyms work (cylinder, cube, ball, pipe, pos, position, rotate, color, material, ...). `at(0, 0.5, 0)` and
