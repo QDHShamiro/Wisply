@@ -4,10 +4,12 @@ pub(in crate::daemon) mod board;
 mod cmd;
 pub(in crate::daemon) mod events;
 mod extra;
+mod files;
 mod jobs;
 mod limit;
 mod model;
 mod net;
+mod permit;
 mod plan;
 pub(crate) mod price;
 mod push;
@@ -19,6 +21,7 @@ mod rotate;
 mod secret;
 mod server;
 mod source;
+mod speech;
 mod tasks;
 mod transcript;
 mod watch;
@@ -34,6 +37,7 @@ use wisply_core::{Call, Fail};
 use super::ctx::Ctx;
 use super::{Daemon, Out};
 
+pub use permit::run as permit;
 pub use secret::scrub;
 
 pub fn note_ask(home: &Path, question: &str) {

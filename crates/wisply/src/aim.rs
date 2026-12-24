@@ -13,7 +13,7 @@ const ASKED: usize = 1500;
 const WORDS_MAX: usize = 60;
 
 /// A helper has a transcript of its own beside the one of its chat.
-fn transcript(event: &Value) -> Option<PathBuf> {
+pub(crate) fn transcript(event: &Value) -> Option<PathBuf> {
     let chat = PathBuf::from(event["transcript_path"].as_str().filter(|p| !p.is_empty())?);
     let Some(agent) = event["agent_id"].as_str().filter(|a| !a.is_empty()) else { return Some(chat) };
     let own = chat.with_extension("").join("subagents").join(format!("agent-{agent}.jsonl"));

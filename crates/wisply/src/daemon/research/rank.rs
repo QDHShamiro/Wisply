@@ -24,11 +24,14 @@ const PER_DOMAIN: usize = 2;
 const SECOND: f64 = 0.72;
 const MASK: usize = 64;
 const OFF_TOPIC: f64 = 0.65;
+const UNNAMED: f64 = 0.88;
+const SETUP_COST: f64 = 0.15;
 const OTHER_YEAR: f64 = 0.75;
 const JUNK_COST: f64 = 0.35;
 const ASKING_COST: f64 = 0.2;
 const SHORT: usize = 140;
 const FIX_GAIN: f64 = 0.15;
+const LEAD_GAIN: f64 = 0.3;
 const BARE_COST: f64 = 0.3;
 const BARE: usize = 24;
 
@@ -44,8 +47,16 @@ static ASKING: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DEFINES: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(?:is|are|ist|sind|means|bezeichnet)\s+(?:an?|the|eine?|einer|der|die|das|ein)\b"));
-static PICTURE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]|\[\s*[§↑¶#]?\s*\]|[§¶]\s?"));
+static PICTURE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"!\[[^\]]*\]\([^)\s]*(?:\s[^)]*)?\)|\[img:[^\]]*\]|\[\d{1,3}\]|\[edit\]|\[(?:Bearbeiten)[^\]]*\]|\[\s*[§↑¶#]?\s*\]|[§¶]\s?",
+    )
+});
+static SETUP: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"^(?:\s*(?:(?:pub )?use\s[^;]*(?:;|$)|(?:import|from|using|package|#include)\b[^\n]*|(?:const|let|var)\s[^=\n]*=\s*require\([^\n]*))+\s*$",
+    )
+});
 static FIXES: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?i)\b(?:fix(?:e[sd]|ing)?|solution|solve[sd]?|resolve[sd]?|because|caused by|reason|happens (?:when|if)|you (?:need|have) to|you (?:should|must|can)|instead|make sure|try|add|change|replace|initiali[sz]e|upgrade|reinstall|lösung|behoben|ursache|weil|stattdessen)\b",
@@ -149,9 +160,13 @@ impl<'a> Terms<'a> {
         let count = |w: &Word| w.text.bytes().all(|b| b.is_ascii_digit());
         let known = |r: &Range<usize>| {
             let gone = || r.clone().filter(|i| seen & (1 << i) == 0).map(|i| &self.words[i]);
-            package || !gone().any(|w| w.subject) || gone().all(|w| w.subject || count(w))
+            match () {
+                _ if package || !gone().any(|w| w.subject) => 1.0,
+                _ if gone().all(|w| w.subject || count(w)) => UNNAMED,
+                _ => OFF_TOPIC,
+            }
         };
-        self.wordings.iter().map(|r| if known(r) { year } else { year * OFF_TOPIC }).collect()
+        self.wordings.iter().map(|r| year * known(r)).collect()
     }
 
     fn plain(&self) -> Vec<f64> {
@@ -286,6 +301,7 @@ impl Doc {
             return;
         }
         let weak = match kind {
+            Kind::Code if SETUP.is_match(&text) => SETUP_COST,
             Kind::Code => 0.0,
             _ if words < 5 || (size < 240 && JUNK.is_match(&text)) => JUNK_COST,
             _ if ASKING.is_match(&text) => ASKING_COST,
@@ -299,6 +315,8 @@ impl Doc {
     fn best(&self, q: &Question, terms: &Terms, weights: &[f64], limit: usize, n: usize) -> Vec<Window> {
         let plain = terms.plain();
         let count = self.units.len().max(1) as f64;
+        let defines = |u: &Unit| q.define && u.mask != 0 && DEFINES.is_match(&u.text);
+        let lead = self.units.iter().position(defines);
         let mut all: Vec<Window> = Vec::new();
         for from in 0..self.units.len() {
             let (mut mask, mut size, mut weak) = (0, 0, 0.0);
@@ -339,7 +357,11 @@ impl Doc {
                 });
                 let units = (to - from + 1) as f64;
                 score -= weak / units + 0.05 * size as f64 / WIDE as f64;
-                score += if q.define && first.mask != 0 && DEFINES.is_match(&first.text) { 0.12 } else { 0.0 };
+                score += match lead {
+                    Some(n) if n == from => LEAD_GAIN,
+                    Some(_) if defines(first) => 0.12,
+                    _ => 0.0,
+                };
                 score += 0.05 * (1.0 - from as f64 / count);
                 score += if years { 0.15 } else { 0.0 };
                 score += if code { 0.1 } else { 0.0 };
@@ -385,7 +407,9 @@ impl Doc {
             size += u.size + 1;
             to += 1;
         }
-        to
+        let shows = to + 1 < next && self.units[to].text.ends_with([':', ',']);
+        let code = shows.then(|| &self.units[to + 1]).filter(|u| u.kind == Kind::Code);
+        to + usize::from(code.is_some_and(|u| u.section == self.units[to].section && size + u.size <= limit))
     }
 
     fn text(&self, w: Window, terms: &Terms, limit: usize) -> String {
@@ -566,6 +590,48 @@ mod tests {
             ["Use e.g. ureq 3.1.", "It is small!", "Is it?", "Yes, v1.2 works."]
         );
         assert_eq!(sentences("Ab 1. Januar 2027 gilt z. B. der Lohn."), ["Ab 1. Januar 2027 gilt z. B. der Lohn."]);
+    }
+
+    #[test]
+    fn a_definition_opens_and_code_follows_its_sentence() {
+        let text = "[![Build](https://img.dev/b.svg)](https://ci.dev/b) In computing, a Bloom filter is a space-efficient \
+            probabilistic data structure.\n\n## Use\n\nBloom filters are a way of representing a set. A Bloom filter \
+            is a set of bits.";
+        let q = question("what is a bloom filter");
+        let pages = [page("https://a.dev/bloom", "Bloom filter", text)];
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 400, 1);
+        assert_eq!(quotes, ["In computing, a Bloom filter is a space-efficient probabilistic data structure."]);
+
+        let text = "To cut a video without reencoding, copy both streams of the file with ffmpeg and set the times,\n\n\
+            ```\nffmpeg -ss 5 -to 15 -i in.mp4 -c copy out.mp4\n```\n";
+        let q = question("ffmpeg cut video without reencoding");
+        let pages = [page("https://a.dev/cut", "Cut a video", text)];
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 400, 1);
+        assert!(quotes[0].contains("-c copy out.mp4"), "{quotes:?}");
+    }
+
+    #[test]
+    fn code_that_only_imports_loses_to_code_that_does_it() {
+        assert!(SETUP.is_match("use axum::{\n    extract::{Json, Path},\n    Router,\n};\nuse serde_json::Value;"));
+        assert!(SETUP.is_match("use axum::{\n    extract::{Json, Path},"));
+        assert!(SETUP.is_match("import os\nfrom pathlib import Path"));
+        assert!(!SETUP.is_match("import os\nprint(os.name)"));
+        assert!(!SETUP.is_match("use axum::Json;\nasync fn add(Json(user): Json<User>) {}"));
+        let text = "```\nuse axum::{\n    extract::{Json, Path},\n    body::Body,\n};\n```\n\n## Handler\n\n\
+            ```\nasync fn add(Json(user): Json<User>) {\n    save(user, body).await;\n}\n```\n";
+        let q = question("rust axum extract json body");
+        let pages = [page("https://docs.rs/axum", "axum - Rust", text)];
+        let quotes = Ranking::new(&q, &pages, |_| 0.0).quotes(0, 200, 1);
+        assert!(quotes[0].contains("Json(user)"), "{quotes:?}");
+    }
+
+    #[test]
+    fn a_page_of_another_language_comes_after_one_that_names_it() {
+        let q = question("ureq timeout per request rust");
+        let text = "Set a timeout per request with ureq.";
+        let other = page("https://a.dev/1", "Scraper", text);
+        let named = page("https://b.dev/2", "ureq - Rust", "In ureq a timeout per request is set on the agent.");
+        assert_eq!(Ranking::new(&q, &[other, named], |_| 0.0).order[0].page, 1);
     }
 
     #[test]
