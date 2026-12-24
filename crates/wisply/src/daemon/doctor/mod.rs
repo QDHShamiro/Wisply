@@ -246,6 +246,13 @@ fn data_rows(home: &Path) -> Vec<Row> {
     } else {
         row(Level::Ok, "disk", text, "")
     });
+    let kept = crate::archive::dir(home);
+    let db = kept.join(wisply_archive::FILE);
+    if let Some(why) = crate::archive::warning(home) {
+        rows.push(row(Level::Warn, "archive", why.trim_start_matches("! "), "wisply archive move <folder>"));
+    } else if db.is_file() {
+        rows.push(row(Level::Ok, "archive", format!("{} in {}", mb(size(&db)), kept.display()), ""));
+    }
     rows
 }
 

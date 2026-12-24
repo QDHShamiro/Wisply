@@ -18,6 +18,10 @@ const WAIT: Duration = Duration::from_secs(2);
 const SOON: Duration = Duration::from_secs(30);
 /// Nobody waits for the maps of the background: this many threads read them.
 const LATER_THREADS: usize = 2;
+/// Up to so many files are read at the usual priority while a game runs, when somebody waits for them: that is over in
+/// a moment, and behind the game it took over 20 seconds.
+const FEW: usize = 200;
+const FEW_THREADS: usize = 2;
 /// So long the commits of a project are read at once; the rest comes after the next question.
 const LEARN: Duration = Duration::from_secs(60);
 
@@ -147,7 +151,7 @@ impl Drop for Ending<'_> {
 }
 
 /// Behind everything else on the computer, for its processors and its disks.
-fn behind() {
+pub(super) fn behind() {
     #[cfg(windows)]
     {
         unsafe extern "system" {
@@ -159,14 +163,28 @@ fn behind() {
     }
 }
 
-fn read(home: &Path, root: &Path, job: &Job, usual: Pace) {
+/// Whether the reading makes room for a game. Nobody waits for the maps of the background, so those always do.
+fn yields(playing: bool, asked: bool, left: usize) -> bool {
+    playing && (!asked || left > FEW)
+}
+
+fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
     let ending = Ending(job);
     job.empty(!wisply_code::mapped(home, root));
     let playing = !game::running().is_empty();
-    if playing {
+    if yields(playing, asked, 0) {
         behind();
     }
-    let pace = || if playing { Pace { threads: 1, begin: behind } } else { usual };
+    let pace = || {
+        if yields(playing, asked, lock(&job.at).0.left) {
+            behind();
+            Pace { threads: 1, begin: behind }
+        } else if playing {
+            Pace { threads: FEW_THREADS, ..usual }
+        } else {
+            usual
+        }
+    };
     let done = Index::open(home, root).and_then(|mut index| {
         job.empty(index.is_empty()?);
         index.refresh_at(pace, |read, left| job.tell(read, left))?;
@@ -194,7 +212,7 @@ pub fn fresh(home: &Path, root: &Path, look: bool) -> State {
     let job = job(root);
     if look && job.begin() {
         let (home, root, mine) = (home.to_path_buf(), root.to_path_buf(), Arc::clone(&job));
-        let work = move || read(&home, &root, &mine, Pace::default());
+        let work = move || read(&home, &root, &mine, Pace::default(), true);
         if let Err(e) = thread::Builder::new().name("map".into()).spawn(work) {
             job.end(0, e.to_string());
         }
@@ -209,7 +227,7 @@ pub fn later(home: &Path, roots: Vec<PathBuf>) {
         for root in roots {
             let job = job(&root);
             if job.begin() {
-                read(&home, &root, &job, Pace { threads: LATER_THREADS, ..Pace::default() });
+                read(&home, &root, &job, Pace { threads: LATER_THREADS, ..Pace::default() }, false);
             }
         }
     };
@@ -291,6 +309,14 @@ mod tests {
         });
         assert_eq!(job.wait(MS, 20_000 * MS), State::default());
         saving.join().unwrap();
+    }
+
+    #[test]
+    fn a_small_project_somebody_asks_about_does_not_wait_behind_a_game() {
+        assert!(!yields(true, true, FEW));
+        assert!(yields(true, true, FEW + 1), "a big one makes room");
+        assert!(yields(true, false, 1), "nobody waits for the background");
+        assert!(!yields(false, true, 100_000) && !yields(false, false, 100_000), "no game, no brake");
     }
 
     #[test]

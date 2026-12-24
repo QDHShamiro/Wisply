@@ -12,6 +12,8 @@ varying vec2 vUv;
 uniform float uTime;
 uniform vec3 uPos, uRight, uUp, uFwd;
 uniform vec2 uLens;
+uniform float uGlow;
+uniform vec3 uSky, uMistA, uMistB, uOuter, uDisk, uHot, uHaze, uRing;
 
 const float RS = 1.0;
 const float DISK_IN = 2.3;
@@ -40,9 +42,9 @@ vec3 background(vec3 d){
   vec3 q = d * 2.0 + vec3(0.0, 0.0, uTime * 0.003);
   float n = fbm(q + fbm(q * 1.6 + 4.0) * 0.9);
   float neb = smoothstep(0.38, 0.9, n);
-  vec3 col = vec3(0.010, 0.010, 0.011);
-  col += neb * neb * vec3(0.085, 0.083, 0.078);
-  col += pow(neb, 3.0) * vec3(0.025, 0.03, 0.018);
+  vec3 col = uSky;
+  col += neb * neb * uMistA;
+  col += pow(neb, 3.0) * uMistB;
   vec3 sp = d * 380.0;
   float hs = hash(floor(sp));
   if (hs > 0.988) col += smoothstep(0.32, 0.0, length(fract(sp) - 0.5)) * (hs - 0.988) / 0.012 * 0.55;
@@ -66,8 +68,8 @@ vec4 disk(vec3 p, vec3 rd){
   float v = sqrt(0.5 / r) * 0.9;
   float D = 1.0 / (inversesqrt(1.0 - v * v) * (1.0 - v * dot(tang, -rd)));
   float heat = pow(DISK_IN / r, 1.3);
-  vec3 c = mix(vec3(0.45, 0.24, 0.10), vec3(0.95, 0.56, 0.24), smoothstep(0.0, 0.5, heat));
-  c = mix(c, vec3(1.0, 0.94, 0.84), smoothstep(0.45, 1.0, heat * (0.7 + 0.6 * n)));
+  vec3 c = mix(uOuter, uDisk, smoothstep(0.0, 0.5, heat));
+  c = mix(c, uHot, smoothstep(0.45, 1.0, heat * (0.7 + 0.6 * n)));
   c *= (0.6 + 2.6 * heat) * D * D * D * (0.5 + n);
   return vec4(c, clamp(dens * 1.1, 0.0, 0.96));
 }
@@ -113,7 +115,7 @@ void main(){
     }
     vec3 bg = absorbed ? vec3(0.0) : background(normalize(v));
     if (absorbed){ glow *= 0.35; ring = 0.0; }
-    col = acc + (1.0 - alpha) * bg + glow * vec3(1.0, 0.7, 0.4) + ring * vec3(1.0, 0.85, 0.65);
+    col = acc + (1.0 - alpha) * bg + uGlow * (glow * uHaze + ring * uRing);
   }
   col = aces(col * 1.15);
   col *= mix(0.55, 1.0, smoothstep(1.55, 0.35, length(ndc * vec2(0.85, 1.0))));
@@ -135,8 +137,48 @@ export function build(gl: WebGLRenderingContext, vertex: string, fragment: strin
   return gl.getProgramParameter(program, gl.LINK_STATUS) ? program : null;
 }
 
+type Rgb = [number, number, number];
+export type Shade = Record<"uSky" | "uMistA" | "uMistB" | "uOuter" | "uDisk" | "uHot" | "uHaze" | "uRing", Rgb>;
+
+const SHADE: Shade = {
+  uSky: [0.01, 0.01, 0.011],
+  uMistA: [0.085, 0.083, 0.078],
+  uMistB: [0.025, 0.03, 0.018],
+  uOuter: [0.45, 0.24, 0.1],
+  uDisk: [0.95, 0.56, 0.24],
+  uHot: [1, 0.94, 0.84],
+  uHaze: [1, 0.7, 0.4],
+  uRing: [1, 0.85, 0.65],
+};
+const BRIGHTEST = 8;
+
+/** The light that comes out of the shader's film curve as the screen value `v`. */
+function unfilm(v: number): number {
+  const want = v ** 2.2;
+  let [low, high] = [0, BRIGHTEST];
+  for (let i = 0; i < 30; i++) {
+    const x = (low + high) / 2;
+    const y = x * 1.15;
+    if ((y * (2.51 * y + 0.03)) / (y * (2.43 * y + 0.59) + 0.14) < want) low = x;
+    else high = x;
+  }
+  return low;
+}
+
+/** The colours of the hole: its own, or a disk in `accent` on a sky in `background`. */
+export function shade(accent: string, background: string): Shade {
+  const out = { ...SHADE };
+  const screen = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+  if (background) out.uSky = screen(background).map(unfilm) as Rgb;
+  if (!accent) return out;
+  const own = screen(accent).map((v) => v ** 2.2);
+  const toWhite = (share: number) => own.map((v) => v + (1 - v) * share) as Rgb;
+  const dark = (share: number) => own.map((v) => v * share) as Rgb;
+  return { ...out, uMistA: dark(0.09), uMistB: dark(0.03), uOuter: dark(0.45), uDisk: toWhite(0.08), uHot: toWhite(0.8), uHaze: toWhite(0.2), uRing: toWhite(0.55) };
+}
+
 /** The black hole behind the stars, drawn as the first thing of each frame. */
-export function hole(gl: WebGLRenderingContext): ((seconds: number, camera: Pose) => void) | null {
+export function hole(gl: WebGLRenderingContext, colors: Shade, glow: number): ((seconds: number, camera: Pose) => void) | null {
   const program = build(gl, VERTEX, FRAGMENT);
   if (!program) return null;
   const buffer = gl.createBuffer();
@@ -144,6 +186,9 @@ export function hole(gl: WebGLRenderingContext): ((seconds: number, camera: Pose
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const at = gl.getAttribLocation(program, "at");
   const [time, pos, right, up, fwd, lens] = ["uTime", "uPos", "uRight", "uUp", "uFwd", "uLens"].map((n) => gl.getUniformLocation(program, n));
+  gl.useProgram(program);
+  gl.uniform1f(gl.getUniformLocation(program, "uGlow"), glow);
+  for (const [name, color] of Object.entries(colors)) gl.uniform3fv(gl.getUniformLocation(program, name), color);
   return (seconds, camera) => {
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
