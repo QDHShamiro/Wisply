@@ -306,3 +306,5 @@ added that does.
 - **The daemon** looks for new files every 10 minutes on a background-priority thread, only for the default home and not
   while a game runs. Under 10 GB free on its disk it warns (session start, `doctor`, `wisply archive`), under 2 GB it
   stops keeping until there is room.
+- **A round saves** every 32 MB read and about once a minute, after the 8 MB in hand (`Archive.hold`). While other
+  programs keep the PC busy the first round takes hours, and what is not saved yet is lost when the daemon restarts.

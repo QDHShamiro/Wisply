@@ -15,6 +15,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
   with soft edges, and round edges where a plate is cut.
 
+### Fixed
+
+- The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
+  between threw away everything since the last 32 MB.
+
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14

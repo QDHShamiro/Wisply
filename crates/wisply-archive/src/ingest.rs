@@ -1,14 +1,14 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::pieces::{Piece, chunks, split};
 use crate::store::{Archive, Result, Writer, hash};
 
-const SLICE: usize = 32 << 20;
+const SLICE: usize = 8 << 20;
 const COMMIT: u64 = 32 << 20;
 const TAIL: u64 = 4096;
 const SETTLED: Duration = Duration::from_secs(600);
@@ -128,6 +128,8 @@ fn tail_at(file: &mut File, done: u64) -> Result<Vec<u8>> {
 struct Ingest<'a, 'w> {
     w: &'w mut Writer<'a>,
     pending: u64,
+    since: Instant,
+    hold: Duration,
     done: Synced,
 }
 
@@ -135,10 +137,17 @@ impl Ingest<'_, '_> {
     fn count(&mut self, bytes: u64) -> Result<()> {
         self.done.bytes += bytes;
         self.pending += bytes;
-        if self.pending >= COMMIT {
-            self.w.commit()?;
-            self.pending = 0;
-        }
+        if self.pending >= COMMIT { self.save() } else { self.save_in_time() }
+    }
+
+    fn save_in_time(&mut self) -> Result<()> {
+        if self.since.elapsed() >= self.hold { self.save() } else { Ok(()) }
+    }
+
+    fn save(&mut self) -> Result<()> {
+        self.w.commit()?;
+        self.pending = 0;
+        self.since = Instant::now();
         Ok(())
     }
 
@@ -229,7 +238,7 @@ pub(crate) fn name(path: &Path) -> String {
 impl Archive {
     pub fn sync(&self, sources: &[Source], stop: &dyn Fn() -> bool) -> Result<Synced> {
         let mut w = Writer::new(self);
-        let mut run = Ingest { w: &mut w, pending: 0, done: Synced::default() };
+        let mut run = Ingest { w: &mut w, pending: 0, since: Instant::now(), hold: self.hold, done: Synced::default() };
         for src in sources {
             if stop() {
                 run.done.stopped = true;
@@ -245,6 +254,7 @@ impl Archive {
                 Err(crate::Error::Io(_)) => run.done.failed += 1,
                 Err(e) => return Err(e),
             }
+            run.save_in_time()?;
         }
         let done = run.done;
         w.commit()?;

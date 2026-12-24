@@ -82,6 +82,7 @@ pub(crate) struct Sizes {
 }
 
 const SIZES: Sizes = Sizes { block: BLOCK, pack: PACK };
+const HOLD: Duration = Duration::from_secs(60);
 
 pub(crate) struct Block {
     data: Rc<Vec<u8>>,
@@ -100,6 +101,7 @@ pub struct Archive {
     pub(crate) db: Connection,
     pub(crate) path: PathBuf,
     pub(crate) sizes: Sizes,
+    pub(crate) hold: Duration,
     last: RefCell<Option<(i64, Rc<Vec<u8>>)>>,
 }
 
@@ -114,7 +116,7 @@ impl Archive {
              PRAGMA synchronous=NORMAL;",
         )?;
         db.execute_batch(SCHEMA)?;
-        Ok(Archive { db, path, sizes: SIZES, last: RefCell::default() })
+        Ok(Archive { db, path, sizes: SIZES, hold: HOLD, last: RefCell::default() })
     }
 
     pub fn read(dir: &Path) -> Result<Option<Archive>> {
@@ -124,7 +126,7 @@ impl Archive {
         }
         let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(2))?;
-        Ok(Some(Archive { db, path, sizes: SIZES, last: RefCell::default() }))
+        Ok(Some(Archive { db, path, sizes: SIZES, hold: HOLD, last: RefCell::default() }))
     }
 
     pub fn copy_to(&self, dir: &Path) -> Result<()> {
