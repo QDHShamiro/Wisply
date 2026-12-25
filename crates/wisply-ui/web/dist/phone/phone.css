@@ -122,7 +122,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 #view { overflow: auto; min-height: 0; min-width: 0; }
 #view:has(> .view-box) { display: grid; grid-template: 100% / 100%; }
 /* A short page has no scrollbar and would sit 6px beside a long one. */
-#view:has(.page:not(.wide)) { scrollbar-gutter: stable; }
+body:not(.phone) #view:has(.page:not(.wide)) { scrollbar-gutter: stable; }
 .view-box { grid-area: 1 / 1; min-width: 0; }
 .view-box:empty { pointer-events: none; }
 
