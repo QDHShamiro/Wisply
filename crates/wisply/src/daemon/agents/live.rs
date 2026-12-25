@@ -45,6 +45,7 @@ const MAX_AGENTS: usize = 3;
 const WAIT_S: u64 = 600;
 const WAIT_LOOK: Duration = Duration::from_secs(2);
 const CAME_BACK: Duration = Duration::from_millis(2500);
+#[cfg_attr(not(windows), allow(dead_code))]
 const TERM_WAIT: Duration = Duration::from_secs(8);
 const READ_WAIT: Duration = Duration::from_secs(8);
 /// The longest break between two looks of the window at the session it shows.

@@ -119,6 +119,7 @@ pub fn linked(mime: Option<&str>, uri: &str) -> Value {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn least_thinking(model: &str) -> Option<Value> {
     let old = model.starts_with("gemini-2");
     model

@@ -241,6 +241,7 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 
 /// For what the user does right now with their own hands, like talking into the window: for a minute a game in the
 /// background pauses nothing, one in front still does.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn asked() {
     ASKED.store(state::now() as u64 + ASKED_S, Ordering::Relaxed);
 }

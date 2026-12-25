@@ -142,6 +142,7 @@ pub fn read(id: &str, sid: &str, waits: &str) -> Value {
     v
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn forget(id: &str) {
     keep().remove(id);
 }
@@ -153,6 +154,7 @@ fn marked(screen: &str) -> Option<usize> {
 }
 
 /// The keys that leave just `picked` ticked.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn flips(picked: &[usize], on: &[u64]) -> Vec<String> {
     let is_on = |n: usize| on.contains(&(n as u64));
     (1..=9).filter(|n| picked.contains(n) != is_on(*n)).map(|n| n.to_string()).collect()

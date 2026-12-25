@@ -366,6 +366,7 @@ pub fn asked(path: &Path) -> Option<Value> {
 }
 
 /// If the transcript shows this text since `from`: as a message, or waiting in the queue.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn took(path: &Path, from: u64, text: &str) -> bool {
     let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
     let want = flat(text);

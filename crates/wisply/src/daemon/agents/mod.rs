@@ -36,6 +36,7 @@ mod rotate;
 mod screen;
 mod secret;
 mod server;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod setup;
 mod source;
 mod speech;

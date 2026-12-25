@@ -131,6 +131,12 @@ pub fn in_front() -> bool {
     sys::in_front()
 }
 
+/// Where Wisply cannot see the window in front, a running game counts as the one the user plays.
+#[cfg(not(windows))]
+pub fn in_front() -> bool {
+    true
+}
+
 /// The file name of the program the user has in front, in small letters.
 #[cfg(windows)]
 pub fn front() -> String {

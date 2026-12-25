@@ -36,6 +36,7 @@ const IDLE_MAX: usize = 2;
 /// How long the process that had the talk before may take to end.
 const FREE_WAIT: Duration = Duration::from_secs(600);
 const FREE_LOOK: Duration = Duration::from_millis(100);
+#[cfg_attr(not(windows), allow(dead_code))]
 const END_WAIT: Duration = Duration::from_secs(4);
 /// How long a turn may take to stop before its process is ended.
 const STOP_WAIT: Duration = Duration::from_millis(1500);
@@ -529,6 +530,7 @@ pub fn needs_screen(text: &str) -> bool {
 }
 
 /// Moves a resting session to a background one of Claude Code, which has a terminal: its id there.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn to_background(id: &str) -> Result<String, Fail> {
     let k = get(id)?;
     only_claude(&k.ai)?;

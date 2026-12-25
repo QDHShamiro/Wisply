@@ -345,6 +345,7 @@ pub fn command(ai: &Ai, args: &[String]) -> Result<Command, Fail> {
 }
 
 /// What the built-in terminal runs for `login`, `install` or `update`.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn line(ai: &Ai, what: &str) -> Result<String, Fail> {
     let line = match what {
         "login" => &ai.login,

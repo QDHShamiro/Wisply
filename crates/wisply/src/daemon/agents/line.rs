@@ -525,6 +525,7 @@ impl Line {
         n.over || n.ending
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn gone(&self) -> bool {
         self.now().over
     }
