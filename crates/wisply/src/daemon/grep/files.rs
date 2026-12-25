@@ -160,6 +160,28 @@ fn walk(dir: &Path, hidden: bool, skipdirs: &[String], out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The files of a folder to choose from, never more than `max`: those git knows, else the nearest ones first.
+pub fn near(root: &Path, max: usize) -> Vec<String> {
+    let mut found = git_files(root).unwrap_or_else(|| {
+        let (mut all, mut dirs) = (Vec::new(), VecDeque::from([root.to_path_buf()]));
+        while let Some(dir) = dirs.pop_front().filter(|_| all.len() < max) {
+            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() && !name.starts_with('.') && !SKIP.contains(&name.as_str()) => {
+                        dirs.push_back(e.path())
+                    }
+                    Ok(t) if t.is_file() => all.push(e.path()),
+                    _ => {}
+                }
+            }
+        }
+        all
+    });
+    found.truncate(max);
+    found.iter().filter_map(|p| rel(p, root)).collect()
+}
+
 pub fn posix(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }

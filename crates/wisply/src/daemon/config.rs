@@ -48,6 +48,8 @@ pub(crate) const RISK_WORDS: &[&str] = &[
     "überweisen",
 ];
 
+const RETIRED: &[(&str, &str)] = &[("gemini_model", "gemini-2.5-flash")];
+
 fn defaults() -> Map<String, Value> {
     let pairs = [
         ("browser", json!("auto")),
@@ -85,9 +87,11 @@ fn defaults() -> Map<String, Value> {
         ("agents", json!(true)),
         ("archive", json!(true)),
         ("archive_dir", json!("")),
+        ("agents_direct", json!(true)),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
         ("agents_end_days", json!(7)),
+        ("news", json!(true)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
         ("fallback", json!(false)),
@@ -151,13 +155,19 @@ fn defaults() -> Map<String, Value> {
     pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
+fn own(home: &Path) -> Result<Map<String, Value>, String> {
+    let base = defaults();
+    let mut saved = wisply_core::settings(home.join("config.json"))?;
+    let full_copy = saved.keys().filter(|k| base.contains_key(*k)).count() * 2 > base.len();
+    if full_copy {
+        saved.retain(|k, v| base.get(k) != Some(v) && !RETIRED.iter().any(|(key, old)| key == k && v == old));
+    }
+    Ok(saved)
+}
+
 pub fn load(home: &Path) -> Map<String, Value> {
     let mut cfg = defaults();
-    if let Ok(text) = fs::read_to_string(home.join("config.json"))
-        && let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text)
-    {
-        cfg.extend(saved);
-    }
+    cfg.extend(own(home).unwrap_or_default());
     cfg
 }
 
@@ -233,13 +243,14 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
         let text = crate::setup::models::command(&crate::setup::claude_env::settings_file(), &pos[1..]);
         return text.map(|t| (t, false)).map_err(Fail::new);
     }
-    let mut cfg = load(home);
+    let cfg = load(home);
     let dumps = |v: &Value| serde_json::to_string(v).unwrap_or_default();
     let Some(key) = pos.first() else {
         let mut keys: Vec<&String> = cfg.keys().collect();
         keys.sort();
-        let lines: Vec<String> = keys.iter().map(|k| format!("{k} = {}", dumps(&cfg[k.as_str()]))).collect();
-        return Ok((lines.join("\n"), false));
+        let note = own(home).err().map(|why| format!("note: {why}, the defaults count until it is fixed"));
+        let lines = keys.iter().map(|k| format!("{k} = {}", dumps(&cfg[k.as_str()])));
+        return Ok((note.into_iter().chain(lines).collect::<Vec<String>>().join("\n"), false));
     };
     let all = defaults();
     let Some(default) = all.get(key.as_str()) else {
@@ -299,8 +310,14 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
     }
     let val = if JOB_CHOICES.iter().any(|(name, _)| name == key) { json!(raw.to_lowercase()) } else { val };
     let line = format!("{key} = {}", dumps(&val));
-    cfg.insert(key.clone(), val);
-    let pretty = serde_json::to_string_pretty(&Value::Object(cfg)).unwrap_or_default();
+    let mut own = own(home).map_err(|why| {
+        Fail::hint(
+            format!("{key} was not saved, {why}"),
+            "fix that line, or delete the file to go back to the defaults",
+        )
+    })?;
+    own.insert(key.clone(), val);
+    let pretty = serde_json::to_string_pretty(&Value::Object(own)).unwrap_or_default();
     let path = home.join("config.json");
     fs::create_dir_all(home)
         .and_then(|()| wisply_core::save(&path, pretty))
@@ -339,6 +356,35 @@ mod tests {
     }
 
     #[test]
+    fn a_mistake_in_the_file_is_named_and_nothing_is_overwritten() {
+        let h = home("mistake");
+        let broken = "{\"window\": false, \"shot_width\": 800,}";
+        fs::write(h.join("config.json"), broken).unwrap();
+        let err = command(&h, &args(&["pointer", "off"])).unwrap_err();
+        assert!(err.msg.contains("pointer was not saved") && err.msg.contains("line 1"), "{}", err.msg);
+        assert_eq!(fs::read_to_string(h.join("config.json")).unwrap(), broken);
+        assert!(command(&h, &[]).unwrap().0.starts_with("note: "));
+        let _ = fs::remove_dir_all(h);
+    }
+
+    #[test]
+    fn only_own_choices_are_saved_and_an_old_full_copy_is_slimmed() {
+        let h = home("own");
+        let mut full = defaults();
+        full.insert("shot_width".into(), json!(800));
+        full.insert("gemini_model".into(), json!("gemini-2.5-flash"));
+        full.insert("job_hint".into(), json!(true));
+        fs::write(h.join("config.json"), Value::Object(full).to_string()).unwrap();
+        assert_eq!(load(&h)["gemini_model"], defaults()["gemini_model"]);
+        command(&h, &args(&["pointer", "off"])).unwrap();
+        let saved = wisply_core::settings(h.join("config.json")).unwrap();
+        assert_eq!(Value::Object(saved), json!({"job_hint": true, "pointer": false, "shot_width": 800}));
+        command(&h, &args(&["gemini_model", "gemini-2.5-flash"])).unwrap();
+        assert_eq!(load(&h)["gemini_model"], json!("gemini-2.5-flash"));
+        let _ = fs::remove_dir_all(h);
+    }
+
+    #[test]
     fn config_reads_and_writes_like_2x() {
         let h = home("rw");
         let (all, changed) = command(&h, &[]).unwrap();
@@ -346,6 +392,7 @@ mod tests {
             !changed
                 && all.starts_with(
                     "agents = true
+agents_direct = true
 agents_end_days = 7
 agents_lock = \"\"
 agents_notify = true
@@ -368,7 +415,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, archive, archive_dir, audio, brain"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_direct, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, archive, archive_dir, audio"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

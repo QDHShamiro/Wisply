@@ -166,9 +166,10 @@ fn fails_of(v: &LogView) -> Vec<Failure> {
 
 fn light(stats: &[CmdStat]) -> Value {
     let runs: i64 = stats.iter().map(|s| s.runs).sum();
-    let err: i64 = stats.iter().filter(|s| !WAITS.contains(&s.cmd.as_str())).map(|s| s.err).sum();
-    let counted_runs: i64 = stats.iter().filter(|s| !WAITS.contains(&s.cmd.as_str())).map(|s| s.runs).sum();
-    let ms: i64 = stats.iter().map(|s| s.avg_ms * s.runs).sum();
+    let quick = || stats.iter().filter(|s| !WAITS.contains(&s.cmd.as_str()));
+    let err: i64 = quick().map(|s| s.err).sum();
+    let counted_runs: i64 = quick().map(|s| s.runs).sum();
+    let ms: i64 = quick().map(|s| s.avg_ms * s.runs).sum();
     let err_pct = pct(err, counted_runs);
     let tone = if err_pct >= LIGHT_BAD_PCT {
         "bad"
@@ -177,7 +178,7 @@ fn light(stats: &[CmdStat]) -> Value {
     } else {
         "good"
     };
-    json!({"tone": tone, "err_pct": err_pct, "avg_ms": if runs > 0 { ms / runs } else { 0 }, "runs": runs})
+    json!({"tone": tone, "err_pct": err_pct, "avg_ms": if counted_runs > 0 { ms / counted_runs } else { 0 }, "runs": runs})
 }
 
 fn suggestions(rows: &[Todo]) -> Vec<&Todo> {
@@ -332,6 +333,8 @@ fn sessions() -> String {
     let Ok(mut rows) = super::super::agents::board::snapshot(false) else {
         return "\nsessions: not readable right now\n".into();
     };
+    // What another AI costs is not known.
+    rows.retain(|r| r.ai.is_empty());
     rows.sort_by(|a, b| b.cost.total_cmp(&a.cost));
     let mut out = String::from("\nsessions (most expensive first):\n");
     for r in rows.iter().take(SESSIONS_SHOWN) {

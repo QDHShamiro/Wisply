@@ -102,6 +102,52 @@ pub fn gpu_exe(home: &Path) -> Option<PathBuf> {
     gpu_archive().and_then(|it| pinned_exe(&state::dir(home).join(it.dest), it.sha256))
 }
 
+const VOSK: &str = "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-win64-0.3.45.zip";
+const VOSK_MODELS: &str = "https://alphacephei.com/vosk/models";
+
+fn talk(lang: &str) -> Option<[Item; 2]> {
+    if !cfg!(all(windows, target_arch = "x86_64")) {
+        return None;
+    }
+    let (file, sha256, size, dest) = if lang == "de" {
+        (
+            "vosk-model-small-de-0.15.zip",
+            "b7e53c90b1f0a38456f4cd62b366ecd58803cd97cd42b06438e2c131713d5e43",
+            46_499_967,
+            "models/talk-de",
+        )
+    } else {
+        (
+            "vosk-model-small-en-us-0.15.zip",
+            "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498",
+            41_205_931,
+            "models/talk-en",
+        )
+    };
+    let lib = "f1dcc9cca460630f81ea8f71794f69c80bed6556d2a4e6237b5785e1d2dff34b";
+    Some([
+        item(Kind::Asr, Form::Archive, "Vosk 0.3.45", VOSK.to_string(), lib, 14_882_445, "bin/vosk"),
+        item(Kind::Asr, Form::Archive, file, format!("{VOSK_MODELS}/{file}"), sha256, size, dest),
+    ])
+}
+
+pub fn talk_files(home: &Path, lang: &str) -> Option<(PathBuf, PathBuf)> {
+    let [lib, model] = talk(lang)?;
+    if !have(home, &lib) || !have(home, &model) {
+        return None;
+    }
+    let root = state::dir(home);
+    let dll = find(&root.join(lib.dest), "libvosk.dll", 2)?;
+    let dir = fs::read_dir(root.join(model.dest)).ok()?.flatten().map(|e| e.path()).find(|p| p.is_dir())?;
+    Some((dll, dir))
+}
+
+pub fn get_talk(home: &Path, lang: &str, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    let items = talk(lang).ok_or("spoken orders on this PC need Windows on x64")?;
+    let _alone = super::fill::lock(home)?;
+    load(home, &items, say, &|| true)
+}
+
 fn pinned_exe(root: &Path, sha: &str) -> Option<PathBuf> {
     if pinned(root, sha) { find(root, server_name(Kind::Embed), 2) } else { None }
 }
@@ -489,6 +535,19 @@ pub fn remove(home: &Path, kind: Kind) {
     let _ = fs::remove_dir_all(state::dir(home).join("dl"));
 }
 
+fn load(home: &Path, items: &[Item], say: &mut dyn FnMut(String), go: &dyn Fn() -> bool) -> Result<(), String> {
+    for it in items {
+        if verified(home, it) {
+            say(format!("local: {} is there", it.name));
+            continue;
+        }
+        say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
+        install(home, it, say, go)?;
+        say(format!("local: {} ok", it.name));
+    }
+    Ok(())
+}
+
 pub fn run(home: &Path, only: Option<Kind>, say: &mut dyn FnMut(String)) -> Result<(), String> {
     run_while(home, only, say, &|| true)
 }
@@ -505,15 +564,7 @@ pub fn run_while(
     if items.is_empty() {
         return Err("no local programs for this system, install llama-server and whisper-server yourself".into());
     }
-    for it in &items {
-        if verified(home, it) {
-            say(format!("local: {} is there", it.name));
-            continue;
-        }
-        say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
-        install(home, it, say, go)?;
-        say(format!("local: {} ok", it.name));
-    }
+    load(home, &items, say, go)?;
     if only.is_none_or(|k| matches!(k, Kind::Embed | Kind::Rerank)) {
         gpu(home, say, go)?;
     }
@@ -645,7 +696,7 @@ mod tests {
 
     #[test]
     fn the_table_is_pinned_with_full_hashes_and_commit_urls() {
-        for it in table() {
+        for it in table().into_iter().chain(["de", "en"].into_iter().filter_map(talk).flatten()) {
             assert_eq!(it.sha256.len(), 64, "{}", it.name);
             assert!(it.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(it.url.starts_with("https://"));

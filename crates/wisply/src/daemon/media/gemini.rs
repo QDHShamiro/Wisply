@@ -119,6 +119,13 @@ pub fn linked(mime: Option<&str>, uri: &str) -> Value {
     }
 }
 
+pub fn least_thinking(model: &str) -> Option<Value> {
+    let old = model.starts_with("gemini-2");
+    model
+        .contains("flash")
+        .then(|| if old { json!({"thinkingBudget": 0}) } else { json!({"thinkingLevel": "minimal"}) })
+}
+
 impl Gemini {
     pub fn ask(&self, home: &Path, parts: Vec<Value>, sharp: bool) -> Result<Answer, Fail> {
         let mut body = json!({"contents": [{"role": "user", "parts": parts}]});
@@ -289,6 +296,14 @@ pub fn usage(home: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_model_gets_the_thinking_switch_it_knows() {
+        let got = |m| least_thinking(m).map(|v| v.to_string());
+        assert_eq!(got("gemini-2.5-flash").as_deref(), Some(r#"{"thinkingBudget":0}"#));
+        assert_eq!(got("gemini-3.5-flash-lite").as_deref(), Some(r#"{"thinkingLevel":"minimal"}"#));
+        assert_eq!(got("gemini-3.1-pro"), None);
+    }
 
     #[test]
     fn usage_counts_calls_per_day_and_errors_read_plainly() {

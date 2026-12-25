@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::page::{Browser, CALL_MS, Ev, LOAD_MS, Tab, lock};
 use crate::url::short;
-use crate::vault;
+use crate::vault::{self, Login};
 
 type Out = Result<Value, String>;
 
@@ -27,9 +27,25 @@ pub fn foreign(site: &str) -> bool {
     NOT_HERE.iter().any(|g| site == *g || site.ends_with(&format!(".{g}")))
 }
 
+fn others(b: &Browser, login: &Login) -> String {
+    let mut users = vault::users(&b.home, &login.site);
+    users.retain(|u| *u != login.user);
+    match users.first() {
+        Some(first) => format!(" (also saved: {}, wisply login --as {first})", users.join(", ")),
+        None => String::new(),
+    }
+}
+
 pub fn list(b: &Browser) -> Out {
-    let mut rows: Vec<String> =
-        vault::all(&b.home).iter().map(|l| format!("{} - {}", l.site, named(&l.user))).collect();
+    let logins = vault::all(&b.home)?;
+    let first = |i: usize, l: &Login| {
+        let twin = |o: &Login| o.site == l.site;
+        logins[..i].iter().any(twin) && !logins[i + 1..].iter().any(twin)
+    };
+    let row = |(i, l): (usize, &Login)| {
+        format!("{} - {}{}", l.site, named(&l.user), if first(i, l) { " (used first)" } else { "" })
+    };
+    let mut rows: Vec<String> = logins.iter().enumerate().map(row).collect();
     rows.sort();
     if rows.is_empty() {
         return Ok(json!(
@@ -41,10 +57,12 @@ pub fn list(b: &Browser) -> Out {
 
 pub fn forget(b: &Browser, a: &Value) -> Out {
     let site = vault::site_of(&crate::url::host(&crate::url::with_scheme(text(a, "site"))));
-    if vault::forget(&b.home, &site)? {
-        Ok(json!(format!("ok (forgot the login for {site})")))
-    } else {
-        Err(format!("no saved login for {site} -> try: wisply login list"))
+    let user = text(a, "user");
+    let who = if user.is_empty() { site.clone() } else { format!("{user} on {site}") };
+    match vault::forget(&b.home, &site, user)? {
+        0 => Err(format!("no saved login for {who} -> try: wisply login list")),
+        1 => Ok(json!(format!("ok (forgot the login for {who})"))),
+        n => Ok(json!(format!("ok (forgot all {n} logins for {who})"))),
     }
 }
 
@@ -62,9 +80,10 @@ pub fn learned(b: &Browser, tab: &Tab, user: &str, pass: &str) {
     if !b.shown.load(SeqCst) || site.is_empty() || pass.is_empty() || foreign(&site) {
         return;
     }
-    let known = vault::find(&b.home, &site).is_some_and(|l| l.site == site && l.user == user && l.pass == pass);
-    if !known && vault::put(&b.home, &site, user, pass).is_ok() {
-        b.note(format!("kept the login for {site} in the vault (wisply login signs in there from now on)"));
+    match vault::put(&b.home, &site, user, pass) {
+        Ok(true) => b.note(format!("kept the login for {site} in the vault (wisply login signs in there from now on)")),
+        Ok(false) => {}
+        Err(why) => b.note(format!("could not keep the login for {site}: {why}")),
     }
 }
 
@@ -73,9 +92,10 @@ pub fn hint(b: &Browser, tab: &Tab) -> Option<String> {
     if site.is_empty() || b.call(tab, "dom.hasLogin", json!([]), 2000).ok()? != json!(true) {
         return None;
     }
-    Some(match vault::find(&b.home, &site) {
-        Some(l) => format!("login form here: wisply login signs in as {}", named(&l.user)),
-        None => "login form here: wisply login opens the window, sign in once and Wisply keeps it".to_string(),
+    Some(match vault::find(&b.home, &site, "") {
+        Ok(Some(l)) => format!("login form here: wisply login signs in as {}{}", named(&l.user), others(b, &l)),
+        Ok(None) => "login form here: wisply login opens the window, sign in once and Wisply keeps it".to_string(),
+        Err(why) => format!("login form here, but {why}"),
     })
 }
 
@@ -86,7 +106,7 @@ fn by_hand(b: &Browser, tab: &Tab, site: &str) -> Out {
     )))
 }
 
-pub fn fill(b: &Browser, tab: &Arc<Tab>) -> Out {
+pub fn fill(b: &Browser, tab: &Arc<Tab>, a: &Value) -> Out {
     let site = lock(&tab.site).clone();
     if site.is_empty() {
         return Err("the page is still loading -> try: wisply wait, then wisply login".into());
@@ -97,7 +117,13 @@ pub fn fill(b: &Browser, tab: &Arc<Tab>) -> Out {
     if foreign(&site) {
         return Err(format!("{site} sign-ins stay in your own browser -> try: wisply browser use brave"));
     }
-    let Some(login) = vault::find(&b.home, &site) else { return by_hand(b, tab, &site) };
+    let user = text(a, "as");
+    let Some(login) = vault::find(&b.home, &site, user)? else {
+        if user.is_empty() {
+            return by_hand(b, tab, &site);
+        }
+        return Err(format!("no saved login for {user} on {site} -> try: wisply login list"));
+    };
     let watch = tab.watch();
     let mut state = b.call(tab, "dom.login", json!([login.user, login.pass]), CALL_MS)?;
     if state == json!("user") {
@@ -109,7 +135,15 @@ pub fn fill(b: &Browser, tab: &Arc<Tab>) -> Out {
         return Err(format!("no login form found on {here} -> try: wisply snap -f \"sign in|log in|anmelden\""));
     }
     watch.wait(3000, LOAD_MS, None);
-    Ok(json!(format!("ok (signed in as {} from the vault) -> {}", named(&login.user), short(&tab.url(), 80))))
+    if !user.is_empty() {
+        vault::put(&b.home, &login.site, &login.user, &login.pass)?;
+    }
+    Ok(json!(format!(
+        "ok (signed in as {} from the vault) -> {}{}",
+        named(&login.user),
+        short(&tab.url(), 80),
+        others(b, &login)
+    )))
 }
 
 // Signs in by itself when a login form is on the page and the vault already holds
@@ -120,7 +154,7 @@ pub fn auto(b: &Browser, tab: &Arc<Tab>) -> Option<String> {
     if site.is_empty() || foreign(&site) || !tab.url().starts_with("https://") {
         return None;
     }
-    let login = vault::find(&b.home, &site)?;
+    let login = vault::find(&b.home, &site, "").ok()??;
     if b.call(tab, "dom.hasLogin", json!([]), 2000).ok()? != json!(true) {
         return None;
     }
@@ -134,5 +168,5 @@ pub fn auto(b: &Browser, tab: &Arc<Tab>) -> Option<String> {
         return None;
     }
     watch.wait(3000, LOAD_MS, None);
-    Some(format!("signed in automatically as {} (from the saved login)", named(&login.user)))
+    Some(format!("signed in automatically as {} from the saved login{}", named(&login.user), others(b, &login)))
 }

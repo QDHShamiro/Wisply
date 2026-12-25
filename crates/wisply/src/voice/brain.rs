@@ -9,6 +9,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::{Paths, neutral, num, rules, text};
+use crate::daemon::media::gemini::least_thinking;
 
 const GEMINI: &str = "https://generativelanguage.googleapis.com/v1beta/models/{m}:streamGenerateContent?alt=sse";
 pub const GROQ_CHAT: &str = "https://api.groq.com/openai/v1/chat/completions";
@@ -229,8 +230,11 @@ impl Brain {
                 true
             })?
         } else {
-            let body = json!({"systemInstruction": {"parts": [{"text": self.system}]}, "contents": self.turns,
-                "generationConfig": {"temperature": 0.9, "maxOutputTokens": 160, "thinkingConfig": {"thinkingBudget": 0}}});
+            let mut body = json!({"systemInstruction": {"parts": [{"text": self.system}]}, "contents": self.turns,
+                "generationConfig": {"temperature": 0.9, "maxOutputTokens": 160}});
+            if let Some(think) = least_thinking(model) {
+                body["generationConfig"]["thinkingConfig"] = think;
+            }
             let url = GEMINI.replace("{m}", model);
             let resp = post(&url, &body, ("x-goog-api-key", key(&self.keys, "GEMINI_API_KEY")), CHAT_WAIT)?;
             sse(resp, |data| {

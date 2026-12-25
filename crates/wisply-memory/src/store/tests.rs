@@ -43,6 +43,22 @@ fn notes_are_found_by_words_and_vectors() {
 }
 
 #[test]
+fn a_typed_search_finds_words_the_normal_one_leaves_out() {
+    let dir = home("typed");
+    let mut s = Store::open(&dir).unwrap();
+    let new =
+        |title: &'static str| NewNote { project: "p", kind: "fact", title, body: "", source: "user", session: "" };
+    let a = s.add_note(&new("Wisply runs on this PC")).unwrap().unwrap();
+    s.add_note(&new("Brave is the only browser")).unwrap().unwrap();
+    assert!(s.search("wisply", "", 8, None, 0.0).unwrap().is_empty());
+    assert_eq!(s.typed("Wisply", 8, None).unwrap().iter().map(|n| n.id).collect::<Vec<_>>(), [a]);
+    assert!(s.typed("wisply browser", 8, None).unwrap().is_empty());
+    assert!(s.typed("wisply", 8, Some(&HashSet::new())).unwrap().is_empty());
+    drop(s);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn todos_keep_status_and_notes() {
     let dir = home("todos");
     let s = Store::open(&dir).unwrap();

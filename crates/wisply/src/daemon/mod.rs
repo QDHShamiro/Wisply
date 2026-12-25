@@ -1,4 +1,5 @@
 pub(crate) mod agents;
+pub use go::talk_lang;
 
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
@@ -23,8 +24,9 @@ mod hotkey;
 mod lane;
 pub(crate) mod lean;
 pub mod local;
-mod media;
+pub(crate) mod media;
 pub(crate) mod memory;
+mod news;
 pub(crate) mod parting;
 mod pc;
 mod phone;
@@ -342,8 +344,8 @@ fn start_update(d: &Arc<Daemon>) {
     let (quiet, calm) = (Arc::clone(d), Arc::clone(d));
     let gate = crate::update::Gate {
         game: Box::new(|| !game::running().is_empty()),
-        idle: Box::new(move || quiet.free_for(UPDATE_IDLE)),
-        free: Box::new(move || calm.free_for(UPDATE_CALM)),
+        idle: Box::new(move || quiet.free_for(UPDATE_IDLE) && !agents::works()),
+        free: Box::new(move || calm.free_for(UPDATE_CALM) && !agents::works()),
     };
     crate::update::start(d.home.clone(), gate);
 }
@@ -379,8 +381,18 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
         let _ = link.send(&reply.encode());
         return;
     }
+    let live =
+        agents::live::Ask { home: &d.home, argv: &msg.argv, cwd: &msg.cwd, sid: &msg.sid, body: msg.secret.as_deref() };
+    if agents::live::polled(live.argv) {
+        let (code, out) = agents::live::run(&live);
+        let _ = link.send(&Reply { code, image: String::new(), out }.encode());
+        return;
+    }
     let _busy = Busy::new(d);
-    let res = if name == "abort" {
+    let res = if agents::live::takes(live.argv) {
+        let (code, out) = agents::live::run(&live);
+        Res::new(code, out)
+    } else if name == "abort" {
         d.abort_all(lanes);
         Res::new(0, ABORTED)
     } else if name == "local-url" {

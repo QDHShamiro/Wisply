@@ -17,6 +17,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
 }
 
 const ICONS: Record<string, string> = {
+  start: "M4 11l8-7 8 7M6 9.5V20h4.5v-5h3v5H18V9.5",
   todos: "M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17",
   memory: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
   intelligence: "M3 20h18M5 16l4-5 4 3 6-8M15 6h4v4",
@@ -29,6 +30,7 @@ const ICONS: Record<string, string> = {
   improve: "M12 3l2.2 5.3L20 9l-4.2 3.8L17 18.5 12 15.7 7 18.5l1.2-5.7L4 9l5.8-.7zM12 21v0",
   speed: "M4 18a8 8 0 1 1 16 0M12 18l4-6M7 18h10",
   learned: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v14H6.5A2.5 2.5 0 0 0 4 19.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
+  news: "M4 5h12v14H6a2 2 0 0 1-2-2zM16 9h4v8a2 2 0 0 1-2 2h-2M7 9h6M7 12.5h6M7 16h4",
   blind: "M4 4h16v16H4zM12 4v16",
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4-4",
@@ -38,7 +40,7 @@ const ICONS: Record<string, string> = {
   screen: "M3 5h18v11H3zM8 20h8M12 16v4",
   files: "M6 3h8l4 4v14H6zM14 3v4h4",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
-  glass: "M5 4h14l-1.5 16h-11zM6 9h12",
+  glass: "M12 3c4 4.5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6.5 6-11z",
 };
 
 export function icon(name: string): SVGElement {
@@ -57,6 +59,10 @@ export function icon(name: string): SVGElement {
 }
 
 export type Choice = { value: string; label: string; hint?: string };
+
+const LIST_GAP = 14;
+const LIST_MIN = 180;
+const LIST_SIDE = 28;
 
 export function pick(choices: Choice[], value: string, onPick: (value: string) => void): HTMLElement {
   let current = value;
@@ -95,11 +101,25 @@ export function pick(choices: Choice[], value: string, onPick: (value: string) =
         ),
       ),
     );
+  /** Near the bottom of the window the list gets shorter, or opens to the top when there is more room. */
+  const fit = () => {
+    list.removeAttribute("style");
+    const at = button.getBoundingClientRect();
+    const over = list.getBoundingClientRect().right - (window.innerWidth - LIST_SIDE);
+    if (over > 0) list.style.translate = `${-Math.ceil(over)}px`;
+    const below = window.innerHeight - at.bottom - LIST_GAP;
+    if (list.offsetTop < 0 || list.offsetHeight <= below) return;
+    const up = below < LIST_MIN && at.top > below;
+    if (up) Object.assign(list.style, { top: "auto", bottom: "calc(100% + 6px)" });
+    Object.assign(list.style, { maxHeight: `${up ? at.top - LIST_GAP : below}px`, overflowY: "auto" });
+  };
   const open = () => {
     if (root.classList.contains("open")) return;
     active = Math.max(0, choices.findIndex((c) => c.value === current));
     draw();
     root.append(list);
+    fit();
+    list.children[active]?.scrollIntoView({ block: "nearest" });
     root.classList.add("open");
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("mousedown", outside);
@@ -128,6 +148,7 @@ export function pick(choices: Choice[], value: string, onPick: (value: string) =
       if (!isOpen) return open();
       active = (active + (k === "ArrowDown" ? 1 : choices.length - 1)) % choices.length;
       draw();
+      list.children[active]?.scrollIntoView({ block: "nearest" });
     } else if ((k === "Enter" || k === " ") && isOpen) {
       e.preventDefault();
       choose(active);
@@ -138,6 +159,29 @@ export function pick(choices: Choice[], value: string, onPick: (value: string) =
   });
   root.append(button);
   return root;
+}
+
+/** A small menu where the mouse is. Esc or a click beside it closes it. */
+export function menu(e: MouseEvent, deeds: { label: string; run: () => void }[]): void {
+  e.preventDefault();
+  if (!deeds.length) return;
+  const box = h("div", { class: "menu", role: "menu", popover: "auto" }, deeds.map((d) => h("button", { type: "button", role: "menuitem", onclick: () => (box.hidePopover(), d.run()) }, d.label)));
+  box.addEventListener("toggle", (t) => (t as ToggleEvent).newState === "closed" && box.remove());
+  box.addEventListener("keydown", (k) => {
+    const by = k.key === "ArrowDown" ? 1 : k.key === "ArrowUp" ? -1 : 0;
+    if (!by) return;
+    k.preventDefault();
+    const all = [...box.children] as HTMLElement[];
+    all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].focus();
+  });
+  document.body.append(box);
+  box.showPopover();
+  // The key for this menu has no place of its own.
+  const by = (e.target as HTMLElement).getBoundingClientRect();
+  const [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : [by.left + 20, by.bottom];
+  box.style.left = `${Math.min(x, innerWidth - box.offsetWidth - 8)}px`;
+  box.style.top = `${Math.min(y, innerHeight - box.offsetHeight - 8)}px`;
+  (box.firstElementChild as HTMLElement).focus();
 }
 
 export function mount(parent: HTMLElement, ...kids: Child[]): void {

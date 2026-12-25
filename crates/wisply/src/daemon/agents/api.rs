@@ -237,6 +237,7 @@ pub mod fake {
         Row {
             id: id.into(),
             sid: format!("sid-{id}"),
+            ai: String::new(),
             name: "job".into(),
             dir: "C:\\private\\place".into(),
             dir_short: "place".into(),
@@ -246,8 +247,10 @@ pub mod fake {
             last_line: "ok".into(),
             tokens: 5,
             cost: 0.5,
+            context: 0,
             model: "sonnet-5-5".into(),
             effort: "high".into(),
+            ultracode: false,
             reset_at: None,
         }
     }
@@ -390,6 +393,8 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "ai",
+                "ai_name",
                 "cost_est",
                 "dir_short",
                 "effort",

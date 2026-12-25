@@ -4,6 +4,7 @@ declare global {
   interface Window {
     lt: { done(id: number, code: number, out: string): void };
     ipc: { postMessage(message: string): void };
+    chrome?: { webview?: { postMessageWithAdditionalObjects?(message: string, objects: File[]): void } };
   }
 }
 
@@ -25,6 +26,22 @@ export function call(argv: string[], body?: string): Promise<Done> {
   return new Promise((resolve) => {
     waiting.set(id, resolve);
     window.ipc.postMessage(JSON.stringify({ id, argv, body }));
+  });
+}
+
+/** Where a file from a drop, the clipboard or a file dialog lies on the disk, "" for one without a place. */
+export function pathOf(file: File): Promise<string> {
+  const view = window.chrome?.webview;
+  const id = next++;
+  return new Promise((resolve) => {
+    waiting.set(id, (r) => resolve((JSON.parse(r.out) as string[])[0] ?? ""));
+    try {
+      if (view?.postMessageWithAdditionalObjects) return view.postMessageWithAdditionalObjects(`paths ${id}`, [file]);
+    } catch {
+      // WebView2 refuses a file that is not on the disk, like a picture that was just cut out of the screen.
+    }
+    waiting.delete(id);
+    resolve("");
   });
 }
 
@@ -141,7 +158,7 @@ export type InsightFailure = { cmd: string; error: string; count: number };
 export type InsightFinding = { kind: string; cmd: string; text: string; proof: string };
 export type Light = { tone: "good" | "warn" | "bad"; err_pct: number; avg_ms: number; runs: number };
 export type Insight = { commands: InsightCmd[]; failures: InsightFailure[]; findings: InsightFinding[]; light: Light };
-export type Side = { light: Light; badges: { todos: number; insight: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean };
+export type Side = { light: Light; badges: { todos: number; insight: number; news?: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean };
 export type NoteRow = { id: number; title: string; project: string; kind: string; source: string; updated: number; path: string; groups?: string[] };
 export type Todo = { id: number; task: string; status: string; list: string; note: string; updated: number };
 export type Run = { id: string; title: string; summary: string; next: string; last: number; status: string };

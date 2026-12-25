@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use super::ais;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Running,
@@ -31,6 +33,8 @@ impl Status {
 pub struct Row {
     pub id: String,
     pub sid: String,
+    /// Whose session it is, "" for Claude.
+    pub ai: String,
     pub name: String,
     pub dir: String,
     pub dir_short: String,
@@ -40,8 +44,11 @@ pub struct Row {
     pub last_line: String,
     pub tokens: i64,
     pub cost: f64,
+    pub context: i64,
     pub model: String,
     pub effort: String,
+    /// Claude hands every task to many helpers: the effort above `max` that only counts for one session.
+    pub ultracode: bool,
     pub reset_at: Option<i64>,
 }
 
@@ -49,6 +56,8 @@ impl Row {
     pub fn json(&self) -> Value {
         let mut v = json!({
             "id": self.id,
+            "ai": ais::id(&self.ai),
+            "ai_name": ais::name(&self.ai),
             "name": self.name,
             "dir_short": self.dir_short,
             "status": self.status.word(),

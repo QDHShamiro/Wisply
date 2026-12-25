@@ -1,31 +1,52 @@
+mod ais;
 mod api;
+mod asks;
 mod auth;
 pub(in crate::daemon) mod board;
+mod book;
+mod chat;
 mod cmd;
+mod crew;
+mod direct;
 pub(in crate::daemon) mod events;
 mod extra;
 mod files;
+mod helpers;
 mod jobs;
+mod keep;
 mod limit;
+mod line;
+pub(in crate::daemon) mod live;
+mod menu;
 mod model;
 mod net;
 mod permit;
 mod plan;
 pub(crate) mod price;
+mod prompt;
+#[cfg(windows)]
+mod pty;
 mod push;
 mod qr;
 mod quiet;
 mod relay;
 mod remote;
 mod rotate;
+#[cfg(windows)]
+mod screen;
 mod secret;
 mod server;
+mod setup;
 mod source;
 mod speech;
 mod tasks;
+#[cfg(windows)]
+mod term;
 mod transcript;
+mod usage;
 mod watch;
 mod web;
+mod work;
 
 #[cfg(windows)]
 pub use remote::{Input, Shot};
@@ -34,24 +55,29 @@ use std::path::{Path, PathBuf};
 
 use wisply_core::{Call, Fail};
 
-use super::ctx::Ctx;
 use super::{Daemon, Out};
 
+pub use direct::works;
 pub use permit::run as permit;
+pub use plan::parse_date as day_of;
 pub use secret::scrub;
+pub use usage::keep_plan;
+pub use watch::muted;
 
 pub fn note_ask(home: &Path, question: &str) {
     events::emit(home, "ask", None, "Approval needed", question, false);
 }
 
 pub fn start(home: PathBuf) {
+    // First of all: later it could end what a new message has just started.
+    direct::sweep();
     server::start(&home);
     watch::start(home);
 }
 
-pub fn run(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<Out, Fail> {
+pub fn run(d: &Daemon, c: &Call) -> Result<Out, Fail> {
     match c.name.as_str() {
-        "agents" => cmd::agents(&d.home, c, ctx.secret.as_deref()).map(Out::Text),
+        "agents" => cmd::agents(&d.home, c).map(Out::Text),
         "mobile" => cmd::mobile(&d.home, c).map(Out::Text),
         _ => cmd::notify(&d.home, c).map(Out::Text),
     }

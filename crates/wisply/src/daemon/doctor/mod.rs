@@ -211,10 +211,10 @@ fn mb(n: u64) -> String {
 
 fn data_rows(home: &Path) -> Vec<Row> {
     let mut rows = Vec::new();
-    let bad: Vec<String> = ["config.json", "channels.json", "sessions.json", "keys.json", "brain.json", "improve.json"]
-        .iter()
-        .filter_map(|f| readable(&home.join(f)).err())
-        .collect();
+    let settings = ["config.json", "voice/config.json", "call/config.json", "statusline/config.json", "pc/config.json"];
+    let data = ["channels.json", "sessions.json", "keys.json", "brain.json", "improve.json"];
+    let mut bad: Vec<String> = settings.iter().filter_map(|f| wisply_core::settings(home.join(f)).err()).collect();
+    bad.extend(data.iter().filter_map(|f| readable(&home.join(f)).err()));
     let db = home.join("memory").join("memory.db");
     let db_state = if db.is_file() {
         rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

@@ -174,12 +174,10 @@ fn enabled(root: &Path) -> bool {
     if env::var("WISPLY_PYRAMID").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")) {
         return false;
     }
-    let Ok(raw) = fs::read(root.join("config.json")) else { return true };
-    let Ok(cfg) = serde_json::from_slice::<Value>(&raw) else { return true };
-    match &cfg["pyramid"] {
-        Value::Bool(on) => *on,
-        Value::String(s) => !matches!(s.trim().to_lowercase().as_str(), "off" | "no" | "false" | "0"),
-        Value::Number(n) => n.as_u64() != Some(0),
+    match wisply_core::settings(root.join("config.json")).unwrap_or_default().get("pyramid") {
+        Some(Value::Bool(on)) => *on,
+        Some(Value::String(s)) => !matches!(s.trim().to_lowercase().as_str(), "off" | "no" | "false" | "0"),
+        Some(Value::Number(n)) => n.as_u64() != Some(0),
         _ => true,
     }
 }

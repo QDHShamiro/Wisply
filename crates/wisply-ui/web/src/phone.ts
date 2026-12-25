@@ -72,7 +72,7 @@ async function start(): Promise<void> {
   document.body.append(h("nav", { class: "ph-tabs" }, ...buttons.values()));
   const wanted = location.hash.slice(1) as Tab;
   go(TABS.includes(wanted) ? wanted : "agents");
-  await agents(sessions, extras, starter());
+  await agents(sessions, undefined, extras, starter());
 }
 
 void start();

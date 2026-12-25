@@ -11,6 +11,11 @@ that have waited longer than a day by folder, with one `wisply agents stop <id>,
 session keeps its talk (`claude attach <id>`). A background session nobody answered for seven days ends by itself,
 one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
 
+- Agents: inside a Claude session `wisply agents start <name> --model haiku --effort low --file task.md` starts a helper
+  with its own task, model and context. `{RESULT}` in the task becomes the path of its answer file.
+  `wisply agents wait` comes back when all are done, with their answers, or as soon as one asks something;
+  `screen`, `ask`, `yes` and `pick` answer it, `stop` ends it and `hide --done` clears the list. Three work at once
+  (`--max` for more), and an agent starts no agents.
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
   `claude --bg --resume <session> "weiter"`. It never starts sessions that did not run, waits while the game mode is
@@ -45,3 +50,19 @@ one at a time and never during a game; a pinned one stays (`wisply config agents
   events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
   `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
   `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.
+
+## Sessions in the window
+
+On Windows the page **Agents** of `wisply ui` works like a chat: sessions by project on the left, the agents a session
+started indented below it, the talk in the middle.
+
+- Start a session with Claude, Codex, Kiro, Gemini CLI, OpenCode or another AI program that speaks ACP, with its folder,
+  model and effort. **AI programs** there shows which ones are installed and signed in.
+- Write, interrupt, answer questions and permissions with a click or in your own words, stop a session or hide it.
+- `/` in the input lists every command (Claude Code, your skills, plugins, Wisply), `@` finds files, `!` runs a Wisply
+  command. Drag in or paste pictures and files, or talk instead of typing: hold Space while the input is empty.
+- Model, effort and mode change with the buttons below the input, for this session only.
+- **Terminal** under **More** shows the real Claude Code screen, for the rare thing the chat cannot do.
+- A session that runs in a terminal window of its own can only be read. Sessions that ended more than three days ago stay
+  behind "Show older".
+- Settings, "Control Claude sessions here" brings the plain page back.

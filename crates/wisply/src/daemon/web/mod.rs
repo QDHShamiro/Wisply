@@ -21,6 +21,8 @@ mod url;
 mod wait;
 mod wake;
 
+pub use entity::unescape;
+
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 

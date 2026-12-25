@@ -232,15 +232,15 @@ impl Config {
     }
 
     pub fn load(home: &Path) -> Config {
-        fs::read_to_string(dir(home).join(FILE)).map(|t| Config::parse(&t)).unwrap_or_default()
+        fs::read_to_string(dir(home).join(FILE))
+            .map(|t| Config::parse(t.trim_start_matches('\u{feff}')))
+            .unwrap_or_default()
     }
 
     pub fn set_flag(home: &Path, key: &str, on: bool) -> Result<(), String> {
         let path = dir(home).join(FILE);
-        let mut m = match fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-            Some(Value::Object(m)) => m,
-            _ => Map::new(),
-        };
+        let mut m = wisply_core::settings(&path)
+            .map_err(|why| format!("nothing was saved, {why} -> try: fix or delete that file"))?;
         m.insert(key.into(), json!(on));
         let text = serde_json::to_string_pretty(&Value::Object(m)).map_err(|e| e.to_string())?;
         fs::create_dir_all(dir(home))

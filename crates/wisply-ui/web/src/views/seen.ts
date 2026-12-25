@@ -1,6 +1,7 @@
 import { board, type Learning, type Seen, type Skill } from "../api";
 import { ago, enc, h, mount } from "../dom";
 import { T } from "../text";
+import { plainName, readersOf } from "./insight-logic";
 
 const USES_SHOWN = 8;
 
@@ -22,7 +23,7 @@ function folder(cwd: string): string {
 function where(project: string, title: string, session: string, cwd = ""): (Node | string)[] {
   const place = project ? "" : folder(cwd);
   const who = title || [place, session.slice(0, 8)].filter(Boolean).join(" · ");
-  return project ? [h("a", { href: `#/p/${enc(project)}`, style: "display:inline;padding:0" }, project), ` · ${who}`] : [who];
+  return project ? [h("a", { href: `#/p/${enc(project)}`, style: "display:inline;padding:0" }, plainName(project)), ` · ${who}`] : [who];
 }
 
 export function seenPanel(s: Seen | undefined): (HTMLElement | null)[] {
@@ -92,14 +93,14 @@ export function learningBlock(): { el: HTMLElement; draw: () => Promise<number> 
       head,
       h("div", { class: "list live" }, now, ...done, empty ? h("div", { class: "faint" }, T.learning.nothing(empty)) : null),
       d.error ? h("div", { class: "error", style: "padding:6px 0" }, d.error) : null,
-      d.chain.length ? h("div", { class: "faint", style: "padding-top:8px" }, `${T.learning.chain}: ${d.chain.map((c) => c.trim()).join(" · ")}`) : null,
+      h("div", { class: "faint", style: "padding-top:8px" }, readersOf(d.chain).length ? T.learning.readBy(readersOf(d.chain).join(" · ")) : T.learning.noReader),
     );
     return d.poll_ms;
   };
   return { el, draw };
 }
 
-function skillRow(s: Skill): HTMLElement {
+function skillRow(s: Skill, mixed: boolean): HTMLElement {
   const runs = s.runs ?? 0;
   const hand = s.before_ms ? took(s.before_ms) : "";
   const facts = [
@@ -110,13 +111,13 @@ function skillRow(s: Skill): HTMLElement {
   return h(
     "div",
     { class: "item todo", title: s.hint ? T.skills.hint(s.hint) : "" },
-    h("span", { class: "kind" }, s.state),
+    s.state === "learned" ? null : h("span", { class: "kind" }, s.state),
     h(
       "span",
       { class: "grow" },
       h("code", {}, `wisply run ${s.name}${s.params.map((p) => ` ${p}=`).join("")}`),
       h("span", { class: "muted" }, ` ${s.about}`),
-      s.default ? h("span", { class: "chip", style: "margin-left:8px" }, T.skills.default) : null,
+      mixed && s.default ? h("span", { class: "chip", style: "margin-left:8px" }, T.skills.default) : null,
       s.weak ? h("span", { class: "pill err", style: "margin-left:8px" }, T.skills.weak) : null,
     ),
     h("span", { class: "when" }, facts.join(" · ")),
@@ -130,6 +131,6 @@ export async function skillsSection(): Promise<HTMLElement> {
     {},
     h("h2", {}, T.skills.title),
     h("div", { class: "sub" }, T.skills.sub),
-    h("div", { class: "list" }, skills.length ? skills.map(skillRow) : h("div", { class: "empty" }, T.skills.none)),
+    h("div", { class: "list" }, skills.length ? skills.map((s) => skillRow(s, skills.some((o) => !o.default))) : h("div", { class: "empty" }, T.skills.none)),
   );
 }

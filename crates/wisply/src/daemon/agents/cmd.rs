@@ -5,10 +5,11 @@ use std::time::Instant;
 use serde_json::Value;
 use wisply_core::{Call, Fail, ago, local_parts};
 
-use super::board::{now, resume, snapshot, stop, tail};
+use super::board::{now, snapshot, sure_rows, tail, trouble};
 use super::events::{KINDS, emit};
 use super::extra;
 use super::jobs;
+use super::live;
 use super::model::{Row, Status};
 use super::qr;
 use super::server;
@@ -103,9 +104,9 @@ pub fn tidy(rows: &[Row], at: i64) -> String {
 }
 
 /// Claude sessions from the board plus `wisply job` runs; the jobs still show when the board can't be read.
-fn with_jobs(home: &Path, force: bool) -> Result<Vec<Row>, Fail> {
+fn with_jobs(home: &Path, rows: Result<Vec<Row>, Fail>) -> Result<Vec<Row>, Fail> {
     let jobs = jobs::rows(home);
-    match snapshot(force) {
+    match rows {
         Ok(mut rows) => {
             rows.extend(jobs);
             Ok(rows)
@@ -116,12 +117,15 @@ fn with_jobs(home: &Path, force: bool) -> Result<Vec<Row>, Fail> {
 }
 
 fn stop_row(home: &Path, row: &Row) -> Result<(), Fail> {
-    if jobs::is_job(row) { jobs::stop(home, &row.id) } else { stop(&row.id) }
+    if jobs::is_job(row) { jobs::stop(home, &row.id) } else { live::end(&row.id) }
 }
 
-fn stop_all(home: &Path, rows: &[Row], args: &[String]) -> Result<String, Fail> {
-    let ids: Vec<&str> = args.iter().flat_map(|a| a.split(',')).map(str::trim).filter(|s| !s.is_empty()).collect();
-    let found: Vec<Row> = ids.iter().map(|id| find(rows, Some(*id))).collect::<Result<_, _>>()?;
+pub fn stop_ids(home: &Path, ids: &[String]) -> Result<String, Fail> {
+    stop_all(home, &with_jobs(home, snapshot(true))?, ids)
+}
+
+fn stop_all(home: &Path, rows: &[Row], ids: &[String]) -> Result<String, Fail> {
+    let found: Vec<Row> = ids.iter().map(|id| find(rows, Some(id.as_str()))).collect::<Result<_, _>>()?;
     match found.as_slice() {
         [] => Err(Fail::hint("agent id needed", "wisply agents")),
         [one] => stop_row(home, one).map(|()| "stopped".into()),
@@ -139,14 +143,11 @@ fn stop_all(home: &Path, rows: &[Row], args: &[String]) -> Result<String, Fail> 
     }
 }
 
-fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
+fn act(home: &Path, c: &Call) -> Result<String, Fail> {
     if c.pos[0] == "status" {
         return Ok(server::shared(home).backend.status().to_string());
     }
-    let rows = with_jobs(home, false)?;
-    if c.pos[0] == "stop" {
-        return stop_all(home, &rows, &c.pos[1..]);
-    }
+    let rows = with_jobs(home, snapshot(false))?;
     let row = find(&rows, c.pos.get(1).map(String::as_str))?;
     match c.pos[0].as_str() {
         "show" if jobs::is_job(&row) => {
@@ -154,7 +155,6 @@ fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
             v["tail"] = serde_json::json!(jobs::tail(home, &row.id));
             Ok(v.to_string())
         }
-        "say" if jobs::is_job(&row) => Err(Fail::hint("a job takes no replies", "start a new one: wisply job help")),
         "show" => {
             let mut v = row.json();
             extra::flag(&mut v, home, &row);
@@ -162,26 +162,28 @@ fn act(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
             extra::attach(&mut v, home, &row);
             Ok(v.to_string())
         }
-        "say" => {
-            let text = secret.map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| Fail::new("no text to send"))?;
-            if !row.background || row.status == Status::Running {
-                return Err(Fail::new("not ready for a reply"));
-            }
-            resume(&row.sid, &row.dir, text).map(|()| "sent".into())
-        }
         _ => Err(Fail::hint(format!("unknown agents command '{}'", c.pos[0]), "wisply agents")),
     }
 }
 
-pub fn agents(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fail> {
-    if c.pos.first().is_some_and(|s| ["show", "say", "stop", "status"].contains(&s.as_str())) {
-        return act(home, c, secret);
+fn old_news() -> Option<String> {
+    trouble().map(|why| format!("(the sessions of Claude Code are not up to date: {why})"))
+}
+
+pub fn agents(home: &Path, c: &Call) -> Result<String, Fail> {
+    if c.pos.first().is_some_and(|s| ["show", "status"].contains(&s.as_str())) {
+        return act(home, c);
     }
     if c.pos.first().is_some_and(|s| s == "tidy") {
-        return Ok(tidy(&snapshot(true)?, now()));
+        return Ok([Some(tidy(&snapshot(true)?, now())), old_news()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n"));
     }
-    let rows = with_jobs(home, true)?;
-    if c.on("json") {
+    let json = c.on("json");
+    let rows = with_jobs(home, if json { sure_rows(true) } else { snapshot(true) })?;
+    if json {
         let wired = rows.iter().map(|r| {
             let mut v = r.json();
             if !jobs::is_job(r) {
@@ -203,6 +205,7 @@ pub fn agents(home: &Path, c: &Call, secret: Option<&str>) -> Result<String, Fai
     if hidden > 0 {
         out.push(format!("(+{hidden} more: wisply agents --all)"));
     }
+    out.extend(old_news());
     Ok(out.join("\n"))
 }
 
@@ -389,7 +392,7 @@ mod tests {
     #[test]
     fn stop_knows_every_id_before_it_stops_one() {
         let rows = vec![row("a1", Status::Waiting), row("b2", Status::Waiting)];
-        let err = stop_all(Path::new("."), &rows, &["a1,zz9".into()]).unwrap_err().text();
+        let err = stop_all(Path::new("."), &rows, &["a1".into(), "zz9".into()]).unwrap_err().text();
         assert!(err.contains("no agent 'zz9'"), "{err}");
         assert!(stop_all(Path::new("."), &rows, &[]).unwrap_err().text().contains("agent id needed"));
     }

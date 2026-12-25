@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -21,10 +20,7 @@ fn num(cfg: &Map<String, Value>, key: &str, fallback: i64) -> i64 {
 }
 
 fn saved(home: &Path) -> Map<String, Value> {
-    match fs::read_to_string(home.join("config.json")).map(|t| serde_json::from_str::<Value>(&t)) {
-        Ok(Ok(Value::Object(map))) => map,
-        _ => Map::new(),
-    }
+    wisply_core::settings(home.join("config.json")).unwrap_or_default()
 }
 
 fn user_mb(saved: &Map<String, Value>, key: &str) -> Option<u64> {

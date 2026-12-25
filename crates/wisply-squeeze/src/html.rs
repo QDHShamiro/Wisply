@@ -275,7 +275,7 @@ mod tests {
         assert!(lines.contains(&"Pro | 15,99 € / Monat | (hidden) 159,90 € / Jahr | Pro wählen".to_string()), "{all}");
         assert!(lines.contains(&"Start (/) · Preise (/shop.html) · FAQ".to_string()), "{all}");
         assert!(all.contains("Tarif & spare."), "{all}");
-        assert!(all.contains("[form]\n[input type=email name=mail placeholder=du@example.com] [img: Logo]"), "{all}");
+        assert!(all.contains("[form]\n[input type=email name=mail placeholder=du@example.com] [img: Logo]"), "{all}"); // allow-secret
         for gone in ["querySelectorAll", "color: red", "old price", "<td"] {
             assert!(!all.contains(gone), "{gone} stayed: {all}");
         }

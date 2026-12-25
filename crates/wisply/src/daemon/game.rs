@@ -127,6 +127,17 @@ pub fn yield_to_game() {
 }
 
 #[cfg(windows)]
+pub fn in_front() -> bool {
+    sys::in_front()
+}
+
+/// The file name of the program the user has in front, in small letters.
+#[cfg(windows)]
+pub fn front() -> String {
+    sys::front()
+}
+
+#[cfg(windows)]
 mod sys {
     use std::os::windows::io::RawHandle;
 
@@ -249,6 +260,21 @@ mod sys {
             return false;
         }
         state == D3D || (FULLSCREEN.contains(&state) && front != 0 && covers(front))
+    }
+
+    pub fn front() -> String {
+        exe_of(pid_of(unsafe { GetForegroundWindow() }))
+    }
+
+    pub fn in_front() -> bool {
+        let front = unsafe { GetForegroundWindow() };
+        let path = path_of(pid_of(front));
+        let mut state = 0;
+        let exclusive = unsafe { SHQueryUserNotificationState(&mut state) } == 0 && state == D3D;
+        exclusive
+            || is_game(&path)
+            || (MINECRAFT_EXES.contains(&file_name(&path).to_lowercase().as_str())
+                && title(front).to_lowercase().starts_with(MINECRAFT))
     }
 
     pub fn running() -> String {

@@ -33,6 +33,71 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   Each one comes from one line, with a skeleton and clips to stand, walk and run.
 - Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
   stored once, so a street stays a small file.
+- The window has a second look to try: Settings, "New design". It opens on a Start page that lists every page with one
+  sentence on what it is for and what is going on there. Each area has its own colour, every page
+  and to-do tab says what it is for, and the settings are in groups with an explanation each. The old look stays the
+  default and one click brings it back.
+- The window controls Claude sessions on Windows. The page "Agents" lists them by project with their agents indented
+  below, shows the talk like a chat, takes your messages and answers Claude's questions with one click, or with your
+  own words in the same input. New session,
+  new agent, interrupt, stop, hide, and the real terminal of each session are there too. A switch in the settings
+  brings the old page back.
+- Windows tells you when a Claude session is done or asks something, also with the Wisply window closed. The message
+  names the session and the question, and a click opens that session. It stays quiet while you look at the session or
+  play, and for agents inside a session. The setting "Message when a session is done or asks" switches it off.
+- The page "News" shows what Anthropic, OpenAI and Google brought out: new models, features and prices on top, the rest
+  folded away below. Wisply reads their own news pages, once an hour and only while the window is open. With a Gemini
+  key the entries are sorted by importance and put into German; without one they stay in English. The setting
+  "News about AI" switches it off.
+- The input of a session knows every command. `/` lists those of Claude Code, your skills, the plugins and Wisply with
+  what they do and what they expect, `@` finds files of the project, `!` runs a Wisply command. A command with a screen
+  of its own, like `/config`, opens the terminal by itself and closes the screen on the way back.
+- Talk instead of typing in a session. Click the microphone, or hold Space while the input is empty: the words appear
+  while you speak, and every finished sentence is written once more by Whisper with commas and capitals, in German or
+  English. Nothing is sent by itself, Enter does that. All of it runs on this PC, without cloud and tokens, and the sound
+  is never saved. With a game in the background it still works, with one in front only the quick version is used.
+- Pictures and files go to Claude by dragging, pasting or the + button. Pictures show up small in the talk.
+- `/clear` in a session of any AI empties the talk at once and a fresh one goes on in the same place. You can write right
+  away, the start hooks run behind it. Before it took up to 20 seconds.
+- Model, effort and mode of a running session change with one click, for this session only. Claude Code's own `/model`
+  changes the default for all new sessions.
+- Small things in the talk: copy an answer or a code block, the arrow key brings back what you wrote, Esc interrupts,
+  drafts stay when you look at another session, the header shows how full the context is.
+- Ultracode has a switch beside the effort. It shows whether it is on, in the talk and in the list, and counts for this
+  session only. `/effort ultracode on` typed into the input does the same.
+- The talk shows pictures: screenshots and images Claude makes, reads, sends or names in its answer, and the ones you
+  put in. A click makes one large, the arrow keys go to the next.
+- "Changes" beside "Chat" shows the files that are not committed yet, line by line, in every project the session works
+  in. The tasks Claude works through stand above the input: how many are done and which one is next.
+- A session can branch off: the second one knows the same talk, the first one stays as it is. Sessions can be renamed,
+  finished ones you have not looked at stand bold, selected text goes into your message as a quote, and the list shows
+  how much of the 5 hour and the weekly limit is used. F1 lists the shortcuts.
+- `wisply agents start|wait|screen|ask|yes|pick|hide|reopen|say`: a Claude session gives work to helper sessions with
+  their own model and effort and gets their answers back.
+- The bar at the side and the list of sessions can be dragged wider and narrower, the bar down to its icons. A double
+  click puts the usual width back, the arrow keys move it too.
+- Sessions of the window have a direct line to Claude, without a terminal in between. A click on interrupt, another
+  model, effort or mode counts at once and leaves no command in the talk, the answer shows while Claude writes it, and
+  questions, plans and permissions stand in the talk with room for your own words. A message Claude had not read when
+  you interrupted goes back into the input, and one that still waits has a "Take back" button. While a command or a
+  helper runs for long, a new message does not wait for its end: the command goes on in the background. The page says
+  when Claude makes room in a long talk or tries again because the server does not answer. The terminal of a session is
+  still one click away. `wisply config agents_direct off` brings the old way back; a session that is already open on the
+  direct way changes with its next message.
+- The list of sessions is there with the click: the last one shows at once and is brought up to date behind it.
+- Sessions with other AIs than Claude. "New session" asks which one, and the talk, the list, stopping, questions,
+  files and the switches for model, effort and mode are the same for all; what an AI cannot do is not shown. The page
+  "AI programs" says which ones are installed and signed in, installs, updates and signs in with a click or names the
+  site to get it from, and keeps a model, effort and mode for new sessions of each. Tried with Claude, Codex, Kiro,
+  Gemini CLI and OpenCode. Cursor, Copilot, Qwen Code and Antigravity speak the same open protocol (ACP), but nobody
+  has tried them here yet. Any other program that speaks ACP can be added by hand. In the shell: `wisply agents ai`,
+  `wisply agents open --ai=codex --dir=<folder>`.
+- "Used of your plan" below the list of sessions shows how much of each limit of Claude and Codex is gone and until when.
+  It asks again by itself while the page is open, "Update" asks at once, and "Choose" says which AIs and limits you see.
+- Agents Claude starts by itself stand folded below their session: how many there are and how many still work. A click
+  shows what each one does.
+- Below each answer stands how long Claude worked and when it was finished, also in sessions without a terminal.
+- The Start page says where the things of the old window are now, and the search finds pages by what they are for.
 
 ### Changed
 
@@ -56,6 +121,35 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- The magnifier in the search box of the window no longer covers the first letter.
+- A typing mistake in `config.json` no longer wipes your settings. Wisply fell back to the defaults without a word and
+  the next `wisply config <key> <value>` saved them over your file. Now the file stays as it is, the message names the
+  line, and `wisply doctor` checks the settings of voice, call, statusline and game mode too. A file saved by Notepad
+  with a byte order mark is read.
+- `wisply config` saves only what you changed. It wrote all defaults into the file, so a better default of a later
+  version never reached you. An old full copy is slimmed on the next change.
+- `edit()` in code mode keeps the letters a file is saved in. Umlauts in an old Windows text file turned into `�`, and
+  a UTF-16 file was saved as UTF-8.
+- A background session is resumed after every usage limit, not only after its first one.
+- `wisply listen` says why Groq, OpenAI or Gemini did not work when the local fallback fails too.
+- A program paused by the game mode is tried again when it could not be continued. It stayed frozen before.
+- The voice chat asks for Gemini 3.5 models. The 2.5 ones answer 404 for new users.
+- A vault with the saved logins that cannot be read is never written over. One failed read used to replace every saved
+  login with the one just typed. The file is now also swapped in whole, so a crash while saving leaves the old one.
+- The vault keeps several accounts for one site. The second one used to replace the first, an import kept one per site
+  too. The account used last signs in, `wisply login [url] --as <user>` picks another one and
+  `wisply login forget <site> [user]` removes one of them.
+- `wisply login <url>` no longer reports a missing form after opening the page had already signed in.
+- In the window the search icon no longer lies over the first letter, the first column of the board and of the
+  intelligence chart has its full height, the text field of a new to-do entry looks like the others, the closed drawer
+  no longer throws a shadow on the right edge, and one note is called "1 note".
+- Several lines or a long text sent from the window reach Claude as your own words. Claude Code marked them as pasted
+  from somewhere else, and the talk did not show them.
+- `wisply config` showed `agents_rotate_tokens` as `[secret]`. A plain number of tokens (`max_tokens: 4096`) is not hidden
+  any more, `token = ...` still is.
+- The light look and the glass look are readable everywhere: menus, cards, the graph and the small texts had too little
+  contrast, and menus no longer run out of the window at the side.
+- The search of the window finds words that stand in many notes, like the name of a project.
 - `wisply code <name>` finds a name that was written a moment ago. For three seconds after a question it said "nothing named".
 - A film in full screen no longer slows down what you ask for: the first question about a big project, `wisply slop`,
   `wisply secure` and the token page worked as if a game ran. `wisply secure fix` no longer waits for the film to end.

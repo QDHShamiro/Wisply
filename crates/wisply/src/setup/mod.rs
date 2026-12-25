@@ -408,6 +408,10 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
     }
     if global {
         println!("native host registered for: {}", place::register(home, &browsers).join(", "));
+        #[cfg(windows)]
+        if let Err(e) = reg::register_messages(home) {
+            println!("messages come without the name of Wisply: {e}");
+        }
         match place::add_to_path(&exe) {
             Ok(Some(at)) => {
                 println!("added {} to your PATH (new terminals and other AIs find `wisply`)", at.display())

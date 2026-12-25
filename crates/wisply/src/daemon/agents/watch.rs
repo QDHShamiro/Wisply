@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
@@ -10,8 +10,12 @@ use serde_json::{Map, Value};
 use wisply_core::local_parts;
 
 use super::board::{self, now, resume, start_fresh, stop};
-use super::events::emit;
+use super::book;
+use super::crew;
+use super::direct;
+use super::events::{emit, show};
 use super::limit::{Change, Guard};
+use super::live;
 use super::model::{Row, Status};
 use super::quiet;
 use super::rotate;
@@ -21,6 +25,9 @@ use crate::daemon::config;
 use crate::daemon::pc;
 
 const POLL: Duration = Duration::from_secs(15);
+/// How long a session has to stay done until it is told.
+const HOLD: Duration = Duration::from_secs(4);
+const PEEK: Duration = Duration::from_secs(1);
 const OFF_POLL: Duration = Duration::from_secs(30);
 const BOARD_STALE_S: i64 = 120;
 const BOARD_AGAIN_S: i64 = 60;
@@ -46,7 +53,7 @@ pub fn notes_for(changes: &[Change], rows: &[Row]) -> Vec<Note> {
     let mut limited: Vec<&Row> = Vec::new();
     for c in changes {
         let Some(row) = rows.iter().find(|r| r.id == c.id) else { continue };
-        let name = if row.name.is_empty() { row.dir_short.as_str() } else { row.name.as_str() };
+        let name = called(row);
         match (c.old, c.new) {
             (Some(Status::Running), Status::Done) => {
                 notes.push(Note {
@@ -103,6 +110,64 @@ pub fn notes_for(changes: &[Change], rows: &[Row]) -> Vec<Note> {
     notes
 }
 
+/// What a message on this PC says about it.
+fn called(row: &Row) -> &str {
+    if row.name.is_empty() { &row.dir_short } else { &row.name }
+}
+
+/// A session that asks: what it wants, in the words it uses.
+fn wants(row: &Row, ask: &Value) -> (String, String) {
+    let (name, text) = (called(row), ask["text"].as_str().unwrap_or("").trim());
+    let line = text.lines().map(|l| l.trim_start_matches(['#', ' '])).find(|l| !l.is_empty()).unwrap_or("");
+    match ask["kind"].as_str() {
+        Some("question") => (format!("{name} has a question"), line.to_string()),
+        Some("plan") => (format!("{name} has a plan for you"), line.to_string()),
+        Some("tool") => {
+            let tool = ask["title"].as_str().unwrap_or("");
+            let sep = if tool.is_empty() || line.is_empty() { "" } else { ": " };
+            (format!("{name} needs your OK"), format!("{tool}{sep}{line}"))
+        }
+        _ => (format!("{name} is waiting for you"), if line.is_empty() { row.last_line.clone() } else { line.into() }),
+    }
+}
+
+fn plain(text: &str) -> String {
+    text.replace("**", "").replace('`', "")
+}
+
+/// Several at once become one message, which opens the list.
+fn one(mut said: Vec<(String, String, String)>) -> Option<(String, String, String)> {
+    if said.len() < 2 {
+        return said.pop();
+    }
+    let names: Vec<String> = said.into_iter().map(|(title, ..)| title).collect();
+    Some((format!("{} sessions have news", names.len()), names.join(", "), "agents".into()))
+}
+
+/// Windows shows no message at all, or none from Wisply.
+#[cfg(windows)]
+pub fn muted() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::HSTRING;
+
+    let off = |key: &str, name: &str| {
+        let (key, name) =
+            (HSTRING::from(format!(r"Software\Microsoft\Windows\CurrentVersion\{key}")), HSTRING::from(name));
+        let (mut value, mut size) = (1u32, 4u32);
+        let into = Some((&raw mut value).cast());
+        let got =
+            unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_DWORD, None, into, Some(&raw mut size)) };
+        got.is_ok() && value == 0
+    };
+    off("PushNotifications", "ToastEnabled")
+        || off(&format!(r"Notifications\Settings\{}", wisply_pc::notify::APP), "Enabled")
+}
+
+#[cfg(not(windows))]
+pub fn muted() -> bool {
+    false
+}
+
 fn log_line(home: &Path, text: &str) {
     let dir = home.join("agents");
     let _ = std::fs::create_dir_all(&dir);
@@ -121,6 +186,8 @@ pub struct Gate {
     rows: Vec<Row>,
     board: (String, i64),
     ended: HashSet<String>,
+    /// Done since the last look: the next message may already be on its way, so they are told after one more.
+    held: Vec<Note>,
 }
 
 impl Gate {
@@ -134,8 +201,22 @@ impl Gate {
         due
     }
 
+    /// The notes to tell now, out of the ones held back and the new ones.
+    fn ripe(&mut self, notes: Vec<Note>) -> Vec<Note> {
+        let still = |n: &Note| {
+            let row = self.rows.iter().find(|r| Some(&r.id) == n.id.as_ref());
+            row.is_some_and(|r| matches!(r.status, Status::Done | Status::Error))
+        };
+        let mut out: Vec<Note> = std::mem::take(&mut self.held).into_iter().filter(still).collect();
+        let (later, now): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| n.kind == "done");
+        self.held = later;
+        out.extend(now);
+        out
+    }
+
     fn look(&mut self, fetch: impl FnOnce() -> Option<Vec<Row>>) -> bool {
-        let (mark, now) = (self.source.mark(&claude_home()), Instant::now());
+        let mark = self.source.mark(&claude_home()).map(|m| m.wrapping_add(direct::mark()));
+        let now = Instant::now();
         if self.due(mark, now) {
             self.full = None;
             let Some(rows) = fetch() else { return false };
@@ -178,25 +259,113 @@ fn flag(cfg: &Map<String, Value>, key: &str) -> bool {
     config::on(cfg, key)
 }
 
+/// Tells the user on this PC, unless they look at that session or play. Nothing about the agents of a session: their
+/// news is for the one that started them.
+fn tell(home: &Path, notes: &[Note], rows: &[Row]) {
+    #[cfg(windows)]
+    if notes.is_empty() || crate::daemon::game::in_front() {
+        return;
+    }
+    let crew = crew::load(home);
+    let news = notes.iter().filter_map(|n| {
+        let Some(id) = &n.id else { return Some((n.title.clone(), n.body.clone(), "agents".into())) };
+        let row = rows.iter().find(|r| &r.id == id)?;
+        if crew.get(id).is_some_and(|m| m.hidden || !m.parent.is_empty()) || live::seen(&row.sid) {
+            return None;
+        }
+        let (title, body) =
+            if n.kind == "waiting" { wants(row, &live::asked(row)) } else { (n.title.clone(), row.last_line.clone()) };
+        Some((title, body, format!("agents/{id}")))
+    });
+    if let Some((title, body, page)) = one(news.collect()) {
+        show(&plain(&title), &plain(&body), Some(&page));
+    }
+}
+
+type Turns = BTreeMap<String, (bool, &'static str)>;
+
+/// The sessions that worked a moment ago and now rest or ask.
+fn stopped(old: &Turns, new: &Turns) -> Vec<String> {
+    let rests = |t: &(bool, &str)| !t.0 || !t.1.is_empty();
+    let news = new.iter().filter(|(id, t)| rests(t) && old.get(*id).is_some_and(|o| o.0 && o != *t));
+    news.map(|(id, _)| id.clone()).collect()
+}
+
+/// The sessions that run in Wisply itself say within a second what they do. Asking Claude Code for its list takes
+/// seconds, and a short turn is over before that.
+#[derive(Default)]
+struct Near {
+    turns: Turns,
+    held: Vec<(Instant, Note)>,
+}
+
+impl Near {
+    /// What to tell now. A turn that ended is told once the session stays at rest.
+    fn news(&mut self, turns: Turns, now: Instant, rows: impl FnOnce() -> Vec<Row>) -> (Vec<Note>, Vec<Row>) {
+        let ids = stopped(&self.turns, &turns);
+        self.turns = turns;
+        self.held.retain(|(_, n)| n.id.as_ref().and_then(|id| self.turns.get(id)).is_some_and(|t| !t.0));
+        if ids.is_empty() && !self.held.iter().any(|h| now.duration_since(h.0) >= HOLD) {
+            return (Vec::new(), Vec::new());
+        }
+        let rows = rows();
+        let status = |id: &String| rows.iter().find(|r| &r.id == id).map(|r| r.status);
+        let changes = ids.into_iter().filter_map(|id| {
+            let new = status(&id).filter(|s| matches!(s, Status::Done | Status::Error | Status::Waiting))?;
+            Some(Change { id, old: Some(Status::Running), new })
+        });
+        let fresh = notes_for(&changes.collect::<Vec<_>>(), &rows);
+        let (later, mut out): (Vec<_>, Vec<_>) = fresh.into_iter().partition(|n| n.kind == "done");
+        self.held.extend(later.into_iter().map(|n| (now, n)));
+        let (ripe, held): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.held).into_iter().partition(|h| now.duration_since(h.0) >= HOLD);
+        self.held = held;
+        out.extend(ripe.into_iter().map(|h| h.1));
+        (out, rows)
+    }
+}
+
+fn near(home: &Path) {
+    let mut near = Near::default();
+    loop {
+        thread::sleep(PEEK);
+        let (notes, rows) = near.news(direct::turns(), Instant::now(), board::near_rows);
+        if !notes.is_empty() {
+            let cfg = config::load(home);
+            if flag(&cfg, "agents") && flag(&cfg, "agents_notify") {
+                tell(home, &notes, &rows);
+            }
+        }
+    }
+}
+
 pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
     let cfg = config::load(home);
-    if !gate.look(|| board::snapshot(true).ok()) {
+    // An old list would tell the guard that a session went away or stays at its limit.
+    if !gate.look(|| board::snapshot(true).ok().filter(|_| board::trouble().is_none())) {
         return;
     }
     let at = now();
     let rows = &gate.rows;
     write_board(home, rows, guard, at, &mut gate.board);
-    let before = (guard.reset_at, guard.waiting.len(), guard.last.clone());
+    let before = (guard.reset_at, guard.waiting.clone(), guard.last.clone());
     let changes = guard.observe(rows, at);
     let toast = flag(&cfg, "agents_notify");
-    for n in notes_for(&changes, rows) {
-        emit(home, n.kind, n.id.as_deref(), &n.title, &n.body, toast);
+    let notes = notes_for(&changes, rows);
+    for n in &notes {
+        emit(home, n.kind, n.id.as_deref(), &n.title, &n.body, false);
     }
+    let here = |n: &Note| n.kind != "limit" && n.id.as_ref().is_some_and(|id| book::has(id));
+    let ripe = gate.ripe(notes.into_iter().filter(|n| !here(n)).collect());
+    if toast {
+        tell(home, &ripe, &gate.rows);
+    }
+    let rows = &gate.rows;
     let mut due = Vec::new();
     if flag(&cfg, "agents_resume") {
         due = guard.due(at, pc::facts(home).playing);
     }
-    if (guard.reset_at, guard.waiting.len(), guard.last.clone()) != before || !due.is_empty() {
+    if (guard.reset_at, guard.waiting.clone(), guard.last.clone()) != before || !due.is_empty() {
         guard.save(home);
     }
     for w in due {
@@ -255,6 +424,8 @@ fn end_quiet(home: &Path, cfg: &Map<String, Value>, gate: &mut Gate, at: i64) {
 }
 
 pub fn start(home: PathBuf) {
+    let own = home.clone();
+    let _ = thread::Builder::new().name("agent-news".into()).spawn(move || near(&own));
     let _ = thread::Builder::new().name("agents".into()).spawn(move || {
         let mut guard = Guard::load(&home);
         let mut gate = Gate::default();
@@ -266,7 +437,7 @@ pub fn start(home: PathBuf) {
             if panic::catch_unwind(AssertUnwindSafe(|| tick(&home, &mut guard, &mut gate))).is_err() {
                 eprintln!("wisply agents: a check failed, see the panic above");
             }
-            thread::sleep(POLL);
+            thread::sleep(if gate.held.is_empty() { POLL } else { HOLD });
         }
     });
 }
@@ -318,6 +489,70 @@ mod tests {
                 .collect();
         assert_eq!(looks, [true, true, false, false, true, true, false, false, true, false]);
         assert!(due(None, 285) && due(None, 300), "without the files every look is a full one");
+    }
+
+    #[test]
+    fn a_session_is_told_done_only_if_it_stays_so_and_several_become_one() {
+        let done = |id: &str| notes_for(&[change(id, Some(Status::Running), Status::Done)], &[row(id, Status::Done)]);
+        let mut g = Gate { rows: vec![row("a", Status::Done), row("b", Status::Done)], ..Gate::default() };
+        assert!(g.ripe(done("a").into_iter().chain(done("b")).collect()).is_empty() && g.held.len() == 2);
+        g.rows[1].status = Status::Running;
+        let told = g.ripe(Vec::new());
+        assert_eq!(told.iter().filter_map(|n| n.id.as_deref()).collect::<Vec<_>>(), ["a"], "b went on");
+        assert!(g.ripe(Vec::new()).is_empty(), "told once");
+        let said = |t: &str| (t.to_string(), String::new(), format!("agents/{t}"));
+        assert_eq!(one(vec![]), None);
+        assert_eq!(one(vec![said("a")]), Some(said("a")));
+        let both = one(vec![said("a is done"), said("b has a question")]).unwrap();
+        assert_eq!(both, ("2 sessions have news".into(), "a is done, b has a question".into(), "agents".into()));
+    }
+
+    #[test]
+    fn a_session_that_runs_here_is_told_at_once_and_once() {
+        let t = |all: &[(&str, bool, &'static str)]| -> Turns {
+            all.iter().map(|(id, busy, w)| (id.to_string(), (*busy, *w))).collect()
+        };
+        let t0 = Instant::now();
+        let mut near = Near::default();
+        let mut says = |turns: &[(&str, bool, &'static str)], s: u64, status: Status| -> Vec<&'static str> {
+            let rows = || {
+                let mut r = row("a", status);
+                r.last_line = "ok".into();
+                vec![r]
+            };
+            near.news(t(turns), t0 + Duration::from_secs(s), rows).0.iter().map(|n| n.kind).collect()
+        };
+        assert!(says(&[("a", false, "")], 0, Status::Done).is_empty(), "opened, not done");
+        assert!(says(&[("a", true, "")], 1, Status::Running).is_empty());
+        assert_eq!(says(&[("a", true, "a question")], 2, Status::Waiting), ["waiting"]);
+        assert!(says(&[("a", true, "a question")], 3, Status::Waiting).is_empty(), "told once");
+        assert!(says(&[("a", false, "")], 4, Status::Done).is_empty(), "held back first");
+        assert_eq!(says(&[("a", false, "")], 8, Status::Done), ["done"]);
+        assert!(says(&[("a", false, "")], 20, Status::Done).is_empty());
+        says(&[("a", true, "")], 21, Status::Running);
+        says(&[("a", false, "")], 22, Status::Done);
+        assert!(says(&[("a", true, "")], 24, Status::Running).is_empty());
+        assert!(says(&[("a", true, "")], 30, Status::Running).is_empty(), "it went on");
+        assert!(
+            says(&[], 31, Status::Done).is_empty() && says(&[], 40, Status::Done).is_empty(),
+            "stopped by the user"
+        );
+    }
+
+    #[test]
+    fn a_message_says_what_the_session_wants() {
+        assert_eq!(plain("**Context:** add `a.txt`"), "Context: add a.txt");
+        let mut r = row("a", Status::Waiting);
+        (r.name, r.last_line) = ("site".into(), "last words".into());
+        let says = |v: Value| wants(&r, &v);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let q = serde_json::json!({"kind": "question", "text": "Blue or green?"});
+        assert_eq!(says(q), pair("site has a question", "Blue or green?"));
+        let plan = serde_json::json!({"kind": "plan", "text": "\n# New login\nsteps"});
+        assert_eq!(says(plan), pair("site has a plan for you", "New login"));
+        let tool = serde_json::json!({"kind": "tool", "title": "Bash", "text": "npm test"});
+        assert_eq!(says(tool), pair("site needs your OK", "Bash: npm test"));
+        assert_eq!(says(Value::Null), pair("site is waiting for you", "last words"));
     }
 
     #[test]

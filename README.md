@@ -114,6 +114,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | **Checks** | Clicks through your pages again after every change and says what broke. Looks into your databases, and can only read there. |
 | **Long output** | Logs, searches and JSON reach the model as the lines that matter. The full text stays on disk. |
 | **Video and research** | Watches a video with its speech and scenes, and answers a question from several web pages with links. |
+| **Your AI sessions** | On Windows one window for your sessions with Claude, Codex and other AI programs: read along, write, answer a question with one click, start a new one. |
 | **From the couch** | Your phone shows Claude's questions, takes a spoken task, sends files and controls the PC. |
 | **3D models** | A few lines of text become a finished model for a game engine or a 3D printer. |
 | **While you play** | Slows other programs down while a game runs, and lets them go again after it. |

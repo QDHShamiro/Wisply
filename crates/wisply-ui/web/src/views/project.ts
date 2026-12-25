@@ -2,6 +2,7 @@ import { board, type Project } from "../api";
 import { ago, enc, h, mount } from "../dom";
 import { render } from "../md";
 import { T } from "../text";
+import { plainName } from "./insight-logic";
 import { list, type ListTab } from "./list";
 
 export type Tab = "notes" | "todos" | "sessions" | "graph";
@@ -55,7 +56,7 @@ export async function project(view: HTMLElement, name: string, tab: Tab, sub: Li
     h(
       "div",
       { class: tab === "graph" ? "page wide" : "page" },
-      tab === "graph" ? null : h("h1", {}, p.name),
+      tab === "graph" ? null : h("h1", { title: p.name }, plainName(p.name)),
       tab === "graph" ? null : h("div", { class: "muted" }, T.home.counts(p.notes.length, open, p.sessions.length).join(" · ")),
       tab === "graph" ? null : about,
       h("div", { class: "tabs", style: tab === "graph" ? "margin:0;padding:0 16px" : "" }, tabs),

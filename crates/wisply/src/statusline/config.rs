@@ -51,8 +51,7 @@ impl Config {
 
     pub fn load(home: &Path) -> Self {
         let mut cfg = Self::defaults();
-        let Ok(text) = fs::read_to_string(file(home)) else { return cfg };
-        let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) else { return cfg };
+        let saved = wisply_core::settings(file(home)).unwrap_or_default();
         if let Some(on) = saved.get("enabled").and_then(Value::as_bool) {
             cfg.enabled = on;
         }
@@ -76,6 +75,8 @@ impl Config {
         let value = json!({"enabled": self.enabled, ASCII: self.ascii, GERMAN: self.german, "segments": self.segments});
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n";
         let path = file(home);
+        wisply_core::settings(&path)
+            .map_err(|why| format!("nothing was saved, {why} -> try: fix or delete that file"))?;
         fs::create_dir_all(dir(home))
             .and_then(|()| wisply_core::save(&path, text))
             .map_err(|e| format!("cannot save {}: {e}", path.display()))

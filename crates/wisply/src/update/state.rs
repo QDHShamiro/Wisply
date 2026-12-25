@@ -45,10 +45,8 @@ fn drop_key(state: &mut Value, key: &str) {
 }
 
 pub fn mode(home: &Path) -> String {
-    let cfg = fs::read_to_string(home.join("config.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["update"].as_str().map(str::to_lowercase));
+    let cfg = wisply_core::settings(home.join("config.json")).unwrap_or_default();
+    let cfg = cfg.get("update").and_then(Value::as_str).map(str::to_lowercase);
     match cfg.as_deref() {
         Some(m @ ("notify" | "off")) => m.to_string(),
         _ => "auto".into(),

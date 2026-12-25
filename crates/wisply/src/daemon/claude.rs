@@ -1,6 +1,6 @@
 use std::env;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::LazyLock;
@@ -19,6 +19,8 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 const LOG_LINES: usize = 30;
 const LIST_DAYS: f64 = 7.0;
 const OUT_S: Duration = Duration::from_secs(30);
+/// How long Claude Code may take to end by itself once nothing more comes.
+const LEAVES: Duration = Duration::from_secs(5);
 const NAME_CHARS: usize = 40;
 const SHOWN_NAME: usize = 60;
 const ERR_TAIL: usize = 200;
@@ -77,6 +79,16 @@ pub(crate) fn claude_exe() -> PathBuf {
     if native.is_file() { native } else { shim }
 }
 
+/// This environment for a program that is a session of its own, not a part of the one that started the daemon.
+#[cfg(windows)]
+pub(super) fn session_env() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    env::vars_os().filter(|(k, _)| !SESSION_ENV.iter().any(|s| k.eq_ignore_ascii_case(s)))
+}
+
+pub(super) fn started_id(out: &str) -> Option<String> {
+    BACKGROUNDED.captures(out).map(|m| m[1].to_string())
+}
+
 pub(crate) fn clean(cmd: &mut Command) -> &mut Command {
     for k in SESSION_ENV {
         cmd.env_remove(k);
@@ -89,6 +101,14 @@ pub(crate) fn clean(cmd: &mut Command) -> &mut Command {
 fn quiet(cmd: &mut Command, extra: u32) {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(NO_WINDOW | extra);
+}
+
+/// Without a window, and not stopped together with the daemon.
+pub(super) fn alone(cmd: &mut Command) {
+    #[cfg(windows)]
+    quiet(cmd, NEW_GROUP);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
 }
 
 pub(super) fn claude_out(args: &[&str]) -> Result<String, Fail> {
@@ -138,6 +158,49 @@ pub(super) fn claude_in(args: &[&str], dir: Option<&Path>) -> Result<String, Fai
         ));
     }
     Ok(text)
+}
+
+/// Starts Claude Code with JSON lines on both ends, sends one line and returns the first answer that `wanted` takes.
+pub(super) fn claude_answer(
+    args: &[&str],
+    dir: &Path,
+    line: &str,
+    wait: Duration,
+    wanted: impl Fn(&Value) -> bool,
+) -> Result<Value, Fail> {
+    let failed = |e: String| Fail::new(format!("claude failed: {e}"));
+    let mut cmd = Command::new(claude_exe());
+    clean(&mut cmd).args(args).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    quiet(&mut cmd, 0);
+    let mut child = cmd.spawn().map_err(|e| failed(e.to_string()))?;
+    let mut input = child.stdin.take();
+    let output = child.stdout.take();
+    let (tell, told) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        for line in output.into_iter().flat_map(|o| BufReader::new(o).lines()).map_while(Result::ok) {
+            if tell.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let sent = input.as_mut().map_or(Ok(()), |i| writeln!(i, "{line}"));
+    let until = Instant::now() + wait;
+    let mut found = sent.err().map(|e| Err(failed(e.to_string())));
+    while found.is_none() {
+        found = match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(line) => serde_json::from_str(&line).ok().filter(&wanted).map(Ok),
+            Err(_) => Some(Err(failed("no answer".into()))),
+        };
+    }
+    drop(input);
+    let until = Instant::now() + LEAVES;
+    while child.try_wait().is_ok_and(|s| s.is_none()) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    found.unwrap_or_else(|| Err(failed("no answer".into())))
 }
 
 fn stamp(ms: f64) -> String {

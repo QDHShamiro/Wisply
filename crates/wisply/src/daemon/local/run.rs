@@ -1,11 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use super::conf::{self, Settings, index, settings};
-use super::plan::{self, Budget, Live};
+use super::plan::{self, Budget, Live, Prio};
 use super::state::{self, Slot, State};
 use super::{Kind, Why, fill, get, sys};
 use crate::daemon::game;
@@ -18,6 +19,7 @@ const CONTEXT: &str = "1024";
 const EMBED_CONTEXT: &str = "2048";
 const THINK_OFF: &str = "{\"enable_thinking\":false}";
 const ASR_PATH: &str = "/v1/audio/transcriptions";
+const ASKED_S: u64 = 60;
 const LOCALHOST: &str = "127.0.0.1";
 const MB: u64 = 1 << 20;
 /// All layers of the search model on the graphics card (it needs ~0.7 GB there).
@@ -214,7 +216,8 @@ fn spawn_on(home: &Path, kind: Kind, set: &Settings, playing: &str, exe: &Path, 
     list.extend(more.iter().map(|a| (*a).to_string()));
     let dir = exe.parent().map_or_else(|| state::dir(home), Path::to_path_buf);
     let _ = fs::create_dir_all(state::dir(home));
-    let prio = plan::priority(kind, &set.game_mode, playing);
+    let waits = kind == Kind::Asr && waited_for();
+    let prio = if waits { Prio::Normal } else { plan::priority(kind, &set.game_mode, playing) };
     let pid = sys::spawn(exe, &list, &dir, &log_file(home, kind), prio)
         .ok_or_else(|| Why::Failed(format!("could not start {}", get::server_name(kind))))?;
     let began = state::now();
@@ -234,13 +237,29 @@ fn spawn_on(home: &Path, kind: Kind, set: &Settings, playing: &str, exe: &Path, 
     Err(Why::Failed(format!("{} did not get ready in {} s", kind.label(), START_WAIT.as_secs())))
 }
 
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// For what the user does right now with their own hands, like talking into the window: for a minute a game in the
+/// background pauses nothing, one in front still does.
+pub fn asked() {
+    ASKED.store(state::now() as u64 + ASKED_S, Ordering::Relaxed);
+}
+
+fn waited_for() -> bool {
+    (state::now() as u64) < ASKED.load(Ordering::Relaxed)
+}
+
+fn paused(set: &Settings, playing: &str) -> bool {
+    plan::gaming(&set.game_mode, playing) && (!waited_for() || game::in_front())
+}
+
 pub fn ensure(home: &Path, kind: Kind) -> Result<String, Why> {
     if !get::installed(home, kind) {
         return Err(Why::NotInstalled);
     }
     let set = settings(home);
     let playing = game::running();
-    if plan::gaming(&set.game_mode, &playing) {
+    if paused(&set, &playing) {
         return Err(Why::Gaming);
     }
     let _gate = GATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -269,7 +288,7 @@ fn tick(home: &Path) {
         return;
     }
     let set = settings(home);
-    let paused = plan::gaming(&set.game_mode, &game::running());
+    let paused = paused(&set, &game::running());
     let now = state::now();
     let lives: Vec<Live> =
         running.iter().map(|(kind, s)| Live { kind: *kind, mb: s.mb, used: s.used, busy: s.busy(now) }).collect();
@@ -340,9 +359,17 @@ pub fn status(home: &Path) -> String {
                 None => format!("{}: installed, stopped", kind.label()),
             }
         })
+        .chain(talk_line(home))
         .chain([limit])
         .collect::<Vec<_>>();
     lines.join("\n")
+}
+
+fn talk_line(home: &Path) -> Option<String> {
+    let there = get::talk_files(home, crate::daemon::talk_lang()).is_some();
+    let state =
+        if there { "installed, writes along in a session" } else { "not installed (wisply local get --only talk)" };
+    cfg!(windows).then(|| format!("talk: {state}"))
 }
 
 fn size_of_dir(dir: &Path) -> u64 {

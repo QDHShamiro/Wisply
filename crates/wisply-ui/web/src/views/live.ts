@@ -1,6 +1,8 @@
 import { board, plain, type Live } from "../api";
 import { enc, h, mount } from "../dom";
+import { heading } from "../guide";
 import { T } from "../text";
+import { plainName } from "./insight-logic";
 import { learningBlock } from "./seen";
 
 export async function live(view: HTMLElement): Promise<() => void> {
@@ -16,9 +18,9 @@ export async function live(view: HTMLElement): Promise<() => void> {
       },
     },
     T.live.stop,
-  );
+  ) as HTMLButtonElement;
   const learning = learningBlock();
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.live.title), h("div", { class: "sub" }, T.live.sub)), note, stop), list, learning.el));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("live", T.live.title, T.live.sub), note, stop), list, learning.el));
   let poll = 2000;
   let learnAt = 0;
   const draw = async () => {
@@ -26,6 +28,7 @@ export async function live(view: HTMLElement): Promise<() => void> {
     const data = await board<Live>("live").catch(() => null);
     if (!data) return;
     poll = data.poll_ms;
+    stop.disabled = !data.sessions.length;
     if (!data.sessions.length) {
       mount(list, h("div", { class: "empty" }, T.live.none));
       return;
@@ -39,7 +42,7 @@ export async function live(view: HTMLElement): Promise<() => void> {
           "div",
           { class: "item" },
           h("span", { class: `pill ${working ? "on" : ""}` }, working ? T.live.working : T.live.idle),
-          h("span", { class: "grow ellipsis" }, s.project ? h("a", { href: `#/p/${enc(s.project)}` }, s.project) : "", s.project ? " · " : "", who),
+          h("span", { class: "grow ellipsis" }, s.project ? h("a", { href: `#/p/${enc(s.project)}` }, plainName(s.project)) : "", s.project ? " · " : "", who),
           h("span", { class: `cmd ${s.ok ? "" : "pill err"}`, title: s.error ?? "" }, [s.cmd, s.ref].filter(Boolean).join(" ")),
           h("span", { class: "when" }, T.live.calls(s.count)),
           h("span", { class: "when" }, T.ago(s.age)),

@@ -22,11 +22,36 @@ export function lapse(ms: number): string {
   return `${(ms / 60_000).toFixed(1)} min`;
 }
 
+/** A folder copy is named after a hash, "73f93db1fb25-shop": the hash says nothing. */
+export function plainName(name: string): string {
+  return name.replace(/^(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{8,}-(?=.)/, "");
+}
+
+/** The title without the project in front of it, when the project already stands beside it. */
+export function plainTitle(title: string, ...names: string[]): string {
+  for (const name of names) {
+    if (!name || !title.toLowerCase().startsWith(name.toLowerCase())) continue;
+    const rest = title.slice(name.length).replace(/^\s*[:–—-]\s+/, "\u0000");
+    if (rest.length > 1 && rest[0] === "\u0000") return rest[1].toUpperCase() + rest.slice(2);
+  }
+  return title;
+}
+
+/** The models that read sessions, without those that are off and without the inner names. */
+export function readersOf(chain: string[]): string[] {
+  return chain.map((c) => c.trim()).filter((c) => !/^[^:]+: off \(/.test(c)).map((c) => c.replace(/^[^:]+: /, ""));
+}
+
+/** If a chart writes the day under column `i`: every few, the last always, and none too close to it. */
+export function dayShown(i: number, count: number, every: number): boolean {
+  return i === count - 1 || (i % every === 0 && count - 1 - i >= every);
+}
+
 export type NavGroup = { title: string; names: string[] };
 
 export const GROUPS: NavGroup[] = [
   { title: "work", names: ["todos", "projects", "agents", "live"] },
-  { title: "knowledge", names: ["memory", "intelligence", "graph"] },
+  { title: "knowledge", names: ["memory", "intelligence", "graph", "news"] },
   { title: "improve", names: ["improve", "speed", "tokens", "learned", "blind"] },
   { title: "system", names: ["settings"] },
 ];
@@ -44,6 +69,7 @@ export function badgeOf(name: string, side: Pick<Side, "badges"> | null): number
   if (!side) return 0;
   if (name === "todos") return side.badges.todos;
   if (name === "improve") return side.badges.insight;
+  if (name === "news") return side.badges.news ?? 0;
   return 0;
 }
 

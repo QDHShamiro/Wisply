@@ -1,7 +1,9 @@
 import { board, type IntelData } from "../api";
 import { h, mount } from "../dom";
+import { heading } from "../guide";
 import { T } from "../text";
 import { last, line, niceDay, num } from "./chart";
+import { dayShown } from "./insight-logic";
 import { smart } from "./smart";
 
 const RANGE_KEY = "wisply.intel";
@@ -51,7 +53,7 @@ function stacked(title: string, days: string[], daily: Record<string, number[]>,
   const groups = buckets(days, daily, keys);
   const max = Math.max(1, ...groups.map((g) => sum(g.values)));
   const every = Math.ceil(groups.length / LABELS);
-  const cols = groups.map((g, i) => column(g, keys, max, i % every === 0 || i === groups.length - 1));
+  const cols = groups.map((g, i) => column(g, keys, max, dayShown(i, groups.length, every)));
   const legend = h("div", { class: "legend" }, keys.map((k) => h("span", {}, h("i", { class: `s-${k}` }), T.intel.series[k] ?? k, h("b", {}, num(sum(daily[k] ?? []))))));
   return h("section", { class: "panel intel-chart" }, h("h2", {}, title), h("div", { class: "sbars" }, cols), legend);
 }
@@ -97,7 +99,7 @@ export async function intel(view: HTMLElement): Promise<() => void> {
   const top = h("div", { class: "smart-top" });
   const load = async () => {
     const mine = ++ask;
-    mount(seg, ...RANGES.map((r) => h("button", { class: r === range ? "on" : "", onclick: () => pickRange(r) }, T.intel.ranges[r])));
+    mount(seg, ...RANGES.map((r) => h("button", { class: r === range ? "on" : "", "aria-pressed": String(r === range), onclick: () => pickRange(r) }, T.intel.ranges[r])));
     try {
       const d = await board<IntelData>("intelligence", range);
       if (live && mine === ask) mount(body, ...content(d));
@@ -110,7 +112,7 @@ export async function intel(view: HTMLElement): Promise<() => void> {
     localStorage.setItem(RANGE_KEY, r);
     void load();
   };
-  mount(view, h("div", { class: "page intel" }, h("h1", {}, T.intel.title), h("div", { class: "sub" }, T.intel.sub), top, h("div", { class: "row head intel-old" }, h("div", { class: "grow" }, h("h2", {}, T.intel.old), h("div", { class: "sub" }, T.intel.oldSub)), seg), body));
+  mount(view, h("div", { class: "page intel" }, h("div", { class: "row head" }, heading("intelligence", T.intel.title, T.intel.sub)), top, h("div", { class: "row head intel-old" }, h("div", { class: "grow" }, h("h2", {}, T.intel.old), h("div", { class: "sub" }, T.intel.oldSub)), seg), body));
   const stop = smart(top);
   await load();
   return () => {

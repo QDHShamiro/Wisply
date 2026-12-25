@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use serde_json::{Map, Value};
+
 const SWAP_TRIES: u32 = if cfg!(windows) { 20 } else { 1 };
 const SWAP_PAUSE: Duration = Duration::from_millis(5);
 /// A file on its way that is older than this belongs to a program that was stopped.
@@ -90,12 +92,45 @@ fn put(path: &Path, data: &[u8], safe: bool) -> io::Result<()> {
     fs::write(&real, data)
 }
 
+pub fn settings(path: impl AsRef<Path>) -> Result<Map<String, Value>, String> {
+    let path = path.as_ref();
+    let raw = match fs::read(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
+        read => read.map_err(|e| format!("{} cannot be read ({e})", path.display()))?,
+    };
+    let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+    if raw.trim_ascii().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_slice(raw) {
+        Ok(Value::Object(saved)) => Ok(saved),
+        Ok(_) => Err(format!("{} has a mistake (it must start with {{ and end with }})", path.display())),
+        Err(e) => Err(format!("{} has a mistake ({e})", path.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+
+    #[test]
+    fn settings_tell_a_mistake_from_a_missing_file() {
+        let dir = room("settings");
+        let file = dir.join("config.json");
+        assert_eq!(settings(&file), Ok(Map::new()));
+        for (text, count) in [("", 0), (" \r\n", 0), ("\u{feff}{\"a\": 1}", 1)] {
+            save(&file, text).unwrap();
+            assert_eq!(settings(&file).unwrap().len(), count, "{text:?}");
+        }
+        for text in ["{\"a\": 1,}", "{\"a\": 1", "[]"] {
+            save(&file, text).unwrap();
+            assert!(settings(&file).unwrap_err().contains("has a mistake"), "{text:?}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
 
     fn room(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wisply-save-{name}-{}", std::process::id()));

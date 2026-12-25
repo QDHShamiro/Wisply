@@ -468,7 +468,7 @@ mod tests {
         assert!(goes_to("a.de", "/p", false, "http://a.de/p/q?z"));
         assert!(!goes_to("a.de", "/p", false, "http://a.de/pq"));
         assert!(!goes_to("a.de", "/", true, "http://a.de/"));
-        assert!(goes_to("a.de", "/", true, "https://u@a.de/"));
+        assert!(goes_to("a.de", "/", true, "https://u@a.de/")); // allow-secret
         assert!(goes_to("127.0.0.1", "/", true, "http://127.0.0.1:5000/"));
     }
 }

@@ -11,6 +11,8 @@ use super::model::{Row, Status};
 pub const GRACE_S: i64 = 120;
 const STALE_S: i64 = 3600;
 const DAY_S: i64 = 86_400;
+/// A limit of Claude lasts a week at most.
+const LONGEST_S: i64 = 8 * DAY_S;
 const FILE: &str = "guard.json";
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -71,6 +73,7 @@ pub struct Waiting {
     pub sid: String,
     pub dir: String,
     pub resumed: bool,
+    pub since: i64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,6 +108,7 @@ impl Guard {
                     sid: text(w, "sid"),
                     dir: text(w, "dir"),
                     resumed: w["resumed"].as_bool().unwrap_or(false),
+                    since: w["since"].as_i64().unwrap_or(i64::MAX),
                 })
                 .collect(),
             last: v["last"]
@@ -121,7 +125,7 @@ impl Guard {
         let waiting: Vec<Value> = self
             .waiting
             .iter()
-            .map(|w| json!({"id": w.id, "sid": w.sid, "dir": w.dir, "resumed": w.resumed}))
+            .map(|w| json!({"id": w.id, "sid": w.sid, "dir": w.dir, "resumed": w.resumed, "since": w.since}))
             .collect();
         let last: serde_json::Map<String, Value> =
             self.last.iter().map(|(k, s)| (k.clone(), json!(s.word()))).collect();
@@ -132,6 +136,10 @@ impl Guard {
 
     pub fn observe(&mut self, rows: &[Row], now: i64) -> Vec<Change> {
         let first = self.last.is_empty();
+        if self.reset_at > now + LONGEST_S {
+            self.reset_at = 0;
+            self.waiting.clear();
+        }
         let mut changes = Vec::new();
         for row in rows {
             let old = self.last.get(&row.id).copied();
@@ -141,23 +149,28 @@ impl Guard {
                 }
                 self.last.insert(row.id.clone(), row.status);
             }
-            if row.status != Status::Limit || !row.background || self.waiting.iter().any(|w| w.id == row.id) {
+            if row.status != Status::Limit || !row.background {
                 continue;
             }
             let at = row.reset_at.unwrap_or(0);
-            let ran = old == Some(Status::Running) || (old.is_none() && at > now - STALE_S);
+            let ran = match self.waiting.iter().find(|w| w.id == row.id) {
+                Some(w) => w.resumed && row.since > w.since && at > now,
+                None => old == Some(Status::Running) || (old.is_none() && at > now - STALE_S),
+            };
             if ran {
+                self.waiting.retain(|w| w.id != row.id);
                 self.waiting.push(Waiting {
                     id: row.id.clone(),
                     sid: row.sid.clone(),
                     dir: row.dir.clone(),
                     resumed: false,
+                    since: row.since,
                 });
                 self.reset_at = self.reset_at.max(at);
             }
         }
         let live: Vec<&str> = rows.iter().filter(|r| r.status == Status::Limit).map(|r| r.id.as_str()).collect();
-        self.waiting.retain(|w| w.resumed || live.contains(&w.id.as_str()));
+        self.waiting.retain(|w| live.contains(&w.id.as_str()));
         self.last.retain(|id, _| rows.iter().any(|r| &r.id == id));
         if self.waiting.iter().all(|w| w.resumed) {
             self.reset_at = 0;
@@ -169,10 +182,12 @@ impl Guard {
         if self.reset_at == 0 || now < self.reset_at + GRACE_S || playing {
             return Vec::new();
         }
-        let mut out = Vec::new();
+        let mut out: Vec<Waiting> = Vec::new();
         for w in self.waiting.iter_mut().filter(|w| !w.resumed) {
             w.resumed = true;
-            out.push(w.clone());
+            if !out.iter().any(|o| o.sid == w.sid) {
+                out.push(w.clone());
+            }
         }
         out
     }
@@ -210,10 +225,21 @@ mod tests {
         assert_eq!(parse_reset("nothing here", NOW), None);
     }
 
+    #[test]
+    fn a_limit_that_would_last_a_year_is_dropped_and_starts_nothing() {
+        let old = Waiting { id: "a".into(), sid: "s".into(), dir: "d".into(), resumed: false, since: 1 };
+        let mut g = Guard { reset_at: 10_000 + 300 * DAY_S, waiting: vec![old], ..Guard::default() };
+        g.last.insert("a".into(), Status::Limit);
+        g.observe(&[row("a", Status::Limit, Some(900))], 10_000);
+        assert_eq!(g.reset_at, 0);
+        assert!(g.waiting.is_empty() && g.due(20_000, false).is_empty());
+    }
+
     fn row(id: &str, status: Status, reset: Option<i64>) -> Row {
         Row {
             id: id.into(),
             sid: format!("sid-{id}"),
+            ai: String::new(),
             name: "n".into(),
             dir: "d".into(),
             dir_short: "d".into(),
@@ -223,8 +249,10 @@ mod tests {
             last_line: String::new(),
             tokens: 0,
             cost: 0.0,
+            context: 0,
             model: String::new(),
             effort: String::new(),
+            ultracode: false,
             reset_at: reset,
         }
     }
@@ -245,6 +273,43 @@ mod tests {
         g.observe(&[row("a", Status::Limit, Some(5000))], 9000);
         assert!(g.due(9000, false).is_empty());
         assert!(!g.hit());
+    }
+
+    #[test]
+    fn a_resumed_session_that_hits_the_next_limit_is_resumed_again() {
+        let at = |status, since, reset| Row { since, ..row("a", status, reset) };
+        for seen_running in [true, false] {
+            let mut g = Guard::default();
+            g.observe(&[at(Status::Running, 900, None)], 1000);
+            g.observe(&[at(Status::Limit, 1900, Some(5000))], 2000);
+            assert_eq!(g.due(5000 + GRACE_S, false).len(), 1);
+            g.observe(&[at(Status::Limit, 1900, Some(91_400))], 5130);
+            assert!(!g.hit(), "the old message is not a new limit");
+            if seen_running {
+                g.observe(&[at(Status::Running, 1900, None)], 5200);
+            }
+            g.observe(&[at(Status::Limit, 6000, Some(20_000))], 6010);
+            assert!(g.hit() && g.reset_at == 20_000, "{seen_running} {g:?}");
+            assert_eq!(g.due(20_000 + GRACE_S, false).len(), 1);
+            assert!(g.due(30_000, false).is_empty());
+        }
+    }
+
+    #[test]
+    fn one_session_in_two_rows_is_resumed_once_and_an_old_file_wakes_nobody() {
+        let mut g = Guard::default();
+        let twin = |status, reset| [row("a", status, reset), Row { sid: "sid-a".into(), ..row("b", status, reset) }];
+        g.observe(&twin(Status::Running, None), 1000);
+        g.observe(&twin(Status::Limit, Some(5000)), 2000);
+        assert_eq!(g.due(5000 + GRACE_S, false).len(), 1);
+        let dir = std::env::temp_dir().join(format!("wisply-agents-old-{}", std::process::id()));
+        fs::create_dir_all(dir.join("agents")).unwrap();
+        let old = r#"{"reset_at": 0, "waiting": [{"id": "a", "sid": "s", "dir": "d", "resumed": true}], "last": {"a": "limit"}}"#;
+        fs::write(dir.join("agents").join(FILE), old).unwrap();
+        let mut back = Guard::load(&dir);
+        back.observe(&[Row { since: 6000, ..row("a", Status::Limit, Some(20_000)) }], 6010);
+        assert!(!back.hit());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

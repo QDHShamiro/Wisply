@@ -37,8 +37,8 @@ pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "voice": "de-DE-FlorianMultilingualNeural",
         "rate": "-3%",
-        "models": "groq:openai/gpt-oss-120b,gemini-2.5-flash,gemini-2.5-flash-lite,groq:openai/gpt-oss-20b,groq:qwen/qwen3.8-27b",
-        "rpm": "groq:openai/gpt-oss-120b=10,gemini-2.5-flash=8,gemini-2.5-flash-lite=12,groq:openai/gpt-oss-20b=12,groq:qwen/qwen3.8-27b=10",
+        "models": "groq:openai/gpt-oss-120b,gemini-3.5-flash,gemini-3.5-flash-lite,groq:openai/gpt-oss-20b,groq:qwen/qwen3.8-27b",
+        "rpm": "groq:openai/gpt-oss-120b=10,gemini-3.5-flash=8,gemini-3.5-flash-lite=12,groq:openai/gpt-oss-20b=12,groq:qwen/qwen3.8-27b=10",
         "search_model": "openai/gpt-oss-120b",
         "search_filler": "Moment, ich schau kurz nach.",
         "listen_device": "",
@@ -93,17 +93,13 @@ impl Paths {
 
     pub fn config(&self) -> Map<String, Value> {
         let mut cfg = defaults();
-        if let Some(saved) = fs::read_to_string(self.file("config.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_object().cloned())
-        {
-            cfg.extend(saved);
-        }
+        cfg.extend(wisply_core::settings(self.file("config.json")).unwrap_or_default());
         cfg
     }
 
     fn save_config(&self, cfg: &Map<String, Value>) -> Result<(), Fail> {
+        wisply_core::settings(self.file("config.json"))
+            .map_err(|why| Fail::hint(format!("nothing was saved, {why}"), "fix that line, or delete the file"))?;
         let base = defaults();
         let keep: Map<String, Value> =
             cfg.iter().filter(|(k, v)| base.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();

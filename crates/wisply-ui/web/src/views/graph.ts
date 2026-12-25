@@ -1,7 +1,7 @@
 import { board, plain, type GraphData } from "../api";
 import { ago, enc, every, go, h, mount, pick } from "../dom";
 import { T } from "../text";
-import { KINDS, NEON, PALETTE, forget, packs, puff, seed, swell, tint, type Attrs, type Kind, type Net } from "./graph-data";
+import { KINDS, NEON, PALETTE, forget, packs, seed, swell, tint, type Attrs, type Kind, type Net } from "./graph-data";
 import { BASIC, active, dark, order, paint, type Design, type Look, type Looks } from "./graph-design";
 import { editor } from "./graph-editor";
 import { curtain, fit, spotlight } from "./graph-light";
@@ -29,6 +29,7 @@ const PLATES = 24;
 const CENTER_MS = 350;
 const VIEW_FALLBACK = 640;
 const POLL_MS = 4000;
+const FLAT = 0.4;
 
 const places = new WeakMap<GraphData, { home: Map<string, string>; at: Map<string, { x: number; y: number }> }>();
 
@@ -149,7 +150,7 @@ function draw(view: HTMLElement, data: GraphData, design: Design, around: Frame)
   const { g, colors, names } = seed(data, css("--g-other"), design.colors.length ? design.colors : night ? NEON : PALETTE);
   const home = settle(data, g);
   tint(g, home, colors, rgba(tones.edge), CROSS);
-  const k = big ? swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK), design.size) : puff(g, design.size);
+  const k = swell(g, Math.min(view.clientWidth || VIEW_FALLBACK, view.clientHeight || VIEW_FALLBACK), big ? design.size : design.size * FLAT);
   const glowing = big ? design.glow : null;
   forget();
   const dome = big ? h("canvas", { class: "sky" }) : null;
@@ -543,9 +544,17 @@ function draw(view: HTMLElement, data: GraphData, design: Design, around: Frame)
   live.on("clickNode", ({ node }) => choose(node === focus ? null : node));
   live.on("clickStage", () => choose(null));
   live.on("doubleClickNode", ({ node }) => open(node));
+  const recolor = () => {
+    tones.edgeOn = css("--g-edge-on");
+    over?.kill();
+    over = null;
+    if (glow) light();
+  };
+  window.addEventListener("accent", recolor);
 
   return () => {
     gone = true;
+    window.removeEventListener("accent", recolor);
     clearTimeout(grid);
     clearTimeout(rest);
     clearTimeout(naming);

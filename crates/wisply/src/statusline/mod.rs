@@ -116,6 +116,7 @@ fn draw(home: &Path, input: Value, room: Option<usize>, inside: bool) -> String 
     }
     let time = now();
     limits::keep(home, &input, time);
+    crate::daemon::agents::keep_plan(home, &input, time);
     let cwd = cwd_of(&input);
     let git = cwd.as_deref().and_then(|cwd| git_view(home, cwd, time, &cfg, inside));
     let mut pieces = render::pieces(&input, git.as_ref(), time, &cfg);

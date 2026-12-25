@@ -8,7 +8,7 @@ pub mod sys;
 
 use std::path::Path;
 
-pub use run::{ensure, flight, paused_by, release, start, status, stop_all, wipe};
+pub use run::{asked, ensure, flight, paused_by, release, start, status, stop_all, wipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

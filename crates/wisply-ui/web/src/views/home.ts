@@ -1,6 +1,8 @@
 import { board, type Card, type Home } from "../api";
 import { ago, enc, h, mount } from "../dom";
+import { heading } from "../guide";
 import { T } from "../text";
+import { plainName, plainTitle } from "./insight-logic";
 
 type Sort = "active" | "notes" | "name";
 
@@ -57,8 +59,8 @@ export async function home(view: HTMLElement): Promise<void> {
     return h(
       "a",
       { class: "card", href: `#/p/${enc(p.name)}` },
-      h("div", { class: "row" }, h("span", { class: `pulse${age < DAY ? " hot" : age < WEEK ? " warm" : ""}` }), h("div", { class: "name ellipsis grow" }, p.name)),
-      h("div", { class: "title ellipsis" }, p.title),
+      h("div", { class: "row" }, h("span", { class: `pulse${age < DAY ? " hot" : age < WEEK ? " warm" : ""}` }), h("div", { class: "name ellipsis grow", title: p.name }, plainName(p.name))),
+      h("div", { class: "title ellipsis", title: p.title }, plainTitle(p.title, p.name, plainName(p.name))),
       h("div", { class: "meta" }, ...T.home.counts(p.notes, p.todos, p.sessions).map((c) => h("span", {}, c))),
       h("div", { class: "when" }, p.last ? T.ago(age) : ""),
       star,
@@ -141,7 +143,7 @@ export async function home(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.home.title), h("div", { class: "sub" }, T.home.sub(data.projects.length))), tabs, filter),
+      h("div", { class: "row head" }, heading("projects", T.home.title, T.home.sub(data.projects.length)), tabs, filter),
       body,
     ),
   );
