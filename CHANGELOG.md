@@ -7,13 +7,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.0.1] - 2026-12-25
+
 ### Added
 
-- Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
-  clips are in the GLB and FBX, and parts that run into each other while moving give a warning.
-- Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
-- Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
-  with soft edges, and round edges where a plate is cut.
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 - `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
@@ -101,11 +98,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   On "To-dos" a long status stays in its column and the times stay in one line.
 - Python scripts that Claude Code runs on Windows no longer stop at the first emoji or arrow they print: `wisply setup`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
-
-### Fixed
-
 - The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
   between threw away everything since the last 32 MB.
+- `wisply doctor` no longer says "not logged in" about `gh` when GitHub only answers slowly or the PC is offline.
+- Leaving the page "Agents" while a tile was still opening no longer puts an error into the console of the window.
 
 ## [7.0.0] - 2026-12-24
 
