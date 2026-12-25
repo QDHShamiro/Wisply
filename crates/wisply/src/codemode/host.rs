@@ -211,7 +211,7 @@ fn argv_of(payload: &Value) -> Result<Vec<String>, String> {
             many => vec!["do".into(), many.join("\n")],
         }
     };
-    if argv.first().is_some_and(|a| a == "wisply" || a == "lighting") {
+    if argv.first().is_some_and(|a| a == "wisply") {
         argv.remove(0);
     }
     if argv.is_empty() {

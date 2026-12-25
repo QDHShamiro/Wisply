@@ -135,7 +135,7 @@ fn second_command(call: &Call) -> Result<(), Fail> {
     if !matches!(call.name.as_str(), "fill" | "type" | "click" | "select") {
         return Ok(());
     }
-    let starts = |w: &str| wisply_core::is_command(w) || matches!(w, "wisply" | "lighting");
+    let starts = |w: &str| wisply_core::is_command(w) || w == "wisply";
     match call.pos.windows(2).find(|w| (w[0].ends_with(';') || w[0] == "&&") && starts(&w[1])) {
         Some(w) => Err(Fail::hint(
             format!("this is more than one command ('{}' starts the next one); nothing was done", w[1]),

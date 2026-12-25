@@ -513,15 +513,11 @@ fn more_reads_kept_outputs_without_a_daemon() {
 }
 
 #[test]
-fn a_fresh_home_of_its_own_starts_the_daemon_instead_of_asking_for_lighting_2() {
+fn a_fresh_home_of_its_own_starts_the_daemon() {
     let home = Home::new("fresh", false);
     let (code, out) = home.run(&["remember", "fresh home note"]);
     assert!(code == 0 && out.starts_with("remembered #"), "{code} {out}");
     assert!(home.0.join("v3").is_file());
-    let old = Home::new("fresh-v2", false);
-    fs::write(old.0.join("client-root"), old.0.join("gone").display().to_string()).unwrap();
-    let (code, _) = old.run(&["remember", "x"]);
-    assert_eq!(code, 127);
 }
 
 #[test]

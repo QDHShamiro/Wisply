@@ -62,7 +62,7 @@ static AI_TALK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn later(name: &str) -> Fail {
-    Fail::hint(format!("{name} is not built into Wisply 3.0 yet"), "run it with Lighting 2.x (without WISPLY_HOME)")
+    Fail::hint(format!("{name} is not built into Wisply yet"), "wisply help")
 }
 
 pub fn in_client(name: &str) -> Fail {

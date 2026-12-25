@@ -188,7 +188,7 @@ pub fn alive(pid: u32) -> bool {
     {
         let mut cmd = Command::new("tasklist");
         cmd.args(["/FI", &format!("PID eq {pid}"), "/NH"]).stdin(Stdio::null());
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
         cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
     }
 }
@@ -208,7 +208,7 @@ fn kill_tree(pid: u32) {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
         let _ = cmd.status();
     }
 }

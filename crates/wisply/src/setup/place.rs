@@ -12,7 +12,6 @@ pub const GECKO_ID: &str = "wisply@qdhshamiro.dev";
 /// Folder in the Wisply home with the extension made for Firefox.
 pub const GECKO_EXTENSION: &str = "extension-firefox";
 pub const MAIN: &str = "wisply";
-pub const ALIAS: &str = "lighting";
 pub const FULL: &str = "wisply-full";
 pub const EXES: &[&str] = &[MAIN, FULL, "wisply-ui", "wisply-task", "wisply-browser", "wisply-forge"];
 const SOURCE_DEPTH: usize = 4;
@@ -178,8 +177,6 @@ pub fn copy_exes(home: &Path) -> io::Result<(PathBuf, bool)> {
             daemon_new |= matches!(*stem, MAIN | FULL);
         }
     }
-    let thin = from.join(exe_name(MAIN));
-    replace(if thin.is_file() { &thin } else { &me }, &bin.join(exe_name(ALIAS)))?;
     Ok((dst, daemon_new))
 }
 
@@ -315,20 +312,16 @@ pub use super::reg::{add_to_path, register, unregister};
 pub fn add_to_path(exe: &Path) -> io::Result<Option<PathBuf>> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let dir = home.join(".local").join("bin");
-    let mut added = None;
-    for name in [MAIN, ALIAS] {
-        let link = dir.join(name);
-        if fs::read_link(&link).is_ok_and(|to| to == exe) || (link.exists() && !link.is_symlink()) {
-            continue;
-        }
-        fs::create_dir_all(&dir)?;
-        if link.is_symlink() {
-            fs::remove_file(&link)?;
-        }
-        std::os::unix::fs::symlink(exe, &link)?;
-        added = added.or(Some(link));
+    let link = dir.join(MAIN);
+    if fs::read_link(&link).is_ok_and(|to| to == exe) || (link.exists() && !link.is_symlink()) {
+        return Ok(None);
     }
-    Ok(added)
+    fs::create_dir_all(&dir)?;
+    if link.is_symlink() {
+        fs::remove_file(&link)?;
+    }
+    std::os::unix::fs::symlink(exe, &link)?;
+    Ok(Some(link))
 }
 
 #[cfg(test)]

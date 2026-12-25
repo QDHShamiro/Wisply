@@ -300,7 +300,7 @@ pub fn ffmpeg(home: &Path) -> Result<String, String> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
         let out = cmd.output().map_err(|e| format!("cannot run tar ({e})"))?;
         if !out.status.success() {
             return Err(format!("tar could not unpack {asset}: {}", String::from_utf8_lossy(&out.stderr).trim()));

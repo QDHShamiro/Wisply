@@ -4,7 +4,7 @@
 ... 139 lines (25 x Compiling syn v#.#.#, 19 x Compiling memchr v#.#.#)
    Compiling memchr v3.23.9 (+2 similar)
 warning: unused variable: `x`
-  --> crates/lighting/src/hook.rs:42:9
+  --> crates/wisply/src/hook.rs:42:9
    |
 42 |     let x = 5;
    |         ^ help: if this is intentional, prefix it with an underscore: `_x`

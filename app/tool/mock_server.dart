@@ -30,7 +30,7 @@ class MockWisplyServer {
   ];
   final projects = <Map<String, dynamic>>[
     {'dir': 'E:/Wisply', 'name': 'Wisply', 'recent': true},
-    {'dir': 'E:/Lighting', 'name': 'Lighting', 'recent': false},
+    {'dir': 'E:/Wisply', 'name': 'Wisply', 'recent': false},
   ];
   final _streams = <StreamController<List<int>>>[];
   final events = <Map<String, dynamic>>[];

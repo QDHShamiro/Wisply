@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::state;
 use crate::daemon::net;
-use crate::setup::place::{ALIAS, EXES, clear, copy_tree, exe_name};
+use crate::setup::place::{EXES, clear, copy_tree, exe_name};
 
 const TRIES: usize = 3;
 const PAUSE: Duration = Duration::from_secs(3);
@@ -14,7 +14,7 @@ const PAUSE: Duration = Duration::from_secs(3);
 fn run(exe: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new(exe);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().map_err(|e| format!("cannot start {} ({e})", exe.display()))?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() {
@@ -42,7 +42,7 @@ fn serves(home: &Path, version: &str) -> bool {
 
 pub fn swap_back(bin_dir: &Path) -> usize {
     let mut moved = 0;
-    for stem in EXES.iter().chain([&ALIAS]) {
+    for stem in EXES {
         let dst = bin_dir.join(exe_name(stem));
         let old = dst.with_extension("old");
         if !old.is_file() {

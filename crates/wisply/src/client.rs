@@ -1,7 +1,7 @@
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -38,14 +38,9 @@ pub fn run(raw: &[String]) -> ExitCode {
     if first == "codemode" {
         return crate::codemode::run(&home, &args[1..]);
     }
-    if !home.join(MARKER).is_file() {
-        if home.join("client-root").is_file() {
-            return v2(&home, raw);
-        }
-        if wisply_proto::is_default_home(&home) {
-            println!("err: Wisply is not set up in {} yet -> try: wisply setup", home.display());
-            return ExitCode::from(1);
-        }
+    if !home.join(MARKER).is_file() && wisply_proto::is_default_home(&home) {
+        println!("err: Wisply is not set up in {} yet -> try: wisply setup", home.display());
+        return ExitCode::from(1);
     }
     if first == "headless" {
         return crate::headless::run(&home, &args[1..]);
@@ -257,20 +252,6 @@ pub fn ask_as(
     let cwd = cwd.display().to_string();
     let req = Request { token: &token, cwd: &cwd, sid, secret, argv }.encode();
     Ok(explained(home, Reply::decode(&exchange(home, &req, None)?)))
-}
-
-fn v2(home: &Path, raw: &[String]) -> ExitCode {
-    let Some(exe) = crate::v2::client_exe() else {
-        eprintln!("wisply: {} belongs to Lighting 2.x and its client was not found", home.display());
-        return ExitCode::from(127);
-    };
-    match Command::new(&exe).args(raw).status() {
-        Ok(status) => ExitCode::from(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(1)),
-        Err(e) => {
-            eprintln!("wisply: cannot start the 2.x client {} ({e})", exe.display());
-            ExitCode::from(127)
-        }
-    }
 }
 
 pub fn start(home: &Path) {

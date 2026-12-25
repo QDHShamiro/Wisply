@@ -489,8 +489,8 @@ mod tests {
     #[test]
     fn near_twins_fold_into_the_better_hit() {
         let hits = vec![
-            hit(1, "Headroom integration for Lighting", 0.9),
-            hit(2, "Lighting: headroom integration", 0.8),
+            hit(1, "Headroom integration for Wisply", 0.9),
+            hit(2, "Wisply: headroom integration", 0.8),
             hit(3, "Statusline cache", 0.7),
             hit(4, "Statusline cache", 0.6),
         ];
@@ -500,10 +500,10 @@ mod tests {
 
     #[test]
     fn versions_and_days_are_read_whole() {
-        assert_eq!(versions("Lighting v2.0.0 and 1.21.11, not ab1.2 or 3"), ["2.0.0", "1.21.11"]);
+        assert_eq!(versions("Wisply v2.0.0 and 1.21.11, not ab1.2 or 3"), ["2.0.0", "1.21.11"]);
         assert_eq!(dates("was wurde am 03.11. gemacht, und 2026-10-28?"), [(11, 3), (10, 28)]);
         assert!(dates("version 1.21.11 und 0.8").is_empty(), "a version is no day");
-        let t = terms("wann wurde Lighting 2.0.0 am 03.11. veröffentlicht");
+        let t = terms("wann wurde Wisply 2.0.0 am 03.11. veröffentlicht");
         assert!(t.contains(&"2.0.0".to_string()) && !t.iter().any(|w| w == "03.11"), "{t:?}");
     }
 }

@@ -204,9 +204,9 @@ fn a_version_number_finds_its_note() {
     let mut s = Store::open(&dir).unwrap();
     let new =
         |title: &'static str| NewNote { project: "", kind: "fact", title, body: "", source: "user", session: "s1" };
-    let want = s.add_note(&new("Lighting v2.0.0 compatibility with old configs")).unwrap().unwrap();
-    s.add_note(&new("Lighting release notes for the next build")).unwrap().unwrap();
-    let hits = s.search("Lighting 2.0.0", "", 5, None, 0.0).unwrap();
+    let want = s.add_note(&new("Wisply v2.0.0 compatibility with old configs")).unwrap().unwrap();
+    s.add_note(&new("Wisply release notes for the next build")).unwrap().unwrap();
+    let hits = s.search("Wisply 2.0.0", "", 5, None, 0.0).unwrap();
     assert_eq!(hits.first().map(|h| h.note.id), Some(want), "the version must pick the note that names it");
     let _ = fs::remove_dir_all(&dir);
 }

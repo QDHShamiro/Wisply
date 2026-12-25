@@ -162,7 +162,7 @@ impl Helper {
         if later {
             calm(&mut cmd)
         } else {
-            crate::v2::hide(&mut cmd)
+            crate::hidden::hide(&mut cmd)
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start the helper ({e})"))?;
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())

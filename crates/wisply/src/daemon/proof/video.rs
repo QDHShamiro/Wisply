@@ -52,7 +52,7 @@ pub(super) fn encode(home: &Path, dir: &Path, list: &str) -> Result<(), Fail> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().map_err(|e| Fail::new(format!("cannot start ffmpeg: {e}")))?;
     let _ = fs::remove_file(&list_file);
     if out.status.success() {

@@ -113,6 +113,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
   between threw away everything since the last 32 MB.
 
+### Removed
+
+- The old name Lighting is gone for good: setup writes no second program under that name, the command is only
+  recognised as `wisply`, and `LIGHTING_HOME` and `LIGHTING_BIN` are no longer read. Setup also no longer takes over
+  data from a 2.x install or hands commands to it. Coming from 2.x, install 6.x once and then update.
+
 ## [7.0.0] - 2026-12-24
 
 Compared with 6.1.0 on 27 tasks, each solved twice: 35 % fewer tokens (between 27 and 42 %), 20 % lower cost (between 14

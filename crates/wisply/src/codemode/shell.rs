@@ -208,7 +208,7 @@ pub fn kill_tree(pid: u32) {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
         let _ = cmd.status();
     }
 }
@@ -235,7 +235,7 @@ pub fn wait_for(mut cmd: Command, stdin: Option<&str>, until: Instant, stop: &At
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let name = cmd.get_program().to_string_lossy().into_owned();
     let mut child = cmd.spawn().map_err(|e| format!("could not start {name} ({e})"))?;
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {

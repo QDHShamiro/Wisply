@@ -40,7 +40,7 @@ pub fn argv(command: &str) -> Result<Vec<String>, String> {
         return Ok(argv);
     }
     let mut argv = words(command)?;
-    if argv.first().is_some_and(|a| a == "wisply" || a == "lighting") {
+    if argv.first().is_some_and(|a| a == "wisply") {
         argv.remove(0);
     }
     Ok(argv)

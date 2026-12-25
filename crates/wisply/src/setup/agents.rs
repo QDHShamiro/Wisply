@@ -98,11 +98,6 @@ pub fn files(name: &str) -> Vec<PathBuf> {
     list
 }
 
-/// An entry from the time Wisply was called Lighting: same program, so the app would load the tools twice.
-fn old_lighting(entry: &Value) -> bool {
-    entry.get("command").and_then(Value::as_str).is_some_and(|c| c.to_lowercase().contains("lighting"))
-}
-
 fn entry(exe: &Path) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("command".into(), json!(exe.display().to_string()));
@@ -127,11 +122,6 @@ pub fn merge_json(path: &Path, key: &str, value: Map<String, Value>) -> io::Resu
         data[key] = json!({});
     }
     data[key]["wisply"] = Value::Object(value);
-    if let Some(servers) = data[key].as_object_mut()
-        && servers.get("lighting").is_some_and(old_lighting)
-    {
-        servers.remove("lighting");
-    }
     let eol = eol_of(path);
     let text = serde_json::to_string_pretty(&data).map_err(io::Error::other)?.replace('\n', eol);
     if let Some(dir) = path.parent() {
@@ -163,15 +153,7 @@ pub fn merge_toml(path: &Path, exe: &Path) -> io::Result<()> {
             h == format!("[mcp_servers.{name}]") || h.starts_with(&format!("[mcp_servers.{name}."))
         })
     };
-    let lighting = blocks.iter().any(|b| {
-        b.first().is_some_and(|h| h.trim_end() == "[mcp_servers.lighting]")
-            && b[1..].iter().any(|l| l.trim_start().starts_with("command") && l.to_lowercase().contains("lighting"))
-    });
-    let kept: Vec<&str> = blocks
-        .iter()
-        .filter(|b| !table(b, "wisply") && !(lighting && table(b, "lighting")))
-        .flat_map(|b| b.iter().copied())
-        .collect();
+    let kept: Vec<&str> = blocks.iter().filter(|b| !table(b, "wisply")).flat_map(|b| b.iter().copied()).collect();
     let rest = kept.join("\n").trim_end().to_string();
     let block = format!("[mcp_servers.wisply]\ncommand = \"{exe}\"\nargs = [\"mcp\"]\n");
     let out = if rest.is_empty() { block } else { format!("{rest}\n\n{block}") };
@@ -278,22 +260,6 @@ mod tests {
                 && !text.contains("\"old\"")
                 && text.contains(r#"command = "C:\\x\\wisply.exe""#)
         );
-        let old = "[mcp_servers.lighting]\ncommand = 'C:/u/.lighting/bin/lighting.exe'\nargs = [\"mcp\"]\n\n\
-                   [mcp_servers.lighting.env]\nA = '1'\n\n[mcp_servers.node]\ncommand = 'node'\n";
-        fs::write(&toml, old).unwrap();
-        merge_toml(&toml, exe).unwrap();
-        let text = fs::read_to_string(&toml).unwrap();
-        assert!(!text.contains("lighting") && text.contains("[mcp_servers.node]\ncommand = 'node'"), "{text}");
-        assert!(text.contains("[mcp_servers.wisply]"), "{text}");
-        let named = "[mcp_servers.lighting]\ncommand = 'other.exe'\n";
-        fs::write(&toml, named).unwrap();
-        merge_toml(&toml, exe).unwrap();
-        assert!(fs::read_to_string(&toml).unwrap().contains("command = 'other.exe'"));
-        fs::write(&json_file, r#"{"mcpServers":{"lighting":{"command":"C:/u/.lighting/bin/lighting.exe"},"x":{}}}"#)
-            .unwrap();
-        merge_json(&json_file, "mcpServers", entry(exe)).unwrap();
-        let v: Value = serde_json::from_str(&fs::read_to_string(&json_file).unwrap()).unwrap();
-        assert!(v["mcpServers"]["lighting"].is_null() && v["mcpServers"]["x"].is_object());
         assert!(!found().contains(&"bionic") && found().iter().all(|n| NAMES.contains(n)));
         assert!(config_file("nope").is_none() && NAMES.iter().all(|n| config_file(n).is_some()));
         let _ = fs::remove_dir_all(&dir);

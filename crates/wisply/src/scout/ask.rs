@@ -389,7 +389,7 @@ fn launch(mut cmd: Command, first: String) -> Result<Live, String> {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let exe = cmd.get_program().to_string_lossy().into_owned();
     let mut child = cmd.spawn().map_err(|e| format!("could not start {exe} ({e})"))?;
     let input = child.stdin.take().map(|pipe| feed(pipe, first));

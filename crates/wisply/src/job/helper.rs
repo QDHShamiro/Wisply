@@ -237,7 +237,7 @@ fn start(home: &Path, job: &Job, by: &str, exe: &Path, retry: Option<&str>) -> R
     cmd.current_dir(&job.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(err);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("could not start {} ({e})", exe.display()))?;
     if let Some(mut pipe) = child.stdin.take() {
         thread::spawn(move || {

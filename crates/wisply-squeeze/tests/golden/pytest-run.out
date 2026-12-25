@@ -18,7 +18,7 @@ tests/test_recall.py::test_case_296 PASSED [ 98%] (+3 similar)
 ____________________________ test_json_lines ____________________________
 
 Traceback (most recent call last):
-  File "E:\Lighting\tests\test_squeeze.py", line 88, in test_json_lines
+  File "E:\Wisply\tests\test_squeeze.py", line 88, in test_json_lines
     self.assertEqual(out, want)
 AssertionError: Lists differ: ['a'] != ['b']
 
