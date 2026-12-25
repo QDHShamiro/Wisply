@@ -14,16 +14,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
 - Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
   with soft edges, and round edges where a plate is cut.
-- `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
-  again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
-- `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
-  million tokens, up to 29,000 characters in every chat; with the smaller `skillListingBudgetFraction` it was 9,000, and
-  the skills used most kept their description. All names stay, so every skill can still be called.
-- `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
-  make that cheaper; before, `wisply lean` only named the number.
-- A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
-  paid again. The command runs on in the background.
-- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
 - Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
 - The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
   exports only when the task needs it (`wisply-forge grammar motion`).
@@ -99,26 +89,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Below each answer stands how long Claude worked and when it was finished, also in sessions without a terminal.
 - The Start page says where the things of the old window are now, and the search finds pages by what they are for.
 
-### Changed
-
-- `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
-  and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
-  program still wait until the game is closed.
-- Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
-  about a long `/goal` every 200 requests instead of every 100.
-- The lock on file edits for a new build task is out of the way sooner. It opens with your first answer, never holds up a
-  helper, and leaves alone new folders and prompts that begin with "send", "show" or "find". In six days it had refused
-  ten commands, most of them downloads and scripts of its own. Its text is a third shorter.
-- `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
-  picks lines there, also in JSON that came as one long line.
-- The skill `anti-ai-slop` is less than half as long, its tables stand in `references/tells.md`. Claude Code loads every
-  skill a chat has used again after each summary: about 1,400 tokens less in every request from then on.
-- A list in the window that did not change is no longer sent again every few seconds, only a short stamp. "Who saved what" counts
-  the chats and the shortened commands side by side.
-- The status line fits the window. Claude Code cut a long one off at the right, so the plan limits, the helpers and what
-  was saved were often missing. Now the line says things shorter and leaves out the least important ones, and the time
-  left stays whole. `wisply statusline preview 80` shows it for 80 columns.
-
 ### Fixed
 
 - The magnifier in the search box of the window no longer covers the first letter.
@@ -150,6 +120,44 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The light look and the glass look are readable everywhere: menus, cards, the graph and the small texts had too little
   contrast, and menus no longer run out of the window at the side.
 - The search of the window finds words that stand in many notes, like the name of a project.
+
+## [7.0.1] - 2026-12-25
+
+### Added
+
+- `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
+  again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
+- `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
+  million tokens, up to 29,000 characters in every chat; with the smaller `skillListingBudgetFraction` it was 9,000, and
+  the skills used most kept their description. All names stay, so every skill can still be called.
+- `wisply lean apply cache` lets the prompt cache of your chats live five minutes instead of an hour when your own pauses
+  make that cheaper; before, `wisply lean` only named the number.
+- A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
+  paid again. The command runs on in the background.
+- `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
+
+### Changed
+
+- `wisply slop <folder>` and `wisply secure <folder>` work while a game runs. They go behind the game, for the processor
+  and the disk. `wisply slop <domain>` works as well; `--attack`, `--perf`, `--history`, `secure fix` and the check of a
+  program still wait until the game is closed.
+- Two hints come less often and in fewer words: "Edit instead of Write" once per chat and only for a file worth it, the one
+  about a long `/goal` every 200 requests instead of every 100.
+- The lock on file edits for a new build task is out of the way sooner. It opens with your first answer, never holds up a
+  helper, and leaves alone new folders and prompts that begin with "send", "show" or "find". In six days it had refused
+  ten commands, most of them downloads and scripts of its own. Its text is a third shorter.
+- `wisply read` shows JSON, XML, scripts, YAML and tables from a server. It used to stop with "not a text page". `-f`
+  picks lines there, also in JSON that came as one long line.
+- The skill `anti-ai-slop` is less than half as long, its tables stand in `references/tells.md`. Claude Code loads every
+  skill a chat has used again after each summary: about 1,400 tokens less in every request from then on.
+- A list in the window that did not change is no longer sent again every few seconds, only a short stamp. "Who saved what" counts
+  the chats and the shortened commands side by side.
+- The status line fits the window. Claude Code cut a long one off at the right, so the plan limits, the helpers and what
+  was saved were often missing. Now the line says things shorter and leaves out the least important ones, and the time
+  left stays whole. `wisply statusline preview 80` shows it for 80 columns.
+
+### Fixed
+
 - `wisply code <name>` finds a name that was written a moment ago. For three seconds after a question it said "nothing named".
 - A film in full screen no longer slows down what you ask for: the first question about a big project, `wisply slop`,
   `wisply secure` and the token page worked as if a game ran. `wisply secure fix` no longer waits for the film to end.
@@ -206,6 +214,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 - The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
   between threw away everything since the last 32 MB.
+- `wisply doctor` no longer says "not logged in" about `gh` when GitHub only answers slowly or the PC is offline.
+- Leaving the page "Agents" while a tile was still opening no longer puts an error into the console of the window.
 
 ## [7.0.0] - 2026-12-24
 

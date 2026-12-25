@@ -9,7 +9,7 @@ const POLL_MS = 4000;
 const TICK_MS = 1000;
 const STAGGER_MAX = 24;
 const HERO = "ag-hero";
-type Morph = { finished: Promise<unknown> };
+type Morph = { ready: Promise<unknown>; finished: Promise<unknown> };
 type Doc = Document & { startViewTransition?: (change: () => void) => Morph };
 type Sort = "status" | "name" | "time" | "cost";
 
@@ -169,6 +169,8 @@ export async function agents(view: HTMLElement, id?: string, extras?: Extras, to
       const after = hero();
       if (after) after.style.viewTransitionName = HERO;
     });
+    // a skipped morph rejects `ready`; the change itself is done either way
+    run.ready.catch(() => {});
     void run.finished.finally(() => {
       for (const el of grid.querySelectorAll<HTMLElement>(".ag-tile")) el.style.viewTransitionName = "";
     });
