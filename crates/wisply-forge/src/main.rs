@@ -9,6 +9,7 @@ const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step|html ...] [--png out.png] [--check] [--json]
                           [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
                           [--strip out.png] [--sheet out.html] [--frames dir [fps=24] [size=1280x720] [secs=S] [depth] [mask]]
+                          [--film out.mp4] [draft|good|best] [at=S]
          --lod N        N detail levels per part (part_LOD0, part_LOD1 ...; each half the detail)
          --collider     a convex UCX_<part> collision mesh per part (box: a bounding box)
          --variants N   N builds with seed 1..N (name_01.glb ...) + contact sheet name_variants.png
@@ -267,19 +268,25 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            "--frames" => {
-                let Some(dir) = args.get(i + 1).filter(|d| !d.starts_with('-') && !d.contains('=')) else {
-                    eprintln!("--frames needs a folder\n{USAGE}");
+            "--frames" | "--film" => {
+                let film = a == "--film";
+                let Some(path) = args.get(i + 1).filter(|d| !d.starts_with('-') && !d.contains('=')) else {
+                    eprintln!("{a} needs a {}\n{USAGE}", if film { "file .mp4" } else { "folder" });
                     return ExitCode::from(2);
                 };
-                let mut f = wisply_forge::film::Frames::new(dir);
+                let mut f = opts.frames.take().unwrap_or_else(|| wisply_forge::film::Frames::new(""));
+                if film {
+                    f.film = Some(PathBuf::from(path));
+                } else {
+                    f.dir = PathBuf::from(path);
+                }
                 i += 1;
                 while let Some(w) = args.get(i + 1) {
                     match f.word(w) {
                         Ok(true) => i += 1,
                         Ok(false) => break,
                         Err(e) => {
-                            eprintln!("--frames: {e}\n{USAGE}");
+                            eprintln!("{a}: {e}\n{USAGE}");
                             return ExitCode::from(2);
                         }
                     }

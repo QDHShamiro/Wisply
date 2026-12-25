@@ -18,6 +18,12 @@ pub struct Frames {
     pub secs: Option<f32>,
     pub depth: bool,
     pub mask: bool,
+    /// `draft` 0, `good` 1, `best` 2: asks for the film renderer
+    pub quality: Option<u8>,
+    /// only the frame at this second
+    pub at: Option<f32>,
+    /// `--film out.mp4`
+    pub film: Option<std::path::PathBuf>,
 }
 
 const MAX_FRAMES: usize = 20_000;
@@ -26,7 +32,18 @@ const STRIP: usize = 6;
 
 impl Frames {
     pub fn new(dir: &str) -> Frames {
-        Frames { dir: dir.into(), fps: 24.0, w: 1280, h: 720, secs: None, depth: false, mask: false }
+        Frames {
+            dir: dir.into(),
+            fps: 24.0,
+            w: 1280,
+            h: 720,
+            secs: None,
+            depth: false,
+            mask: false,
+            quality: None,
+            at: None,
+            film: None,
+        }
     }
     /// One more word after the folder; `Ok(false)`: not mine.
     pub fn word(&mut self, w: &str) -> Result<bool, String> {
@@ -42,6 +59,10 @@ impl Frames {
                 self.w = num(a, 16.0, 7680.0)? as usize;
                 self.h = num(b, 16.0, 7680.0)? as usize;
             }
+            Some(("at", v)) => self.at = Some(num(v, 0.0, 3600.0)?),
+            None if w == "draft" => self.quality = Some(0),
+            None if w == "good" => self.quality = Some(1),
+            None if w == "best" => self.quality = Some(2),
             None if w == "depth" => self.depth = true,
             None if w == "mask" => self.mask = true,
             _ => return Ok(false),
@@ -51,7 +72,7 @@ impl Frames {
 }
 
 /// The film camera at `t` (0..1): smooth through all places, still at both ends.
-fn camera(cams: &[CamKey], t: f32) -> Option<CamKey> {
+pub(crate) fn camera(cams: &[CamKey], t: f32) -> Option<CamKey> {
     let n = cams.len();
     let last = (n.max(2) - 1) as f32;
     let mut keys: Vec<(f32, &CamKey)> =
@@ -107,7 +128,7 @@ fn still(model: &Model) -> Vec<Rigid> {
 }
 
 /// Length of the whole film in seconds.
-fn length(m: &Motion) -> f32 {
+pub(crate) fn length(m: &Motion) -> f32 {
     let own = m.clips.iter().map(|c| c.1).reduce(f32::max);
     // a camera around something that stands still
     let own = own.unwrap_or(if m.cams.len() > 1 { 4.0 } else { 0.05 });
@@ -115,7 +136,7 @@ fn length(m: &Motion) -> f32 {
 }
 
 /// All clips at a second of the film, each in its own loop; one with `once` stays at its end.
-fn at_second(rig: &Rig, m: &Motion, s: f64) -> Vec<Rigid> {
+pub(crate) fn at_second(rig: &Rig, m: &Motion, s: f64) -> Vec<Rigid> {
     rig.pose_with(&|clip| {
         let t = s / m.secs(clip) as f64;
         let once = m.joints.iter().any(|j| *j.clip == *clip && matches!(j.drive, Drive::To { once: true, .. }));
@@ -134,6 +155,9 @@ fn step(rig: &Rig, clip: &str) -> f64 {
 
 /// `--strip out.png`: one row of frames per clip, or of the film if there is a camera.
 pub fn strip(file: &str, model: &Model, texs: &[Option<Tex>], out: &Path, r: &mut BuildResult) {
+    if model.nature.as_ref().is_some_and(|n| n.filmed()) {
+        return crate::cine::run::strip(file, model, texs, out, r);
+    }
     let still_cam = Motion::default();
     let m = model.motion.as_deref().unwrap_or(&still_cam);
     let rig = Rig::of(model);
@@ -177,6 +201,9 @@ fn view(c: Option<&CamKey>, shift: V3) -> View {
 
 /// `--frames dir`: `0001.png` ... and the same names in `depth/` and `mask/`.
 pub fn frames(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut BuildResult) {
+    if crate::cine::run::wanted(model, f) {
+        return crate::cine::run::frames(file, model, texs, f, r);
+    }
     let none = Motion::default();
     let m = model.motion.as_deref().unwrap_or(&none);
     let secs = f.secs.unwrap_or_else(|| length(m));

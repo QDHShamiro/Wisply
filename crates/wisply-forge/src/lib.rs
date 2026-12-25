@@ -9,6 +9,7 @@
 
 pub mod anim;
 pub mod bake;
+pub mod cine;
 pub mod clash;
 pub mod collider;
 pub mod creature;

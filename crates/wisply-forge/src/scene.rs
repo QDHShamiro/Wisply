@@ -484,4 +484,6 @@ pub struct Scene {
     pub decals: Vec<crate::decal::Decal>,
     /// a building, road or terrain: tens of metres are meant, not a unit mistake
     pub world: bool,
+    /// water, sky, plants, particles, shots: see [`crate::cine`]
+    pub nature: crate::cine::Nature,
 }
