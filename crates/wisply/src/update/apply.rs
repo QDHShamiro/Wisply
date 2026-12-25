@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::state;
 use crate::daemon::net;
-use crate::setup::place::{ALIAS, EXES, clear, copy_tree, exe_name};
+use crate::setup::place::{ALIAS, BODY, EXES, clear, copy_tree, exe_name};
 
 const TRIES: usize = 3;
 const PAUSE: Duration = Duration::from_secs(3);
@@ -41,19 +41,18 @@ fn serves(home: &Path, version: &str) -> bool {
 }
 
 pub fn swap_back(bin_dir: &Path) -> usize {
-    let mut moved = 0;
-    for stem in EXES.iter().chain([&ALIAS]) {
-        let dst = bin_dir.join(exe_name(stem));
+    let back = |name: &str| {
+        let dst = bin_dir.join(name);
         let old = dst.with_extension("old");
         if !old.is_file() {
-            continue;
+            return false;
         }
         clear(&dst);
-        if fs::rename(&old, &dst).or_else(|_| fs::copy(&old, &dst).map(|_| ())).is_ok() {
-            moved += 1;
-        }
-    }
-    moved
+        fs::rename(&old, &dst).or_else(|_| fs::copy(&old, &dst).map(|_| ())).is_ok()
+    };
+    // the engine reads only the body shapes it was made for, so they go back with it; they are no program
+    back(BODY);
+    EXES.iter().chain([&ALIAS]).filter(|stem| back(&exe_name(stem))).count()
 }
 
 pub fn rollback(home: &Path) -> Result<String, String> {
@@ -226,7 +225,10 @@ mod tests {
         fs::write(dir.join(exe_name("wisply-ui")), "ui-new").unwrap();
         fs::write(dir.join(exe_name("wisply-full")), "full-new").unwrap();
         fs::write(dir.join(exe_name("wisply-full")).with_extension("old"), "full-old").unwrap();
+        fs::write(dir.join(BODY), "body-new").unwrap();
+        fs::write(dir.join(BODY).with_extension("old"), "body-old").unwrap();
         assert_eq!(swap_back(&dir), 2);
+        assert_eq!(fs::read_to_string(dir.join(BODY)).unwrap(), "body-old");
         assert_eq!(fs::read_to_string(dir.join(&name)).unwrap(), "old");
         assert_eq!(fs::read_to_string(dir.join(exe_name("wisply-ui"))).unwrap(), "ui-new");
         assert_eq!(fs::read_to_string(dir.join(exe_name("wisply-full"))).unwrap(), "full-old");

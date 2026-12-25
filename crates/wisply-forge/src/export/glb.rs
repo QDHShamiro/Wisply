@@ -85,7 +85,7 @@ fn mat_json(
         pbr.push(format!("\"baseColorTexture\":{{\"index\":{b}}}"));
         pbr.push(format!("\"metallicRoughnessTexture\":{{\"index\":{o}}}"));
         extra.push(format!("\"normalTexture\":{{\"index\":{n}}}"));
-        if ao.is_none() {
+        if ao.is_none() && m.occlusion {
             extra.push(format!("\"occlusionTexture\":{{\"index\":{o}}}"));
         }
         if let Some(e) = &png.emit {
@@ -110,7 +110,9 @@ fn mat_json(
         extra.push("\"emissiveFactor\":[1,1,1]".into());
     }
     let glass = m.preset.is_some_and(|p| p.kind == Kind::Glass);
-    if m.base[3] < 0.999 || tex.is_some_and(|t| t.alpha) {
+    if m.cutout() {
+        extra.push("\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5".into());
+    } else if m.base[3] < 0.999 || tex.is_some_and(|t| t.alpha) {
         extra.push("\"alphaMode\":\"BLEND\"".into());
     }
     if glass {
@@ -261,14 +263,55 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
                 "{{\"bufferView\":{iv},\"componentType\":{ctype},\"count\":{},\"type\":\"SCALAR\"}}",
                 m.idx.len()
             ));
-            prims.push(format!(
-                "{{\"attributes\":{{{attrs}}},\"indices\":{},\"material\":{}}}",
-                accessors.len() - 1,
-                p.mat
-            ));
+            let a_idx = accessors.len() - 1;
+            // face shapes: one offset list per target; a part that stays still has no data
+            let mut targets = String::new();
+            if let Some(sk) = n.skin.as_ref().filter(|sk| !sk.shape_names().is_empty()) {
+                let list: Vec<String> = sk
+                    .shapes_for(&m.pos)
+                    .iter()
+                    .map(|d| {
+                        let (mut mn, mut mx) = ([0f32; 3], [0f32; 3]);
+                        for q in d {
+                            for (k, v) in q.arr().into_iter().enumerate() {
+                                mn[k] = mn[k].min(v);
+                                mx[k] = mx[k].max(v);
+                            }
+                        }
+                        let view = if mn == [0.0; 3] && mx == [0.0; 3] {
+                            String::new()
+                        } else {
+                            let v = bin.push(&f32s(d.iter().flat_map(|q| q.arr())), Some(34962));
+                            format!("\"bufferView\":{v},")
+                        };
+                        accessors.push(format!(
+                            "{{{view}\"componentType\":5126,\"count\":{},\"type\":\"VEC3\",\"min\":[{},{},{}],\"max\":[{},{},{}]}}",
+                            d.len(),
+                            fnum(mn[0]),
+                            fnum(mn[1]),
+                            fnum(mn[2]),
+                            fnum(mx[0]),
+                            fnum(mx[1]),
+                            fnum(mx[2])
+                        ));
+                        format!("{{\"POSITION\":{}}}", accessors.len() - 1)
+                    })
+                    .collect();
+                targets = format!(",\"targets\":[{}]", list.join(","));
+            }
+            prims.push(format!("{{\"attributes\":{{{attrs}}},\"indices\":{a_idx},\"material\":{}{targets}}}", p.mat));
         }
         if !prims.is_empty() {
-            meshes.push(format!("{{\"name\":\"{}\",\"primitives\":[{}]}}", esc(&n.name), prims.join(",")));
+            let mut shapes = String::new();
+            if let Some(names) = n.skin.as_ref().map(|sk| sk.shape_names()).filter(|s| !s.is_empty()) {
+                let quoted: Vec<String> = names.iter().map(|s| format!("\"{s}\"")).collect();
+                shapes = format!(
+                    ",\"weights\":[{}],\"extras\":{{\"targetNames\":[{}]}}",
+                    vec!["0"; names.len()].join(","),
+                    quoted.join(",")
+                );
+            }
+            meshes.push(format!("{{\"name\":\"{}\",\"primitives\":[{}]{shapes}}}", esc(&n.name), prims.join(",")));
             mesh_of_node[ni] = Some(meshes.len() - 1);
         }
     }
@@ -334,7 +377,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
         skin_of_node[ni] = Some(skins.len() - 1);
         rigs.push((sk, n.pos, skins.len() - 1));
         // built-in clips (Idle/Walk/Run) on the joints, merged by clip name over all rigs
-        for c in crate::anim::human_clips(sk) {
+        for c in crate::creature::joints::clips(model, sk) {
             let tv = bin.push(&f32s(c.times.iter().copied()), None);
             accessors.push(format!(
                 "{{\"bufferView\":{tv},\"componentType\":5126,\"count\":{},\"type\":\"SCALAR\",\"min\":[0],\"max\":[{}]}}",
@@ -445,6 +488,12 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
         }
     }
     nodes.extend(joint_nodes);
+    let lamps = super::lights::punctual(model);
+    if let Some((_, own)) = &lamps {
+        roots.extend((nodes.len()..nodes.len() + own.len()).map(|i| i.to_string()));
+        nodes.extend_from_slice(own);
+        ext_used.push("KHR_lights_punctual");
+    }
     while !bin.data.len().is_multiple_of(4) {
         bin.data.push(0);
     }
@@ -455,6 +504,9 @@ pub fn write(model: &Model, texs: &[Option<Tex>]) -> Vec<u8> {
             ",\"extensionsUsed\":[{}]",
             ext_used.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(",")
         );
+    }
+    if let Some((list, _)) = &lamps {
+        j += &format!(",\"extensions\":{{{list}}}");
     }
     j += &format!(",\"scene\":0,\"scenes\":[{{\"name\":\"{}\",\"nodes\":[{}]}}]", esc(&model.name), roots.join(","));
     j += &format!(",\"nodes\":[{}]", nodes.join(","));

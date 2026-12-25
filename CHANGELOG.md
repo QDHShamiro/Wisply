@@ -14,6 +14,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   or a box in percent).
 - `wisply watch <link> mine.mp4 --compare` puts the same moments of two videos under each other.
 - `wisply watch` says where a video is watched most and moves most, and what the music and the cuts do.
+- People in Forge look like individuals: their own faces, hair, clothes and accessories.
+- Forge repairs small faults by itself, for example a loose part moves to its place, and the output names each change.
+- Hinges and drawers find their edge, and handles and trim move along with them.
 
 ### Changed
 
@@ -28,6 +31,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 ### Fixed
 
 - Ticked choices are no longer lost when own words go along with them in a session without a direct line.
+- People can be built with an installed release. The body shapes were not shipped next to the program; setup and updates
+  now bring them.
 
 ## [7.1.0] - 2026-12-26
 
@@ -51,6 +56,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The window has a new design, and the old one is gone. It opens on a Start page that lists every page with one sentence
   on what it is for and what is going on there. Each area has its own colour, every page and to-do tab says what it is
   for, and the settings are in groups with an explanation each.
+- Forge people look real: faces from age and sex, skin, hair as strands, clothes with folds, collars, buttons and seams,
+  shoes, bags and jewellery. A person stays under 14,000 triangles and an animal under 12,000, except for a big mane.
+- Forge puts small faults right by itself and says so: parts that hang just off their neighbour move to it, short rods
+  grow to the joint, a flat label bends around a can, a door turns at its outer edge, and handles and trim go along.
+- `wisply setup` brings Forge along, and `docs/forge.md` shows the first model and how any AI can use it.
+- The window has a second look to try: Settings, "New design". It opens on a Start page that lists every page with one
+  sentence on what it is for and what is going on there. Each area has its own colour, every page
+  and to-do tab says what it is for, and the settings are in groups with an explanation each. The old look stays the
+  default and one click brings it back.
 - The window controls Claude sessions on Windows. The page "Agents" lists them by project with their agents indented
   below, shows the talk like a chat, takes your messages and answers Claude's questions with one click, or with your
   own words in the same input. New session,

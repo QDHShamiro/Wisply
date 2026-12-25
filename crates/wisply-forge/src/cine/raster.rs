@@ -9,7 +9,7 @@ pub const TILE: usize = 64;
 /// Nothing in this sample.
 pub const NONE: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cam {
     pub eye: V3,
     pub fwd: V3,
@@ -153,6 +153,11 @@ impl Buffer {
 
     /// Rasterize all triangles into a `w` x `h` sample grid.
     pub fn fill(tris: &[Tri2], w: usize, h: usize) -> Buffer {
+        Buffer::fill_cut(tris, w, h, |_, _, _| true)
+    }
+
+    /// The same, leaving out the samples where `there(triangle, x, y)` says a hole is.
+    pub fn fill_cut(tris: &[Tri2], w: usize, h: usize, there: impl Fn(&Tri2, f32, f32) -> bool + Sync) -> Buffer {
         let tw = w.div_ceil(TILE).max(1);
         let th = h.div_ceil(TILE).max(1);
         let mut bins: Vec<Vec<u32>> = vec![Vec::new(); tw * th];
@@ -173,14 +178,23 @@ impl Buffer {
         s.par_chunks_mut(TILE * TILE).zip(&bins).enumerate().for_each(|(k, (tile, bin))| {
             let (ox, oy) = (k % tw * TILE, k / tw * TILE);
             for &i in bin {
-                fill_one(&tris[i as usize], i, tile, ox, oy, w.min(ox + TILE), h.min(oy + TILE));
+                fill_one(&tris[i as usize], i, tile, ox, oy, w.min(ox + TILE), h.min(oy + TILE), &there);
             }
         });
         Buffer { w, h, tw, s }
     }
 }
 
-fn fill_one(t: &Tri2, id: u32, tile: &mut [(f32, u32)], ox: usize, oy: usize, xe: usize, ye: usize) {
+fn fill_one(
+    t: &Tri2,
+    id: u32,
+    tile: &mut [(f32, u32)],
+    ox: usize,
+    oy: usize,
+    xe: usize,
+    ye: usize,
+    there: &impl Fn(&Tri2, f32, f32) -> bool,
+) {
     let (x, y) = (&t.x, &t.y);
     let area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
     if area.abs() < 1e-9 || !area.is_finite() {
@@ -209,7 +223,7 @@ fn fill_one(t: &Tri2, id: u32, tile: &mut [(f32, u32)], ox: usize, oy: usize, xe
             if w0 >= -1e-5 && w1 >= -1e-5 && w2 >= -1e-5 {
                 let z = w0 * t.iz[0] + w1 * t.iz[1] + w2 * t.iz[2];
                 let c = &mut tile[row + px - ox];
-                if z > c.0 {
+                if z > c.0 && there(t, px as f32 + 0.5, fy) {
                     *c = (z, id);
                 }
             }

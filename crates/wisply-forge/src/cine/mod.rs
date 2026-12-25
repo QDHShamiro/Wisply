@@ -2,7 +2,9 @@
 //! A scene that uses none of it is built and filmed exactly as before.
 
 pub mod fur;
+pub mod gait;
 pub mod geo;
+pub mod indoor;
 pub mod motion;
 pub mod particles;
 pub mod post;
@@ -18,7 +20,7 @@ use crate::math::V3;
 use std::path::PathBuf;
 
 /// Changes when the film renderer draws differently, so old frames are made again.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 4;
 
 /// Everything the film statements of a scene say, in authored coordinates (metres).
 #[derive(Clone, Debug, Default)]
@@ -40,6 +42,10 @@ pub struct Nature {
     /// plants so far, and the ones meshed once for all their places (only while reading)
     pub plants: usize,
     pub protos: Vec<(String, std::sync::Arc<crate::scene::Part>)>,
+    /// buildings or streets: the still pictures show a sky behind them (not a film statement)
+    pub sky: bool,
+    /// buildings with rooms: their lamps and windows light them (not a film statement)
+    pub houses: Vec<indoor::House>,
     /// the `env` line and the folder of the scene
     pub env: Option<EnvSpec>,
     pub dir: PathBuf,
@@ -47,10 +53,11 @@ pub struct Nature {
 
 /// What a scene brings to the model besides meshes: the film statements and its sky.
 pub fn of_scene(scene: &crate::scene::Scene) -> Option<std::sync::Arc<Nature>> {
-    if scene.nature.is_empty() && scene.env.is_none() {
+    if scene.nature.is_empty() && scene.env.is_none() && !scene.world {
         return None;
     }
     let mut n = scene.nature.clone();
+    n.sky = scene.world;
     n.protos.clear();
     n.env = scene.env.clone();
     n.dir = std::path::Path::new(&*scene.file).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
@@ -212,8 +219,11 @@ pub struct Shot {
     /// seconds to come out of black at the start and to go to black at the end
     pub fade: f32,
     pub out: f32,
-    /// first `camera` line of this shot
+    /// first `camera` line of this shot, once as a place and once as a move
     pub cam_from: usize,
+    pub move_from: usize,
+    /// no `secs=` on the line: it lasts as long as its camera moves
+    pub open: bool,
 }
 
 #[derive(Clone, Debug)]

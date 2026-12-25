@@ -13,6 +13,9 @@ pub struct Soft {
     /// half size as tangents of the half angles
     hu: f32,
     hv: f32,
+    /// solid angle of the box and how far its light reaches round an edge
+    omega: f32,
+    wrap: f32,
     /// brighter towards +u / +v
     grad: (f32, f32),
     col: V3,
@@ -37,7 +40,9 @@ fn soft(az: f32, el: f32, half_w: f32, half_h: f32, grad: (f32, f32), col: V3) -
     let u = v3(ca, 0.0, -sa);
     let v = dir.cross(u);
     let tan = |d: f32| d.to_radians().tan();
-    Soft { dir, u, v, hu: tan(half_w), hv: tan(half_h), grad, col }
+    let (hu, hv) = (tan(half_w), tan(half_h));
+    let (omega, wrap) = (4.0 * hu.atan() * hv.atan(), 0.5 * (hu.atan() + hv.atan()));
+    Soft { dir, u, v, hu, hv, omega, wrap, grad, col }
 }
 
 /// Share of the interval `a - s .. a + s` that lies inside `-h .. h`.
@@ -124,10 +129,8 @@ impl Rig {
     pub fn irradiance(&self, n: V3, vis: &[f32; BOXES]) -> V3 {
         let mut c = v3(0.012, 0.011, 0.010).lerp(v3(0.075, 0.072, 0.070), n.y * 0.5 + 0.5);
         for (b, k) in self.boxes.iter().zip(vis) {
-            let omega = 4.0 * b.hu.atan() * b.hv.atan();
-            let wrap = 0.5 * (b.hu.atan() + b.hv.atan());
-            let facing = ((n.dot(b.dir) + wrap) / (1.0 + wrap)).max(0.0);
-            c += b.col * (facing * omega * k / std::f32::consts::PI);
+            let facing = ((n.dot(b.dir) + b.wrap) / (1.0 + b.wrap)).max(0.0);
+            c += b.col * (facing * b.omega * k / std::f32::consts::PI);
         }
         c
     }

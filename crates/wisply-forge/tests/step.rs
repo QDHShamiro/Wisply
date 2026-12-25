@@ -172,6 +172,23 @@ fn shapes_keep_their_exact_surfaces() {
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
 
+/// A ball pressed flat along any axis is round, not a coarse stone: it lost 11 % once.
+#[test]
+fn a_flattened_ball_keeps_its_size() {
+    let ball = |x: f64, y: f64, z: f64| 4.0 / 3.0 * PI * x * y * z;
+    for (src, want) in [
+        ("sphere 0.1 scale 1 0.35 1", ball(100.0, 35.0, 100.0)),
+        ("sphere 0.1 scale 1 2 1", ball(100.0, 200.0, 100.0)),
+        ("sphere 0.1 scale 0.5 1 1", ball(50.0, 100.0, 100.0)),
+        ("sphere 0.1 scale 1 1 0.5 rot 20 30 0", ball(100.0, 100.0, 50.0)),
+        ("sphere 0.013 scale 1 0.35 1", ball(13.0, 4.55, 13.0)),
+    ] {
+        let m = model("ball", &format!("model ball\npart a mat=steel\n  {src}\n"));
+        let c = read(src, &m);
+        assert!((c.volume / want - 1.0).abs() < 0.005, "{src}: {} mm3 instead of {want}", c.volume);
+    }
+}
+
 #[test]
 fn hard_cases_are_still_solid() {
     for line in [

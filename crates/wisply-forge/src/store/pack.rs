@@ -1,7 +1,7 @@
 //! Plain little-endian bytes for everything the store keeps. Reading believes nothing: lengths
 //! are checked against the bytes that are left, and indices against the lists they point into.
 
-use crate::human::{Piece, Skin, SkinBone};
+use crate::human::{Piece, Skin, SkinBone, SkinExtra};
 use crate::math::V3;
 use crate::mesh::{Mesh, Raw};
 use std::collections::HashSet;
@@ -248,13 +248,21 @@ impl Pack for SkinBone {
 
 impl Pack for Skin {
     fn put(&self, o: &mut Vec<u8>) {
-        let Skin { bones, ref_pos, ref_w } = self;
+        let Skin { bones, ref_pos, ref_w, extra } = self;
         bones.put(o);
         ref_pos.put(o);
         ref_w.put(o);
+        extra.pose.put(o);
+        extra.at.put(o);
+        extra.delta.put(o);
     }
     fn get(r: &mut Reader<'_>) -> Option<Self> {
-        let s = Skin { bones: Pack::get(r)?, ref_pos: Pack::get(r)?, ref_w: Pack::get(r)? };
+        let (bones, ref_pos, ref_w) = (Pack::get(r)?, Pack::get(r)?, Pack::get(r)?);
+        let extra = SkinExtra { pose: Pack::get(r)?, at: Pack::get(r)?, delta: Pack::get(r)? };
+        if extra.at.len() != extra.delta.len() {
+            return None;
+        }
+        let s = Skin { bones, ref_pos, ref_w, extra };
         let n = s.bones.len();
         // a bone chain that bites its tail would never end
         let ends = |mut b: usize| {
@@ -307,7 +315,7 @@ mod tests {
         let mesh = Mesh { pos: vec![V3::ZERO], nrm: vec![], uv: vec![[0.0; 2]], idx: vec![0, 0, 0] };
         assert!(back::<Mesh>(&bytes(&mesh)).is_none());
         let bone = |p| SkinBone { name: "b".into(), parent: Some(p), head: V3::ZERO };
-        let skin = Skin { bones: vec![bone(1), bone(0)], ref_pos: vec![], ref_w: vec![] };
+        let skin = Skin { bones: vec![bone(1), bone(0)], ref_pos: vec![], ref_w: vec![], extra: Default::default() };
         assert!(back::<Skin>(&bytes(&skin)).is_none(), "a circle of bones");
         let good = bytes(&vec![V3::ZERO; 4]);
         for n in 0..good.len() {

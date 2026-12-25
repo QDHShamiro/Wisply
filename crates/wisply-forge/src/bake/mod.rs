@@ -2,14 +2,14 @@
 //! and the model's ambient occlusion ray-traced into it. GLB gets TEXCOORD_1 with an occlusion
 //! map on it, FBX a second UV layer (Unity reads it as the lightmap UV2).
 
-use crate::math::{V3, hash3};
 use crate::mesh::Mesh;
 use crate::pipeline::Model;
 use std::collections::HashMap;
 
 mod atlas;
-mod bvh;
+pub(crate) mod bvh;
 mod paint;
+mod trace;
 use atlas::{charts, cross2, pack, proj};
 use bvh::Bvh;
 pub use paint::{paint_atlas, paint_atlas_bump, paint_atlas_surface};
@@ -41,6 +41,19 @@ fn level(name: &str) -> Option<Option<u32>> {
 /// ambient occlusion. Sets `model.lightmap`.
 pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
     let res = res.clamp(64, 8192);
+    // every copy stands in its own light, so it needs its own meshes and lightmap room
+    model.unshare();
+    // whoever moves carries the fine occlusion in the texture and leaves the rest behind with the first step: an
+    // animal gets by with a quarter of the map side and a third of the rays, a person (the rig with a LeftUpLeg
+    // bone) with half of both
+    let rigged = model.nodes.iter().all(|n| n.skin.is_some());
+    let person = |s: &crate::human::Skin| s.bones.iter().any(|b| b.name == "LeftUpLeg");
+    let people = rigged && model.nodes.iter().filter_map(|n| n.skin.as_ref()).any(|s| person(s));
+    let (res, rays) = match (rigged, people) {
+        (true, false) => ((res / 4).max(64), RAYS / 3),
+        (true, true) => ((res / 2).max(64), RAYS / 2),
+        _ => (res, RAYS),
+    };
     // 1. charts, vertices duplicated along chart borders
     let mut ext = Vec::new();
     let mut chart_of = Vec::new(); // (node, prim, first vertex, end vertex, lo, hi)
@@ -96,14 +109,20 @@ pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
         return Err("nothing to bake".into());
     }
     // 2. one atlas
-    let (s, at) = pack(&ext, res).ok_or_else(|| format!("{} charts do not fit {res}x{res}", ext.len()))?;
+    // the charts of a body are many and small: on the small map they may need less padding, or the
+    // next size after all
+    let tries: &[(usize, usize)] = if rigged { &[(res, PAD), (res, 1), (res * 2, PAD)] } else { &[(res, PAD)] };
+    let (res, pad, s, at) = tries
+        .iter()
+        .find_map(|&(res, pad)| pack(&ext, res, pad).map(|(s, at)| (res, pad, s, at)))
+        .ok_or_else(|| format!("{} charts do not fit {res}x{res}", ext.len()))?;
     for (c, &(ni, pi, v0, v1, lo, hi)) in chart_of.iter().enumerate() {
         let [ox, oy] = at[c];
         for v in v0..v1 {
             let q = p2s[ni][pi][v];
             uv2[ni][pi][v] = [
-                (ox as f32 + PAD as f32 + 0.5 + (q[0] - lo[0]) * s) / res as f32,
-                (oy as f32 + PAD as f32 + 0.5 + (hi[1] - q[1]) * s) / res as f32,
+                (ox as f32 + pad as f32 + 0.5 + (q[0] - lo[0]) * s) / res as f32,
+                (oy as f32 + pad as f32 + 0.5 + (hi[1] - q[1]) * s) / res as f32,
             ];
         }
     }
@@ -130,13 +149,15 @@ pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
             Bvh::new(tris)
         })
         .collect();
-    let mut texel: Vec<Option<(V3, V3, V3, u16)>> = vec![None; res * res];
+    let mut texel: Vec<trace::Texel> = vec![None; res * res];
     let mut best = vec![f32::MIN; res * res];
     for (ni, n) in model.nodes.iter().enumerate() {
         let Some(lv) = level(&n.name) else { continue };
         let li = lv.and_then(|l| levels.iter().position(|&x| x == l)).unwrap_or(0) as u16;
         for (pi, p) in n.prims.iter().enumerate() {
             let m = &p.mesh;
+            // the shadow of the lids is painted on the eyes; traced, the dark behind the lids bleeds into them
+            let li = if n.skin.is_some() && model.mats[p.mat].key.starts_with("eye_") { trace::OPEN } else { li };
             for t in m.idx.chunks_exact(3) {
                 let i = [t[0] as usize, t[1] as usize, t[2] as usize];
                 let q = i.map(|v| [uv2[ni][pi][v][0] * res as f32, uv2[ni][pi][v][1] * res as f32]);
@@ -185,64 +206,10 @@ pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
     }
     // 4. trace
     let radius = (model.bounds.size().len() * 0.5).max(1e-3);
-    let dist = radius * 0.25;
-    let eps = radius * 2e-4;
-    let dirs: Vec<[f32; 3]> = (0..RAYS)
-        .map(|i| {
-            let r = ((i as f32 + 0.5) / RAYS as f32).sqrt();
-            let a = i as f32 * 2.399_963;
-            [r * a.cos(), r * a.sin(), (1.0 - r * r).max(0.0).sqrt()]
-        })
-        .collect();
-    let threads = crate::load::threads().clamp(1, 32);
-    let chunk = (res * res).div_ceil(threads);
-    let mut ao: Vec<u8> = Vec::with_capacity(res * res);
-    std::thread::scope(|sc| {
-        let hs: Vec<_> = texel
-            .chunks(chunk)
-            .enumerate()
-            .map(|(ci, part)| {
-                let (bvhs, dirs) = (&bvhs, &dirs);
-                sc.spawn(move || {
-                    part.iter()
-                        .enumerate()
-                        .map(|(k, t)| {
-                            let Some((p, n, ng, li)) = *t else { return 0u8 };
-                            let ti = ci * chunk + k;
-                            let rot = hash3(ti as u32, 7, 13) as f32 / u32::MAX as f32 * std::f32::consts::TAU;
-                            let (sr, cr) = rot.sin_cos();
-                            let tg = if n.x.abs() < 0.9 {
-                                V3 { x: 1.0, y: 0.0, z: 0.0 }
-                            } else {
-                                V3 { x: 0.0, y: 1.0, z: 0.0 }
-                            };
-                            let tg = (tg - n * n.dot(tg)).norm();
-                            let bt = n.cross(tg);
-                            let o = p + ng * eps;
-                            let mut hits = 0;
-                            for d in dirs {
-                                let (x, y) = (d[0] * cr - d[1] * sr, d[0] * sr + d[1] * cr);
-                                let mut r = tg * x + bt * y + n * d[2];
-                                let below = r.dot(ng);
-                                if below < 0.01 {
-                                    r = (r - ng * (below * 2.0 - 0.02)).norm();
-                                }
-                                if bvhs[li as usize].occluded(o, r, eps, dist, ng, dist * 0.03) {
-                                    hits += 1;
-                                }
-                            }
-                            1 + ((1.0 - hits as f32 / RAYS as f32) * 254.0).round() as u8
-                        })
-                        .collect::<Vec<u8>>()
-                })
-            })
-            .collect();
-        for h in hs {
-            ao.extend(h.join().unwrap_or_default());
-        }
-    });
+    let light = trace::Light { texel: &texel, res, bvhs: &bvhs, radius, cell: 1.0 / s.max(1e-9), rays };
+    let mut ao = light.trace();
     // 5. bleed into the padding (0 = empty), empty rest is white
-    for _ in 0..PAD + 1 {
+    for _ in 0..pad + 1 {
         let prev = ao.clone();
         for y in 0..res {
             for x in 0..res {
@@ -276,6 +243,7 @@ pub fn bake(model: &mut Model, res: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::V3;
 
     fn baked(src: &str, res: usize) -> Model {
         let (m, d) = crate::pipeline::build_model("t.forge", src);
@@ -382,6 +350,38 @@ mod tests {
         let top = ao_near(&m, V3 { x: 0.0, y: 0.103, z: 0.0 }, up);
         assert!(under > 150, "under {under}"); // ~0 when the sheet counted as a roof
         assert!(top > 240, "top {top}");
+    }
+
+    #[test]
+    fn a_person_gets_a_small_map_and_open_eyes() {
+        let m = baked("human man\n", 512);
+        let lm = m.lightmap.as_ref().unwrap();
+        assert_eq!(lm.res, 256);
+        let mut eyes = 0;
+        for (ni, n) in m.nodes.iter().enumerate() {
+            for (pi, _) in n.prims.iter().enumerate().filter(|(_, p)| m.mats[p.mat].key.starts_with("eye_")) {
+                for u in &lm.uv2[ni][pi] {
+                    let at = u.map(|x| (x * lm.res as f32) as usize);
+                    assert_eq!(lm.ao[at[1] * lm.res + at[0]], 255);
+                    eyes += 1;
+                }
+            }
+        }
+        assert!(eyes > 0);
+    }
+
+    #[test]
+    fn models_without_a_light_map_do_not_pay_for_one() {
+        let dir = std::env::temp_dir().join(format!("forge-nolight-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = |ext: &str| {
+            let opts =
+                crate::pipeline::BuildOpts { outs: vec![dir.join(format!("a.{ext}"))], bake: 64, ..Default::default() };
+            crate::pipeline::build("t.forge", SCENE, &opts).written.len()
+        };
+        // the second file is the light map next to an FBX
+        assert_eq!((build("stl"), build("fbx")), (1, 2));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

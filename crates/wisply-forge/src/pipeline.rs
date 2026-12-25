@@ -127,6 +127,8 @@ impl Quality {
 #[derive(Clone, Debug, Default)]
 pub struct BuildResult {
     pub ok: bool,
+    /// the file as it was asked for
+    pub file: String,
     pub name: String,
     pub tris: usize,
     pub parts: usize,
@@ -140,15 +142,15 @@ pub struct BuildResult {
 }
 
 impl BuildResult {
+    /// The answer in as few words as it takes: whoever asks knows the file, so only lines of other files name it.
     pub fn text(&self, ms: f64) -> String {
         let mut s = String::new();
         if self.ok {
-            let name: String = self.name.chars().take(18).collect();
             if self.checked_only {
-                s += &format!("ok {name} parts={} check {}ms\n", self.parts, fmt_ms(ms));
+                s += &format!("ok parts={} check {}ms\n", self.parts, fmt_ms(ms));
             } else {
                 s += &format!(
-                    "ok {name} tris={} parts={} mats={} size={}x{}x{} {}ms\n",
+                    "ok tris={} parts={} mats={} size={}x{}x{} {}ms\n",
                     self.tris,
                     self.parts,
                     self.mats,
@@ -164,7 +166,8 @@ impl BuildResult {
             }
         }
         for d in &self.diags {
-            s += d;
+            let own = d.strip_prefix(&*self.file).and_then(|d| d.strip_prefix(':')).filter(|_| !self.file.is_empty());
+            s += &own.unwrap_or(d).replacen(" | hint: ", " | ", 1);
             s.push('\n');
         }
         s
@@ -209,6 +212,7 @@ pub(crate) fn loader(p: &Path) -> std::io::Result<String> {
 pub fn check(file: &str, text: &str) -> BuildResult {
     let parsed = lang::parse(file, text, &loader, true);
     let mut r = BuildResult {
+        file: file.to_string(),
         name: parsed.scene.name.clone(),
         parts: parsed.scene.parts.len(),
         checked_only: true,
@@ -246,7 +250,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         return crate::extras::build_variants(file, text, opts);
     }
     let (built, diags) = crate::extras::build_seeded(file, text, opts, 0);
-    let mut r = BuildResult { diags: sorted(&diags), ..Default::default() };
+    let mut r = BuildResult { file: file.to_string(), diags: sorted(&diags), ..Default::default() };
     let Some(b) = built else {
         return r;
     };
@@ -288,7 +292,8 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         }
     }
     let mut baked = None;
-    if opts.bake > 0 && !opts.outs.is_empty() {
+    // STL, 3MF, STEP and OBJ have no place for a light map
+    if opts.bake > 0 && opts.outs.iter().any(|o| matches!(ext_of(o).as_str(), "glb" | "fbx" | "html")) {
         let mut m = b.model.clone();
         match store::lightmap(&mut m, opts.bake as usize) {
             Ok(()) => {
@@ -311,7 +316,8 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         let size = if opts.quality == Quality::Photo { 1024 } else { 512 };
         let dir = Path::new(file).parent().map(Path::to_path_buf).unwrap_or_default();
         let mut warn = None;
-        let png = store::preview(&shown, &texs, size, b.env.as_ref(), &dir, || {
+        let posed = crate::cine::gait::standing(&shown);
+        let png = store::preview(&posed, &texs, size, b.env.as_ref(), &dir, || {
             let env = b.env.as_ref().and_then(|s| {
                 crate::env::Env::load(s, &dir)
                     .map_err(|e| {
@@ -322,17 +328,17 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
                     })
                     .ok()
             });
-            let img = crate::render::preview_env(&shown, &texs, size, env.as_ref());
+            let img = crate::render::preview_env(&posed, &texs, size, env.as_ref());
             (crate::tex::png_rgb(&img.rgb, img.w, img.h), warn.is_none())
         });
         r.diags.extend(warn);
-        write_png(file, p, &png, &mut r);
+        write_png(p, &png, &mut r);
     }
     if let Some(p) = &opts.strip {
         crate::film::strip(file, &shown, &texs, p, &mut r);
     }
     if let Some(p) = &opts.sheet {
-        crate::guide::write(file, &shown, &texs, p, &mut r);
+        crate::guide::write(&shown, &texs, p, &mut r);
     }
     if let Some(f) = &opts.frames {
         crate::film::frames(file, &shown, &texs, f, &mut r);
@@ -346,7 +352,7 @@ pub fn build(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
             let w = tiles[0].w;
             let rgb: Vec<u8> = tiles.iter().flat_map(|t| t.rgb.iter().copied()).collect();
             let img = crate::render::Img { w, h: rgb.len() / (w * 3), rgb };
-            write_img(file, p, &img, &mut r);
+            write_img(p, &img, &mut r);
         }
     }
     r
@@ -370,27 +376,23 @@ pub fn write_outs(file: &str, model: &Model, texs: &[Option<crate::tex::Tex>], o
             }
             Err(e) => {
                 r.ok = false;
-                r.diags.push(format!(
-                    "{}:1:1: error: cannot write {}: {e} | hint: check the folder and extension (glb fbx obj stl 3mf step html)",
-                    file,
-                    o.display()
-                ));
+                r.diags.push(crate::cannot_write(o, &e));
             }
         }
     }
 }
 
 /// Write a PNG.
-pub fn write_img(file: &str, p: &Path, img: &crate::render::Img, r: &mut BuildResult) {
-    write_png(file, p, &crate::tex::png_rgb(&img.rgb, img.w, img.h), r);
+pub fn write_img(p: &Path, img: &crate::render::Img, r: &mut BuildResult) {
+    write_png(p, &crate::tex::png_rgb(&img.rgb, img.w, img.h), r);
 }
 
-fn write_png(file: &str, p: &Path, png: &[u8], r: &mut BuildResult) {
-    match std::fs::write(p, png) {
+fn write_png(p: &Path, png: &[u8], r: &mut BuildResult) {
+    match crate::write_file(p, png) {
         Ok(()) => r.written.push(p.to_string_lossy().replace('\\', "/")),
         Err(e) => {
             r.ok = false;
-            r.diags.push(format!("{}:1:1: error: cannot write {}: {e} | hint: check the folder", file, p.display()));
+            r.diags.push(crate::cannot_write(p, &e));
         }
     }
 }
@@ -431,7 +433,15 @@ pub fn mesh_scene(scene: &Scene, diags: &mut Vec<Diag>) -> Model {
 
 /// [`mesh_scene`] with a detail multiplier (`--lod`: 1, 0.5, 0.25 ...).
 pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
+    mesh_level(scene, diags, lod, None)
+}
+
+/// [`mesh_scene_lod`] for a coarser level of `first`: people and animals are made from the finished
+/// ones, with their textures and bones.
+pub fn mesh_level(scene: &Scene, diags: &mut Vec<Diag>, lod: f32, first: Option<&Model>) -> Model {
     let st = scene.style;
+    let light = crate::far::lighter(scene, lod);
+    let scene = light.as_ref().unwrap_or(scene);
     let styled;
     let scene = if st == crate::style::Style::Plain {
         scene
@@ -582,8 +592,13 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         }
     }
     // people
+    let share = |full: usize| if lod >= 2.0 { None } else { Some((full as f32 * lod.min(1.0)) as usize) };
+    let budget = share(crate::human::GAME_TRIS);
     for h in &scene.humans {
-        let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
+        if let Some(n) = first.and_then(|f| coarse_figure(f, &h.name, budget?, &mut mats)) {
+            nodes.push(n);
+            continue;
+        }
         let mut warns = Vec::new();
         let dir = Path::new(&*scene.file).parent().map(Path::to_path_buf).unwrap_or_default();
         match store::human(h, &dir, budget, &mut warns) {
@@ -595,9 +610,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                         None => crate::scene::MatBase::Color(pc.color),
                     };
                     let spec = crate::scene::MatSpec { base, rough: Some(pc.rough), ..Default::default() };
-                    let face = if pc.what == "face" { p.tex.clone() } else { None };
+                    // a baked texture of this piece, else the photo face
+                    let baked = p.texs.iter().find(|t| t.0 == pc.what).map(|t| t.1.clone());
+                    let face = baked.or_else(|| p.tex.clone().filter(|_| pc.what == "face"));
                     let key = match &face {
-                        Some(_) => format!("face_{}", h.name),
+                        Some(_) => format!("{}_{}", pc.what, h.name),
                         None => format!("{}_{}", pc.what, spec.key()),
                     };
                     let mi = match mats.iter().position(|m| m.key == key) {
@@ -608,6 +625,9 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                             m.double_sided = pc.double_sided;
                             if face.is_some() {
                                 m.base = [1.0, 1.0, 1.0, 1.0];
+                                // the texture holds the roughness, the factor must not scale it again
+                                m.rough = 1.0;
+                                m.occlusion = false;
                                 m.textured = true;
                                 m.image = face;
                             }
@@ -643,8 +663,12 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         }
     }
     // creatures
+    let budget = share(crate::creature::GAME_TRIS);
     for c in &scene.creatures {
-        let budget = if lod >= 2.0 { None } else { Some((crate::human::GAME_TRIS as f32 * lod.min(1.0)) as usize) };
+        if let Some(n) = first.and_then(|f| coarse_figure(f, &c.name, budget?, &mut mats)) {
+            nodes.push(n);
+            continue;
+        }
         let mut warns = Vec::new();
         match store::creature(c, budget, &mut warns) {
             Ok(cr) => {
@@ -657,6 +681,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
                     };
                     let tex = if pc.what == "body" { cr.tex.clone() } else { None };
                     let key = match &tex {
+                        // every detail level has its own unwrap, so it needs its own texture
+                        Some(_) if lod < 1.0 => format!("creature_{}_{}", c.name, budget.unwrap_or(0)),
                         Some(_) => format!("creature_{}", c.name),
                         None => format!("{}_{}", pc.what, spec.key()),
                     };
@@ -707,6 +733,11 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         Origin::At(p) => -p,
         Origin::Keep => V3::ZERO,
     };
+    // the levels of a figure stand in the same place, on the same bones
+    let shift = match first {
+        Some(f) if nodes.iter().any(|n| n.skin.is_some()) => f.shift,
+        _ => shift,
+    };
     for n in nodes.iter_mut() {
         n.pos += shift;
     }
@@ -728,13 +759,45 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
             format!("model is only {} m big - values are metres (0.45 = 45 cm)", fmt_num(size)),
         ));
     }
+    let mut nature = crate::cine::of_scene(scene);
     let motion = Some(&scene.motion).filter(|m| !m.is_empty()).map(|m| {
         let mut m = m.clone();
-        crate::moves::settle(&mut m, crate::math::Aabb { min: bounds.min - shift, max: bounds.max - shift });
+        let shots = nature.as_mut().map_or(&mut [][..], |n| &mut std::sync::Arc::make_mut(n).shots);
+        crate::moves::settle(&mut m, shots, crate::math::Aabb { min: bounds.min - shift, max: bounds.max - shift });
         std::sync::Arc::new(m)
     });
-    let nature = crate::cine::of_scene(scene);
     Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion, nature }
+}
+
+/// The person or animal `name` of a finished model with at most `budget` triangles.
+fn coarse_figure(first: &Model, name: &str, budget: usize, mats: &mut Vec<Material>) -> Option<Node> {
+    let n = first.nodes.iter().find(|n| n.name == name && n.skin.is_some())?;
+    let skin = n.skin.clone()?;
+    let is = |p: &Prim3, names: &[&str]| names.iter().any(|w| first.mats[p.mat].key.starts_with(w));
+    // from as far as this level is for, nobody sees into the mouth
+    let far = budget * 3 < n.prims.iter().map(|p| p.mesh.tri_count()).sum();
+    let from: Vec<&Prim3> = n.prims.iter().filter(|p| !far || !is(p, &["teeth", "tongue"])).collect();
+    let meshes: Vec<&mesh::Mesh> = from.iter().map(|p| &p.mesh).collect();
+    // the look goes to the face first, hair and horns do with less
+    let face: Vec<bool> = from.iter().map(|p| is(p, &["head", "face", "eye", "creature"])).collect();
+    let head: Vec<bool> = skin.bones.iter().map(|b| b.name == "Head").collect();
+    let care = |k: usize, w: &crate::coarse::Bones| {
+        let on = w.iter().filter(|w| face[k] && head.get(w.0 as usize) == Some(&true)).map(|w| w.1).sum::<f32>();
+        1.0 + 2.0 * on
+    };
+    let coarse = crate::coarse::coarser(&meshes, budget, |pts| skin.weights_for(pts), care);
+    let prims = from.iter().zip(coarse).filter(|(_, m)| !m.idx.is_empty());
+    let prims = prims
+        .map(|(p, mesh)| {
+            let of = &first.mats[p.mat];
+            let mat = mats.iter().position(|m| m.key == of.key).unwrap_or_else(|| {
+                mats.push(of.clone());
+                mats.len() - 1
+            });
+            Prim3 { mat, mesh }
+        })
+        .collect();
+    Some(Node { pos: n.pos - first.shift, prims, skin: Some(skin), ..n.clone() })
 }
 
 /// Longest side of the whole scene (from the primitive bounds of all add-bodies).

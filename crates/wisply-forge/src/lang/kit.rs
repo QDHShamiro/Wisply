@@ -10,6 +10,7 @@ mod house;
 mod roof;
 mod stairs;
 
+pub(super) use fill::own_windows;
 use house::House;
 
 #[derive(Clone, Debug)]
@@ -126,7 +127,7 @@ impl Interp<'_> {
     pub(super) fn opening_stmt(&mut self, l: &Line, kind: &str) -> Res<()> {
         let usage = match kind {
             "door" => "door n 0.9 2.1 at=1.2 fill (side n s e w, width, height; at = offset from the wall centre)",
-            "window" => "window e 1.2 1.0 sill=0.9 rep 3 fill (side, width, height; sill = height above the floor)",
+            "window" => "window e 1.2 1.0 sill=0.9 rep 3 (side, width, height; sill = height above the floor)",
             _ => "opening w 2 2.4 (side, width, height)",
         };
         if self.room.is_none() {
@@ -153,7 +154,9 @@ impl Interp<'_> {
             None => None,
         };
         let mat = |k: &str, d: &str| o.get(k).map_or_else(|| d.into(), |(v, _)| v.clone());
-        let filled = grid.fill || o.contains_key("frame") || o.contains_key("leaf");
+        // a window has a frame and glass, except when the file builds its own
+        let own = kind != "window" || self.own_windows;
+        let filled = !own || grid.fill || o.contains_key("frame") || o.contains_key("leaf");
         let fill = filled.then(|| (mat("frame", "#f4f3ee"), mat("leaf", "oak")));
         if let Some(r) = self.room.as_mut() {
             // without a spacing the row spreads evenly over the wall

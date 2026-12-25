@@ -6095,6 +6095,7 @@ name = "wisply-forge"
 version = "7.1.0"
 dependencies = [
  "boolmesh",
+ "fdeflate",
  "flate2",
  "image",
  "png",

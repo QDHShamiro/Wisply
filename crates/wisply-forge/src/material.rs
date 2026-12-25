@@ -20,6 +20,7 @@ pub enum Kind {
     Leather,
     Skin,
     Leaf,
+    Turf,
     Concrete,
     Brick,
     Tiles,
@@ -36,6 +37,7 @@ pub enum Kind {
     Moss,
     Flat,
     Granite,
+    Pebbles,
     Liquid,
     Sauce,
     Salami,
@@ -96,6 +98,7 @@ pub const PRESETS: &[Preset] = &[
     p("cherry", "reddish cherry wood", Kind::Wood, 0x9a5634, 0x6a3420, 0.5, 0.0, 0.8, 0.1),
     p("mahogany", "deep red-brown mahogany, varnished", Kind::Wood, 0x6a2e1c, 0x401a10, 0.35, 0.0, 0.8, 0.05),
     p("plywood", "plywood sheet", Kind::Wood, 0xd4b48a, 0xb09068, 0.7, 0.0, 1.2, 0.1),
+    p("floorboards", "oak boards 14 cm wide, offset ends", Kind::Wood, 0xb48a5a, 0x8a6238, 0.55, 0.0, 1.96, 0.05),
     p("driftwood", "grey weathered wood", Kind::Wood, 0x9a9488, 0x6a645a, 0.85, 0.0, 0.8, 0.4),
     // metal
     p("steel_brushed", "brushed stainless steel", Kind::Brushed, 0xb8bcc0, 0x8c9094, 0.32, 1.0, 0.5, 0.1),
@@ -130,6 +133,10 @@ pub const PRESETS: &[Preset] = &[
     p("granite", "speckled granite", Kind::Granite, 0x8c8884, 0x2a2826, 0.45, 0.0, 0.6, 0.0),
     p("sandstone", "warm sandstone", Kind::Stone, 0xc8a878, 0x9a7a50, 0.9, 0.0, 1.0, 0.2),
     p("asphalt", "dark asphalt", Kind::Granite, 0x3a3a3c, 0x6a6a68, 0.9, 0.0, 0.5, 0.1),
+    p("soil", "brown earth, a dirt path", Kind::Concrete, 0x4b3a2a, 0x2b2018, 0.95, 0.0, 0.7, 0.1),
+    p("gravel", "grey gravel", Kind::Pebbles, 0xa29a8e, 0x6a5f52, 0.92, 0.0, 0.35, 0.1),
+    p("sand", "pale dry sand", Kind::Concrete, 0xd9c08c, 0xb79a66, 0.95, 0.0, 1.0, 0.0),
+    p("snow", "fresh snow", Kind::Concrete, 0xf1f5f9, 0xd5e0ec, 0.75, 0.0, 1.5, 0.0),
     p("plaster", "white wall plaster", Kind::Concrete, 0xe6e2da, 0xc8c2b8, 0.92, 0.0, 1.2, 0.05),
     // plastic, rubber
     p("plastic", "plastic (colour: plastic(#ffcc00))", Kind::Plastic, 0x9c9c98, 0x8a8a86, 0.45, 0.0, 0.5, 0.0),
@@ -204,6 +211,17 @@ pub const PRESETS: &[Preset] = &[
     p("leaf", "green leaves / foliage", Kind::Leaf, 0x4a7a30, 0x2e5a20, 0.7, 0.0, 0.5, 0.0),
     p("moss", "moss / grass", Kind::Moss, 0x5a7a2a, 0x3a5a1a, 0.95, 0.0, 0.5, 0.0),
     p("grass", "short grass", Kind::Moss, 0x5a8a30, 0x3a6a1e, 0.95, 0.0, 0.4, 0.0),
+    p(
+        "turf",
+        "lawn over large ground, broad lighter and drier patches (terrain)",
+        Kind::Turf,
+        0x66793f,
+        0x4c5e33,
+        0.95,
+        0.0,
+        64.0,
+        0.0,
+    ),
     p("bark", "rough tree bark", Kind::Bark, 0x5a4636, 0x2e231a, 0.95, 0.0, 0.6, 0.0),
     p("dough", "baked dough / bread crust", Kind::Dough, 0xd8a060, 0x9a5a2a, 0.8, 0.0, 0.5, 0.0),
     p("cheese", "melted cheese", Kind::Cheese, 0xf4e0a0, 0xe6b44c, 0.45, 0.0, 0.5, 0.0),
@@ -280,14 +298,22 @@ pub fn group_of(p: &Preset) -> &'static str {
     match p.kind {
         Kind::Wood => "wood",
         Kind::Brushed | Kind::Rusty | Kind::Metal => "metal",
-        Kind::Concrete | Kind::Brick | Kind::Marble | Kind::Stone | Kind::Granite => "stone/concrete/brick",
+        Kind::Concrete | Kind::Brick | Kind::Marble | Kind::Stone | Kind::Granite | Kind::Pebbles => {
+            "stone/concrete/brick"
+        }
         Kind::Plastic | Kind::Rubber => "plastic/rubber",
         Kind::Wool | Kind::Linen | Kind::Pinstripe | Kind::Plaid | Kind::Leather => "fabric/leather",
         Kind::Tiles | Kind::Ceramic => "ceramics/tiles",
         Kind::Glass | Kind::Liquid => "glass/liquid",
-        Kind::Skin | Kind::Leaf | Kind::Moss | Kind::Bark | Kind::Dough | Kind::Cheese | Kind::Sauce | Kind::Salami => {
-            "food/organic"
-        }
+        Kind::Skin
+        | Kind::Leaf
+        | Kind::Moss
+        | Kind::Turf
+        | Kind::Bark
+        | Kind::Dough
+        | Kind::Cheese
+        | Kind::Sauce
+        | Kind::Salami => "food/organic",
         Kind::Cardboard | Kind::Paper => "paper/cardboard",
         Kind::Chipped | Kind::Paint | Kind::Flakes | Kind::Flat => "paint/lacquer",
         Kind::Neon | Kind::Screen | Kind::ScreenOn | Kind::Glow => "light/neon/screen",
@@ -369,6 +395,9 @@ pub fn mat_synonym(w: &str) -> Option<&'static str> {
         "bone_white" | "ivory" => "bone",
         "wall" | "cement" => "concrete",
         "rock" => "stone",
+        "dirt" | "earth" | "mud" | "humus" => "soil",
+        "pebbles" | "pebble" | "grit" => "gravel",
+        "desert" | "beach" | "dune" => "sand",
         "tile" | "tiles" => "tiles_white",
         "pottery" | "clay" => "terracotta",
         "cardboard_box" | "carton" => "cardboard",
@@ -387,6 +416,21 @@ pub fn mat_synonym(w: &str) -> Option<&'static str> {
         "window" => "glass",
         "frosted" => "glass_frosted",
         "plastic_matte" => "plastic",
+        "teak" | "cedar" | "redwood" => "mahogany",
+        "maple" | "beech" | "ash" | "bamboo" | "wicker" | "rattan" | "straw" => "birch",
+        "ebony" => "walnut",
+        "mdf" | "chipboard" | "particleboard" | "veneer" => "plywood",
+        "tin" | "zinc" | "nickel" | "titanium" | "galvanized" | "galvanised" => "aluminum",
+        "cast_iron" | "wrought_iron" | "castiron" => "iron",
+        "foam" | "sponge" | "neoprene" => "rubber",
+        "suede" | "nubuck" => "leather",
+        "satin" | "silk" | "corduroy" => "velvet",
+        "burlap" | "jute" | "rope" | "hemp" | "twine" | "sack" => "canvas",
+        "slate" | "basalt" => "granite",
+        "limestone" | "travertine" => "sandstone",
+        "stucco" | "mortar" | "drywall" => "plaster",
+        "acrylic" | "plexiglass" | "crystal" => "glass",
+        "parchment" => "paper_old",
         "porcelain_white" | "china" => "porcelain",
         _ => return None,
     })
@@ -487,6 +531,10 @@ pub fn lookup(name: &str) -> Option<(&'static str, Option<[f32; 3]>, bool)> {
         if let Some(bp) = words.iter().rev().find_map(|w| preset(w).map(|p| p.name).or_else(|| mat_synonym(w))) {
             return Some((bp, col, true));
         }
+        // `reflective_white`: the colour is what counts
+        if let Some(c) = col {
+            return Some(("plastic", Some(c), false));
+        }
     }
     None
 }
@@ -522,6 +570,27 @@ pub struct Material {
     pub double_sided: bool,
     /// a ready texture (face, coat) used instead of a generated one
     pub image: Option<crate::tex::Tex>,
+    /// false: the texture's occlusion stays out of GLB (a baked texture of one piece)
+    pub occlusion: bool,
+}
+
+impl Material {
+    /// Hair cards: where their texture is under half alpha there is nothing (glTF alphaMode MASK).
+    pub fn cutout(&self) -> bool {
+        self.key.starts_with("hair_") && self.image.as_ref().is_some_and(|t| t.alpha)
+    }
+
+    /// Is the point `uv` of a cut-out material a hole?
+    pub fn hole(&self, uv: [f32; 2]) -> bool {
+        match &self.image {
+            Some(t) if self.cutout() => {
+                let n = t.size;
+                let cell = |f: f32| ((f - f.floor()) * n as f32) as usize % n;
+                t.px().base[(cell(-uv[1]) * n + cell(uv[0])) * 4 + 3] < 128
+            }
+            _ => false,
+        }
+    }
 }
 
 pub fn resolve(spec: &MatSpec) -> Material {
@@ -543,6 +612,7 @@ pub fn resolve(spec: &MatSpec) -> Material {
                 textured: false,
                 double_sided: false,
                 image: None,
+                occlusion: true,
             }
         }
         MatBase::Custom { .. } => Material {
@@ -557,6 +627,7 @@ pub fn resolve(spec: &MatSpec) -> Material {
             textured: true,
             double_sided: false,
             image: None,
+            occlusion: true,
         },
         MatBase::Preset { name, color } => {
             let p = preset(name).or_else(|| preset("plastic")).unwrap_or(&PRESETS[0]);
@@ -583,6 +654,7 @@ pub fn resolve(spec: &MatSpec) -> Material {
                 textured: true,
                 double_sided: p.kind == Kind::Glass,
                 image: None,
+                occlusion: true,
             }
         }
     }
@@ -602,6 +674,15 @@ mod tests {
     fn material_words() {
         let l = |w: &str| lookup(w).map(|x| x.0);
         assert_eq!(l("wood"), Some("oak"));
+        for (w, m) in [
+            ("tin", "aluminum"),
+            ("dark_bamboo", "birch"),
+            ("black_foam", "rubber"),
+            ("cast_iron", "iron"),
+            ("rope", "canvas"),
+        ] {
+            assert_eq!(l(w), Some(m), "{w}");
+        }
         assert_eq!(l("water"), Some("water"));
         assert_eq!(l("tire"), Some("rubber"));
         assert_eq!(l("metal"), Some("steel_brushed"));

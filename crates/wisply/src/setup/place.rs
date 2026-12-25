@@ -15,6 +15,8 @@ pub const MAIN: &str = "wisply";
 pub const ALIAS: &str = "lighting";
 pub const FULL: &str = "wisply-full";
 pub const EXES: &[&str] = &[MAIN, FULL, "wisply-ui", "wisply-task", "wisply-browser", "wisply-forge"];
+/// The body shapes the 3D engine builds people from. They lie next to the programs.
+pub const BODY: &str = "human.bin";
 const SOURCE_DEPTH: usize = 4;
 const REFERENCES: &str = "references";
 const ASIDE: usize = 9;
@@ -178,9 +180,19 @@ pub fn copy_exes(home: &Path) -> io::Result<(PathBuf, bool)> {
             daemon_new |= matches!(*stem, MAIN | FULL);
         }
     }
+    copy_body(&from, source_root().as_deref(), &bin)?;
     let thin = from.join(exe_name(MAIN));
     replace(if thin.is_file() { &thin } else { &me }, &bin.join(exe_name(ALIAS)))?;
     Ok((dst, daemon_new))
+}
+
+/// A release has the body shapes next to its programs, a build from source in the folder of the engine.
+fn copy_body(from: &Path, root: Option<&Path>, bin: &Path) -> io::Result<bool> {
+    let source = root.map(|r| r.join("crates").join("wisply-forge").join("assets").join(BODY));
+    match [Some(from.join(BODY)), source].into_iter().flatten().find(|p| p.is_file()) {
+        Some(src) => replace(&src, &bin.join(BODY)),
+        None => Ok(false),
+    }
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -356,6 +368,25 @@ mod tests {
         assert!(!perms.contains(&json!("debugger")) && perms.contains(&json!("nativeMessaging")));
         assert!(["webRequest", "webRequestBlocking", "<all_urls>"].iter().all(|p| perms.contains(&json!(p))));
         assert!(fox.get("host_permissions").is_none());
+    }
+
+    #[test]
+    fn the_body_shapes_come_from_the_release_first_and_from_the_source_else() {
+        let dir = std::env::temp_dir().join(format!("wisply-body-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (from, root, bin) = (dir.join("release"), dir.join("source"), dir.join("bin"));
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        assert!(!copy_body(&from, Some(&root), &bin).unwrap(), "nothing to copy is no error");
+        write_if_changed(&root.join("crates/wisply-forge/assets").join(BODY), b"source").unwrap();
+        assert!(copy_body(&from, Some(&root), &bin).unwrap());
+        assert_eq!(fs::read(bin.join(BODY)).unwrap(), b"source");
+        fs::write(from.join(BODY), b"release").unwrap();
+        assert!(copy_body(&from, Some(&root), &bin).unwrap());
+        assert_eq!(fs::read(bin.join(BODY)).unwrap(), b"release");
+        assert_eq!(fs::read(bin.join(BODY).with_extension("old")).unwrap(), b"source");
+        assert!(!copy_body(&from, None, &bin).unwrap(), "the same file is not written again");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

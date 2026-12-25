@@ -1,0 +1,8 @@
+# six people: builds, proportions, poses and moods
+model people
+human man at=-3,0,0 height=1.82 sex=male build=athletic beard=stubble top=shirt:#5b7fa6 bottom=jeans:#2f4560 shoes=sneaker:#e8e8e8 pose=stand
+human woman at=-1.8,0,0 height=1.68 sex=female build=curvy hair=long:#8a5a30 top=jacket:#8a2f3a bottom=pants:#22262e shoes=boot mood=smile pose=cross
+human grandpa at=-0.6,0,0 height=1.66 sex=male age=78 build=heavy hair=short:#c9c9c9 top=longsleeve:#6b6a4a:knit bottom=pants:#4a3c30 glasses=clear pose=point
+human pupil at=0.6,0,0 height=1.30 sex=female age=8 hair=ponytail:#4a2e18 top=longsleeve:#d8a020 bottom=jeans bag=#2a5aa0 shoes=sneaker:#c03a3a mood=smile pose=wave
+human dancer at=1.8,0,0 height=1.72 sex=female african=1 skin=#6a4232 hair=curly:#14100e build=slim top=tshirt:#e8e4d8 bottom=longskirt:#1f6a62 shoes=flat pose=walk
+human clerk at=3,0,0 height=1.80 sex=male age=46 shoulders=0.5 top=jacket:#22283a tie=#7a1f2a collar=#f2f2f2 cuffs=#f2f2f2 bottom=pants:#22283a belt=#17120e shoes=dress mood=surprised pose=sit

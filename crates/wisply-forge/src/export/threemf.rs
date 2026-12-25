@@ -48,7 +48,7 @@ pub fn model_xml(model: &Model) -> String {
     let mut ids = Vec::new();
     for (ni, n) in model.nodes.iter().enumerate() {
         let prims = model.prims(ni);
-        if prims.is_empty() {
+        if prims.is_empty() || super::game_only(&n.name) {
             continue;
         }
         let id = ni + 2;
@@ -57,7 +57,7 @@ pub fn model_xml(model: &Model) -> String {
         let _ = writeln!(
             x,
             "  <object id=\"{id}\" name=\"{}\" type=\"model\" pid=\"1\" pindex=\"{first}\">\n   <mesh>\n    <vertices>",
-            xml_esc(&n.name)
+            xml_esc(super::plain_name(&n.name))
         );
         for p in prims.iter() {
             for q in &p.mesh.pos {

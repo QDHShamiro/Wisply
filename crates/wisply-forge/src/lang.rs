@@ -31,7 +31,8 @@ struct Def {
 
 const KEYWORDS: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
-    "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph", "creature",
+    "mat", "pivot", "part", "model", "let", "def", "end", "use", "origin", "photo", "human", "morph", "creature", "on",
+    "under",
 ];
 /// Settings of a body: `sweep ".." path ".." smooth mat=brass` ends the options of the shape.
 const MOD_KEYS: &[&str] = &[
@@ -202,7 +203,7 @@ const PROFILE_WORDS: &[&str] = &["rect", "circle", "rounded", "ngon", "star", "b
 /// Modifiers that may stand before the shape on a body line.
 const MOD_FIRST: &[&str] = &[
     "at", "rot", "rotx", "roty", "rotz", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring",
-    "mat",
+    "mat", "on", "under",
 ];
 
 /// Words after which `name(a, b, c)` is split into separate values.
@@ -285,7 +286,7 @@ fn split_commas(toks: Vec<Tok>) -> Vec<Tok> {
 fn canon_toks(toks: &mut [Tok], own: &HashSet<String>) {
     for i in 0..toks.len() {
         let prev = if i > 0 { toks[i - 1].s.to_ascii_lowercase() } else { String::new() };
-        if matches!(prev.as_str(), "let" | "def" | "set" | "part" | "model") {
+        if matches!(prev.as_str(), "let" | "def" | "set" | "part" | "model" | "on" | "under") {
             continue;
         }
         if toks.get(i + 1).is_some_and(|t| t.s == "=") {
@@ -322,6 +323,57 @@ fn canon_toks(toks: &mut [Tok], own: &HashSet<String>) {
     }
 }
 
+/// Lines that open a block of bodies.
+fn opens_block(l: &Line) -> bool {
+    matches!(l.toks[0].s.to_ascii_lowercase().as_str(), "part" | "def" | "model")
+}
+
+/// Can modifiers be written behind this line?
+fn takes_modifiers(l: &Line) -> bool {
+    !flow::is_line(&l.toks)
+        && !matches!(
+            l.toks[0].s.to_ascii_lowercase().as_str(),
+            "let"
+                | "set"
+                | "def"
+                | "use"
+                | "model"
+                | "origin"
+                | "end"
+                | "style"
+                | "photo"
+                | "human"
+                | "morph"
+                | "env"
+                | "creature"
+                | "joint"
+                | "camera"
+        )
+}
+
+/// A remark in words between the lines of a model (`Note: the lid is only roughly placed.`). It is read like a
+/// comment.
+pub(crate) fn is_prose(line: &str) -> bool {
+    let line = line.trim().trim_start_matches(['-', '*', '>', ' ']);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some(first) = words.first() else { return false };
+    let known = |w: &str| {
+        let w = w.trim_end_matches(':').to_ascii_lowercase();
+        is_keyword(&w) || PRIM_NAMES.contains(&w.as_str()) || PROFILE_WORDS.contains(&w.as_str())
+    };
+    let plain = |w: &&&str| {
+        let w = w.trim_matches(|c: char| c.is_ascii_punctuation());
+        w.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '\u{2019}')) && !w.is_empty()
+    };
+    let label = first.ends_with(':') && first.len() > 1;
+    let sentence = line.ends_with(['.', '!', '?', ':', ';']);
+    !known(first)
+        && !words.get(1).is_some_and(|w| label && known(w))
+        && words.len() >= if label { 3 } else { 5 }
+        && words.iter().filter(plain).count() * 5 >= words.len() * 3
+        && (label || sentence)
+}
+
 fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     // `def pipe(r)`: from then on `pipe` is the own shape, not another word for `tube`
@@ -333,7 +385,7 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
     for (n, raw) in text.lines().enumerate() {
         let body = strip_comment(raw);
         // a markdown code fence around pasted model text is not part of the model
-        if body.trim().is_empty() || body.trim_start().starts_with("```") {
+        if body.trim().is_empty() || body.trim_start().starts_with("```") || is_prose(body) {
             continue;
         }
         let indent = body.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
@@ -369,29 +421,21 @@ fn lines_of(file: &Arc<str>, text: &str) -> Vec<Line> {
         if MOD_FIRST.contains(&lead.as_str())
             && !has_shape
             && let Some(prev) = out.last_mut()
-            && !flow::is_line(&prev.toks)
-            && !matches!(
-                prev.toks[0].s.to_ascii_lowercase().as_str(),
-                "let"
-                    | "set"
-                    | "def"
-                    | "use"
-                    | "model"
-                    | "origin"
-                    | "end"
-                    | "style"
-                    | "photo"
-                    | "human"
-                    | "morph"
-                    | "env"
-                    | "creature"
-                    | "joint"
-                    | "camera"
-            )
+            && takes_modifiers(prev)
         {
-            // in front of a `for` behind that line
-            let end = flow::tail(prev).unwrap_or(prev.toks.len());
-            prev.toks.splice(end..end, toks);
+            // `mirror x` on the level of the bodies speaks of all of them, further in only of the last one
+            let whole = lead == "mirror" && indent <= prev.indent && !opens_block(prev);
+            let from = if whole {
+                let above = |l: &Line| l.indent < indent || opens_block(l) || !Arc::ptr_eq(&l.file, file);
+                out.iter().rposition(above).map_or(0, |k| k + 1)
+            } else {
+                out.len() - 1
+            };
+            for l in out[from..].iter_mut().filter(|l| takes_modifiers(l)) {
+                // in front of a `for` behind that line
+                let end = flow::tail(l).unwrap_or(l.toks.len());
+                l.toks.splice(end..end, toks.iter().cloned());
+            }
             continue;
         }
         out.push(Line { no: n as u32 + 1, indent, toks, file: file.clone() });
@@ -420,11 +464,19 @@ struct Mods {
     pivot: Option<V3>,
     parent: Option<String>,
     detail: Option<Detail>,
+    /// `on 0.7`, `under shelf`
+    on: Option<stand::Stand>,
+    /// `axis=x`, and the turn it means for the shape of this line
+    axis: Option<u8>,
+    lay: Option<Xf>,
 }
 
 impl Mods {
     fn copies(&self) -> Vec<Xf> {
-        let s = Xf::scale(self.scale.unwrap_or(v3(1.0, 1.0, 1.0)));
+        let mut s = Xf::scale(self.scale.unwrap_or(v3(1.0, 1.0, 1.0)));
+        if let Some(lay) = &self.lay {
+            s = lay.then(&s);
+        }
         let rs = Xf::rot_xyz(self.rot).then(&s);
         let mut base: Vec<Xf> = match self.ring {
             Some((n, r, axis)) => (0..n.max(1))
@@ -463,6 +515,31 @@ impl Mods {
         }
         base
     }
+    /// The mirror axes that would only lay the body onto itself: it stands in the middle and both
+    /// of its halves are the same.
+    fn own_halves(&self, prim: &Prim) -> u8 {
+        if self.rot != V3::ZERO || self.ring.is_some() {
+            return 0;
+        }
+        let round = self.seg.is_none_or(|n| n % 4 == 0);
+        let same = match prim {
+            Prim::Box { .. } => 0b111,
+            Prim::Sphere { .. } | Prim::Capsule { .. } | Prim::Tube { .. } | Prim::Cyl { .. } if round => 0b111,
+            Prim::Torus { .. } if round => 0b111,
+            Prim::Cone { .. } if round => 0b101,
+            Prim::Ext { .. } => 0b100,
+            _ => 0,
+        };
+        // a body laid along another axis has its halves there
+        let same = match (self.axis, prim) {
+            (Some(k), Prim::Ext { .. }) => 1 << k,
+            (Some(k), Prim::Cone { .. }) => same.min(0b111 & !(1 << k)),
+            _ => same,
+        };
+        let same = if self.taper.is_some() { same & 0b101 } else { same };
+        let shift = self.rep.map_or(V3::ZERO, |r| r.1);
+        (0..3).filter(|&k| self.at[k] == 0.0 && shift[k] == 0.0).fold(0, |m, k| m | 1 << k) & same
+    }
     fn is_transform(&self) -> bool {
         self.at != V3::ZERO
             || self.rot != V3::ZERO
@@ -500,6 +577,8 @@ fn merge_mods(m: &mut Mods, r: Mods) {
     m.pivot = r.pivot.or(m.pivot);
     m.parent = r.parent.or(m.parent.take());
     m.detail = r.detail.or(m.detail);
+    m.on = r.on.or(m.on.take());
+    m.axis = r.axis.or(m.axis);
 }
 
 fn cross(outer: &[Xf], inner: &[Xf]) -> Vec<Xf> {
@@ -520,6 +599,7 @@ mod motion;
 mod nature;
 mod outlines;
 mod place;
+mod stand;
 
 struct Frame {
     copies: Vec<Xf>,
@@ -546,6 +626,7 @@ struct Interp<'a> {
     more_prims: Vec<Prim>,
     /// `room` waiting for its `door` / `window` lines (built at the next room or the end)
     room: Option<kit::RoomSpec>,
+    own_windows: bool,
     city: city::City,
     /// used models (`use "chair" at 1 0 0`) and the files on the way to this one
     models: HashMap<String, Arc<place::Used>>,
@@ -553,6 +634,12 @@ struct Interp<'a> {
     nest: place::Nest,
     /// `joint` lines, joined to their parts at the end
     joints: Vec<crate::motion::Line>,
+    /// parts made by each call of a `def` and each place of a used model
+    calls: crate::joints::Groups,
+    /// parts named by the `joint` lines, known before anything runs
+    jointed: HashSet<String>,
+    /// the `def` whose shapes make a part of their own
+    def_part: Option<String>,
     explode: Option<crate::moves::Explode>,
     /// limits of `for`/`if`
     flow: flow::Flow,
@@ -641,11 +728,15 @@ fn parse_in(
         part_defaults: (0.0, 0.0, None),
         more_prims: Vec::new(),
         room: None,
+        own_windows: false,
         city: Default::default(),
         models: HashMap::new(),
         groups: HashMap::new(),
         nest,
         joints: Vec::new(),
+        calls: Vec::new(),
+        jointed: HashSet::new(),
+        def_part: None,
         explode: None,
         flow: Default::default(),
         near_parents: Vec::new(),
@@ -657,6 +748,9 @@ fn parse_in(
     it.scopes[0].insert("seed".into(), seed as f64);
     it.scopes[0].insert("__seed".into(), seed as f64);
     let lines = lines_of(&file_rc, text);
+    it.own_windows = kit::own_windows(&lines);
+    let joint = |l: &&Line| l.toks.first().is_some_and(|t| t.s == "joint");
+    it.jointed = lines.iter().filter(joint).filter_map(|l| l.toks.get(1)).map(|t| t.s.clone()).collect();
     it.run(&lines);
     it.finish();
     Parsed { scene: it.scene, diags: it.diags }
@@ -681,7 +775,11 @@ impl Interp<'_> {
     }
 
     fn warn(&mut self, l: &Line, msg: impl Into<String>) {
-        let d = Diag::warn(&l.file, l.no, msg);
+        self.warn_fix(l, msg, "");
+    }
+    fn warn_fix(&mut self, l: &Line, msg: impl Into<String>, fix: &str) {
+        let mut d = Diag::warn(&l.file, l.no, msg);
+        d.hint = fix.to_string();
         let said = |o: &Diag| o.line == d.line && o.msg == d.msg && o.file == d.file;
         if self.diags.iter().filter(|d| !d.is_error()).count() < 50 && !self.diags.iter().any(said) {
             self.diags.push(d);
@@ -983,20 +1081,25 @@ impl Interp<'_> {
         self.assign(l, name_tok, &name, val)
     }
 
+    /// The text of `let NAME = words`; `$NAME`, as other languages write it, means the same.
+    fn word(&self, name: &str) -> Option<&String> {
+        self.words.get(name).or_else(|| self.words.get(name.strip_prefix('$')?))
+    }
+
     /// Replace word variables: `mat=skin` / `mat skin` / `tint=c` take the text of `let skin = ...`.
     fn subst_words(&self, l: &Line) -> Line {
         let mut out = l.clone();
         out.toks.clear();
         for (k, t) in l.toks.iter().enumerate() {
-            if let Some(v) = self.words.get(&t.s).filter(|v| v.starts_with('"')) {
+            if let Some(v) = self.word(&t.s).filter(|v| v.starts_with('"')) {
                 // a text stands only where a text belongs: `part body` stays the part called body
                 let takes = ["ext", "lathe", "sweep", "path", "text", "cable", "mesh", "mat"];
                 let here = k > 0 && takes.contains(&l.toks[k - 1].s.as_str());
                 out.toks.push(if here { Tok { s: v.clone(), col: t.col } } else { t.clone() });
-            } else if let Some(v) = self.words.get(&t.s) {
+            } else if let Some(v) = self.word(&t.s) {
                 out.toks.extend(v.split_whitespace().map(|w| Tok { s: w.to_string(), col: t.col }));
             } else if let Some(p) = t.s.find('=')
-                && let Some(v) = self.words.get(&t.s[p + 1..])
+                && let Some(v) = self.word(&t.s[p + 1..])
             {
                 // mat=wood with `let wood = oak tint=#a06030` -> mat=oak tint=#a06030
                 for (i, w) in v.split_whitespace().enumerate() {
@@ -1110,6 +1213,7 @@ impl Interp<'_> {
         } else {
             h.name = format!("person{}", self.scene.humans.len() + 1);
         }
+        let mut legwear = false;
         for t in rest.iter().cloned() {
             let (k, v) = match t.s.split_once('=') {
                 Some((k, v)) => (k.to_ascii_lowercase(), v.to_string()),
@@ -1162,7 +1266,7 @@ impl Interp<'_> {
                 "african" => h.mix[0] = num(self, &v)?,
                 "asian" => h.mix[1] = num(self, &v)?,
                 "caucasian" | "european" => h.mix[2] = num(self, &v)?,
-                "skin" => h.skin = col(self, &v, h.skin),
+                "skin" => (h.skin, h.skin_set) = (col(self, &v, h.skin), true),
                 "eyes" => h.eyes_col = col(self, &v, h.eyes_col),
                 "shoes" | "shoe" => kind_col(self, &v, SHOES, &mut h.shoes, &mut h.shoes_col),
                 "necklace" | "chain" => {
@@ -1183,6 +1287,7 @@ impl Interp<'_> {
                     kind_col(self, &v, TOPS, &mut h.top, &mut h.top_col)
                 }
                 "bottom" => {
+                    legwear = true;
                     let (v, p) = pat_of(&v);
                     h.bottom_pat = p.unwrap_or_default();
                     kind_col(self, &v, BOTTOMS, &mut h.bottom, &mut h.bottom_col)
@@ -1218,14 +1323,23 @@ impl Interp<'_> {
                 "tpose" => h.arms = 0.0,
                 "apose" => h.arms = 45.0,
                 "relaxed" => h.arms = 75.0,
+                k if crate::human::shape::OPTIONS.contains(&k) => {
+                    if let Err(e) = crate::human::shape::option(&mut h, k, &v) {
+                        self.warn(l, e);
+                    }
+                }
                 _ => self.warn(
                     l,
                     format!(
-                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= necklace= bow= bag= arms= at= turn= face=)",
+                        "human option '{}' unknown, ignored (height= sex= age= muscle= weight= skin= hair= top= bottom= shoes= eyes= beard= hat= glasses= inner= tie= collar= cuffs= belt= necklace= bow= bag= arms= at= turn= face= build= shoulders= waist= hips= chest= leglength= pose= mood=)",
                         t.s
                     ),
                 ),
             }
+        }
+        // a dress alone is worn over bare legs, not over the trousers everyone else gets
+        if h.top == "dress" && !legwear {
+            (h.bottom, h.bottom_col, h.bottom_pat) = ("skirt".into(), h.top_col, h.top_pat.clone());
         }
         self.scene.humans.push(h);
         Ok(())
@@ -1235,10 +1349,32 @@ impl Interp<'_> {
     /// pattern=scales|stripes|spots|plain|coat|patches|saddle[:#mark] horns=0.6 crest=0.5 wings[=1] mane=#222
     /// legs=2|4 neck=1 tail=1 leg=1 bulk=1 snout=1 jaw=1 eyes=#d6a020 hornc=#ddd at=x,y,z turn=0`
     fn creature_stmt(&mut self, l: &Line) -> Res<()> {
-        use crate::creature::{CreatureSpec, KINDS, PATTERNS, kind_of};
+        use crate::creature::{CreatureSpec, KINDS, PATTERNS, breeds, kind_of};
         let mut c = CreatureSpec { line: l.no as usize, name: String::new(), ..Default::default() };
         let mut kind_set = false;
-        for t in l.toks[1..].iter().cloned() {
+        let mut word = None;
+        let said = |keys: &[&str]| {
+            l.toks[1..]
+                .iter()
+                .any(|t| t.s.split_once('=').is_some_and(|(k, _)| keys.contains(&k.to_ascii_lowercase().as_str())))
+        };
+        // `creature lion`: what the breed says first, so the line itself has the last word
+        let kinds: Vec<&str> = (l.toks[1..].iter())
+            .map(|t| t.s.strip_prefix("kind=").or(t.s.strip_prefix("type=")).unwrap_or(&t.s))
+            .filter(|w| kind_of(w).is_some())
+            .collect();
+        let breed = kinds.get(1).or(kinds.first()).and_then(|w| breeds::breed_of(w));
+        if let Some(b) = breed {
+            c.breed = *b;
+        }
+        // another colour takes its own belly
+        let own_colour = said(&["color", "colour", "skin", "base"]);
+        let preset = breed
+            .map_or("", |b| b.line)
+            .split(' ')
+            .filter(|o| !o.is_empty() && !(own_colour && o.starts_with("belly=")));
+        let preset: Vec<Tok> = preset.map(|o| Tok { s: o.to_string(), col: l.toks[0].col }).collect();
+        for t in preset.iter().chain(&l.toks[1..]).cloned() {
             let (k, v) = match t.s.split_once('=') {
                 Some((k, v)) => (k.to_ascii_lowercase(), v.to_string()),
                 None => (t.s.to_ascii_lowercase(), String::new()),
@@ -1255,6 +1391,12 @@ impl Interp<'_> {
                 _ if v.is_empty() && kind_of(&k).is_some() && !kind_set => {
                     c.kind = kind_of(&k).unwrap_or("trex").to_string();
                     kind_set = true;
+                    word = Some(t.s.clone());
+                }
+                // `creature mare horse`: the name comes first, also when it is a word for a kind itself
+                _ if v.is_empty() && kind_of(&k).is_some() && c.name.is_empty() && word.is_some() => {
+                    c.kind = kind_of(&k).unwrap_or("trex").to_string();
+                    c.name = word.take().unwrap_or_default();
                 }
                 "kind" | "type" => match kind_of(&v) {
                     Some(x) => {
@@ -1340,8 +1482,22 @@ impl Interp<'_> {
                 ),
             }
         }
+        // a lion that came out as a T-Rex would pass for a finished model
+        if !kind_set && let Some(t) = l.toks.get(1).filter(|t| !t.s.contains('=')) {
+            let known = || KINDS.into_iter().chain(breeds::BREEDS.iter().flat_map(|b| b.names.iter().copied()));
+            let near = nearest(&t.s.to_ascii_lowercase(), known());
+            let hint = match near {
+                Some(n) => format!("creature {n}"),
+                None => {
+                    format!("creature {}1 dog length=1.2 bulk=1.2 (the closest kind), or build it from shapes", t.s)
+                }
+            };
+            let all: Vec<&str> = KINDS.into_iter().chain(breeds::BREEDS.iter().map(|b| b.names[0])).collect();
+            return Err(self.err(l, t, format!("there is no creature '{}', only {}", t.s, all.join(" ")), hint));
+        }
         if c.name.is_empty() {
-            c.name = format!("{}{}", c.kind, self.scene.creatures.len() + 1);
+            let kind = breed.map_or(c.kind.as_str(), |b| b.names[0]);
+            c.name = format!("{kind}{}", self.scene.creatures.len() + 1);
         }
         self.scene.creatures.push(c);
         Ok(())
@@ -1463,13 +1619,21 @@ impl Interp<'_> {
         if name.contains('=') || is_keyword(&name) && l.toks.get(2).is_some_and(number) {
             return Err(self.err(l, name_tok, "part needs a name first", "part seat mat=oak"));
         }
-        let mods = self.mods(l, 2, true)?;
+        let mut mods = self.mods(l, 2, true)?;
         self.part_defaults = (mods.round, mods.bevel, mods.seg);
-        name = self.part_name(l, name)?;
+        let meant = self.flow.meant(&name);
+        if meant != name {
+            let note = format!("{} part {name} is called {meant}, copies are numbered", l.no);
+            if !self.scene.motion.said.contains(&note) {
+                self.scene.motion.said.push(note);
+            }
+        }
+        name = self.part_name(l, meant)?;
         let mut mat =
             mods.mat.clone().or_else(|| self.frames.iter().rev().find_map(|f| f.mat.clone())).unwrap_or_default();
         self.apply_mat_params(l, &mut mat, &mods.mat_params)?;
         let outer_frames: Vec<Xf> = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
+        self.stand_group(l, &mut mods, &outer_frames);
         self.part_outer = if mods.is_transform() { cross(&outer_frames, &mods.copies()) } else { outer_frames };
         // `parent=axle` in a def that is called twice means the axle of this call
         if let Some(p) = mods.parent.as_deref().filter(|_| self.depth > 0) {
@@ -1562,7 +1726,8 @@ impl Interp<'_> {
         {
             let shape_at = (k + 1..l.toks.len()).find(|&j| {
                 let w = l.toks[j].s.split('(').next().unwrap_or("").to_ascii_lowercase();
-                PRIM_NAMES.contains(&w.as_str()) || self.defs.contains_key(&l.toks[j].s)
+                let place = matches!(l.toks[j - 1].s.as_str(), "on" | "under");
+                !place && (PRIM_NAMES.contains(&w.as_str()) || self.defs.contains_key(&l.toks[j].s))
             });
             if let Some(j) = shape_at {
                 let mut l2 = l.clone();
@@ -1661,14 +1826,20 @@ impl Interp<'_> {
         let (prim, next) = match self.prim(l, &prim_name, k + 1) {
             // a zero-size placeholder (`- box 0 0 0`) adds nothing: skip it instead of failing the model
             Err(e) if e.msg.contains("must be > 0") => {
-                self.warn(l, format!("{}, line skipped", e.msg));
+                let values = || l.toks[k + 1..].iter().map_while(|t| t.s.parse::<f32>().ok());
+                if values().count() == 0 || values().any(|v| v != 0.0) {
+                    self.warn(l, format!("{}, line skipped", e.msg));
+                }
                 return Ok(());
             }
             r => r?,
         };
         let mods = self.mods(l, next, false)?;
         if self.cur.is_none() {
-            let name = self.scene.name.clone();
+            let name = match self.def_part.clone() {
+                Some(def) => self.part_name(l, def)?,
+                None => self.scene.name.clone(),
+            };
             self.scene.parts.push(Part {
                 name,
                 parent: None,
@@ -1695,7 +1866,16 @@ impl Interp<'_> {
             mods.bevel = self.part_defaults.1;
         }
         mods.seg = mods.seg.or(self.part_defaults.2);
+        if let Some(k) = mods.axis {
+            mods.lay = stand::lay(&prim, prim_name == "text", k);
+            if mods.lay.is_none() {
+                mods.axis = None;
+                self.warn(l, "axis= is for round shapes and outlines; ignored here");
+            }
+        }
+        mods.mirror &= !mods.own_halves(&prim);
         let mut copies = mods.copies();
+        self.stand_body(&mods, &prim, &mut copies);
         copies = cross(&self.part_outer, &copies);
         self.flow_cost(l, copies.len())?;
         let cur = self.cur.unwrap_or(0);
@@ -1767,7 +1947,9 @@ impl Interp<'_> {
                 format!("{} {}", t.s.split('(').next().unwrap_or(""), vec!["0.1"; def.params.len()].join(" ")),
             ));
         }
-        let mods = self.mods(l, k, false)?;
+        let mut mods = self.mods(l, k, false)?;
+        let outer = self.part_outer.clone();
+        self.stand_group(l, &mut mods, &outer);
         if op != Op::Add {
             return Err(self.err(l, t, "cannot subtract a def call", "write the - line inside the def"));
         }
@@ -1789,10 +1971,30 @@ impl Interp<'_> {
         let frame_copies = self.frames.last().map(|f| f.copies.clone()).unwrap_or_default();
         self.part_outer = cross(&before_outer, &frame_copies);
         let cur_before = self.cur;
+        let made = self.scene.parts.len();
+        // shapes without a `part` line are a thing of their own when no part is open or a joint names the def
+        let name = t.s.split('(').next().unwrap_or_default().to_string();
+        let plain = def.lines.iter().all(|l| {
+            let w = l.toks.first().map_or("", |t| t.s.as_str());
+            w != "part" && w != "use" && !self.defs.contains_key(w)
+        });
+        let adds = def.lines.iter().find_map(|l| l.toks.first()).is_some_and(|t| t.s != "-" && t.s != "&");
+        let own = plain && adds && (cur_before.is_none() || self.jointed.contains(&name));
+        let kept = (own.then(|| self.cur.take()), self.def_part.take());
+        self.def_part = own.then(|| name.clone());
+        let from = std::mem::replace(&mut self.flow.from, made);
         self.run(&def.lines);
+        self.flow.from = from;
         self.flush_own_room();
+        if let Some(cur) = kept.0 {
+            self.cur = cur;
+        }
+        self.def_part = kept.1;
         if self.cur == cur_before {
             self.part_outer = before_outer;
+        }
+        if self.scene.parts.len() > made && self.calls.len() < 2000 {
+            self.calls.push((name, self.scene.parts[made..].iter().map(|p| p.name.clone()).collect()));
         }
         self.depth -= 1;
         self.frames.pop();
@@ -1947,7 +2149,14 @@ impl Interp<'_> {
             "ext" => Prim::Ext { shape: shape.unwrap_or(Shape2 { items: vec![] }), h: pos(vals[0], "depth", self)? },
             _ => {
                 let s = shape.unwrap_or(Shape2 { items: vec![] });
-                if s.items.iter().any(|it| it.polygon(16).iter().any(|p| p[0] < -1e-6)) {
+                // an outline drawn on both sides of the axis is right as it is
+                let half = |i: &crate::scene::Shape2Item| {
+                    let p = i.polygon(16);
+                    let twin =
+                        |a: &[f32; 2]| p.iter().any(|b| (a[0] + b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4);
+                    p.iter().any(|a| a[0] < -1e-6) && !p.iter().all(twin)
+                };
+                if s.items.iter().any(half) {
                     self.warn(l, "lathe profile has x < 0: x is the radius, negative parts are mirrored");
                 }
                 Prim::Lathe { shape: s }
@@ -1967,6 +2176,12 @@ impl Interp<'_> {
         let mut i = k + 1;
         let mut opts: HashMap<String, (String, Tok)> = HashMap::new();
         let mut path_tok = None;
+        // `text "SOUP" 0.02 0.001`: values without a name, in the order of the grammar
+        let plain: &[&str] = match name {
+            "text" => &["h", "depth"],
+            "cable" => &["r", "sag"],
+            _ => &[],
+        };
         while let Some(t) = l.toks.get(i).cloned() {
             let lw = t.s.to_ascii_lowercase();
             if lw == "path" {
@@ -1981,6 +2196,12 @@ impl Interp<'_> {
             } else if let Some((key, v)) = t.s.split_once('=').filter(|(k, _)| !MOD_KEYS.contains(k)) {
                 opts.insert(key.to_ascii_lowercase(), (v.trim_matches('"').to_string(), t.clone()));
                 i += 1;
+            } else if let Some(key) = plain.iter().find(|k| !opts.contains_key(**k))
+                && !is_keyword(&t.s)
+                && expr::looks_numeric(&t.s)
+            {
+                opts.insert(key.to_string(), (t.s.clone(), t));
+                i += 1;
             } else {
                 break;
             }
@@ -1992,13 +2213,20 @@ impl Interp<'_> {
             }
         };
         let pts = |me: &mut Self, t: &Tok, s: &str| -> Res<Vec<crate::math::V3>> {
-            let mut v = Vec::new();
+            let (mut v, mut flat) = (Vec::new(), false);
             for p in s.split_whitespace() {
-                let c: Vec<&str> = p.split(',').collect();
+                let mut c: Vec<&str> = p.split(',').collect();
+                if c.len() == 2 {
+                    flat = true;
+                    c.push("0");
+                }
                 if c.len() != 3 {
                     return Err(me.err(l, t, format!("path point '{p}' needs x,y,z"), "path \"0,0,0 0,1,0 1,1,0\""));
                 }
                 v.push(v3(me.num_str(l, t.col, c[0])?, me.num_str(l, t.col, c[1])?, me.num_str(l, t.col, c[2])?));
+            }
+            if flat {
+                me.warn(l, "a path point has x,y,z; with only two values z is 0");
             }
             Ok(v)
         };
@@ -2104,7 +2332,7 @@ impl Interp<'_> {
                 for p in raw.pos.iter_mut() {
                     *p = *p * k + shift;
                 }
-                Prim::Mesh(crate::scene::MeshData(Arc::new(raw)))
+                Prim::Mesh(crate::scene::MeshData(Arc::new(raw), None))
             }
         };
         Ok((prim, i))
@@ -2202,6 +2430,13 @@ impl Interp<'_> {
                     _ => break,
                 }
             }
+            if let Item2::Poly(p) = &item
+                && let Some([x, y]) = crate::region::tangle(p)
+            {
+                let k = |v: f32| fmt_num((v * 1e4).round() / 1e4);
+                let fix = "go once around the shape; an inner wall stays inside the outer one";
+                self.warn_fix(l, format!("the outline crosses itself near {},{}", k(x), k(y)), fix);
+            }
             items.push(Shape2Item { op, item, at, rot });
             op = Op::Add;
         }
@@ -2243,6 +2478,15 @@ impl Interp<'_> {
                         m.mat = Some(self.mat_name(l, &val)?);
                     }
                     "parent" => m.parent = Some(val.s.trim_matches('"').to_string()),
+                    "on" | "under" => m.on = self.stand(l, &Tok { s: key, col: t.col }, Some(&val))?,
+                    "axis" => {
+                        m.axis = Some(match val.s.as_str() {
+                            "x" => 0,
+                            "y" => 1,
+                            "z" => 2,
+                            _ => return Err(self.err(l, &val, "axis is x, y or z", "cyl 0.02 0.6 axis=x")),
+                        })
+                    }
                     "detail" => {
                         m.detail = Some(match val.s.as_str() {
                             "low" => Detail::Low,
@@ -2293,8 +2537,19 @@ impl Interp<'_> {
             }
             let lw = w.to_ascii_lowercase();
             match lw.as_str() {
+                "on" | "under" => {
+                    m.on = self.stand(l, t, toks.get(i + 1))?;
+                    i += 2;
+                }
                 "at" | "pivot" => {
                     let c = n_args(i, 3);
+                    // with `on` a place on the floor plan is enough: x z
+                    let stands = |t: &Tok| matches!(t.s.split('=').next().unwrap_or(""), "on" | "under");
+                    if lw == "at" && c == 2 && toks[start..].iter().any(stands) {
+                        m.at = v3(self.num(l, &toks[i + 1])?, 0.0, self.num(l, &toks[i + 2])?);
+                        i += 3;
+                        continue;
+                    }
                     if c == 0 {
                         return Err(self.err(l, t, format!("{lw} needs x y z"), format!("{lw} 0 0.5 0")));
                     }
@@ -2481,6 +2736,11 @@ impl Interp<'_> {
                         "at", "rot", "scale", "round", "bevel", "seg", "taper", "subd", "mirror", "rep", "ring", "mat",
                         "pivot", "rotx", "roty", "rotz",
                     ];
+                    // a zero too many says nothing
+                    if w.parse::<f32>() == Ok(0.0) {
+                        i += 1;
+                        continue;
+                    }
                     if expr::looks_numeric(w) {
                         self.warn(l, format!("extra value '{w}' ignored (modifiers: at rot scale round bevel seg mirror rep ring mat)"));
                         i += 1;
@@ -2736,7 +2996,11 @@ impl Interp<'_> {
             let d = Diag::error(&self.scene.file, 1, 1, "no shapes in the model", "add e.g.: part body\n  box 1 1 1");
             self.diags.push(d);
         }
-        crate::motion::resolve(&mut self.scene, std::mem::take(&mut self.joints), &mut self.diags);
+        let mut said = std::mem::take(&mut self.scene.motion.said);
+        let joints = std::mem::take(&mut self.joints);
+        let joints = crate::joints::prepare(&mut self.scene, joints, &self.calls, &mut said);
+        self.scene.motion.said = said;
+        crate::motion::resolve(&mut self.scene, joints, &mut self.diags);
         if let Some(e) = self.explode.take() {
             crate::moves::explode(&mut self.scene, &e);
         }
@@ -2839,6 +3103,33 @@ mod tests {
     }
 
     #[test]
+    fn mirror_on_its_own_line_is_for_all_bodies_of_the_part() {
+        let copies = |src: &str| {
+            let p = run(src);
+            assert!(errs(&p).is_empty(), "{src}: {:?}", errs(&p));
+            p.scene.parts.iter().flat_map(|p| p.bodies.iter().map(|b| b.copies.len())).collect::<Vec<_>>()
+        };
+        let head = "part base\n  box 1 0.1 1 at 2 0 0\npart wall\n  box 4 1 0.2 at 0 1 1.9\n";
+        // the first part stays alone, a body in the middle is not laid onto itself
+        assert_eq!(copies(&format!("{head}  box 4 0.1 0.3 at 0 1.5 1.9\n  mirror z\n")), [1, 2, 2]);
+        assert_eq!(copies(&format!("{head}  - cyl 0.1 9 at 0 1 0\n  mirror z\n")), [1, 2, 1]);
+        assert_eq!(copies(&format!("{head}  for i in 0..2\n    box 0.1 1 0.1 at i 1 1\n  mirror z\n")), [1, 2, 2, 2]);
+        // further in it goes on with the line above
+        assert_eq!(copies(&format!("{head}  box 4 0.1 0.3 at 0 1.5 1.9\n    mirror z\n")), [1, 1, 2]);
+    }
+
+    #[test]
+    fn a_body_in_the_middle_is_its_own_mirror_image() {
+        let copies = |body: &str| run(&format!("part a\n  {body}\n")).scene.parts[0].bodies[0].copies.len();
+        assert_eq!(copies("box 1 1 1 mirror x"), 1);
+        assert_eq!(copies("box 1 1 1 at 0 0 2 mirror xz"), 2);
+        assert_eq!(copies("box 1 1 1 rot 0 30 0 mirror x"), 2);
+        assert_eq!(copies("cone 0.2 0 0.5 mirror y"), 2);
+        assert_eq!(copies("box 1 1 1 rep 2 3 0 0 mirror x"), 4);
+        assert_eq!(copies("ext \"poly 0,0 1,0 0,1\" 0.1 mirror x"), 2);
+    }
+
+    #[test]
     fn human_fabric_pattern() {
         let p = run("human a top=coat:#222:pinstripe bottom=jeans:denim:#68a hair=short\n");
         assert!(errs(&p).is_empty(), "{:?}", errs(&p));
@@ -2854,6 +3145,11 @@ mod tests {
             (t.collar, t.cuffs, t.belt)
         );
         assert_eq!((h.bottom.as_str(), h.bottom_pat.as_str()), ("jeans", "denim"));
+        // a dress brings no trousers, unless asked for
+        let src3 = "human a top=dress:#fe8:denim\nhuman b bottom=skinny:#222 top=dress:#fe8\n";
+        let r3 = parse("t.forge", src3, &|_| Err(std::io::Error::other("no")), false);
+        let worn = |i: usize| (r3.scene.humans[i].bottom.as_str(), r3.scene.humans[i].bottom_pat.as_str());
+        assert_eq!((worn(0), worn(1)), (("skirt", "denim"), ("skinny", "")));
         assert!((h.bottom_col[2] - 0xaa as f32 / 255.0).abs() < 1e-3);
     }
 
@@ -2907,6 +3203,75 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
     }
 
     #[test]
+    fn remarks_between_the_lines_are_no_part_of_the_model() {
+        let yes = [
+            "Note: the back taper and feet were written loosely; the feet use a fixed ring offset.",
+            "The lid sits on the jar, and the handle is a little bigger than a real one.",
+            "- the wheels are placed by eye and may be a little too wide.",
+            "Size: about as asked",
+            "Note: the blade's point is at y=0.8, so the sword rises from the pommel at y=0 to the tip, roughly.",
+        ];
+        for t in yes {
+            assert!(is_prose(t), "{t}");
+        }
+        let no = [
+            "Leg w h d at x y z mirror x",
+            "leg w h d at x y z mirror x",
+            "part note mat=oak",
+            "  - box a b c at x y z",
+            "seat: box a b c",
+            "text \"The lid sits on the jar here.\" 0.1 0.01",
+            "human man height 1.8 walking slowly around here.",
+            "foot 0.1 0.2 0.3 at 0. 1. 2.",
+            "bolt a b c",
+        ];
+        for t in no {
+            assert!(!is_prose(t), "{t}");
+        }
+        let p = run(&format!("part a\n  box 1 1 1\n\n{}\n", yes[0]));
+        assert!(p.diags.is_empty(), "{:?}", p.diags);
+        assert_eq!(p.scene.parts[0].bodies.len(), 1);
+    }
+
+    #[test]
+    fn a_joint_inside_a_part_means_that_part() {
+        let p = run(
+            "part base\n  box 1 0.1 1\npart door\n  box 0.5 1 0.05 at 0.25 0.5 0\n  joint hinge axis=y at 0 0 0 from=0 to=90\n",
+        );
+        assert!(p.diags.is_empty(), "{:?}", p.diags);
+        assert_eq!(p.scene.motion.joints.iter().map(|j| j.part.as_str()).collect::<Vec<_>>(), ["door"]);
+        let p = run("part door\n  box 0.5 1 0.05\n  joint\n");
+        assert!(p.scene.motion.joints.is_empty());
+        assert!(p.diags.len() == 1 && !p.diags[0].is_error(), "{:?}", p.diags);
+    }
+
+    #[test]
+    fn a_flat_path_and_a_tangled_outline_are_told() {
+        let p = run("part a\n  sweep \"circle 0.02\" path \"0,0 0,1 1,1\"\n");
+        assert!(p.diags.len() == 1 && p.diags[0].msg.contains("z is 0"), "{:?}", p.diags);
+        assert_eq!(p.scene.parts[0].bodies.len(), 1);
+        let p = run("part a\n  ext \"poly 0,0 1,1 1,0 0,1\" 0.1\n");
+        assert!(p.diags.iter().any(|d| d.msg.contains("crosses itself near 0.5,0.5")), "{:?}", p.diags);
+    }
+
+    #[test]
+    fn what_says_nothing_is_passed_over() {
+        for l in ["ring 4 0.2 0", "- box 0 0 0", "- box 0.0 0.0 0.0 at 0 0 0"] {
+            let l = if l.starts_with('-') { l.to_string() } else { format!("cyl 0.1 0.1 {l}") };
+            let p = run(&format!("part a\n  box 1 1 1\n  {l}\n"));
+            assert!(p.diags.is_empty(), "{l}: {:?}", p.diags);
+        }
+        assert_eq!(warns(&run("part a\n  box 1 1 1\n  - box 0 1 1\n")).len(), 1);
+        assert_eq!(warns(&run("part a\n  cyl 0.1 0.1 ring 4 0.2 0.18\n")).len(), 1);
+        // an outline on both sides of the axis is the same as one half of it
+        let both = "poly -0.2,0 0.2,0 0.1,0.5 -0.1,0.5";
+        assert!(run(&format!("part a\n  lathe \"{both}\"\n")).diags.is_empty());
+        assert_eq!(warns(&run("part a\n  lathe \"poly -0.2,0 0.3,0 0.1,0.5\"\n")).len(), 1);
+        let p = run("part a mat=reflective_white\n  box 1 1 1\n");
+        assert!(p.diags.is_empty(), "{:?}", p.diags);
+    }
+
+    #[test]
     fn error_format() {
         let p = run("part a\n  box 1 2\n");
         assert!(errs(&p).is_empty());
@@ -2921,6 +3286,18 @@ part cushion mat=fabric_wool tint=#7a2020 ~0.02
         assert!(errs(&p)[0].starts_with("t.forge:2:3: error: unknown word 'frobnicate' | hint:"), "{:?}", errs(&p));
         let p = run("part a\n  box 1 1 1 at 0 hh 0\n");
         assert!(errs(&p)[0].contains("t.forge:2:18: error: unknown name 'hh'"), "{:?}", errs(&p));
+    }
+
+    #[test]
+    fn a_named_material_may_carry_a_dollar_sign() {
+        let key = |mat: &str| {
+            let src = format!("let brick = brick tint=#8f8f8f rough=0.9\npart a mat={mat}\n  box 1 1 1\n");
+            let p = run(&src);
+            assert!(p.diags.is_empty(), "{:?}", p.diags.iter().map(|d| d.to_string()).collect::<Vec<_>>());
+            p.scene.parts[0].mat.key()
+        };
+        assert_eq!(key("$brick"), key("brick"));
+        assert!(key("$brick").contains("8f8f8f"), "{}", key("$brick"));
     }
 
     #[test]

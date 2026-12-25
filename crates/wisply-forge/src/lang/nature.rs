@@ -168,7 +168,7 @@ impl Interp<'_> {
         let spec = MatSpec { base: MatBase::Preset { name: mat.into(), color: Some(c) }, ..Default::default() };
         let body = Body {
             op: Op::Add,
-            prim: Prim::Mesh(crate::scene::MeshData(Arc::new(crate::mesh::Raw { pos, tri }))),
+            prim: Prim::Mesh(crate::scene::MeshData(Arc::new(crate::mesh::Raw { pos, tri }), None)),
             copies: vec![Xf::IDENTITY],
             round: 0.0,
             bevel: 0.0,
@@ -296,13 +296,15 @@ impl Interp<'_> {
             [t] => t.s.trim_matches('"').to_string(),
             [_, t, ..] => return Err(self.err(l, t, "shot takes one name", SHOT)),
         };
-        let secs = self.opt(l, &w, "secs", 0.1, 120.0)?.unwrap_or(3.0);
+        let secs = self.opt(l, &w, "secs", 0.1, 120.0)?;
         let shot = Shot {
             name,
-            secs,
+            secs: secs.unwrap_or(3.0),
+            open: secs.is_none(),
             fade: self.opt(l, &w, "fade", 0.0, 10.0)?.unwrap_or(0.0),
             out: self.opt(l, &w, "out", 0.0, 10.0)?.unwrap_or(0.0),
             cam_from: self.scene.motion.cams.len(),
+            move_from: self.scene.motion.moves.len(),
         };
         self.scene.nature.shots.push(shot);
         Ok(())

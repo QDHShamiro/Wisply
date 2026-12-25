@@ -1,8 +1,7 @@
-# Twenty houses from one def along two streets: the file holds the meshes of one house.
+# Twenty buildings along two streets. Each has its own seed, so storeys, roof, colours, windows,
+# balconies and shop signs differ; `def` and `rot` copies of one call would share their meshes.
+# Every house but the shops has a front yard: pickets, a hedge or a low wall, gate at the door.
 model city_block
-def home
-  building 8 7 2 style=house seed=11
-end
 terrain 120 62 h=5 seed=4 hill=18
 road -56,0 56,0 w=6 walk=1.8
 road 0,-24 0,24 w=5 walk=1.5
@@ -11,26 +10,76 @@ pad 28.2 -10.5 49 11
 pad -28.2 10.5 49 11
 pad 28.2 10.5 49 11
 for i in 0..5
-  home at -47+i*9.5 0 -9.9
-  home at 9+i*9.5 0 -9.9
-  home at -47+i*9.5 0 9.9 rot 0 180 0
-  home at 9+i*9.5 0 9.9 rot 0 180 0
+  building 8 7 2..3 seed=i+1 at -47+i*9.5 0 -11.2
+  building 8 7 2..3 style=town seed=i+11 at 9+i*9.5 0 -11.2
+  building 8 7 2..3 style=house seed=i+21 at -47+i*9.5 0 11.2 rot 0 180 0
+  building 8 7 2..3 style=shop seed=i+31 at 9+i*9.5 0 9.9 rot 0 180 0
 end
-def street_tree
-  part trunk mat=bark
-    cylinder 0.18 2.6 at 0 1.3 0
-  part core mat=#2c4a1c
-    sphere 0.8 at 0 3.3 0
-  part crown mat=leaf
-    for i in 0..600
-      let y = 1-2*(i+0.5)/600
-      let k = 1.35*(0.65+0.45*(i*0.7548-floor(i*0.7548)))
-      box 0.22 0.012 0.14 at k*sqrt(1-y*y)*cos(i*137.5) 3.3+k*0.85*y k*sqrt(1-y*y)*sin(i*137.5) rot 70*sin(i*51) i*83 60*cos(i*29)
-    end
-end
+
+# a yard reaches from its fence at z=0 back to the house; g is where the door is
+def path(g)
+  part path mat=concrete
+    box 1.1 0.04 2.6 at g 0.01 -1.3
+
+def pickets(g)
+  path g
+  part pickets mat=#efece3
+    for n=0..27
+      if abs(-4.05+n*0.3-g) > 0.66
+        box 0.07 0.82 0.03 at -4.05+n*0.3 0.41 0
+    box g+3.48 0.06 0.03 at (g-4.72)/2 0.6 -0.022
+    box 3.48-g 0.06 0.03 at (g+4.72)/2 0.6 -0.022
+  plant flowers 2 0.5 at g-2.5 0 -2.1 h=0.35 seed=3
+  plant bush 0.4 at 3.5 0 -1.6 seed=4
+
+def hedge(g)
+  path g
+  for n=0..10
+    if abs(-3.9+n*0.78-g) > 0.9
+      plant bush 0.46 at -3.9+n*0.78 0 -0.1 seed=7 rot=n*31
+  plant flowers 1.6 0.6 at g+1.7 0 -2 h=0.28 seed=6
+
+def wall(g)
+  path g
+  part wall mat=brick
+    box g+3.48 0.45 0.22 at (g-4.72)/2 0.225 0
+    box 3.48-g 0.45 0.22 at (g+4.72)/2 0.225 0
+  part coping mat=concrete
+    box g+3.52 0.06 0.28 at (g-4.72)/2 0.47 0
+    box 3.52-g 0.06 0.28 at (g+4.72)/2 0.47 0
+  plant flowers 2.4 0.5 at g-2.4 0 -0.5 h=0.4 seed=2
+  plant bush 0.32 at 3.4 0 -1.9 seed=5
+
+wall 0 at -47 0 -5.05
+pickets 1.75 at -37.5 0 -5.05
+hedge 0 at -28 0 -5.05
+pickets 0 at -18.5 0 -5.05
+wall 1.75 at -9 0 -5.05
+hedge 0 at 9 0 -5.05
+wall 0 at 18.5 0 -5.05
+pickets 1.75 at 28 0 -5.05
+hedge 0 at 37.5 0 -5.05
+pickets 0 at 46 0 -5.05
+pickets 0 at -47 0 5.05 rot 0 180 0
+hedge 1.75 at -37.5 0 5.05 rot 0 180 0
+wall 0 at -28 0 5.05 rot 0 180 0
+hedge 1.75 at -18.5 0 5.05 rot 0 180 0
+pickets 0 at -9 0 5.05 rot 0 180 0
+
+# trees behind the houses stand in loose groups, at the street only here and there; four
+# meshes turned differently, or every tree would bring its own megabytes
 for i in 0..5
   for z in -21 21
-    street_tree at -46+i*9.5 z on terrain
-    street_tree at 10+i*9.5 z on terrain
+    plant tree 5.4 at -46+i*9.5+2.6*sin(i*137+z*7) z+2.8*sin(i*71+z*3) on terrain seed=2 rot=i*67+z
+    plant tree 4.4 at 11+i*9.5+2.6*sin(i*113+z*9) z+2.8*cos(i*89+z*5) on terrain seed=3 rot=i*61+z
   end
+  plant tree 3.6 at -51+i*9.5+1.8*abs(sin(i*211)) 17+1.5*cos(i*157) on terrain seed=4 rot=i*77
 end
+plant tree 3.8 at -42.4 -4.2 on terrain seed=1 rot=0
+plant tree 3.8 at -23.1 -4.4 on terrain seed=1 rot=80
+plant tree 3.8 at -13.9 4.3 on terrain seed=1 rot=150
+plant tree 3.8 at -32.6 4.4 on terrain seed=1 rot=200
+plant tree 3.8 at 13.6 -4.3 on terrain seed=1 rot=40
+plant tree 3.8 at 32.9 -4.2 on terrain seed=1 rot=170
+plant tree 3.8 at 23.4 3.9 on terrain seed=1 rot=260
+plant tree 3.8 at 41.6 4.1 on terrain seed=1 rot=300

@@ -111,7 +111,7 @@ pub fn profile_loops(shape: &Shape2, seg: usize) -> Vec<(Vec<[f32; 2]>, Vec<Vec<
             })
             .collect()
     } else {
-        let loops = crate::region::contour(shape, seg, 256, false);
+        let loops = crate::region::loops(shape, seg, 256, false);
         loops
             .iter()
             .filter(|l| signed_area(l) > 0.0)

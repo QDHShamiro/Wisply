@@ -138,6 +138,16 @@ fn a_model_without_copies_has_no_shared_nodes_and_builds_alike_twice() {
 }
 
 #[test]
+fn films_and_solid_checks_see_every_copy() {
+    let d = dir("seen");
+    let m = clean_in(&d, "model row\nfor i in 0..4\n  part post mat=red\n    box 1 1 1 at i*3 0.5 0\nend\n");
+    assert!(m.nodes.iter().any(|n| n.inst.is_some()), "the posts share one mesh");
+    let film = wisply_forge::cine::geo::Geo::new(&m, &Default::default(), &[]);
+    assert_eq!(film.tri.len(), m.tri_count());
+    assert_eq!(wisply_forge::prove::solid::Solid::new(&m).tri.len(), m.tri_count());
+}
+
+#[test]
 fn thousands_of_copies_take_one_house_of_meshes() {
     let d = dir("crowd");
     std::fs::write(d.join("hut.forge"), HUT).unwrap();
@@ -325,6 +335,26 @@ fn stairs_reach_the_next_floor_through_a_hole() {
     }
 }
 
+#[test]
+fn flights_above_each_other_leave_the_stairwell_open() {
+    for kind in ["straight", "l", "u"] {
+        let flight = format!("stairs {kind} nw\n");
+        let src = format!("model s\nroom house 8 6 2.6\n{flight}storey\n{flight}storey\nroof flat\n");
+        let m = clean_in(&dir("well"), &src);
+        let lower = tris(&m, |n| n == "house_stairs1");
+        let upper = tris(&m, |n| n == "house2_stairs1");
+        // head room over every tread of the lower flight
+        for t in lower.iter().filter(|t| t.iter().all(|p| (p.y - t[0].y).abs() < 1e-4)) {
+            let c = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+            if let Some(d) = hit(&upper, c + v3(0.0, 0.01, 0.0), v3(0.0, 1.0, 0.0)) {
+                assert!(d > 1.9, "{kind}: {d} m over {c:?}");
+            }
+        }
+        let bad = flicker(&tris(&m, |_| true));
+        assert!(bad.is_empty(), "{kind}: coplanar faces: {bad:?}");
+    }
+}
+
 /// Two storeys, gable roof; `{i}`-free so every call builds the same house.
 const HOME: &str = "def home\n  room h 6 5 2.6 wall=#e8dcc0\n    door s 1 2.1 at=-1.5 fill\n    window s 1.2 1.2 at=1.2 fill\n  \
                     storey\n    window s 1.2 1.2 rep 2 fill\n    roof gable pitch=38\n    chimney -1.8 -1\nend\n";
@@ -406,7 +436,9 @@ fn twenty_buildings_hold_the_meshes_of_one() {
     );
     let meshes = |m: &Model| glb::read(&glb_of(m)).unwrap().json.unwrap().len_of("meshes");
     assert_eq!(meshes(&m), meshes(&one));
-    assert_eq!(m.tri_count(), 20 * one.tri_count());
+    // so many are shown without their single tiles
+    let tris = m.tri_count();
+    assert!(tris.is_multiple_of(20) && tris * 2 < 20 * one.tri_count(), "{tris} of 20 x {}", one.tri_count());
     // the same building written twenty times over shares too
     let plain = clean_in(&d, "model b\nfor i in 0..20\n  building 8 7 2 seed=11 at i*9.5 0 0\n");
     assert_eq!(meshes(&plain), meshes(&one));

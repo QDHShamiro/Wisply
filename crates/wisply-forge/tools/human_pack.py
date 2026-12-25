@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pack the MakeHuman hm08 base (CC0, as shipped in naver/anny src/anny/data/mpfb2) into forge's
-compact human asset `human.bin` (zlib-compressed binary).
+compact human asset `human.bin`: the mesh and every target zlib-compressed on their own, so that
+a reader unpacks only the targets a person uses.
 
   python human_pack.py <mpfb2 data dir> <out human.bin>
 
@@ -22,6 +23,20 @@ QUANT = 2000.0       # target offsets in 0.5 mm
 def s(name):
     b = name.encode()
     return struct.pack("<B", len(b)) + b
+
+
+def write(dst, base, targets):
+    """`base` and the targets (name, vertices, bytes), each packed on its own behind an index."""
+    zb = zlib.compress(base, 9)
+    head = b"FHU2" + struct.pack("<III", len(base), len(zb), len(targets))
+    body = [zb]
+    for name, n, raw in targets:
+        z = zlib.compress(raw, 9)
+        head += s(name) + struct.pack("<HII", n, len(raw), len(z))
+        body.append(z)
+    with open(dst, "wb") as f:
+        f.write(head + b"".join(body))
+    return len(base) + sum(len(t[2]) for t in targets), len(head) + sum(map(len, body))
 
 
 def read_obj(path):
@@ -127,7 +142,7 @@ def main():
         for end in ("head", "tail"):
             e = rig[n][end]
             used |= set(e.get("vertex_indices") or jverts.get(e.get("cube_name", ""), []))
-    tb = bytearray()
+    targets = []
     count = 0
     entries = 0
     for name, path in files:
@@ -143,8 +158,7 @@ def main():
         t.sort()
         count += 1
         entries += len(t)
-        tb += s(name)
-        varint(tb, len(t))
+        tb = bytearray()
         last = -1
         for v, _ in t:
             varint(tb, v - last - 1)
@@ -152,12 +166,10 @@ def main():
         for k in range(3):
             for _, q in t:
                 varint(tb, zz(q[k]))
-    out += struct.pack("<I", count) + tb
-    comp = zlib.compress(bytes(out), 9)
-    with open(dst, "wb") as f:
-        f.write(b"FHUZ" + struct.pack("<I", len(out)) + comp)
+        targets.append((name, len(t), bytes(tb)))
+    raw, packed = write(dst, bytes(out), targets)
     print("verts=%d uvs=%d faces=%d bones=%d targets=%d entries=%d raw=%.1fMB packed=%.2fMB" % (
-        len(pos), len(uv), len(kept), len(names), count, entries, len(out) / 1e6, (len(comp) + 8) / 1e6))
+        len(pos), len(uv), len(kept), len(names), count, entries, raw / 1e6, packed / 1e6))
 
 
 if __name__ == "__main__":

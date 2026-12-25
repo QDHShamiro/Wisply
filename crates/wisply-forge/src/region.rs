@@ -5,7 +5,7 @@
 
 use crate::exact::{point_in_poly, seg_cross};
 use crate::math::FastMap;
-use crate::scene::{Op, Shape2, signed_area};
+use crate::scene::{Item2, Op, Shape2, signed_area};
 use crate::sdf::Region;
 
 type P2 = [f32; 2];
@@ -38,6 +38,26 @@ fn crosses(a: &[P2], b: &[P2]) -> bool {
     false
 }
 
+/// Where an outline runs across itself.
+pub(crate) fn tangle(p: &[P2]) -> Option<P2> {
+    let n = p.len();
+    let side = |i: usize| (p[i], p[(i + 1) % n]);
+    for i in 0..n {
+        let (a, b) = side(i);
+        let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+        for j in i + 2..n {
+            let (c, d) = side(j);
+            if c[1].max(d[1]) < lo || c[1].min(d[1]) > hi || (i == 0 && j == n - 1) || !seg_cross(a, b, c, d) {
+                continue;
+            }
+            let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / (r[0] * s[1] - r[1] * s[0]);
+            return Some([a[0] + r[0] * t, a[1] + r[1] * t]);
+        }
+    }
+    None
+}
+
 /// The plain polygons are exact: adds apart, every hole strictly inside one add, holes apart,
 /// no `&`, no add after a hole. With `lathe` also nothing left of the axis.
 pub fn simple(shape: &Shape2, seg: usize, lathe: bool) -> bool {
@@ -45,6 +65,9 @@ pub fn simple(shape: &Shape2, seg: usize, lathe: bool) -> bool {
     let mut subs: Vec<Vec<P2>> = vec![];
     for it in &shape.items {
         let p = it.polygon(seg);
+        if matches!(it.item, Item2::Poly(_)) && tangle(&p).is_some() {
+            return false;
+        }
         match it.op {
             Op::Add if subs.is_empty() => adds.push(p),
             Op::Sub => subs.push(p),
@@ -80,10 +103,41 @@ pub fn simple(shape: &Shape2, seg: usize, lathe: bool) -> bool {
     true
 }
 
-/// Closed loops of the shape: outer loops counter-clockwise, holes clockwise.
+/// Closed loops of the shape: outer loops counter-clockwise, holes clockwise. Cut exactly; only
+/// outlines too tangled for that are traced. `n` and `clip_x` as in [`contour`].
+pub fn loops(shape: &Shape2, seg: usize, n: usize, clip_x: bool) -> Vec<Vec<P2>> {
+    exact_loops(shape, seg, clip_x).unwrap_or_else(|| contour(shape, seg, n, clip_x))
+}
+
+/// The loops of the shape with every corner where the outlines have it; `None` = too tangled.
+pub fn exact_loops(shape: &Shape2, seg: usize, clip_x: bool) -> Option<Vec<Vec<P2>>> {
+    let mut items: Vec<(Op, Vec<P2>)> = shape.items.iter().map(|it| (it.op, it.polygon(seg))).collect();
+    if !clip_x {
+        return crate::cut2::loops(&items);
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for (_, p) in &items {
+        let b = bbox(p);
+        for k in 0..2 {
+            (lo[k], hi[k]) = (lo[k].min(b.0[k]), hi[k].max(b.1[k]));
+        }
+    }
+    let far = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let (x, y0, y1) = (hi[0] + far, lo[1] - far, hi[1] + far);
+    items.push((Op::Int, vec![[0.0, y0], [x, y0], [x, y1], [0.0, y1]]));
+    let mut l = crate::cut2::loops(&items)?;
+    let near = l.iter().flatten().fold(0.0f32, |m, p| m.max(p[0])) * 1e-5;
+    for p in l.iter_mut().flatten().filter(|p| p[0].abs() < near) {
+        p[0] = 0.0;
+    }
+    Some(l)
+}
+
+/// The loops of the shape, traced from its outline distance.
 /// `n` = grid cells along the longer side; `clip_x` keeps only x >= 0 (lathe profiles).
 pub fn contour(shape: &Shape2, seg: usize, n: usize, clip_x: bool) -> Vec<Vec<P2>> {
-    let reg = Region::new(shape, seg);
+    let mut reg = Region::new(shape, seg);
+    reg.index();
     let f = |p: P2| {
         let d = reg.dist(p);
         if clip_x { d.max(-p[0]) } else { d }
@@ -353,6 +407,19 @@ mod tests {
         let a = signed_area(&l[0]);
         assert!((a - (1.0 - 0.04)).abs() < 2e-3, "area {a}");
         assert!(l[0].len() <= 12, "{} points", l[0].len());
+    }
+
+    #[test]
+    fn a_tangled_outline_is_found_at_its_crossing() {
+        let bow = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
+        let at = tangle(&bow).unwrap();
+        assert!((at[0] - 0.5).abs() < 1e-6 && (at[1] - 0.5).abs() < 1e-6, "{at:?}");
+        assert_eq!(tangle(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), None);
+        // a notch goes in and out again, that is no crossing
+        let notch = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.6, 1.0], [0.6, 0.4], [0.4, 0.4], [0.4, 1.0], [0.0, 1.0]];
+        assert_eq!(tangle(&notch), None);
+        let s = Shape2 { items: vec![it(Op::Add, Item2::Poly(bow.to_vec()), [0.0, 0.0])] };
+        assert!(!simple(&s, 32, false));
     }
 
     #[test]

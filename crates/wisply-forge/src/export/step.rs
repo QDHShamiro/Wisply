@@ -135,9 +135,7 @@ pub fn solids(model: &Model) -> Vec<(String, Vec<Solid>)> {
             .collect();
     }
     for (i, n) in model.nodes.iter().enumerate().skip(first) {
-        // coarser LOD copies and colliders are game data
-        let lod = n.name.rsplit_once("_LOD").is_some_and(|(_, k)| k != "0" && k.parse::<u32>().is_ok());
-        if lod || n.name.starts_with("UCX_") {
+        if super::game_only(&n.name) {
             continue;
         }
         let raws: Vec<(usize, Raw)> = model
@@ -148,7 +146,7 @@ pub fn solids(model: &Model) -> Vec<(String, Vec<Solid>)> {
                 (p.mat, Raw { pos, tri: p.mesh.idx.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect() })
             })
             .collect();
-        out.push((n.name.trim_end_matches("_LOD0").to_string(), facet::solids(&raws, true)));
+        out.push((super::plain_name(&n.name).to_string(), facet::solids(&raws, true)));
     }
     out.retain(|(_, s)| !s.is_empty());
     out
@@ -211,8 +209,9 @@ pub fn write(model: &Model) -> (Vec<u8>, Option<String>) {
 }
 
 /// Shortest text of a real (STEP wants the decimal point).
+/// CAD programs want an edge within 1e-7 mm of its face: rounding must stay well below that.
 fn real(x: f64) -> String {
-    let s = format!("{x:.7}");
+    let s = format!("{x:.9}");
     let s = s.trim_end_matches('0');
     if s == "-0." { "0.".into() } else { s.into() }
 }

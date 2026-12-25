@@ -72,6 +72,54 @@ impl Raw {
             });
         }
     }
+    /// The triangles `keep` says yes to, with only the points they use, in the same order.
+    pub fn only(&self, keep: impl Fn(usize) -> bool) -> Raw {
+        let mut to = vec![u32::MAX; self.pos.len()];
+        let mut out = Raw::default();
+        for (_, t) in self.tri.iter().enumerate().filter(|(i, _)| keep(*i)) {
+            out.tri.push(t.map(|i| {
+                let n = &mut to[i as usize];
+                if *n == u32::MAX {
+                    *n = out.pos.len() as u32;
+                    out.pos.push(self.pos[i as usize]);
+                }
+                *n
+            }));
+        }
+        out
+    }
+
+    /// Without the separate pieces whose biggest side is smaller than `size` x `size`; the largest
+    /// one always stays, so a thin bar goes before a plate of the same length.
+    pub fn without_small(&self, size: f32) -> Raw {
+        let mut root: Vec<u32> = (0..self.pos.len() as u32).collect();
+        fn find(root: &mut [u32], mut i: u32) -> u32 {
+            while root[i as usize] != i {
+                root[i as usize] = root[root[i as usize] as usize];
+                i = root[i as usize];
+            }
+            i
+        }
+        for t in &self.tri {
+            for k in 1..3 {
+                let (a, b) = (find(&mut root, t[0]), find(&mut root, t[k]));
+                root[a.max(b) as usize] = a.min(b);
+            }
+        }
+        let mut boxes = vec![Aabb::EMPTY; self.pos.len()];
+        let piece: Vec<usize> = self.tri.iter().map(|t| find(&mut root, t[0]) as usize).collect();
+        for (t, &p) in self.tri.iter().zip(&piece) {
+            t.iter().for_each(|&i| boxes[p].add(self.pos[i as usize]));
+        }
+        let side = |b: &Aabb| {
+            let s = b.size();
+            (s.x * s.y).max(s.y * s.z).max(s.x * s.z)
+        };
+        let sides: Vec<f32> = boxes.iter().map(|b| if b.is_empty() { 0.0 } else { side(b) }).collect();
+        let limit = sides.iter().fold(0.0f32, |a, b| a.max(*b)).min(size * size);
+        self.only(|i| sides[piece[i]] >= limit)
+    }
+
     pub fn transform(&mut self, x: &Xf) {
         for p in self.pos.iter_mut() {
             *p = x.apply(*p);

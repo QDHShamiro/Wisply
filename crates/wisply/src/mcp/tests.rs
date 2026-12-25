@@ -239,7 +239,10 @@ mod forge_tests {
             assert!(forge["inputSchema"]["properties"].get(key).is_some(), "{key}");
         }
         assert_eq!(forge["inputSchema"]["properties"]["out"]["type"], "array");
-        assert!(forge["description"].as_str().unwrap().len() < 260);
+        let said = forge["description"].as_str().unwrap();
+        assert!(said.len() < 260, "{}", said.len());
+        // an app without a shell reads the language through the other tool
+        assert!(said.contains("wisply tool, cmd \"forge grammar\""), "{said}");
     }
 
     #[test]

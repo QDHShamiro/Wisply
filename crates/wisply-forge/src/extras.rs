@@ -42,11 +42,19 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     if seed > 0 && !uses_random(text) {
         crate::style::jitter(&mut scene, seed);
     }
+    let swapped = (seed == 0 && scene.photos.is_empty()).then(|| crate::faults::swap_boxes(&mut scene, text)).flatten();
+    let fitted = (seed == 0).then(|| crate::fit::fit(&mut scene, text)).flatten();
     // a film goes near to things: without a model file to write its round shapes are as fine as in a photo
     let film = opts.frames.is_some() && opts.outs.is_empty();
     let detail = if film || opts.quality == crate::pipeline::Quality::Photo { 2.0 } else { 1.0 };
+    let mut done = if scene.photos.is_empty() { crate::faults::wrap(&mut scene) } else { Vec::new() };
+    done.extend(scene.motion.said.iter().cloned());
+    if scene.photos.is_empty() {
+        done.extend(crate::aim::aim(&mut scene));
+    }
+    let parsed_diags = diags.len();
     let mut model = pipeline::mesh_scene_lod(&scene, &mut diags, detail);
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = swapped.into_iter().chain(fitted).collect();
     let mut still: Vec<bool> = Vec::new();
     if !scene.photos.is_empty() {
         // round parts take their profile from the photo outline
@@ -61,6 +69,21 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
             notes.push(format!("lathe refit {refit} points"));
         }
     }
+    if scene.photos.is_empty() {
+        for _ in 0..4 {
+            let said = crate::faults::settle(&mut scene, &model);
+            if said.is_empty() {
+                break;
+            }
+            let new: Vec<String> = said.into_iter().filter(|s| !done.contains(s)).collect();
+            done.extend(new);
+            diags.truncate(parsed_diags);
+            model = pipeline::mesh_scene_lod(&scene, &mut diags, detail);
+        }
+        if !done.is_empty() {
+            notes.push(format!("repaired, nothing to do: {}", crate::faults::brief(&done)));
+        }
+    }
     crate::clash::check(&scene, &model, &mut diags);
     if seed == 0 && scene.photos.is_empty() {
         crate::faults::check(&scene, &model, text, &mut diags);
@@ -73,12 +96,12 @@ pub fn build_seeded(file: &str, text: &str, opts: &BuildOpts, seed: u32) -> (Opt
     let names: Vec<String> = model.nodes.iter().map(|n| n.name.clone()).collect();
     if opts.lod > 1 {
         let mut tris = vec![model.tri_count().to_string()];
+        let level = |k: u32| pipeline::mesh_level(&scene, &mut Vec::new(), 0.5f32.powi(k as i32), Some(&model));
+        let levels: Vec<Model> = (1..opts.lod.min(6)).map(level).collect();
         for n in model.nodes.iter_mut() {
             n.name = format!("{}_LOD0", n.name);
         }
-        for k in 1..opts.lod.min(6) {
-            let mut quiet = Vec::new();
-            let m = pipeline::mesh_scene_lod(&scene, &mut quiet, 0.5f32.powi(k as i32));
+        for (k, m) in (1..).zip(levels) {
             tris.push(m.tri_count().to_string());
             append(&mut model, m, |n| format!("{n}_LOD{k}"));
         }
@@ -161,7 +184,8 @@ fn append(model: &mut Model, m: Model, rename: impl Fn(&str) -> String) {
         .collect();
     for (k, mut n) in m.nodes.into_iter().enumerate() {
         if let (Some(sk), Some(first)) = (&n.skin, model.nodes.get(k).and_then(|f| f.skin.clone())) {
-            let same = sk.bones.len() == first.bones.len()
+            let same = !std::sync::Arc::ptr_eq(sk, &first)
+                && sk.bones.len() == first.bones.len()
                 && sk.bones.iter().zip(&first.bones).all(|(a, b)| a.name == b.name && a.parent == b.parent);
             if same {
                 let mut s = (**sk).clone();
@@ -189,7 +213,7 @@ fn numbered(p: &Path, k: u32) -> PathBuf {
 /// `--variants N`: N seeded builds, every output numbered, plus a contact sheet of 3/4 views.
 pub fn build_variants(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
     let n = opts.variants.min(50);
-    let mut r = BuildResult::default();
+    let mut r = BuildResult { file: file.to_string(), ..Default::default() };
     let mut tiles = Vec::new();
     let mut tris = Vec::new();
     for k in 1..=n {
@@ -224,7 +248,7 @@ pub fn build_variants(file: &str, text: &str, opts: &BuildOpts) -> BuildResult {
         first.with_file_name(format!("{stem}_variants.png"))
     });
     let img = crate::render::sheet(&tiles, 5);
-    pipeline::write_img(file, &sheet_path, &img, &mut r);
+    pipeline::write_img(&sheet_path, &img, &mut r);
     r
 }
 

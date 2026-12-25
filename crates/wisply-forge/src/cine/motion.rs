@@ -2,6 +2,7 @@
 //! wind. All loops fit the length of the film a whole number of times.
 
 use super::Nature;
+use super::gait::Figure;
 use crate::anim;
 use crate::math::{V3, v3};
 use crate::motion::{Rig, Rigid};
@@ -147,6 +148,8 @@ struct Mover {
     /// heading of the things as built
     ahead: V3,
     flap: f32,
+    /// its nodes with legs that walk
+    walkers: Vec<Figure>,
 }
 
 pub struct Movers<'a> {
@@ -156,6 +159,8 @@ pub struct Movers<'a> {
     sway: Vec<Option<Sway>>,
     water: Vec<Option<usize>>,
     seats: Vec<Seat>,
+    /// figures that stand and breathe
+    standing: Vec<Figure>,
     /// length of the whole film in seconds
     pub total: f32,
 }
@@ -163,13 +168,8 @@ pub struct Movers<'a> {
 /// Forward direction of a figure, from the line of its back.
 fn heading(model: &Model, nodes: &[usize]) -> V3 {
     for &i in nodes {
-        let Some(s) = &model.nodes[i].skin else { continue };
-        let find = |n: &str| s.bones.iter().find(|b| b.name == n).map(|b| b.head);
-        if let (Some(a), Some(b)) = (find("Hips"), find("Head")) {
-            let d = v3(b.x - a.x, 0.0, b.z - a.z);
-            if d.len() > 0.05 {
-                return d.norm();
-            }
+        if let Some(d) = model.nodes[i].skin.as_ref().and_then(|s| super::gait::heading(s)) {
+            return d;
         }
     }
     v3(0.0, 0.0, 1.0)
@@ -189,18 +189,28 @@ impl<'a> Movers<'a> {
                 let mut b = crate::math::Aabb::EMPTY;
                 for &i in &nodes {
                     let node = &model.nodes[i];
-                    node.prims.iter().flat_map(|p| &p.mesh.pos).for_each(|p| b.add(*p + node.pos));
+                    model.corners(i).for_each(|p| b.add(p + node.pos));
                 }
                 let c = b.center();
                 let path = (t.path.len() > 1).then(|| {
                     let p: Vec<V3> = t.path.iter().map(|p| *p + model.shift).collect();
                     Path::new(&p, t.looped)
                 });
+                let (ahead, secs) = (heading(model, &nodes), t.secs.unwrap_or(total).max(0.05));
+                // something with wings only walks along a path on the ground
+                let low = t.path.iter().all(|p| p.y.abs() < 0.05);
+                let way = path.as_ref().filter(|_| t.flap == 0.0).map(|p: &Path| (p.length(), secs));
+                let walkers = nodes
+                    .iter()
+                    .filter(|&&i| low || !winged(model, i))
+                    .filter_map(|&i| Figure::new(model, i, ahead, Some(way?)).filter(Figure::walks))
+                    .collect();
                 Some(Mover {
-                    ahead: heading(model, &nodes),
+                    ahead,
                     nodes,
                     path,
-                    secs: t.secs.unwrap_or(total).max(0.05),
+                    secs,
+                    walkers,
                     pivot: v3(c.x, b.min.y, c.z),
                     flap: if t.flap > 0.0 { (t.flap * total).round().max(1.0) / total } else { 0.0 },
                 })
@@ -213,6 +223,7 @@ impl<'a> Movers<'a> {
             let rider = nodes_of(model, &r.rider);
             seats.extend(seat(model, &rider, &mount));
             if let Some(m) = movers.iter_mut().find(|m| m.nodes.iter().any(|i| mount.contains(i))) {
+                m.walkers.retain(|w| !rider.contains(&w.node));
                 let new: Vec<usize> = rider.into_iter().filter(|i| !m.nodes.contains(i)).collect();
                 m.nodes.extend(new);
             }
@@ -222,7 +233,7 @@ impl<'a> Movers<'a> {
             for i in nodes_of(model, name) {
                 let node = &model.nodes[i];
                 let mut b = crate::math::Aabb::EMPTY;
-                node.prims.iter().flat_map(|p| &p.mesh.pos).for_each(|p| b.add(*p + node.pos));
+                model.corners(i).for_each(|p| b.add(p + node.pos));
                 if !b.is_empty() {
                     let h = crate::math::hash32(crate::math::fnv64(node.name.as_bytes()) as u32);
                     sway[i] = Some(Sway {
@@ -235,7 +246,24 @@ impl<'a> Movers<'a> {
             }
         }
         let water = model.nodes.iter().map(|node| n.water.iter().position(|w| w.node == node.name)).collect();
-        Movers { model, rig: Rig::of(model), movers, sway, water, seats, total }
+        let busy = |i: usize| {
+            seats.iter().any(|s| s.node == i) || movers.iter().any(|m| m.path.is_some() && m.nodes.contains(&i))
+        };
+        let standing = (0..model.nodes.len())
+            .filter(|&i| !busy(i))
+            .filter_map(|i| Figure::new(model, i, heading(model, &[i]), None))
+            .collect();
+        Movers { model, rig: Rig::of(model), movers, sway, water, seats, standing, total }
+    }
+
+    /// The nodes whose skin is moved by its bones.
+    pub fn bent(&self) -> Vec<usize> {
+        let walkers = self.movers.iter().flat_map(|m| &m.walkers).chain(&self.standing).map(|f| f.node);
+        let wings = self.movers.iter().filter(|m| m.flap > 0.0).flat_map(|m| m.nodes.iter().copied());
+        walkers
+            .chain(wings.filter(|&i| winged(self.model, i)))
+            .chain(self.seats.iter().filter(|s| !s.bones.is_empty()).map(|s| s.node))
+            .collect()
     }
 
     /// All nodes at second `t` of the film.
@@ -252,9 +280,19 @@ impl<'a> Movers<'a> {
                 water: self.water[i],
             })
             .collect();
+        for f in &self.standing {
+            out[f.node].bones = Some(f.at(self.model, t, self.total, 0.0, None));
+        }
+        for (m, f) in self.movers.iter().flat_map(|m| m.walkers.iter().map(move |f| (m, f))) {
+            let looped = m.path.as_ref().is_some_and(|p| p.looped);
+            // a loop goes on, any other way ends
+            out[f.node].bones = Some(f.at(self.model, t, self.total, t / m.secs, (!looped).then_some(m.secs)));
+        }
         for s in &self.seats {
             out[s.node].bones = (!s.bones.is_empty()).then(|| s.bones.clone());
-            out[s.node].rigid = s.place.then(&out[s.node].rigid);
+            // the saddle goes with the chest of a walking mount
+            let chest = s.chest.and_then(|(i, k)| out[i].bones.as_ref()?.get(k).copied()).unwrap_or(Rigid::STILL);
+            out[s.node].rigid = chest.then(&s.place).then(&out[s.node].rigid);
         }
         for m in &self.movers {
             let beat = m.flap * t * TAU;
@@ -271,6 +309,8 @@ impl<'a> Movers<'a> {
                 Some(p) => {
                     let u = t / m.secs;
                     let d = p.way(u);
+                    // what flies lies in the curve, what walks hardly does
+                    let lean = if m.walkers.is_empty() { 1.2 } else { 0.15 };
                     let later = p.way(u + 0.04);
                     let flat = |v: V3| v.x.atan2(v.z).to_degrees();
                     let yaw = flat(d) - flat(m.ahead);
@@ -282,7 +322,7 @@ impl<'a> Movers<'a> {
                                 v3(0.0, 1.0, 0.0).cross(m.ahead),
                                 -d.y.clamp(-1.0, 1.0).asin().to_degrees() * 0.6,
                             ),
-                            anim::axis_angle(m.ahead, (turn * 1.2).clamp(-30.0, 30.0)),
+                            anim::axis_angle(m.ahead, (turn * lean).clamp(-30.0, 30.0)),
                         ),
                     );
                     let to = p.at(u) + v3(0.0, bob, 0.0);
@@ -325,6 +365,13 @@ struct Seat {
     node: usize,
     bones: Vec<Rigid>,
     place: Rigid,
+    /// node and bone of the mount below the seat
+    chest: Option<(usize, usize)>,
+}
+
+/// Has the skeleton of a node wings?
+fn winged(model: &Model, i: usize) -> bool {
+    model.nodes[i].skin.as_ref().is_some_and(|s| s.bones.iter().any(|b| b.name.ends_with("Wing1")))
 }
 
 fn bone(model: &Model, nodes: &[usize], name: &str) -> Option<V3> {
@@ -338,7 +385,7 @@ fn bone(model: &Model, nodes: &[usize], name: &str) -> Option<V3> {
 fn back(model: &Model, mount: &[usize]) -> V3 {
     let world = |i: usize| {
         let node = &model.nodes[i];
-        node.prims.iter().flat_map(|p| &p.mesh.pos).map(move |p| *p + node.pos)
+        model.corners(i).map(move |p| p + node.pos)
     };
     let mut b = crate::math::Aabb::EMPTY;
     mount.iter().flat_map(|&i| world(i)).for_each(|p| b.add(p));
@@ -352,6 +399,17 @@ fn back(model: &Model, mount: &[usize]) -> V3 {
     v3(c.x, if top > f32::MIN { top } else { b.max.y }, c.z)
 }
 
+/// The shortest turn from one direction to another.
+fn between(a: V3, b: V3) -> anim::Quat {
+    let mut axis = a.cross(b);
+    let deg = axis.len().atan2(a.dot(b)).to_degrees();
+    if axis.len() < 1e-5 {
+        // the same or the opposite way: any axis across will do
+        axis = a.cross(if a.y.abs() < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) });
+    }
+    anim::axis_angle(axis.norm(), deg)
+}
+
 /// A figure with a skeleton is bent into the saddle; anything else is only set on the back.
 fn seat(model: &Model, rider: &[usize], mount: &[usize]) -> Vec<Seat> {
     if rider.is_empty() || mount.is_empty() {
@@ -361,7 +419,7 @@ fn seat(model: &Model, rider: &[usize], mount: &[usize]) -> Vec<Seat> {
         let mut b = crate::math::Aabb::EMPTY;
         for &i in rider {
             let node = &model.nodes[i];
-            node.prims.iter().flat_map(|p| &p.mesh.pos).for_each(|p| b.add(*p + node.pos));
+            model.corners(i).for_each(|p| b.add(p + node.pos));
         }
         v3(b.center().x, b.min.y, b.center().z)
     });
@@ -378,6 +436,11 @@ fn seat(model: &Model, rider: &[usize], mount: &[usize]) -> Vec<Seat> {
     let to = back(model, mount) + up * 0.07;
     let place = Rigid { q, t: to - anim::rotate(q, hips) };
 
+    let chest = mount.iter().find_map(|&i| {
+        let skin = model.nodes[i].skin.as_ref()?;
+        Some((i, skin.bones.iter().position(|b| b.name == "Chest")?))
+    });
+
     // turns about the side axis and about the line of sight, in degrees
     let bend = |name: &str| -> (f32, f32) {
         let s = if name.starts_with("Left") { 1.0 } else { -1.0 };
@@ -387,10 +450,18 @@ fn seat(model: &Model, rider: &[usize], mount: &[usize]) -> Vec<Seat> {
             "UpLeg" => (-68.0, 32.0 * s),
             "Leg" => (78.0, -20.0 * s),
             "Foot" => (-12.0, 0.0),
-            "Arm" => (-42.0, -24.0 * s),
-            "ForeArm" => (-44.0, -8.0 * s),
             _ => (0.0, 0.0),
         }
+    };
+    // the arms hang down and reach forward to the reins, from whatever pose the figure was built in
+    let reach = |name: &str| -> Option<(String, V3)> {
+        let (own, s) = if name.starts_with("Left") { ("Left", 1.0) } else { ("Right", -1.0) };
+        let (next, way) = match name.strip_prefix(own)? {
+            "Arm" => ("ForeArm", side * (0.2 * s) - up * 0.85 + ahead * 0.5),
+            "ForeArm" => ("Hand", side * (-0.18 * s) - up * 0.2 + ahead),
+            _ => return None,
+        };
+        Some((format!("{own}{next}"), way.norm()))
     };
     rider
         .iter()
@@ -403,12 +474,20 @@ fn seat(model: &Model, rider: &[usize], mount: &[usize]) -> Vec<Seat> {
                 for (k, b) in skin.bones.iter().enumerate() {
                     let (pitch, roll) = bend(&b.name);
                     let parent = b.parent.filter(|p| *p < k).map_or(Rigid::STILL, |p| bones[p]);
-                    let q = anim::mul(anim::axis_angle(ahead, roll), anim::axis_angle(side, pitch));
                     let head = b.head + node.pos;
+                    let to = reach(&b.name)
+                        .and_then(|(n, way)| Some((skin.bones.iter().find(|b| b.name == n)?.head - b.head, way)));
+                    if let Some((rest, way)) = to {
+                        let q = between(rest.norm(), way);
+                        let at = anim::rotate(parent.q, head) + parent.t;
+                        bones[k] = Rigid { q, t: at - anim::rotate(q, head) };
+                        continue;
+                    }
+                    let q = anim::mul(anim::axis_angle(ahead, roll), anim::axis_angle(side, pitch));
                     bones[k] = parent.then(&Rigid { q, t: head - anim::rotate(q, head) });
                 }
             }
-            Seat { node: i, bones, place }
+            Seat { node: i, bones, place, chest }
         })
         .collect()
 }

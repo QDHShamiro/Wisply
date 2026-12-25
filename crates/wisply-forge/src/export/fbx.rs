@@ -3,6 +3,7 @@
 
 use super::TexFiles;
 use crate::material::lin_to_srgb;
+use crate::math::V3;
 use crate::pipeline::Model;
 use std::io::Write;
 
@@ -621,7 +622,7 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
             if fresh {
                 objects.kids.push(pose);
                 n_pose += 1;
-                for c in crate::anim::human_clips(sk) {
+                for c in crate::creature::joints::clips(model, sk) {
                     for t in &c.tracks {
                         if let Some(bi) = sk.bones.iter().position(|b| b.name == t.bone) {
                             anim_tracks.push((c.name, c.times.clone(), bone_ids[bi], t.clone()));
@@ -629,6 +630,48 @@ pub fn document(model: &Model, files: &[TexFiles]) -> Vec<Node> {
                     }
                 }
                 rigs.push((sk, wp, bone_ids));
+            }
+        }
+        // face shapes: one channel per shape with the offsets of the vertices it moves
+        if let Some(sk) = n.skin.as_ref().filter(|sk| !sk.shape_names().is_empty()) {
+            let all: Vec<V3> = n.prims.iter().flat_map(|p| p.mesh.pos.iter().copied()).collect();
+            let blend = id();
+            objects.kids.push(
+                Node::new("Deformer")
+                    .p(Prop::I64(blend))
+                    .p(oname(&format!("{}_shapes", n.name), "Deformer"))
+                    .p(s("BlendShape"))
+                    .k(simple("Version", Prop::I32(100))),
+            );
+            conns.kids.push(c_oo(blend, gid));
+            n_deform += 1;
+            for (name, d) in sk.shape_names().iter().zip(sk.shapes_for(&all)) {
+                let (channel, shape) = (id(), id());
+                objects.kids.push(
+                    Node::new("Deformer")
+                        .p(Prop::I64(channel))
+                        .p(oname(name, "SubDeformer"))
+                        .p(s("BlendShapeChannel"))
+                        .k(simple("Version", Prop::I32(100)))
+                        .k(simple("DeformPercent", Prop::F64(0.0)))
+                        .k(simple("FullWeights", Prop::AF64(vec![100.0]))),
+                );
+                let moved: Vec<usize> = (0..d.len()).filter(|&i| d[i] != V3::ZERO).collect();
+                let offsets = moved.iter().flat_map(|&i| d[i].arr().map(|x| x as f64 * CM)).collect();
+                objects.kids.push(
+                    Node::new("Geometry")
+                        .p(Prop::I64(shape))
+                        .p(oname(name, "Geometry"))
+                        .p(s("Shape"))
+                        .k(simple("Version", Prop::I32(100)))
+                        .k(simple("Indexes", Prop::AI32(moved.iter().map(|&i| i as i32).collect())))
+                        .k(simple("Vertices", Prop::AF64(offsets)))
+                        .k(simple("Normals", Prop::AF64(vec![0.0; moved.len() * 3]))),
+                );
+                conns.kids.push(c_oo(channel, blend));
+                conns.kids.push(c_oo(shape, channel));
+                n_deform += 1;
+                n_geo += 1;
             }
         }
         conns.kids.extend(slots.iter().map(|&m| c_oo(mat_ids[m], mid)));
@@ -990,7 +1033,8 @@ pub fn stats(roots: &[Node]) -> (usize, usize, usize, f64, [f64; 3]) {
     let mut tris = 0;
     let mut mn = [f64::MAX; 3];
     let mut mx = [f64::MIN; 3];
-    for g in obj.children("Geometry") {
+    // shape geometries hold offsets, not points of the model
+    for g in obj.children("Geometry").filter(|g| g.props.get(2) != Some(&s("Shape"))) {
         let gid = id_of(g);
         for &(_, model) in parent.iter().filter(|(a, _)| *a == gid) {
             if let Some(Prop::AI32(p)) = g.child("PolygonVertexIndex").and_then(|n| n.props.first()) {

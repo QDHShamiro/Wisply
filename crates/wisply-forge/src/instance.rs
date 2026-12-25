@@ -235,6 +235,13 @@ impl Model {
         &self.nodes[self.nodes[i].inst.map_or(i, |c| c.of)].prims
     }
 
+    /// The corners of node `i` relative to its `pos`; for a copy without making its meshes.
+    pub fn corners(&self, i: usize) -> impl Iterator<Item = V3> + '_ {
+        let xf = self.nodes[i].inst.map(|c| c.xf);
+        let all = self.source_prims(i).iter().flat_map(|p| p.mesh.pos.iter());
+        all.map(move |p| xf.map_or(*p, |x| x.apply(*p)))
+    }
+
     /// Give every copy its own meshes (for work that paints each node on its own: light maps).
     pub fn unshare(&mut self) {
         for i in 0..self.nodes.len() {

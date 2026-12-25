@@ -34,6 +34,10 @@ mod tests {
             let m = m.unwrap();
             assert!(m.tri_count() > 0 && m.nodes.iter().all(|x| x.closed), "{n}");
             assert!(m.bounds.min.y.abs() < 1e-4, "{n}: min y {}", m.bounds.min.y);
+            let parsed = crate::lang::parse("t.forge", &src, &|_| Err(std::io::Error::other("no")), false);
+            let mut faults = Vec::new();
+            crate::faults::check(&parsed.scene, &m, &src, &mut faults);
+            assert!(faults.is_empty(), "{n}: {}", faults[0]);
             // auto-load, with values and modifiers
             let (m2, d2) = crate::pipeline::build_model("t.forge", &format!("part p\n  {n} at 1 0 0 rot 0 90 0\n"));
             assert!(d2.is_empty() && m2.is_some(), "{n} without use: {d2:?}");
@@ -46,6 +50,24 @@ mod tests {
         let (m, _) = crate::pipeline::build_model("t.forge", "use \"std\"\npart p\n  slats 1.5 0.05 0.5\n");
         let w = m.unwrap().bounds.size().x;
         assert!(w > 1.0 && w <= 1.5, "width {w}");
+    }
+
+    #[test]
+    fn slats_run_along_the_long_side() {
+        let size = |line: &str| {
+            let (m, d) = crate::pipeline::build_model("t.forge", &format!("part p\n  {line}\n"));
+            assert!(d.is_empty(), "{line}: {d:?}");
+            m.unwrap().bounds.size()
+        };
+        // a fence: twenty upright boards
+        let fence = size("slats 3 0.8 20 0.02");
+        assert!((fence.y - 0.8).abs() < 1e-3 && fence.x > 2.9 && fence.x < 3.0, "{fence:?}");
+        // the back of a bench: planks as long as the bench, one above the other
+        let back = size("slats 1.6 0.36 4 0.03");
+        assert!((back.x - 1.6).abs() < 1e-3 && back.y < 0.36 && back.y > 0.3, "{back:?}");
+        // its seat, written with the size of one plank: they lie side by side
+        let seat = size("slats 1.6 0.04 7 0.03");
+        assert!((seat.x - 1.6).abs() < 1e-3 && (seat.y - 0.03).abs() < 1e-3 && seat.z > 0.3, "{seat:?}");
     }
 
     #[test]

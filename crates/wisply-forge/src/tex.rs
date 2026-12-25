@@ -4,6 +4,8 @@
 use crate::material::{Kind, Material, Preset};
 use crate::math::{clamp01, hash3, lerp, smoothstep};
 use crate::scene::MatBase;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -182,7 +184,7 @@ pub fn png_rgb(data: &[u8], w: usize, h: usize) -> Vec<u8> {
 /// Write a grey (chan 1), RGB (chan 3) or RGBA (chan 4) image as PNG.
 pub fn write_png(p: &Path, data: &[u8], w: usize, h: usize, chan: usize) -> std::io::Result<()> {
     let bytes = encode_png(data, w as u32, h as u32, chan, false);
-    std::fs::write(p, bytes)
+    crate::write_file(p, &bytes)
 }
 
 /// Decode a PNG file to RGBA8 (size, pixels).
@@ -233,11 +235,17 @@ fn lattice() -> &'static [f32] {
     T.get_or_init(|| (0..LAT * LAT).map(|i| (hash3(i as u32, 0x51ed, 7) & 0xffff) as f32 / 65535.0).collect())
 }
 
+/// `x.floor()` for the small numbers in here, without the library call it is on a plain x86.
+#[inline]
+fn below(x: f32) -> f32 {
+    let whole = x as i32 as f32;
+    if x < whole { whole - 1.0 } else { whole }
+}
+
 /// Periodic value noise in 0..1. `px`, `py` (powers of two, ≤ 256) = periods in lattice cells.
 #[inline]
 fn vn(t: &[f32], x: f32, y: f32, px: usize, py: usize, seed: usize) -> f32 {
-    let fx = x.floor();
-    let fy = y.floor();
+    let (fx, fy) = (below(x), below(y));
     let (tx, ty) = (x - fx, y - fy);
     let (mx, my) = (px - 1, py - 1);
     let (ix, iy) = (fx as i64 as usize & mx, fy as i64 as usize & my);
@@ -256,11 +264,163 @@ fn vn(t: &[f32], x: f32, y: f32, px: usize, py: usize, seed: usize) -> f32 {
 struct Nz {
     t: &'static [f32],
     seed: usize,
+    grid: Option<RefCell<Grid>>,
+    /// the nine cells [`Nz::grains`] looked at last: middle and own value of each
+    around: RefCell<((i64, i64, i64, u32), [[f32; 3]; 9])>,
+}
+
+/// Noise for the texels of a picture, worked out a whole row at a time: the same numbers as
+/// [`vn`], a fraction of the work.
+struct Grid {
+    n: usize,
+    /// texel and row now asked for
+    x: usize,
+    y: usize,
+    at: (u32, u32),
+    rows: Vec<NoiseRow>,
+    /// the recipe asks in the same order for every texel
+    next: usize,
+    /// how far the recipe asks beside the texel along u
+    shift: f32,
+    /// by number of cells, and for one shift
+    cols: HashMap<(usize, bool), Columns>,
+}
+
+/// Lattice cell and eased place in it of every column.
+#[derive(Default)]
+struct Columns {
+    shift: f32,
+    cell: Vec<u32>,
+    ease: Vec<f32>,
+    /// where each run of columns in one cell ends
+    ends: Vec<u32>,
+}
+
+struct NoiseRow {
+    key: (usize, usize, usize, usize),
+    y: usize,
+    shift: f32,
+    val: Vec<f32>,
+}
+
+impl Grid {
+    fn new(n: usize) -> Grid {
+        Grid { n, x: 0, y: usize::MAX, at: (0, 0), rows: Vec::new(), next: 0, shift: 0.0, cols: HashMap::new() }
+    }
+
+    fn get(&mut self, t: &[f32], seed: usize, v: f32, key: (usize, usize, usize, usize)) -> f32 {
+        let i = match self.rows.get(self.next) {
+            Some(r) if r.key == key => self.next,
+            _ => self.rows.iter().position(|r| r.key == key).unwrap_or_else(|| {
+                self.rows.push(NoiseRow { key, y: usize::MAX, shift: 0.0, val: vec![0.0; self.n] });
+                self.rows.len() - 1
+            }),
+        };
+        self.next = i + 1;
+        if self.rows[i].y != self.y || self.rows[i].shift != self.shift {
+            self.row(t, seed, v, i);
+        }
+        self.rows[i].val[self.x]
+    }
+
+    fn row(&mut self, t: &[f32], seed: usize, v: f32, i: usize) {
+        let (n, shift, r) = (self.n, self.shift, &mut self.rows[i]);
+        let (mut pu, mut pv, oct, s) = r.key;
+        (r.y, r.shift) = (self.y, shift);
+        r.val.fill(0.0);
+        let (mut a, mut norm) = (1.0f32, 0.0f32);
+        for o in 0..oct {
+            if pu > LAT || pv > LAT {
+                break;
+            }
+            let cols = self.cols.entry((pu, shift != 0.0)).or_default();
+            if cols.cell.is_empty() || cols.shift != shift {
+                let at = |x: usize| (x as f32 * (1.0 / n as f32) + shift) * pu as f32;
+                cols.cell.clear();
+                cols.cell.extend((0..n).map(|x| (below(at(x)) as i64 as usize & (pu - 1)) as u32));
+                cols.ease.clear();
+                cols.ease.extend((0..n).map(|x| {
+                    let tx = at(x) - below(at(x));
+                    tx * tx * (3.0 - 2.0 * tx)
+                }));
+                cols.ends.clear();
+                cols.ends.extend((1..=n).filter(|x| *x == n || cols.cell[*x] != cols.cell[*x - 1]).map(|x| x as u32));
+                cols.shift = shift;
+            }
+            let seed = seed + s * 13 + o * 7;
+            let (ox, oy) = (seed.wrapping_mul(37) & (LAT - 1), seed.wrapping_mul(91) & (LAT - 1));
+            let y = v * pv as f32;
+            let ty = y - below(y);
+            let sy = ty * ty * (3.0 - 2.0 * ty);
+            let iy = below(y) as i64 as usize & (pv - 1);
+            let line = |b: usize| &t[((b + oy) & (LAT - 1)) * LAT..][..LAT];
+            let (up, low) = (line(iy), line((iy + 1) & (pv - 1)));
+            // start and slope of both lattice lines in every cell
+            let mut cell = [[0.0f32; 4]; LAT];
+            for (c, cell) in cell.iter_mut().enumerate().take(pu) {
+                let (l, r) = ((c + ox) & (LAT - 1), (((c + 1) & (pu - 1)) + ox) & (LAT - 1));
+                *cell = [up[l], up[r] - up[l], low[l], low[r] - low[l]];
+            }
+            if cols.ends.len() * 6 > n {
+                // cells of a few texels: looking each one up is less work than going cell by cell
+                for ((val, sx), c) in r.val.iter_mut().zip(&cols.ease).zip(&cols.cell) {
+                    let [a0, da, b0, db] = cell[*c as usize & (LAT - 1)];
+                    let (up, low) = (a0 + da * sx, b0 + db * sx);
+                    *val += a * (up + (low - up) * sy);
+                }
+            } else {
+                // all texels of one cell share its numbers, so they are worked out side by side
+                let mut from = 0;
+                for &to in &cols.ends {
+                    let to = to as usize;
+                    let [a0, da, b0, db] = cell[cols.cell[from] as usize & (LAT - 1)];
+                    for (val, sx) in r.val[from..to].iter_mut().zip(&cols.ease[from..to]) {
+                        let (up, low) = (a0 + da * sx, b0 + db * sx);
+                        *val += a * (up + (low - up) * sy);
+                    }
+                    from = to;
+                }
+            }
+            norm += a;
+            a *= 0.5;
+            pu *= 2;
+            pv *= 2;
+        }
+        r.val.iter_mut().for_each(|x| *x /= norm);
+    }
 }
 
 impl Nz {
+    fn new(seed: usize) -> Nz {
+        Nz { t: lattice(), seed, grid: None, around: Default::default() }
+    }
+    /// For the texels of an `n`×`n` picture; say with [`Nz::at`] which one is next.
+    fn on_grid(seed: usize, n: usize) -> Nz {
+        Nz { grid: Some(Grid::new(n).into()), ..Nz::new(seed) }
+    }
+    fn at(&self, x: usize, y: usize, u: f32, v: f32) {
+        if let Some(g) = &self.grid {
+            let mut g = g.borrow_mut();
+            (g.x, g.y, g.at, g.next, g.shift) = (x, y, (u.to_bits(), v.to_bits()), 0, 0.0);
+        }
+    }
+    /// Ask `shift` further along u from now on; the same for a whole row. Returns the new u.
+    fn beside(&self, u: f32, shift: f32) -> f32 {
+        if let Some(g) = &self.grid {
+            let mut g = g.borrow_mut();
+            (g.at.0, g.shift) = ((u + shift).to_bits(), shift);
+        }
+        u + shift
+    }
     /// fBm with `oct` octaves; base frequency `fu` × `fv` cells per tile (powers of two).
     fn fbm(&self, u: f32, v: f32, fu: usize, fv: usize, oct: usize, s: usize) -> f32 {
+        debug_assert!(fu.is_power_of_two() && fv.is_power_of_two(), "{fu} x {fv} cells would show as a plaid");
+        if let Some(g) = &self.grid {
+            let mut g = g.borrow_mut();
+            if g.at == (u.to_bits(), v.to_bits()) {
+                return g.get(self.t, self.seed, v, (fu, fv, oct, s));
+            }
+        }
         let (mut a, mut sum, mut norm) = (1.0, 0.0, 0.0);
         let (mut pu, mut pv) = (fu, fv);
         for o in 0..oct {
@@ -285,15 +445,23 @@ impl Nz {
         let warp = 0.35 * f as f32 / 32.0;
         let x = u * f as f32 + (self.n(u, v, 32, 1, s as usize) - 0.5) * warp;
         let y = v * f as f32 + (self.n(u, v, 32, 1, s as usize + 1) - 0.5) * warp;
-        let (cx, cy) = (x.floor() as i64, y.floor() as i64);
+        let (cx, cy) = (below(x) as i64, below(y) as i64);
+        let mut last = self.around.borrow_mut();
+        if last.0 != (cx, cy, f, s) {
+            let nine = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j)));
+            for (own, (i, j)) in last.1.iter_mut().zip(nine) {
+                let (a, b) = ((cx + i).rem_euclid(f), (cy + j).rem_euclid(f));
+                let px = (cx + i) as f32 + 0.15 + 0.7 * self.cell(a, b, s);
+                let py = (cy + j) as f32 + 0.15 + 0.7 * self.cell(a, b, s + 1);
+                *own = [px, py, self.cell(a, b, s + 2)];
+            }
+            last.0 = (cx, cy, f, s);
+        }
         let (mut near, mut second, mut id) = (9.0f32, 9.0f32, 0.0);
-        for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
-            let (a, b) = ((cx + i).rem_euclid(f), (cy + j).rem_euclid(f));
-            let px = (cx + i) as f32 + 0.15 + 0.7 * self.cell(a, b, s);
-            let py = (cy + j) as f32 + 0.15 + 0.7 * self.cell(a, b, s + 1);
-            let d = (px - x).hypot(py - y);
+        for &[px, py, own] in &last.1 {
+            let d = dist(px - x, py - y);
             if d < near {
-                (second, near, id) = (near, d, self.cell(a, b, s + 2));
+                (second, near, id) = (near, d, own);
             } else {
                 second = second.min(d);
             }
@@ -307,7 +475,48 @@ impl Nz {
     }
 }
 
+/// Length of a flat vector: `hypot` guards against sizes that never come up here.
+#[inline]
+fn dist(x: f32, y: f32) -> f32 {
+    let (x, y) = (x as f64, y as f64);
+    (x * x + y * y).sqrt() as f32
+}
+
+/// `x.powf(k)` for 0..=1, where many texels sit on one of the ends.
+#[inline]
+fn power(x: f32, k: f32) -> f32 {
+    if x == 0.0 || x == 1.0 { x } else { x.powf(k) }
+}
+
 // ---------------------------------------------------------------- texel recipes
+
+/// Floor boards along u: each with its own grain at the scale of its width, thin joints between
+/// the rows and one end per row and tile, at a different place in every row.
+fn board(t: &mut Texel, p: &Params, z: &Nz, u: f32, v: f32) {
+    let tau = std::f32::consts::TAU;
+    let row = below(v * p.boards);
+    let across = v * p.boards - row;
+    let id = row as i64;
+    // a whole shift keeps the noise periodic, so the tile still has no seam
+    let uu = z.beside(u, z.cell(id, 0, 21));
+    let along = uu - below(uu);
+    let bend = (z.fbm(uu, v, 2, 16, 2, 23) - 0.5) * 0.6;
+    let hill = 0.5 - 0.5 * (tau * (across * 0.8 + bend + z.cell(id, 1, 22))).cos();
+    let phase = 4.0 * hill + (z.fbm(uu, v, 2, 32, 2, 25) - 0.5) * 2.5;
+    let f = phase - below(phase);
+    let late = power(smoothstep(0.25, 0.93, f), 1.6) * (1.0 - smoothstep(0.93, 1.0, f));
+    let fibre = z.fbm(uu, v, 4, 256, 1, 26) - 0.5;
+    let pore = smoothstep(0.6, 0.85, z.fbm(uu, v, 16, 256, 1, 27)) * p.pores;
+    let tone = z.fbm(uu, v, 2, 16, 2, 28) - 0.5;
+    z.beside(u, 0.0);
+    let tint = z.cell(id, 2, 24) - 0.5;
+    let g = 0.22 + late * 0.35 + fibre * 0.35 + tone * 0.3 + tint * 0.45;
+    // joints: about 2 mm between the rows, 4 mm at the ends
+    let joint = smoothstep(0.004, 0.022, across.min(1.0 - across)) * smoothstep(0.0004, 0.0022, along.min(1.0 - along));
+    t.col = mul3(mix3(p.c1, p.c2, g.clamp(0.0, 1.1)), (1.0 - 0.25 * pore) * (0.5 + 0.5 * joint));
+    t.h = 0.15 + joint * (0.45 - late * 0.03 - pore * 0.12);
+    t.rough = p.rough + late * 0.03 + (1.0 - joint) * 0.25;
+}
 
 #[derive(Clone, Copy)]
 struct Texel {
@@ -340,6 +549,8 @@ struct Params {
     pores: f32,
     /// wood sawn across the rings: straight narrow lines, whole tile
     straight: bool,
+    /// wood laid as floor boards: rows of boards on a tile, 0 = one piece
+    boards: f32,
 }
 
 fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
@@ -347,20 +558,21 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
     let mut t = Texel { col: c1, rough: p.rough, metal: p.metal, h: 0.5, emit: 0.0, alpha: 1.0 };
     let tau = std::f32::consts::TAU;
     match k {
+        Kind::Wood if p.boards > 0.0 => board(&mut t, p, z, u, v),
         Kind::Wood => {
             // a board sawn flat from the trunk, grain along u: wide arched rings in the middle, narrow ones at
             // the sides, each ring fading into its dark late wood; over that fibres and short open pores
             let bend = 0.10 * (z.fbm(u, v, 1, 1, 2, 3) - 0.5);
             let hill = 0.5 - 0.5 * (tau * (v + bend)).cos();
             let phase = if p.straight {
-                p.rings * v + (z.fbm(u, v, 1, 3, 2, 1) - 0.5) * 2.4 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.35
+                p.rings * v + (z.fbm(u, v, 1, 4, 2, 1) - 0.5) * 2.4 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.35
             } else {
                 p.rings * hill + (z.fbm(u, v, 1, 4, 2, 1) - 0.5) * 5.0 + (z.fbm(u, v, 4, 32, 2, 2) - 0.5) * 0.45
             };
-            let f = phase - phase.floor();
-            let ring = if p.straight { phase.floor().rem_euclid(p.rings) } else { phase.floor() };
+            let f = phase - below(phase);
+            let ring = if p.straight { below(phase).rem_euclid(p.rings) } else { below(phase) };
             let (dark, tint) = (z.cell(ring as i64, 1, 9), z.cell(ring as i64, 2, 9));
-            let late = smoothstep(0.25, 0.93, f).powf(1.6) * (1.0 - smoothstep(0.93, 1.0, f));
+            let late = power(smoothstep(0.25, 0.93, f), 1.6) * (1.0 - smoothstep(0.93, 1.0, f));
             let fibre = z.fbm(u, v, 4, 128, 2, 4) - 0.5;
             let hair = z.fbm(u, v, 16, 256, 1, 6) - 0.5;
             let mut pore = 0.0;
@@ -410,7 +622,7 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             t.rough = lerp(t.rough, 0.85, pat);
         }
         Kind::Rusty => {
-            let m = smoothstep(0.48, 0.6, z.n(u, v, 4, 6, 1) + (p.wear - 0.5) * 0.35);
+            let m = smoothstep(0.48, 0.6, z.n(u, v, 16, 4, 1) + (p.wear - 0.5) * 0.35);
             let rn = z.n(u, v, 32, 3, 2);
             let rust = mix3(c2, mul3(c2, 0.55), rn);
             let base = mul3(c1, 0.9 + 0.12 * z.fbm(u, v, 2, 128, 1, 3));
@@ -540,8 +752,21 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
             }
             t.h = a * 0.5 + b * 0.5;
         }
+        Kind::Turf => {
+            // one repeat lies over a whole terrain, so nothing in it comes back: broad patches,
+            // drier spots and a grain down to the single texel
+            let big = z.n(u, v, 8, 4, 1);
+            let dry = z.n(u, v, 8, 4, 2);
+            let tuft = z.n(u, v, 128, 2, 3);
+            let blade = z.cell((u * 1024.0) as i64, (v * 1024.0) as i64, 4);
+            t.col = mix3(c2, c1, smoothstep(0.35, 0.65, big));
+            t.col = mix3(t.col, mix3(c1, [0.66, 0.6, 0.36], 0.6), smoothstep(0.55, 0.72, dry));
+            t.col = mul3(t.col, 0.74 + tuft * 0.3 + blade * 0.22);
+            t.h = tuft * 0.5 + blade * 0.5;
+        }
         Kind::Concrete | Kind::Stone | Kind::Granite => {
-            let lo = z.n(u, v, 4, 5, 1);
+            // many small patches: one large blot comes back with every repeat on a wall
+            let lo = z.n(u, v, 16, 4, 1);
             let hi = z.n(u, v, 64, 3, 2);
             match k {
                 Kind::Granite => {
@@ -561,6 +786,27 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
                 }
             }
         }
+        Kind::Pebbles => {
+            // the nearest and the second nearest stone; the pattern repeats after N stones
+            const N: i64 = 24;
+            let (x, y) = (u * N as f32, v * N as f32);
+            let (cx, cy) = (below(x) as i64, below(y) as i64);
+            let (mut d1, mut d2, mut shade) = (9.0f32, 9.0f32, 0.0);
+            for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+                let (a, b) = ((cx + i).rem_euclid(N), (cy + j).rem_euclid(N));
+                let px = (cx + i) as f32 + 0.15 + 0.7 * z.cell(a, b, 1);
+                let py = (cy + j) as f32 + 0.15 + 0.7 * z.cell(a, b, 2);
+                let d = dist(x - px, y - py);
+                if d < d1 {
+                    (d2, d1, shade) = (d1, d, z.cell(a, b, 3));
+                } else if d < d2 {
+                    d2 = d;
+                }
+            }
+            let stone = smoothstep(0.02, 0.4, d2 - d1);
+            t.col = mul3(mix3(c1, c2, shade), 0.3 + 0.75 * stone + 0.15 * (z.n(u, v, 128, 2, 4) - 0.5));
+            t.h = stone * (0.75 + 0.25 * shade);
+        }
         Kind::Marble => {
             let w = u * 3.0 + v * 1.0 + z.n(u, v, 4, 5, 1) * 3.0;
             let vein = (1.0 - (tau * w * 0.5).sin().abs()).powf(10.0);
@@ -570,10 +816,10 @@ fn texel(k: Kind, p: &Params, z: &Nz, u: f32, v: f32) -> Texel {
         }
         Kind::Brick => {
             let (rows, cols) = (14.0, 4.0);
-            let r = (v * rows).floor();
+            let r = below(v * rows);
             let off = if (r as i64) % 2 == 0 { 0.0 } else { 0.5 };
             let cu = u * cols + off;
-            let c = cu.floor();
+            let c = below(cu);
             let fu = cu - c;
             let fv = v * rows - r;
             let mortar_w = 0.06;
@@ -695,7 +941,7 @@ fn post(t: &mut Texel, k: Kind, p: &Params, z: &Nz, u: f32, v: f32) {
 
 fn kind_bump(k: Kind) -> f32 {
     match k {
-        Kind::Bark | Kind::Brick | Kind::Stone | Kind::Concrete => 6.0,
+        Kind::Bark | Kind::Brick | Kind::Stone | Kind::Concrete | Kind::Pebbles => 6.0,
         Kind::Leather
         | Kind::Rusty
         | Kind::Tiles
@@ -706,6 +952,8 @@ fn kind_bump(k: Kind) -> f32 {
         | Kind::Plaid
         | Kind::Moss => 3.5,
         Kind::Wood => 1.4,
+        // its grain is one texel wide: a strong relief reads as dark scales from far away
+        Kind::Turf => 0.4,
         Kind::Glass
         | Kind::Screen
         | Kind::ScreenOn
@@ -722,6 +970,7 @@ fn params(p: &Preset, m: &Material) -> Params {
     let spec = &m.spec;
     let (rings, pores) = match p.name {
         "oak" | "oak_old" | "driftwood" => (13.0, 1.0),
+        "floorboards" => (4.0, 0.8),
         "walnut" | "mahogany" => (11.0, 0.7),
         "plywood" => (10.0, 0.15),
         "spruce" => (120.0, 0.0),
@@ -755,6 +1004,7 @@ fn params(p: &Preset, m: &Material) -> Params {
         rings,
         pores,
         straight: p.name == "spruce",
+        boards: if p.name == "floorboards" { 14.0 } else { 0.0 },
     }
 }
 
@@ -771,7 +1021,6 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
         })
         .collect();
     let seed = (crate::math::fnv64(p.name.as_bytes()) & 0xff) as usize;
-    let z = Nz { t: lattice(), seed };
     let mut base = vec![0u8; n * n * 4];
     let mut orm = vec![0u8; n * n * 3];
     let mut hgt = vec![0f32; n * n];
@@ -795,13 +1044,15 @@ fn bake_preset(p: &Preset, m: &Material, threads: usize) -> Tex {
             o_rest = or;
             h_rest = hr;
             e_rest = er;
-            let (par, z, cols) = (&par, &z, &cols);
+            let (par, cols) = (&par, &cols);
             s.spawn(move |_| {
+                let z = &Nz::on_grid(seed, n);
                 let inv = 1.0 / n as f32;
                 for ry in 0..rows {
                     let v = (y0 + ry) as f32 * inv;
                     for x in 0..n {
                         let u = x as f32 * inv;
+                        z.at(x, y0 + ry, u, v);
                         // heat does not colour metal in straight bands: they wander a little, less at the ends
                         let wander = if cols.is_empty() || par.metal < 0.5 {
                             0.0
@@ -844,12 +1095,13 @@ fn normal_from_height(h: &[f32], n: usize, strength: f32) -> Vec<u8> {
     let mut out = vec![0u8; n * n * 3];
     let s = strength * n as f32 / 512.0;
     for y in 0..n {
-        let (ym, yp) = ((y + n - 1) % n, (y + 1) % n);
+        let row = |y: usize| &h[y * n..][..n];
+        let (up, here, low) = (row((y + n - 1) % n), row(y), row((y + 1) % n));
         for x in 0..n {
-            let (xm, xp) = ((x + n - 1) % n, (x + 1) % n);
-            let dx = (h[y * n + xp] - h[y * n + xm]) * s;
+            let (xm, xp) = (if x == 0 { n - 1 } else { x - 1 }, if x + 1 == n { 0 } else { x + 1 });
+            let dx = (here[xp] - here[xm]) * s;
             // image rows go down while glTF v (= +Y of the normal map) goes up in texture space
-            let dy = (h[ym * n + x] - h[yp * n + x]) * s;
+            let dy = (up[x] - low[x]) * s;
             let (nx, ny, nz) = (-dx, -dy, 1.0);
             let l = (nx * nx + ny * ny + nz * nz).sqrt();
             let i = (y * n + x) * 3;
@@ -946,8 +1198,23 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_noise_is_the_same_noise() {
+        for n in [64, 512] {
+            let (one, grid) = (Nz::new(5), Nz::on_grid(5, n));
+            for (y, x) in [0, 1, n / 3, n - 1].into_iter().flat_map(|y| (0..n).map(move |x| (y, x))) {
+                let (u, v) = (x as f32 * (1.0 / n as f32), y as f32 * (1.0 / n as f32));
+                grid.at(x, y, u, v);
+                for (fu, fv, oct, s) in [(1, 1, 2, 3), (4, 128, 2, 4), (32, 256, 1, 8), (128, 128, 2, 3)] {
+                    let (a, b) = (one.fbm(u, v, fu, fv, oct, s), grid.fbm(u, v, fu, fv, oct, s));
+                    assert_eq!(a.to_bits(), b.to_bits(), "{n} {x} {y} {fu} {fv}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn noise_tiles() {
-        let z = Nz { t: lattice(), seed: 3 };
+        let z = Nz::new(3);
         for i in 0..20 {
             let v = i as f32 / 20.0;
             assert!((z.n(0.0, v, 8, 4, 1) - z.n(1.0, v, 8, 4, 1)).abs() < 1e-4);
