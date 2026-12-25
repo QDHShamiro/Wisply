@@ -87,10 +87,13 @@ fn the_other_ai() {
                     turn = m["id"].clone();
                     say(json!({"id": 7, "method": "leave", "params": {"command": "ls"}}));
                 }
-                "tree" => {
+                word @ ("tree" | "far tree") => {
                     let mut cmd = Command::new(std::env::current_exe().unwrap());
                     cmd.args(test("the_other_ai")).env(CASE, "child").stdin(Stdio::null());
-                    alone(&mut cmd);
+                    // Outside of Windows one in a group of its own is only found while its parent lives.
+                    if cfg!(windows) || word == "far tree" {
+                        alone(&mut cmd);
+                    }
                     say(json!({"method": "word", "params": cmd.spawn().unwrap().id().to_string()}));
                 }
                 "wait" => say(json!({"method": "word", "params": "so far"})),
@@ -292,7 +295,7 @@ fn broken_turns() {
     // Ended by the user, with all it started.
     let id = session();
     let line = start(&id, "good", PATIENT);
-    line.say("tree").unwrap();
+    line.say("far tree").unwrap();
     until("child", || line.json()["text"] != "");
     let child: u32 = line.json()["text"].as_str().unwrap().parse().unwrap();
     let pid = line.pid();

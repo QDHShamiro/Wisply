@@ -517,6 +517,7 @@ fn through_the_commands() {
         bad(&["open", "--ai=codex", "--mode=ask"]).contains("--mode default, acceptEdits, auto, bypassPermissions")
     );
     assert!(bad(&["set", id, "--ultracode=on"]).contains("Fake cannot do this here."));
+    #[cfg(windows)]
     assert!(bad(&["term", id]).contains("Fake cannot do this here."));
     assert!(bad(&["open", "--ai=good", "--under=x"]).contains("Fake cannot do this here."));
     assert!(bad(&["pick", id, "1"]).contains("Fake asks nothing right now"));

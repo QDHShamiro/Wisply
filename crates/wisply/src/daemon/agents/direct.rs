@@ -149,7 +149,7 @@ fn holders() -> Vec<Holder> {
         let pid = u32::try_from(v["pid"].as_u64()?).ok()?;
         // A file left behind by a crash can name a number that belongs to another program by now.
         let noted = v["procStart"].as_str().and_then(|s| s.parse::<u64>().ok());
-        if sys::started(pid).zip(noted).is_some_and(|(is, was)| is != was) {
+        if cfg!(windows) && sys::started(pid).zip(noted).is_some_and(|(is, was)| is != was) {
             return None;
         }
         Some(Holder {

@@ -206,17 +206,35 @@ mod imp {
     }
 
     fn ps(field: &str, pid: u32) -> Option<String> {
-        let out = Command::new("ps").args(["-o", field, "-p", &pid.to_string()]).stderr(Stdio::null()).output().ok()?;
+        let mut cmd = Command::new("ps");
+        cmd.args(["-o", field, "-p", &pid.to_string()]).stderr(Stdio::null());
+        // A date has to read the same whoever asks.
+        if field == "lstart=" {
+            cmd.env("LC_ALL", "C").env("TZ", "UTC");
+        }
+        let out = cmd.output().ok()?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !text.is_empty()).then_some(text)
     }
 
     pub fn alive(pid: u32) -> bool {
-        ps("pid=", pid).is_some()
+        // One that has ended stays in the list until its parent has asked how.
+        ps("stat=", pid).is_some_and(|s| !s.starts_with('Z'))
     }
 
-    pub fn started(_pid: u32) -> Option<u64> {
-        None
+    #[cfg(target_os = "linux")]
+    pub fn started(pid: u32) -> Option<u64> {
+        const START: usize = 19;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The name in brackets can hold blanks and brackets itself.
+        stat.rsplit_once(')')?.1.split_whitespace().nth(START)?.parse().ok()
+    }
+
+    /// Only good to compare: the time as text, made a number.
+    #[cfg(not(target_os = "linux"))]
+    pub fn started(pid: u32) -> Option<u64> {
+        let at = ps("lstart=", pid)?;
+        Some(at.bytes().fold(1u64, |sum, b| sum.wrapping_mul(31).wrapping_add(b.into())))
     }
 
     pub fn kill(pid: u32) {

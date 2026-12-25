@@ -190,15 +190,44 @@ fn pump(from: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> 
     })
 }
 
+/// All that `root` started, also in groups of their own, from the lines `pid parent` of `ps`.
+#[cfg(any(unix, test))]
+fn below(root: i32, table: &str) -> Vec<i32> {
+    let pairs: Vec<(i32, i32)> = table
+        .lines()
+        .filter_map(|l| {
+            let mut n = l.split_whitespace().map(str::parse);
+            Some((n.next()?.ok()?, n.next()?.ok()?))
+        })
+        .collect();
+    let mut found = vec![root];
+    let mut at = 0;
+    while let Some(&parent) = found.get(at) {
+        for (pid, of) in &pairs {
+            if *of == parent && *pid > 1 && !found.contains(pid) {
+                found.push(*pid);
+            }
+        }
+        at += 1;
+    }
+    found.split_off(1)
+}
+
 pub fn kill_tree(pid: u32) {
     #[cfg(unix)]
-    if let Ok(p) = i32::try_from(pid) {
+    if let Some(p) = i32::try_from(pid).ok().filter(|p| *p > 1) {
         unsafe extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
         }
+        // Read before the first one ends: after that nothing tells whose child it was.
+        let table = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).stderr(Stdio::null()).output();
+        let more = table.map(|t| below(p, &String::from_utf8_lossy(&t.stdout))).unwrap_or_default();
         unsafe {
             kill(-p, 9);
             kill(p, 9);
+            for child in more {
+                kill(child, 9);
+            }
         }
     }
     #[cfg(not(unix))]
@@ -254,4 +283,17 @@ pub fn run(shell: &Shell, job: &Job) -> Result<Output, String> {
     let mut cmd = command(shell, job.line);
     cmd.current_dir(job.cwd).envs(job.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     wait_for(cmd, job.stdin, job.until, job.stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::below;
+
+    #[test]
+    fn all_that_a_program_started_is_found() {
+        let table =
+            "    1     0\n   10     1\n   14    12\n   11    10\n   12    10\n   20     1\n  bad\n   10    14\n";
+        assert_eq!(below(10, table), [11, 12, 14]);
+        assert!(below(20, table).is_empty() && below(99, "").is_empty());
+    }
 }
