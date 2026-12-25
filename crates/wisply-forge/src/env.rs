@@ -3,6 +3,7 @@
 //! gives the ambient light (9 spherical harmonics) and the reflections (a blur chain picked by
 //! roughness). Exposure is set automatically, `ev=` shifts it in stops.
 
+use crate::cine::studio::{BOXES, Rig};
 use crate::math::{V3, v3};
 use std::f32::consts::PI;
 use std::path::Path;
@@ -128,7 +129,12 @@ pub struct Env {
     pub sun: Option<(V3, V3)>,
     pub bg: bool,
     turn: f32,
+    /// `env studio`: large softboxes and a dark room instead of a sky picture
+    pub rig: Option<Rig>,
 }
+
+/// Azimuth of the preview's three-quarter camera.
+const PREVIEW_AZ: f32 = 0.672;
 
 impl Env {
     /// Build from the `env` line; files are read relative to `dir`.
@@ -144,7 +150,12 @@ impl Env {
         } else {
             preset(&spec.what).ok_or_else(|| format!("unknown env '{}'", spec.what))?
         };
-        Ok(Env::new(map, sun, spec.turn, spec.ev + ev, spec.bg))
+        let mut env = Env::new(map, sun, spec.turn, spec.ev + ev, spec.bg);
+        if !spec.file && spec.what == "studio" {
+            env.rig = Some(Rig::new(PREVIEW_AZ, 2f32.powf(spec.ev)));
+            env.aim(PREVIEW_AZ);
+        }
+        Ok(env)
     }
 
     /// `sun`: an explicit key light (direction, colour); without one the brightest spot of the
@@ -188,7 +199,7 @@ impl Env {
             }
         }
         let turn = turn_deg.to_radians();
-        let mut env = Env { levels: Vec::new(), sh, sun: None, bg, turn };
+        let mut env = Env { levels: Vec::new(), sh, sun: None, bg, turn, rig: None };
         // auto exposure: a white surface facing the sun lands in the upper midtones, below the
         // shoulder of the tone curve, so the colour of the light stays visible
         let sun_up = sun.map(|(_, c)| lum(c)).unwrap_or(0.0);
@@ -209,6 +220,15 @@ impl Env {
         env
     }
 
+    /// Turn the studio to a camera that looks from azimuth `az` (radians, from +Z towards +X).
+    pub fn aim(&mut self, az: f32) {
+        if let Some(old) = self.rig {
+            let rig = Rig::new(az + self.turn, old.gain);
+            self.sun = Some((rig.boxes[0].dir, v3(1.0, 0.9, 0.8) * (2.5 * rig.gain)));
+            self.rig = Some(rig);
+        }
+    }
+
     /// world direction -> map direction (`sign` -1), or back (+1)
     fn turned(&self, d: V3, sign: f32) -> V3 {
         let (s, c) = (self.turn * sign).sin_cos();
@@ -227,11 +247,17 @@ impl Env {
 
     /// Diffuse light arriving at a surface with normal `n` (key light units, sun excluded).
     pub fn ambient(&self, n: V3) -> V3 {
+        if let Some(r) = &self.rig {
+            return r.irradiance(n, &[1.0; BOXES]);
+        }
         self.ambient_raw(self.turned(n, -1.0))
     }
 
     /// Reflected sky in direction `r`, blurrier for rougher surfaces.
     pub fn spec(&self, r: V3, rough: f32) -> V3 {
+        if let Some(rig) = &self.rig {
+            return rig.radiance(r, rough * rough * 1.1, &[1.0; BOXES]);
+        }
         let d = self.turned(r, -1.0);
         let f = rough.clamp(0.0, 1.0) * (self.levels.len() - 1) as f32;
         let i = (f.floor() as usize).min(self.levels.len() - 1);
@@ -242,6 +268,9 @@ impl Env {
 
     /// The sky behind the model.
     pub fn background(&self, d: V3) -> V3 {
+        if let Some(rig) = &self.rig {
+            return Rig::backdrop(d, rig.view());
+        }
         let sky = self.levels[1.min(self.levels.len() - 1)].sample(self.turned(d, -1.0));
         // below the horizon the floor of the preview goes on
         if d.y < 0.0 { sky.lerp(self.ground(1.0), (-d.y * 10.0).min(1.0)) } else { sky }
@@ -254,6 +283,9 @@ impl Env {
 
     /// A grey ground lit by the sky and, where not in shadow (`lit`), the sun.
     pub fn ground(&self, lit: f32) -> V3 {
+        if let Some(rig) = &self.rig {
+            return rig.irradiance(v3(0.0, 1.0, 0.0), &Rig::visibility(lit, lit)) * 0.016;
+        }
         let up = v3(0.0, 1.0, 0.0);
         let sun = self.sun.map(|(d, c)| c * (d.y.max(0.0) * lit)).unwrap_or(V3::ZERO);
         (self.ambient(up) + sun) * 0.3

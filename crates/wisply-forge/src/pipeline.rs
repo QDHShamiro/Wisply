@@ -46,6 +46,8 @@ pub struct Model {
     pub cad: Option<std::sync::Arc<Scene>>,
     /// joints and cameras (`joint`, `camera`)
     pub motion: Option<std::sync::Arc<crate::motion::Motion>>,
+    /// what only the film renderer draws, and the scene's sky
+    pub nature: Option<std::sync::Arc<crate::cine::Nature>>,
 }
 
 impl Model {
@@ -731,7 +733,8 @@ pub fn mesh_scene_lod(scene: &Scene, diags: &mut Vec<Diag>, lod: f32) -> Model {
         crate::moves::settle(&mut m, crate::math::Aabb { min: bounds.min - shift, max: bounds.max - shift });
         std::sync::Arc::new(m)
     });
-    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion }
+    let nature = crate::cine::of_scene(scene);
+    Model { name: scene.name.clone(), nodes, mats, bounds, shift, lightmap: None, cad: None, motion, nature }
 }
 
 /// Longest side of the whole scene (from the primitive bounds of all add-bodies).

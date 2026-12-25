@@ -161,7 +161,7 @@ impl Interp<'_> {
     }
 
     /// The place of a line in a def that is put somewhere (its first copy).
-    fn frame(&self) -> Xf {
+    pub(super) fn frame(&self) -> Xf {
         self.frames.iter().filter_map(|f| f.copies.first()).fold(Xf::IDENTITY, |a, c| a.then(c))
     }
 

@@ -1,0 +1,42 @@
+# A rider on a dragon flies low over the sea, past rock stacks and under broken clouds.
+model dragon_flight
+origin keep
+env sunset
+
+creature drake dragon length=9 at=0,6,0 color=#56604a belly=#b9a477 wings=1.1 horns
+human rider height=1.75 sex=female top=jacket:#6a2a1c bottom=pants:#26262c shoes=boot:#1c120c hair=ponytail:#3a2416
+ride rider on drake
+travel drake path=-13,7.6,-5,-4,6.0,0,3,6.2,1,13,8.0,-4 secs=6 flap=0.75
+
+water 260 260 at 0 0 -60 wave=0.22 len=6.5 color=#33606a deep=#051820
+
+# rock stacks: broken blocks on top of each other, each a little narrower
+crag 5 4 4.5 at -11 -1 -14 seed=3 rot=51
+crag 3.6 4 3.4 at -10.6 2.2 -14 seed=4 rot=33
+crag 2.4 3.4 2.3 at -10.8 5.4 -14.2 seed=5 rot=39
+crag 2.6 1.4 2.4 at -8.2 -0.6 -12.4 seed=6 rot=87
+crag 8 6.4 7.2 at -3 -1 -30 seed=11 rot=7
+crag 5.76 6.4 5.44 at -2.36 4.12 -30 seed=12 rot=1
+crag 3.84 5.44 3.68 at -2.68 9.24 -30.32 seed=13 rot=83
+crag 4.16 2.24 3.84 at 1.48 -0.6 -27.44 seed=14 rot=49
+crag 4.25 3.4 3.82 at 13 -1 -19 seed=23 rot=31
+crag 3.06 3.4 2.89 at 13.34 1.72 -19 seed=24 rot=43
+crag 2.04 2.89 1.95 at 13.17 4.44 -19.17 seed=25 rot=59
+crag 2.21 1.19 2.04 at 15.38 -0.6 -17.64 seed=26 rot=37
+crag 10 8 9 at 24 -1 -44 seed=31 rot=77
+crag 7.2 8 6.8 at 24.8 5.4 -44 seed=32 rot=11
+crag 4.8 6.8 4.6 at 24.4 11.8 -44.4 seed=33 rot=13
+crag 5.2 2.8 4.8 at 29.6 -0.6 -40.8 seed=34 rot=89
+crag 12 9.6 10.8 at -28 -1 -52 seed=47 rot=79
+crag 8.64 9.6 8.16 at -27.04 6.68 -52 seed=48 rot=37
+crag 5.76 8.16 5.52 at -27.52 14.36 -52.48 seed=49 rot=11
+crag 6.24 3.36 5.76 at -21.28 -0.6 -48.16 seed=50 rot=13
+crag 1.8 1.2 1.6 at 5 -0.5 -6 seed=51
+crag 1.1 0.8 1.3 at 6.6 -0.4 -5 seed=52 rot=40
+
+clouds cover=0.46 at=34 thick=11 size=22 seed=4
+fog 0.006 height=14 color=#c3a28c
+camera 0 at 3 7.6 15 look -8.5 6.6 -3 fov=40
+camera 0.5 at 4 7.0 14 look 0 6.4 -1 fov=40
+camera 1 at 6 8.2 15 look 9 7.4 -3 fov=40
+focus 13 blur=0.4
