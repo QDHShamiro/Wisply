@@ -31,6 +31,19 @@ Dazu kommen: Fragen von Claude am Handy beantworten und den PC von dort steuern,
 jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text.
 Alles auf einen Blick (Englisch): [docs/features.md](../features.md).
 
+## Das Fenster
+
+`wisply ui` öffnet es: Projekte, Notizen, To-dos, Token-Verbrauch und Neues über KI-Modelle. Unter Windows laufen dort
+auch deine KI-Sitzungen mit Claude, Codex und anderen Programmen, als Chat: mitlesen, schreiben oder reden, Fragen mit
+einem Klick beantworten, Modell wechseln und sehen, wie viel von deinem Limit verbraucht ist.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../window-dark.png">
+  <img src="../window-light.png" width="880" alt="Das Fenster mit Sitzungen von Claude und Codex, mit Beispieldaten">
+</picture>
+
+Die Sitzungen und die Neuigkeiten kamen nach Version 7.0.1 dazu und sind im nächsten Release.
+
 ## Gemessen
 
 Eine Seite ansehen: ~15.850 Tokens mit Screenshots, ~440 mit Wisply (−97 %). Ein 14-Minuten-Video: ~14.100 gegen

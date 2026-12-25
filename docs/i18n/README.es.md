@@ -31,6 +31,19 @@ Además: responder desde el móvil a lo que pregunta Claude y manejar el PC desd
 probar tus páginas después de cada cambio, renombrar código con seguridad en todo el proyecto y crear modelos 3D a
 partir de unas líneas de texto. Todo de un vistazo (en inglés): [docs/features.md](../features.md).
 
+## La ventana
+
+`wisply ui` la abre: proyectos, notas, tareas, consumo de tokens y novedades sobre modelos de IA. En Windows también
+lleva tus sesiones de IA con Claude, Codex y otros programas, como un chat: leer, escribir o hablar, responder a las
+preguntas con un clic, cambiar de modelo y ver cuánto has gastado de tu límite.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../window-dark.png">
+  <img src="../window-light.png" width="880" alt="La ventana con sesiones de Claude y Codex, con datos de ejemplo">
+</picture>
+
+Las sesiones y las novedades llegaron después de la versión 7.0.1 y estarán en la próxima.
+
 ## Medido
 
 Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518

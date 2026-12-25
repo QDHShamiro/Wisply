@@ -29,6 +29,18 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 此外还可以：在手机上回答 Claude 的提问并控制电脑、读取数据库、每次改动后自动重测网页、在整个项目里安全地重命名代码、
 用几行文字生成 3D 模型。功能一览（英文）：[docs/features.md](../features.md)。
 
+## 窗口
+
+`wisply ui` 会打开它：项目、笔记、待办、token 用量和 AI 模型的新消息。在 Windows 上，它还能以聊天的形式运行你与 Claude、Codex
+等程序的 AI 会话：查看过程、打字或说话、一键回答提问、切换模型，并查看额度用了多少。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../window-dark.png">
+  <img src="../window-light.png" width="880" alt="显示 Claude 和 Codex 会话的窗口（示例数据）">
+</picture>
+
+会话和新消息是在 7.0.1 之后加入的，将随下一个版本发布。
+
 ## 实测数据
 
 查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
