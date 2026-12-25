@@ -157,7 +157,7 @@ export async function entryPanel(host: HTMLElement, id: number, changed: () => v
     mount(host);
   };
   const c: Ctx = { e, set, run, reload, close };
-  const top = h("div", { class: "row" }, h("span", { class: "faint mono grow" }, `#${e.id}`), h("button", { class: "ghost", title: T.entry.close, "aria-label": T.entry.close, onclick: close }, "×"));
+  const top = h("div", { class: "row" }, h("span", { class: "faint mono grow" }, `#${e.id}`), h("button", { class: "ghost cross", title: T.entry.close, "aria-label": T.entry.close, onclick: close }));
   const log = e.excerpt.trim() ? [h("h2", {}, T.entry.log), h("pre", { class: "out log" }, e.excerpt)] : [];
   mount(
     host,

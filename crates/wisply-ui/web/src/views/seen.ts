@@ -88,12 +88,14 @@ export function learningBlock(): { el: HTMLElement; draw: () => Promise<number> 
         h("span", { class: "when" }, T.ago(ago(x.t))),
       ),
     );
+    // The error has its own line above; a paused reader would repeat all of it.
+    const readers = readersOf(d.chain).map((r) => (d.error ? r.replace(/(, paused [^:]+):.*?(?=, \d+ asks|$)/, "$1") : r));
     mount(
       el,
       head,
       h("div", { class: "list live" }, now, ...done, empty ? h("div", { class: "faint" }, T.learning.nothing(empty)) : null),
       d.error ? h("div", { class: "error", style: "padding:6px 0" }, d.error) : null,
-      h("div", { class: "faint", style: "padding-top:8px" }, readersOf(d.chain).length ? T.learning.readBy(readersOf(d.chain).join(" · ")) : T.learning.noReader),
+      h("div", { class: "faint", style: "padding-top:8px" }, readers.length ? T.learning.readBy(readers.join(" · ")) : T.learning.noReader),
     );
     return d.poll_ms;
   };

@@ -1,5 +1,5 @@
 import { board, type Card, type Home } from "../api";
-import { ago, enc, h, mount } from "../dom";
+import { ago, enc, h, icon, mount } from "../dom";
 import { heading } from "../guide";
 import { T } from "../text";
 import { plainName, plainTitle } from "./insight-logic";
@@ -54,7 +54,7 @@ export async function home(view: HTMLElement): Promise<void> {
           draw();
         },
       },
-      on ? "★" : "☆",
+      icon("improve"),
     );
     return h(
       "a",

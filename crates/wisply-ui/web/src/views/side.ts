@@ -3,6 +3,7 @@ import { h, mount, pick } from "../dom";
 import { heading, partTabs } from "../guide";
 import { askTheme, newLook, setLook, type Theme, THEMES } from "../look";
 import { colorRow } from "./color";
+import { setSteps, stepsOn, type Steps } from "./session-chat";
 import { sessionsOn, setSessions } from "./session-data";
 import { T } from "../text";
 import { savers } from "./savers";
@@ -242,7 +243,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
       h("p", { class: "footnote" }, T.tokens.how(d.page.toLocaleString("en-US"), d.screenshot.toLocaleString("en-US"), d.video.toLocaleString("en-US"))),
     );
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("tokens", T.tokens.title, T.tokens.sub), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("tokens", T.tokens.title, T.tokens.sub), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-left:auto" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
   await draw();
 }
 
@@ -280,6 +281,12 @@ export async function learned(view: HTMLElement): Promise<void> {
 function sessionsRow(): HTMLElement {
   const box = h("input", { type: "checkbox", checked: sessionsOn(), "aria-label": T.settings.sessions, onchange: (e: Event) => setSessions((e.target as HTMLInputElement).checked) });
   return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.sessions), h("div", { class: "help" }, T.settings.sessionsHelp)), box);
+}
+
+function stepsRow(what: Steps): HTMLElement {
+  const [name, help] = T.settings.steps[what];
+  const box = h("input", { type: "checkbox", checked: stepsOn(what), "aria-label": name, onchange: () => setSteps(what, box.checked) });
+  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, name), h("div", { class: "help" }, help)), box);
 }
 
 function themeRow(): HTMLElement {
@@ -400,11 +407,11 @@ export async function settings(view: HTMLElement): Promise<void | (() => void)> 
     return h("div", { class: "setting stack" }, head, h("div", { class: "field" }, input, browse), state);
   };
   const page = (...parts: Node[]) => mount(view, h("div", { class: "page" }, heading("settings", T.settings.title, T.settings.sub), ...parts));
-  if (!fresh) return page(h("div", { class: "list" }, lookRow(), colorRow(), sessionsRow(), FIELDS.map(row)));
+  if (!fresh) return page(h("div", { class: "list" }, lookRow(), colorRow(), sessionsRow(), stepsRow("thoughts"), stepsRow("commands"), FIELDS.map(row)));
   const rows = (keys: string[]) => keys.flatMap((k) => FIELDS.filter((f) => f.key === k)).map(row);
   const [body, stop] = sections([
     ["look", [themeRow(), colorRow(), lookRow()]],
-    ["agents", [sessionsRow(), ...rows(["agents_notify", "news"])]],
+    ["agents", [sessionsRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_notify", "news"])]],
     ...SECTIONS.map(([group, keys]): [string, Node[]] => [group, rows(keys)]),
   ]);
   page(body);

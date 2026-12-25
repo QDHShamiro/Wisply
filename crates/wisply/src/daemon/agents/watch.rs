@@ -407,15 +407,22 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
 /// One session per look, so a long list never starts a pile of programs at once, and none during a game.
 fn end_quiet(home: &Path, cfg: &Map<String, Value>, gate: &mut Gate, at: i64) {
     let days = quiet::days(cfg);
-    let none = HashSet::new();
-    if quiet::overdue(&gate.rows, at, days, &none, &gate.ended).is_none() || pc::facts(home).playing {
+    let agents = crew::load(home).into_iter().filter(|(_, m)| !m.parent.is_empty()).map(|(id, _)| id);
+    let mut known = quiet::Known { idle: direct::idle(), agents: agents.collect(), ..Default::default() };
+    if quiet::overdue(&gate.rows, at, days, &known, &gate.ended).is_none() || pc::facts(home).playing {
         return;
     }
     let Some(pins) = quiet::pinned(&claude_home()) else { return };
-    let Some(row) = quiet::overdue(&gate.rows, at, days, &pins, &gate.ended) else { return };
+    known.pins = pins;
+    let Some(row) = quiet::overdue(&gate.rows, at, days, &known, &gate.ended) else { return };
     let name = if row.name.is_empty() { &row.dir_short } else { &row.name };
     let said = match stop(&row.id) {
-        Ok(()) => format!("ended {} ({name}), quiet for {days} days: claude attach {} brings it back", row.id, row.id),
+        Ok(()) => format!(
+            "ended {} ({name}), quiet for {} days: claude attach {} brings it back",
+            row.id,
+            (at - row.since) / 86_400,
+            row.id
+        ),
         Err(e) => format!("ending {} failed: {}", row.id, e.msg),
     };
     log_line(home, &said);

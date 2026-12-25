@@ -8,8 +8,8 @@ addresses and paths are masked). The window has an Agents page and the status li
 `agents 2 run 1 wait` (`wisply statusline set agents off` hides it). Tokens and cost come from the numbers in the
 Claude transcripts; the cost is an estimate from public per-model prices. `wisply agents tidy` groups the sessions
 that have waited longer than a day by folder, with one `wisply agents stop <id>,<id>` line per group; a stopped
-session keeps its talk (`claude attach <id>`). A background session nobody answered for seven days ends by itself,
-one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
+session keeps its talk (`claude attach <id>`). A background session nobody wrote to for seven days ends by itself,
+an agent a day after its answer, one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
 
 - Agents: inside a Claude session `wisply agents start <name> --model haiku --effort low --file task.md` starts a helper
   with its own task, model and context. `{RESULT}` in the task becomes the path of its answer file.
@@ -63,6 +63,6 @@ started indented below it, the talk in the middle.
   command. Drag in or paste pictures and files, or talk instead of typing: hold Space while the input is empty.
 - Model, effort and mode change with the buttons below the input, for this session only.
 - **Terminal** under **More** shows the real Claude Code screen, for the rare thing the chat cannot do.
-- A session that runs in a terminal window of its own can only be read. Sessions that ended more than three days ago stay
-  behind "Show older".
+- A session that runs in a terminal window of its own can only be read. The list shows what works, waits for you or
+  finished in the last 24 hours, agents for one hour. The rest is behind "Show older".
 - Settings, "Control Claude sessions here" brings the plain page back.

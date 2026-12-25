@@ -250,6 +250,15 @@ pub fn retry_hint(header: Option<&str>, body: &str) -> Option<f64> {
     seconds(rest[..end].trim_end_matches('.'))
 }
 
+/// What a refused request says in words. Google wraps the error in a list, the others send it bare.
+fn reason(body: &str) -> String {
+    let told = serde_json::from_str::<Value>(body).ok().and_then(|v| {
+        ["/error/message", "/0/error/message"].iter().find_map(|at| v.pointer(at)?.as_str().map(String::from))
+    });
+    let told = told.unwrap_or_else(|| body.to_string());
+    told.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(DETAIL_CHARS).collect()
+}
+
 pub fn ask(p: &Provider, system: &str, user: &str, schema: &Value) -> Result<String, Miss> {
     let messages = json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
     let format = json!({"type": "json_schema", "json_schema": {"name": "memory", "schema": schema}});
@@ -273,7 +282,7 @@ pub fn ask(p: &Provider, system: &str, user: &str, schema: &Value) -> Result<Str
     let header = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     if status != 200 {
-        let detail: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(DETAIL_CHARS).collect();
+        let detail = reason(&text);
         let retry = retry_hint(header.as_deref(), &text);
         return Err(miss(status, retry, format!("{} answered {status}: {detail}", p.name())));
     }
@@ -334,6 +343,13 @@ mod tests {
             assert_eq!(turn, now + gap * i);
             line.take(turn);
         }
+    }
+
+    #[test]
+    fn a_refusal_is_shown_in_words() {
+        assert_eq!(reason("[{\"error\": {\"code\": 429, \"message\": \"Quota is\\n used up\"}}]"), "Quota is used up");
+        assert_eq!(reason(r#"{"error": {"message": "bad key"}}"#), "bad key");
+        assert_eq!(reason("<html>  gone </html>"), "<html> gone </html>");
     }
 
     #[test]

@@ -21,7 +21,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 
 .entries { display: flex; flex-direction: column; }
 .entry-row { display: flex; align-items: center; gap: 12px; padding: 9px 8px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background 0.12s var(--ease); }
-.entry-row:hover, .entry-row:focus-visible { background: var(--panel); outline: none; }
+.entry-row:hover, .entry-row:focus-visible { background: var(--panel); outline-offset: -2px; }
 .entry-row.thead { cursor: default; color: var(--faint); font-size: 12px; font-weight: 500; padding-top: 4px; padding-bottom: 6px; }
 .entry-row.thead:hover { background: transparent; }
 .entry-row.thead > span { color: inherit; font-size: inherit; }
@@ -42,13 +42,13 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .kind-tag { font-size: 12px; padding: 1px 8px; border-radius: 6px; background: var(--raise); color: var(--muted); justify-self: start; width: fit-content; }
 .kind-tag.k-bug { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
 .kind-tag.k-feature { background: var(--accent-soft); color: var(--accent); }
-.kind-tag.k-idea { background: color-mix(in srgb, #b48cff 18%, transparent); color: #b48cff; }
+.kind-tag.k-idea { background: color-mix(in srgb, var(--idea, #b48cff) 18%, transparent); color: var(--idea, #b48cff); }
 .prio { font-size: 12px; font-weight: 600; }
 .prio.p-high { color: var(--bad); }
 .prio.p-mid { color: var(--muted); }
 .prio.p-low { color: var(--faint); font-weight: 500; }
 .pill.st-doing { background: var(--accent-soft); color: var(--accent); }
-.pill.st-waiting { background: color-mix(in srgb, #e0a040 18%, transparent); color: #d9962e; }
+.pill.st-waiting { background: color-mix(in srgb, var(--warn, #e0a040) 18%, transparent); color: var(--warn, #d9962e); }
 .pill.st-done { color: var(--good); }
 .pill.st-suggested { color: var(--muted); font-style: italic; }
 .pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -69,7 +69,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .kcol.c-doing h3 { color: var(--accent); }
 .kcards { display: flex; flex-direction: column; gap: 8px; }
 .kcard { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; cursor: grab; display: flex; flex-direction: column; gap: 6px; }
-.kcard:hover, .kcard:focus-visible { border-color: var(--strong); outline: none; }
+.kcard:hover, .kcard:focus-visible { border-color: var(--strong); }
 .kcard.dragging { opacity: 0.45; cursor: grabbing; }
 .kcard.k-bug { border-left: 3px solid var(--bad); }
 .kcard .task { font-size: 13.5px; line-height: 1.4; word-break: break-word; }
@@ -89,7 +89,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .drawer.open { transform: none; visibility: visible; transition-delay: 0s; }
 .drawer-in { padding: 18px 22px 40px; display: flex; flex-direction: column; gap: 10px; }
 .drawer-in h2 { margin: 18px 0 4px; }
-.drawer-in .title { font-size: 18px; font-weight: 600; width: 100%; resize: none; border: 1px solid transparent; background: transparent; color: var(--text); padding: 4px 6px; border-radius: 6px; font-family: inherit; }
+.drawer-in .title { font-size: 18px; font-weight: 600; width: 100%; resize: none; border: 1px solid transparent; background: transparent; color: var(--text); padding: 4px 6px; border-radius: 6px; font-family: inherit; field-sizing: content; flex: none; }
 .drawer-in .title:hover, .drawer-in .title:focus { border-color: var(--line); background: var(--panel); outline: none; }
 .drawer-in .fields { display: flex; flex-direction: column; gap: 6px; }
 .drawer-in .field-row { display: flex; align-items: center; gap: 12px; min-height: 30px; }
@@ -137,6 +137,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .smart-table td + td { font-family: var(--mono); }
 .smart-table th:first-child, .smart-table td:first-child { width: 40%; }
 .intel-old { margin-top: 28px; }
+.row.head.intel-old h2 { margin: 0 0 2px; }
 .intel-chart h2 { margin: 0 0 12px; }
 .intel-chart h2 .big { font-family: var(--mono); color: var(--text); font-size: 15px; }
 .intel-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -185,7 +186,9 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .item .tag.group { background: var(--accent-soft); color: var(--accent); }
 .chips.groups { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chips.groups .chip a { color: var(--accent); text-decoration: none; }
-.chips.groups .x { padding: 0 2px; line-height: 1; }
+.chips.groups .chip { display: inline-flex; align-items: center; gap: 4px; }
+.chips.groups button.x { width: 18px; height: 18px; padding: 0; }
+.chips.groups button.x::before, .chips.groups button.x::after { width: 9px; }
 .chips.groups .group-add { flex: 1 1 140px; min-width: 120px; font-size: 12.5px; padding: 3px 8px; }
 
 .find-pages { display: grid; gap: 2px; margin-bottom: 24px; }

@@ -12,7 +12,6 @@ const ENTER_MAX = 6;
 const SEND_MS = 260;
 const COPIED_MS = 1500;
 const TURN_MIN_S = 5;
-const STEPS = "wisply.steps";
 const KINDS: Record<string, keyof typeof T.sessions.did> = {
   Bash: "ran",
   PowerShell: "ran",
@@ -27,6 +26,18 @@ const KINDS: Record<string, keyof typeof T.sessions.did> = {
   Agent: "helper",
   Task: "helper",
 };
+
+/** What stands open in every talk from the start, as the settings say. */
+export type Steps = "commands" | "thoughts";
+const STEPS: Record<Steps, string> = { commands: "wisply.steps", thoughts: "wisply.thoughts" };
+export const stepsOn = (what: Steps): boolean => localStorage.getItem(STEPS[what]) === "on";
+export function setSteps(what: Steps, on: boolean): void {
+  if (on) localStorage.setItem(STEPS[what], "on");
+  else localStorage.removeItem(STEPS[what]);
+}
+
+/** Where the user reads above the end: this block of the talk, so far from the top edge. */
+export type Place = { block: number; past: number; top: number };
 
 type Tool = { item: Item; out?: Item; el: HTMLElement; body: HTMLElement; drawn: boolean; pics?: HTMLElement; group?: Group };
 type Group = { label: HTMLElement; list: HTMLElement; pics: HTMLElement; tools: Tool[] };
@@ -126,7 +137,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
   let said = 0;
   /** Files whose picture stands above already, since the last message to Claude. */
   let pictured = new Set<string>();
-  let steps = localStorage.getItem(STEPS) === "on";
+  let open = { commands: stepsOn("commands"), thoughts: stepsOn("thoughts") };
   const older = h("button", { type: "button", class: "ses-older", hidden: true, onclick: () => onOlder() }, W.older);
   const log = h("div", { class: "ses-log" });
   const wait = h("div", { class: "ses-wait" });
@@ -138,7 +149,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
   let half = "";
   let gone = 0;
   const inner = h("div", { class: "ses-in" }, older, log, now, wait, line);
-  const down = h("button", { type: "button", class: "ses-down", hidden: true, onclick: () => toEnd() }, `↓ ${W.toEnd}`);
+  const down = h("button", { type: "button", class: "ses-down", hidden: true, onclick: () => toEnd() }, W.toEnd);
   const el = h("div", { class: "ses-talk", tabindex: "0", role: "log", "aria-label": W.talk }, inner, down);
 
   const atEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
@@ -151,6 +162,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
     top = el.scrollTop;
   };
   const onScroll = () => {
+    if (!el.clientHeight) return;
     // A column that is dragged or a picture that loads moves the talk too, that is not the user on the way up.
     const size = `${el.scrollHeight} ${el.clientHeight}`;
     stick = atEnd() || (stick && (el.scrollTop >= top || size !== was));
@@ -195,7 +207,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
     const label = h("span", {});
     const list = h("div", { class: "ses-tools" });
     const pics = h("div", { class: "ses-photos" });
-    log.append(h("div", {}, h("details", { class: "ses-group", open: steps }, h("summary", {}, label), list), pics));
+    log.append(h("div", {}, h("details", { class: "ses-group", open: open.commands }, h("summary", {}, label), list), pics));
     return { label, list, pics, tools: [] };
   };
 
@@ -315,7 +327,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
       if (flat(text).startsWith(flat(written))) still();
       const md = h("div", { class: "md" });
       md.innerHTML = render(text);
-      log.append(h("details", { class: "ses-thought", open: steps }, h("summary", { title: W.thoughtHelp }, W.thought), h("div", { class: "ses-ai ses-aside", title: when(item.at) }, md)));
+      log.append(h("details", { class: "ses-thought", open: open.thoughts }, h("summary", { title: W.thoughtHelp }, W.thought), h("div", { class: "ses-ai ses-aside", title: when(item.at) }, md)));
     } else if (item.k === "ai") {
       if (flat(text).startsWith(flat(half)) || flat(half).startsWith(flat(text))) half = "";
       if (flat(text).startsWith(flat(written))) still();
@@ -356,13 +368,30 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
 
   return {
     el,
-    toEnd,
-    stepsOpen: () => steps,
-    /** Shows every step Claude took, or only what it wrote. */
+    /** The talk can be seen again: it follows its end, or stays where the user was. */
+    shown() {
+      if (stick) toEnd();
+      else el.scrollTop = top;
+    },
+    /** What is loaded and where the user reads in it, unless that is the end. */
+    place(): { items: Item[]; at: Place } | null {
+      if (stick || !items.length) return null;
+      const edge = el.getBoundingClientRect().top;
+      const blocks = el.clientHeight ? [...log.children] : [];
+      const block = blocks.findIndex((b) => b.getBoundingClientRect().bottom > edge);
+      return { items, at: { block, past: block < 0 ? 0 : edge - blocks[block].getBoundingClientRect().top, top } };
+    },
+    goTo({ block, past, top: was }: Place) {
+      stick = false;
+      down.hidden = false;
+      const at = log.children[block];
+      el.scrollTop = at ? el.scrollTop + at.getBoundingClientRect().top - el.getBoundingClientRect().top + past : was;
+      top = el.scrollTop;
+    },
+    stepsOpen: () => open.commands && open.thoughts,
+    /** Shows every step Claude took in this talk, or only what it wrote. */
     showSteps(on: boolean) {
-      steps = on;
-      if (on) localStorage.setItem(STEPS, "on");
-      else localStorage.removeItem(STEPS);
+      open = { commands: on, thoughts: on };
       const end = stick;
       for (const g of log.querySelectorAll<HTMLDetailsElement>(".ses-group, .ses-thought")) g.open = on;
       if (end) toEnd();

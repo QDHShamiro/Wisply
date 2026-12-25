@@ -39,6 +39,8 @@ const ICONS: Record<string, string> = {
   asks: "M4 5h16v11H9l-5 4zM12 8v3M12 13.2v.1",
   screen: "M3 5h18v11H3zM8 20h8M12 16v4",
   files: "M6 3h8l4 4v14H6zM14 3v4h4",
+  plus: "M12 5.5v13M5.5 12h13",
+  close: "M6.5 6.5l11 11M17.5 6.5l-11 11",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
   glass: "M12 3c4 4.5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6.5 6-11z",
 };

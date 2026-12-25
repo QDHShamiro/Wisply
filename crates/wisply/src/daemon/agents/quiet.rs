@@ -1,5 +1,5 @@
-//! Ends background sessions nobody answered for a week: each keeps a process and its memory. The talk stays, `claude
-//! attach <id>` brings it back, and a pinned session is never touched.
+//! Ends background sessions nobody wrote to for a week, and agents a day after their answer: each keeps a process and
+//! its memory. The talk stays, `claude attach <id>` brings it back, and a pinned session is never touched.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -10,6 +10,8 @@ use super::model::{Row, Status};
 
 const DAYS: &str = "agents_end_days";
 const DAY_S: i64 = 86_400;
+/// An agent gave its answer to the session that started it: nobody goes on with it later.
+const AGENT_DAYS: i64 = 1;
 const PINS: [&str; 2] = ["jobs", "pins.json"];
 
 /// After how many quiet days a session ends; 0 keeps all of them.
@@ -44,21 +46,27 @@ pub fn pinned(claude: &Path) -> Option<HashSet<String>> {
     Some(out)
 }
 
+/// What is known of the sessions besides the list.
+#[derive(Default)]
+pub struct Known {
+    /// The talks a process has open and does nothing with.
+    pub idle: HashSet<String>,
+    /// The sessions another one started.
+    pub agents: HashSet<String>,
+    pub pins: HashSet<String>,
+}
+
 /// The session that is quiet the longest, past the limit and not pinned or tried before.
-pub fn overdue<'a>(
-    rows: &'a [Row],
-    at: i64,
-    days: i64,
-    pins: &HashSet<String>,
-    tried: &HashSet<String>,
-) -> Option<&'a Row> {
+pub fn overdue<'a>(rows: &'a [Row], at: i64, days: i64, known: &Known, tried: &HashSet<String>) -> Option<&'a Row> {
     if days == 0 {
         return None;
     }
+    let done = |r: &Row| r.status == Status::Done && known.idle.contains(&r.sid);
+    let limit = |r: &Row| if done(r) && known.agents.contains(&r.id) { AGENT_DAYS.min(days) } else { days };
     rows.iter()
-        .filter(|r| r.background && [Status::Waiting, Status::Error].contains(&r.status))
-        .filter(|r| r.since > 0 && at - r.since >= days * DAY_S)
-        .filter(|r| !pins.contains(&r.id) && !pins.contains(&r.sid) && !tried.contains(&r.id))
+        .filter(|r| r.background && (done(r) || [Status::Waiting, Status::Error].contains(&r.status)))
+        .filter(|r| r.since > 0 && at - r.since >= limit(r) * DAY_S)
+        .filter(|r| !known.pins.contains(&r.id) && !known.pins.contains(&r.sid) && !tried.contains(&r.id))
         .min_by_key(|r| r.since)
 }
 
@@ -106,12 +114,34 @@ mod tests {
         ];
         let set = |ids: &[&str]| ids.iter().map(|i| (*i).to_string()).collect::<HashSet<_>>();
         let next = |days, pins: &[&str], tried: &[&str]| {
-            overdue(&rows, at, days, &set(pins), &set(tried)).map(|r| r.id.clone())
+            let known = Known { pins: set(pins), ..Known::default() };
+            overdue(&rows, at, days, &known, &set(tried)).map(|r| r.id.clone())
         };
         assert_eq!(next(7, &["sid-pin"], &[]).as_deref(), Some("older"));
         assert_eq!(next(7, &["pin"], &["older"]).as_deref(), Some("old"));
         assert_eq!(next(7, &["pin"], &["older", "old"]), None);
         assert_eq!(next(0, &[], &[]), None, "0 days keeps all");
+    }
+
+    #[test]
+    fn a_done_session_ends_only_while_a_process_is_left_and_an_agent_after_a_day() {
+        let rows = [
+            row("agent", Status::Done, 2),
+            row("fresh", Status::Done, 0),
+            row("own", Status::Done, 5),
+            row("ended", Status::Done, 30),
+        ];
+        let set = |ids: &[&str]| ids.iter().map(|i| (*i).to_string()).collect::<HashSet<_>>();
+        let known = Known {
+            idle: set(&["sid-agent", "sid-fresh", "sid-own"]),
+            agents: set(&["agent", "fresh", "ended"]),
+            ..Known::default()
+        };
+        let next = |days, tried: &[&str]| overdue(&rows, 100 * DAY_S, days, &known, &set(tried)).map(|r| r.id.clone());
+        assert_eq!(next(7, &[]).as_deref(), Some("agent"));
+        assert_eq!(next(7, &["agent"]), None, "a session of the user has the whole week");
+        assert_eq!(next(5, &["agent"]).as_deref(), Some("own"));
+        assert_eq!(next(0, &[]), None);
     }
 
     #[test]

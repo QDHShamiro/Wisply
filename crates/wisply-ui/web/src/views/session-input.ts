@@ -1,4 +1,4 @@
-import { debounce, h, mount, pick } from "../dom";
+import { debounce, h, icon, mount, pick } from "../dom";
 import { T, type Words } from "../text";
 import { agentsGet } from "./session-data";
 import { chip, place, split } from "./session-files";
@@ -153,7 +153,7 @@ export function composer(o: Options) {
       chooser.value = "";
     },
   });
-  const attach = h("button", { type: "button", class: "ses-plus", title: T.sessions.attachHelp, "aria-label": T.sessions.attach, onclick: () => chooser.click() }, "+");
+  const attach = h("button", { type: "button", class: "ses-plus", title: T.sessions.attachHelp, "aria-label": T.sessions.attach, onclick: () => chooser.click() }, icon("plus"));
   const talk = mic(area, { changed: () => changed(), send: () => o.onSend(), onError: (e) => o.onError(e) });
   const foot = h("div", { class: "row" }, attach, talk.button);
   const el = h("div", { class: "ses-write" }, menu, chips, area, args, talk.line, foot, chooser);
