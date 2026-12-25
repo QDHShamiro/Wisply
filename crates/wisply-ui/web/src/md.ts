@@ -8,6 +8,8 @@ export function escape(s: string): string {
 
 type Wiki = { type: "wikilink"; raw: string; target: string; label: string };
 
+/** A path of Windows is no markup: `C:\Users\me\.claude` keeps the backslash before the dot. */
+const PATH = /^[A-Za-z]:\\[^\s`"'<>|*?()[\]]+/;
 const WIKI = /^\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/;
 
 function safeHref(href: string): string | null {
@@ -19,6 +21,16 @@ const marked = new Marked({
   gfm: true,
   breaks: false,
   extensions: [
+    {
+      name: "winpath",
+      level: "inline",
+      start: (src: string) => /\b[A-Za-z]:\\/.exec(src)?.index,
+      tokenizer(src: string) {
+        const m = PATH.exec(src);
+        return m ? { type: "winpath", raw: m[0] } : undefined;
+      },
+      renderer: (token) => escape(token.raw),
+    },
     {
       name: "wikilink",
       level: "inline",
@@ -48,6 +60,11 @@ const marked = new Marked({
     },
     image(token: Tokens.Image) {
       return escape(token.text || token.href);
+    },
+    // After an inline <code>, <kbd> or <pre> marked takes what follows as ready HTML: here it never is.
+    text(token: Tokens.Text | Tokens.Escape) {
+      if ("escaped" in token) token.escaped = false;
+      return false;
     },
   },
 });

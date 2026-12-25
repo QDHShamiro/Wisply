@@ -11,11 +11,11 @@ use wisply_core::{Call, Fail, local_parts};
 use wisply_memory::{Note, links};
 
 use super::super::ctx::Ctx;
-use super::super::{Daemon, config};
+use super::super::{Daemon, agents::muted, config, news};
 use super::{QUERY_BUDGET, embed, group, index, with_store};
 
 const USAGE: &str = "wisply board home | pulse | project <name> | note <id> | save <path> --mtime <ms> | todo <id> <status> | \
-                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | looks | live | side | insight | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
+                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | looks | live | side | insight | news | news-seen | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
                      headroom [today|<days>|all] | learning | skills | \
                      memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | smart | compare [start|stop] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
 const MEMORY_PAGE: usize = 200;
@@ -204,12 +204,21 @@ fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
         grouped(d, &mut hits)?;
         return Ok(json!({"hits": hits, "group": name, "said": said}));
     }
-    let vec = embed::embed(&d.home, std::slice::from_ref(&text), true, QUERY_BUDGET).ok().and_then(|mut v| v.pop());
     let scope = c.val("project").unwrap_or("");
     let ids = match &inside {
         Some((name, _)) => Some(with_store(d, |s| s.group_members(name))?),
         None => None,
     };
+    let typed = with_store(d, |s| s.typed(&text, HITS, ids.as_ref()))?;
+    if !typed.is_empty() {
+        let mut hits: Vec<Value> = typed.iter().map(note_json).collect();
+        for (hit, note) in hits.iter_mut().zip(&typed) {
+            hit["snippet"] = json!(gist(&note.body));
+        }
+        grouped(d, &mut hits)?;
+        return Ok(json!({"hits": hits, "group": inside.map(|(n, _)| n), "said": said}));
+    }
+    let vec = embed::embed(&d.home, std::slice::from_ref(&text), true, QUERY_BUDGET).ok().and_then(|mut v| v.pop());
     let mut found = with_store(d, |s| s.search_in(&text, scope, HITS, vec.as_deref(), 0.0, ids.as_ref()))?;
     let mut said = said;
     if found.is_empty()
@@ -227,7 +236,7 @@ fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
         .map(|h| {
             let mut n = note_json(&h.note);
             n["score"] = json!(h.score);
-            n["snippet"] = json!(wisply_memory::oneline(&h.note.body, 160));
+            n["snippet"] = json!(gist(&h.note.body));
             n
         })
         .collect();
@@ -266,7 +275,7 @@ fn memory(d: &Daemon, c: &Call) -> Result<Value, Fail> {
         .iter()
         .map(|n| {
             let mut row = note_json(n);
-            row["snippet"] = json!(wisply_memory::oneline(&n.body, SNIPPET));
+            row["snippet"] = json!(gist(&n.body));
             row["hits"] = json!(n.hits);
             row
         })
@@ -274,6 +283,13 @@ fn memory(d: &Daemon, c: &Call) -> Result<Value, Fail> {
     grouped(d, &mut rows)?;
     out["rows"] = json!(rows);
     Ok(out)
+}
+
+/// The first words of a note, without the title and the facts that stand beside it anyway.
+fn gist(body: &str) -> String {
+    let text = body.strip_prefix("---\n").and_then(|b| b.split_once("\n---")).map_or(body, |(_, rest)| rest);
+    let said = text.lines().filter(|l| !l.starts_with('#') && !(l.starts_with("Session: ") && l.contains("Date: ")));
+    wisply_memory::oneline(&said.map(|l| l.trim_start_matches("- ")).collect::<Vec<_>>().join(" "), SNIPPET)
 }
 
 fn forget(d: &Daemon, c: &Call) -> Result<Value, Fail> {
@@ -369,6 +385,7 @@ fn side_view(d: &Daemon) -> Result<Value, Fail> {
         .collect();
     out["working"] = json!(working.len());
     out["memory"] = json!(config::on(&config::load(&d.home), "memory"));
+    out["badges"]["news"] = json!(news::badge(&d.home));
     Ok(out)
 }
 
@@ -418,9 +435,15 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "live" => live(d)?,
         "side" => side_view(d)?,
         "insight" => super::insight::board(d)?,
+        "news" => news::board(&d.home),
+        "news-seen" => news::seen(&d.home)?,
         "lessons" => lessons(d)?,
         "unlearn" => unlearn(d, c)?,
-        "settings" => Value::Object(config::load(&d.home)),
+        "settings" => {
+            let mut all = config::load(&d.home);
+            all.insert("notify_muted".into(), json!(muted()));
+            Value::Object(all)
+        }
         "tokens" => super::super::tokens::board(
             d,
             c.pos.get(1).map_or("7", String::as_str),
@@ -447,6 +470,14 @@ mod tests {
         assert!(inside(&root, &root.join("../evil.md")).is_none());
         assert!(inside(&root.join("sub"), &root.join("a.md")).is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_gist_of_a_note_leaves_its_head_out() {
+        let page = "# Cart fix\nSession: abcdef12   Date: 2026-12-01   Project: shop\n\n## Done\n- fixed the cart";
+        assert_eq!(gist(page), "fixed the cart");
+        assert_eq!(gist("---\ntype: bug\n---\n# T\n\nbroken cart"), "broken cart");
+        assert_eq!(gist("plain words"), "plain words");
     }
 
     #[test]

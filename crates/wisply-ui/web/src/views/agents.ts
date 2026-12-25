@@ -1,4 +1,5 @@
 import { every, h, mount, pick } from "../dom";
+import { heading } from "../guide";
 import { T } from "../text";
 import { bar } from "./agent-bar";
 import { type Agent, type Overview, STATUSES, type Status, clock, list, modelLabel, overview, tokens, watch } from "./agent-data";
@@ -8,7 +9,7 @@ const POLL_MS = 4000;
 const TICK_MS = 1000;
 const STAGGER_MAX = 24;
 const HERO = "ag-hero";
-type Morph = { finished: Promise<unknown> };
+type Morph = { ready: Promise<unknown>; finished: Promise<unknown> };
 type Doc = Document & { startViewTransition?: (change: () => void) => Morph };
 type Sort = "status" | "name" | "time" | "cost";
 
@@ -19,7 +20,7 @@ const SORTS: Record<Sort, (a: Agent, b: Agent) => number> = {
   cost: (a, b) => b.cost_est - a.cost_est,
 };
 
-export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLElement): Promise<() => void> {
+export async function agents(view: HTMLElement, id?: string, extras?: Extras, top?: HTMLElement): Promise<() => void> {
   let rows: Agent[] = [];
   let info: Overview | null = null;
   let loaded = false;
@@ -33,7 +34,9 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
   const grid = h("div", { class: "ag-groups" });
   const chips = h("div", { class: "ag-chips", role: "group" });
   const stats = bar();
-  const sum = h("div", { class: "sub" }, T.agents.sub);
+  const head = heading("agents", T.agents.title, T.agents.sub);
+  const sum = head.querySelector(".sub") as HTMLElement;
+  const calm = sum.textContent ?? "";
   const search = h("input", {
     type: "search",
     placeholder: T.agents.search,
@@ -61,7 +64,7 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
   }, T.agents.byProject);
   const page = h("div", { class: "page ag-page" });
   const tools = h("div", { class: "ag-tools" }, search, sorter, groupBtn);
-  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", {}, T.agents.title), sum)), top ?? null, stats.el, tools, chips, grid);
+  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, head), top ?? null, stats.el, tools, chips, grid);
 
   const count = (s: Status | "all") => (s === "all" ? rows.length : rows.filter((r) => r.status === s).length);
 
@@ -73,7 +76,7 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
           "button",
           {
             type: "button",
-            class: `ag-chipbtn ${s === filter ? "on" : ""} s-${s}`,
+            class: `ag-chipbtn ${s === filter ? "on" : ""} s-${s}`, "aria-pressed": String(s === filter),
             onclick: () => {
               filter = s;
               draw();
@@ -125,7 +128,7 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
   const draw = () => {
     drawChips();
     if (!loaded) return;
-    sum.textContent = failed ? T.agents.offline : T.agents.sub;
+    sum.textContent = failed ? T.agents.offline : calm;
     stats.update(rows, info);
     const shown = rows
       .filter((r) => (filter === "all" || r.status === filter) && (!query || `${r.name} ${r.dir_short} ${r.model} ${r.last_line}`.toLowerCase().includes(query)))
@@ -166,6 +169,8 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
       const after = hero();
       if (after) after.style.viewTransitionName = HERO;
     });
+    // a skipped morph rejects `ready`; the change itself is done either way
+    run.ready.catch(() => {});
     void run.finished.finally(() => {
       for (const el of grid.querySelectorAll<HTMLElement>(".ag-tile")) el.style.viewTransitionName = "";
     });
@@ -207,6 +212,8 @@ export async function agents(view: HTMLElement, extras?: Extras, top?: HTMLEleme
   mount(grid, h("div", { class: "ag-grid" }, ...Array.from({ length: 8 }, () => h("div", { class: "ag-tile skel" }))));
   drawChips();
   await pull();
+  const wanted = id && rows.find((r) => r.id === id);
+  if (wanted) openDetail(wanted);
   const poll = every(() => void pull(), POLL_MS);
   const unwatch = watch(() => void pull());
   const tick = window.setInterval(() => {

@@ -8,6 +8,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub use days::{civil, parse_date};
 pub use route::route;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

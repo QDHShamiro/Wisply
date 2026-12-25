@@ -72,6 +72,7 @@ mod tests {
         Row {
             id: id.into(),
             sid: format!("sid-{id}"),
+            ai: String::new(),
             name: String::new(),
             dir: String::new(),
             dir_short: String::new(),
@@ -81,8 +82,10 @@ mod tests {
             last_line: String::new(),
             tokens: 0,
             cost: 0.0,
+            context: 0,
             model: String::new(),
             effort: String::new(),
+            ultracode: false,
             reset_at: None,
         }
     }

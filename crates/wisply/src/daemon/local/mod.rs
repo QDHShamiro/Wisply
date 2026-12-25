@@ -8,6 +8,8 @@ pub mod sys;
 
 use std::path::Path;
 
+#[cfg(windows)]
+pub use run::asked;
 pub use run::{ensure, flight, paused_by, release, start, status, stop_all, wipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

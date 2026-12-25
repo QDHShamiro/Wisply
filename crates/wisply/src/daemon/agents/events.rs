@@ -126,9 +126,15 @@ pub fn emit(home: &Path, kind: &str, agent_id: Option<&str>, title: &str, body: 
     WAKE.notify_all();
     super::push::send(home, &e);
     if toast {
-        wisply_pc::notify::send(&e.title, &e.body);
+        let page = agent_id.map(|id| format!("agents/{id}"));
+        show(&e.title, &e.body, page.as_deref());
     }
     e
+}
+
+/// A message on this PC. A click opens `page` of the window.
+pub fn show(title: &str, body: &str, page: Option<&str>) {
+    wisply_pc::notify::open(&scrub(title, TITLE_MAX), &scrub(body, BODY_MAX), page);
 }
 
 #[cfg(test)]

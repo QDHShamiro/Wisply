@@ -54,7 +54,7 @@ pub fn inside(path: &Path, roots: &[PathBuf]) -> bool {
         .any(|root| path == root || path.starts_with(&format!("{}/", root.trim_end_matches('/'))))
 }
 
-pub fn read(path: &Path) -> Result<String, String> {
+fn bytes(path: &Path) -> Result<Vec<u8>, String> {
     let meta = fs::metadata(path).map_err(|e| format!("cannot read {} ({e})", shown(path)))?;
     if meta.is_dir() {
         return Err(format!("{} is a folder, use glob('{}/*')", shown(path), shown(path)));
@@ -62,8 +62,80 @@ pub fn read(path: &Path) -> Result<String, String> {
     if meta.len() > READ_MAX {
         return Err(format!("{} is over {} MB, read a part with $`head` or $`sed`", shown(path), READ_MAX >> 20));
     }
-    let raw = fs::read(path).map_err(|e| format!("cannot read {} ({e})", shown(path)))?;
-    Ok(wisply_squeeze::decode(&raw))
+    fs::read(path).map_err(|e| format!("cannot read {} ({e})", shown(path)))
+}
+
+pub fn read(path: &Path) -> Result<String, String> {
+    let raw = bytes(path)?;
+    Ok(Letters::of(&raw).read(&raw))
+}
+
+const WINDOWS_1252: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’',
+    '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Letters {
+    Utf8,
+    Utf16 { little: bool },
+    Windows,
+}
+
+impl Letters {
+    fn of(raw: &[u8]) -> Letters {
+        if raw.starts_with(b"\xff\xfe") || raw.starts_with(b"\xfe\xff") {
+            return Letters::Utf16 { little: raw[0] == 0xff };
+        }
+        let utf8 =
+            raw.utf8_chunks().all(|c| c.invalid().is_empty()) || raw.utf8_chunks().any(|c| !c.valid().is_ascii());
+        if utf8 { Letters::Utf8 } else { Letters::Windows }
+    }
+
+    fn read(self, raw: &[u8]) -> String {
+        if self != Letters::Windows {
+            return wisply_squeeze::decode(raw);
+        }
+        raw.iter()
+            .map(|b| match b {
+                0x80..=0x9f => WINDOWS_1252[usize::from(b - 0x80)],
+                _ => char::from(*b),
+            })
+            .collect()
+    }
+
+    fn write(self, text: &str) -> Result<Vec<u8>, char> {
+        match self {
+            Letters::Utf8 => Ok(text.as_bytes().to_vec()),
+            Letters::Utf16 { little } => {
+                Ok(text.encode_utf16().flat_map(|u| if little { u.to_le_bytes() } else { u.to_be_bytes() }).collect())
+            }
+            Letters::Windows => text
+                .chars()
+                .map(|c| match WINDOWS_1252.iter().position(|w| *w == c) {
+                    Some(at) => Ok(0x80 + at as u8),
+                    None => u8::try_from(c).map_err(|_| c),
+                })
+                .collect(),
+        }
+    }
+
+    fn width(self) -> usize {
+        if matches!(self, Letters::Utf16 { .. }) { 2 } else { 1 }
+    }
+}
+
+fn places(raw: &[u8], part: &[u8], step: usize) -> Vec<usize> {
+    let (mut at, mut found) = (0, Vec::new());
+    while at + part.len() <= raw.len() {
+        if raw[at..].starts_with(part) {
+            found.push(at);
+            at += part.len();
+        } else {
+            at += step;
+        }
+    }
+    found
 }
 
 pub fn write(path: &Path, text: &str) -> Result<String, String> {
@@ -78,11 +150,13 @@ pub fn edit(path: &Path, from: &str, to: &str, all: bool) -> Result<String, Stri
     if from.is_empty() {
         return Err("edit needs the old text, use write() for a new file".into());
     }
-    let text = read(path)?;
-    let crlf = text.contains("\r\n") && !from.contains("\r\n");
-    let (from, to) =
-        if crlf { (from.replace('\n', "\r\n"), to.replace('\n', "\r\n")) } else { (from.into(), to.into()) };
-    let count = text.matches(from.as_str()).count();
+    let raw = bytes(path)?;
+    let letters = Letters::of(&raw);
+    let crlf = letters.read(&raw).contains("\r\n") && !from.contains("\r\n");
+    let lines = |t: &str| if crlf { t.replace("\r\n", "\n").replace('\n', "\r\n") } else { t.to_string() };
+    let found = letters.write(&lines(from)).map(|part| (places(&raw, &part, letters.width()), part.len()));
+    let (spots, len) = found.unwrap_or_default();
+    let count = spots.len();
     if count == 0 {
         return Err(format!("the old text was not found in {}, read() it first", shown(path)));
     }
@@ -92,7 +166,19 @@ pub fn edit(path: &Path, from: &str, to: &str, all: bool) -> Result<String, Stri
             shown(path)
         ));
     }
-    let next = if all { text.replace(from.as_str(), &to) } else { text.replacen(from.as_str(), &to, 1) };
+    let to = letters.write(&lines(to)).map_err(|c| {
+        format!(
+            "{} is saved in the old Windows letters, which have no '{c}', write() the whole file instead",
+            shown(path)
+        )
+    })?;
+    let (mut next, mut done) = (Vec::with_capacity(raw.len() + to.len()), 0);
+    for at in spots {
+        next.extend_from_slice(&raw[done..at]);
+        next.extend_from_slice(&to);
+        done = at + len;
+    }
+    next.extend_from_slice(&raw[done..]);
     fs::write(path, next).map_err(|e| format!("cannot write {} ({e})", shown(path)))?;
     Ok(count.to_string())
 }
@@ -201,10 +287,45 @@ fn split_root(cwd: &Path, pattern: &str) -> (PathBuf, String) {
     (root, rest)
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_edit_keeps_the_letters_a_file_is_saved_in() {
+        let dir = std::env::temp_dir().join(format!("wisply-letters-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        let wide = |t: &str, little| {
+            [&[[0xfe, 0xff], [0xff, 0xfe]][usize::from(little)][..], &Letters::Utf16 { little }.write(t).unwrap()]
+                .concat()
+        };
+        let marked = |t: &str| [b"\xef\xbb\xbf", t.as_bytes()].concat();
+        let (old, new) = ("größe = 1\r\nfarbe = rot\r\n", "größe = 2\r\nmaß = 3\r\nfarbe = rot\r\n");
+        let cases = [
+            (old.as_bytes().to_vec(), new.as_bytes().to_vec()),
+            (marked(old), marked(new)),
+            (wide(old, true), wide(new, true)),
+            (wide(old, false), wide(new, false)),
+            (Letters::Windows.write(old).unwrap(), Letters::Windows.write(new).unwrap()),
+        ];
+        for (before, after) in cases {
+            fs::write(&file, &before).unwrap();
+            assert_eq!(read(&file).unwrap(), old);
+            assert_eq!(edit(&file, "größe = 1\nfarbe", "größe = 2\nmaß = 3\nfarbe", false), Ok("1".into()));
+            assert_eq!(fs::read(&file).unwrap(), after);
+        }
+        fs::write(&file, b"\x80 5, gr\xfc\xdfe").unwrap();
+        assert_eq!(read(&file).unwrap(), "€ 5, grüße");
+        assert!(edit(&file, "grüße", "你好", false).unwrap_err().contains("no '你'"));
+        assert_eq!(fs::read(&file).unwrap(), b"\x80 5, gr\xfc\xdfe");
+        fs::write(&file, b"gr\xc3\xbcn \xff rot rot").unwrap();
+        assert_eq!(edit(&file, "rot", "blau", true), Ok("2".into()));
+        assert_eq!(fs::read(&file).unwrap(), b"gr\xc3\xbcn \xff blau blau");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn git_bash_paths_become_windows_paths() {
         let cwd = Path::new("E:/work");

@@ -377,6 +377,21 @@ impl Store {
         Ok(ids.into_iter().filter(|id| only.is_none_or(|set| set.contains(id))).take(POOL).collect())
     }
 
+    /// Notes with a word that the normal search leaves out, like `wisply`. Empty when a better word is there.
+    pub fn typed(&self, query: &str, limit: usize, only: Option<&HashSet<i64>>) -> rusqlite::Result<Vec<Note>> {
+        let fq = super::text::fts_typed(query);
+        if fq.is_empty() || !super::text::fts_query(query).is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.db.prepare_cached(
+            "select rowid from notes_fts where notes_fts match ?1 order by bm25(notes_fts, 3.0, 1.0)",
+        )?;
+        let ids = stmt.query_map([&fq], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
+        let ids: Vec<i64> = ids.into_iter().filter(|id| only.is_none_or(|set| set.contains(id))).take(limit).collect();
+        let mut notes = self.notes_by_id(&ids)?;
+        Ok(ids.iter().filter_map(|id| notes.remove(id)).collect())
+    }
+
     fn ids_of_kind(&self, ids: &[i64], kind: &str) -> rusqlite::Result<HashSet<i64>> {
         let mut out = HashSet::new();
         let mut stmt = self.db.prepare_cached("select kind from notes where id = ?1")?;

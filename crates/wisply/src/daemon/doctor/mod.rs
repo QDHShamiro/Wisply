@@ -55,6 +55,19 @@ fn first_line(exe: &Path, arg: &str) -> Option<String> {
     text.lines().next().map(|l| l.trim().chars().take(60).collect())
 }
 
+/// `gh auth status` asks GitHub: a slow PC or no internet is not a missing login. `None` = no answer in time.
+fn gh_row(ran: Option<(bool, String)>) -> Row {
+    match ran {
+        Some((true, _)) => row(Level::Ok, "gh", "logged in (GitHub issues, PRs, releases as short lists)", ""),
+        Some((false, said)) if said.contains("not logged in") || said.contains("is invalid") => {
+            row(Level::Warn, "gh", "not logged in, GitHub falls back to the API (60 calls/h)", "gh auth login")
+        }
+        _ => {
+            row(Level::Ok, "gh", "installed, but its login could not be checked just now (slow PC or no internet)", "")
+        }
+    }
+}
+
 fn version_flag(tool: &str) -> &'static str {
     if tool == "ffmpeg" { "-version" } else { "--version" }
 }
@@ -152,12 +165,8 @@ fn tool_rows(home: &Path) -> Vec<Row> {
     }
     match tools::which("gh") {
         Some(gh) => {
-            let ok = tools::run(&gh, &["auth".into(), "status".into()], VERSION_WAIT).is_ok_and(|r| r.ok);
-            rows.push(if ok {
-                row(Level::Ok, "gh", "logged in (GitHub issues, PRs, releases as short lists)", "")
-            } else {
-                row(Level::Warn, "gh", "not logged in, GitHub falls back to the API (60 calls/h)", "gh auth login")
-            });
+            let ran = tools::run(&gh, &["auth".into(), "status".into()], VERSION_WAIT);
+            rows.push(gh_row(ran.ok().map(|r| (r.ok, format!("{}\n{}", r.out, r.err)))));
         }
         None => rows.push(row(Level::Ok, "gh", "not installed, GitHub uses the API (60 calls/h)", "")),
     }
@@ -211,10 +220,10 @@ fn mb(n: u64) -> String {
 
 fn data_rows(home: &Path) -> Vec<Row> {
     let mut rows = Vec::new();
-    let bad: Vec<String> = ["config.json", "channels.json", "sessions.json", "keys.json", "brain.json", "improve.json"]
-        .iter()
-        .filter_map(|f| readable(&home.join(f)).err())
-        .collect();
+    let settings = ["config.json", "voice/config.json", "call/config.json", "statusline/config.json", "pc/config.json"];
+    let data = ["channels.json", "sessions.json", "keys.json", "brain.json", "improve.json"];
+    let mut bad: Vec<String> = settings.iter().filter_map(|f| wisply_core::settings(home.join(f)).err()).collect();
+    bad.extend(data.iter().filter_map(|f| readable(&home.join(f)).err()));
     let db = home.join("memory").join("memory.db");
     let db_state = if db.is_file() {
         rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -422,6 +431,23 @@ mod tests {
         let dark = browser_row("none connected (no screen here, so no window can open) -> wisply headless install");
         assert_eq!((dark.level, dark.fix.as_str()), (Level::Warn, "wisply headless install"));
         assert_eq!(browser_row("brave 1.80 | ext 5.8.0 | in use").level, Level::Ok);
+    }
+
+    #[test]
+    fn a_slow_gh_is_not_a_missing_login() {
+        assert_eq!(gh_row(Some((true, String::new()))).level, Level::Ok);
+        for said in [
+            "You are not logged in to any GitHub hosts. To log in, run: gh auth login",
+            "The token in keyring is invalid.",
+        ] {
+            let out = gh_row(Some((false, said.into())));
+            assert_eq!((out.level, out.fix.as_str()), (Level::Warn, "gh auth login"));
+        }
+        for ran in [None, Some((false, "X Timeout trying to log in to github.com account".to_string()))] {
+            let unknown = gh_row(ran);
+            assert_eq!((unknown.level, unknown.fix.as_str()), (Level::Ok, ""));
+            assert!(unknown.text.contains("could not be checked"));
+        }
     }
 
     #[test]

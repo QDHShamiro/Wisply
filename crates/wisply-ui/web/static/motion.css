@@ -1,0 +1,54 @@
+:root[data-look="new"] {
+  & #nav { position: relative; isolation: isolate; }
+  & #nav a.on { background: none; box-shadow: none; }
+  & #nav .nav-mark { position: absolute; z-index: -1; top: 0; left: 0; right: 0; border-radius: 6px; background: color-mix(in srgb, var(--area, var(--text)) 15%, transparent); }
+  &[data-theme="glass"] #nav .nav-mark { box-shadow: var(--rim), 0 4px 14px rgba(0, 0, 0, 0.22); }
+
+  & .tabs a { position: relative; }
+  & .tabs a.on { border-color: transparent; }
+  & .tabs a.on::after { content: ""; position: absolute; inset: auto 0 -2px; height: 2px; background: var(--accent); transform-origin: 0 50%; }
+
+  & #view:has(> .view-box > .page) { scroll-padding-top: 88px; }
+  & .page > :is(h1, .title, .row.head, .row:has(> .title)) {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin-block: -12px;
+    padding-block: 12px;
+    &::before { content: ""; position: absolute; z-index: -1; inset: 0 -8px; border-bottom: 1px solid var(--line); background: var(--head, var(--bg)); opacity: var(--stuck, 0); pointer-events: none; }
+  }
+  & .page > :is(.title, .row.head) { margin-bottom: 12px; }
+  &[data-theme="glass"] { --head: rgba(28, 30, 42, 0.34); }
+  &[data-theme="glass"] .page > :is(h1, .title, .row.head, .row:has(> .title))::before { inset: 0 -12px -6px; border: 0; border-radius: 0 0 14px 14px; backdrop-filter: blur(26px); }
+  & #view[data-scrolled] { --stuck: 1; }
+
+  & :is(.ag-tile.skel, .ag-tile.s-running .ag-prog i), & .ag-tile.s-running .ag-dot::after { animation: none; }
+
+  &::view-transition-old(root), &::view-transition-new(root) { animation-duration: 0.18s; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(:root[data-look="new"]) button { transition: background 0.12s var(--ease), border-color 0.12s var(--ease), scale 0.1s var(--ease); }
+  :root[data-look="new"] button:active:not(:disabled, :focus-visible, .ses-row, .labels button) { scale: 0.97; }
+  :root[data-look="new"] #nav .nav-mark.slide { transition: transform 0.22s var(--ease), background 0.22s var(--ease); }
+  :root[data-look="new"] .page > *::before { transition: opacity 0.15s var(--ease); }
+  :root[data-look="new"] .view-box.arrive:has(> .page:not(.wide, .ag-page, .enter)) { overflow-x: clip; animation: arrive 0.2s var(--ease); }
+
+  /* Only what a click opens moves. Work with the keyboard stays instant. */
+  :root[data-look="new"][data-by="pointer"] {
+    & .pick ul { transform-origin: 100% 0; }
+    & .ses-sets .pick ul { transform-origin: 0 100%; }
+    & .ses-field .pick ul { transform-origin: 0 0; }
+    & .ses-cmds { transform-origin: 0 100%; }
+    & .ses-new .ses-cmds { transform-origin: 0 0; }
+    & :is(.pick ul, .ses-cmds, dialog) {
+      transition: opacity 0.15s var(--ease), scale 0.15s var(--ease);
+      @starting-style { opacity: 0; scale: 0.97; }
+    }
+    & dialog::backdrop {
+      transition: opacity 0.15s var(--ease);
+      @starting-style { opacity: 0; }
+    }
+  }
+}
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }

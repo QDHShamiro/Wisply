@@ -51,6 +51,7 @@ fn row(home: &Path, job: &Job) -> Row {
     Row {
         id: job.id.clone(),
         sid: SID.into(),
+        ai: String::new(),
         name: format!("job: {task}"),
         dir: job.dir.clone(),
         dir_short: last_folder(&job.dir),
@@ -60,8 +61,10 @@ fn row(home: &Path, job: &Job) -> Row {
         last_line: last_line(home, job),
         tokens: i64::try_from(job.tries.iter().map(|t| t.tokens).sum::<u64>()).unwrap_or(i64::MAX),
         cost: job.helper_usd,
+        context: 0,
         model: job.tries.last().map_or_else(|| job.model.clone(), |t| t.by.clone()),
         effort: String::new(),
+        ultracode: false,
         reset_at: None,
     }
 }

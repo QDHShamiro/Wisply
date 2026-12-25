@@ -15,6 +15,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use super::place::{HOST_NAME, gecko_host_json, host_json};
 use crate::browsers;
+use wisply_pc::notify::{APP, LINK};
 
 const BROADCAST_MS: u32 = 2000;
 
@@ -99,7 +100,30 @@ pub fn register(home: &Path, _installed: &[&str]) -> Vec<&'static str> {
     browsers::all().iter().filter(|b| b.hosts.iter().any(|h| done.contains(h))).map(|b| b.name).collect()
 }
 
+const ICON: &[u8] = include_bytes!("../../../wisply-ui/icons/256.png");
+const APPS: &str = r"Software\Classes\AppUserModelId";
+const CLASSES: &str = r"Software\Classes";
+
+/// Tells Windows who the messages are from and what a click on one opens.
+pub fn register_messages(home: &Path) -> io::Result<()> {
+    let icon = home.join("icon.png");
+    std::fs::write(&icon, ICON)?;
+    let app = create(&format!(r"{APPS}\{APP}"))?;
+    set(&app, w!("DisplayName"), REG_SZ, "Wisply")?;
+    set(&app, w!("IconUri"), REG_SZ, &icon.display().to_string())?;
+    let link = create(&format!(r"{CLASSES}\{LINK}"))?;
+    set(&link, PCWSTR::null(), REG_SZ, "URL:Wisply")?;
+    set(&link, w!("URL Protocol"), REG_SZ, "")?;
+    let window = home.join("bin").join("wisply-ui.exe");
+    let command = create(&format!(r"{CLASSES}\{LINK}\shell\open\command"))?;
+    set(&command, PCWSTR::null(), REG_SZ, &format!("\"{}\" \"%1\"", window.display()))
+}
+
 pub fn unregister() {
+    for part in [r"\shell\open\command", r"\shell\open", r"\shell", ""] {
+        let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"{CLASSES}\{LINK}{part}"))) };
+    }
+    let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"{APPS}\{APP}"))) };
     for (base, _) in bases() {
         let full = HSTRING::from(host_key(base));
         let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, &full) };

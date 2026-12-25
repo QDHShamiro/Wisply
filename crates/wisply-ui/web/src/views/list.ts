@@ -1,7 +1,9 @@
 import { board, boardWith, type Entry, type ListData } from "../api";
 import { ago, debounce, enc, every, h, mount, pick } from "../dom";
+import { heading, hint } from "../guide";
 import { T } from "../text";
 import { entryPanel } from "./entry";
+import { plainName, plainTitle } from "./insight-logic";
 import { boardView, serversView } from "./list-board";
 
 export const TABS = ["open", "board", "warnings", "servers", "done", "suggestions"] as const;
@@ -12,18 +14,24 @@ const DONE_DAYS = 30;
 const OPEN = ["todo", "doing", "waiting"];
 const PRIO_ORDER: Record<string, number> = { high: 0, mid: 1, low: 2 };
 const STATUS_ORDER: Record<string, number> = { doing: 0, waiting: 1, todo: 2, suggested: 3, done: 4 };
+/** Just ticked off: they stay for a moment, so that a wrong click can be taken back. */
+const ticked = new Map<number, Pick<Entry, "status" | "updated">>();
+const TICKED_MS = 6000;
 const filters = { q: "", kind: "", prio: "", project: "", server: "" };
 
 export type Ctx = {
   data: ListData;
   open: (id: number) => void;
   refresh: () => Promise<void>;
+  redraw: () => void;
   set: (id: number, field: string, value: string) => Promise<void>;
   fail: (e: unknown) => void;
 };
 
 export function byWeight(a: Entry, b: Entry): number {
-  return (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || (PRIO_ORDER[a.priority] ?? 9) - (PRIO_ORDER[b.priority] ?? 9) || b.updated - a.updated;
+  const was = (e: Entry) => ({ ...e, ...ticked.get(e.id) });
+  const at = (e: Entry) => STATUS_ORDER[was(e).status] ?? 9;
+  return at(a) - at(b) || (PRIO_ORDER[a.priority] ?? 9) - (PRIO_ORDER[b.priority] ?? 9) || was(b).updated - was(a).updated;
 }
 
 function isWarn(e: Entry): boolean {
@@ -31,6 +39,7 @@ function isWarn(e: Entry): boolean {
 }
 
 function inTab(e: Entry, tab: ListTab): boolean {
+  if (tab === "open" && ticked.has(e.id)) return true;
   if (tab === "open") return OPEN.includes(e.status) && !isWarn(e);
   if (tab === "board") return [...OPEN, "done"].includes(e.status) && !isWarn(e);
   if (tab === "warnings") return OPEN.includes(e.status) && isWarn(e);
@@ -64,7 +73,7 @@ export function prioPill(e: Entry): HTMLElement {
 }
 
 function where(e: Entry): string {
-  return [e.project, e.server].filter(Boolean).join(" · ");
+  return [plainName(e.project), e.server].filter(Boolean).join(" · ");
 }
 
 function row(c: Ctx, e: Entry): HTMLElement {
@@ -74,9 +83,15 @@ function row(c: Ctx, e: Entry): HTMLElement {
     title: done ? T.todo.open : T.todo.done,
     onclick: (ev: Event) => {
       ev.stopPropagation();
+      if (done) ticked.delete(e.id);
+      else {
+        ticked.set(e.id, { status: e.status, updated: e.updated });
+        window.setTimeout(() => ticked.delete(e.id) && c.redraw(), TICKED_MS);
+      }
       void c.set(e.id, "status", done ? "todo" : "done");
     },
   });
+  const undo = done && ticked.has(e.id) ? h("button", { type: "button", onclick: (ev: Event) => (ev.stopPropagation(), ticked.delete(e.id), void c.set(e.id, "status", "todo")) }, T.sessions.undo) : null;
   const sub = [e.count > 1 ? T.list.times(e.count) : "", e.last_note].filter(Boolean).join(" · ");
   return h(
     "div",
@@ -85,7 +100,7 @@ function row(c: Ctx, e: Entry): HTMLElement {
     h("div", { class: "grow" }, h("div", { class: "task ellipsis" }, e.task), sub ? h("div", { class: "faint small ellipsis" }, sub) : null),
     h("span", {}, h("span", { class: `kind-tag k-${e.kind}` }, T.list.kinds[e.kind] ?? e.kind)),
     prioPill(e),
-    h("span", {}, statusPill(e)),
+    h("span", {}, undo ?? statusPill(e)),
     h("span", { class: "where ellipsis" }, where(e)),
     h("span", { class: "when" }, T.ago(ago(e.updated))),
   );
@@ -138,7 +153,7 @@ function work(data: ListData): HTMLElement {
     { class: "work" },
     h("span", { class: "label" }, T.list.working),
     runs.length
-      ? runs.map((r) => h("span", { class: `run ${r.status}`, title: [r.summary, r.next ? `${T.project.next}: ${r.next}` : ""].filter(Boolean).join("\n") }, h("span", { class: "dot" }), r.project ? h("b", {}, r.project) : null, h("span", { class: "ellipsis" }, r.title || r.id.slice(0, 8)), h("span", { class: "faint" }, T.ago(ago(r.last)))))
+      ? runs.map((r) => h("span", { class: `run ${r.status}`, title: [r.summary, r.next ? `${T.project.next}: ${r.next}` : ""].filter(Boolean).join("\n") }, h("span", { class: "dot" }), r.project ? h("b", {}, plainName(r.project)) : null, h("span", { class: "ellipsis" }, plainTitle(r.title, r.project, plainName(r.project)) || r.id.slice(0, 8)), h("span", { class: "faint" }, T.ago(ago(r.last)))))
       : h("span", { class: "faint" }, T.list.noWork),
   );
 }
@@ -209,7 +224,7 @@ function bodyOf(c: Ctx, tab: ListTab): HTMLElement {
 
 function tabLinks(data: ListData, tab: ListTab, scope: string): HTMLElement[] {
   const href = (t: ListTab) => (scope ? `#/p/${enc(scope)}/todos/${t}` : `#/l/${t}`);
-  const count = (t: ListTab) => (t === "servers" ? data.servers.rows.length : t === "board" ? 0 : rowsOf(data, t).length);
+  const count = (t: ListTab) => (t === "servers" ? data.servers.rows.length : t === "board" ? 0 : rowsOf(data, t).filter((e) => t !== "open" || !ticked.has(e.id)).length);
   return TABS.filter((t) => !scope || t !== "servers").map((t) => h("a", { href: href(t), class: t === tab ? "on" : "" }, T.list.tabs[t], count(t) ? h("span", { class: "n" }, count(t)) : null));
 }
 
@@ -218,6 +233,7 @@ function context(data: ListData, args: string[], p: Parts, redraw: () => void): 
   let opened = 0;
   const c: Ctx = {
     data,
+    redraw,
     open: (id) => {
       opened = id;
       void entryPanel(p.drawer, id, () => void c.refresh());
@@ -265,7 +281,7 @@ function watch(c: Ctx, drawer: HTMLElement): () => void {
 function header(c: Ctx, p: Parts, scope: string): HTMLElement {
   const add = h("button", { class: "primary", onclick: () => mount(p.extra, addForm(c, scope, () => mount(p.extra))) }, T.list.add);
   if (scope) return h("div", { class: "row end" }, add);
-  return h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.list.title), h("div", { class: "sub" }, T.list.sub)), add);
+  return h("div", { class: "row head" }, heading("todos", T.list.title, T.list.sub), add);
 }
 
 export async function list(view: HTMLElement, tab: ListTab, scope = ""): Promise<() => void> {
@@ -277,7 +293,7 @@ export async function list(view: HTMLElement, tab: ListTab, scope = ""): Promise
   };
   const drawAll = () => {
     if (!scope) mount(p.work, work(c.data));
-    mount(p.filters, tab === "servers" ? null : filterBar(c.data, drawBody));
+    mount(p.filters, hint(T.guide.tabs[tab]), tab === "servers" ? null : filterBar(c.data, drawBody));
     drawBody();
   };
   const c = context(await board<ListData>(...args), args, p, drawAll);

@@ -300,7 +300,15 @@ pub fn whisper_service(home: &Path) -> (String, String) {
     (base.strip_suffix("/v1").unwrap_or(base).to_string(), config::text(&cfg, "whisper_model"))
 }
 
+fn with_tried(mut f: Fail, tried: &[String]) -> Fail {
+    if !tried.is_empty() {
+        f.msg = format!("{} (tried before: {})", f.msg, tried.join(", "));
+    }
+    f
+}
+
 pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> Result<Heard, Fail> {
+    let mut tried = Vec::new();
     if !local {
         for (env, url, model, name) in CLOUDS {
             let Some(key) = api_key(env) else { continue };
@@ -313,13 +321,23 @@ pub fn transcribe(home: &Path, path: &Path, lang: Option<&str>, local: bool) -> 
                         "listen to a part with --from/--to",
                     ));
                 }
-                Err(_) => break,
+                Err((status, why)) => {
+                    tried.push(format!("{name} failed, {status}: {why}"));
+                    break;
+                }
             }
         }
     }
-    if !local && let Ok(heard) = gemini_transcript(home, path) {
-        return Ok(heard);
+    if !local && let Ok(g) = gemini::gemini(home) {
+        match gemini_transcript(&g, home, path) {
+            Ok(heard) => return Ok(heard),
+            Err(f) => tried.push(format!("Gemini failed, {}", f.msg)),
+        }
     }
+    local_transcript(home, path, lang).map_err(|f| with_tried(f, &tried))
+}
+
+fn local_transcript(home: &Path, path: &Path, lang: Option<&str>) -> Result<Heard, Fail> {
     let (mut base, model) = whisper_service(home);
     let mut busy = None;
     if base.is_empty() {
@@ -423,7 +441,7 @@ fn split_audio(home: &Path, path: &Path, seconds: f64, codec: &[&str], ext: &str
     let ok = tools::run(&exe, &args, SHRINK_WAIT).is_ok_and(|r| r.ok);
     let mut files: Vec<PathBuf> = fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
     files.sort();
-    files.retain(|f| fs::metadata(f).is_ok_and(|m| m.len() > MIN_PART_BYTES / 4));
+    drop_scraps(&mut files, MIN_PART_BYTES / 4);
     if ok && !files.is_empty() { Some(Parts { dir, files }) } else { None }
 }
 
@@ -437,6 +455,11 @@ fn local_parts(home: &Path, path: &Path) -> Option<Parts> {
     let mut parts = split_audio(home, path, CHUNK_S, &["-c:a", "pcm_s16le"], "wav")?;
     parts.files = worth_hearing(parts.files);
     (!parts.files.is_empty()).then_some(parts)
+}
+
+fn drop_scraps(files: &mut Vec<PathBuf>, min: u64) {
+    let mut first = true;
+    files.retain(|f| std::mem::take(&mut first) || fs::metadata(f).is_ok_and(|m| m.len() > min));
 }
 
 static INLINE_STAMP: LazyLock<regex::Regex> =
@@ -462,8 +485,7 @@ fn timed_lines(text: &str, shift: f64) -> Vec<Seg> {
     out
 }
 
-fn gemini_transcript(home: &Path, path: &Path) -> Result<Heard, Fail> {
-    let g = gemini::gemini(home)?;
+fn gemini_transcript(g: &gemini::Gemini, home: &Path, path: &Path) -> Result<Heard, Fail> {
     let parts = split_audio(home, path, GEMINI_PART_S, &["-c:a", "libopus", "-b:a", "24k"], "ogg")
         .ok_or_else(|| Fail::new("could not cut the audio"))?;
     let mut segs: Vec<Seg> = Vec::new();
@@ -601,6 +623,35 @@ pub fn run(home: &Path, job: &Job, dir: &Path) -> Result<String, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_error_names_what_was_tried_before() {
+        let f = || Fail::hint("no speech-to-text service", NO_ASR);
+        assert_eq!(with_tried(f(), &[]), f());
+        let why = with_tried(f(), &["Groq failed, 429: slow down".into(), "Gemini failed, quota".into()]);
+        assert_eq!(
+            why.msg,
+            "no speech-to-text service (tried before: Groq failed, 429: slow down, Gemini failed, quota)"
+        );
+        assert_eq!(why.hint, f().hint);
+    }
+
+    #[test]
+    fn a_short_recording_stays_and_a_scrap_at_the_end_goes() {
+        let dir = std::env::temp_dir().join(format!("wisply-scraps-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, size: usize| {
+            fs::write(dir.join(name), vec![0u8; size]).unwrap();
+            dir.join(name)
+        };
+        let mut short = vec![file("a", 10)];
+        drop_scraps(&mut short, 100);
+        assert_eq!(short.len(), 1);
+        let mut long = vec![file("a", 200), file("b", 200), file("c", 10)];
+        drop_scraps(&mut long, 100);
+        assert_eq!(long, [dir.join("a"), dir.join("b")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn gemini_lines_lose_inline_stamps_and_get_the_part_offset() {

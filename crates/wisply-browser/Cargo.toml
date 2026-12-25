@@ -36,5 +36,6 @@ soup = { package = "soup3", version = "0.5" }
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
 
 [target.'cfg(windows)'.dependencies]
+wisply-core.workspace = true
 windows = { workspace = true, features = ["Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 webview2-com = "0.39"

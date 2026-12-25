@@ -170,11 +170,20 @@ fn tokens(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 pub fn fts_query(text: &str) -> String {
+    fts(text, false)
+}
+
+/// Every word counts, also `wisply` or `claude`: for a search that somebody typed.
+pub(crate) fn fts_typed(text: &str) -> String {
+    fts(text, true)
+}
+
+fn fts(text: &str, stops: bool) -> String {
     let lower = text.to_lowercase();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for t in tokens(&lower) {
-        if t.chars().count() < 2 || stop_word(&t) || !seen.insert(t.clone()) {
+        if t.chars().count() < 2 || (!stops && stop_word(&t)) || !seen.insert(t.clone()) {
             continue;
         }
         let t = t.replace('"', "");
@@ -297,6 +306,7 @@ e18 link \"Docs\" -> https://example.com/docs?page=2";
         assert_eq!(oneline("abcdef ghij", 8), "abcdef…");
         assert_eq!(fts_query("Wie deploye ich den Wächter? a.b-c x"), r#""deploye"* OR "wächter"* OR "a.b-c"*"#);
         assert_eq!(fts_query("the and"), "");
+        assert_eq!(fts_typed("Wisply"), r#""wisply"*"#);
         assert!((similar("Brave is the browser", "Brave browser rules") - 0.5).abs() < 1e-9);
         assert_eq!(short(950), "950");
         assert_eq!(short(1_260), "1.3k");

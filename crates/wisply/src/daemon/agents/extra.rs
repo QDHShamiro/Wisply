@@ -18,7 +18,7 @@ fn user_home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
 }
 
-fn work_dir(home: &Path) -> Option<PathBuf> {
+pub fn work_dir(home: &Path) -> Option<PathBuf> {
     let set = config::text(&config::load(home), "agents_work");
     if set.is_empty() { user_home().map(|h| h.join(WORK_FOLDER)) } else { Some(PathBuf::from(set)) }
 }

@@ -5,9 +5,13 @@ mod assist;
 mod bench;
 pub mod cache;
 mod contacts;
+#[cfg(windows)]
+pub mod dictate;
 mod discover;
 #[cfg(windows)]
 mod draw;
+#[cfg(windows)]
+mod ears;
 mod hint;
 mod history;
 #[cfg(windows)]
@@ -16,6 +20,8 @@ mod later;
 mod parse;
 mod teach;
 mod unknown;
+#[cfg(windows)]
+mod vosk;
 mod words;
 
 use std::path::{Path, PathBuf};
@@ -40,6 +46,13 @@ pub fn hotkey() -> &'static str {
     return input::NAME;
     #[cfg(not(windows))]
     return "none";
+}
+
+pub fn talk_lang() -> &'static str {
+    #[cfg(windows)]
+    return ears::lang();
+    #[cfg(not(windows))]
+    return "en";
 }
 
 fn timed(out: &str, t0: Instant) -> String {

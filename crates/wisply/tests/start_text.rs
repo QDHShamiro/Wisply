@@ -107,7 +107,7 @@ impl Drop for Home {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]; // allow-secret
     let ok = Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap().status.success();
     assert!(ok, "git {args:?}");
 }

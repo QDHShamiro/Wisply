@@ -26,6 +26,15 @@ pub fn claude_home() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Where Wisply writes the talks with other AIs, in the shape of Claude's.
+pub fn talks() -> PathBuf {
+    wisply_proto::home().join("agents").join("talks")
+}
+
+fn own(sid: &str) -> Option<PathBuf> {
+    Some(talks().join(format!("{sid}.jsonl"))).filter(|f| f.is_file())
+}
+
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Stats {
     pub tokens: i64,
@@ -35,11 +44,18 @@ pub struct Stats {
     pub ended_ms: i64,
     pub model: String,
     pub effort: String,
+    /// If ultracode was on when the talk last said so, and when that was.
+    pub ultra: (bool, i64),
     pub context: i64,
     pub goal: String,
+    /// The user stopped the last turn and nothing came after it.
+    pub halted: bool,
     /// How far the transcript was read: the same number means the same stats.
     pub seen: u64,
 }
+
+/// How Claude Code writes down that the user stopped it.
+pub const HALTED: &str = "[Request interrupted";
 
 #[derive(Clone, Default, Debug, PartialEq)]
 struct Usage {
@@ -71,8 +87,10 @@ pub struct Parser {
     ended_ms: i64,
     model: String,
     effort: String,
+    ultra: (bool, i64),
     context: i64,
     goal: String,
+    halted: bool,
     offset: u64,
     len: u64,
     time: Option<SystemTime>,
@@ -96,14 +114,35 @@ fn is_limit(text: &str) -> bool {
     low.contains("limit reached") || (low.contains("hit your") && low.contains("limit"))
 }
 
-fn millis(stamp: &str) -> i64 {
+pub fn millis(stamp: &str) -> i64 {
     let flat: String = stamp.chars().take(19).collect::<String>().replace('T', " ");
     wisply_core::stamp_secs(&flat).map_or(0, |s| s * 1000)
+}
+
+/// Ultracode turned on or off: what the command answered, or the note Claude Code adds with the next message.
+fn ultra_of(line: &str) -> Option<(bool, i64)> {
+    const SAID: &str = "<local-command-stdout>Ultracode o";
+    if line.starts_with(r#"{"type":"api-request"#)
+        || !(line.contains(r#""type":"ultra_effort_"#) || line.contains(SAID))
+    {
+        return None;
+    }
+    let e: Value = serde_json::from_str(line).ok()?;
+    let on = match (e["attachment"]["type"].as_str(), e["message"]["content"].as_str()) {
+        (Some("ultra_effort_enter"), _) => true,
+        (Some("ultra_effort_exit"), _) => false,
+        (_, Some(text)) => text.strip_prefix(SAID)?.starts_with('n'),
+        _ => return None,
+    };
+    (e["isSidechain"] != true).then(|| (on, millis(e["timestamp"].as_str().unwrap_or(""))))
 }
 
 impl Parser {
     pub fn feed(&mut self, chunk: &str) {
         for line in chunk.lines() {
+            if let Some(ultra) = ultra_of(line) {
+                self.ultra = ultra;
+            }
             if line.contains(r#""type":"goal_status""#) {
                 self.take_goal(line);
                 continue;
@@ -128,6 +167,7 @@ impl Parser {
             }
             let m = &e["message"];
             let text = text_of(&m["content"]);
+            self.halted = e["type"] == "user" && text.starts_with(HALTED);
             match e["type"].as_str() {
                 Some("assistant") if e["isApiErrorMessage"].as_bool().unwrap_or(false) => {
                     if is_limit(&text) {
@@ -181,7 +221,7 @@ impl Parser {
         slot.read = slot.read.max(n("cache_read_input_tokens"));
         slot.out = slot.out.max(n("output_tokens"));
         self.context = slot.input + slot.write + slot.read;
-        if let Some(model) = m["model"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(model) = m["model"].as_str().filter(|s| !s.is_empty() && *s != "<synthetic>") {
             slot.model = model.to_string();
             self.model = model.to_string();
         }
@@ -196,8 +236,10 @@ impl Parser {
             ended_ms: self.ended_ms,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            ultra: self.ultra,
             context: self.context,
             goal: self.goal.clone(),
+            halted: self.halted,
             seen: self.offset,
         }
     }
@@ -249,7 +291,7 @@ impl Parser {
         json!({
             "at": self.offset, "recent": recent, "tokens": self.tokens, "cost": self.cost, "text": self.last_text,
             "limit": self.limit, "ended": self.ended_ms, "model": self.model, "effort": self.effort,
-            "context": self.context, "goal": self.goal,
+            "context": self.context, "goal": self.goal, "halted": self.halted, "ultra": self.ultra,
         })
     }
 
@@ -272,10 +314,13 @@ impl Parser {
             last_text: text(&v["text"]),
             limit: v["limit"].as_str().map(String::from),
             ended_ms: n(&v["ended"]),
-            model: text(&v["model"]),
+            model: Some(text(&v["model"])).filter(|m| m != "<synthetic>").unwrap_or_default(),
             effort: text(&v["effort"]),
+            // A file from before this was kept: read the talk again.
+            ultra: (v["ultra"][0].as_bool()?, n(&v["ultra"][1])),
             context: n(&v["context"]),
             goal: text(&v["goal"]),
+            halted: v["halted"].as_bool().unwrap_or(false),
             offset,
             len: offset,
             time: None,
@@ -298,13 +343,31 @@ pub struct Cache {
 
 impl Cache {
     pub fn path(&mut self, root: &Path, sid: &str) -> Option<PathBuf> {
-        self.locate(root, &[sid], Instant::now());
+        if plain(sid) && !self.paths.contains_key(sid) {
+            // Looked for at once, without the growing pauses of `locate`: a new session writes its file late.
+            let name = format!("{sid}.jsonl");
+            let mut dirs = fs::read_dir(root).into_iter().flatten().flatten();
+            if let Some(file) =
+                own(sid).or_else(|| dirs.find_map(|d| Some(d.path().join(&name)).filter(|f| f.is_file())))
+            {
+                self.missing.remove(sid);
+                self.paths.insert(sid.to_string(), file);
+            }
+        }
         self.paths.get(sid).cloned()
     }
 
     /// One walk over all project folders finds every transcript not known yet. A session whose transcript is gone
     /// is looked for less and less often: with 650 folders each look costs thousands of file checks.
     fn locate(&mut self, root: &Path, sids: &[&str], now: Instant) {
+        for sid in sids.iter().filter(|s| plain(s)) {
+            if !self.paths.contains_key(*sid)
+                && let Some(file) = own(sid)
+            {
+                self.missing.remove(*sid);
+                self.paths.insert((*sid).to_string(), file);
+            }
+        }
         let due =
             |s: &&str| plain(s) && !self.paths.contains_key(*s) && self.missing.get(*s).is_none_or(|m| m.next <= now);
         let wanted: Vec<&str> = sids.iter().copied().filter(due).collect();
@@ -353,8 +416,11 @@ impl Cache {
         Cache { parsers, ..Cache::default() }
     }
 
-    fn save(&mut self, home: &Path, sids: &[&str]) {
-        self.parsers.retain(|sid, _| sids.contains(&sid.as_str()));
+    /// Keeps what was read of every talk that is still there: the board of the moment can lack all of Claude's.
+    fn save(&mut self, home: &Path, root: &Path) {
+        let sids: Vec<String> = self.parsers.keys().cloned().collect();
+        self.locate(root, &sids.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
+        self.parsers.retain(|sid, _| self.paths.get(sid).is_some_and(|p| p.is_file()));
         let body: Map<String, Value> = self.parsers.iter().map(|(sid, p)| (sid.clone(), p.json())).collect();
         self.dirty = wisply_core::save(home.join("agents").join(FILE), Value::Object(body).to_string()).is_err();
     }
@@ -390,7 +456,7 @@ pub fn stats_all(sids: &[&str]) -> Vec<Stats> {
     shared(|s| {
         let out = s.cache.stats(&root(), sids);
         if s.cache.dirty && s.saved.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
-            s.cache.save(&wisply_proto::home(), sids);
+            s.cache.save(&wisply_proto::home(), &root());
             s.saved = Some(Instant::now());
         }
         out
@@ -420,6 +486,53 @@ mod tests {
         assert_eq!(s.last_text, "building now");
         assert!(s.limit.as_deref().is_some_and(|l| l.contains("resets 3:40am")));
         assert!(s.ended_ms > 0);
+    }
+
+    #[test]
+    fn what_was_read_stays_as_long_as_its_talk() {
+        let home = std::env::temp_dir().join(format!("wisply-agents-kept-{}", std::process::id()));
+        let root = home.join("projects");
+        fs::create_dir_all(root.join("p")).unwrap();
+        fs::create_dir_all(home.join("agents")).unwrap();
+        let file = |sid: &str| root.join("p").join(format!("{sid}.jsonl"));
+        ["kept-1", "kept-2"].iter().for_each(|sid| fs::write(file(sid), format!("{ANSWER}\n")).unwrap());
+        let kept = || -> Vec<String> {
+            let text = fs::read_to_string(home.join("agents").join(FILE)).unwrap();
+            let mut sids: Vec<_> = serde_json::from_str::<Map<String, Value>>(&text).unwrap().keys().cloned().collect();
+            sids.sort();
+            sids
+        };
+        let mut cache = Cache::default();
+        cache.stats(&root, &["kept-1", "kept-2"]);
+        cache.save(&home, &root);
+        // The next start, with a board that lacks one of them.
+        let mut cache = Cache::load(&home);
+        cache.stats(&root, &["kept-1"]);
+        cache.save(&home, &root);
+        assert_eq!(kept(), ["kept-1", "kept-2"]);
+        fs::remove_file(file("kept-2")).unwrap();
+        cache.save(&home, &root);
+        assert_eq!(kept(), ["kept-1"]);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    const STOP: &str = r#"{"type":"user","timestamp":"2026-11-02T03:00:01.000Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+
+    #[test]
+    fn an_error_line_does_not_replace_the_model() {
+        let mut p = Parser::default();
+        p.feed(&format!("{ANSWER}\n{}\n", ANSWER.replace("claude-sonnet-5-5", "<synthetic>").replace("m1", "m2")));
+        assert_eq!(p.model, "claude-sonnet-5-5");
+    }
+
+    #[test]
+    fn a_stopped_turn_counts_until_something_new_comes() {
+        let mut p = Parser::default();
+        p.feed(&format!("{ANSWER}\n{USER}\n{STOP}\n"));
+        assert!(p.stats().halted);
+        assert_eq!(Parser::from_json(&p.json()).map(|p| p.halted), Some(true));
+        p.feed(USER);
+        assert!(!p.stats().halted);
     }
 
     const GOAL: &str =
@@ -515,6 +628,10 @@ mod tests {
         std::fs::write(root.join("p").join("late.jsonl"), format!("{ANSWER}\n")).unwrap();
         c.locate(&root, &["late"], now + MISS_FIRST / 2);
         assert!(c.paths.is_empty());
+        std::fs::write(root.join("p").join("open.jsonl"), "").unwrap();
+        c.missing.insert("open".into(), Miss { next: now + MISS_LAST, wait: MISS_LAST });
+        assert!(c.path(&root, "open").is_some() && c.path(&root, "../p/open").is_none());
+        c.paths.clear();
         c.locate(&root, &["late"], now + MISS_FIRST);
         assert_eq!((c.paths.len(), c.missing.len()), (1, 0));
         assert_eq!(c.stats(&root, &["late", "never"])[0].tokens, 160);

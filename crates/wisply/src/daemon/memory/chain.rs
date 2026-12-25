@@ -402,7 +402,7 @@ pub fn report(home: &Path) -> Vec<String> {
                 );
                 let today = match (p.day, used_today(home, p)) {
                     (_, 0) => String::new(),
-                    (0, n) => format!(", {n} asks today"),
+                    (0, n) => format!(", {n} ask{} today", if n == 1 { "" } else { "s" }),
                     (d, n) => format!(", {n}/{d} asks today"),
                 };
                 let place = if p.local { "this PC" } else { "cloud" };

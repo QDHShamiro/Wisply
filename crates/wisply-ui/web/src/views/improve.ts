@@ -1,5 +1,6 @@
 import { board, type Entry, type Insight, type ListData } from "../api";
 import { ago, every, h, mount } from "../dom";
+import { heading, partTabs } from "../guide";
 import { T } from "../text";
 import { findPrompt, proposalsOf } from "./insight-logic";
 import { stat } from "./side";
@@ -64,7 +65,7 @@ function copyButton(): HTMLElement {
 
 export async function improve(view: HTMLElement): Promise<() => void> {
   const body = h("div", {});
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.improve.title), h("div", { class: "sub" }, T.improve.sub)), copyButton()), body));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("improve", T.improve.title, T.improve.sub), copyButton()), partTabs("improve"), body));
   let seen = "";
   const draw = async () => {
     let list: ListData;

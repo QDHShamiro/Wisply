@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde_json::{Value, json};
+
+static BUSY: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
@@ -21,15 +24,20 @@ fn file(home: &Path) -> PathBuf {
     home.join("browser").join("logins.bin")
 }
 
-fn parse(text: &str) -> Vec<Login> {
-    let rows =
-        serde_json::from_str::<Value>(text).ok().and_then(|v| v.get("logins").and_then(Value::as_array).cloned());
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn unreadable(why: impl std::fmt::Display) -> String {
+    format!("the saved logins cannot be read, so nothing was changed: {why}")
+}
+
+fn parse(text: &str) -> Option<Vec<Login>> {
+    let all = serde_json::from_str::<Value>(text).ok()?;
     let field = |row: &Value, k: &str| row.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    rows.unwrap_or_default()
-        .iter()
-        .map(|r| Login { site: field(r, "site"), user: field(r, "user"), pass: field(r, "pass") })
-        .filter(|l| !l.site.is_empty() && !l.pass.is_empty())
-        .collect()
+    let rows = all.get("logins")?.as_array()?.iter();
+    let logins = rows.map(|r| Login { site: field(r, "site"), user: field(r, "user"), pass: field(r, "pass") });
+    Some(logins.filter(|l| !l.site.is_empty() && !l.pass.is_empty()).collect())
 }
 
 fn dump(logins: &[Login]) -> String {
@@ -37,39 +45,70 @@ fn dump(logins: &[Login]) -> String {
     json!({"logins": rows}).to_string()
 }
 
-pub fn all(home: &Path) -> Vec<Login> {
-    os::load(&file(home)).map(|text| parse(&text)).unwrap_or_default()
+pub fn all(home: &Path) -> Result<Vec<Login>, String> {
+    match os::load(&file(home))? {
+        Some(text) => parse(&text).ok_or_else(|| unreadable("they are damaged")),
+        None => Ok(Vec::new()),
+    }
 }
 
-pub fn find(home: &Path, host: &str) -> Option<Login> {
-    let host = site_of(host);
-    let logins = all(home);
-    logins.iter().find(|l| l.site == host).or_else(|| logins.iter().find(|l| covers(&l.site, &host))).cloned()
+fn pick<'a>(logins: &'a [Login], host: &str, user: &str) -> Option<&'a Login> {
+    let newest = || logins.iter().rev().filter(|l| user.is_empty() || same(&l.user, user));
+    newest().find(|l| l.site == host).or_else(|| newest().find(|l| covers(&l.site, host)))
+}
+
+pub fn find(home: &Path, host: &str, user: &str) -> Result<Option<Login>, String> {
+    Ok(pick(&all(home)?, &site_of(host), user).cloned())
+}
+
+pub fn users(home: &Path, site: &str) -> Vec<String> {
+    let logins = all(home).unwrap_or_default();
+    logins.into_iter().rev().filter(|l| l.site == site && !l.user.is_empty()).map(|l| l.user).collect()
 }
 
 fn merge(logins: &mut Vec<Login>, new: Login) {
-    logins.retain(|l| l.site != new.site);
+    let replaced = |l: &Login| same(&l.user, &new.user) || (l.user.is_empty() && l.pass == new.pass);
+    logins.retain(|l| l.site != new.site || !replaced(l));
     logins.push(new);
 }
 
-pub fn put(home: &Path, host: &str, user: &str, pass: &str) -> Result<(), String> {
+fn keep(logins: &mut Vec<Login>, mut new: Login) -> bool {
+    if new.user.is_empty()
+        && let Some(known) = logins.iter().rev().find(|l| l.site == new.site && l.pass == new.pass)
+    {
+        new.user = known.user.clone();
+    }
+    if logins.iter().rev().find(|l| l.site == new.site) == Some(&new) {
+        return false;
+    }
+    merge(logins, new);
+    true
+}
+
+pub fn put(home: &Path, host: &str, user: &str, pass: &str) -> Result<bool, String> {
     if host.is_empty() || pass.is_empty() {
         return Err("a login needs a site and a password".into());
     }
-    let mut logins = all(home);
-    merge(&mut logins, Login { site: site_of(host), user: user.to_string(), pass: pass.to_string() });
-    os::save(&file(home), &dump(&logins))
-}
-
-pub fn forget(home: &Path, host: &str) -> Result<bool, String> {
-    let mut logins = all(home);
-    let before = logins.len();
-    let site = site_of(host);
-    logins.retain(|l| l.site != site);
-    if logins.len() == before {
+    let _one = BUSY.lock();
+    let mut logins = all(home)?;
+    let new = Login { site: site_of(host), user: user.to_string(), pass: pass.to_string() };
+    if !keep(&mut logins, new) {
         return Ok(false);
     }
     os::save(&file(home), &dump(&logins)).map(|()| true)
+}
+
+pub fn forget(home: &Path, host: &str, user: &str) -> Result<usize, String> {
+    let _one = BUSY.lock();
+    let mut logins = all(home)?;
+    let before = logins.len();
+    let site = site_of(host);
+    logins.retain(|l| l.site != site || !(user.is_empty() || same(&l.user, user)));
+    let gone = before - logins.len();
+    if gone > 0 {
+        os::save(&file(home), &dump(&logins))?;
+    }
+    Ok(gone)
 }
 
 fn csv_rows(text: &str) -> Vec<Vec<String>> {
@@ -117,22 +156,33 @@ fn from_csv(text: &str) -> Vec<Login> {
         .collect()
 }
 
+fn add(logins: &mut Vec<Login>, new: Vec<Login>) {
+    let mut fresh = Vec::new();
+    for login in new {
+        match logins.iter_mut().find(|l| l.site == login.site && same(&l.user, &login.user)) {
+            Some(known) => *known = login,
+            None => merge(&mut fresh, login),
+        }
+    }
+    logins.splice(0..0, fresh);
+}
+
 pub fn import(home: &Path, csv: &str) -> Result<usize, String> {
     let new = from_csv(csv);
     if new.is_empty() {
         return Err("no logins found: the file needs the columns url, username, password".into());
     }
-    let mut logins = all(home);
+    let _one = BUSY.lock();
+    let mut logins = all(home)?;
     let count = new.len();
-    for login in new {
-        merge(&mut logins, login);
-    }
+    add(&mut logins, new);
     os::save(&file(home), &dump(&logins)).map(|()| count)
 }
 
 #[cfg(windows)]
 mod os {
     use std::fs;
+    use std::io::ErrorKind;
     use std::path::Path;
 
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
@@ -159,18 +209,20 @@ mod os {
             CryptProtectData(&blob(text.as_bytes()), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
         }
         .map_err(|e| format!("the system could not protect the login vault: {e}"))?;
-        if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        fs::write(path, take(&out)).map_err(|e| format!("could not write the login vault: {e}"))
+        wisply_core::save(path, take(&out)).map_err(|e| format!("could not write the login vault: {e}"))
     }
 
-    pub fn load(path: &Path) -> Option<String> {
-        let bytes = fs::read(path).ok()?;
+    pub fn load(path: &Path) -> Result<Option<String>, String> {
+        let bytes = match fs::read(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Ok(bytes) if bytes.is_empty() => return Ok(None),
+            read => read.map_err(super::unreadable)?,
+        };
+        let locked = |why: String| super::unreadable(format!("{} ({why})", path.display()));
         let mut out = CRYPT_INTEGER_BLOB::default();
         unsafe { CryptUnprotectData(&blob(&bytes), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }
-            .ok()?;
-        String::from_utf8(take(&out)).ok()
+            .map_err(|e| locked(e.message()))?;
+        String::from_utf8(take(&out)).map(Some).map_err(|e| locked(e.to_string()))
     }
 }
 
@@ -178,7 +230,7 @@ mod os {
 mod os {
     use std::io::Write;
     use std::path::Path;
-    use std::process::{Command, Stdio};
+    use std::process::{Command, Output, Stdio};
 
     const SERVICE: &str = "wisply-browser";
     const ACCOUNT: &str = "logins";
@@ -210,6 +262,19 @@ mod os {
         }
     }
 
+    fn read(out: std::io::Result<Output>, none: i32) -> Result<Option<String>, String> {
+        let out = out.map_err(super::unreadable)?;
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        match out.status.code() {
+            Some(0) if out.stdout.is_empty() => Ok(None),
+            Some(0) => unhex(&String::from_utf8_lossy(&out.stdout))
+                .map(Some)
+                .ok_or_else(|| super::unreadable("the entry in the system keychain is damaged")),
+            Some(code) if code == none && (none != 1 || said.is_empty()) => Ok(None),
+            _ => Err(super::unreadable(format!("the system keychain did not hand them over ({said})"))),
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn save(_: &Path, text: &str) -> Result<(), String> {
         let mut cmd = Command::new("/usr/bin/security");
@@ -218,13 +283,9 @@ mod os {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn load(_: &Path) -> Option<String> {
-        let out = Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        unhex(&String::from_utf8_lossy(&out.stdout))
+    pub fn load(_: &Path) -> Result<Option<String>, String> {
+        let mut cmd = Command::new("/usr/bin/security");
+        read(cmd.args(["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"]).output(), 44)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -235,13 +296,9 @@ mod os {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn load(_: &Path) -> Option<String> {
-        let out = Command::new("secret-tool")
-            .args(["lookup", "service", SERVICE, "account", ACCOUNT])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        unhex(&String::from_utf8_lossy(&out.stdout))
+    pub fn load(_: &Path) -> Result<Option<String>, String> {
+        let mut cmd = Command::new("secret-tool");
+        read(cmd.args(["lookup", "service", SERVICE, "account", ACCOUNT]).output(), 1)
     }
 }
 
@@ -264,11 +321,60 @@ mod tests {
         assert_eq!(site_of("WWW.Shop.Example"), "shop.example");
     }
 
+    fn login(site: &str, user: &str, pass: &str) -> Login {
+        Login { site: site.into(), user: user.into(), pass: pass.into() }
+    }
+
     #[test]
-    fn rows_round_trip_and_replace_by_site() {
-        let mut logins = parse(&dump(&[Login { site: "a.example".into(), user: "u".into(), pass: "p".into() }]));
-        merge(&mut logins, Login { site: "a.example".into(), user: "u2".into(), pass: "p2".into() });
-        assert_eq!(logins.len(), 1);
-        assert_eq!(logins[0].user, "u2");
+    fn a_site_keeps_several_accounts_and_the_last_one_used_comes_first() {
+        let mut logins = parse(&dump(&[login("a.example", "u", "p")])).unwrap();
+        assert!(keep(&mut logins, login("a.example", "u2", "p2")));
+        assert_eq!(pick(&logins, "a.example", "").unwrap().user, "u2");
+        assert_eq!(pick(&logins, "shop.a.example", "U").unwrap().pass, "p");
+        assert_eq!(pick(&logins, "a.example", "u3"), None);
+        assert!(!keep(&mut logins, login("a.example", "u2", "p2")));
+        assert!(keep(&mut logins, login("a.example", "U", "new")));
+        assert_eq!(logins, [login("a.example", "u2", "p2"), login("a.example", "U", "new")]);
+    }
+
+    #[test]
+    fn a_password_without_a_name_never_replaces_a_named_account() {
+        let mut logins = vec![login("a.example", "u", "p")];
+        assert!(!keep(&mut logins, login("a.example", "", "p")));
+        assert!(keep(&mut logins, login("a.example", "", "other")));
+        assert_eq!(logins.len(), 2);
+        assert!(keep(&mut logins, login("a.example", "v", "other")));
+        assert_eq!(logins, [login("a.example", "u", "p"), login("a.example", "v", "other")]);
+    }
+
+    #[test]
+    fn an_import_keeps_every_account_and_the_one_in_use() {
+        let mut logins = vec![login("a.example", "u", "p")];
+        add(
+            &mut logins,
+            vec![login("a.example", "v", "p2"), login("a.example", "u", "new"), login("b.example", "", "x")],
+        );
+        assert_eq!(pick(&logins, "a.example", ""), Some(&login("a.example", "u", "new")));
+        assert_eq!(pick(&logins, "a.example", "v").unwrap().pass, "p2");
+        assert_eq!(logins.len(), 3);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_replaced() {
+        let home = std::env::temp_dir().join(format!("wisply-vault-{}", std::process::id()));
+        assert_eq!(put(&home, "www.a.example", "u", "p"), Ok(true));
+        assert_eq!(put(&home, "a.example", "v", "p2"), Ok(true));
+        assert_eq!(users(&home, "a.example"), ["v", "u"]);
+        assert_eq!(forget(&home, "a.example", "V"), Ok(1));
+        assert_eq!(find(&home, "a.example", "").unwrap().unwrap().user, "u");
+        std::fs::write(file(&home), b"not a vault").unwrap();
+        assert!(put(&home, "b.example", "u", "p").unwrap_err().contains("nothing was changed"));
+        assert!(forget(&home, "a.example", "").is_err());
+        assert!(import(&home, "url,username,password\nhttps://c.example,u,p\n").is_err());
+        assert_eq!(std::fs::read(file(&home)).unwrap(), b"not a vault");
+        std::fs::write(file(&home), b"").unwrap();
+        assert_eq!(put(&home, "b.example", "u", "p"), Ok(true));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use wisply_core::{Call, Fail};
 
 use super::super::Daemon;
@@ -195,23 +195,27 @@ fn not_here(brand: &str) -> Fail {
 pub fn command(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let first = c.pos.first().map(String::as_str).unwrap_or("");
     let second = c.pos.get(1).map(String::as_str).unwrap_or("");
+    let account = obj(json!({"as": c.val("as").unwrap_or("")}));
     match first {
         "list" => vault(d, json!({"do": "list"})),
         "sync" => sync_all(d),
-        "forget" if !second.is_empty() => vault(d, json!({"do": "forget", "site": second})),
+        "forget" if !second.is_empty() => {
+            let user = c.val("as").or(c.pos.get(2).map(String::as_str)).unwrap_or("");
+            vault(d, json!({"do": "forget", "site": second, "user": user}))
+        }
         "import" => import(d, ctx, second),
         "copy" if !second.is_empty() => copy(d, &super::normalize_url(second)),
         "forget" | "copy" => Err(Fail::hint(format!("login {first} needs a value"), "wisply help login")),
         "" if ctx.tabs.is_empty() => vault(d, json!({"do": "list"})),
         "" if !fills_here(&ctx.brand) => Err(not_here(&ctx.brand)),
-        "" => out(d, ctx, "login", Map::new(), LOGIN_WAIT, SNAP_LINES),
+        "" => out(d, ctx, "login", account, LOGIN_WAIT, SNAP_LINES),
         url => {
-            let page = obj(json!({"url": super::normalize_url(url)}));
+            let page = obj(json!({"url": super::normalize_url(url), "nologin": true}));
             out(d, ctx, "open", page, LOGIN_WAIT, SNAP_LINES)?;
             if !fills_here(&ctx.brand) {
                 return Err(not_here(&ctx.brand));
             }
-            out(d, ctx, "login", Map::new(), LOGIN_WAIT, SNAP_LINES)
+            out(d, ctx, "login", account, LOGIN_WAIT, SNAP_LINES)
         }
     }
 }

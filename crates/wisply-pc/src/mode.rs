@@ -190,11 +190,10 @@ impl Engine {
 
     pub fn restore_all(&mut self, p: &mut dyn Platform) {
         let sample = p.sample();
-        for h in std::mem::take(&mut self.state.suspended) {
-            if same(&sample, &h) && p.resume(h.pid) {
-                self.log.add("resume", &format!("{} continued", short_name(&h.name)), &format!("pid {}", h.pid), 0);
-            }
+        if sample.procs.is_empty() {
+            return;
         }
+        self.wake(p, &sample, |_| true);
         for h in std::mem::take(&mut self.state.prio) {
             if same(&sample, &h) && p.set_priority(h.pid, h.value) {
                 self.log.add(
@@ -286,9 +285,14 @@ impl Engine {
             return;
         }
         for h in go {
-            if same(sample, &h) && p.resume(h.pid) {
+            if !same(sample, &h) {
+                continue;
+            }
+            if p.resume(h.pid) {
                 self.rested.insert(h.pid, sample.at_ms);
                 self.log.add("resume", &format!("{} continued", short_name(&h.name)), &format!("pid {}", h.pid), 0);
+            } else {
+                self.state.suspended.push(h);
             }
         }
         self.save();
@@ -395,6 +399,9 @@ impl Engine {
             self.rested.clear();
             self.disk_since = None;
             self.net_since = None;
+            return;
+        }
+        if sample.procs.is_empty() {
             return;
         }
         self.drop_gone(sample);
@@ -565,6 +572,27 @@ mod tests {
         assert!(!f.calls.iter().any(|c| c.starts_with("prio 4 ")));
         assert_eq!(f.prio[&3], NORMAL);
         fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn a_program_that_could_not_continue_is_tried_again() {
+        let h = home("stuck");
+        let (mut e, mut f, cfg) = (Engine::load(&h), world(), acting());
+        f.sample.mem_used = 99;
+        let s = snap(&mut f, 1000);
+        e.tick(&mut f, &s, &cfg, Some("game"), Mode::Play);
+        assert_eq!(f.suspended.len(), 1);
+        f.stuck = true;
+        e.restore_all(&mut f);
+        assert!(f.suspended.len() == 1 && Engine::load(&h).active());
+        f.stuck = false;
+        let procs = std::mem::take(&mut f.sample.procs);
+        e.restore_all(&mut f);
+        assert_eq!(f.suspended.len(), 1, "an empty list of programs says nothing");
+        f.sample.procs = procs;
+        e.restore_all(&mut f);
+        assert!(f.suspended.is_empty() && !e.active());
+        let _ = fs::remove_dir_all(h);
     }
 
     #[test]

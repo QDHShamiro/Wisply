@@ -18,15 +18,26 @@ assert.equal(m.lapse(250), "250 ms");
 assert.equal(m.lapse(1500), "1.5 s");
 assert.equal(m.lapse(90000), "1.5 min");
 
+assert.equal(m.plainName("73f93db1fb25-shop"), "shop");
+for (const kept of ["feedbacks-tool", "20261224-shop", "shop", "73f93db1fb25-"]) assert.equal(m.plainName(kept), kept);
+assert.equal(m.plainTitle("Shop: new cart", "73f-x", "shop"), "New cart");
+assert.equal(m.plainTitle("Shopping list", "shop"), "Shopping list");
+assert.equal(m.plainTitle("Shop", "shop"), "Shop");
+assert.equal(m.plainTitle("Shop: ", "shop"), "Shop: ");
+assert.deepEqual(m.readersOf(["  gemini: Gemini flash (cloud), ready", "  local: off (no memory_api)"]), ["Gemini flash (cloud), ready"]);
+assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].filter((i) => m.dayShown(i, 8, 3)), [0, 3, 7]);
+
 const links = [["#/", "todos", "To-dos"], ["#/x", "extra", "Extra"], ["#/speed", "speed", "Speed"]];
 const groups = m.groupLinks(links);
 assert.deepEqual(groups.map((g) => g.title), ["work", "improve", "more"]);
 assert.deepEqual(groups[2].links.map((l) => l[1]), ["extra"]);
 assert.ok(!groups.some((g) => g.links.some((l) => l[1] === "headroom")));
 
-const side = { badges: { todos: 3, insight: 2 } };
+const side = { badges: { todos: 3, insight: 2, news: 4 } };
 assert.equal(m.badgeOf("todos", side), 3);
 assert.equal(m.badgeOf("improve", side), 2);
+assert.equal(m.badgeOf("news", side), 4);
+assert.equal(m.badgeOf("news", { badges: { todos: 0, insight: 0 } }), 0);
 assert.equal(m.badgeOf("memory", side), 0);
 assert.equal(m.badgeOf("todos", null), 0);
 

@@ -3,6 +3,9 @@
 mod assets;
 mod bridge;
 mod folder;
+mod link;
+#[cfg(windows)]
+mod paths;
 mod win;
 
 use std::borrow::Cow;
@@ -29,6 +32,8 @@ const ICON_BIG: &[u8] = include_bytes!("../icons/256.png");
 
 pub enum Ev {
     Reply(u64, i32, String),
+    /// Another start of the window wants this page shown here.
+    Page(String),
 }
 
 fn ours(url: &str) -> bool {
@@ -48,8 +53,28 @@ fn main() -> wry::Result<()> {
         println!("{}", if arg.contains('V') || arg == "--version" { version } else { format!("{version}: {HELP}") });
         return Ok(());
     }
+    let arg = std::env::args().nth(1);
+    let page = arg.as_deref().and_then(link::page);
+    let quiet = std::env::var_os(QUIET_ENV).is_some();
+    #[cfg(windows)]
+    if page.is_some_and(|p| link::hand_over(p, quiet)) {
+        return Ok(());
+    }
     let home = wisply_proto::home();
-    let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
+    let mut events = EventLoopBuilder::<Ev>::with_user_event();
+    #[cfg(windows)]
+    let handed = {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        let (send, handed) = std::sync::mpsc::channel();
+        events.with_msg_hook(move |msg| link::taken(msg).is_some_and(|page| send.send(page).is_ok()));
+        handed
+    };
+    let event_loop = events.build();
+    #[cfg(windows)]
+    {
+        let proxy = event_loop.create_proxy();
+        std::thread::spawn(move || handed.iter().try_for_each(|page| proxy.send_event(Ev::Page(page))));
+    }
     let proxy = event_loop.create_proxy();
     let builder = WindowBuilder::new()
         .with_title(TITLE)
@@ -58,7 +83,7 @@ fn main() -> wry::Result<()> {
         .with_window_icon(icon(if cfg!(windows) { ICON_SMALL } else { ICON_BIG }))
         .with_inner_size(LogicalSize::new(SIZE.0, SIZE.1))
         .with_min_inner_size(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1))
-        .with_focused(std::env::var_os(QUIET_ENV).is_none());
+        .with_focused(!quiet);
     #[cfg(windows)]
     let builder = {
         use tao::platform::windows::WindowBuilderExtWindows;
@@ -89,8 +114,8 @@ fn main() -> wry::Result<()> {
             bridge::open_outside(&url);
             wry::NewWindowResponse::Deny
         })
-        .with_focused(std::env::var_os(QUIET_ENV).is_none())
-        .with_url(START);
+        .with_focused(!quiet)
+        .with_url(page.map_or_else(|| START.to_string(), |p| format!("{START}#/{p}")));
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows;
@@ -98,6 +123,8 @@ fn main() -> wry::Result<()> {
     };
     #[cfg(any(windows, target_os = "macos"))]
     let webview = builder.build(&window)?;
+    #[cfg(windows)]
+    paths::listen(&webview, event_loop.create_proxy());
     #[cfg(not(any(windows, target_os = "macos")))]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
@@ -111,6 +138,9 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(Ev::Reply(id, code, out)) => {
                 let text = serde_json::to_string(&out).unwrap_or_else(|_| "\"\"".into());
                 let _ = webview.evaluate_script(&format!("window.lt && window.lt.done({id}, {code}, {text})"));
+            }
+            Event::UserEvent(Ev::Page(page)) => {
+                let _ = webview.evaluate_script(&format!("location.hash = \"#/{page}\""));
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             #[cfg(windows)]

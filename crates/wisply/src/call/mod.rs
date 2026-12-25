@@ -9,7 +9,7 @@ mod ring;
 mod setup;
 mod store;
 mod talk;
-mod text;
+pub mod text;
 mod understand;
 
 use std::path::Path;

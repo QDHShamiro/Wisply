@@ -11,6 +11,7 @@ use super::board;
 use super::files;
 use super::jobs;
 use super::limit::Guard;
+use super::live;
 use super::model::Row;
 use super::net::{Server, parse_binds, serve, tailscale_ips};
 use super::permit;
@@ -33,7 +34,7 @@ struct Live {
 impl Backend for Live {
     fn rows(&self) -> Result<Vec<Row>, Fail> {
         let jobs = jobs::rows(&self.home);
-        match board::snapshot(false) {
+        match board::sure_rows(false) {
             Ok(mut rows) => {
                 rows.extend(jobs);
                 Ok(rows)
@@ -51,11 +52,11 @@ impl Backend for Live {
         if jobs::is_job(row) {
             return Err(Fail::new("a job takes no replies"));
         }
-        board::resume(&row.sid, &row.dir, text)
+        live::reply(&self.home, row, text)
     }
 
     fn stop(&self, row: &Row) -> Result<(), Fail> {
-        if jobs::is_job(row) { jobs::stop(&self.home, &row.id) } else { board::stop(&row.id) }
+        if jobs::is_job(row) { jobs::stop(&self.home, &row.id) } else { live::end(&row.id) }
     }
 
     fn projects(&self) -> Vec<Value> {

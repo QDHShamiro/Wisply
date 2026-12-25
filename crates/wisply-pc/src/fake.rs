@@ -13,6 +13,7 @@ pub struct Fake {
     pub sample: Sample,
     pub prio: HashMap<u32, i32>,
     pub suspended: Vec<u32>,
+    pub stuck: bool,
     pub trimmed: Vec<u32>,
     pub killed: Vec<u32>,
     pub plan: String,
@@ -64,6 +65,9 @@ impl Platform for Fake {
 
     fn resume(&mut self, pid: u32) -> bool {
         self.calls.push(format!("resume {pid}"));
+        if self.stuck {
+            return false;
+        }
         self.suspended.retain(|p| *p != pid);
         true
     }

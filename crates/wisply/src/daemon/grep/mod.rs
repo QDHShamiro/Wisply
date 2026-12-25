@@ -1,4 +1,4 @@
-mod files;
+pub mod files;
 mod pattern;
 
 use std::collections::HashSet;

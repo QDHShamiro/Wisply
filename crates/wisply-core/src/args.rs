@@ -35,6 +35,8 @@ const VALUED: &[&str] = &[
     "name",
     "model",
     "effort",
+    "mode",
+    "ultracode",
     "threshold",
     "runs",
     "kind",
@@ -81,6 +83,9 @@ const VALUED: &[&str] = &[
     "as",
     "skip",
     "fail-on",
+    "ai",
+    "exe",
+    "args",
 ];
 /// Flags one command reads in its own way: with a value, or as a plain switch.
 const OWN: &[(&str, &str, bool)] = &[("refactor", "also", true), ("refactor", "before", false), ("test", "env", true)];

@@ -1,5 +1,9 @@
 import { board, call, plain, type TokenData } from "../api";
 import { h, mount, pick } from "../dom";
+import { heading, partTabs } from "../guide";
+import { askTheme, newLook, setLook, type Theme, THEMES } from "../look";
+import { colorRow } from "./color";
+import { sessionsOn, setSessions } from "./session-data";
 import { T } from "../text";
 import { savers } from "./savers";
 import { skillsSection } from "./seen";
@@ -8,6 +12,8 @@ type Lesson = { sig: string; cmd: string; target: string; kind: string; fix: str
 type Field = { key: string; kind: "bool" | "text" | "pick" | "path"; options?: string[] };
 
 const FIELDS: Field[] = [
+  { key: "agents_notify", kind: "bool" },
+  { key: "news", kind: "bool" },
   { key: "gemini", kind: "bool" },
   { key: "gemini_model", kind: "text" },
   { key: "memory", kind: "bool" },
@@ -21,6 +27,12 @@ const FIELDS: Field[] = [
   { key: "browser", kind: "pick", options: ["auto", "brave", "chrome", "edge"] },
   { key: "vault", kind: "path" },
   { key: "vault_inbox", kind: "path" },
+];
+
+const SECTIONS: [string, string[]][] = [
+  ["memory", ["memory", "memory_learn", "learn", "brain", "gemini", "gemini_model"]],
+  ["browser", ["browser", "window", "cleanup", "pointer", "focus"]],
+  ["vault", ["vault", "vault_inbox"]],
 ];
 
 const RANGES = ["today", "7", "30", "all"] as const;
@@ -161,7 +173,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
         h(
           "button",
           {
-            class: g === on ? "on" : "",
+            class: g === on ? "on" : "", "aria-pressed": String(g === on),
             onclick: () => {
               group = g;
               localStorage.setItem(GROUP_KEY, g);
@@ -182,7 +194,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
         h(
           "button",
           {
-            class: r === range ? "on" : "",
+            class: r === range ? "on" : "", "aria-pressed": String(r === range),
             onclick: () => {
               range = r;
               void draw();
@@ -230,7 +242,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
       h("p", { class: "footnote" }, T.tokens.how(d.page.toLocaleString("en-US"), d.screenshot.toLocaleString("en-US"), d.video.toLocaleString("en-US"))),
     );
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow" }, h("h1", {}, T.tokens.title), h("div", { class: "sub" }, T.tokens.sub)), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("tokens", T.tokens.title, T.tokens.sub), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
   await draw();
 }
 
@@ -242,8 +254,8 @@ export async function learned(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      h("h1", {}, T.learned.title),
-      h("div", { class: "sub" }, T.learned.sub),
+      heading("learned", T.learned.title, T.learned.sub),
+      partTabs("learned"),
       h(
         "div",
         { class: "list" },
@@ -251,7 +263,7 @@ export async function learned(view: HTMLElement): Promise<void> {
           ? lessons.map((l) =>
               h(
                 "div",
-                { class: "item todo" },
+                { class: "item todo lesson" },
                 h("span", { class: "kind" }, l.cmd),
                 h("span", { class: "grow" }, l.target ? `${l.target}: ` : "", l.kind, h("span", { class: "muted" }, " → "), h("code", {}, `wisply ${l.fix}`)),
                 h("span", { class: "when" }, T.learned.score(l.ups, l.downs)),
@@ -265,7 +277,71 @@ export async function learned(view: HTMLElement): Promise<void> {
   );
 }
 
-export async function settings(view: HTMLElement): Promise<void> {
+function sessionsRow(): HTMLElement {
+  const box = h("input", { type: "checkbox", checked: sessionsOn(), "aria-label": T.settings.sessions, onchange: (e: Event) => setSessions((e.target as HTMLInputElement).checked) });
+  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.sessions), h("div", { class: "help" }, T.settings.sessionsHelp)), box);
+}
+
+function themeRow(): HTMLElement {
+  const now = document.documentElement.dataset.theme ?? "";
+  const names = THEMES.map((t) => ({ value: t, label: T.theme[t] }));
+  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.theme), h("div", { class: "help" }, T.settings.themeHelp)), pick(names, now, (t) => askTheme(t as Theme)));
+}
+
+let switched = false;
+function lookRow(): HTMLElement {
+  const box = h("input", { type: "checkbox", checked: newLook(), "aria-label": T.settings.look, onchange: () => {
+    switched = true;
+    setLook(box.checked);
+  } });
+  // The switch draws the page anew: the new one takes the focus, once it is in the page.
+  if (switched) queueMicrotask(() => box.focus());
+  switched = false;
+  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.look), h("div", { class: "help" }, T.settings.lookHelp)), box);
+}
+
+const TITLE_PX = 100;
+
+/** The parts of the page with links beside them. The link of the part in view is marked. */
+function sections(parts: [string, (Node | undefined)[]][]): [HTMLElement, () => void] {
+  const names = T.guide.settings.groups;
+  const scroller = document.getElementById("view") as HTMLElement;
+  const off = new AbortController();
+  let chosen = false;
+  const bodies = parts.map(([id, rows]) => h("section", {}, h("h2", { tabindex: "-1" }, names[id]), h("div", { class: "list" }, rows)));
+  const mark = (open: number) => links.forEach((l, i) => (i === open ? l.setAttribute("aria-current", "true") : l.removeAttribute("aria-current")));
+  const links = parts.map(([id], i) =>
+    h(
+      "button",
+      {
+        type: "button",
+        onclick: () => {
+          const soft = document.documentElement.dataset.by === "pointer" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          chosen = true;
+          mark(i);
+          bodies[i].querySelector("h2")?.focus({ preventScroll: true });
+          bodies[i].scrollIntoView({ behavior: soft ? "smooth" : "auto" });
+        },
+      },
+      names[id],
+    ),
+  );
+  /* The line that decides moves down with the page, so the last short parts get their turn too. */
+  const follow = () => {
+    if (chosen) return;
+    const { top, height } = scroller.getBoundingClientRect();
+    const room = scroller.scrollHeight - scroller.clientHeight;
+    const line = top + TITLE_PX + (room > 0 ? scroller.scrollTop / room : 0) * (height - TITLE_PX);
+    mark(Math.max(0, bodies.filter((b) => b.getBoundingClientRect().top <= line).length - 1));
+  };
+  scroller.addEventListener("scroll", follow, { passive: true, signal: off.signal });
+  for (const own of ["wheel", "touchmove", "pointerdown", "keydown"]) scroller.addEventListener(own, () => (chosen = false), { passive: true, signal: off.signal });
+  mark(0);
+  return [h("div", { class: "set" }, h("nav", { class: "set-nav", "aria-label": T.settings.sections }, links), h("div", { class: "set-body" }, bodies)), () => off.abort()];
+}
+
+export async function settings(view: HTMLElement): Promise<void | (() => void)> {
+  const fresh = newLook();
   const cfg = await board<Record<string, unknown>>("settings");
   const row = (f: Field) => {
     const v = cfg[f.key];
@@ -284,7 +360,8 @@ export async function settings(view: HTMLElement): Promise<void> {
         say((e as Error).message, false);
       }
     };
-    const head = h("div", { class: "grow" }, h("div", {}, T.settings.labels[f.key] ?? f.key), T.settings.help[f.key] ? h("div", { class: "help" }, T.settings.help[f.key]) : null, h("div", { class: "key" }, f.key));
+    const help = (fresh && T.guide.settings.help[f.key]) || T.settings.help[f.key];
+    const head = h("div", { class: "grow", title: fresh ? `wisply config ${f.key}` : undefined }, h("div", {}, T.settings.labels[f.key] ?? f.key), help ? h("div", { class: "help" }, help) : null, f.key === "agents_notify" && cfg.notify_muted ? h("div", { class: "help warn" }, T.settings.muted) : null, fresh ? null : h("div", { class: "key" }, f.key));
     if (f.kind === "bool") {
       const box = h("input", { type: "checkbox", checked: v === true, "aria-label": T.settings.labels[f.key] ?? f.key, onchange: (e: Event) => void set((e.target as HTMLInputElement).checked ? "on" : "off") });
       return h("div", { class: "setting" }, h("div", { class: "grow" }, head, state), box);
@@ -322,5 +399,14 @@ export async function settings(view: HTMLElement): Promise<void> {
         : null;
     return h("div", { class: "setting stack" }, head, h("div", { class: "field" }, input, browse), state);
   };
-  mount(view, h("div", { class: "page" }, h("h1", {}, T.settings.title), h("div", { class: "sub" }, T.settings.sub), h("div", { class: "list" }, FIELDS.map(row))));
+  const page = (...parts: Node[]) => mount(view, h("div", { class: "page" }, heading("settings", T.settings.title, T.settings.sub), ...parts));
+  if (!fresh) return page(h("div", { class: "list" }, lookRow(), colorRow(), sessionsRow(), FIELDS.map(row)));
+  const rows = (keys: string[]) => keys.flatMap((k) => FIELDS.filter((f) => f.key === k)).map(row);
+  const [body, stop] = sections([
+    ["look", [themeRow(), colorRow(), lookRow()]],
+    ["agents", [sessionsRow(), ...rows(["agents_notify", "news"])]],
+    ...SECTIONS.map(([group, keys]): [string, Node[]] => [group, rows(keys)]),
+  ]);
+  page(body);
+  return stop;
 }

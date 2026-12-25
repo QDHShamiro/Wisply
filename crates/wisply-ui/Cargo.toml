@@ -21,4 +21,5 @@ tao.workspace = true
 wry.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
 windows = { workspace = true, features = ["Win32_UI_Controls"] }

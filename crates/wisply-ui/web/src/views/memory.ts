@@ -1,6 +1,8 @@
 import { board, type ListRun, type MemoryData, type MemoryRow } from "../api";
 import { ago, debounce, h, mount, pick } from "../dom";
+import { heading, hint } from "../guide";
 import { T } from "../text";
+import { plainName, plainTitle } from "./insight-logic";
 
 const SHELF_ORDER = ["", "user", "session", "vault", "claude", "sessions"];
 const state = { source: "", project: "", group: "", words: "", offset: 0 };
@@ -19,7 +21,9 @@ function shelfChips(data: MemoryData, redraw: () => void): HTMLElement {
         h(
           "button",
           {
-            class: `chip ${state.source === s ? "on" : ""}`,
+            class: `chip ${state.source === s ? "on" : ""}`, "aria-pressed": String(state.source === s),
+            "data-shelf": s,
+            title: T.guide.shelves[s],
             onclick: () => {
               state.source = s;
               state.offset = 0;
@@ -57,9 +61,9 @@ function noteRow(n: MemoryRow, redraw: () => void, say: (e: unknown) => void): H
   return h(
     "a",
     { class: "item mem", href: `#/n/${n.id}` },
-    h("span", { class: "kind" }, T.memory.shelves[n.source] ?? (n.source || n.kind)),
-    h("div", { class: "grow" }, h("div", { class: "ellipsis" }, n.title), n.snippet ? h("div", { class: "faint small ellipsis" }, n.snippet) : null),
-    n.project ? h("span", { class: "tag" }, n.project) : null,
+    h("span", { class: "kind", "data-shelf": n.source }, T.memory.shelves[n.source] ?? (n.source || n.kind)),
+    h("div", { class: "grow" }, h("div", { class: "ellipsis", title: n.title }, plainTitle(n.title, n.project, plainName(n.project))), n.snippet ? h("div", { class: "faint small ellipsis" }, n.snippet) : null),
+    n.project ? h("span", { class: "tag", title: n.project }, plainName(n.project)) : null,
     (n.groups ?? []).map((g) => h("span", { class: "tag group" }, g)),
     n.hits ? h("span", { class: "faint small" }, T.memory.hits(n.hits)) : null,
     h("span", { class: "when" }, T.ago(ago(n.updated))),
@@ -71,7 +75,7 @@ function runRow(r: ListRun): HTMLElement {
   return h(
     "div",
     { class: "item", style: "flex-direction:column;align-items:stretch;gap:2px" },
-    h("div", { class: "row" }, r.project ? h("span", { class: "tag" }, r.project) : null, h("span", { class: "grow ellipsis" }, r.title || r.id.slice(0, 8)), h("span", { class: "when" }, T.ago(ago(r.last)))),
+    h("div", { class: "row" }, r.project ? h("span", { class: "tag", title: r.project }, plainName(r.project)) : null, h("span", { class: "grow ellipsis" }, plainTitle(r.title, r.project, plainName(r.project)) || r.id.slice(0, 8)), h("span", { class: "when" }, T.ago(ago(r.last)))),
     r.summary ? h("div", { class: "body" }, r.summary) : null,
     r.next ? h("div", { class: "body faint" }, `${T.memory.nextLine}: ${r.next}`) : null,
   );
@@ -101,6 +105,7 @@ function rowsOf(data: MemoryData, redraw: () => void, say: (e: unknown) => void)
 export async function memory(view: HTMLElement): Promise<() => void> {
   const say = h("div", { class: "state" });
   const top = h("div", {});
+  const picks = h("div", { class: "row" });
   const body = h("div", {});
   let live = true;
   let ask = 0;
@@ -116,7 +121,8 @@ export async function memory(view: HTMLElement): Promise<() => void> {
       return null;
     });
     if (!data || !live || mine !== ask) return;
-    mount(top, shelfChips(data, () => void load()), h("div", { class: "row" }, projectPick(data, () => void load()), groupPick(data, () => void load())));
+    mount(top, shelfChips(data, () => void load()), hint(T.guide.shelves[state.source]));
+    mount(picks, projectPick(data, () => void load()), groupPick(data, () => void load()));
     mount(body, rowsOf(data, () => void load(), fail), pager(data, () => void load()));
   };
   const words = h("input", { type: "search", placeholder: T.memory.find, value: state.words });
@@ -125,7 +131,7 @@ export async function memory(view: HTMLElement): Promise<() => void> {
     state.offset = 0;
     void load();
   }, 200));
-  mount(view, h("div", { class: "page" }, h("h1", {}, T.memory.title), h("div", { class: "sub" }, T.memory.sub), h("div", { class: "row filters" }, words), top, say, body));
+  mount(view, h("div", { class: "page" }, heading("memory", T.memory.title, T.memory.sub), h("div", { class: "row filters" }, words, picks), top, say, body));
   await load();
   return () => {
     live = false;

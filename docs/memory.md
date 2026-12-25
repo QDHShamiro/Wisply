@@ -152,7 +152,8 @@ Projects, notes (editor with wikilinks and backlinks), to-dos, search, what each
 and code, and the **Blind** page where you pick between two versions in `wisply think`. Each note shows where it came
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
-lists the skills with runs, time and tokens saved.
+lists the skills with runs, time and tokens saved; **News** shows what Anthropic, OpenAI and Google brought out.
+On Windows **Agents** also runs your sessions: [Agent board and phone](phone.md#sessions-in-the-window).
 
 The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
 or press **Customize** and set colors, background, dot size, glow, motion and dust. You can also tell your AI *"make me

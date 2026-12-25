@@ -11,6 +11,7 @@ use crate::daemon::local::{self, Kind, Why, get};
 
 const HELP: &str = "wisply local [status] (what is installed and running)
 wisply local get [--only llm|asr|embed|rerank] (loads the small models, about 1.4 GB, checked by sha256)
+wisply local get --only talk (60 MB, Windows: the microphone of a session shows your words while you speak)
 wisply local stop (ends the programs) | rm [--yes] (deletes everything loaded)
 embed gives recall its search by meaning when no other model is set or reachable
 rerank (only with --only rerank, 640 MB) re-sorts the first six hits of every recall: a little better, seconds slower
@@ -41,13 +42,19 @@ fn only(args: &[String]) -> Result<Option<Kind>, Fail> {
     args.get(at + 1)
         .and_then(|w| Kind::parse(w))
         .map(Some)
-        .ok_or_else(|| Fail::hint("--only takes llm, asr, embed or rerank", "wisply local get --only llm"))
+        .ok_or_else(|| Fail::hint("--only takes llm, asr, embed, rerank or talk", "wisply local get --only llm"))
 }
 
 fn dispatch(home: &Path, args: &[String]) -> Result<String, Fail> {
     let (verb, rest) = args.split_first().map_or(("status", &[][..]), |(v, r)| (v.as_str(), r));
     match verb {
         "status" => Ok(local::status(home)),
+        "get" if rest.first().is_some_and(|a| a == "--only") && rest.get(1).is_some_and(|w| w == "talk") => {
+            let mut say = |line: String| println!("{line}");
+            get::get_talk(home, crate::daemon::talk_lang(), &mut say)
+                .map_err(|e| Fail::hint(e, "wisply local status"))?;
+            Ok("local: ready, the microphone of a session writes along".to_string())
+        }
         "get" => {
             let kind = only(rest)?;
             let mut say = |line: String| println!("{line}");
@@ -171,7 +178,10 @@ mod tests {
         let args = |w: &[&str]| w.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
         assert!(dispatch(&home, &args(&["nope"])).unwrap_err().text().contains("unknown local command"));
         assert!(
-            dispatch(&home, &args(&["get", "--only", "x"])).unwrap_err().text().contains("llm, asr, embed or rerank")
+            dispatch(&home, &args(&["get", "--only", "x"]))
+                .unwrap_err()
+                .text()
+                .contains("llm, asr, embed, rerank or talk")
         );
         assert!(dispatch(&home, &args(&["help"])).unwrap().contains("wisply local get"));
         assert!(dispatch(&home, &args(&["rm"])).unwrap().contains("nothing to delete"));

@@ -1,4 +1,5 @@
 import { h } from "../dom";
+import { newLook } from "../look";
 import { T } from "../text";
 import { type Agent, type Overview } from "./agent-data";
 
@@ -36,7 +37,7 @@ export function bar(): { el: HTMLElement; update: (rows: Agent[], info: Overview
     let c = cells.get(key);
     if (!c) {
       const num = h("span", { class: "ag-num" }, "0");
-      const wrap = h("div", { class: "ag-stat", style: `--i:${cells.size}` }, num, h("span", { class: "ag-lab" }, label));
+      const wrap = h("div", { class: "ag-stat", style: `--i:${cells.size}`, title: newLook() ? T.guide.barHelp[key] : undefined }, num, h("span", { class: "ag-lab" }, label));
       c = { el: wrap, num, shown: 0, frame: 0 };
       cells.set(key, c);
       el.append(wrap);
@@ -65,11 +66,12 @@ export function bar(): { el: HTMLElement; update: (rows: Agent[], info: Overview
     number("done", T.agents.finished, n("done"), "s-done");
     number("bad", T.agents.failed, n("error") + n("limit"), "s-error");
     if (!info) return;
+    const labels = newLook() ? T.guide.bar : T.agents;
     const limit = info.limit.hit ? (info.limit.reset_at ? T.agents.limitUntil(stamp(info.limit.reset_at)) : T.agents.limitHit) : T.agents.limitOk;
-    text("limit", T.agents.limit, limit, info.limit.hit ? "s-error" : "s-done");
-    if (info.pc.free_ram_gb !== null) text("ram", T.agents.ram, `${info.pc.free_ram_gb} GB`, info.pc.free_ram_gb < 3 ? "s-waiting" : "s-done");
-    text("build", T.agents.build, info.build ?? T.agents.buildFree, info.build ? "s-waiting" : "s-done");
-    text("game", T.agents.game, info.pc.game_mode ? T.agents.on : T.agents.off, info.pc.game_mode ? "s-waiting" : "s-done");
+    text("limit", labels.limit, limit, info.limit.hit ? "s-error" : "s-done");
+    if (info.pc.free_ram_gb !== null) text("ram", labels.ram, `${info.pc.free_ram_gb} GB`, info.pc.free_ram_gb < 3 ? "s-waiting" : "s-done");
+    text("build", labels.build, info.build ?? T.agents.buildFree, info.build ? "s-waiting" : "s-done");
+    text("game", labels.game, info.pc.game_mode ? T.agents.on : T.agents.off, info.pc.game_mode ? "s-waiting" : "s-done");
   };
   return { el, update };
 }

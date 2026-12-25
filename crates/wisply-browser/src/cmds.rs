@@ -417,7 +417,7 @@ fn open_in(b: &Browser, a: &Value, requested: Option<&str>, made: &mut Option<u3
         other => other?,
     };
     lap("snap", &mut at);
-    if let Some(out) = res.get("out").and_then(Value::as_str).map(str::to_string) {
+    if let Some(out) = res.get("out").and_then(Value::as_str).filter(|_| !on(a, "nologin")).map(str::to_string) {
         // Sign in by itself when the vault already knows this site; otherwise just point it out.
         let signed = || crate::login::auto(b, &tab).inspect(|_| tab.acted.store(true, SeqCst));
         let known = || signed().or_else(|| crate::login::hint(b, &tab));
@@ -546,7 +546,7 @@ fn route(b: &Browser, cmd: &str, a: &Value, requested: Option<&str>) -> Out {
         "shot" => shot(b, tab, a),
         "upload" => upload(b, tab, a),
         "dialog" => dialog(b, tab, a),
-        "login" => crate::login::fill(b, tab),
+        "login" => crate::login::fill(b, tab, a),
         "viewport" => viewport(b, tab, a),
         "pdf" => pdf(b, tab, a),
         "cookies" => cookies(b, tab, a),

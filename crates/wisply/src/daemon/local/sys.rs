@@ -1,6 +1,6 @@
 use std::fs::OpenOptions;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use super::plan::Prio;
 
@@ -47,7 +47,9 @@ fn flags(_cmd: &mut Command, _prio: Prio) {}
 
 #[cfg(windows)]
 mod imp {
-    use std::os::windows::io::RawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::process::Child;
+    use std::ptr::null;
 
     const QUERY_LIMITED: u32 = 0x1000;
     const TERMINATE: u32 = 0x0001;
@@ -71,7 +73,31 @@ mod imp {
         fn TerminateProcess(process: RawHandle, code: u32) -> i32;
         fn GetExitCodeProcess(process: RawHandle, code: *mut u32) -> i32;
         fn K32GetProcessMemoryInfo(process: RawHandle, counters: *mut Counters, size: u32) -> i32;
+        fn GetProcessTimes(process: RawHandle, start: *mut u64, end: *mut u64, kernel: *mut u64, user: *mut u64)
+        -> i32;
         fn QueryFullProcessImageNameW(process: RawHandle, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
+        fn CreateJobObjectW(security: *const u8, name: *const u16) -> RawHandle;
+        fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
+        fn TerminateJobObject(job: RawHandle, code: u32) -> i32;
+    }
+
+    pub struct Group(OwnedHandle);
+
+    impl Group {
+        /// Closing it ends nothing: an update of Wisply that was started from inside has to live on.
+        pub fn of(child: &Child) -> Option<Group> {
+            let job = unsafe { CreateJobObjectW(null(), null()) };
+            if job.is_null() {
+                return None;
+            }
+            let job = unsafe { OwnedHandle::from_raw_handle(job) };
+            let ok = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
+            ok.then_some(Group(job))
+        }
+
+        pub fn end(&self) {
+            unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
+        }
     }
 
     pub fn alive(pid: u32) -> bool {
@@ -83,6 +109,18 @@ mod imp {
         let ok = unsafe { GetExitCodeProcess(process, &raw mut code) } != 0 && code == STILL_ACTIVE;
         unsafe { CloseHandle(process) };
         ok
+    }
+
+    /// When it started, in the units Claude Code notes as `procStart`: a number used again is another process.
+    pub fn started(pid: u32) -> Option<u64> {
+        let process = unsafe { OpenProcess(QUERY_LIMITED, 0, pid) };
+        if process.is_null() {
+            return None;
+        }
+        let (mut start, mut end, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+        let ok = unsafe { GetProcessTimes(process, &raw mut start, &raw mut end, &raw mut kernel, &raw mut user) } != 0;
+        unsafe { CloseHandle(process) };
+        ok.then_some(start)
     }
 
     pub fn kill(pid: u32) {
@@ -148,16 +186,55 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
+
+    unsafe extern "C" {
+        #[link_name = "kill"]
+        fn signal(pid: i32, sig: i32) -> i32;
+    }
+
+    pub struct Group(i32);
+
+    impl Group {
+        pub fn of(child: &Child) -> Option<Group> {
+            i32::try_from(child.id()).ok().map(Group)
+        }
+
+        pub fn end(&self) {
+            unsafe { signal(-self.0, 9) };
+        }
+    }
 
     fn ps(field: &str, pid: u32) -> Option<String> {
-        let out = Command::new("ps").args(["-o", field, "-p", &pid.to_string()]).stderr(Stdio::null()).output().ok()?;
+        let mut cmd = Command::new("ps");
+        cmd.args(["-o", field, "-p", &pid.to_string()]).stderr(Stdio::null());
+        // A date has to read the same whoever asks.
+        if field == "lstart=" {
+            cmd.env("LC_ALL", "C").env("TZ", "UTC");
+        }
+        let out = cmd.output().ok()?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !text.is_empty()).then_some(text)
     }
 
     pub fn alive(pid: u32) -> bool {
-        ps("pid=", pid).is_some()
+        // One that has ended stays in the list until its parent has asked how.
+        ps("stat=", pid).is_some_and(|s| !s.starts_with('Z'))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn started(pid: u32) -> Option<u64> {
+        const START: usize = 19;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The name in brackets can hold blanks and brackets itself.
+        stat.rsplit_once(')')?.1.split_whitespace().nth(START)?.parse().ok()
+    }
+
+    /// Only good to compare: the time as text, made a number.
+    #[cfg(not(target_os = "linux"))]
+    pub fn started(pid: u32) -> Option<u64> {
+        let at = ps("lstart=", pid)?;
+        Some(at.bytes().fold(1u64, |sum, b| sum.wrapping_mul(31).wrapping_add(b.into())))
     }
 
     pub fn kill(pid: u32) {
@@ -192,8 +269,26 @@ mod imp {
     }
 }
 
+/// A program and all it starts, to end also what outlives it. It has to be one that `alone` was called for.
+pub struct Group(imp::Group);
+
+impl Group {
+    pub fn of(child: &Child) -> Option<Group> {
+        imp::Group::of(child).map(Group)
+    }
+
+    pub fn end(&self) {
+        self.0.end();
+    }
+}
+
 pub fn alive(pid: u32) -> bool {
     pid > 0 && imp::alive(pid)
+}
+
+/// When a process started, or nothing where that is not known.
+pub fn started(pid: u32) -> Option<u64> {
+    imp::started(pid)
 }
 
 pub fn kill(pid: u32) {

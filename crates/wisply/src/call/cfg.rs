@@ -129,17 +129,13 @@ fn file(home: &Path) -> PathBuf {
 
 pub fn load(home: &Path) -> Map<String, Value> {
     let mut cfg = defaults();
-    if let Some(saved) = fs::read_to_string(file(home))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-    {
-        cfg.extend(saved);
-    }
+    cfg.extend(wisply_core::settings(file(home)).unwrap_or_default());
     cfg
 }
 
 fn save(home: &Path, cfg: &Map<String, Value>) -> Result<(), Fail> {
+    wisply_core::settings(file(home))
+        .map_err(|why| Fail::hint(format!("nothing was saved, {why}"), "fix that line, or delete the file"))?;
     let base = defaults();
     let keep: Map<String, Value> =
         cfg.iter().filter(|(k, v)| base.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();

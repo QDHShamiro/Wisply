@@ -1,5 +1,6 @@
 import { board } from "../api";
 import { h, mount } from "../dom";
+import { heading, partTabs } from "../guide";
 import { T } from "../text";
 
 type Side = { kind: "text" | "image" | "big" | "missing"; text?: string; src?: string; cut?: boolean };
@@ -35,8 +36,8 @@ export async function blind(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      h("h1", {}, T.blind.title),
-      h("div", { class: "sub" }, T.blind.sub),
+      heading("blind", T.blind.title, T.blind.sub),
+      partTabs("blind"),
       first
         ? h(
             "div",
