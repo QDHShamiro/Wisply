@@ -8,20 +8,21 @@
 
 <p align="center">
   One program gives your AI your real browser, your apps, a memory, a code map, short logs, videos and research,<br>
-  as a few lines of text instead of screenshots.
+  as a few lines of text instead of screenshots. You get one window for all your AI sessions.
 </p>
 
 <p align="center">
   <a href="https://github.com/QDHShamiro/Wisply/releases/latest"><img src="https://img.shields.io/github/v/release/QDHShamiro/Wisply?style=flat-square&label=release&color=111111" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/windows%20%7C%20macos%20%7C%20linux-111111?style=flat-square" alt="Windows, macOS, Linux">
   <img src="https://img.shields.io/badge/works%20with-13%20AI%20apps-111111?style=flat-square" alt="Works with 13 AI apps">
-  <img src="https://img.shields.io/badge/selftest-209%2F209-111111?style=flat-square" alt="209/209 selftest">
+  <img src="https://img.shields.io/badge/selftest-222%2F222-111111?style=flat-square" alt="222/222 selftest">
   <img src="https://img.shields.io/badge/license-Apache--2.0-111111?style=flat-square" alt="Apache 2.0">
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
+  <a href="#the-window">The window</a> ·
   <a href="#the-numbers">Numbers</a> ·
   <a href="#read-more">Read more</a> ·
   <a href="#safety">Safety</a>
@@ -114,12 +115,37 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | **Checks** | Clicks through your pages again after every change and says what broke. Looks into your databases, and can only read there. |
 | **Long output** | Logs, searches and JSON reach the model as the lines that matter. The full text stays on disk. |
 | **Video and research** | Watches a video with its speech and scenes, and answers a question from several web pages with links. |
-| **Your AI sessions** | On Windows one window for your sessions with Claude, Codex and other AI programs: read along, write, answer a question with one click, start a new one. |
+| **Your AI sessions** | On Windows [one window](#the-window) for your sessions with Claude, Codex and other AI programs, as a chat. |
 | **From the couch** | Your phone shows Claude's questions, takes a spoken task, sends files and controls the PC. |
-| **3D models** | A few lines of text become a finished model for a game engine or a 3D printer. |
+| **3D models** | A few lines of text become a finished model for a game engine or a 3D printer, from a mug to a furnished house, with moving parts and short films. |
 | **While you play** | Slows other programs down while a game runs, and lets them go again after it. |
 
 Every feature with its command: [docs/features.md](docs/features.md). How it does that: [docs/how.md](docs/how.md).
+
+## The window
+
+`wisply ui` opens it. It has your projects, notes, to-dos and token use, a graph of your notes and code, and news about
+new AI models. On Windows it also runs your AI sessions:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
+  <img src="docs/window-light.png" width="880" alt="The Agents page of the Wisply window, with example data. On the left the sessions by project, below them how much of the Claude and Codex plan is used. On the right the talk with Claude, which asks where a search should run and offers two answers to click.">
+</picture>
+
+- Sessions of all your AI programs stand in one list. Claude, Codex, Kiro, Gemini CLI and OpenCode were tried; other
+  programs that speak the same open protocol (ACP) can be added.
+- Each one is a chat. You read along while the AI writes, interrupt it, and answer its questions with a click or in your
+  own words. *Changes* shows the files that are not committed yet, line by line.
+- In the input `/` lists commands and skills, `@` finds files, and pictures go in by dragging. Hold Space and talk: the
+  words are recognised on your PC, and nothing is sent before you press Enter.
+- Model, effort and mode change with one click, for this session only.
+- The list shows how much of your Claude and Codex limits is used. Windows tells you when a session is done or has a
+  question.
+
+> The sessions, the news, and the houses, moving parts and films in 3D came after version 7.0.1. They are in the code
+> here and in the next release.
+
+More: [sessions in the window](docs/phone.md#sessions-in-the-window), [notes and graph](docs/memory.md).
 
 ## What it replaces
 
@@ -189,7 +215,7 @@ The line from the [Quick start](#quick-start) is all it takes. As a plugin, from
 | [Long chats, fewer tokens](docs/claude-code.md) | compact, cold cache, `lean`, waiting without polling |
 | [Headroom](docs/headroom.md) | how long logs get short, and how to see the full text |
 | [Many steps, routine jobs, own tools](docs/automation.md) | `codemode`, `job`, `proof`, headless |
-| [Agent board and phone](docs/phone.md) | answer, watch and control from the couch |
+| [Agent board and phone](docs/phone.md) | your sessions in the window, and answering and controlling from the couch |
 | [PC optimizer](docs/pc.md) | what it slows down while you play, and what never |
 | [Browsers](docs/browsers.md) | which work, and how to add one |
 | [The numbers](docs/numbers.md), [honest numbers](docs/honest-numbers.md) | every measurement, and where another tool is better |

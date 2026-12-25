@@ -30,6 +30,19 @@ Wisply は AI アプリ（Claude Code、Codex、Cursor など 13 のアプリ）
 プロジェクト全体で安全に名前を変える、数行のテキストから 3D モデルを作る、といったことができます。
 一覧（英語）：[docs/features.md](../features.md)。
 
+## ウィンドウ
+
+`wisply ui` で開きます。プロジェクト、メモ、ToDo、トークン使用量、AI モデルの新着情報が見られます。Windows では、Claude や Codex
+などの AI セッションもチャットとして動かせます。経過を読む、文字や声で送る、質問にクリックで答える、モデルを切り替える、
+上限をどれだけ使ったかを見る、といったことができます。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../window-dark.png">
+  <img src="../window-light.png" width="880" alt="Claude と Codex のセッションを表示したウィンドウ（サンプルデータ）">
+</picture>
+
+セッションと新着情報は 7.0.1 の後に追加されたもので、次のリリースに入ります。
+
 ## 計測結果
 
 ページを見る：スクリーンショットで約 15,850 トークン、Wisply で約 440（−97%）。14 分の動画：約 14,100 対 約 518（−96%）。

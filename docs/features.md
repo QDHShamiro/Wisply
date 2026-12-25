@@ -16,7 +16,8 @@
 | 🗄️ **Reads your databases** | `db` finds the databases of a project in its files and settings, `db 1` shows tables, columns and row counts, `db 1 "select ..."` asks a question. SQLite, Postgres, MySQL, MariaDB and Redis, nothing to install. It can only read, and passwords stay hidden. |
 | ✅ **Tests your pages** | `test start login http://localhost:3000`, click through the page once, `test stop`: from then on Wisply clicks through it again after every change in the project and tells Claude what broke. No test code and no AI model, passwords are never kept. |
 | 📉 **Headroom** | Long Bash logs and JSON reach the model as their important lines. The full text stays on disk. |
-| 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search, a graph of notes and code, and your AI sessions. |
+| 🪟 **A window** | `wisply ui`: projects, notes, to-dos, search, a graph of notes and code, news about new AI models, and a second look to try in the settings. |
+| 💬 **Runs your AI sessions** | On Windows the window lists your sessions with Claude, Codex, Kiro, Gemini CLI, OpenCode and other programs that speak ACP, and shows each as a chat: write or talk, answer questions with a click, interrupt, change model and effort, see changed files and your limits. More: [docs/phone.md](phone.md#sessions-in-the-window). |
 | 📚 **Reads the right manual** | `docs axum "read a json body"` answers from the documentation of a library in the version your project uses: from the files npm, cargo, pip, Maven or Go already keep on your PC, else from its package. No key, no account, ~1,000 tokens. |
 | 🔎 **Researches by itself** | `research "question"` asks the web and, where it fits, Stack Overflow, GitHub, Wikipedia, crates.io, npm or PyPI at once, reads the best pages and returns the sentences that answer it, with links. No AI model, about 1,400 characters. |
 | 🎞️ **Watches videos** | Chapters, speech, the text on screen and 12 scenes in one image. |
@@ -24,5 +25,5 @@
 | 🧹 **Cleans up** | When the AI finishes its reply, what it opened closes again and your window comes back. |
 | 🔒 **Safe by default** | Banking sites are read-only, buy/pay/delete buttons need `--yes`, hidden page text never reaches the model. |
 | 🛋️ **Goes on from the couch** | `mobile pair` prints a link for the browser of your phone: allow or deny what Claude Code asks, start a task, speak instead of typing, see and control the PC, send files both ways. More: [docs/phone.md](phone.md). |
-| 🧊 **Builds 3D models** | `forge build mug.forge -o mug.glb` turns a few lines of text into a closed, textured model, a small prop in about a tenth of a second: GLB, FBX, OBJ, STL, 3MF and STEP, with a preview picture. |
+| 🧊 **Builds 3D models** | `forge build mug.forge -o mug.glb` turns a few lines of text into a closed, textured model, a small prop in about a tenth of a second: GLB, FBX, OBJ, STL, 3MF and STEP, with a preview picture. Also people, animals, plants, furnished houses, parts that move, films, a page with a turnable model, and `forge prove` with an estimate if a print holds. |
 | 🎮 **Makes room for the game** | While a game runs, other programs get less of the processor and the disk. More: [docs/pc.md](pc.md). |
