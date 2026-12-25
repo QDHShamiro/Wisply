@@ -14,6 +14,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge makes films: `camera 0 at ...`, `camera 1 at ...` and `--frames <folder>` write one picture per frame.
 - Forge pictures look more real: grain that follows the wood and shows on cut ends, colors that run along a body, shadows
   with soft edges, and round edges where a plate is cut.
+- Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
+- The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
+  exports only when the task needs it (`wisply-forge grammar motion`).
+- `wisply forge prove part.forge` checks before printing: walls too thin, overhangs, whether it stands, and whether it
+  holds a load (`--load "shelf 50N"`), with a heat picture of the weak places. The results are estimates.
+- Animals in Forge have their own body shapes, eyes, coats and scales: horse, other mammals, birds, a dragon and dinosaurs.
+  Each one comes from one line, with a skeleton and clips to stand, walk and run.
+- Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
+  stored once, so a street stays a small file.
+
+## [7.0.1] - 2026-12-25
+
+### Added
+
 - `wisply usage` (also `limits` and `quota`) shows how full the plan is, per window and with the time until it starts
   again, as Claude Code last told the status line. Agents guessed these words and got "unknown command".
 - `wisply lean apply skills` also shortens a long list of idle plugin skills. Claude Code sizes that list for a window of a
@@ -24,15 +38,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A chat with a five-minute cache comes back from a long command after four minutes, as helpers do, so its context is not
   paid again. The command runs on in the background.
 - `wisply log` names the step that took longest in a browser command of 3 seconds or more, for example `(load 2100ms)`.
-- Forge writes a page with a turnable model (`-o model.html`) that opens in any browser without internet.
-- The Forge guide for an AI is short: one page for the start, and a chapter for people, animals, motion, rooms, photos and
-  exports only when the task needs it (`wisply-forge grammar motion`).
-- `wisply forge prove part.forge` checks before printing: walls too thin, overhangs, whether it stands, and whether it
-  holds a load (`--load "shelf 50N"`), with a heat picture of the weak places. The results are estimates.
-- Animals in Forge have their own body shapes, eyes, coats and scales: horse, other mammals, birds, a dragon and dinosaurs.
-  Each one comes from one line, with a skeleton and clips to stand, walk and run.
-- Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
-  stored once, so a street stays a small file.
 
 ### Changed
 
@@ -112,6 +117,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   sets `PYTHONIOENCODING=utf-8` for Claude Code. A value of your own stays, and `wisply uninstall` takes it out again.
 - The archive saves its progress about once a minute. On a busy PC the first round takes hours, and a restart in
   between threw away everything since the last 32 MB.
+- `wisply doctor` no longer says "not logged in" about `gh` when GitHub only answers slowly or the PC is offline.
+- Leaving the page "Agents" while a tile was still opening no longer puts an error into the console of the window.
 
 ## [7.0.0] - 2026-12-24
 

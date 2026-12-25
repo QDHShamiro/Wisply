@@ -28,6 +28,12 @@ wisply install cursor     # only for an app setup did not find: codex | antigrav
 (`zsh: killed`). Remove the download mark once in the unpacked folder, then run setup:
 `xattr -dr com.apple.quarantine . && ./wisply setup`. A copy fetched with `curl` in Terminal has no mark.
 
+On Windows, hooks that fail with `ENOENT` for `wisply.exe` mean that the file is gone. The programs are not signed yet, and
+Microsoft Defender sometimes takes such a file for malware by its looks alone (`!ml` at the end of the name it gives).
+Look under Windows Security > Protection history. Before you allow the file there, check that it is the real one: download
+it again from the release and run `gh attestation verify <file> -R QDHShamiro/Wisply`. Then run `wisply setup` from the new
+folder.
+
 For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply`, then install `wisply` from
 `/plugins`.
 
