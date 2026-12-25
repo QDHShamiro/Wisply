@@ -27,6 +27,8 @@ const PATHS: usize = 60;
 const SERVERS: usize = 10;
 const CRONS: usize = 50;
 const GOAL_WORDS: usize = 3;
+/// Claude Code works on the newest `/goal`, so it replaces the one before.
+const GOAL_COMMAND: &str = "/goal ";
 const DIR: &str = "handoff";
 const FILE: &str = "json";
 pub(super) const NOTE: &str = "md";
@@ -60,6 +62,8 @@ pub struct Ledger {
     pub commands: Vec<String>,
     pub errors: Vec<String>,
     pub links: Vec<String>,
+    /// Files and pull requests the last summary of this chat could already name.
+    pub handed: Vec<String>,
     pub paths: Vec<String>,
     pub servers: Vec<String>,
     pub crons: Vec<String>,
@@ -98,7 +102,8 @@ impl Ledger {
             self.first.clone_from(&said);
         }
         let words = without_command(&said);
-        if self.goal.is_empty() && words.split_whitespace().count() >= GOAL_WORDS {
+        let open = self.goal.is_empty() || said.starts_with(GOAL_COMMAND);
+        if open && words.split_whitespace().count() >= GOAL_WORDS {
             self.goal = words.to_string();
         }
         keep(&mut self.requests, &said, REQUESTS);
@@ -131,6 +136,7 @@ impl Ledger {
             let hit = lists.into_iter().find_map(|(prefix, list, max)| Some((line.strip_prefix(prefix)?, list, max)));
             if let Some((item, list, max)) = hit {
                 keep(list, item, max);
+                self.handed.retain(|known| known != item);
             }
         }
     }
@@ -256,11 +262,23 @@ pub(super) fn advance(home: &Path, sid: &str, path: &Path, crons: Option<Vec<Str
     if let Some(crons) = crons {
         ledger.crons = crons;
     }
-    if let (Some(file), Ok(text)) = (named(home, sid, FILE), serde_json::to_string(&ledger)) {
+    store(home, sid, &ledger);
+    ledger
+}
+
+fn store(home: &Path, sid: &str, ledger: &Ledger) {
+    if let (Some(file), Ok(text)) = (named(home, sid, FILE), serde_json::to_string(ledger)) {
         let _ = wisply_core::save(file, text);
         tidy(&home.join(DIR));
     }
-    ledger
+}
+
+/// Remembers what a summary was told, so the next one names only what came after it.
+pub(super) fn handed_over(home: &Path, sid: &str) {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(mut told) = load(home, sid) else { return };
+    told.handed = told.files.iter().chain(&told.links).cloned().collect();
+    store(home, sid, &told);
 }
 
 #[cfg(test)]
@@ -361,6 +379,8 @@ mod tests {
         ledger.fold("USER: /grill-me build the best feature");
         assert_eq!(ledger.goal, "build the best feature");
         assert_eq!(without_command("/work/x.rs is broken"), "/work/x.rs is broken");
+        ledger.fold("USER: /goal make every report load in a second\nUSER: /goal clear\nUSER: /compact keep the plan of the export");
+        assert_eq!(ledger.goal, "make every report load in a second");
     }
 
     #[test]

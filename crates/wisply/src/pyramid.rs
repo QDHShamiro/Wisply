@@ -20,14 +20,14 @@ const SHOW_DONE: u64 = 300;
 const TASK_CHARS: usize = 300;
 const FILES: usize = 8;
 
-const ARMED: &str = "Wisply prompt pyramid: this is a new build task, so file edits stay locked until you researched it and the user answered.
+const ARMED: &str = "Wisply prompt pyramid: a new build task, so file edits wait for the user's answers.
 1 Goal: one line on what the result must achieve (not how) and a pass/fail check (test, command or yes/no list).
-2 Research: read the code it touches; `wisply pyramid \"<goal>\"` shows notes, known answers and examples in one call; a library: `wisply docs <library> \"<question>\"`; a new topic: `wisply research \"<question>\"`.
-3 Interview: ask what you cannot predict with AskUserQuestion (up to 4 questions, recommended answer first); known answers and what the code shows are decided, not asked.
-4 Examples: build to the user's examples; if none fit, ask for one.
-Only if goal and check were already agreed with the user earlier in this conversation: `wisply pyramid ok \"<goal> | <check>\"`.";
+2 Look at the code it touches; `wisply pyramid \"<goal>\"` shows notes, known answers and examples in one call.
+3 Ask what you cannot predict with AskUserQuestion (up to 4 questions, recommended answer first).
+4 Build to the user's examples; if none fit, ask for one.
+Only if goal and check were already agreed with the user in this chat: `wisply pyramid ok \"<goal> | <check>\"`.";
 
-const STEPS: &str = "Do the pyramid first: 1 goal + pass/fail check, 2 research (Read, Grep, `wisply pyramid \"<goal>\"`), 3 interview with AskUserQuestion (up to 4 questions, recommended answer first), 4 examples (`wisply example`). Only if goal and check were already agreed with the user in this conversation: `wisply pyramid ok \"<goal> | <check>\"`.";
+const STEPS: &str = "Set a goal with a pass/fail check and ask with AskUserQuestion (recommended answer first). Only if both were already agreed with the user in this chat: `wisply pyramid ok \"<goal> | <check>\"`.";
 
 /// What the pyramid of one session knows so far. Steps count the noted tool calls, so an edit and
 /// a check in the same second still come in the right order.
@@ -64,10 +64,8 @@ impl State {
     }
 
     pub fn phase(&self) -> Phase {
-        if !self.researched {
-            Phase::Research
-        } else if !self.agreed {
-            Phase::Interview
+        if !self.agreed {
+            if self.researched { Phase::Interview } else { Phase::Research }
         } else if self.checked() {
             Phase::Checked
         } else {
@@ -237,27 +235,25 @@ fn prompt(root: &Path, sid: &str, text: &str, now: u64, armable: impl FnOnce() -
 }
 
 fn missing(st: &State) -> &'static str {
-    match (st.researched, st.agreed) {
-        (false, false) => "you looked at the code or docs (step 2) and the user answered your questions (step 3)",
-        (false, true) => "you looked at the code or docs (step 2)",
-        _ => "the user answered your questions (step 3)",
+    if st.researched {
+        "the user answered your questions (step 3)"
+    } else {
+        "you looked at the code or docs (step 2) and the user answered your questions (step 3)"
     }
 }
 
-/// Denies edits and writing Bash commands until the task is researched and agreed.
+/// Denies edits and writing Bash commands until the user answered or agreed. A helper has nobody
+/// to ask, so it is never held up.
 fn gate(root: &Path, sid: &str, event: &Value, now: u64, on: impl FnOnce() -> bool) -> Option<Out> {
-    let mut st = open(root, sid)?;
-    if !st.running(now) {
+    let st = open(root, sid)?;
+    if !st.running(now) || st.agreed || event["agent_id"].as_str().is_some_and(|helper| !helper.is_empty()) {
         return None;
     }
     let input = &event["tool_input"];
     let tool = event["tool_name"].as_str()?;
     let command = input["command"].as_str().unwrap_or_default();
     // `wisply pyramid ok "<goal> | <check>"; sed -i ...`: the agreement comes with the edit.
-    st.agreed |= tool == "Bash" && words::agreed_in(command).is_some();
-    // These tools change only a file that was read before, maybe ahead of this task.
-    let read = matches!(tool, "Edit" | "MultiEdit" | "NotebookEdit");
-    if st.agreed && (st.researched || read) {
+    if tool == "Bash" && words::agreed_in(command).is_some() {
         return None;
     }
     let writes = match tool {

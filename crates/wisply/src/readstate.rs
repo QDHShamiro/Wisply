@@ -26,6 +26,8 @@ pub struct Table {
     pub edited: HashSet<String>,
     /// Files whose cut text has not been looked at again yet, with the name of the full text.
     pub kept: HashMap<String, String>,
+    /// True once this chat heard that Edit is cheaper than Write.
+    pub told: bool,
 }
 
 impl Table {
@@ -36,7 +38,9 @@ impl Table {
                 self.seen.clear();
                 self.edited.clear();
                 self.kept.clear();
+                self.told = false;
             }
+            ["T"] => self.told = true,
             ["E", path] => {
                 self.seen.retain(|k, _| k.0 != *path);
                 self.edited.insert((*path).to_string());
@@ -90,6 +94,7 @@ impl Table {
             out.push(record(path, *start, *count, s));
         }
         out.extend(self.kept.iter().map(|(path, name)| format!("K\t{path}\t{name}")));
+        out.extend(self.told.then(|| "T".to_string()));
         out
     }
 }

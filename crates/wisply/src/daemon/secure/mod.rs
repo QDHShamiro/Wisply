@@ -85,11 +85,14 @@ pub(super) fn closed_game() -> Result<(), Fail> {
     if std::env::var_os("WISPLY_SECURE_ANY_TIME").is_some() {
         return Ok(());
     }
-    let playing = game::running();
+    let playing = game::playing();
     if playing.is_empty() {
         return Ok(());
     }
-    Err(Fail::hint(format!("{playing} is running"), "wisply secure runs when the game is closed"))
+    Err(Fail::hint(
+        format!("{playing} is running"),
+        "run it again when the game is closed; wisply secure <folder> and wisply slop <folder> work now",
+    ))
 }
 
 fn run_fix(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
@@ -150,9 +153,12 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         }
         _ => {}
     }
-    closed_game()?;
     let start = start_path(ctx, c);
     let (history, check_deps) = (c.on("history"), !c.on("no-deps"));
+    // One thread can wait behind a game. Git over the whole history and unpacking a program cannot.
+    if history || start.is_file() {
+        closed_game()?;
+    }
     if start.is_file() {
         let Some(kind) = app::kind(&start) else {
             return Err(Fail::hint(
@@ -174,7 +180,10 @@ pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         "secure",
         WAIT,
         "wisply secure --no-deps (skips the online check)",
-        move || Ok(render(&scan_code(&root, history, check_deps), json)),
+        move || {
+            game::yield_to_game();
+            Ok(render(&scan_code(&root, history, check_deps), json))
+        },
         move |d, ctx, text: String| Ok(if json { text } else { web::capped(d, ctx, &text, "secure", None, CHARS) }),
     );
     Ok(Out::Wait(pending))

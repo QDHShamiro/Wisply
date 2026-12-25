@@ -28,6 +28,12 @@ wisply install cursor     # only for an app setup did not find: codex | antigrav
 (`zsh: killed`). Remove the download mark once in the unpacked folder, then run setup:
 `xattr -dr com.apple.quarantine . && ./wisply setup`. A copy fetched with `curl` in Terminal has no mark.
 
+On Windows, hooks that fail with `ENOENT` for `wisply.exe` mean that the file is gone. The programs are not signed yet, and
+Microsoft Defender sometimes takes such a file for malware by its looks alone (`!ml` at the end of the name it gives).
+Look under Windows Security > Protection history. Before you allow the file there, check that it is the real one: download
+it again from the release and run `gh attestation verify <file> -R QDHShamiro/Wisply`. Then run `wisply setup` from the new
+folder.
+
 For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply`, then install `wisply` from
 `/plugins`.
 
@@ -36,7 +42,7 @@ For Codex, add the plugin first: `codex plugin marketplace add QDHShamiro/Wisply
 
 `setup` copies Wisply to `~/.wisply/bin`, registers the browser link, loads the extension into your browser by
 itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply` on your PATH. For Claude Code it adds the plugin `wisply@wisply` if there is none (this needs
-Git), sets `WISPLY_BIN` in `~/.claude/settings.json`, allows
+Git), sets `WISPLY_BIN` (on Windows also `PYTHONIOENCODING`) in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
 and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.

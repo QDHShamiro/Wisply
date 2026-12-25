@@ -1,4 +1,5 @@
 pub mod gemini;
+mod halves;
 mod listen;
 #[cfg(test)]
 mod measure;
@@ -208,9 +209,15 @@ fn page_head(place: &Map<String, Value>) -> String {
     format!("[{tab}] {title} - {url}")
 }
 
+/// Whether the video is a link or a file and not one on the page.
+pub fn elsewhere(c: &Call) -> bool {
+    c.pos.first().is_some_and(|t| !t.is_empty() && !web::REF_RE.is_match(t))
+}
+
 pub fn run(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     match c.name.as_str() {
         "listen" => listen(d, ctx, c, String::new()),
+        "frames" if elsewhere(c) => watch(d, ctx, c),
         "frames" => with_sound(d, ctx, c),
         _ => watch(d, ctx, c),
     }
@@ -484,6 +491,7 @@ fn failed(name: &str, why: Option<&Fail>) -> String {
 }
 
 fn shown(d: &Daemon, ctx: &mut Ctx, done: Done, chars: usize) -> Result<String, Fail> {
+    web::steps::add(&mut ctx.steps, done.steps);
     let mut lines = done.lines;
     if let Some((img, desc, at)) = done.sheet {
         let saved = web::save_sheet(d, ctx, &img, "watch")?;

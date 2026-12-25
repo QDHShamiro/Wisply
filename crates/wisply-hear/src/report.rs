@@ -19,7 +19,7 @@ pub struct Timing {
 }
 
 pub fn per_minute(seconds: f64, audio_seconds: f64) -> Option<f64> {
-    (audio_seconds > 0.0).then(|| seconds / (audio_seconds / 60.0))
+    (audio_seconds > 0.0).then_some(seconds / (audio_seconds / 60.0))
 }
 
 fn round(value: f64, decimals: u32) -> f64 {

@@ -13,6 +13,7 @@ mod reserve;
 mod shot;
 mod sites;
 mod spark;
+pub mod steps;
 mod store;
 mod tabkeys;
 mod tabref;
@@ -21,7 +22,7 @@ mod wait;
 mod wake;
 
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -298,6 +299,7 @@ fn call_at(
     pin: Option<Arc<Host>>,
 ) -> Result<Map<String, Value>, Fail> {
     let pinned = pin.is_some();
+    let began = Instant::now();
     let mut host = match pin {
         Some(host) => host,
         None => host_for(d, ctx, cmd, &args)?,
@@ -320,7 +322,10 @@ fn call_at(
     {
         host = moved;
     }
+    let found = began.elapsed();
     let reply = host.call(cmd, Value::Object(args.clone()), own.as_deref(), secs(timeout), Some(ctx.group.as_str()));
+    let took = steps::of(found, began.elapsed() - found, reply.as_ref().ok().and_then(Value::as_object));
+    steps::add(&mut ctx.steps, took);
     let msg = match reply {
         Ok(Value::Object(msg)) => msg,
         Ok(_) => Map::new(),

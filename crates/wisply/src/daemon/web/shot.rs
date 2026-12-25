@@ -366,9 +366,7 @@ pub fn sheet_in(tiles: &[DynamicImage], stamps: &[String], width: u32) -> RgbIma
 }
 
 pub fn frames(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
-    let Some(reference) = c.pos.first().filter(|p| REF_RE.is_match(p)).cloned() else {
-        return Err(Fail::hint("frames needs the ref of a video", "wisply snap -f video, then wisply frames e40"));
-    };
+    let mut reference = c.pos.first().cloned().unwrap_or_default();
     let count = number(c, "count")?.unwrap_or(6).clamp(2, 12);
     let every = number(c, "every")?.unwrap_or(1500).clamp(200, 10_000);
     let (scenes, live) = (c.on("scenes"), c.on("live"));
@@ -380,6 +378,9 @@ pub fn frames(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     let args = obj(json!({"ref": reference, "count": count, "every": every, "live": live, "from": lo, "to": hi,
         "samples": samples}));
     let msg = call(d, ctx, "frames", args, timeout as f64)?;
+    if let Some(found) = msg.get("ref").and_then(Value::as_str) {
+        reference = found.to_string();
+    }
     let mut frames: Vec<Map<String, Value>> = match msg.get("frames") {
         Some(Value::Array(list)) => list.iter().filter_map(|f| f.as_object().cloned()).collect(),
         _ => Vec::new(),

@@ -102,7 +102,11 @@ function laps() {
 
 async function open(a, tab) {
   a.lap = laps();
-  const res = await openTab(a, tab);
+  const res = await openTab(a, tab).catch(async (e) => {
+    // The daemon hears only the error, so nobody would close this tab later.
+    if (a.created) await close({ id: "t" + T.sid(a.tabId), force: true }).catch(() => {});
+    throw e;
+  });
   const extras = a.quiet || !a.tabId ? {} : await pageExtras(a.tabId).catch(() => ({}));
   a.lap("extras");
   return Object.assign(typeof res === "string" ? { out: res } : res, extras, { created: a.created, steps: a.lap.text() });

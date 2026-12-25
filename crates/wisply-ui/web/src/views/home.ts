@@ -8,6 +8,8 @@ const PINS = "wisply.pins";
 const SORT = "wisply.sort";
 const WEEK = 7 * 86400;
 const DAY = 86400;
+/** A longer section shows this many first. */
+const FIRST = 40;
 
 function pins(): Set<string> {
   try {
@@ -30,6 +32,7 @@ export async function home(view: HTMLElement): Promise<void> {
   const pinned = pins();
   let by = (localStorage.getItem(SORT) as Sort | null) ?? "active";
   let want = "";
+  const whole = new Set<string>();
   const body = h("div", {});
 
   const card = (p: Card): HTMLElement => {
@@ -62,8 +65,28 @@ export async function home(view: HTMLElement): Promise<void> {
     );
   };
 
-  const section = (title: string, list: Card[]): HTMLElement | null =>
-    list.length ? h("section", {}, h("h2", {}, title, h("span", { class: "n" }, list.length)), h("div", { class: "cards" }, ...list.map(card))) : null;
+  const section = (title: string, list: Card[]): HTMLElement | null => {
+    if (!list.length) return null;
+    const shown = whole.has(title) || list.length <= FIRST * 1.5 ? list : list.slice(0, FIRST);
+    const more = h(
+      "button",
+      {
+        style: "margin-top:10px",
+        onclick: () => {
+          whole.add(title);
+          draw();
+        },
+      },
+      T.home.more(list.length - shown.length),
+    );
+    return h(
+      "section",
+      {},
+      h("h2", {}, title, h("span", { class: "n" }, list.length)),
+      h("div", { class: "cards" }, ...shown.map(card)),
+      shown.length < list.length ? more : null,
+    );
+  };
 
   const draw = () => {
     const w = want.trim().toLowerCase();

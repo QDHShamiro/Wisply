@@ -303,14 +303,17 @@ fn parse_ms(value: &str) -> Option<f64> {
     if whole.is_empty() || frac.is_some_and(str::is_empty) || parts.next().is_some() {
         return None;
     }
+    let number = num.parse::<f64>().ok()?;
     let factor = match unit.trim() {
+        // As in the daemon: a bare number this small counts seconds.
+        "" if number < 100.0 => 1000.0,
         "" | "ms" => 1.0,
         "s" => 1000.0,
         "m" => 60_000.0,
         "h" => 3_600_000.0,
         _ => return None,
     };
-    Some((num.parse::<f64>().ok()? * factor).trunc())
+    Some((number * factor).trunc())
 }
 
 fn blocked(first: &str) -> String {

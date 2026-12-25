@@ -68,6 +68,8 @@ fn new_build_tasks_are_told_apart_from_fixes_questions_and_chores() {
         "make me a summary of the meeting",
         "erstell mir einen Plan für morgen",
         "mach mir einen Kaffee bitte",
+        "sende mir einen Link, damit ich bei der Farm einen Sorter bauen kann",
+        "Zeig mir Beispiele, wie andere so einen Shop bauen",
     ];
     for prompt in others {
         assert!(!build_task(prompt), "should not arm: {prompt}");
@@ -106,7 +108,6 @@ fn bash_commands_that_write_project_files_are_found() {
         "echo hi >> notes.md",
         "sed -i 's/a/b/' src/x.rs",
         "git commit -m \"feat: x\"",
-        "mkdir -p src/new",
         "echo x | tee src/a.txt",
         "printf x > \"C:/proj/a.txt\"",
         "cd proj && cargo add serde",
@@ -129,6 +130,8 @@ fn bash_commands_that_write_project_files_are_found() {
         "echo x > $TMP/a.txt",
         "cat <<'EOF' > /tmp/x.md\n# a > b\nEOF",
         "mkdir -p /tmp/claude/x",
+        "mkdir -p src/new && ls src",
+        "python -c \"import os; os.makedirs('src/new')\"",
         "wisply remember \"x > y\" --kind decision",
         "echo \"<b>bold</b>\"",
         "git status && git diff --stat",
@@ -277,6 +280,9 @@ fn a_build_task_locks_edits_until_research_and_answers() {
     assert_eq!(gate(root, sid, &bash("grep -rn bot src"), t, || true), None);
     assert_eq!(gate(root, sid, &pre("Read", json!({"file_path": "src/main.rs"})), t, || true), None);
     assert_eq!(gate(root, sid, &edit, t, || false), None);
+    let mut helper = edit.clone();
+    helper["agent_id"] = json!("a7");
+    assert_eq!(gate(root, sid, &helper, t, || true), None, "a helper has nobody to ask");
 
     note(root, &tool(sid, "Read", json!({"file_path": "src/main.rs"})));
     assert_eq!(open(root, sid).expect("state").phase(), Phase::Interview);
@@ -292,20 +298,20 @@ fn a_build_task_locks_edits_until_research_and_answers() {
 }
 
 #[test]
-fn an_edit_with_its_agreement_or_of_a_file_read_before_passes() {
+fn edits_pass_with_the_agreement_whether_or_not_anything_was_read() {
     let root = root("with");
     let sid = "s-with";
     prompt(&root.0, sid, SHOP, 100, || true).expect("armed");
     let ok = bash("wisply pyramid ok \"More preorders | npm test passes\"; sed -i 's/a/b/' src/x.rs");
     let locked = |event: &Value| gate(&root.0, sid, event, 101, || true).is_some();
-    assert!(locked(&ok), "nothing was looked at yet");
+    assert!(!locked(&ok), "the agreement comes with the edit");
     let edit = pre("Edit", json!({"file_path": "src/x.rs"}));
     let new = pre("Write", json!({"file_path": "src/y.rs"}));
     assert!(locked(&edit), "nobody agreed yet");
     let mut st = open(&root.0, sid).expect("state");
     st.agreed = true;
     st.save(&state_file(&root.0, sid));
-    assert!(!locked(&edit) && locked(&new), "an edit means the file was read, a new file does not");
+    assert!(!locked(&edit) && !locked(&new));
     (st.agreed, st.researched) = (false, true);
     st.save(&state_file(&root.0, sid));
     assert!(!locked(&ok) && locked(&bash("sed -i 's/a/b/' src/x.rs")));

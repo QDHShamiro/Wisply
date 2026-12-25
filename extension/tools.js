@@ -33,21 +33,35 @@ async function pageExtras(tabId) {
   return { net: bigJson, webmcp: tools || 0 };
 }
 
+// What the engines say to a return outside of every function. They read all of the code first, so nothing ran yet.
+const LOOSE = /Illegal return|return not in function|Return statements are only/;
+
+const errorOf = (r) => r.exceptionDetails && String((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text).split("\n")[0];
+
 function wrap(code) {
-  if (/\breturn\b/.test(code)) return "(async()=>{" + code + "\n})()";
   if (/(^|[;{}\n])\s*(const|let|class)\s/.test(code)) return "{" + code + "\n}";
   return code;
+}
+
+// Whether a return stands outside of every function only the engine knows for sure, so it is asked: the code runs as it
+// is, and as the body of a function when the engine refuses it for that.
+async function evaluated(tabId, code) {
+  const waits = /\bawait\b/.test(code);
+  const ask = (expression, replMode) => C.send(tabId, "Runtime.evaluate", { expression, awaitPromise: true, returnByValue: !replMode, userGesture: true, replMode, timeout: 15000 });
+  const r = await ask(wrap(code), waits);
+  if (r.exceptionDetails) return LOOSE.test(errorOf(r)) ? ask("(async()=>{" + code + "\n})()", false) : r;
+  // With await at the top a promise as the last value comes back unopened.
+  if (!r.result.objectId || r.result.type !== "object") return r;
+  return C.send(tabId, "Runtime.callFunctionOn", { objectId: r.result.objectId, functionDeclaration: "function(){return this}", awaitPromise: true, returnByValue: true, userGesture: true });
 }
 
 async function js(a, tab) {
   const tabId = await tabOf(tab);
   await guard(tabId, "js");
   await C.attach(tabId);
-  const replMode = /\bawait\b/.test(a.code) && !/\breturn\b/.test(a.code);
-  const r = await C.send(tabId, "Runtime.evaluate", { expression: wrap(a.code), awaitPromise: true, returnByValue: true, userGesture: true, replMode, timeout: 15000 });
-  if (r.exceptionDetails) {
-    const d = r.exceptionDetails;
-    const said = String((d.exception && d.exception.description) || d.text).split("\n")[0];
+  const r = await evaluated(tabId, a.code);
+  const said = errorOf(r);
+  if (said) {
     const lost = await hint(tabId, "act.lost", [said, a.code]);
     throw new Error("js: " + said + (lost ? "\n" + lost : ""));
   }

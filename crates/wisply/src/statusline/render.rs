@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use super::config::Config;
+use super::fit::Piece;
 use super::git::Sync;
 use super::github::{Checks, Pr, State};
 use crate::daemon::price;
@@ -8,7 +9,6 @@ use crate::progress::paint::cells;
 
 const ESC: char = '\u{1b}';
 const GREY: u8 = 245;
-const DIM: u8 = 238;
 const GREEN: u8 = 70;
 const AMBER: u8 = 136;
 const RED: u8 = 160;
@@ -20,6 +20,8 @@ const CENT: f64 = 0.01;
 const DAY: i64 = 86_400;
 const HOUR: i64 = 3600;
 const MINUTE: i64 = 60;
+/// Letters of a branch name in a narrow window.
+const BRANCH_SHORT: usize = 24;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Git {
@@ -56,8 +58,20 @@ fn text<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     leaf.as_str().filter(|s| !s.is_empty())
 }
 
-fn branch_part(git: &Git, cfg: &Config) -> String {
-    let mut out = paint(BLUE, &git.branch);
+/// The end of a branch name, from a whole word on: it says more than the start.
+fn brief(branch: &str, ascii: bool) -> String {
+    let count = branch.chars().count();
+    if count <= BRANCH_SHORT {
+        return branch.to_string();
+    }
+    let dots = if ascii { "..." } else { "\u{2026}" };
+    let tail: String = branch.chars().skip(count - (BRANCH_SHORT - dots.chars().count())).collect();
+    let whole = tail.split_once(['-', '/', '_']).filter(|(torn, _)| torn.len() < BRANCH_SHORT / 3);
+    format!("{dots}{}", whole.map_or(tail.as_str(), |(_, words)| words))
+}
+
+fn branch_part(git: &Git, cfg: &Config, tight: bool) -> String {
+    let mut out = if tight { paint(BLUE, &brief(&git.branch, cfg.ascii)) } else { paint(BLUE, &git.branch) };
     let Some(sync) = git.sync.filter(|_| cfg.shown("sync")) else { return out };
     if sync.dirty {
         out.push_str(&paint(AMBER, "*"));
@@ -96,11 +110,14 @@ fn github_part(pr: Pr, cfg: &Config) -> String {
     out
 }
 
-fn context_part(input: &Value, cfg: &Config) -> Option<String> {
+fn context_part(input: &Value, cfg: &Config, tight: bool) -> Option<String> {
     let pct = percent(input.get("context_window")?)?;
     let color = tone(pct);
     let filled = usize::try_from((pct + 5) / 10).unwrap_or(0);
-    let mut out = format!("{} {}", cells(filled, color, cfg.ascii), paint(color, &format!("{pct}%")));
+    let mut out = paint(color, &format!("{pct}%"));
+    if !tight {
+        out = format!("{} {out}", cells(filled, color, cfg.ascii));
+    }
     if let Some(tokens) = context_tokens(input).filter(|_| cfg.shown("tokens")) {
         out.push(' ');
         out.push_str(&paint(GREY, &rounded(tokens)));
@@ -142,7 +159,7 @@ fn price_part(input: &Value, now: u64) -> Option<String> {
     Some(paint(RED, &format!("cold {}", money(price::recache(again, rate, hour)))))
 }
 
-fn resets(limit: &Value, now: u64, weekly: bool) -> Option<String> {
+fn resets(limit: &Value, now: u64, weekly: bool, tight: bool) -> Option<String> {
     let at = number(limit.get("resets_at")?)? as i64;
     let left = at - now as i64;
     if left <= 0 {
@@ -153,14 +170,14 @@ fn resets(limit: &Value, now: u64, weekly: bool) -> Option<String> {
     } else {
         format!("{}h{}m", left / HOUR, (left % HOUR) / MINUTE)
     };
-    Some(paint(GREY, &format!("resets {span}")))
+    Some(paint(GREY, &if tight { span } else { format!("resets {span}") }))
 }
 
-fn limit_part(limit: &Value, now: u64, weekly: bool) -> Option<String> {
+fn limit_part(limit: &Value, now: u64, weekly: bool, tight: bool) -> Option<String> {
     let used = percent(limit)?;
     let mut out = paint(GREY, if weekly { "week " } else { "5h " });
     out.push_str(&paint(tone(used), &format!("{used}%")));
-    if let Some(reset) = resets(limit, now, weekly) {
+    if let Some(reset) = resets(limit, now, weekly, tight) {
         out.push(' ');
         out.push_str(&reset);
     }
@@ -172,6 +189,8 @@ struct Ctx<'a> {
     git: Option<&'a Git>,
     now: u64,
     cfg: &'a Config,
+    /// The window is too narrow for the long form of a part.
+    tight: bool,
 }
 
 type Part = fn(&Ctx) -> Option<String>;
@@ -181,7 +200,7 @@ fn repo_part(c: &Ctx) -> Option<String> {
 }
 
 fn branch_slot(c: &Ctx) -> Option<String> {
-    Some(branch_part(c.git?, c.cfg))
+    Some(branch_part(c.git?, c.cfg, c.tight))
 }
 
 fn github_slot(c: &Ctx) -> Option<String> {
@@ -208,7 +227,7 @@ fn model_slot(c: &Ctx) -> Option<String> {
 }
 
 fn context_slot(c: &Ctx) -> Option<String> {
-    if let Some(shown) = context_part(c.input, c.cfg).filter(|_| c.cfg.shown("context")) {
+    if let Some(shown) = context_part(c.input, c.cfg, c.tight).filter(|_| c.cfg.shown("context")) {
         return Some(shown);
     }
     let tokens = context_tokens(c.input).filter(|_| c.cfg.shown("tokens"))?;
@@ -220,11 +239,11 @@ fn price_slot(c: &Ctx) -> Option<String> {
 }
 
 fn five_hour_part(c: &Ctx) -> Option<String> {
-    limit_part(c.input.get("rate_limits")?.get("five_hour")?, c.now, false)
+    limit_part(c.input.get("rate_limits")?.get("five_hour")?, c.now, false, c.tight)
 }
 
 fn week_part(c: &Ctx) -> Option<String> {
-    limit_part(c.input.get("rate_limits")?.get("seven_day")?, c.now, true)
+    limit_part(c.input.get("rate_limits")?.get("seven_day")?, c.now, true, c.tight)
 }
 
 /// The parts in their order and the segments each of them belongs to: it is drawn when one of them is on.
@@ -239,33 +258,17 @@ const PARTS: [(&[&str], Part); 8] = [
     (&["limitweek"], week_part),
 ];
 
-fn gap(ascii: bool) -> String {
-    format!(" {} ", paint(GREY, if ascii { "|" } else { "\u{b7}" }))
-}
-
-pub fn with_extra(line: String, extra: Option<String>, ascii: bool) -> String {
-    match extra {
-        Some(e) if line.is_empty() => e,
-        Some(e) => format!("{line}{}{e}", gap(ascii)),
-        None => line,
+/// The parts of the line that have something to say. A part that can be said shorter carries that form too.
+pub fn pieces(input: &Value, git: Option<&Git>, now: u64, cfg: &Config) -> Vec<Piece> {
+    let long = Ctx { input, git, now, cfg, tight: false };
+    let tight = Ctx { tight: true, ..long };
+    let mut out = Vec::new();
+    for (names, make) in PARTS.iter().filter(|(names, _)| names.iter().any(|name| cfg.shown(name))) {
+        let Some(text) = make(&long) else { continue };
+        let short = make(&tight).filter(|s| *s != text);
+        out.push(Piece { name: names[0], text, short });
     }
-}
-
-pub fn with_task(line: String, task: Option<String>, clock: Option<String>, ascii: bool) -> String {
-    let under: Vec<String> = task.into_iter().chain(clock).collect();
-    let under = under.join(&format!(" {} ", paint(DIM, if ascii { "-" } else { "\u{b7}" })));
-    match (line.is_empty(), under.is_empty()) {
-        (_, true) => line,
-        (true, false) => under,
-        (false, false) => format!("{line}\n{under}"),
-    }
-}
-
-pub fn line(input: &Value, git: Option<&Git>, now: u64, cfg: &Config) -> String {
-    let ctx = Ctx { input, git, now, cfg };
-    let on = |names: &[&str]| names.iter().any(|name| cfg.shown(name));
-    let parts: Vec<String> = PARTS.iter().filter(|(names, _)| on(names)).filter_map(|(_, make)| make(&ctx)).collect();
-    parts.join(&gap(cfg.ascii))
+    out
 }
 
 #[cfg(test)]
@@ -288,9 +291,14 @@ pub fn plain(s: &str) -> String {
 mod tests {
     use serde_json::json;
 
+    use super::super::fit::row;
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
+
+    fn line(input: &Value, git: Option<&Git>, now: u64, cfg: &Config) -> String {
+        row(pieces(input, git, now, cfg), None, cfg.ascii)
+    }
 
     fn sample() -> Value {
         json!({
@@ -321,6 +329,22 @@ mod tests {
             plain(&out),
             "feat/x* \u{2191}2 \u{2193}1 \u{b7} #41 \u{2713} \u{b7} Opus high \u{b7} \u{2501}\u{2501}\u{2501}\u{2501}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500} 42% 34k \u{b7} 5h 12% resets 3h10m \u{b7} week 40% resets 2d4h"
         );
+    }
+
+    #[test]
+    fn a_narrow_window_gets_the_short_forms() {
+        let mut long = git();
+        long.branch = "worktree/fix-the-stuck-statusline".into();
+        let cfg = Config::defaults();
+        let at = |room| plain(&row(pieces(&sample(), Some(&long), NOW, &cfg), Some(room), false));
+        assert_eq!(
+            at(99),
+            "\u{2026}the-stuck-statusline* \u{2191}2 \u{2193}1 \u{b7} #41 \u{2713} \u{b7} Opus high \u{b7} 42% 34k \u{b7} 5h 12% 3h10m \u{b7} week 40% 2d4h"
+        );
+        assert_eq!(at(60), "Opus high \u{b7} 42% 34k \u{b7} 5h 12% 3h10m \u{b7} week 40% 2d4h");
+        assert_eq!(brief("feat/x", true), "feat/x");
+        assert_eq!(brief("worktree/fix-the-stuck-statusline", true), "...the-stuck-statusline");
+        assert_eq!(brief(&"x".repeat(40), true).len(), BRANCH_SHORT);
     }
 
     #[test]

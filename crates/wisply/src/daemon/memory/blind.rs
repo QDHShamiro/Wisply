@@ -42,18 +42,21 @@ fn version(path: &str) -> Value {
     }
 }
 
+/// The open comparisons. The window shows them one after the other, so only the first one brings its two versions.
 pub fn open(d: &Daemon) -> Value {
-    let list = wisply_think::blind_open(&d.home);
-    let items: Vec<Value> = list
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| {
+    shown(&wisply_think::blind_open(&d.home))
+}
+
+fn shown(list: &Value) -> Value {
+    let item = |(i, e): (usize, &Value)| {
+        let mut one = json!({"run": e["run"], "name": e["name"], "n": e["n"]});
+        if i == 0 {
             let side = |k: &str| version(e["paths"][k].as_str().unwrap_or_default());
-            json!({"run": e["run"], "name": e["name"], "n": e["n"], "a": side("1"), "b": side("2")})
-        })
-        .collect();
+            (one["a"], one["b"]) = (side("1"), side("2"));
+        }
+        one
+    };
+    let items: Vec<Value> = list.as_array().into_iter().flatten().enumerate().map(item).collect();
     json!({ "open": items })
 }
 
@@ -69,6 +72,15 @@ pub fn pick(d: &Daemon, c: &Call) -> Result<Value, Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_comparison_brings_its_versions() {
+        let one = |n: i64| json!({"run": "r", "name": "x", "n": n, "paths": {"1": "gone.txt", "2": "gone.png"}});
+        let out = shown(&json!([one(1), one(2)]));
+        assert_eq!(out["open"][0]["a"]["kind"], "missing");
+        assert_eq!(out["open"][1], json!({"run": "r", "name": "x", "n": 2}));
+        assert_eq!(shown(&Value::Null), json!({"open": []}));
+    }
 
     #[test]
     fn big_images_say_so_instead_of_gone() {

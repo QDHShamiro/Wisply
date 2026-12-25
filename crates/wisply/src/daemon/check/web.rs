@@ -115,6 +115,7 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.check("closed page reopens for reading", |d, _| super::web2::reopen_check(d, &fixture));
     let safari = r.safari;
     r.check("errors name the next step", |d, _| super::web2::next_step_check(d, &fixture, safari));
+    r.check("a page that fails leaves no tab", |d, _| super::web2::refused_check(d, &fixture));
     r.check("a page that always moves is fast", |d, _| super::web2::moving_check(d, &fixture));
     r.check("a loop is braked", |d, _| super::web2::brake_check(d));
     r.step("hidden text not shown", &["snap", "--all"], |o, e| {
@@ -175,6 +176,10 @@ pub fn browser(r: &mut Run, srv: &Server) -> String {
     r.step("frames of a paused video", &["frames", &vref, "--count", "2", "--every", "400"], |o, e| {
         !e && o.contains(".jpg") && o.contains("did not move") && o.contains("not seekable")
     });
+    r.step("frames finds the video by itself", &["frames", "--count", "2", "--every", "300"], |o, e| {
+        !e && o.contains(".jpg") && o.contains("2 frames")
+    });
+    r.step("wait with a unit", &["wait", "200ms"], |o, e| !e && o.contains("ok (200 ms)"));
     r.step("frames --small", &["frames", &vref, "--count", "2", "--every", "400", "--small"], |o, e| {
         !e && o.contains("(756x")
     });

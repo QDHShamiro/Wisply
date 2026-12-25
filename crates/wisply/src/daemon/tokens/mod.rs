@@ -8,11 +8,12 @@ mod usage;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use wisply_core::{Call, Fail, local_now};
 
-use super::{Daemon, brain, routines};
+use super::{Daemon, Out, brain, media, routines};
 use num::{commas, date_of, day_no, pyround, short, weekday};
 use wisply_core::ledger;
 
@@ -27,6 +28,7 @@ const DAILY_MAX: usize = 14;
 const DAY_BARS: usize = 31;
 const MONTHS: usize = 24;
 const TOP: usize = 5;
+const SAVERS_WAIT: Duration = Duration::from_secs(300);
 
 const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -294,7 +296,7 @@ fn report(home: &Path, s: &Sum, title: &str, by: By, since: &str, cmds: bool) ->
     } else if !best.is_empty() {
         let shown: Vec<String> = best.iter().take(TOP).map(|(v, c)| format!("{c} {}", short(*v as f64))).collect();
         out.push(String::new());
-        out.push(format!("most saved: {} (every command: wisply tokens {{days}} --cmds)", shown.join(", ")));
+        out.push(format!("most saved: {} (every command: wisply tokens --cmds)", shown.join(", ")));
     }
     out.extend(extras(home));
     if s.trim > 0 {
@@ -406,8 +408,11 @@ pub fn board(d: &Daemon, word: &str, group: &str) -> Result<Value, Fail> {
     Ok(data(&d.home, &summarize(&days, &est), &title, by, &since))
 }
 
-pub fn savers_board(d: &Daemon, word: &str) -> Result<Value, Fail> {
-    savers::board(&d.home, word)
+/// What each saver brought, beside the queue: it reads the chats of the span, and the first time that takes long.
+pub fn savers_board(d: &Daemon, c: &Call) -> Out {
+    let (home, word) = (d.home.clone(), c.pos.get(1).cloned().unwrap_or_else(|| "7".into()));
+    let work = move || savers::board(&home, &word).map(|v| v.to_string());
+    Out::Wait(media::background("counting the chats", SAVERS_WAIT, "ask for fewer days", work, |_, _, text| Ok(text)))
 }
 
 pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {
@@ -415,6 +420,11 @@ pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {
     let word = c.pos.first().map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).unwrap_or_else(|| DAYS.to_string());
     if word == "claude" {
         return claude::run(&d.home, &c.pos[1..]);
+    }
+    if word == "limits" {
+        return crate::statusline::limits::line(&d.home, super::memory::smart::epoch()).ok_or_else(|| {
+            Fail::hint("Claude Code has not told the plan limits yet", "wisply statusline on, then ask again")
+        });
     }
     if word == "import" {
         return Ok(import::run(&d.home));
@@ -490,6 +500,7 @@ mod tests {
             json!({"t": "2026-10-31 01:05:02", "cmd": "board", "ok": true, "n": 42240, "sid": wisply_proto::WINDOW_SID}),
             json!({"t": "2026-10-31 01:05:03", "cmd": "todo", "ok": true, "n": 400, "sid": wisply_proto::WINDOW_SID}),
             json!({"t": "2026-10-31 01:05:04", "cmd": "todo", "ok": true, "n": 400, "sid": "a-session"}),
+            json!({"t": "2026-10-31 01:05:05", "cmd": "board", "ok": true, "n": 20_375_279, "sid": "a-session"}),
         ];
         let s = summarize(&days_of(&rows), &[]);
         assert_eq!(s.runs, 1);
