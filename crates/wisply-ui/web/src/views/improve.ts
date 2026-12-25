@@ -103,7 +103,7 @@ export async function improve(view: HTMLElement): Promise<() => void> {
       h("h2", {}, T.improve.waiting, h("span", { class: "n" }, p.waiting.length)),
       p.waiting.length ? h("div", { class: "list" }, p.waiting.map((e) => waitingRow(e, (id, status) => void act(id, status)))) : h("div", { class: "empty" }, T.improve.none),
       h("h2", {}, T.improve.taken, h("span", { class: "n" }, p.taken.length)),
-      p.taken.length ? h("div", { class: "list" }, p.taken.map(takenRow)) : h("div", { class: "faint" }, T.improve.noneTaken),
+      p.taken.length ? h("div", { class: "list" }, p.taken.map(takenRow)) : h("div", { class: "empty" }, T.improve.noneTaken),
       h("h2", {}, T.improve.suspicious, h("span", { class: "n" }, insight.findings.length)),
       suspicious(insight),
     );

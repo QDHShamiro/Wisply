@@ -5,8 +5,8 @@ import { T, wordsOf } from "../text";
 import { clock, tokens, type Status } from "./agent-data";
 import { programs } from "./session-ais";
 import { question } from "./session-card";
-import { talk } from "./session-chat";
-import { agentsDo, agentsGet, asRow, can, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
+import { type Place, talk } from "./session-chat";
+import { agentsDo, agentsGet, asRow, can, current, type Item, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
 import { composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
 import { type Doing, doing, help, quoter } from "./session-keys";
@@ -42,8 +42,12 @@ const PROGRAMS = "programs";
 const NEW = "new";
 /** So many agents of one session stand below it at first. */
 const AGENTS_MAX = 8;
+/** So many talks the user left further up are kept, with what was loaded of them. */
+const PLACES_MAX = 12;
 const LISTED = /^(Task(Create|Update)|TodoWrite)$/;
 const drafts = new Map<string, Draft>();
+/** The talks the user left while reading further up, by their id. */
+const places = new Map<string, { items: Item[]; at: Place; from: number; to: number }>();
 /** Messages that went back into the input, by session, so that they do so only once. */
 const given = new Map<string, string>();
 
@@ -231,18 +235,21 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     looks = 0;
   });
 
-  /** The agents of a session, folded in when none of them works. */
+  const stays = (s: Session): boolean => s.id === open?.id() || current(s, data.now) || agentsOf(s).some(stays);
+
+  /** The agents of a session that work or just finished, and all of them once the older ones are shown. */
   const inside = (s: Session, fits: (s: Session) => boolean): HTMLElement | null => {
     const mine = agentsOf(s).filter((a) => !query || fits(a) || fits(s));
     if (!mine.length) return null;
-    const working = mine.filter(works).length;
-    const on = unfolded.get(s.id) ?? (working > 0 || mine.some((a) => waitsForYou(a) || a.id === open?.id()) || !!query);
-    const some = allOf.has(s.id) ? mine : mine.filter((a, i) => i < AGENTS_MAX || works(a) || a.id === open?.id());
+    const now = all || query ? mine : mine.filter(stays);
+    if (!now.length) return null;
+    const on = unfolded.get(s.id) ?? (mine.some(stays) || !!query);
+    const some = allOf.has(s.id) ? mine : now.filter((a, i) => i < AGENTS_MAX || works(a) || a.id === open?.id());
     const fold = () => (unfolded.set(s.id, !on), drawList());
     return h(
       "div",
       { class: "ses-inner" },
-      h("button", { type: "button", class: "ses-fold", "aria-expanded": String(on), onclick: fold }, T.sessions.agents(mine.length, working)),
+      h("button", { type: "button", class: "ses-fold", "aria-expanded": String(on), onclick: fold }, T.sessions.agents(allOf.has(s.id) ? mine.length : now.length, mine.filter(works).length)),
       ...(on ? some.map((a) => row(a, fits)) : []),
       on && some.length < mine.length ? h("button", { type: "button", class: "ses-more", onclick: () => (allOf.add(s.id), drawList()) }, T.sessions.allAgents(mine.length)) : null,
     );
@@ -277,7 +284,9 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
       const of = s.agent && s.parent !== s.id ? known.get(s.parent) : undefined;
       return !!of && (inList(of) || below(of));
     };
-    const seen = data.rows.filter((s) => !below(s) && inList(s) && deep(s));
+    const listed = data.rows.filter((s) => !below(s) && inList(s) && deep(s));
+    const seen = all || query ? listed : listed.filter((s) => (hidden && s.hidden) || stays(s));
+    const older = data.older + listed.length - seen.length;
     const groups = new Map<string, Session[]>();
     for (const s of seen) {
       const key = s.dir_short || "—";
@@ -291,7 +300,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
       ...[...groups].map(([name, rows]) => h("section", {}, h("h3", {}, name), ...rows.map((s) => row(s, fits)))),
       seen.length ? null : h("div", { class: "faint pad" }, query ? T.sessions.noMatch : data.now ? T.sessions.none : T.sessions.loading),
       covered || hidden ? h("button", { type: "button", class: "ses-more", onclick: () => { hidden = !hidden; drawList(); } }, hidden ? T.sessions.coverHidden : T.sessions.showHidden(covered)) : null,
-      data.older || all ? h("button", { type: "button", class: "ses-more", onclick: () => { all = !all; void pull(); } }, all ? T.sessions.onlyRecent : T.sessions.showOlder(data.older)) : null,
+      older || all ? h("button", { type: "button", class: "ses-more", onclick: () => { all = !all; void pull(); } }, all ? T.sessions.onlyRecent : T.sessions.showOlder(older)) : null,
     );
     list.scrollTop = at;
   };
@@ -316,7 +325,6 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
         h("h2", {}, T.sessions.welcome),
         h("p", {}, T.sessions.welcomeText),
         h("dl", {}, ...T.sessions.legend.flatMap(([tone, name, what]) => [h("dt", { class: `s-${tone}` }, h("span", { class: "ses-dot" }), name), h("dd", {}, what)])),
-        h("button", { type: "button", class: "primary", onclick: () => form(null) }, T.sessions.newSession),
       ),
     );
     drawList();
@@ -791,7 +799,6 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
       termBox.replaceChildren();
     }
     paint();
-    if (!term) log.toEnd();
     if (!term && !write.hidden) input.area.focus();
   };
 
@@ -891,7 +898,9 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
         more(),
       );
     }
+    const covered = log.el.hidden;
     log.el.hidden = !!term || diff;
+    if (covered && !log.el.hidden) log.shown();
     changed.el.hidden = !!term || !diff;
     const away = write.hidden;
     write.hidden = !canWrite() || !!term;
@@ -998,6 +1007,14 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     input.area.focus();
   });
   paint();
+  const left = places.get(s.sid);
+  if (left && !sent) {
+    ({ from, to } = left);
+    log.set(left.items, from > 0);
+    log.goTo(left.at);
+    void tasks.load(s.sid);
+  }
+  places.delete(s.sid);
   input.set(drafts.get(id) ?? NONE);
   void readSets();
   if (sent) {
@@ -1043,6 +1060,9 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
       }
     },
     close() {
+      const read = s.sid !== cleared && to >= 0 ? log.place() : null;
+      if (read) places.set(s.sid, { ...read, from, to });
+      for (const [old] of [...places].slice(0, -PLACES_MAX)) places.delete(old);
       alive = false;
       goesOn();
       stopRead();

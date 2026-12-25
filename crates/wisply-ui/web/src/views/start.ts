@@ -42,7 +42,7 @@ export async function start(view: HTMLElement): Promise<() => void> {
     const unknown = !data || (data.warn && !data.rows.length);
     const now = () => T.guide.start.now(seen.filter((s) => s.status === "running" && !s.waits).length, waiting.length);
     const text = unknown ? T.guide.start.unknown : data.partial ? T.guide.start.loading : now();
-    const shown = waiting.slice(0, NEEDS_MAX).map((s) => [s.id, s.name || s.id, s.dir_short, s.last_line]);
+    const shown = waiting.slice(0, NEEDS_MAX).map((s) => [s.id, s.name || s.id, s.dir_short, s.last_line.replace(/\*\*|`/g, "")]);
     const next = JSON.stringify([text, shown]);
     if (next === kept) return;
     kept = next;

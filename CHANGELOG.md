@@ -89,6 +89,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   shows what each one does.
 - Below each answer stands how long Claude worked and when it was finished, also in sessions without a terminal.
 - The Start page says where the things of the old window are now, and the search finds pages by what they are for.
+- Two switches in the settings: thoughts and commands stand open in every chat from the start, or folded as one line.
+
+### Changed
+
+- The list of sessions shows what works, waits for you or finished in the last 24 hours, agents for one hour. The rest is
+  behind "Show older".
+- An agent ends a day after its answer, and a finished session after `agents_end_days` like a waiting one. Each kept a
+  process and its memory until now. The talk stays, `claude attach <id>` brings it back.
+- The main colour counts for buttons, links and switches. The icons of "Work" at the side keep their blue.
 
 ### Fixed
 
@@ -121,6 +130,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The light look and the glass look are readable everywhere: menus, cards, the graph and the small texts had too little
   contrast, and menus no longer run out of the window at the side.
 - The search of the window finds words that stand in many notes, like the name of a project.
+- A chat you left while reading further up opens at the same place again. One you left at the end follows new answers.
+- The + in the button for files sits in the middle, and arrows, ticks, stars and crosses are drawn instead of typed signs.
+- Pages line up: titles, icons, side menus and tables no longer jump or get cut off in a narrow window.
+- When a cloud model refuses the memory, the page "Live" shows its message once and in words, not the raw answer.
+- Sliders, rows and cards show where the keyboard is.
 
 ## [7.0.1] - 2026-12-25
 

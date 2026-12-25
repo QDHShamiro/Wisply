@@ -1,5 +1,5 @@
 import { pathOf } from "../api";
-import { h } from "../dom";
+import { h, icon } from "../dom";
 import { T } from "../text";
 import { agentsDo } from "./session-data";
 import { isPicture, photo } from "./session-pics";
@@ -30,7 +30,7 @@ export function chip(path: string, onRemove?: () => void): HTMLElement {
   const name = nameOf(path);
   const el = h("span", { class: "ses-chip", title: path }, h("span", { class: "ellipsis" }, name));
   if (isPicture(name)) el.prepend(photo({ path }, name));
-  if (onRemove) el.append(h("button", { type: "button", "aria-label": T.sessions.removeFile(name), title: T.sessions.removeFile(name), onclick: onRemove }, "×"));
+  if (onRemove) el.append(h("button", { type: "button", "aria-label": T.sessions.removeFile(name), title: T.sessions.removeFile(name), onclick: onRemove }, icon("close")));
   return el;
 }
 

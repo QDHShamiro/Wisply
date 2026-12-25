@@ -113,6 +113,12 @@ export function setSessions(on: boolean): void {
 export const other = (s: Pick<Session, "ai">): boolean => !!s.ai && s.ai !== "claude";
 export const can = (s: Session, what: Can): boolean => s.can?.[what] ?? true;
 
+/** So long a session stands in the list after its last turn. The answer of an agent went to its session: it goes sooner. */
+const RECENT_S = 24 * 3600;
+const AGENT_RECENT_S = 3600;
+/** If the list shows it without being asked for older ones: it works, waits for the user or just finished. */
+export const current = (s: Session, now: number): boolean => s.status === "running" || s.status === "waiting" || s.waits !== "" || now - s.since < (s.agent ? AGENT_RECENT_S : RECENT_S);
+
 /** An agent that Claude started itself, as a row below its session. */
 export const asRow = (a: Helper, of: Session): Session => ({ ...of, ...a, name: a.name || a.kind, helper: true, helpers: [], agent: true, parent: of.id, waits: "", hidden: false, background: false, last_line: "", tokens: 0, context: 0, cost_est: 0, ultracode: false, can: { term: false, fork: false, ultra: false, under: false } });
 

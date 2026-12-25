@@ -14,14 +14,16 @@
 .colors .field input[type="text"] { flex: none; width: 120px; }
 :root[data-look="new"] {
   --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --work: var(--accent);
+  --work: #5b8cff;
   --know: #35d6bb;
   --care: #ffb84d;
   --setup: #b3b8cc;
   --idea: #c39bff;
   --warn: #ffb84d;
   --note: var(--know);
+  --wait: var(--warn);
   &[data-theme="light"] {
+    --work: #1f45d8;
     --know: #0a6f62;
     --care: #8a5200;
     --setup: #4d5368;
@@ -29,6 +31,7 @@
     --warn: #8a5200;
   }
   &[data-theme="glass"] {
+    --work: #c2d4ff;
     --know: #9df5e3;
     --care: #ffd899;
     --setup: #e2e5ef;
@@ -51,10 +54,10 @@
   & .row.head > :not(.grow) { flex: none; }
 
   & #side { gap: 8px; padding: 16px 12px 12px; }
-  & #nav { --area: var(--accent); gap: 1px; }
+  & #nav { --area: var(--work); gap: 1px; }
   & #nav .group:first-child { padding-top: 4px; }
   & #nav a { height: 30px; flex: none; padding: 0 8px; gap: 10px; border-radius: 6px; font-weight: 400; }
-  & #nav a svg { width: 16px; height: 16px; color: var(--area, var(--text)); }
+  & #nav a svg, & #nav a.on svg { width: 16px; height: 16px; color: var(--area); }
   & #nav a.on { font-weight: 600; color: var(--text); }
   & #nav a[data-tone="warn"]::after, & #nav a[data-tone="bad"]::after { content: ""; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--warn); }
   & #nav a[data-tone="bad"]::after { background: var(--bad); }

@@ -2,7 +2,7 @@
 //! orders right away, like T3 Code does it. `direct.json` knows them, since Claude Code only lists its own background
 //! sessions. A session moves to a background one and back for what only the screen of Claude Code can do.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -163,6 +163,11 @@ fn holders() -> Vec<Holder> {
     })
     .filter(|h| sys::alive(h.pid))
     .collect()
+}
+
+/// The talks a background process of Claude Code has open while it does nothing.
+pub fn idle() -> HashSet<String> {
+    holders().into_iter().filter(|h| h.background && !h.busy && h.waits.is_empty()).map(|h| h.sid).collect()
 }
 
 fn holder(sid: &str) -> Option<Holder> {

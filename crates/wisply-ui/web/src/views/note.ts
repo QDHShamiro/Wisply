@@ -191,7 +191,7 @@ export async function note(view: HTMLElement, spec: { id?: number; title?: strin
   };
 }
 
-/** The groups of a note as chips (× takes it out) and a field that puts it in another one. */
+/** The groups of a note as chips (a cross takes it out) and a field that puts it in another one. */
 function groupBox(n: Note): HTMLElement {
   const box = h("div", { class: "chips groups" });
   const set = async (name: string, drop: boolean) => {
@@ -209,7 +209,7 @@ function groupBox(n: Note): HTMLElement {
     mount(
       box,
       ...(n.groups ?? []).map((g) =>
-        h("span", { class: "chip" }, h("a", { href: `#/search/${enc(`group:${g}`)}` }, g), " ", h("button", { class: "ghost x", title: T.note.dropGroup(g), onclick: () => void set(g, true) }, "×")),
+        h("span", { class: "chip" }, h("a", { href: `#/search/${enc(`group:${g}`)}` }, g), " ", h("button", { class: "ghost cross x", title: T.note.dropGroup(g), "aria-label": T.note.dropGroup(g), onclick: () => void set(g, true) })),
       ),
       field,
     );

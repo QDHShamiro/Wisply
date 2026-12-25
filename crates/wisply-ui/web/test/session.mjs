@@ -12,9 +12,10 @@ export { doing } from "./src/views/session-keys";
 export { fit, next } from "./src/grip";
 export { picturesIn } from "./src/views/session-pics";
 export { question } from "./src/views/session-card";
-export { clock, did } from "./src/views/session-chat";
+export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
+export { current } from "./src/views/session-data";
 export { lines } from "./src/views/session-work";`;
 const { outputFiles } = await build({
   stdin: { contents, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" },
@@ -120,7 +121,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { choices, composer, clock, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, render, setter, slash, split, start, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -510,5 +511,25 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   assert.deepEqual(run(["you", 0], ["ai", 6, end], ["ai", 9, end], ["note", 20], ["ai", 30, end]), [6, 9, 10]);
   assert.deepEqual(run(["you", 0], ["ai", 3], ["note", 4, { text: "Stopped" }], ["you", 50], ["ai", 58, end]), [8]);
   assert.deepEqual(run(["ai", 3, end]), []);
+}
+{
+  const now = 1_000_000;
+  const row = (status, ago, more) => current({ status, since: now - ago, waits: "", agent: false, ...more }, now);
+  const HOUR = 3600;
+  assert.deepEqual([row("running", 90 * HOUR), row("waiting", 90 * HOUR), row("done", 90 * HOUR, { waits: "ask" })], [true, true, true]);
+  assert.deepEqual([row("done", 23 * HOUR), row("done", 25 * HOUR), row("error", 25 * HOUR)], [true, false, false]);
+  assert.deepEqual([row("done", HOUR / 2, { agent: true }), row("done", 2 * HOUR, { agent: true }), row("running", 2 * HOUR, { agent: true })], [true, false, true]);
+}
+{
+  const kept = new Map();
+  const before = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+  assert.deepEqual([stepsOn("commands"), stepsOn("thoughts")], [false, false]);
+  setSteps("thoughts", true);
+  assert.deepEqual([stepsOn("commands"), stepsOn("thoughts")], [false, true]);
+  setSteps("commands", true);
+  setSteps("thoughts", false);
+  assert.deepEqual([stepsOn("commands"), stepsOn("thoughts")], [true, false]);
+  globalThis.localStorage = before;
 }
 console.log("session ok");

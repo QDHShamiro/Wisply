@@ -3,7 +3,6 @@ import { T } from "../text";
 import { agentsDo, agentsGet, type Change, type Changes, type Repo, type Task } from "./session-data";
 import { isPicture, photo } from "./session-pics";
 
-const MARKS: Record<Task["state"], string> = { completed: "✓", in_progress: "▸", pending: "○" };
 
 const last = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const count = (add: number | null, del: number | null) => [add ? h("span", { class: "add" }, `+${add}`) : null, del ? h("span", { class: "del" }, `−${del}`) : null];
@@ -30,7 +29,7 @@ export function taskList(tip: string) {
       el.hidden = !now;
       if (!now) return;
       mount(label, h("b", {}, T.sessions.tasks(done, all.length)), ` ${now.name}`);
-      mount(list, ...all.map((t) => h("li", { class: t.state, title: t.about }, h("i", { "aria-label": T.sessions.taskStates[t.state] }, MARKS[t.state]), t.name)));
+      mount(list, ...all.map((t) => h("li", { class: t.state, title: t.about }, h("i", { role: "img", "aria-label": T.sessions.taskStates[t.state] }), t.name)));
     },
   };
 }
