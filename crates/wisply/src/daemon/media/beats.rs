@@ -17,6 +17,8 @@ const BPM_STEP: f64 = 0.25;
 const ROW: usize = 8;
 /// How much of the onsets has to come back beat after beat.
 const STEADY: f64 = 0.12;
+/// A smaller rise is only how a steady tone falls into the hops.
+const HEARD: f64 = 0.05;
 const LOUD: usize = 6;
 const LOUD_APART_S: f64 = 0.4;
 const LOUD_OVER: f64 = 3.0;
@@ -37,7 +39,7 @@ fn onsets(pcm: &[i16]) -> Vec<f64> {
     let (mut low, mut mid) = (0.0, 0.0);
     let mut before = [0.0f64; 3];
     let mut out = Vec::with_capacity(pcm.len() / HOP);
-    for hop in pcm.chunks_exact(HOP) {
+    for hop in pcm.as_chunks::<HOP>().0 {
         let mut power = [0.0f64; 3];
         for v in hop {
             let v = f64::from(*v) / 32768.0;
@@ -48,7 +50,8 @@ fn onsets(pcm: &[i16]) -> Vec<f64> {
             }
         }
         let now = power.map(|p| (1.0 + 1000.0 * p / HOP as f64).ln());
-        out.push(now.iter().zip(&before).map(|(a, b)| (a - b).max(0.0)).sum());
+        let rise: f64 = now.iter().zip(&before).map(|(a, b)| (a - b).max(0.0)).sum();
+        out.push(if rise < HEARD { 0.0 } else { rise });
         before = now;
     }
     // the start of the sound itself is no beat

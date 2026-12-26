@@ -339,10 +339,10 @@ pub fn sheet_for(tiles: &[DynamicImage], stamps: &[String], tokens: u32) -> RgbI
     tiled(tiles, stamps, layout(tiles.len() as u32, aspect, tokens))
 }
 
-/// A sheet whose rows belong together, so that the number of columns is given.
+/// A sheet whose rows belong together, so that the number of columns is given. No tile gets larger than its picture.
 pub fn sheet_rows(tiles: &[DynamicImage], stamps: &[String], cols: u32) -> RgbImage {
     let aspect = f64::from(tiles[0].width().max(1)) / f64::from(tiles[0].height().max(1));
-    let w = (SHEET_W / TOKEN_PX / cols.max(1)).max(1);
+    let w = (SHEET_W / TOKEN_PX / cols.max(1)).min(tiles[0].width().div_ceil(TOKEN_PX)).max(1);
     tiled(tiles, stamps, (cols, w * TOKEN_PX, lines_for(w, aspect) * TOKEN_PX))
 }
 
@@ -356,20 +356,30 @@ fn lines_for(w: u32, aspect: f64) -> u32 {
 /// How many tiles lie side by side, and the size of one.
 fn layout(n: u32, aspect: f64, tokens: u32) -> (u32, u32, u32) {
     let units = SHEET_W / TOKEN_PX;
-    let mut best: Option<((u32, u32, u32), (u32, u32, u32))> = None;
+    let most = tokens.min(SHEET_TOKENS);
+    let (mut top, mut best) = ((0, 0, 0), None);
     for cols in 1..=n.min(units / TILE_MIN) {
         for w in TILE_MIN..=units / cols {
             let (h, rows) = (lines_for(w, aspect), n.div_ceil(cols));
-            if n * w * h > tokens || rows * h > SHEET_ROWS_TALL || rows * h * cols * w > SHEET_TOKENS {
+            // the empty places of the last row are paid for too
+            if cols * rows * w * h > most || rows * h > SHEET_ROWS_TALL {
                 break;
             }
             let score = (w, u32::MAX - (cols * rows - n), cols);
-            if best.is_none_or(|(s, _)| score > s) {
-                best = Some((score, (cols, w * TOKEN_PX, h * TOKEN_PX)));
+            if score > top {
+                (top, best) = (score, Some((cols, w * TOKEN_PX, h * TOKEN_PX)));
             }
         }
     }
-    best.map_or_else(|| grid(n, aspect, SHEET_W), |(_, found)| found)
+    best.unwrap_or_else(|| smallest(n, aspect))
+}
+
+/// The cheapest layout, for more pictures than their tokens can pay.
+fn smallest(n: u32, aspect: f64) -> (u32, u32, u32) {
+    let h = lines_for(TILE_MIN, aspect);
+    let fits = (1..=n.min(SHEET_W / TOKEN_PX / TILE_MIN)).filter(|cols| n.div_ceil(*cols) * h <= SHEET_ROWS_TALL);
+    let cols = fits.min_by_key(|cols| (cols * n.div_ceil(*cols), n - cols));
+    cols.map_or_else(|| grid(n, aspect, SHEET_W), |cols| (cols, TILE_MIN * TOKEN_PX, h * TOKEN_PX))
 }
 
 fn tiled(tiles: &[DynamicImage], stamps: &[String], (cols, tw, th): (u32, u32, u32)) -> RgbImage {
@@ -540,8 +550,11 @@ mod tests {
             for n in 1..=24 {
                 for most in [600, 1200, 1500] {
                     let one = layout(n, aspect, most);
-                    assert!(one.1 % TOKEN_PX == 0 && one.2 % TOKEN_PX == 0 && one.0 <= n, "{one:?}");
-                    assert!(cost(one, n) <= most, "{n} of {aspect:.2} cost {} of {most}", cost(one, n));
+                    let whole = one.1.is_multiple_of(TOKEN_PX) && one.2.is_multiple_of(TOKEN_PX);
+                    assert!(whole && one.0 <= n, "{one:?}");
+                    // more than 12 may need more than that even with the smallest tiles
+                    let least = if n > 12 { (n + 2) * TILE_MIN * lines_for(TILE_MIN, aspect) } else { 0 };
+                    assert!(cost(one, n) <= most.max(least), "{n} of {aspect:.2} cost {} of {most}", cost(one, n));
                 }
             }
         }

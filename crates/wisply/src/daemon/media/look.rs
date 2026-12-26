@@ -1,7 +1,7 @@
 //! Judges pictures without a model: which ones show something new, which are empty or blurred, where a video cuts and
 //! where it moves fast.
 
-use image::{DynamicImage, RgbImage, imageops};
+use image::{DynamicImage, RgbImage};
 use wisply_core::Fail;
 
 use super::super::web::{FINE, fine};
@@ -138,8 +138,10 @@ pub fn cuts(looks: &[Look]) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     for (i, g) in gaps.iter().enumerate() {
         let around = gaps[i.saturating_sub(CUT_NEAR)..(i + CUT_NEAR + 1).min(gaps.len())].to_vec();
-        let stays = i == 0 || looks.get(i + 2).is_none_or(|after| gap(&looks[i], after) > CUT);
-        if *g > CUT && *g > CUT_TIMES * median(around) && stays {
+        // a flash has the same picture before and after it, seen from its start and from its end
+        let stays = looks.get(i + 2).is_none_or(|after| gap(&looks[i], after) > CUT);
+        let comes = i == 0 || gap(&looks[i - 1], &looks[i + 1]) > CUT;
+        if *g > CUT && *g > CUT_TIMES * median(around) && stays && comes {
             out.push(looks[i + 1].at);
         }
     }
@@ -277,13 +279,6 @@ impl Area {
     pub fn tag(&self) -> String {
         [self.x, self.y, self.w, self.h].map(|v| format!("{:.0}", v * 1000.0)).join("_")
     }
-
-    pub fn cut(&self, img: &RgbImage) -> RgbImage {
-        let (w, h) = (f64::from(img.width()), f64::from(img.height()));
-        let size = |len: f64, all: f64| ((len * all) as u32).max(1);
-        let (x, y) = ((self.x * w) as u32, (self.y * h) as u32);
-        imageops::crop_imm(img, x, y, size(self.w, w), size(self.h, h)).to_image()
-    }
 }
 
 #[cfg(test)]
@@ -371,8 +366,10 @@ mod tests {
     fn a_trail_shows_the_whole_way_only_when_the_background_stands_still() {
         let all: Vec<RgbImage> = (0..6).map(|i| boxed(40, 10 + i * 40)).collect();
         let shown = trail(&all.iter().collect::<Vec<_>>()).unwrap();
+        // each spot lies on the lighter squares of the grid
+        let spot = |i: u32| shown.get_pixel(30 + i * 40, 70 + i % 2 * 8)[0];
         for i in 0..5 {
-            let (first, next) = (shown.get_pixel(30 + i * 40, 70)[0], shown.get_pixel(30 + (i + 1) * 40, 70)[0]);
+            let (first, next) = (spot(i), spot(i + 1));
             assert!(first > 120 && next > first, "{first} {next}");
         }
         let still = vec![boxed(40, 10); 6];
@@ -387,7 +384,6 @@ mod tests {
         let own = Area::read("10, 80%,40,20").unwrap();
         assert_eq!(own.filter(), "crop=iw*0.4000:ih*0.2000:iw*0.1000:ih*0.8000");
         assert_eq!(own.tag(), "100_800_400_200");
-        assert_eq!(own.cut(&RgbImage::new(200, 100)).dimensions(), (80, 20));
         for bad in ["", "sky", "1,2,3", "50,50,60,10", "0,0,0,10", "-5,0,10,10"] {
             assert!(Area::read(bad).is_err(), "{bad}");
         }

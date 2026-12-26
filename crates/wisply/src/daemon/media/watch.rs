@@ -335,7 +335,7 @@ fn look(home: &Path, job: &Job, dir: &Path) -> Result<Done, Fail> {
     let (sound, sight, spots) = if live {
         let (seen, heard) = scenes::live(&all.video())?;
         let text = scenes::read_text(&seen.tiles, true);
-        (Some(heard).filter(|_| !job.frames), Ok((seen, text)), Vec::new())
+        ((!job.frames).then_some(heard), Ok((seen, text)), Vec::new())
     } else {
         read(&all, began, &mut steps)
     };
