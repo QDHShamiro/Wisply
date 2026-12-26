@@ -9,7 +9,6 @@ pub(crate) mod firefox;
 pub(crate) mod hooks;
 pub(crate) mod legacy_lock;
 mod merge;
-mod migrate;
 pub(crate) mod models;
 pub(crate) mod place;
 #[cfg(windows)]
@@ -382,26 +381,11 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
     let apps = if full { agents::found() } else { Vec::new() };
     let mut snap = backup::Snapshot::take(if full { watched(home, &apps) } else { Vec::new() });
     let mut extras = extras::Extras::default();
-    let old = wisply_proto::old_home();
-    let moved = migrate::from_old(home, &old).map_err(|e| format!("could not copy {}: {e}", old.display()))?;
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
     let browsers = crate::daemon::installed_browsers();
     println!("wisply {VERSION} set up in {}", home.display());
     if global && legacy_lock::clean(&claude_env::settings_file()).unwrap_or(false) {
         println!("the Sonnet lock is gone: /model and /effort are free again");
-    }
-    if let Some(line) = &moved {
-        println!("{line}");
-    }
-    if migrate::forward_old(home, &old, &exe).unwrap_or(false) || (moved.is_some() && old.join("bin").is_dir()) {
-        println!("{} now runs Wisply, so older hooks and sessions keep working", old.join("bin").display());
-    }
-    if migrate::link_extension(home, &old).unwrap_or(false) {
-        println!(
-            "{} now points to {}: a browser that loaded the old folder gets the new extension",
-            old.join("extension").display(),
-            home.join("extension").display()
-        );
     }
     if daemon_new && installed(home, &exe, &["stop"]).is_ok_and(|out| out.contains("stopped")) {
         println!("stopped the daemon that ran the old build, the next command starts the new one");

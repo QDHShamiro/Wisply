@@ -95,7 +95,7 @@ fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     cmd
 }
 

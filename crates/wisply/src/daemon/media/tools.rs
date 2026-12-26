@@ -450,7 +450,7 @@ fn run_tied(mut cmd: Command, limit: Duration, tie: Option<Tie<'_>>) -> Result<R
     if tie.is_some() {
         lower(&mut cmd);
     } else {
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
     }
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start {name}: {e}")))?;
     let out = child.stdout.take().map(drain);
@@ -474,7 +474,7 @@ pub fn run_merged(mut cmd: Command, limit: Duration) -> Result<Ran, Fail> {
     let failed = |e: std::io::Error| Fail::new(format!("could not start {name}: {e}"));
     let (reader, writer) = std::io::pipe().map_err(failed)?;
     cmd.stdin(Stdio::null()).stdout(writer.try_clone().map_err(failed)?).stderr(writer);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(failed)?;
     drop(cmd);
     let text = drain(reader);

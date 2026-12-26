@@ -11,6 +11,7 @@ mod filelock;
 mod forge;
 mod goalbrake;
 mod headless;
+mod hidden;
 mod hook;
 mod hookform;
 mod host;
@@ -48,7 +49,6 @@ mod statusline;
 #[cfg(windows)]
 mod testapp;
 mod update;
-mod v2;
 #[cfg(windows)]
 mod voice;
 mod waitfor;

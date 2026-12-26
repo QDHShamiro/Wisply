@@ -9,7 +9,7 @@ const QUIET: &[&str] =
     &["cd", "pushd", "export", "set", "echo", "printf", "sleep", "true", "false", ":", "for", "done"];
 /// Programs named together with their subcommand.
 const TOOLS: &[&str] =
-    &["git", "cargo", "npm", "pnpm", "yarn", "npx", "gh", "docker", "go", "dotnet", "wisply", "lighting", "kubectl"];
+    &["git", "cargo", "npm", "pnpm", "yarn", "npx", "gh", "docker", "go", "dotnet", "wisply", "kubectl"];
 /// Programs named together with the script they run.
 const RUNNERS: &[&str] = &["bash", "sh", "python", "python3", "py", "node", "pwsh", "powershell"];
 /// Flags of `git` and friends that take the next word as their value.
@@ -82,7 +82,7 @@ mod tests {
             ("sed -n '1,80p' SPEC.md", "sed"),
             ("echo start; cargo test -p wisply-squeeze 2>&1 | tail -5", "cargo test"),
             ("W=~/.wisply/bin/wisply.exe; $W todo 298", "$w"),
-            ("\"E:/Lighting/bin/lighting.exe\" recall x", "lighting recall"),
+            ("\"E:/Wisply/bin/wisply.exe\" recall x", "wisply recall"),
             ("timeout 900 bash C:/tmp/mem.sh - x", "bash mem.sh"),
             ("CARGO_BUILD_JOBS=3 python -I scripts/report.py none old", "python report.py"),
             ("gh pr checks 272 -R QDHShamiro/Wisply", "gh pr"),

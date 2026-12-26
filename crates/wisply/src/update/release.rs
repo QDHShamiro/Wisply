@@ -76,7 +76,7 @@ fn tar() -> PathBuf {
 pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     let mut cmd = Command::new(tar());
     cmd.arg("-xf").arg(archive).arg("-C").arg(into).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().map_err(|e| format!("cannot run tar ({e})"))?;
     if out.status.success() {
         Ok(())
@@ -88,7 +88,7 @@ pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
 pub fn runs_as(exe: &Path, version: &str) -> bool {
     let mut cmd = Command::new(exe);
     cmd.arg("--version").stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     cmd.output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == version)
 }
 

@@ -98,7 +98,7 @@ fn listed(root: &Path) -> Option<Vec<String>> {
     let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["ls-files", "-z", "-co", "--exclude-standard", "."]);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     out.status.success().then(|| text.split('\0').filter(|n| !n.is_empty()).map(String::from).collect())

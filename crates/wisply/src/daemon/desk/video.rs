@@ -114,7 +114,7 @@ fn window_video(
     args.extend(encode(out));
     let mut cmd = Command::new(exe);
     cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("could not start ffmpeg: {e}")))?;
     let errors = child.stderr.take().map(|mut s| {
         thread::spawn(move || {

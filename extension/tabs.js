@@ -1,5 +1,5 @@
 const GROUP = "Wisply";
-const OURS = /^(Wisply|Lighting)( #\d+)?$/;
+const OURS = /^Wisply( #\d+)?$/;
 const colors = {};
 let target = null;
 const alias = { seq: 0, fwd: {}, back: {} };

@@ -54,7 +54,7 @@ pub fn defaults() -> Map<String, Value> {
         "bye": "Okay, bin raus.",
         "stop": r"\b(ki|kai|bot)\W+(?:\w+\W+){0,2}?(raus|stopp?|verschwinde|leave)\b",
         "names": "Discord, KI",
-        "wake": r"\b(ki|kai|k\.i\.|bot|wisply|lighting)\b",
+        "wake": r"\b(ki|kai|k\.i\.|bot|wisply)\b",
         "silence_s": 20,
         "level": 0.012,
         "end_pause_s": 0.5,

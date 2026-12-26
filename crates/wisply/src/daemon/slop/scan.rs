@@ -106,7 +106,7 @@ fn git_files(root: &Path) -> Option<Vec<String>> {
         .args(["ls-files", "-z", "-co", "--exclude-standard"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().ok().filter(|o| o.status.success())?;
     let names: Vec<String> =
         String::from_utf8_lossy(&out.stdout).split('\0').filter(|n| !n.is_empty()).map(String::from).collect();

@@ -1,11 +1,10 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{self, Command, Stdio};
+use std::process;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::v2;
 use serde_json::{Value, json};
 use wisply_proto::{Conn, Link};
 
@@ -82,13 +81,7 @@ fn connect(home: &Path) -> Option<Link> {
 fn start_daemon(home: &Path) {
     if home.join(crate::daemon::MARKER).is_file() {
         crate::client::start(home);
-        return;
     }
-    let Some(exe) = v2::client_exe() else { return };
-    let mut cmd = Command::new(exe);
-    cmd.arg("ping").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    v2::hide(&mut cmd);
-    let _ = cmd.status();
 }
 
 fn read_native(input: &mut impl Read) -> Option<Vec<u8>> {

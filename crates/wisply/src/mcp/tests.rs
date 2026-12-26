@@ -52,7 +52,7 @@ fn commands_that_run_alone_stop_at_the_first_error() {
 }
 
 #[test]
-fn a_missing_daemon_is_started_once_and_only_an_old_home_goes_to_the_old_client() {
+fn a_missing_daemon_is_started_once_and_a_home_without_setup_is_left_alone() {
     let (short, long) = (Duration::from_millis(60), Duration::from_secs(5));
     let (mut tries, mut starts) = (0, 0);
     let got = reach(
@@ -68,7 +68,7 @@ fn a_missing_daemon_is_started_once_and_only_an_old_home_goes_to_the_old_client(
     assert!(matches!(got, Got::Bytes(ref b) if b == b"0\0\0ok"));
     assert_eq!((tries, starts), (4, 1));
     let mut starts = 0;
-    assert!(matches!(reach(|| Err(Conn::Missing), false, || starts += 1, short, short), Got::Old));
+    assert!(matches!(reach(|| Err(Conn::Missing), false, || starts += 1, short, short), Got::NotSetUp));
     assert_eq!(starts, 0);
     let at = Instant::now();
     assert!(matches!(reach(|| Err(Conn::Missing), true, || starts += 1, long, short), Got::Down));
@@ -84,7 +84,6 @@ fn commands_go_to_the_daemon_as_words() {
     assert_eq!(secret, None);
     assert_eq!(said(&res), ("ok", false));
     assert_eq!(run("wisply click \"Sign in\"").1, ["click", "Sign in"]);
-    assert_eq!(run("lighting click \"Sign in\"").1, ["click", "Sign in"]);
 }
 
 #[test]
