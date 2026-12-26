@@ -7,9 +7,10 @@ use image::DynamicImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 
-use super::super::web::sheet;
-use super::scenes;
+use super::super::web::sheet_for;
+use super::scan::Video;
 use super::watch::{Job, Kind};
+use super::{page, scenes};
 
 fn jpeg(img: &DynamicImage, q: u8) -> Vec<u8> {
     let mut buf = Cursor::new(Vec::new());
@@ -33,22 +34,8 @@ fn tokens(img: &DynamicImage) -> u32 {
 }
 
 fn job(path: &Path) -> Job {
-    Job {
-        kind: Kind::File(path.to_path_buf()),
-        key: path.display().to_string(),
-        lo: None,
-        hi: None,
-        at: Vec::new(),
-        full: false,
-        text: false,
-        lang: None,
-        local: false,
-        local_audio: false,
-        count: Some(12),
-        question: None,
-        fps: None,
-        frames: true,
-    }
+    let key = path.display().to_string();
+    Job { count: Some(12), frames: true, ..Job::of(Kind::File(path.to_path_buf()), key) }
 }
 
 #[test]
@@ -69,11 +56,12 @@ fn measure() {
         fs::create_dir_all(&dir).unwrap();
         let j = job(&clip);
         let t0 = Instant::now();
-        let meta = scenes::meta_of(&home, &j, &dir).unwrap();
-        let scenes::Seen { tiles, readable, how, .. } = scenes::pictures(&home, &j, &meta, &dir, 0.0, None).unwrap();
+        let meta = page::meta_of(&home, &j, &dir).unwrap();
+        let v = Video { home: &home, job: &j, meta: &meta, dir: &dir };
+        let scenes::Seen { tiles, stamps, tokens: most, readable, how, .. } =
+            scenes::pictures(&v, 0.0, None, &[]).unwrap();
         let imgs: Vec<DynamicImage> = tiles.iter().map(|(_, i)| DynamicImage::ImageRgb8(i.clone())).collect();
-        let stamps: Vec<String> = tiles.iter().map(|(t, _)| super::tools::clock(*t)).collect();
-        let sh = DynamicImage::ImageRgb8(sheet(&imgs, &stamps));
+        let sh = DynamicImage::ImageRgb8(sheet_for(&imgs, &stamps, most));
         let fit = old_fit(&sh, 1024);
         let bytes = jpeg(&fit, 70);
         let secs = t0.elapsed().as_secs_f64();
@@ -83,7 +71,7 @@ fn measure() {
         let chars: usize = text.iter().map(String::len).sum();
         fs::write(out.join(format!("{name}.jpg")), &bytes).unwrap();
         println!(
-            "CASE {name} how={how} tiles={} sheet={}x{} tokens={} bytes={} secs={secs:.2} ocr_secs={ocr:.2} ocr_chars={chars}",
+            "CASE {name} how={how:?} tiles={} sheet={}x{} tokens={} bytes={} secs={secs:.2} ocr_secs={ocr:.2} ocr_chars={chars}",
             tiles.len(),
             fit.width(),
             fit.height(),

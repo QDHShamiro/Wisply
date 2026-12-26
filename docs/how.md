@@ -67,8 +67,14 @@ background, `wisply config archive off` stops keeping).
   <br><sub><code>wisply frames e1</code> on a 5-second CC0 clip: 6 moments in one image, ~518 tokens, 0.9 s.</sub>
 </p>
 
-`watch <link|file>` gives an overview of any video (chapters, speech, screen text, scenes), `frames e40` turns a
-video on the page into one contact sheet, `listen` returns only the speech, `shot e57` looks at one image.
+`watch <link|file>` shows a video to the AI that asked: 6 to 12 scenes in one image, each with its time and the sentence
+spoken there. With a question only the spots that speak of it come back. It goes from coarse to fine: `--at 1:23` is one
+frame large, `--region` a small part of it sharp, `--slow` one motion in 12 steps, `--compare` a rebuild under its
+original. No other model describes the pictures; Gemini opens a YouTube link only when it cannot be loaded here, and the
+answer says so.
+
+`frames e40` turns a video on the page into one contact sheet, `listen` returns only the speech, `shot e57` looks at one
+image.
 
 Pictures are sized to the model's 28 px token grid, so no token is spent on a sliver of a tile. Scenes that look the
 same are left out: a screen recording that shows four different things gives four tiles, not twelve.

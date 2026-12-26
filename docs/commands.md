@@ -47,7 +47,7 @@
 | Data | `table e8` · `fetch /api/me --pick login` (with your cookies) · `js` · `net [n] [-f word]` (the JSON the page loaded) · `console` (page errors) · `downloads` · `pdf --out page.pdf` · `cookies [--values]` · `storage` |
 | Tabs | `tabs` · `tab t3` · `close` · `back` · `forward` · `reload` · `dialog accept\|dismiss` · `dismiss` (cookie banners) · `viewport 390x844` |
 | Clean up | `done` · `keep [t3\|w2]` · `config cleanup off` · `config window off` (tabs in your window) · `config focus away` (may take the front when you are away) |
-| Video | `watch <link\|file\|e40>` · `watch <link> <link> "question"` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--text` · `--full` · `listen` · `frames e40 [--scenes] [--live]` |
+| Video | `watch <link\|file\|e40>` · `watch <link> <link> "question"` · `watch ... --from 4:05 --to 6:00` · `--at 1:23,2:45` · `--at 1:23 --slow` · `--region bottom-left` · `--text` · `--full` · `watch <link> mine.mp4 --compare` · `listen` · `frames e40 [--scenes] [--live]` |
 | Images | `snap --media` · `shot e57` · `read <image url>` |
 
 **Desktop** (Windows, macOS, Linux)

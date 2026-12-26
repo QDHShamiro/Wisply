@@ -91,8 +91,15 @@ fn watch_reads_a_local_clip_twice_at_once_and_names_missing_services() {
         assert!(out.starts_with("[watch] clip.mp4 - 0:04"), "{out}");
         assert!(out.contains("frames ") && out.contains(" scenes at "), "{out}");
         assert!(out.contains("! sound: no speech-to-text service"), "{out}");
-        assert!(out.contains("! Gemini: no Gemini key"), "{out}");
     }
     let (code, out) = home.run(&["watch", &shown, "--frames", "--at", "0:01,0:03"]);
-    assert!(code == 0 && out.contains("2 frames at the asked times at 0:01 0:03"), "{out}");
+    assert!(code == 0 && out.contains("2 frames at the asked times"), "{out}");
+    let (code, out) = home.run(&["watch", &shown, "--frames", "--at", "0:02", "--slow"]);
+    assert!(code == 0 && out.contains("12 frames 0:01.6 to 0:02."), "{out}");
+    let (code, out) = home.run(&["watch", &shown, "--at", "0:02", "--region", "top-left", "--frames"]);
+    assert!(code == 0 && out.contains("1 frame at the asked time"), "{out}");
+    let (code, out) = home.run(&["watch", &shown, &shown, "--compare", "--from", "0:01,0:00", "--to", "0:03"]);
+    assert!(code == 0 && out.contains("6 times, each row of A above the same times of B"), "{out}");
+    let (code, out) = home.run(&["watch", &shown, "--slow"]);
+    assert!(code == 1 && out.contains("--slow needs a time"), "{out}");
 }

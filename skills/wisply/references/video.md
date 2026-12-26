@@ -1,12 +1,15 @@
 # Wisply: video, sound and screen clips
 
 ## Watch a video
-- `watch <link|file|e40>` answers in one call: title, length, chapters, 12 scenes in one image (`frames <path>`, open it with your file-read tool), the text on screen and the speech as a skim with times.
-- Then zoom: `--from 4:05 --to 6:00` (denser frames, all speech of that part), `--at 1:23,2:45` (those frames large enough to read code), `--text` (screen text from the real frames), `--full` (all speech).
-- With a question (`watch <link> "what does it cost?"`) only the answer comes back: from the captions when they are enough (the header says so), else from the video itself. `--text` always looks at the picture.
+- `watch <link|file|e40>` answers in one call: title, length, chapters, 6 to 12 scenes in one image and one sentence for each. You look at the image yourself; in a shell open it with your file-read tool (`frames <path>`).
+- With a question (`watch <link> "what does it cost?"`) you get the spots that speak of it, with their pictures. When nothing is said about it, the overview comes instead.
+- Then zoom: `--from 4:05 --to 6:00` (more pictures, all speech of that part), `--at 1:23,2:45` (those frames large enough to read), `--at 1:23 --region bottom-left` (only that area, sharp, with its text; also `hotbar`, `crosshair`, `center` or `10,80,40,20` in percent), `--at 1:23 --slow` (12 frames of 1.2 s, the last one shows the whole way of what moves), `--text` (screen text of the scenes), `--full` (all speech), `--fps 2` (a steady rate, up to 24 frames).
+- `closer:` at the end names the spots that are watched or move most.
+- `watch <link> mine.mp4 --compare --from 7:19,0:00 --to 7:30` puts the same moments of two videos under each other.
 - Several videos in one call run side by side: `watch <link> <link> <file> "question"`. Each has its own answer or its own error.
-- `config audio local` keeps the sound here. A question about a YouTube link may still be answered by Gemini, which gets the link and nothing else, and so may an overview when the video cannot be loaded (YouTube wants a login, yt-dlp fails); `--local` rules that out too.
-- Words and answers are kept for 7 days, videos and pictures for 24 h. Tutorials: read the chapters and the skim first, then `--at` the moments with code or settings.
+- Without captions the pictures come first, and the same command a minute later has the words.
+- `config audio local` keeps the sound here. When a YouTube video cannot be loaded (a login is wanted, yt-dlp fails), Gemini opens the link by itself and the answer says so; `--local` rules that out.
+- What was loaded is kept for 7 days, up to 5 GB.
 - `pupil watch <YouTube link>` has Gemini watch the whole video and write it down as text, no image to read: every step with its time, keys, menu path and code (`--mode steps`, the default), the gist (`--mode summary`) or both (`--mode full`), plus the notable sounds. `--focus "words"` narrows it, `--start 4:05 --end 6:00` watches one part. Needs a free key in `GEMINI_API_KEY`; takes seconds to a few minutes, the answer is kept. `pupil info <link>` and `pupil captions <link>` read title, chapters and captions without Gemini.
 
 ## Listen: what a video says
