@@ -1,4 +1,4 @@
-:root[data-look="new"] {
+:root[data-theme] {
   & #nav { position: relative; isolation: isolate; }
   & #nav a.on { background: none; box-shadow: none; }
   & #nav .nav-mark { position: absolute; z-index: -1; top: 0; left: 0; right: 0; border-radius: 6px; background: color-mix(in srgb, var(--area, var(--text)) 15%, transparent); }
@@ -28,14 +28,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(:root[data-look="new"]) button { transition: background 0.12s var(--ease), border-color 0.12s var(--ease), scale 0.1s var(--ease); }
-  :root[data-look="new"] button:active:not(:disabled, :focus-visible, .ses-row, .labels button) { scale: 0.97; }
-  :root[data-look="new"] #nav .nav-mark.slide { transition: transform 0.22s var(--ease), background 0.22s var(--ease); }
-  :root[data-look="new"] .page > *::before { transition: opacity 0.15s var(--ease); }
-  :root[data-look="new"] .view-box.arrive:has(> .page:not(.wide, .ag-page, .enter)) { overflow-x: clip; animation: arrive 0.2s var(--ease); }
+  :where(:root[data-theme]) button { transition: background 0.12s var(--ease), border-color 0.12s var(--ease), scale 0.1s var(--ease); }
+  :root[data-theme] button:active:not(:disabled, :focus-visible, .ses-row, .labels button) { scale: 0.97; }
+  :root[data-theme] #nav .nav-mark.slide { transition: transform 0.22s var(--ease), background 0.22s var(--ease); }
+  :root[data-theme] .page > *::before { transition: opacity 0.15s var(--ease); }
+  :root[data-theme] .view-box.arrive:has(> .page:not(.wide, .ag-page, .enter)) { overflow-x: clip; animation: arrive 0.2s var(--ease); }
 
   /* Only what a click opens moves. Work with the keyboard stays instant. */
-  :root[data-look="new"][data-by="pointer"] {
+  :root[data-theme][data-by="pointer"] {
     & .pick ul { transform-origin: 100% 0; }
     & .ses-sets .pick ul { transform-origin: 0 100%; }
     & .ses-field .pick ul { transform-origin: 0 0; }

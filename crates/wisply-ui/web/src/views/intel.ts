@@ -112,7 +112,7 @@ export async function intel(view: HTMLElement): Promise<() => void> {
     localStorage.setItem(RANGE_KEY, r);
     void load();
   };
-  mount(view, h("div", { class: "page intel" }, h("div", { class: "row head" }, heading("intelligence", T.intel.title, T.intel.sub)), top, h("div", { class: "row head intel-old" }, h("div", { class: "grow" }, h("h2", {}, T.intel.old), h("div", { class: "sub" }, T.intel.oldSub)), seg), body));
+  mount(view, h("div", { class: "page intel" }, h("div", { class: "row head" }, heading("intelligence")), top, h("div", { class: "row head intel-old" }, h("div", { class: "grow" }, h("h2", {}, T.intel.old), h("div", { class: "sub" }, T.intel.oldSub)), seg), body));
   const stop = smart(top);
   await load();
   return () => {

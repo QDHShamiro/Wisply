@@ -1,7 +1,7 @@
 import { board, call, plain, type TokenData } from "../api";
 import { h, mount, pick } from "../dom";
 import { heading, partTabs } from "../guide";
-import { askTheme, newLook, setLook, type Theme, THEMES } from "../look";
+import { askTheme, type Theme, THEMES } from "../look";
 import { colorRow } from "./color";
 import { setSteps, stepsOn, type Steps } from "./session-chat";
 import { sessionsOn, setSessions } from "./session-data";
@@ -243,7 +243,7 @@ export async function tokens(view: HTMLElement): Promise<void> {
       h("p", { class: "footnote" }, T.tokens.how(d.page.toLocaleString("en-US"), d.screenshot.toLocaleString("en-US"), d.video.toLocaleString("en-US"))),
     );
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("tokens", T.tokens.title, T.tokens.sub), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-left:auto" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("tokens"), h("div", { style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-left:auto" }, seg, by)), body, h("p", { class: "footnote" }, h("a", { href: "#/headroom", class: "link" }, T.tokens.headroom))));
   await draw();
 }
 
@@ -255,7 +255,7 @@ export async function learned(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      heading("learned", T.learned.title, T.learned.sub),
+      heading("learned"),
       partTabs("learned"),
       h(
         "div",
@@ -293,18 +293,6 @@ function themeRow(): HTMLElement {
   const now = document.documentElement.dataset.theme ?? "";
   const names = THEMES.map((t) => ({ value: t, label: T.theme[t] }));
   return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.theme), h("div", { class: "help" }, T.settings.themeHelp)), pick(names, now, (t) => askTheme(t as Theme)));
-}
-
-let switched = false;
-function lookRow(): HTMLElement {
-  const box = h("input", { type: "checkbox", checked: newLook(), "aria-label": T.settings.look, onchange: () => {
-    switched = true;
-    setLook(box.checked);
-  } });
-  // The switch draws the page anew: the new one takes the focus, once it is in the page.
-  if (switched) queueMicrotask(() => box.focus());
-  switched = false;
-  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.look), h("div", { class: "help" }, T.settings.lookHelp)), box);
 }
 
 const TITLE_PX = 100;
@@ -347,8 +335,7 @@ function sections(parts: [string, (Node | undefined)[]][]): [HTMLElement, () => 
   return [h("div", { class: "set" }, h("nav", { class: "set-nav", "aria-label": T.settings.sections }, links), h("div", { class: "set-body" }, bodies)), () => off.abort()];
 }
 
-export async function settings(view: HTMLElement): Promise<void | (() => void)> {
-  const fresh = newLook();
+export async function settings(view: HTMLElement): Promise<() => void> {
   const cfg = await board<Record<string, unknown>>("settings");
   const row = (f: Field) => {
     const v = cfg[f.key];
@@ -367,8 +354,8 @@ export async function settings(view: HTMLElement): Promise<void | (() => void)> 
         say((e as Error).message, false);
       }
     };
-    const help = (fresh && T.guide.settings.help[f.key]) || T.settings.help[f.key];
-    const head = h("div", { class: "grow", title: fresh ? `wisply config ${f.key}` : undefined }, h("div", {}, T.settings.labels[f.key] ?? f.key), help ? h("div", { class: "help" }, help) : null, f.key === "agents_notify" && cfg.notify_muted ? h("div", { class: "help warn" }, T.settings.muted) : null, fresh ? null : h("div", { class: "key" }, f.key));
+    const help = T.guide.settings.help[f.key] || T.settings.help[f.key];
+    const head = h("div", { class: "grow", title: `wisply config ${f.key}` }, h("div", {}, T.settings.labels[f.key] ?? f.key), help ? h("div", { class: "help" }, help) : null, f.key === "agents_notify" && cfg.notify_muted ? h("div", { class: "help warn" }, T.settings.muted) : null);
     if (f.kind === "bool") {
       const box = h("input", { type: "checkbox", checked: v === true, "aria-label": T.settings.labels[f.key] ?? f.key, onchange: (e: Event) => void set((e.target as HTMLInputElement).checked ? "on" : "off") });
       return h("div", { class: "setting" }, h("div", { class: "grow" }, head, state), box);
@@ -406,11 +393,10 @@ export async function settings(view: HTMLElement): Promise<void | (() => void)> 
         : null;
     return h("div", { class: "setting stack" }, head, h("div", { class: "field" }, input, browse), state);
   };
-  const page = (...parts: Node[]) => mount(view, h("div", { class: "page" }, heading("settings", T.settings.title, T.settings.sub), ...parts));
-  if (!fresh) return page(h("div", { class: "list" }, lookRow(), colorRow(), sessionsRow(), stepsRow("thoughts"), stepsRow("commands"), FIELDS.map(row)));
+  const page = (...parts: Node[]) => mount(view, h("div", { class: "page" }, heading("settings"), ...parts));
   const rows = (keys: string[]) => keys.flatMap((k) => FIELDS.filter((f) => f.key === k)).map(row);
   const [body, stop] = sections([
-    ["look", [themeRow(), colorRow(), lookRow()]],
+    ["look", [themeRow(), colorRow()]],
     ["agents", [sessionsRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_notify", "news"])]],
     ...SECTIONS.map(([group, keys]): [string, Node[]] => [group, rows(keys)]),
   ]);

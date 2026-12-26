@@ -36,7 +36,7 @@ export async function blind(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      heading("blind", T.blind.title, T.blind.sub),
+      heading("blind"),
       partTabs("blind"),
       first
         ? h(

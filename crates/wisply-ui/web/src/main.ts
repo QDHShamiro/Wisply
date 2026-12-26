@@ -4,14 +4,14 @@ import { enc, every, go, h, icon, mount } from "./dom";
 import { grip } from "./grip";
 import { about, areaOf, entryOf, heading, hrefOf, PAGES, PARTS, type PageName } from "./guide";
 import { hashParts } from "./hash";
-import { askTheme, fade, newLook, setLook, type Theme, THEMES } from "./look";
+import { askTheme, fade, type Theme, THEMES } from "./look";
 import { T } from "./text";
 import { agents } from "./views/agents";
 import { blind } from "./views/blind";
 import { headroom } from "./views/headroom";
 import { home } from "./views/home";
 import { improve } from "./views/improve";
-import { badgeOf, findPrompt, groupLinks } from "./views/insight-logic";
+import { badgeOf, groupLinks } from "./views/insight-logic";
 import { news } from "./views/news";
 import { intel } from "./views/intel";
 import { list, type ListTab, TABS } from "./views/list";
@@ -32,7 +32,6 @@ let theme: Theme = THEMES.find((t) => t === localStorage.getItem(THEME_KEY)) ?? 
 const root = document.documentElement;
 root.dataset.theme = theme;
 apply();
-setLook(newLook());
 void call(["theme", theme]);
 const side = document.getElementById("side") as HTMLElement;
 const view = document.getElementById("view") as HTMLElement;
@@ -51,27 +50,24 @@ const nav = h("nav", { id: "nav" });
 const marker = h("i", { class: "nav-mark", "aria-hidden": "true", hidden: true });
 const badges = new Map<string, HTMLElement>();
 function drawNav(): void {
-  const fresh = newLook();
   mount(
     nav,
-    fresh ? h("a", { href: "#/", title: `${T.guide.start.name}\n${T.guide.start.what}` }, icon("start"), h("span", {}, T.guide.start.name)) : null,
+    h("a", { href: "#/", title: `${T.guide.start.name}\n${T.guide.start.what}` }, icon("start"), h("span", {}, T.guide.start.name)),
     ...groupLinks(links()).flatMap((g) => [
       h("div", { class: "group" }, T.groups[g.title as keyof typeof T.groups] ?? g.title),
       ...g.links.map(([href, name, text]) => {
         const badge = h("em", { class: "badge", hidden: "" });
         badges.set(name, badge);
-        return h("a", { href, title: fresh ? `${text}\n${about(name as PageName).what}` : text, "data-area": areaOf(name) }, icon(name), h("span", {}, text), badge);
+        return h("a", { href, title: `${text}\n${about(name as PageName).what}`, "data-area": areaOf(name) }, icon(name), h("span", {}, text), badge);
       }),
     ]),
-    fresh ? marker : null,
+    marker,
   );
 }
 drawNav();
 new ResizeObserver(() => place(false)).observe(nav);
 const nowBox = h("div", { id: "now" });
-const light = h("div", { id: "light" });
 const actions = h("div", { id: "actions" });
-let sideData: Side | null = null;
 const FIND_MS = 250;
 let finding = 0;
 /** While typing the results take the place of the ones before, so that Back leaves the search at once. */
@@ -135,7 +131,6 @@ mount(
   nav,
   nowBox,
   actions,
-  light,
   h("div", { class: "foot" }, status, themes),
   grip(side, { key: "side", label: T.sideWidth, min: 180, max: 420, rest: 600, icons: 64 }),
 );
@@ -173,11 +168,11 @@ function slideTab(before: Element | undefined, now: Element): void {
 }
 
 function lit(href: string, hash: string): boolean {
-  if (href === "#/") return hash === "#/" || (!newLook() && hash.startsWith("#/l/"));
+  if (href === "#/") return hash === href;
   if (href === "#/l/open") return hash.startsWith("#/l/");
   if (href === "#/projects") return hash === href || hash.startsWith("#/p/");
   if (href === "#/tokens" && hash.startsWith("#/headroom")) return true;
-  if (href === "#/improve" && newLook()) return PARTS.some((n) => hash.startsWith(hrefOf(n)));
+  if (href === "#/improve") return PARTS.some((n) => hash.startsWith(hrefOf(n)));
   return hash.startsWith(href);
 }
 
@@ -228,8 +223,8 @@ async function route(): Promise<void> {
   const mine = ++turn;
   const parts = hashParts(hash);
   const spot = parts.slice(0, NEEDS_ARG.has(parts[0]) ? 2 : 1).join("/");
-  const same = spot === at || [spot, at].every((s) => newLook() && PARTS.some((n) => n === s));
-  const soft = newLook() && !still.matches && root.dataset.by === "pointer";
+  const same = spot === at || [spot, at].every((s) => PARTS.some((n) => n === s));
+  const soft = !still.matches && root.dataset.by === "pointer";
   at = spot;
   cleanup();
   cleanup = () => {};
@@ -249,11 +244,11 @@ async function route(): Promise<void> {
   if (key !== "search" && document.activeElement !== find) find.value = "";
   const name = PAGES.find((n) => n === (key === "l" ? "todos" : key === "p" ? "projects" : key));
   const slow = window.setTimeout(() => {
-    if (mine === turn && name && !box.hasChildNodes()) mount(box, h("div", { class: "page" }, h("div", { class: "row head" }, heading(name, T.nav[name], "")), h("p", { class: "muted", role: "status" }, T.sessions.loading)));
+    if (mine === turn && name && !box.hasChildNodes()) mount(box, h("div", { class: "page" }, h("div", { class: "row head" }, heading(name)), h("p", { class: "muted", role: "status" }, T.sessions.loading)));
   }, SLOW_MS);
   try {
     const page = VIEWS[key] && (parts[1] || !NEEDS_ARG.has(key)) ? VIEWS[key] : null;
-    const done = page ? await page(box, parts) : newLook() && !key ? await start(box) : await list(box, listTab(key === "l" ? parts[1] : undefined));
+    const done = page ? await page(box, parts) : !key ? await start(box) : await list(box, listTab(key === "l" ? parts[1] : undefined));
     if (mine === turn && done) cleanup = done;
     else if (done) done();
   } catch (e) {
@@ -281,11 +276,10 @@ async function pulse(): Promise<void> {
   status.title = [...status.children].map((x) => x.textContent).join("\n");
 }
 
-const rememberText = () => (newLook() ? T.guide.remember : T.side.remember);
 const remember = h("input", {
   type: "text",
   title: T.guide.rememberHelp,
-  placeholder: rememberText(),
+  placeholder: T.guide.remember,
   onkeydown: async (e: Event) => {
     const k = e as KeyboardEvent;
     const input = k.target as HTMLInputElement;
@@ -293,30 +287,20 @@ const remember = h("input", {
     if (k.key !== "Enter" || !text) return;
     input.value = "";
     input.placeholder = await plain("remember", text).then(() => T.side.remembered).catch((x: Error) => x.message);
-    window.setTimeout(() => (input.placeholder = rememberText()), 2500);
+    window.setTimeout(() => (input.placeholder = T.guide.remember), 2500);
   },
 });
-const finder = h("button", {
+const resumer = h("button", {
   type: "button",
+  hidden: true,
   onclick: async () => {
-    const ok = await navigator.clipboard.writeText(findPrompt()).then(() => true, () => false);
-    finder.textContent = ok ? T.side.findDone : T.side.findFail;
-    window.setTimeout(() => (finder.textContent = T.side.find), 2500);
-    go("#/improve");
-  },
-}, T.side.find);
-const pauser = h("button", {
-  type: "button",
-  onclick: async () => {
-    const next = sideData?.memory === false ? "on" : "off";
-    await plain("config", "memory", next).catch(() => "");
+    await plain("config", "memory", "on").catch(() => "");
     void sidebar();
   },
-});
-mount(actions, h("div", { class: "group" }, T.side.actions), finder, remember, pauser);
+}, T.side.resume);
+mount(actions, remember, resumer);
 
 function drawSide(data: Side | null): void {
-  sideData = data;
   for (const [name, el] of badges) {
     const n = badgeOf(name, data);
     el.textContent = String(n);
@@ -324,12 +308,10 @@ function drawSide(data: Side | null): void {
   }
   if (!data) {
     mount(nowBox);
-    mount(light);
     return;
   }
-  actions.dataset.memory = String(data.memory);
+  resumer.hidden = data.memory;
   nav.querySelector<HTMLElement>(`a[href="${hrefOf(entryOf("speed"))}"]`)?.setAttribute("data-tone", data.light.tone);
-  pauser.textContent = data.memory ? T.side.pause : T.side.resume;
   mount(
     nowBox,
     h("div", { class: "group" }, T.side.live),
@@ -338,7 +320,6 @@ function drawSide(data: Side | null): void {
       : [h("div", { class: "faint idle" }, T.side.idle)]),
     data.working > data.live.length ? h("div", { class: "faint idle" }, T.side.working(data.working)) : null,
   );
-  mount(light, h("a", { href: "#/speed", class: `lamp ${data.light.tone}`, title: T.side.lightNote(data.light.err_pct, data.light.avg_ms, data.light.runs) }, h("span", { class: "dot" }), h("span", {}, T.side.light[data.light.tone])));
 }
 
 async function sidebar(): Promise<void> {
@@ -349,12 +330,6 @@ window.addEventListener("hashchange", () => void route());
 const away = () => document.documentElement.classList.toggle("away", !document.hasFocus());
 for (const e of ["focus", "blur"]) window.addEventListener(e, away);
 away();
-window.addEventListener("look", () => {
-  remember.placeholder = rememberText();
-  drawNav();
-  drawSide(sideData);
-  void route();
-});
 void route();
 void pulse();
 void sidebar();

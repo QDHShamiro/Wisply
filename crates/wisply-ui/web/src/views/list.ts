@@ -281,7 +281,7 @@ function watch(c: Ctx, drawer: HTMLElement): () => void {
 function header(c: Ctx, p: Parts, scope: string): HTMLElement {
   const add = h("button", { class: "primary", onclick: () => mount(p.extra, addForm(c, scope, () => mount(p.extra))) }, T.list.add);
   if (scope) return h("div", { class: "row end" }, add);
-  return h("div", { class: "row head" }, heading("todos", T.list.title, T.list.sub), add);
+  return h("div", { class: "row head" }, heading("todos"), add);
 }
 
 export async function list(view: HTMLElement, tab: ListTab, scope = ""): Promise<() => void> {

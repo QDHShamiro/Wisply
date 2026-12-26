@@ -151,7 +151,7 @@ body:not(.phone) #view:has(.page:not(.wide)) { scrollbar-gutter: stable; }
 /* The pages come first: of the sessions only as many as fit whole, the rest wraps into a column out of sight. */
 #now { flex: 0 1000 auto; flex-wrap: wrap; min-height: 0; overflow: hidden; }
 #now > * { flex: none; width: 100%; }
-#now .group, #actions .group { padding: 0 8px 2px; }
+#now .group { padding: 0 8px 2px; }
 #now .run { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; color: var(--muted); font-size: 12.5px; }
 #now .run:hover { background: var(--raise); color: var(--text); }
 #now .run span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
@@ -160,12 +160,6 @@ body:not(.phone) #view:has(.page:not(.wide)) { scrollbar-gutter: stable; }
 #now .idle { padding: 0 8px; font-size: 12.5px; }
 #actions button { text-align: left; font-size: 12.5px; padding: 4px 10px; }
 #actions input { width: 100%; font-size: 12.5px; padding: 4px 10px; }
-#light .lamp { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
-#light .lamp:hover { background: var(--raise); color: var(--text); }
-#light .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
-#light .good .dot { background: var(--good); }
-#light .warn .dot { background: var(--warn, #d9a400); }
-#light .bad .dot { background: var(--bad); }
 .link { color: var(--accent); }
 #status { display: flex; flex-flow: row wrap; gap: 2px 12px; padding: 10px 8px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
 #status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); margin-right: 8px; }
@@ -260,10 +254,6 @@ h2 .n { color: var(--faint); font-family: var(--mono); font-weight: 400; margin-
 .head input[type="search"] { width: 220px; padding-block: 5px; }
 .row.head { flex-wrap: wrap; }
 .row.head > .grow { flex-basis: 360px; }
-:root[data-look="new"] .page .title { align-items: flex-start; }
-:root[data-look="new"] .set-body h2 { padding-inline: 8px; }
-:root[data-look="new"] .set .set-body section:first-child h2 { margin-top: 7px; }
-:root[data-look="new"] h2 + .empty { padding-block: 4px 0; }
 .seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 7px; color: var(--muted); }
 .seg button:hover { background: var(--raise); color: var(--text); }
@@ -419,11 +409,10 @@ button.cross::after { rotate: -45deg; }
 .blind-img { max-width: 100%; display: block; }
 .out { white-space: pre-wrap; font-family: var(--mono); font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .setting { display: flex; align-items: center; gap: 16px; padding: 12px 8px; border-bottom: 1px solid var(--line); }
-.setting .key { font-family: var(--mono); font-size: 12px; color: var(--faint); }
 
 /* In a low window the list of pages comes first, the shortcuts and details give way. */
 @media (max-height: 960px) { #actions { display: none; } }
-@media (max-height: 815px) { #now, #light, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
+@media (max-height: 815px) { #now, #status span:not(:first-child) { display: none; } #nav a { height: 26px; } .group { padding-top: 3px; } }
 @media (max-width: 860px) {
   #app { grid-template-columns: 64px minmax(0, 1fr); }
   #side > .grip { display: none; }
@@ -434,7 +423,7 @@ button.cross::after { rotate: -45deg; }
 }
 
 @container side (max-width: 120px) {
-  .brand span, #nav a span, .search, #status, #now, #actions, #light, .group, .badge { display: none; }
+  .brand span, #nav a span, .search, #status, #now, #actions, .group, .badge { display: none; }
   #nav a { justify-content: center; padding: 0; }
   .foot, .themes { flex-direction: column; }
 }

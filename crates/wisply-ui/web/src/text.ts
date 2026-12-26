@@ -35,15 +35,8 @@ export const T = {
     live: "Now",
     idle: "Nothing is running",
     working: (n: number) => (n === 1 ? "1 session working" : `${n} sessions working`),
-    light: { good: "Commands run clean", warn: "Some commands fail", bad: "Many commands fail" },
-    lightNote: (err: number, ms: number, runs: number) => `${err}% errors, ${ms} ms average, last ${runs} commands`,
-    actions: "Quick actions",
-    find: "Find improvements",
-    findDone: "Prompt copied, paste it into your AI",
     findFail: "Copy failed, run wisply insight yourself",
-    remember: "Remember something…",
     remembered: "Remembered",
-    pause: "Pause memory",
     resume: "Resume memory",
   },
   guide: {
@@ -69,7 +62,7 @@ export const T = {
         ["The lamp \u201cCommands run clean\u201d", "A dot shows up at Improvements as soon as something fails. The commands are under its tab Speed and errors.", "#/speed", "Speed and errors"],
         ["Speed and errors, Learned, Blind", "Are tabs on the page Improvements now.", "#/improve", "Improvements"],
         ["Learner queue, drafts and number of notes", "Point at Running at the bottom left.", "", ""],
-        ["The old look or the old Agents page", "Switch off New design or Control AI sessions here.", "#/settings", "Settings"],
+        ["The old Agents page", "Switch off Control AI sessions here.", "#/settings", "Settings"],
       ] as [string, string, string, string][],
     },
     pages: {
@@ -139,8 +132,6 @@ export const T = {
     notes: (n: number) => `${n.toLocaleString("en-US")} notes`,
   },
   home: {
-    title: "Projects",
-    sub: (n: number) => `${n} projects`,
     filter: "Filter projects…",
     pinned: "Pinned",
     recent: "Active this week",
@@ -702,8 +693,6 @@ export const T = {
     },
   },
   live: {
-    title: "Live",
-    sub: "What Wisply is doing for each Claude session",
     none: "No session used Wisply in the last 15 minutes.",
     stop: "Stop everything",
     stopped: "Stopped",
@@ -713,8 +702,6 @@ export const T = {
     terminal: "terminal",
   },
   tokens: {
-    title: "Tokens",
-    sub: "What your agent read from Wisply, and what the same steps cost with screenshots",
     ranges: { today: "Today", "7": "7 days", "30": "30 days", all: "Since the start", claude: "Claude sessions" } as Record<string, string>,
     loading: "Counting…",
     slow: "Reading Claude transcripts, this takes a few seconds…",
@@ -781,8 +768,6 @@ export const T = {
     dearer: (usd: string) => `ca. $${usd} more than without the advisor: it cost more than Sonnet and Haiku saved against Opus. API list prices, not your subscription bill.`,
   },
   improve: {
-    title: "Improvements",
-    sub: "What your AI found by reading Wisply's own command log. Accept the ones worth building, dismiss the rest.",
     waiting: "Waiting for you",
     taken: "Accepted",
     suspicious: "Looks suspicious (not proposed yet)",
@@ -801,8 +786,6 @@ export const T = {
     kinds: { errors: "errors", slow: "slow", tokens: "tokens", snap: "extra snap", loop: "loop", app: "own app" } as Record<string, string>,
   },
   speed: {
-    title: "Speed and errors",
-    sub: "Every command Wisply ran, read from its own log. Waiting commands are marked, they are slow on purpose.",
     sorts: { runs: "Most used", err: "Most errors", slow: "Slowest", tokens: "Most tokens" },
     cmd: "Command",
     runs: "Runs",
@@ -823,8 +806,6 @@ export const T = {
     times: (n: number) => `${n}x`,
   },
   learned: {
-    title: "Learned",
-    sub: "Fixes Wisply learned after a command failed and another worked. One that misses twice is dropped by itself.",
     none: "Nothing learned yet.",
     forget: "Forget",
     score: (ups: number, downs: number) => `${ups} ${ups === 1 ? "hit" : "hits"}${downs ? ` · ${downs} ${downs === 1 ? "miss" : "misses"}` : ""}`,
@@ -848,8 +829,6 @@ export const T = {
     failed: (names: string) => `Not reached: ${names}.`,
   },
   blind: {
-    title: "Blind choice",
-    sub: "Two versions from wisply think, in random order. Pick the better one without knowing which is new.",
     which: (name: string, n: number) => (n === 1 ? `Run ${name}` : `Run ${name} · ${n - 1} more waiting`),
     one: "Version 1",
     two: "Version 2",
@@ -862,11 +841,8 @@ export const T = {
     cut: "… cut, the file is longer",
   },
   settings: {
-    title: "Settings",
-    sub: "Saved to config.json right away",
     theme: "Light or dark",
     themeHelp: "Glass is dark and lets the desktop shine through.",
-    look: "New design",
     sessions: "Control AI sessions here",
     muted: "Windows shows no messages right now. Switch them on in the Windows settings under System, Notifications.",
     sessionsHelp: "The page Agents becomes a chat with a list on the left: write, answer, start and stop. Off: the page as it was.",
@@ -874,7 +850,6 @@ export const T = {
       thoughts: ["Show thoughts right away", "What the AI thinks stands open in every chat. Off: one line you can open."],
       commands: ["Show commands right away", "Every command and file step stands open in every chat. Off: one line you can open."],
     },
-    lookHelp: "On: you see the new design right now. Off: the old one comes back.",
     sections: "Parts of the settings",
     color: "Main colour",
     colorHelp: "For buttons, links and switches. It changes at once.",
@@ -908,7 +883,6 @@ export const T = {
       vault: "Your Obsidian vault. Notes here show up in recall, the graph and Projects.",
       vault_inbox: "Where new drafts from finished sessions land, inside the vault.",
       gemini_model: "Model name used when Gemini is on.",
-      focus: "Whether Wisply may bring a window to the front.",
       browser: "Which browser Wisply drives. Auto picks the first one with the extension.",
     } as Record<string, string>,
     placeholder: {
@@ -929,8 +903,6 @@ export const T = {
     saved: "Saved",
   },
   list: {
-    title: "To-dos",
-    sub: "Bugs from your servers, what your AI works on, features, tasks and ideas",
     tabs: { open: "Open", board: "Board", warnings: "Warnings", servers: "Servers", done: "Done", suggestions: "Suggestions" } as Record<string, string>,
     add: "+ Entry",
     find: "Filter…",
@@ -1010,8 +982,6 @@ export const T = {
     field: (f: string) => ({ created: "created", task: "task", kind: "kind", priority: "priority", status: "status", wait: "wait", project: "project", body: "details", assignee: "assignee", list: "list" })[f] ?? f,
   },
   memory: {
-    title: "Memory",
-    sub: "Everything Wisply knows: what you told it, what it learned, your vault, Claude memory and sessions",
     shelves: { "": "All", user: "Remembered", session: "Learned", vault: "Vault", claude: "Claude memory", sessions: "Sessions", import: "Imported", pyramid: "Answers" } as Record<string, string>,
     find: "Filter…",
     allProjects: "All projects",
@@ -1026,8 +996,6 @@ export const T = {
     nextLine: "Next",
   },
   intel: {
-    title: "Intelligence",
-    sub: "Does your AI work better with Wisply? Measured in your own chats, on this computer.",
     ranges: { "7": "7 days", "30": "30 days", "90": "90 days", all: "All time" } as Record<string, string>,
     old: "Collected knowledge",
     oldSub: "What Wisply knows, what it learned, what it fixed",
