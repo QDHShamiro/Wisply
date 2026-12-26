@@ -142,9 +142,6 @@ new AI models. On Windows it also runs your AI sessions:
 - The list shows how much of your Claude and Codex limits is used. Windows tells you when a session is done or has a
   question.
 
-> The sessions, the news, and the houses, moving parts and films in 3D came after version 7.0.1. They are in the code
-> here and in the next release.
-
 More: [sessions in the window](docs/phone.md#sessions-in-the-window), [notes and graph](docs/memory.md).
 
 ## What it replaces

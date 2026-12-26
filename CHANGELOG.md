@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-26
+
 ### Added
 
 - Things made with Forge move: hinges, drawers, fans, gears that turn into each other, cams and pistons with rods. The
@@ -24,10 +26,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Forge builds whole houses, furnished rooms, streets and plants from one line each. The same house twenty times over is
   stored once, so a street stays a small file.
 - Forge films have studio light, depth of field, motion blur, smoke, sparks and glow, and cuts between cameras.
-- The window has a second look to try: Settings, "New design". It opens on a Start page that lists every page with one
-  sentence on what it is for and what is going on there. Each area has its own colour, every page
-  and to-do tab says what it is for, and the settings are in groups with an explanation each. The old look stays the
-  default and one click brings it back.
+- The window has a new design, and the old one is gone. It opens on a Start page that lists every page with one sentence
+  on what it is for and what is going on there. Each area has its own colour, every page and to-do tab says what it is
+  for, and the settings are in groups with an explanation each.
 - The window controls Claude sessions on Windows. The page "Agents" lists them by project with their agents indented
   below, shows the talk like a chat, takes your messages and answers Claude's questions with one click, or with your
   own words in the same input. New session,

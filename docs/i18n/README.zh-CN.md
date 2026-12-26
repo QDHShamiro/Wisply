@@ -39,8 +39,6 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
   <img src="../window-light.png" width="880" alt="显示 Claude 和 Codex 会话的窗口（示例数据）">
 </picture>
 
-会话和新消息是在 7.0.1 之后加入的，将随下一个版本发布。
-
 ## 实测数据
 
 查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
