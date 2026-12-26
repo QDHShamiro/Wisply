@@ -12,7 +12,11 @@
 .colors input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .colors input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 3px; }
 .colors .field input[type="text"] { flex: none; width: 120px; }
-:root[data-look="new"] {
+:root[data-theme] .page .title { align-items: flex-start; }
+:root[data-theme] .set-body h2 { padding-inline: 8px; }
+:root[data-theme] .set .set-body section:first-child h2 { margin-top: 7px; }
+:root[data-theme] h2 + .empty { padding-block: 4px 0; }
+:root[data-theme] {
   --display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --work: #5b8cff;
   --know: #35d6bb;
@@ -62,8 +66,7 @@
   & #nav a[data-tone="warn"]::after, & #nav a[data-tone="bad"]::after { content: ""; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--warn); }
   & #nav a[data-tone="bad"]::after { background: var(--bad); }
   & .badge { font-weight: 600; }
-  & #light, & #actions .group, & #actions button { display: none; }
-  & #actions[data-memory="false"] button:last-child { display: block; color: var(--accent); }
+  & #actions button { color: var(--accent); }
   & #actions input { padding: 7px 11px; font-size: 13px; }
   & #now:not(:has(.run)) { display: none; }
   & .foot { display: flex; align-items: center; gap: 8px; }

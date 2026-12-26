@@ -20,7 +20,7 @@ export async function live(view: HTMLElement): Promise<() => void> {
     T.live.stop,
   ) as HTMLButtonElement;
   const learning = learningBlock();
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("live", T.live.title, T.live.sub), note, stop), list, learning.el));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("live"), note, stop), list, learning.el));
   let poll = 2000;
   let learnAt = 0;
   const draw = async () => {

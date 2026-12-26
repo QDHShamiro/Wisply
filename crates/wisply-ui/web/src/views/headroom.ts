@@ -1,6 +1,5 @@
 import { board, type Room, type RoomRow } from "../api";
 import { ago, h, icon, mount } from "../dom";
-import { newLook } from "../look";
 import { T } from "../text";
 import { pct, short, stat } from "./side";
 import { took } from "./seen";
@@ -110,6 +109,6 @@ export async function headroom(view: HTMLElement): Promise<void> {
       h("p", { class: "footnote" }, T.room.how),
     );
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow title" }, newLook() ? h("span", { class: "mark", "data-area": "improve" }, icon("headroom")) : null, h("div", {}, h("h1", {}, T.room.title), h("div", { class: "sub" }, T.room.sub))), seg), body));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, h("div", { class: "grow title" }, h("span", { class: "mark", "data-area": "improve" }, icon("headroom")), h("div", {}, h("h1", {}, T.room.title), h("div", { class: "sub" }, T.room.sub))), seg), body));
   await draw();
 }

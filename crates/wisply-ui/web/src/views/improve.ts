@@ -65,7 +65,7 @@ function copyButton(): HTMLElement {
 
 export async function improve(view: HTMLElement): Promise<() => void> {
   const body = h("div", {});
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("improve", T.improve.title, T.improve.sub), copyButton()), partTabs("improve"), body));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("improve"), copyButton()), partTabs("improve"), body));
   let seen = "";
   const draw = async () => {
     let list: ListData;

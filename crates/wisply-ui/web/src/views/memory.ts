@@ -131,7 +131,7 @@ export async function memory(view: HTMLElement): Promise<() => void> {
     state.offset = 0;
     void load();
   }, 200));
-  mount(view, h("div", { class: "page" }, heading("memory", T.memory.title, T.memory.sub), h("div", { class: "row filters" }, words, picks), top, say, body));
+  mount(view, h("div", { class: "page" }, heading("memory"), h("div", { class: "row filters" }, words, picks), top, say, body));
   await load();
   return () => {
     live = false;

@@ -98,7 +98,7 @@ export async function speed(view: HTMLElement): Promise<() => void> {
     }
     draw();
   };
-  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("speed", T.speed.title, T.speed.sub), seg), partTabs("speed"), body));
+  mount(view, h("div", { class: "page" }, h("div", { class: "row head" }, heading("speed"), seg), partTabs("speed"), body));
   draw();
   await load();
   return every(() => void load(), POLL_MS);

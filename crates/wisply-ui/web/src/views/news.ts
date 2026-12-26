@@ -35,7 +35,7 @@ function entry(item: Item, fresh: boolean): HTMLElement {
 export async function news(view: HTMLElement): Promise<() => void> {
   const body = h("div", { class: "news" }, h("div", { class: "empty" }, T.news.loading));
   const state = h("p", { class: "news-state", role: "status" });
-  mount(view, h("div", { class: "page" }, heading("news", T.nav.news, T.guide.pages.news.what), state, body));
+  mount(view, h("div", { class: "page" }, heading("news"), state, body));
   let gone = false;
   let timer = 0;
   let open = false;

@@ -42,8 +42,6 @@ preguntas con un clic, cambiar de modelo y ver cuánto has gastado de tu límite
   <img src="../window-light.png" width="880" alt="La ventana con sesiones de Claude y Codex, con datos de ejemplo">
 </picture>
 
-Las sesiones y las novedades llegaron después de la versión 7.0.1 y estarán en la próxima.
-
 ## Medido
 
 Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518

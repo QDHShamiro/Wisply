@@ -33,8 +33,8 @@ export async function agents(view: HTMLElement, id?: string, extras?: Extras, to
   const tiles = new Map<string, HTMLElement>();
   const grid = h("div", { class: "ag-groups" });
   const chips = h("div", { class: "ag-chips", role: "group" });
-  const stats = bar();
-  const head = heading("agents", T.agents.title, T.agents.sub);
+  const stats = bar(extras ? T.agents : T.guide.bar);
+  const head = extras ? h("div", { class: "grow" }, h("h1", {}, T.agents.title), h("div", { class: "sub" }, T.agents.sub)) : heading("agents");
   const sum = head.querySelector(".sub") as HTMLElement;
   const calm = sum.textContent ?? "";
   const search = h("input", {

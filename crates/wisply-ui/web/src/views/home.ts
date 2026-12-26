@@ -143,7 +143,7 @@ export async function home(view: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "page" },
-      h("div", { class: "row head" }, heading("projects", T.home.title, T.home.sub(data.projects.length)), tabs, filter),
+      h("div", { class: "row head" }, heading("projects"), tabs, filter),
       body,
     ),
   );

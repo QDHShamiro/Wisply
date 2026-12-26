@@ -1,5 +1,4 @@
 import { h } from "../dom";
-import { newLook } from "../look";
 import { T } from "../text";
 import { type Agent, type Overview } from "./agent-data";
 
@@ -30,14 +29,14 @@ function count(cell: Cell, to: number): void {
   cell.frame = requestAnimationFrame(step);
 }
 
-export function bar(): { el: HTMLElement; update: (rows: Agent[], info: Overview | null) => void } {
+export function bar(labels: Record<"limit" | "ram" | "build" | "game", string>): { el: HTMLElement; update: (rows: Agent[], info: Overview | null) => void } {
   const el = h("div", { class: "ag-bar" });
   const cells = new Map<string, Cell>();
   const cell = (key: string, label: string): Cell => {
     let c = cells.get(key);
     if (!c) {
       const num = h("span", { class: "ag-num" }, "0");
-      const wrap = h("div", { class: "ag-stat", style: `--i:${cells.size}`, title: newLook() ? T.guide.barHelp[key] : undefined }, num, h("span", { class: "ag-lab" }, label));
+      const wrap = h("div", { class: "ag-stat", style: `--i:${cells.size}`, title: T.guide.barHelp[key] }, num, h("span", { class: "ag-lab" }, label));
       c = { el: wrap, num, shown: 0, frame: 0 };
       cells.set(key, c);
       el.append(wrap);
@@ -66,7 +65,6 @@ export function bar(): { el: HTMLElement; update: (rows: Agent[], info: Overview
     number("done", T.agents.finished, n("done"), "s-done");
     number("bad", T.agents.failed, n("error") + n("limit"), "s-error");
     if (!info) return;
-    const labels = newLook() ? T.guide.bar : T.agents;
     const limit = info.limit.hit ? (info.limit.reset_at ? T.agents.limitUntil(stamp(info.limit.reset_at)) : T.agents.limitHit) : T.agents.limitOk;
     text("limit", labels.limit, limit, info.limit.hit ? "s-error" : "s-done");
     if (info.pc.free_ram_gb !== null) text("ram", labels.ram, `${info.pc.free_ram_gb} GB`, info.pc.free_ram_gb < 3 ? "s-waiting" : "s-done");
