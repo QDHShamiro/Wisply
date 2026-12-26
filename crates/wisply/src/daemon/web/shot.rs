@@ -23,11 +23,15 @@ const PRINT: (u32, u32) = (48, 27);
 const THUMB: (u32, u32) = (32, 18);
 const STEP: u8 = 24;
 const TOKEN_PX: u32 = 28;
-const FINE: (u32, u32) = (128, 72);
-const FINE_STEP: u8 = 40;
+pub const FINE: (u32, u32) = (128, 72);
 const SHEET_W: u32 = 1008;
 const SHEET_ROWS_MAX: u32 = 28;
 const TILE_MIN: u32 = 5;
+/// Claude reads a picture up to 1568 px and 1568 tokens as it is and makes a bigger one smaller.
+const SHEET_ROWS_TALL: u32 = 56;
+const SHEET_TOKENS: u32 = 1568;
+/// So much a tile may be flatter than its picture before it gets a black edge instead.
+const SQUEEZE: f64 = 0.035;
 const SNAP_SLACK: u32 = 3;
 const CAPTION_CHARS: usize = 140;
 const GLYPH_SCALE: u32 = 2;
@@ -46,6 +50,8 @@ const GLYPHS: &[(char, [u8; 7])] = &[
     (':', [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00]),
     ('.', [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C]),
     ('-', [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00]),
+    ('A', [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11]),
+    ('B', [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E]),
     ('?', [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04]),
 ];
 
@@ -77,29 +83,6 @@ pub fn save_picture(
 
 pub fn fine(img: &DynamicImage) -> Vec<u8> {
     luma(img, FINE, None)
-}
-
-pub fn distinct_moved(thumbs: &[Vec<u8>], n: usize, min_moved: f64) -> Vec<usize> {
-    let gap = |a: usize, b: usize| {
-        let moved = thumbs[a].iter().zip(&thumbs[b]).filter(|(x, y)| x.abs_diff(**y) > FINE_STEP).count();
-        moved as f64 / thumbs[a].len().max(1) as f64
-    };
-    let mut chosen = vec![0];
-    while chosen.len() < n.min(thumbs.len()) {
-        let mut best: Option<(f64, usize)> = None;
-        for i in (0..thumbs.len()).filter(|i| !chosen.contains(i)) {
-            let near = chosen.iter().map(|&j| gap(i, j)).fold(f64::MAX, f64::min);
-            if best.is_none_or(|(b, _)| near > b) {
-                best = Some((near, i));
-            }
-        }
-        match best {
-            Some((near, i)) if near >= min_moved => chosen.push(i),
-            _ => break,
-        }
-    }
-    chosen.sort_unstable();
-    chosen
 }
 
 fn snap(len: u32) -> u32 {
@@ -305,10 +288,6 @@ fn stamp(sheet: &mut RgbImage, x: u32, y: u32, text: &str) {
     }
 }
 
-pub fn sheet(tiles: &[DynamicImage], stamps: &[String]) -> RgbImage {
-    sheet_in(tiles, stamps, SHEET_W)
-}
-
 fn grid(n: u32, aspect: f64, width: u32) -> (u32, u32, u32) {
     let units = (width / TOKEN_PX).max(1);
     let mut best = None;
@@ -351,15 +330,78 @@ pub fn sheet_in(tiles: &[DynamicImage], stamps: &[String], width: u32) -> RgbIma
     let aspect = f64::from(first.width().max(1)) / f64::from(first.height().max(1));
     let width = (width / TOKEN_PX).max(1) * TOKEN_PX;
     let (cols, tw, th) = grid(tiles.len() as u32, aspect, width);
+    tiled(tiles, stamps, (cols, tw, th))
+}
+
+/// A sheet for pictures that a model reads: the largest tiles that cost at most about `tokens` together.
+pub fn sheet_for(tiles: &[DynamicImage], stamps: &[String], tokens: u32) -> RgbImage {
+    let aspect = f64::from(tiles[0].width().max(1)) / f64::from(tiles[0].height().max(1));
+    tiled(tiles, stamps, layout(tiles.len() as u32, aspect, tokens))
+}
+
+/// A sheet whose rows belong together, so that the number of columns is given. No tile gets larger than its picture.
+pub fn sheet_rows(tiles: &[DynamicImage], stamps: &[String], cols: u32) -> RgbImage {
+    let aspect = f64::from(tiles[0].width().max(1)) / f64::from(tiles[0].height().max(1));
+    let w = (SHEET_W / TOKEN_PX / cols.max(1)).min(tiles[0].width().div_ceil(TOKEN_PX)).max(1);
+    tiled(tiles, stamps, (cols, w * TOKEN_PX, lines_for(w, aspect) * TOKEN_PX))
+}
+
+/// How many token rows a tile of this width needs. A little is squeezed rather than paid for.
+fn lines_for(w: u32, aspect: f64) -> u32 {
+    let exact = f64::from(w) / aspect;
+    let less = exact.floor().max(1.0);
+    if exact - less <= SQUEEZE * exact { less as u32 } else { less as u32 + 1 }
+}
+
+/// How many tiles lie side by side, and the size of one.
+fn layout(n: u32, aspect: f64, tokens: u32) -> (u32, u32, u32) {
+    let units = SHEET_W / TOKEN_PX;
+    let most = tokens.min(SHEET_TOKENS);
+    let (mut top, mut best) = ((0, 0, 0), None);
+    for cols in 1..=n.min(units / TILE_MIN) {
+        for w in TILE_MIN..=units / cols {
+            let (h, rows) = (lines_for(w, aspect), n.div_ceil(cols));
+            // the empty places of the last row are paid for too
+            if cols * rows * w * h > most || rows * h > SHEET_ROWS_TALL {
+                break;
+            }
+            let score = (w, u32::MAX - (cols * rows - n), cols);
+            if score > top {
+                (top, best) = (score, Some((cols, w * TOKEN_PX, h * TOKEN_PX)));
+            }
+        }
+    }
+    best.unwrap_or_else(|| smallest(n, aspect))
+}
+
+/// The cheapest layout, for more pictures than their tokens can pay.
+fn smallest(n: u32, aspect: f64) -> (u32, u32, u32) {
+    let h = lines_for(TILE_MIN, aspect);
+    let fits = (1..=n.min(SHEET_W / TOKEN_PX / TILE_MIN)).filter(|cols| n.div_ceil(*cols) * h <= SHEET_ROWS_TALL);
+    let cols = fits.min_by_key(|cols| (cols * n.div_ceil(*cols), n - cols));
+    cols.map_or_else(|| grid(n, aspect, SHEET_W), |cols| (cols, TILE_MIN * TOKEN_PX, h * TOKEN_PX))
+}
+
+fn tiled(tiles: &[DynamicImage], stamps: &[String], (cols, tw, th): (u32, u32, u32)) -> RgbImage {
     let rows = (tiles.len() as u32).div_ceil(cols);
-    let fit_h = ((f64::from(tw) / aspect).round().max(1.0) as u32).min(th);
     let mut sheet = RgbImage::new(cols * tw, rows * th);
     for (i, (tile, label)) in tiles.iter().zip(stamps).enumerate() {
         let (x, y) = (i as u32 % cols * tw, i as u32 / cols * th);
-        let small = imageops::resize(&tile.to_rgb8(), tw, fit_h, FilterType::CatmullRom);
+        let tall = f64::from(tile.height()) * f64::from(tw) / f64::from(tile.width().max(1));
+        let (mut w, mut h) = (tw, tall.round().max(1.0) as u32);
+        if h > th {
+            // a little is squeezed, a picture of another shape keeps its own
+            w = if tall * (1.0 - 2.0 * SQUEEZE) > f64::from(th) {
+                (f64::from(tw * th) / tall).max(1.0) as u32
+            } else {
+                tw
+            };
+            h = th;
+        }
+        let small = imageops::resize(&tile.to_rgb8(), w, h, FilterType::CatmullRom);
         imageops::replace(&mut sheet, &small, i64::from(x), i64::from(y));
-        let w = (8 + GLYPH_ADVANCE * label.chars().count() as u32).min(tw);
-        fill(&mut sheet, x, y, x + w, y + (7 * GLYPH_SCALE + 4).min(fit_h), Rgb([0, 0, 0]));
+        let wide = (8 + GLYPH_ADVANCE * label.chars().count() as u32).min(tw);
+        fill(&mut sheet, x, y, x + wide, y + (7 * GLYPH_SCALE + 4).min(h), Rgb([0, 0, 0]));
         stamp(&mut sheet, x + 4, y + 2, label);
     }
     sheet
@@ -466,12 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn near_duplicates_drop_and_sizes_follow_the_token_grid() {
-        let flat = vec![100u8; 100];
-        let mut moved = flat.clone();
-        moved[..10].fill(250);
-        assert_eq!(distinct_moved(&[flat.clone(), flat.clone(), flat.clone()], 3, 0.01), vec![0]);
-        assert_eq!(distinct_moved(&[flat.clone(), flat.clone(), moved], 3, 0.01), vec![0, 2]);
+    fn sizes_follow_the_token_grid() {
         let wide = DynamicImage::ImageRgb8(RgbImage::new(1600, 900));
         let fit = fitted(&wide, 1024);
         assert_eq!(fit.width(), 1008);
@@ -498,12 +535,31 @@ mod tests {
         let tile = DynamicImage::ImageRgb8(RgbImage::from_pixel(800, 450, Rgb([90, 90, 90])));
         let tiles = vec![tile.clone(), tile.clone(), tile];
         let stamps = vec!["0:01".to_string(), "?".into(), "1:23".into()];
-        let sheet = sheet(&tiles, &stamps);
+        let sheet = sheet_in(&tiles, &stamps, SHEET_W);
         assert_eq!(sheet.dimensions(), (1008, 196));
         assert_eq!(sheet.get_pixel(1, 1), &Rgb([0, 0, 0]));
         assert_eq!(sheet.get_pixel(200, 100), &Rgb([90, 90, 90]));
         let white =
             (0..30u32).flat_map(|x| (0..18u32).map(move |y| (x, y))).any(|(x, y)| sheet.get_pixel(x, y)[0] == 255);
         assert!(white);
+    }
+    #[test]
+    fn a_sheet_for_a_model_keeps_to_its_tokens() {
+        let cost = |(cols, tw, th): (u32, u32, u32), n: u32| cols * tw / TOKEN_PX * (n.div_ceil(cols) * th / TOKEN_PX);
+        for aspect in [16.0 / 9.0, 4.0 / 3.0, 1.0, 9.0 / 16.0] {
+            for n in 1..=24 {
+                for most in [600, 1200, 1500] {
+                    let one = layout(n, aspect, most);
+                    let whole = one.1.is_multiple_of(TOKEN_PX) && one.2.is_multiple_of(TOKEN_PX);
+                    assert!(whole && one.0 <= n, "{one:?}");
+                    // more than 12 may need more than that even with the smallest tiles
+                    let least = if n > 12 { (n + 2) * TILE_MIN * lines_for(TILE_MIN, aspect) } else { 0 };
+                    assert!(cost(one, n) <= most.max(least), "{n} of {aspect:.2} cost {} of {most}", cost(one, n));
+                }
+            }
+        }
+        let (few, many) = (layout(6, 16.0 / 9.0, 600), layout(12, 16.0 / 9.0, 600));
+        assert!(few.1 > many.1, "fewer pictures are larger: {few:?} {many:?}");
+        assert!(layout(1, 16.0 / 9.0, 1500).1 >= 1008);
     }
 }
