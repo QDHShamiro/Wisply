@@ -322,7 +322,8 @@ pub fn live(v: &Video) -> Result<(Seen, Result<Heard, Fail>), Fail> {
         .ok_or_else(|| Fail::new(format!("no stream address for the live stream: {}", ran.why())))?;
     let ffmpeg = tools::need_ffmpeg(v.home)?;
     let call = |before: &[&str], after: &[&str], limit: Duration| {
-        let all = ["-y", "-loglevel", "error", "-nostdin"].iter().chain(before).chain(&["-i", &from]).chain(after);
+        let input = ["-i", &from];
+        let all = ["-y", "-loglevel", "error", "-nostdin"].iter().chain(before).chain(&input).chain(after);
         tools::run(&ffmpeg, &all.map(|a| a.to_string()).collect::<Vec<_>>(), limit)
     };
     let (shot, audio) = (v.dir.join("live.jpg"), v.dir.join("live.ogg"));
