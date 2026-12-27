@@ -76,6 +76,8 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 /wisply:setup
 ```
 
+这个命令会先用可点击的窗口询问你的使用习惯，然后自动完成全部设置。
+
 其他应用：[Install](../../README.md#install)。
 
 ## 需要什么

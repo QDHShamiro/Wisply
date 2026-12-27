@@ -1,4 +1,6 @@
+mod about;
 mod agents;
+mod answers;
 mod backup;
 mod claude;
 pub(crate) mod claude_env;
@@ -11,7 +13,9 @@ pub(crate) mod legacy_lock;
 mod merge;
 mod migrate;
 pub(crate) mod models;
+pub(crate) mod offer;
 pub(crate) mod place;
+mod questions;
 #[cfg(windows)]
 mod reg;
 #[cfg(windows)]
@@ -22,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
+use self::answers::Answers;
 use crate::client::ask;
 use crate::daemon::{MARKER, SELFTEST_LOG};
 
@@ -31,6 +36,11 @@ const SELFTEST_LIMIT: Duration = Duration::from_secs(360);
 const PURGE_DIRS: &[&str] = &["out", "extension", place::GECKO_EXTENSION, "bin", "routines"];
 /// Setup for someone who double-clicked `Wisply-Setup.exe`: no self-test that moves the mouse, the window at the end.
 const APP: &str = "--app";
+const ANSWERS: &str = "--answers";
+const ASK: &str = "wisply setup --questions (an AI asks them, setup does the rest)";
+const TIDY: &str = "next, for the AI: tidy the CLAUDE.md. Run `wisply lean apply texts` (saves the originals), then \
+rewrite only the user's CLAUDE.md: every rule and fact stays, in fewer words, sorted by topic, nothing new, the parts of \
+Wisply and `## About me` untouched. Check with `wisply lean check`. Back: wisply lean undo texts";
 const NO_BROWSER: &str = "browser none ";
 const UNLINKED: &str = "browser none connected";
 const OWN_BROWSER: &str = "browser wisply ";
@@ -45,6 +55,9 @@ const PURGE_FILES: &[&str] = &[
     firefox::XPI,
     SELFTEST_LOG,
     MARKER,
+    "setup/answers.json",
+    "setup/ask",
+    "setup/offered",
 ];
 
 /// `Wisply-Setup.exe` (also as `Wisply-Setup (1).exe`), opened without a command, is the setup itself.
@@ -101,6 +114,17 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     if let Some(at) = args.iter().position(|a| a == "--off") {
         return answer("--off", doubles::command(home, &args[at + 1..]));
     }
+    if let Some(at) = args.iter().position(|a| a == "--questions") {
+        println!("{}", questions::command(home, &args[at + 1..]));
+        return ExitCode::SUCCESS;
+    }
+    let (rest, answered) = match split_answers(args) {
+        Ok(both) => both,
+        Err(e) => {
+            eprintln!("wisply setup {ANSWERS}: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let global = flag("--register") || wisply_proto::home_var().is_none();
     if first == "setup"
         && global
@@ -119,9 +143,10 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
                 app: flag(APP),
                 search: !flag("--no-search"),
                 phone: !flag("--no-phone"),
+                answers: answered,
             },
             global,
-            args.iter().skip(1).find(|a| !a.starts_with("--")).map(String::as_str),
+            rest.iter().skip(1).find(|a| !a.starts_with("--")).map(String::as_str),
         ),
     };
     match done {
@@ -131,6 +156,14 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Takes the `id=value` words after `--answers` out of the line; they end at the next flag.
+fn split_answers(args: &[String]) -> Result<(Vec<String>, Option<Answers>), String> {
+    let Some(at) = args.iter().position(|a| a == ANSWERS) else { return Ok((args.to_vec(), None)) };
+    let after = &args[at + 1..];
+    let end = after.iter().position(|a| a.starts_with("--")).unwrap_or(after.len());
+    Ok(([&args[..at], &after[end..]].concat(), Some(Answers::read(&after[..end])?)))
 }
 
 /// One downloaded program is Wisply without its small client, window and background browser. The release archive has
@@ -374,15 +407,24 @@ struct Wants {
     app: bool,
     search: bool,
     phone: bool,
+    /// What the user said to the questions of `--questions`.
+    answers: Option<Answers>,
 }
 
 fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Result<(), String> {
     let manual = wants.manual;
     let full = global && !manual;
     let apps = if full { agents::found() } else { Vec::new() };
-    let mut snap = backup::Snapshot::take(if full { watched(home, &apps) } else { Vec::new() });
+    let mut files = if full { watched(home, &apps) } else { Vec::new() };
+    let given = wants.answers.unwrap_or_default();
+    if !given.is_empty() {
+        files.extend(answers::files(home));
+    }
+    let mut snap = backup::Snapshot::take(files);
     let mut extras = extras::Extras::default();
+    let said = given.over(&Answers::kept(home));
     let old = wisply_proto::old_home();
+    let known = home.join(MARKER).is_file();
     let moved = migrate::from_old(home, &old).map_err(|e| format!("could not copy {}: {e}", old.display()))?;
     let (ext_id, exe, daemon_new) = refresh(home, global)?;
     let browsers = crate::daemon::installed_browsers();
@@ -440,16 +482,29 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
         if let Some(line) = crate::daemon::parting::clean(home) {
             println!("{line}");
         }
-        if let Some(line) = crate::statusline::install::auto(home, &file, &exe) {
+        if !given.has("statusline")
+            && let Some(line) = crate::statusline::install::auto(home, &file, &exe)
+        {
             println!("{line}");
         }
         if full {
             claude_code(&file, home);
             ai_apps(&apps, &exe);
-            extras.save(home);
+            match said.one("saving") {
+                Some("off") => {}
+                how => extras.save(home, how == Some("all")),
+            }
         }
     } else {
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
+    }
+    if full && given.is_empty() && !known && moved.is_none() {
+        offer::plan(home);
+    }
+    if !given.is_empty() {
+        offer::settle(home);
+        println!("as you answered:");
+        answers::apply(home, &exe, &given).iter().for_each(|line| println!("  {line}"));
     }
     println!("browsers found: {}", if browsers.is_empty() { "none".into() } else { browsers.join(", ") });
     if let Some(line) = browser.and_then(|name| missing(name, &browsers)) {
@@ -492,17 +547,26 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
         }
         println!("new terminals and AI sessions find `wisply`, this one calls {}", exe.display());
         now = Browsers::now(home, &exe);
-        if wants.search {
+        if wants.search && !said.is("search", "off") {
             extras.search(home);
         }
-        if wants.phone {
+        if given.is("phone", "off") {
+            extras.no_phone(home);
+        } else if wants.phone && !said.is("phone", "off") {
             extras.phone(home);
         }
-        extras.doubles();
+        if !said.has("doubles") {
+            extras.doubles();
+        }
         if let Err(e) = snap.keep(home, &extras.did) {
             println!("{e}");
         }
         extras.show();
+    }
+    if given.is("tidy", "yes") {
+        println!("{TIDY}");
+    } else if full && given.is_empty() && !wants.app && !home.join("setup").join("answers.json").is_file() {
+        println!("not asked yet how the user likes to work: {ASK}");
     }
     let (ready, dark) = (now.opens_pages(), crate::daemon::no_screen());
     if ready {
@@ -664,6 +728,9 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
                 Ok(true) => println!("removed the Wisply rules from {}", md.display()),
                 Ok(false) => {}
                 Err(e) => println!("{e}"),
+            }
+            if let Err(e) = about::release(&md) {
+                println!("{e}");
             }
         }
         match crate::statusline::install::turn_off(&file, home) {

@@ -55,6 +55,11 @@ pub fn parse_binds(list: &str) -> (Vec<IpAddr>, Vec<String>) {
     (ok, refused)
 }
 
+/// Whether Tailscale is installed; says nothing about being signed in.
+pub fn tailscale_here() -> bool {
+    TAILSCALE.iter().any(|exe| std::path::Path::new(exe).is_file() || crate::daemon::which(exe).is_some())
+}
+
 pub fn tailscale_ips() -> Vec<IpAddr> {
     let mut found = Vec::new();
     for exe in TAILSCALE {

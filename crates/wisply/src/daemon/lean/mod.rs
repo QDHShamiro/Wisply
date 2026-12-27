@@ -18,6 +18,7 @@ use std::thread;
 
 use serde_json::{Map, Value};
 
+pub(crate) use self::check::too_long;
 pub(crate) use self::memory::MEMORY;
 use self::plan::{Facts, Group};
 use self::scan::{DAY, Session, WINDOW_DAYS};
@@ -32,6 +33,7 @@ const ALL: &str = "all";
 const SETTINGS: [&str; 8] =
     [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY, tune::EFFORT, tune::COMPACT, tune::CACHE];
 const IDLE: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY];
+pub(crate) const TUNED: [&str; 3] = [tune::EFFORT, tune::COMPACT, tune::CACHE];
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
 const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
@@ -275,22 +277,22 @@ fn apply(home: &Path, seen: &Seen, wanted: &[String]) -> Result<Vec<String>, Str
 }
 
 /// How many idle skills, connectors, tools and helpers setup took out of every request, by group. Nothing that was used in the
-/// last 14 days is touched; effort and compact size stay the user's choice.
-pub(crate) fn save_idle(home: &Path) -> Result<Vec<(&'static str, usize)>, String> {
-    idle_of(home, &Seen::look(home)?)
+/// last 14 days is touched; effort, compact size and cache change only with `all`, when the user said so.
+pub(crate) fn save(home: &Path, all: bool) -> Result<Vec<(&'static str, usize)>, String> {
+    save_groups(home, &Seen::look(home)?, if all { &SETTINGS } else { &IDLE })
 }
 
-fn idle_of(home: &Path, seen: &Seen) -> Result<Vec<(&'static str, usize)>, String> {
+fn save_groups(home: &Path, seen: &Seen, groups: &[&'static str]) -> Result<Vec<(&'static str, usize)>, String> {
     if seen.sessions.is_empty() {
         return Ok(Vec::new());
     }
     let count = |state: &State, group: &str| state.applied.iter().filter(|a| a.group == group).count();
     let before = State::load(home);
-    apply(home, seen, &IDLE.map(str::to_string))?;
+    apply(home, seen, &groups.iter().map(|g| (*g).to_string()).collect::<Vec<_>>())?;
     let after = State::load(home);
-    Ok(IDLE
-        .into_iter()
-        .map(|group| (group, count(&after, group).saturating_sub(count(&before, group))))
+    Ok(groups
+        .iter()
+        .map(|&group| (group, count(&after, group).saturating_sub(count(&before, group))))
         .filter(|(_, n)| *n > 0)
         .collect())
 }
@@ -499,12 +501,12 @@ mod tests {
     fn setup_takes_out_what_is_idle_and_counts_it_once() {
         let (root, seen) = seen("idle", "{}");
         let home = root.join("home");
-        assert_eq!(idle_of(&home, &seen).unwrap(), [(plan::SKILLS, 2), (plan::CONNECTORS, 1)]);
+        assert_eq!(save_groups(&home, &seen, &IDLE).unwrap(), [(plan::SKILLS, 2), (plan::CONNECTORS, 1)]);
         let seen = reread(seen);
         assert!(seen.settings.get("effortLevel").is_none() && seen.settings.get("env").is_none());
-        assert!(idle_of(&home, &seen).unwrap().is_empty());
+        assert!(save_groups(&home, &seen, &IDLE).unwrap().is_empty());
         let empty = Seen { sessions: Vec::new(), ..seen };
-        assert!(idle_of(&home, &empty).unwrap().is_empty());
+        assert!(save_groups(&home, &empty, &IDLE).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 

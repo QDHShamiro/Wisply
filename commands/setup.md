@@ -1,8 +1,9 @@
 ---
-description: Set up Wisply and switch Claude Code over to it
+description: Ask how you like to work, then set up Wisply and Claude Code completely
 disable-model-invocation: true
 ---
-Set up Wisply for this user and switch Claude Code over to it. Keep your report short.
+Set up Wisply and Claude Code for this user, who may know nothing about computers: ask everything first in windows to
+click, then do all of it yourself. Speak their language, in everyday words, and keep your report short.
 
 0. The plugin folder carries no programs. If `wisply --version` fails and `${CLAUDE_PLUGIN_ROOT}/bin/` has no client
    for this computer, download it from the latest release into `${CLAUDE_PLUGIN_ROOT}/bin/`:
@@ -10,42 +11,30 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    (Windows), `wisply-macos`, `wisply-linux-x64` or `wisply-linux-arm64`, plus `SHA256SUMS.txt` from the same
    place. Compare the file's SHA-256 with its line in `SHA256SUMS.txt` and stop if it differs; on macOS/Linux
    `chmod +x` it. That one file is enough: setup fetches the rest of the release (small client, window) by itself.
-1. Run setup with the client for this computer (`wisply setup` once it is on the PATH), with a 10 minute timeout
-   (it ends with the self-test):
-   - Windows: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply.exe" setup`
-   - macOS: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply-macos" setup`
-   - Linux: `"${CLAUDE_PLUGIN_ROOT}/bin/wisply-linux-x64" setup` (ARM: `wisply-linux-arm64`)
-
-   Setup does everything itself: it copies its programs to `~/.wisply/bin`, registers the native messaging host for
-   Brave, Chrome, Edge, Vivaldi, Opera, Opera GX, Yandex, Chromium (and Arc on macOS), copies and loads the extension,
-   puts `wisply` on the PATH (`~/.local/bin` on macOS/Linux), sets `WISPLY_BIN` (and `WISPLY_CLIENT` on macOS/Linux)
-   in `~/.claude/settings.json`, allows `Bash(wisply *)`, `Bash(rtk wisply *)` and
-   `mcp__plugin_wisply_wisply__wisply`, puts the `## Wisply` block into `~/.claude/CLAUDE.md` (and into
-   `~/.codex/AGENTS.md` if that file exists; a file with its own lines about Wisply stays as it is; the rule about
-   several steps is left out where this plugin's session start says it), adds the MCP server to
-   every other AI app it finds, runs `doctor --fix` and `doctor ai --fix` and ends with the self-test. Do not repeat
-   any of that by hand.
-   Report the lines it prints, at most 12: what it changed, the lines under `set up besides:`, any `FAIL`/`warn` line
-   and the `self-test: N/M passed` line. Tell the user to restart Claude Code once, and that `wisply setup --undo`
-   takes all of it back.
+   `<wisply>` below is `wisply` once it is on the PATH, else that file with its full path.
+1. Ask. Run `<wisply> setup --questions`. It changes nothing and prints JSON: `windows` with up to four questions each,
+   made for this computer, and `how` to go on.
+   - Leave out what the user's own CLAUDE.md or this chat answers already, and take that as the answer.
+   - One AskUserQuestion call per window, in the user's language, the options in the given order. `id` and `value` stay
+     out of the call, you need them in step 2. Say before the first window how many there are.
+   - No `windows` left: everything is answered. Say so and go on with `<wisply> setup`. If the user wants to change
+     answers, run `<wisply> setup --questions all`.
+   - An older Wisply that does not know `--questions` runs the setup right away: go on with step 3.
+2. Do it. Run one command with all answers and a 10 minute timeout (it ends with a self-test that moves the mouse for
+   about a minute, tell the user):
+   `<wisply> setup --answers "name=Max" "language=German" "work=code,office" ...`
+   It installs Wisply, connects the browser and every AI app it finds, sets rights, models, status line and saving, and
+   writes `## About me` and `## Wisply` into `~/.claude/CLAUDE.md` (and `~/.codex/AGENTS.md`). Every line the user
+   wrote there stays. Do not repeat any of that by hand, and change no setting the user did not answer.
+3. Report at most 12 lines: what it changed, the lines under `as you answered:` and `set up besides:`, any `FAIL`/`warn`
+   line and the `self-test: N/M passed` line.
    - `phone: open http://...`: give the user that link as it is. It works once, for 10 minutes.
-   - `does the same as Wisply: ...`: ask the user which of them to switch off, one question for all. On yes run the
-     printed `wisply setup --off <names>` with only the picked names. Never switch one off without a yes.
-2. macOS only: if it says Accessibility or Screen Recording is missing, tell the user to allow the terminal app (and
-   Brave/Chrome for the browser link) in System Settings > Privacy & Security, then run setup again.
-3. Make Claude Code cheaper. Setup has left out what nobody used for 14 days. Run `wisply lean` for the rest and show
-   its output as it is. It reads the last 14 days of this user's sessions and changes nothing by itself.
-   - Its line `groups with a setting to change: ...` names the groups that have something to apply. For each of
-     them ask the user yes or no, one question per group, and say in one sentence what changes (for `tools` and
-     `helpers`: what stops working without them, it stands in brackets behind each one). On yes run
-     `wisply lean apply <group>` and show its `set ...` and `added ...` lines. A group that is not named there gets
-     no question.
-   - Run `wisply lean check`. For every `FAIL` line ask whether you should shorten that text, the lines with a share
-     of the cost first. On yes run `wisply lean apply texts` first (it saves the originals), then rewrite only those
-     files: the same rules and facts in fewer words, lines under 120 characters, a skill description under 250
-     characters, long reference parts of a skill moved into files it reads on demand. Run `wisply lean check` again
-     until it passes.
-   - Touch no other settings key. Tell the user: `wisply lean undo` puts everything back (`wisply lean undo <group>`
-     one group), and `wisply lean report` shows after a week what it brought.
-4. If setup printed steps to load the extension (Developer mode, Load unpacked, path), show them to the user. After a
-   `ready:` line they are optional: Wisply's own browser works already, the steps add the user's browser with its logins.
+   - `next, for the AI: ...`: do that now, the user said yes to it.
+   - `does the same as Wisply: ...`: ask which of them to switch off, one question for all. On yes run the printed
+     `wisply setup --off <names>` with only the picked names. Never switch one off without a yes.
+   - Steps to load the extension (Developer mode, Load unpacked, path): show them to the user. After a `ready:` line
+     they are optional: Wisply's own browser works already, the steps add the user's browser with its logins.
+   - macOS, Accessibility or Screen Recording is missing: tell the user to allow the terminal app (and Brave/Chrome for
+     the browser link) in System Settings > Privacy & Security, then run setup again.
+4. End with three things the user should know: restart Claude Code once, `wisply setup --undo` takes all of it back, and
+   `/wisply:setup` changes the answers later.

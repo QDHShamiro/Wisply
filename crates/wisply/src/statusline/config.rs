@@ -39,7 +39,7 @@ pub fn dir(home: &Path) -> PathBuf {
     home.join("statusline")
 }
 
-fn file(home: &Path) -> PathBuf {
+pub fn file(home: &Path) -> PathBuf {
     dir(home).join("config.json")
 }
 

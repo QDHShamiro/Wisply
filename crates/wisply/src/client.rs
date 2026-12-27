@@ -161,6 +161,7 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
     }
     if (first == "suggest" || hook) && !hook_input.is_empty() {
         argv.push(hook_input.replace('\0', " "));
+        argv.extend((hook && wisply_proto::by_program()).then(|| wisply_proto::BY_PROGRAM.to_string()));
     }
     if wants_stdin(&argv) && !io::stdin().is_terminal() {
         let (text, cut) = read_stdin(THINK_INPUT_MAX);

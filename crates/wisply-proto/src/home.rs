@@ -36,6 +36,14 @@ pub fn home_var() -> Option<PathBuf> {
     raw_var().map(full)
 }
 
+/// Third word of `hook start` when a program runs Claude Code: there is no user to ask.
+pub const BY_PROGRAM: &str = "by-program";
+
+/// Whether a program runs this Claude Code (`claude -p`, the SDK) and not a user in a window.
+pub fn by_program() -> bool {
+    env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk"))
+}
+
 pub fn pin_home() {
     if let Some(path) = raw_var().filter(|p| p.is_relative()) {
         unsafe { env::set_var("WISPLY_HOME", full(path)) }

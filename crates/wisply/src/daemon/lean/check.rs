@@ -47,6 +47,12 @@ fn memory(label: String, path: PathBuf, scope: &str) -> Option<Finding> {
     Some(Finding { ok, text: line, file: (!ok).then_some(path) })
 }
 
+/// The tokens of a rules file that costs too much in every session.
+pub fn too_long(path: &Path) -> Option<usize> {
+    let size = tokens(fs::read_to_string(path).ok()?.chars().count());
+    (size > MEMORY_TOKENS).then_some(size)
+}
+
 fn memories(env: &Env) -> Vec<Finding> {
     let rules = [
         ("CLAUDE.md (user)".to_string(), env.claude.join("CLAUDE.md"), EVERYWHERE),

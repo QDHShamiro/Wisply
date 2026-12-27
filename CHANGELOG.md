@@ -7,6 +7,16 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- `/wisply:setup` asks first and then does everything. Up to 16 questions in windows to click: your name and language,
+  how long answers should be, what you use the AI for, what it may do alone, models, saving, status line and phone. It
+  only asks what fits your computer and what it does not know yet.
+- Your answers become a part `## About me` in `CLAUDE.md` and `AGENTS.md`. Every line you wrote yourself stays as it is.
+- `wisply setup --questions` and `wisply setup --answers "name=Max" ...` do the same for every other AI. A wrong answer
+  stops the setup before it changes anything, and `wisply setup --undo` takes the answers back too.
+- After a first setup without questions, the next session offers them once. After a no it never asks again.
+
 ## [7.1.0] - 2026-12-26
 
 ### Added

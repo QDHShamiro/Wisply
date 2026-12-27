@@ -17,6 +17,7 @@ commands/                                      /wisply:setup, :status, :bench, :
 crates/wisply/                               the one binary: client, daemon, MCP server, native host, setup, selftest
 crates/wisply/src/daemon/                    web/, desk/ (Windows UIA, macOS AX, Linux AT-SPI), memory/, routines/, brain/, check/ (selftest, bench, stack/ = bench stack)
 crates/wisply/src/setup/                     setup, install <ai>, uninstall, settings.json env + allow rules, Wisply block in CLAUDE.md/AGENTS.md, backup/--undo, PATH and native host
+crates/wisply/src/setup/questions.rs         what /wisply:setup asks (`setup --questions`), answers.rs applies `--answers`, about.rs writes "## About me", offer.rs offers it once
 crates/wisply/src/hookform.rs                rewrites an installed hooks.json to the exec form and back (setup/hooks.rs finds the installs)
 crates/wisply/src/hook.rs                    Headroom (`wisply hook post`), runs without the daemon in its 50 ms budget
 crates/wisply/src/progress.rs                `wisply progress` and the status line field: plan steps and last tool per session in ~/.wisply/progress

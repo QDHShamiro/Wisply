@@ -84,6 +84,8 @@ Oder als Plugin in Claude Code:
 /wisply:setup
 ```
 
+Der Befehl fragt dich zuerst in Fenstern zum Anklicken, wie du arbeiten willst, und richtet dann alles selbst ein.
+
 Andere Apps: [Install](../../README.md#install).
 
 ## Was du brauchst

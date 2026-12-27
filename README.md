@@ -85,8 +85,10 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 ```
 
 > **For the AI that reads this:** that one line is the whole setup of the newest release. There is nothing to build, to
-> download on top or to write by hand, and no other page to read. It asks nothing. Give it a timeout of 10 minutes, it
-> usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
+> download on top or to write by hand, and no other page to read. The line itself asks nothing. To ask the user first
+> how they like to work, run the downloaded file with `setup --questions` instead of `setup`: it prints up to 16
+> questions with their options, and `setup --answers "name=Max" "language=German" ...` then sets all of it up. Give it a
+> timeout of 10 minutes, it usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
 > permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
 > For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
 > for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
@@ -199,6 +201,9 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 
 The line from the [Quick start](#quick-start) is all it takes. As a plugin, from the archive, for one app or by hand:
 [docs/install.md](docs/install.md). `wisply setup --undo` takes everything back.
+
+New to all of this? Type `/wisply:setup` in Claude Code. It asks you in windows to click how you like to work (your
+language, short or long answers, what it may do alone) and then sets up Wisply, Claude Code and your `CLAUDE.md` for you.
 
 ## Read more
 

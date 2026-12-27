@@ -16,6 +16,7 @@ const SAME: [(&str, &str); 7] = [
     ("server-memory", "memory"),
     ("windows-mcp", "desktop"),
 ];
+const ALL: &str = "all";
 const PLUGINS: &str = "enabledPlugins";
 const DENIED: &str = "deniedMcpServers";
 const SERVER_NAME: &str = "serverName";
@@ -112,6 +113,23 @@ fn pick<'a>(found: &'a [Double], word: &str) -> Result<&'a Double, String> {
     })
 }
 
+/// Switches off the tools with these names, `all` of them too, and returns their full names.
+pub fn switch(words: &[String]) -> Result<Vec<String>, String> {
+    let found = found();
+    let picked = if words.iter().any(|w| w == ALL) {
+        found.iter().collect()
+    } else {
+        words.iter().map(|word| pick(&found, word)).collect::<Result<BTreeSet<_>, _>>()?
+    };
+    let file = claude_env::settings_file();
+    let mut settings = claude_env::load(&file)?;
+    for one in &picked {
+        switch_off(&mut settings, one)?;
+    }
+    claude_env::save(&file, settings)?;
+    Ok(picked.into_iter().map(|d| d.name.clone()).collect())
+}
+
 /// `wisply setup --off [names]`: without a name it only lists them.
 pub fn command(home: &Path, words: &[String]) -> Result<String, String> {
     let found = found();
@@ -125,16 +143,9 @@ pub fn command(home: &Path, words: &[String]) -> Result<String, String> {
             list.join("\n")
         ));
     }
-    let picked = words.iter().map(|word| pick(&found, word)).collect::<Result<BTreeSet<_>, _>>()?;
-    let file = claude_env::settings_file();
-    let mut settings = claude_env::load(&file)?;
-    for one in &picked {
-        switch_off(&mut settings, one)?;
-    }
-    let mut snap = backup::Snapshot::take([file.clone()]);
-    claude_env::save(&file, settings)?;
+    let mut snap = backup::Snapshot::take([claude_env::settings_file()]);
+    let names = switch(words)?;
     snap.keep(home, &[])?;
-    let names: Vec<&str> = picked.iter().map(|d| d.name.as_str()).collect();
     Ok(format!("off from the next session on: {} (back: {})", names.join(", "), backup::UNDO))
 }
 
