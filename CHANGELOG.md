@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.1.1] - 2026-12-27
+
 ### Added
 
 - `wisply watch --slow` shows one motion picture by picture, and in the last picture its whole way.
