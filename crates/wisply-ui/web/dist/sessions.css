@@ -246,6 +246,10 @@
 .ses-many { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .ses-own svg { flex: none; width: 16px; height: 16px; margin: 2px -4px 0; color: var(--accent); }
 .ses-options.many .ses-own::after { content: none; }
+.ses-options div.ses-own { display: flex; align-items: flex-end; gap: 10px; padding: 5px 5px 5px 12px; border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 3px var(--accent-soft); }
+.ses-options div.ses-own svg { align-self: flex-start; margin-top: 7px; }
+.ses-options .ses-own textarea { flex: 1; min-width: 0; max-height: 30vh; padding: 4px 0; border: 0; outline: none; resize: none; background: none; field-sizing: content; }
+.ses-options .ses-own .primary { flex: none; padding: 5px 12px; }
 .ses-options .n { color: var(--accent); font-weight: 600; }
 .ses-options [aria-pressed="true"] .n { color: var(--text); }
 

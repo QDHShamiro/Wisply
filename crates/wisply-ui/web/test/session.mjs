@@ -183,13 +183,23 @@ assert.equal(codex.removeFile("Claude.png"), "Remove Claude.png");
 assert.equal(wordsOf("A$&B").write, "Write to A$&B…");
 assert.equal(wordsOf(), wordsOf("Claude"));
 assert.ok(!JSON.stringify([codex.modelHelp, codex.doing, codex.actions]).includes("Claude"));
-const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), () => {}, () => {}, () => {}, codex).filter(Boolean);
+const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), { text: "", open: false }, () => {}, () => {}, codex).filter(Boolean);
 assert.equal(card({ many: true }).length, card({}).length + 1);
 assert.equal(card({}, false).length, card({}).length - 1);
 const choicesOf = (more) => card(more).find((el) => el.attrs.class?.startsWith("ses-options"))?.children ?? [];
 assert.equal(choicesOf({ own: true }).at(-1).attrs.class, "ses-own");
 assert.equal(choicesOf({}).length, 1);
 assert.equal(choicesOf({ own: true, options: [] }).length, 1);
+{
+  const sent = [];
+  const typed = (own, more = {}) => question({ text: "", options: ["A", "B"], needs: "", waits: "", kind: "question", key: "1", own: true, ...more }, true, new Set(more.many ? [2] : []), own, (...x) => sent.push(x), () => {}).filter(Boolean).flatMap((el) => [el, ...el.all]);
+  const enter = (els) => els.find((el) => el.tag === "textarea").on.keydown[0]({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+  enter(typed({ text: "  ", open: true }));
+  enter(typed({ text: " /mine ", open: true }));
+  enter(typed({ text: "mine", open: true }, { many: true }));
+  assert.deepEqual(sent, [[undefined, "/mine"], [undefined, "mine"]]);
+  assert.ok(!typed({ text: "kept", open: false }).some((el) => el.tag === "textarea"));
+}
 const ticked = (more) => withTicked({ options: ["A", "B", "C"], many: true, ...more }, new Set([3, 1]), "mine");
 assert.equal(ticked({}), "A, C, mine");
 assert.equal(ticked({ key: "1" }), "mine");
