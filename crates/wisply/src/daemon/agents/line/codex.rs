@@ -7,8 +7,9 @@ use std::sync::mpsc::Receiver;
 use serde_json::{Value, json};
 use wisply_core::Fail;
 
+use super::super::ais::Ai;
 use super::super::book::{self, Known, NAME_MAX, label};
-use super::super::{ais, menu, secret};
+use super::super::{menu, secret};
 use super::rpc::{End, Event, Miss, Peer, START, Talk, UNKNOWN, answer_of, message_of, unfit};
 use super::{Line, WHY_MAX, files};
 
