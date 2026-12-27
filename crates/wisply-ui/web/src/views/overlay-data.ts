@@ -17,6 +17,8 @@ export type Settings = {
   rows: number;
   works: boolean;
   done: boolean;
+  /** So many minutes a finished session stays, also when the window of Wisply shows it. */
+  stay: number;
   agents: boolean;
   folder: boolean;
   last: boolean;
@@ -29,7 +31,7 @@ export type Settings = {
   spot: Spot | null;
 };
 
-export const RANGES = { size: [80, 150, 5], solid: [40, 100, 5], width: [220, 420, 10], rows: [1, 12, 1] } as const;
+export const RANGES = { size: [80, 150, 5], solid: [40, 100, 5], width: [220, 420, 10], rows: [1, 12, 1], stay: [0, 60, 5] } as const;
 const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = { look: ["wisply", "dark", "light"], chat: ["small", "medium", "large"] };
 const HEX = /^#[0-9a-f]{6}$/i;
 const RECENT_S = 24 * 3600;
@@ -47,6 +49,7 @@ export const BASIC: Settings = {
   rows: 6,
   works: true,
   done: true,
+  stay: 15,
   agents: false,
   folder: false,
   last: false,
@@ -94,14 +97,14 @@ export function toneOf(s: Session): Tone | null {
 
 export type Row = { s: Session; tone: Tone };
 
-/** What stands on the card: who asks comes first, then what works, then what is over and was not looked at. */
-export function rowsOf(all: Session[], now: number, set: Settings, seen: (s: Session) => boolean): Row[] {
+/** What stands on the card: who asks comes first, then what works, then what is over: until it was read on the card, or seen in Wisply and stood here for a while. */
+export function rowsOf(all: Session[], now: number, set: Settings, seen: (s: Session) => boolean, read: (s: Session) => boolean): Row[] {
   const shown = (s: Session, tone: Tone): boolean => {
     if (s.hidden) return false;
     if (tone === "asks") return true;
     if (s.agent && !set.agents) return false;
     if (tone === "works") return set.works;
-    return set.done && now - s.since < RECENT_S && !seen(s);
+    return set.done && now - s.since < RECENT_S && !read(s) && !(seen(s) && now - s.since >= set.stay * 60);
   };
   return all
     .map((s) => ({ s, tone: toneOf(s) }))

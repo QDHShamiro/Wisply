@@ -37,6 +37,8 @@ let chat: { row: Session; view: ReturnType<typeof session>; head: HTMLElement; d
 let auto = false;
 /** When the chat of a session was left: what it said until then was read, also if the list learns of it later. */
 const read = new Map<string, number>();
+const wasRead = (s: Session) => s.since <= (read.get(s.id) ?? 0);
+const rowsNow = () => rowsOf(data.rows, data.now, set, (s) => seen.has(s), wasRead);
 let keysBad = "";
 
 /** What only the window can do: its place, its keys, its start with Windows. */
@@ -144,7 +146,7 @@ function line({ s, tone }: Row): HTMLElement {
 let drawn = "";
 function drawList(): void {
   if (page !== "list") return;
-  const rows = rowsOf(data.rows, data.now, set, (s) => seen.has(s));
+  const rows = rowsNow();
   const shown = all ? rows : rows.slice(0, set.rows);
   const parts = usage();
   const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
@@ -230,8 +232,8 @@ async function pull(): Promise<void> {
     failed = String((e as Error).message ?? e);
   }
   if (!failed && !data.partial) {
-    seen.add(data.rows.filter((r) => r.since <= (read.get(r.id) ?? 0)), data.now);
-    const fresh = [...news(before, data.rows)].filter((id) => id !== chat?.row.id && rowsOf(data.rows, data.now, set, (s) => seen.has(s)).some((r) => r.s.id === id));
+    seen.add(data.rows.filter(wasRead), data.now);
+    const fresh = [...news(before, data.rows)].filter((id) => id !== chat?.row.id && rowsNow().some((r) => r.s.id === id));
     before = new Map(data.rows.map((s) => [s.id, toneOf(s) ?? "works"]));
     for (const id of fresh) lit.add(id);
     if (fresh.length && set.sound) quietly("sound");
@@ -310,6 +312,7 @@ function drawSettings(): void {
     ...(set.usage ? limits.map(([id, name]) => h("div", { class: "inner" }, flip(name, !set.noUsage.includes(id), (on) => without(id, on)))) : []),
     yes(W.works, "works"),
     yes(W.done, "done"),
+    set.done ? slide(W.stay, "stay", " min") : null,
     yes(W.agents, "agents"),
     slide(W.rows, "rows", ""),
     yes(W.time, "time"),

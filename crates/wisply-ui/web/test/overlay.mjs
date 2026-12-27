@@ -16,7 +16,9 @@ const row = (id, status, more = {}) => ({ id, status, waits: "", context: 5, hid
 const all = [
   row("work", "running"),
   row("done", "done"),
-  row("seen", "done"),
+  row("seen", "done", { since: now - 16 * 60 }),
+  row("seen-just-now", "done", { since: now - 60 }),
+  row("read", "done"),
   row("old", "done", { since: now - 90_000 }),
   row("ask", "running", { waits: "permission", since: now - 500 }),
   row("empty", "waiting", { context: 0 }),
@@ -25,9 +27,11 @@ const all = [
   row("helper-asks", "waiting", { agent: true }),
   row("limit", "limit"),
 ];
-const seen = (s) => s.id === "seen";
-const ids = (change = {}) => m.rowsOf(all, now, { ...m.BASIC, ...change }, seen).map((r) => r.s.id);
-assert.deepEqual(ids(), ["helper-asks", "ask", "limit", "work", "done"]);
+const seen = (s) => s.id.startsWith("seen");
+const read = (s) => s.id === "read";
+const ids = (change = {}) => m.rowsOf(all, now, { ...m.BASIC, ...change }, seen, read).map((r) => r.s.id);
+assert.deepEqual(ids(), ["helper-asks", "ask", "limit", "work", "done", "seen-just-now"]);
+assert.ok(!ids({ stay: 0 }).includes("seen-just-now"));
 assert.deepEqual(ids({ works: false, done: false }), ["helper-asks", "ask"]);
 assert.ok(ids({ agents: true }).includes("helper"));
 
