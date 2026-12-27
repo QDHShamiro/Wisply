@@ -14,6 +14,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
   own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
 
+### Performance
+
+- Keeping your chats in the archive no longer makes the PC busy every ten minutes: the round rests three times as long
+  as it works, looks for a running game once a second instead of once per file, and stops in the middle of packing
+  when a game starts.
+
 ## [7.2.0] - 2026-12-27
 
 ### Added
