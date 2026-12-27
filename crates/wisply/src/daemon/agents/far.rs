@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn only_known_folders_and_their_files_are_looked_at() {
-        let base = std::env::temp_dir().join(format!("wisply-agents-far-place-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("wisply-agents-far-folders-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (project, other) = (base.join("known"), base.join("other"));
         for dir in [&project, &other] {
