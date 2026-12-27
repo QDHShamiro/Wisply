@@ -243,6 +243,10 @@ fn pressed_chats_are_smaller_and_come_back_the_same() {
     }
     let before = disk(&a);
     assert!(a.press(&|| true).unwrap() == 0 && disk(&a) == before);
+    let asked = Cell::new(0);
+    let while_packing = || asked.replace(asked.get() + 1) >= 1;
+    assert_eq!(a.press(&while_packing).unwrap(), 0);
+    assert!(asked.get() > 1 && disk(&a) == before);
     assert!(a.press(&never).unwrap() > 7);
     assert!(disk(&a) < before, "{} is not under {before}", disk(&a));
     let packs: i64 = a.db.query_row("SELECT count(*) FROM pack", [], |r| r.get(0)).unwrap();
