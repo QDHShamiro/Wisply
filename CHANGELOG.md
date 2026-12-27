@@ -7,6 +7,14 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- When Claude asks something, the card has a line "Write your own answer" that leads to the input.
+
+### Fixed
+
+- Ticked choices are no longer lost when own words go along with them in a session without a direct line.
+
 ## [7.1.0] - 2026-12-26
 
 ### Added

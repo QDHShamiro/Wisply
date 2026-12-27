@@ -4,7 +4,7 @@ import { enter } from "../motion";
 import { T, wordsOf } from "../text";
 import { clock, tokens, type Status } from "./agent-data";
 import { programs } from "./session-ais";
-import { question } from "./session-card";
+import { question, withTicked } from "./session-card";
 import { type Place, talk } from "./session-chat";
 import { agentsDo, agentsGet, asRow, can, current, type Item, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
@@ -447,8 +447,8 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
   let handed = 0;
   /** The question that has its answer: the card goes at once, Claude needs a moment to take it. */
   let answered = "";
-  /** What stands on the card, with the choices that are ticked. */
-  let open: { q: Question; key: string; picked: Set<number> } | null = null;
+  /** What stands on the card, with the choices that are ticked, and if the user chose to write. */
+  let open: { q: Question; key: string; picked: Set<number>; own?: boolean } | null = null;
   let term: Shown | "opening" | null = null;
   let diff = false;
   const W = wordsOf(other(start) ? start.ai_name : undefined);
@@ -626,9 +626,10 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     if (!text || !alive) return;
     error.textContent = "";
     input.set(NONE);
-    if (!draft.files.length && ownCommand(text)) return;
+    const words = !!open?.q.own && !!s.waits && (open.own || !/^[/!]/.test(text));
+    if (!words && !draft.files.length && ownCommand(text)) return;
     if (diff) go("chat");
-    if (open?.q.own && s.waits && !/^[/!]/.test(text)) {
+    if (open && words) {
       const { kind } = open.q;
       const bubble = log.sending(text);
       const taken = await answer(open, undefined, text);
@@ -829,11 +830,22 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     if (key === asked) return;
     asked = key;
     if (!q) return;
-    const now = { q, key, picked: new Set(q.on ?? []) };
+    const now: NonNullable<typeof open> = { q, key, picked: new Set(q.on ?? []) };
     open = now;
     wordsFor(q);
     if (!card.hasChildNodes()) enter(card, 8);
-    mount(card, ...question(q, canWrite(), now.picked, (n) => void answer(now, n), interrupt, W));
+    const own = () => {
+      now.own = true;
+      input.say(W.ownChoice[q.kind ?? "question"]);
+      input.area.focus();
+    };
+    const give = (n?: number) => {
+      if (n || !now.own) return void answer(now, n);
+      if (join(input.draft().text, input.draft().files)) void submit();
+      else if (now.picked.size) void answer(now);
+      else own();
+    };
+    mount(card, ...question(q, canWrite(), now.picked, give, interrupt, own, W));
     if (answered) {
       answered = "";
       paint();
@@ -855,7 +867,7 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     paint();
     const chosen = n ? String(n) : q.many ? [...picked].sort().join(",") : "";
     try {
-      await agentsDo(["pick", id, chosen || "own", ...(q.key ? [`--key=${q.key}`] : [])], own || undefined);
+      await agentsDo(["pick", id, chosen || "own", ...(q.key ? [`--key=${q.key}`] : [])], own && withTicked(q, picked, own) || undefined);
       // Without a direct line the buttons stay off until Claude's screen shows something new, or the click got lost.
       if (!q.key) setTimeout(again, 5000);
       return true;
