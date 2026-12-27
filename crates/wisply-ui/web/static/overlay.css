@@ -15,6 +15,9 @@
 #card .ov-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
 #card .ov-icon:hover { background: var(--hover); color: var(--text); }
 .ov-icon svg { width: 17px; height: 17px; stroke-width: 1.7; }
+/* On the first line of the usage, not between its rows. */
+.on-list .ov-top:has(.ov-part) { align-items: flex-start; }
+#card.on-list .ov-top:has(.ov-part) .ov-icon { margin-top: -6px; }
 
 .ov-usage { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 7px 14px; min-width: 0; margin-right: 6px; }
 .ov-word { font-weight: 600; }
