@@ -394,6 +394,8 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "account",
+                "account_id",
                 "ai",
                 "ai_name",
                 "cost_est",

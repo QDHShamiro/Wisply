@@ -775,14 +775,14 @@ mod tests {
         let of = |v: &Value, id: &str| v["ais"].as_array().unwrap().iter().find(|a| a["id"] == id).cloned();
 
         let first = well(&[]);
-        assert!(first["default"] == "claude" && first["ais"].as_array().unwrap().len() == TABLE.len(), "{first}");
+        assert!(first["default"] == "claude" && first["ais"].as_array().unwrap().len() == TABLE.len() + 1, "{first}");
         assert!(file().with_extension("json.bad").is_file() && !file().exists());
 
         let exe = env::current_exe().unwrap().display().to_string();
         let v = well(&["add", "Mine", "--name=My AI", &format!("--exe={exe}"), "--args=acp \"two words\""]);
         let mine = of(&v, "mine").unwrap();
         assert!(mine["own"] == true && mine["state"] == "unknown" && mine["name"] == "My AI", "{mine}");
-        assert_eq!(mine["can"], json!({"install": false, "login": false, "update": false}));
+        assert_eq!(mine["can"], json!({"install": false, "login": false, "update": false, "account": false}));
         assert_eq!(
             (get("mine").unwrap().args, name("mine")),
             (words("acp two_words").iter().map(|w| w.replace('_', " ")).collect(), "My AI".into())
