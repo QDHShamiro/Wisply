@@ -20,7 +20,10 @@ export type Ai = {
   set: Now;
   can: Record<Deed | "account", boolean>;
   where: string;
+  /** Only for the credits: the end of the key, and dollars. */
+  credit?: Credit | null;
 };
+type Credit = { key: string; budget: number; used: number; ready: boolean; reset: number };
 export type Ais = { default: string; asking: boolean; ais: Ai[] };
 type Deed = "install" | "login" | "update";
 
@@ -63,6 +66,42 @@ export function watchAis(show: (a: Ais) => void, onError: (e: Error) => void, fr
 }
 
 type Row = { el: HTMLDetailsElement; draw: (a: Ai, usual: boolean) => void; close: () => void };
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+export const creditLeft = (c: Credit) => (!c.key ? W.credit.noKey : !c.budget ? W.credit.noLimit : c.ready ? W.credit.left(usd(Math.max(0, c.budget - c.used))) : W.credit.empty);
+
+/** The key, the limit and how much of it is used. */
+function purse(ask: (...argv: string[]) => Promise<void>, say: (e: unknown) => void): { el: HTMLElement; draw: (c: Credit) => void } {
+  const C = W.credit;
+  const bar = h("progress", { max: 100, value: 0, "aria-label": C.limit });
+  const told = h("small", {});
+  const money = h("div", { class: "ses-money" }, bar, told);
+  const keyHelp = h("small", {});
+  const amount = (flag: string, label: string, help: string) => {
+    const input = h("input", { type: "text", inputmode: "decimal", maxlength: "10", "aria-label": label });
+    const save = (e: Event) => {
+      e.preventDefault();
+      const n = Number(input.value.trim().replace("$", "").replace(",", "."));
+      if (!input.value.trim() || !Number.isFinite(n) || n < 0) return say(C.wrong);
+      input.blur();
+      void ask(`--${flag}=${n}`);
+    };
+    return { input, line: h("form", { class: "ses-field", onsubmit: save }, h("div", {}, h("b", {}, label), h("small", {}, help)), h("div", { class: "row" }, input, h("button", { type: "submit" }, C.save))) };
+  };
+  const [limit, spent] = [amount("budget", C.limit, C.limitHelp), amount("spent", C.spent, C.spentHelp)];
+  const key = h("div", { class: "ses-field" }, h("div", {}, h("b", {}, C.key), keyHelp), h("button", { type: "button", onclick: () => void ask("--key=clipboard") }, C.take));
+  return {
+    el: h("div", { class: "ses-prog-sets" }, money, key, limit.line, spent.line),
+    draw(c) {
+      money.hidden = !c.key || !c.budget;
+      bar.value = c.budget ? Math.min(100, (c.used / c.budget) * 100) : 0;
+      told.textContent = C.used(usd(c.used), usd(c.budget));
+      keyHelp.textContent = `${c.key ? `${C.keySet(c.key)} ` : ""}${C.keyHelp}`;
+      if (document.activeElement !== limit.input) limit.input.value = c.budget ? String(c.budget) : "";
+      if (document.activeElement !== spent.input) spent.input.value = c.used.toFixed(2);
+    },
+  };
+}
 
 type Term = { what: Deed; shown: Shown | null };
 
@@ -118,7 +157,8 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
     naming.hidden = !naming.hidden;
     if (!naming.hidden) called.focus();
   };
-  const el = h("details", { class: first.account ? "ses-prog ses-account" : "ses-prog" }, h("summary", {}, dot, h("b", { class: "ellipsis" }, first.name), mark, state), h("div", { class: "ses-prog-in" }, about, acts, naming, panel, error, fields));
+  const money = first.credit ? purse((...argv) => ask(...argv), (e) => say(e)) : null;
+  const el = h("details", { class: first.account ? "ses-prog ses-account" : "ses-prog" }, h("summary", {}, dot, h("b", { class: "ellipsis" }, first.name), mark, state), h("div", { class: "ses-prog-in" }, about, acts, naming, money?.el, panel, error, fields));
   const say = (e: unknown) => {
     error.textContent = e instanceof Error ? e.message : String(e ?? "");
   };
@@ -216,10 +256,12 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
     if (now === drawn) return;
     drawn = now;
     dot.className = `ses-dot s-${ai.state === "ready" ? "running" : ai.state === "signin" ? "waiting" : "done"}`;
-    state.textContent = W.states[ai.state];
+    state.textContent = ai.credit && ai.state !== "missing" ? creditLeft(ai.credit) : W.states[ai.state];
+    if (ai.credit) money?.draw(ai.credit);
     mark.hidden = !usual;
     const byHand = ai.state === "missing" && !ai.can.install;
-    mount(about, ai.account ? `${W.accountAbout} ` : null, ai.own ? null : W.about[ai.state], byHand && ai.where ? ` ${W.site(ai.where)}` : ai.own ? ` ${W.byHand}` : null);
+    if (ai.credit) mount(about, W.credit.about);
+    else mount(about, ai.account ? `${W.accountAbout} ` : null, ai.own ? null : W.about[ai.state], byHand && ai.where ? ` ${W.site(ai.where)}` : ai.own ? ` ${W.byHand}` : null);
     const use = works(ai) && !usual ? h("button", { type: "button", onclick: () => void ask("--default") }, W.makeDefault) : null;
     acts.hidden = !!term;
     if (!armed)
@@ -231,7 +273,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
         ai.state === "unknown" ? deed("login", false) : null,
         ai.state === "missing" ? null : deed("update", false),
         ai.can.account && !ai.account && ai.state !== "missing" ? h("button", { type: "button", onclick: more }, W.account) : null,
-        ai.own || ai.account ? remove() : null,
+        ai.own || (ai.account && !ai.credit) ? remove() : null,
       );
     drawSets();
     load();

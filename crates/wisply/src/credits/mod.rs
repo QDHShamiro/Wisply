@@ -11,6 +11,7 @@
 mod codex;
 mod jobs;
 mod kinds;
+pub mod purse;
 mod spend;
 
 use std::collections::BTreeMap;

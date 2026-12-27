@@ -28,6 +28,7 @@ use super::board::now;
 use super::book;
 use super::direct::{self, uuid};
 use crate::codemode::shell::kill_tree;
+use crate::credits::purse;
 use crate::daemon::claude::{alone, claude_exe, clean};
 
 const FLAGS: &[&str] = &[
@@ -54,6 +55,8 @@ const AWAKE: Duration = Duration::from_secs(5);
 const BACK_WAIT: Duration = Duration::from_secs(5);
 const HALT_WAIT: Duration = Duration::from_secs(10);
 const IDLE_END: Duration = Duration::from_secs(15 * 60);
+/// How often a turn on the credits is held against the limit: others may spend from it at the same time.
+const PURSE_LOOK: Duration = Duration::from_secs(60);
 const LOG_MAX: u64 = 4 << 20;
 const WHY_MAX: usize = 300;
 /// Tools that can go on in the background, so that Claude reads a waiting message meanwhile. It knows them as movable
@@ -618,6 +621,11 @@ impl Line {
         let grows = OpenOptions::new().append(true).open(&log).map_err(failed)?;
         let mut cmd = Command::new(claude_exe());
         clean(&mut cmd).args(FLAGS).args(&args.flags).envs(ai.env).env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+        let paid = ai.id == ais::CREDITS;
+        if paid {
+            let (key, left) = purse::open(&wisply_proto::home()).map_err(Fail::new)?;
+            cmd.env("ANTHROPIC_API_KEY", key).args(["--max-budget-usd", &format!("{left:.2}")]);
+        }
         cmd.stdin(Stdio::piped()).stdout(grows).stderr(File::create(&err).map_err(failed)?);
         if args.dir.is_dir() {
             cmd.current_dir(&args.dir);
@@ -637,7 +645,7 @@ impl Line {
         if let Some(mut pipe) = child.stdin.take() {
             thread::spawn(move || input.iter().all(|line| pipe.write_all(line.as_bytes()).is_ok()));
         }
-        let code = self.follow(&log, &mut child).map_err(failed)?;
+        let code = self.follow(&log, &mut child, paid).map_err(failed)?;
         let quiet = self.now().ending || code == Some(0);
         if quiet {
             return Ok(());
@@ -652,9 +660,10 @@ impl Line {
     }
 
     /// Reads what Claude writes until its process is gone.
-    fn follow(&self, log: &PathBuf, child: &mut Child) -> std::io::Result<Option<i32>> {
+    fn follow(&self, log: &PathBuf, child: &mut Child, paid: bool) -> std::io::Result<Option<i32>> {
         let mut file = OpenOptions::new().read(true).write(true).open(log)?;
         let (mut raw, mut at, mut code) = (Vec::new(), 0u64, None);
+        let mut counted = Instant::now();
         loop {
             let got = file.read_to_end(&mut raw)? as u64;
             at += got;
@@ -681,6 +690,13 @@ impl Line {
                 self.order(&json!({"subtype": "background_tasks", "tool_use_id": id}));
             }
             self.press();
+            if paid && busy && counted.elapsed() > PURSE_LOOK {
+                if let Err(why) = purse::open(&wisply_proto::home()) {
+                    self.now().error = why;
+                    self.cut();
+                }
+                counted = Instant::now();
+            }
             if let Some(quiet) = self.idle() {
                 if quiet > IDLE_END {
                     self.end();

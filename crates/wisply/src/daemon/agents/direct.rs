@@ -24,6 +24,7 @@ use super::transcript::{claude_home, path_of};
 use super::{ais, menu};
 use crate::call::text::random_hex;
 use crate::codemode::shell::kill_tree;
+use crate::credits::purse;
 use crate::daemon::claude::claude_out;
 use crate::daemon::config;
 use crate::daemon::local::sys;
@@ -362,6 +363,9 @@ pub fn say(id: &str, text: &str) -> Result<(), Fail> {
         afresh(id);
         return Ok(());
     }
+    if k.account == ais::CREDITS {
+        purse::open(&wisply_proto::home()).map_err(Fail::new)?;
+    }
     let l = line(id);
     l.say(text)?;
     if k.name.is_empty() && !text.starts_with('/') {
@@ -571,6 +575,9 @@ fn hand_over(id: &str, k: &Known) -> Result<(), Fail> {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn to_terminal(id: &str) -> Option<Result<(Vec<String>, ais::Ai), Fail>> {
     let k = known(id).filter(|k| k.ai.is_empty() && !k.account.is_empty())?;
+    if k.account == ais::CREDITS {
+        return Some(Err(Fail::new("The credits do not pay for Claude Code in a terminal, only for the chat here.")));
+    }
     let ready = || {
         let ai = ais::of_session(&k)?;
         ai.ready()?;

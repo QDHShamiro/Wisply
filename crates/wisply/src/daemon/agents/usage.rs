@@ -17,6 +17,7 @@ use super::board::now;
 use super::direct;
 use super::line;
 use super::transcript::{claude_home, millis};
+use crate::credits::purse;
 use crate::daemon::claude::claude_answer;
 
 /// Where a status line leaves what Claude Code told it about the plan: the one of Wisply, or another one.
@@ -213,6 +214,10 @@ pub fn plans(home: &Path, ais: &str, by_hand: bool) -> Value {
         if ai.of == CODEX && ais::find(ai).is_none() {
             continue;
         }
+        if ai.id == ais::CREDITS {
+            all.extend(of_purse(ai, &purse::json(home)));
+            continue;
+        }
         renew(home, ai, by_hand);
         let mut v = held(home, |h| h.get(&ai.id).cloned()).unwrap_or(Value::Null);
         if ai.id == CLAUDE {
@@ -228,6 +233,13 @@ pub fn plans(home: &Path, ais: &str, by_hand: bool) -> Value {
         );
     }
     json!(all)
+}
+
+/// The credit stands here once it has a key and a limit.
+fn of_purse(ai: &Ai, v: &Value) -> Option<Value> {
+    let budget = v["budget"].as_f64().filter(|b| *b > 0.0 && v["key"] != "")?;
+    let month = part("month", "", &json!(v["used"].as_f64()? / budget * 100.0), v["reset"].as_i64())?;
+    Some(json!({"ai": ai.id, "name": ai.name, "at": now(), "asking": false, "parts": [month]}))
 }
 
 /// What is known, or what a status line said after that. It knows nothing of single models: those stay.
@@ -312,6 +324,18 @@ mod tests {
     fn all_but_the_ones_turned_off_are_asked() {
         assert!(wants("claude,codex", "codex") && !wants("claude,codex", "claude-work") && !wants("", "claude"));
         assert!(wants("all,-claude", "claude-work") && !wants("all,-claude", "claude"));
+    }
+
+    #[test]
+    fn the_credit_stands_beside_the_plans_once_it_is_set() {
+        let ai = ais::get(ais::CREDITS).unwrap();
+        let v = json!({"key": "ABCD", "budget": 200.0, "used": 50.0, "reset": 9});
+        assert_eq!(
+            of_purse(&ai, &v).unwrap()["parts"],
+            json!([{"key": "month", "name": "", "used": 25.0, "reset": 9}])
+        );
+        assert!(of_purse(&ai, &json!({"key": "", "budget": 200.0, "used": 0.0, "reset": 9})).is_none());
+        assert!(of_purse(&ai, &json!({"key": "ABCD", "budget": 0.0, "used": 0.0, "reset": 9})).is_none());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { call } from "../api";
 import { h, pick } from "../dom";
 import { T, wordsOf } from "../text";
-import { type Ais, isClaude, knownAis, programName, watchAis, works } from "./session-ais";
+import { type Ais, creditLeft, isClaude, knownAis, programName, watchAis, works } from "./session-ais";
 import { agentsDo, type Session } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
@@ -110,7 +110,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     if (under || !all) return;
     const P = T.sessions.programs;
     const here = all.ais.filter((a) => a.state !== "missing" || a.id === ai());
-    const list = here.map((a) => ({ value: a.id, label: a.name, hint: a.state === "signin" || a.state === "missing" ? P.states[a.state] : "" }));
+    const list = here.map((a) => ({ value: a.id, label: a.name, hint: a.credit && a.state !== "missing" ? creditLeft(a.credit) : a.state === "signin" || a.state === "missing" ? P.states[a.state] : "" }));
     refill(who, () => who.replaceChildren(pick([...list, { value: ELSE, label: T.sessions.aiMore, hint: T.sessions.aiMoreHint }], ai(), chooseAi)));
   };
   const chooseAi = (id: string) => {

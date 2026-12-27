@@ -20,9 +20,13 @@ use super::board::safe_id;
 use super::book::{self, label};
 use super::setup;
 use crate::codemode::shell::kill_tree;
+use crate::credits::purse;
 use crate::daemon::claude::{alone, claude_exe, clean};
 
 const CLAUDE: &str = "claude";
+/// Claude paid from the API credit: an account that is always there, without a login.
+pub const CREDITS: &str = "claude-credits";
+const CREDITS_NAME: &str = "Credits";
 /// Id, name, start, check, sign in, install, update, and where to get it when there is no line to install it.
 ///
 /// `agent` is no name to look for: more than one vendor uses it. `kiro-cli chat --list-models` is no check: signed
@@ -245,6 +249,7 @@ fn second(of: &Ai, own: &Account) -> Option<Ai> {
         env: of.env.iter().cloned().chain(env).collect(),
         install: String::new(),
         update: String::new(),
+        login: if own.id == CREDITS { String::new() } else { of.login.clone() },
         ..of.clone()
     })
 }
@@ -268,7 +273,8 @@ fn in_table(id: &str) -> bool {
 fn all_with(settings: &Settings) -> Vec<Ai> {
     let fits = |o: &&Own| safe_id(&o.id) && !o.exe.is_empty() && !in_table(&o.id);
     let mut all: Vec<Ai> = TABLE.iter().map(listed).chain(settings.own.iter().filter(fits).map(added)).collect();
-    for own in settings.accounts.iter().filter(|o| safe_id(&o.id)) {
+    let credits = Account { id: CREDITS.into(), of: CLAUDE.into(), name: CREDITS_NAME.into() };
+    for own in std::iter::once(&credits).chain(&settings.accounts).filter(|o| safe_id(&o.id)) {
         let main = all.iter().find(|a| a.id == own.of);
         let more = main.filter(|_| !all.iter().any(|a| a.id == own.id)).and_then(|of| second(of, own));
         // Right behind the others of the same AI.
@@ -304,6 +310,9 @@ pub fn name(ai: &str) -> String {
 /// How the user calls an account.
 pub fn account_name(id: &str) -> String {
     let named = |s: Settings| s.accounts.into_iter().find(|a| a.id == id).map(|a| a.name);
+    if id == CREDITS {
+        return CREDITS_NAME.to_string();
+    }
     if id.is_empty() { String::new() } else { load().ok().and_then(named).unwrap_or_else(|| id.to_string()) }
 }
 
@@ -460,6 +469,9 @@ fn state_in(ai: &Ai, fresh: bool, dirs: &[PathBuf]) -> (&'static str, bool) {
         }
         return ("missing", false);
     }
+    if ai.id == CREDITS {
+        return (if purse::json(&wisply_proto::home())["ready"] == true { "ready" } else { "signin" }, false);
+    }
     if ai.check.is_empty() {
         return ("unknown", false);
     }
@@ -487,6 +499,7 @@ fn row(ai: &Ai, fresh: bool, dirs: &[PathBuf], set: &Set) -> Value {
             "account": !ai.own && account::env(&ai.of, Path::new("")).is_some(),
         },
         "where": ai.site,
+        "credit": if ai.id == CREDITS { purse::json(&wisply_proto::home()) } else { Value::Null },
     })
 }
 
@@ -551,6 +564,9 @@ fn account_id(of: &str, name: &str, taken: impl Fn(&str) -> bool) -> String {
 
 /// Signs an account out for good: its folder goes, the talks stay with the main login.
 fn remove_account(id: &str) -> Result<(), Fail> {
+    if id == CREDITS {
+        return Err(Fail::hint("the credits have no login to remove, only a key", "wisply credits key claude rm"));
+    }
     if super::direct::uses(id) {
         return Err(Fail::new("A session with this account still runs. Stop it first."));
     }
@@ -623,8 +639,12 @@ pub fn run(c: &Call) -> Result<String, Fail> {
         "remove" => remove(word(2))?,
         id => {
             let ai = get(id)?;
+            if ai.id == CREDITS {
+                let clipboard = c.val("key") == Some("clipboard");
+                purse::set(&wisply_proto::home(), c.val("budget"), c.val("spent"), clipboard).map_err(Fail::new)?;
+            }
             set(&ai.id, c)?;
-            if c.flags.contains_key("check") && !ai.check.is_empty() && find(&ai).is_some() {
+            if c.flags.contains_key("check") && ai.id != CREDITS && !ai.check.is_empty() && find(&ai).is_some() {
                 check(&ai);
             }
         }
@@ -646,10 +666,10 @@ mod tests {
             account("codex", "claude", "Codex"),
         ];
         let all = all_with(&Settings { accounts, default: "claude-work".into(), ..Settings::default() });
-        let ids: Vec<&str> = all.iter().take(4).map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "claude-work", "claude-two", "codex"]);
-        assert_eq!(all.len(), TABLE.len() + 2);
-        let work = &all[1];
+        let ids: Vec<&str> = all.iter().take(5).map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["claude", CREDITS, "claude-work", "claude-two", "codex"]);
+        assert_eq!(all.len(), TABLE.len() + 3);
+        let work = &all[2];
         assert_eq!((work.name.as_str(), work.account(), work.speaks), ("Claude · Work", "claude-work", Speaks::Claude));
         assert!(work.env[0].0 == "CLAUDE_CONFIG_DIR" && work.env[0].1.ends_with("claude-work"));
         assert!(all[0].account().is_empty() && work.install.is_empty() && !work.login.is_empty());

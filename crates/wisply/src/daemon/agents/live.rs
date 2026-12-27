@@ -154,7 +154,7 @@ impl Session {
         v["hidden"] = json!(self.own.hidden && !self.busy());
         // What only Claude Code has.
         let claude = self.row.ai.is_empty();
-        v["can"] = json!({"term": claude, "fork": claude, "ultra": claude, "under": claude});
+        v["can"] = json!({"term": claude && self.row.account != ais::CREDITS, "fork": claude, "ultra": claude, "under": claude});
         v
     }
 }
