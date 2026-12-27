@@ -8,6 +8,7 @@ import { type Own, question, withTicked } from "./session-card";
 import { type Place, talk } from "./session-chat";
 import { agentsDo, agentsGet, asRow, can, current, type Item, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
+import { drafts } from "./session-drafts";
 import { composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
 import { type Doing, doing, help, quoter } from "./session-keys";
 import { type Mode, type Model, modelName, modelOf } from "./session-menu";
@@ -45,7 +46,7 @@ const AGENTS_MAX = 8;
 /** So many talks the user left further up are kept, with what was loaded of them. */
 const PLACES_MAX = 12;
 const LISTED = /^(Task(Create|Update)|TodoWrite)$/;
-const drafts = new Map<string, Draft>();
+drafts.tidy();
 /** What stands in the field on the card, and for which question. */
 const owns = new Map<string, Own & { of: string }>();
 /** The talks the user left while reading further up, by their id. */
@@ -675,7 +676,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       else bubble.sent(() => works(s));
     } catch (e) {
       bubble.gone();
-      const next = alive ? input.draft() : drafts.get(id) ?? NONE;
+      const next = alive ? input.draft() : drafts.get(id);
       const both = { text: [draft.text, next.text].filter(Boolean).join("\n\n"), files: [...draft.files, ...next.files] };
       if (alive) input.set(both);
       else drafts.set(id, both);
@@ -819,13 +820,18 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     if (!term && !write.hidden) input.area.focus();
   };
 
+  /** Takes over what was typed for this session in the other window. */
+  const theirs = (of: string) => {
+    if (of === id && !document.hasFocus()) input.set(drafts.get(id));
+  };
+
   /** The session goes on under another id. */
   const moved = (to: string) => {
     if (to === id) return;
-    drafts.set(to, input.draft());
-    drafts.delete(id);
+    drafts.move(id, to);
     owns.delete(id);
     id = to;
+    theirs(id);
     void tools.pull();
   };
 
@@ -848,7 +854,8 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     asked = key;
     if (!q) return;
     const of = JSON.stringify([q.key, q.kind, q.title, q.text, q.step, q.options]);
-    const kept = owns.get(id);
+    const typed = drafts.own(id, of);
+    const kept = owns.get(id) ?? (typed ? { of, text: typed, open: true } : undefined);
     const same = kept?.of === of;
     const own = same ? kept : { of, text: "", open: false };
     owns.set(id, own);
@@ -886,6 +893,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       // Without a direct line the buttons stay off until Claude's screen shows something new, or the click got lost.
       if (!q.key) setTimeout(again, 5000);
       else owns.delete(id);
+      drafts.setOwn(id, "", "");
       return true;
     } catch (e) {
       again();
@@ -953,7 +961,8 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
 
   const giveBack = (texts: string[]) => {
     const draft = input.draft();
-    input.set({ ...draft, text: [...texts, draft.text].filter(Boolean).join("\n\n") });
+    // The other window may have put them there already.
+    input.set({ ...draft, text: [...texts.filter((t) => !draft.text.includes(t)), draft.text].filter(Boolean).join("\n\n") });
   };
 
   const hear = (next: Turn | null) => {
@@ -1043,7 +1052,12 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     void tasks.load(s.sid);
   }
   places.delete(s.sid);
-  input.set(drafts.get(id) ?? NONE);
+  input.set(drafts.get(id));
+  const stopDrafts = drafts.watch((of) => theirs(of));
+  card.addEventListener("input", () => {
+    const own = owns.get(id);
+    if (own) drafts.setOwn(id, own.of, own.text);
+  });
   void readSets();
   if (sent) {
     log.sending(sent);
@@ -1094,6 +1108,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       alive = false;
       goesOn();
       stopRead();
+      stopDrafts();
       input.close();
       noQuote();
       if (warmed) void agentsDo(["cool", id]).catch(() => "");

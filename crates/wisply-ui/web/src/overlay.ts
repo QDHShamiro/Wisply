@@ -6,6 +6,7 @@ import { T } from "./text";
 import { play, SOUNDS, type SoundName } from "./sounds";
 import { tips } from "./tips";
 import { type Colored, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
+import { drafts } from "./views/session-drafts";
 import { agentsDo, agentsGet, type Session, type Sessions } from "./views/session-data";
 import { nameOf, SEEN, seen, session } from "./views/sessions";
 import { markup } from "./views/shot";
@@ -44,7 +45,7 @@ const wasRead = (s: Session) => s.since <= (read.get(s.id) ?? 0);
 /** When the user looked at the end of a session, here or in the window of Wisply. */
 const looked = new Map<string, { since: number; at: number }>();
 const lookedAt = (s: Session): number | null => (seen.has(s) ? Math.max(s.since, (looked.get(s.id)?.since === s.since && looked.get(s.id)?.at) || 0) : null);
-const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt);
+const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt, (s) => drafts.has(s.id));
 /** Remembers since when what is over was looked at. What was so at the start is old news. */
 function noteLooked(now: number): void {
   for (const s of data.rows) if (toneOf(s) !== "works" && seen.has(s) && looked.get(s.id)?.since !== s.since) looked.set(s.id, { since: s.since, at: now });

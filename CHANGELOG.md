@@ -11,6 +11,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 - The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
   arrow, box, text, or keep only a part), and Enter puts it into the chat.
+- Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
+  own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
 
 ## [7.2.0] - 2026-12-27
 

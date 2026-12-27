@@ -30,6 +30,7 @@ const looked = (s) => (s.id === "seen" ? now - 16 * 60 : s.id === "seen-just-now
 const ids = (change = {}) => m.rowsOf(all, now, { ...m.BASIC, ...change }, looked).map((r) => r.s.id);
 assert.deepEqual(ids(), ["helper-asks", "ask", "limit", "work", "done", "seen-just-now"]);
 assert.ok(!ids({ stay: 0 }).includes("seen-just-now"));
+assert.ok(m.rowsOf(all, now, { ...m.BASIC, stay: 0 }, looked, (s) => s.id === "seen-just-now").some((r) => r.s.id === "seen-just-now"), "with typed text it stays");
 assert.deepEqual(ids({ works: false, done: false }), ["helper-asks", "ask"]);
 assert.ok(ids({ agents: true }).includes("helper"));
 

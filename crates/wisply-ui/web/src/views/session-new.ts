@@ -4,6 +4,7 @@ import { T, wordsOf } from "../text";
 import { type Ais, knownAis, watchAis, works } from "./session-ais";
 import { agentsDo, type Session } from "./session-data";
 import { join } from "./session-files";
+import { drafts } from "./session-drafts";
 import { composer, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
 import type { Mode, Model } from "./session-menu";
 
@@ -56,6 +57,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     );
   drawWhere();
   const error = h("div", { class: "error", role: "alert" });
+  const place = under ? `new.${under.id}` : "new";
   const text = composer({
     dir: () => dir,
     ai,
@@ -65,6 +67,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     live: false,
     onSend: () => form.requestSubmit(),
     onError: (e) => (error.textContent = e),
+    onChange: () => drafts.set(place, text.draft()),
     onOffer: (o) => {
       [models, modes, usual] = [o.models, o.modes, o.usual];
       for (const { el } of kinds) refill(el, drawSets);
@@ -157,7 +160,9 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
         start.textContent = T.sessions.starting;
         const args = [`--dir=${dir}`, `--ai=${under || !all ? "" : ai()}`, ...Object.entries(now).map(([k, v]) => `--${k}=${v}`), `--ultracode=${ultracode}`, `--name=${name.value.trim()}`, `--under=${under?.id ?? ""}`];
         try {
-          onDone((JSON.parse(await agentsDo(["open", ...args], first)) as { id: string }).id, first);
+          const { id } = JSON.parse(await agentsDo(["open", ...args], first)) as { id: string };
+          drafts.set(place, { text: "", files: [] });
+          onDone(id, first);
         } catch (x) {
           error.textContent = (x as Error).message;
           start.disabled = false;
@@ -175,6 +180,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     line(T.sessions.name, nameHelp, name),
     h("div", { class: "ses-go" }, error, h("div", { class: "row" }, start, h("button", { type: "button", onclick: () => onClose() }, T.sessions.cancel))),
   );
+  text.set(drafts.get(place));
   dropOn(form, text.add);
   queueMicrotask(() => text.area.focus());
   return { el: form, close: () => (stopAis(), text.close()) };
