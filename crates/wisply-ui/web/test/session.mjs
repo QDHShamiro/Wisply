@@ -15,6 +15,7 @@ export { question, withTicked } from "./src/views/session-card";
 export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
+export { drafts } from "./src/views/session-drafts";
 export { current } from "./src/views/session-data";
 export { lines } from "./src/views/session-work";`;
 const { outputFiles } = await build({
@@ -121,7 +122,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { drafts, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -548,6 +549,43 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   setSteps("commands", true);
   setSteps("thoughts", false);
   assert.deepEqual([stepsOn("commands"), stepsOn("thoughts")], [true, false]);
+  globalThis.localStorage = before;
+}
+{
+  const before = globalThis.localStorage;
+  const kept = (globalThis.localStorage = Object.create({
+    getItem(k) {
+      return Object.hasOwn(this, k) ? this[k] : null;
+    },
+    setItem(k, v) {
+      this[k] = v;
+    },
+    removeItem(k) {
+      delete this[k];
+    },
+  }));
+  const none = { text: "", files: [] };
+  drafts.set("a", { text: "half a", files: ["C:/x.png"] });
+  assert.deepEqual([drafts.get("a"), drafts.get("b")], [{ text: "half a", files: ["C:/x.png"] }, none]);
+  const at = kept["wisply.draft.a"];
+  await new Promise((done) => setTimeout(done, 5));
+  drafts.set("a", drafts.get("a"));
+  assert.equal(kept["wisply.draft.a"], at, "the same text is not written again, or two windows would answer each other for ever");
+  drafts.setOwn("a", "q1", "mango");
+  assert.deepEqual([drafts.own("a", "q1"), drafts.own("a", "q2")], ["mango", ""]);
+  drafts.move("a", "c");
+  drafts.move("a", "c");
+  assert.deepEqual([drafts.get("a"), drafts.get("c").text, drafts.own("a", "q1")], [none, "half a", ""]);
+  drafts.set("c", none);
+  assert.deepEqual(Object.keys(kept), []);
+  kept["wisply.draft.x"] = "broken";
+  assert.deepEqual(drafts.get("x"), none);
+  drafts.set("new", { text: "x", files: [] });
+  kept.other = "1";
+  drafts.tidy(Date.now() + 29 * 86_400_000);
+  assert.deepEqual(Object.keys(kept), ["wisply.draft.new", "other"]);
+  drafts.tidy(Date.now() + 31 * 86_400_000);
+  assert.deepEqual(Object.keys(kept), ["other"]);
   globalThis.localStorage = before;
 }
 console.log("session ok");

@@ -24,6 +24,8 @@ type Options = {
   onEscape?: () => void;
   onOffer?: (o: Offer) => void;
   history?: () => string[];
+  /** Takes a picture of the screen, `null` when it was given up. */
+  shot?: () => Promise<File | null>;
 };
 type Hit = { label: string; args: string; about: string; badge: string; sure: boolean; take: (run: boolean) => void };
 
@@ -155,7 +157,19 @@ export function composer(o: Options) {
   });
   const attach = h("button", { type: "button", class: "ses-plus", title: T.sessions.attachHelp, "aria-label": T.sessions.attach, onclick: () => chooser.click() }, icon("plus"));
   const talk = mic(area, { changed: () => changed(), send: () => o.onSend(), onError: (e) => o.onError(e) });
-  const foot = h("div", { class: "row" }, attach, talk.button);
+  const snap = async () => {
+    shoot.disabled = true;
+    try {
+      const file = await o.shot?.();
+      if (file) add([file]);
+    } catch (e) {
+      o.onError((e as Error).message);
+    }
+    shoot.disabled = false;
+    area.focus();
+  };
+  const shoot = h("button", { type: "button", class: "ses-plus", title: T.overlay.shot.takeHelp, "aria-label": T.overlay.shot.take, onclick: () => void snap() }, icon("shot")) as HTMLButtonElement;
+  const foot = h("div", { class: "row" }, attach, o.shot ? shoot : null, talk.button);
   const el = h("div", { class: "ses-write" }, menu, chips, area, args, talk.line, foot, chooser);
 
   /** Closed by hand: stays so until the next `/`, `@` or `!`. */

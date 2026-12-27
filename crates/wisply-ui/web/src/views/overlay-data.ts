@@ -106,15 +106,15 @@ export function toneOf(s: Session): Tone | null {
 /** `read` is over and was looked at. */
 export type Row = { s: Session; tone: Tone; read: boolean };
 
-/** What stands on the card: who asks comes first, then what works, then what is over: until a while after the user looked at it, which `looked` tells in seconds. */
-export function rowsOf(all: Session[], now: number, set: Settings, looked: (s: Session) => number | null): Row[] {
+/** What stands on the card: who asks comes first, then what works, then what is over: until a while after the user looked at it, which `looked` tells in seconds. With `typed` text that was not sent it stays. */
+export function rowsOf(all: Session[], now: number, set: Settings, looked: (s: Session) => number | null, typed: (s: Session) => boolean = () => false): Row[] {
   const shown = (s: Session, tone: Tone): boolean => {
     if (s.hidden) return false;
     if (tone === "asks") return true;
     if (s.agent && !set.agents) return false;
     if (tone === "works") return set.works;
     const at = looked(s);
-    return set.done && now - s.since < RECENT_S && (at === null || now - at < set.stay * 60);
+    return set.done && now - s.since < RECENT_S && (at === null || now - at < set.stay * 60 || typed(s));
   };
   return all
     .flatMap((s): Row[] => {

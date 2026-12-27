@@ -25,13 +25,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowRect, HWND_TOPMOST, IsWindowVisible, MONITORINFOF_PRIMARY, MSG, PostMessageW, RegisterWindowMessageW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_HOTKEY, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_HOTKEY, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, w};
 use wry::WebView;
 
-use super::{Ev, OVERLAY, link};
+use super::{Ev, OVERLAY, link, shot};
 
 pub const TITLE: &str = "Wisply overlay";
 const HOTKEY: i32 = 1;
@@ -87,6 +87,12 @@ impl From<RECT> for Area {
     }
 }
 
+impl From<Area> for RECT {
+    fn from(a: Area) -> Self {
+        Self { left: a.left, top: a.top, right: a.right, bottom: a.bottom }
+    }
+}
+
 /// Where a card of this size stands, all of it on the screen.
 fn place(area: Area, spot: &Spot, (w, h): (i32, i32), scale: f64) -> (i32, i32) {
     let px = |n: i32| (f64::from(n) * scale).round() as i32;
@@ -138,10 +144,15 @@ unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPA
     BOOL::from(true)
 }
 
-/// The screen with this name, or the main one while it is not plugged in.
-fn screen_named(name: &str) -> Option<Screen> {
+fn screens() -> Vec<Screen> {
     let mut all: Vec<Screen> = Vec::new();
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut all as isize)) };
+    all
+}
+
+/// The screen with this name, or the main one while it is not plugged in.
+fn screen_named(name: &str) -> Option<Screen> {
+    let mut all = screens();
     let at = all.iter().position(|s| s.name == name).or_else(|| all.iter().position(|s| s.first))?;
     Some(all.swap_remove(at))
 }
@@ -278,6 +289,8 @@ pub struct Card {
     under_games: bool,
     covered: bool,
     grab: Option<(POINT, RECT)>,
+    /// The screen that lies as a picture below the pens of the page. The window fills it then.
+    shot: Option<Area>,
 }
 
 impl Card {
@@ -291,6 +304,7 @@ impl Card {
             under_games: false,
             covered: false,
             grab: None,
+            shot: None,
         }
     }
 
@@ -302,6 +316,11 @@ impl Card {
 
     /// Puts the card where it belongs, also after a screen went or changed.
     pub fn settle(&self) {
+        if let Some(a) = self.shot {
+            let (w, h) = (a.right - a.left, a.bottom - a.top);
+            let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), a.left, a.top, w, h, SWP_NOACTIVATE) };
+            return;
+        }
         if self.grab.is_some() || self.size.0 < 1.0 {
             return;
         }
@@ -343,6 +362,9 @@ impl Card {
 
     pub fn front(&mut self, view: &WebView) {
         BUSY.store(false, Ordering::Relaxed);
+        if self.shot.is_some() {
+            return;
+        }
         let full = full_screen(self.hwnd);
         self.covered = full && self.under_games;
         self.turn(view);
@@ -373,6 +395,29 @@ impl Card {
         Some(self.spot.write())
     }
 
+    /// Takes a picture of the screen without the card, or of the next screen, and lays the window over it.
+    fn shoot(&mut self, next: bool, view: &WebView) -> (i32, String) {
+        let all = screens();
+        let on = screen(unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) });
+        let at = all.iter().position(|s| on.as_ref().is_some_and(|o| o.name == s.name)).unwrap_or(0);
+        let Some(s) = all.get((at + usize::from(next)) % all.len().max(1)) else {
+            return (1, "err: no screen was found".into());
+        };
+        let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        let done = shot::take(s.all.into());
+        if done {
+            self.shot = Some(s.all);
+        }
+        self.settle();
+        let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+        if !done {
+            return (1, "err: Windows gave no picture of the screen".into());
+        }
+        let _ = unsafe { SetForegroundWindow(self.hwnd) };
+        let _ = view.focus();
+        (0, all.len().to_string())
+    }
+
     /// The keys belong to the thread of the window, so only the event loop may set them.
     fn keys(text: &str) -> (i32, String) {
         let _ = unsafe { UnregisterHotKey(None, HOTKEY) };
@@ -396,6 +441,7 @@ impl Card {
                     return (2, "err: a place needs a size".into());
                 };
                 self.size = (w, h);
+                self.shot = None;
                 self.spot = Spot::read(&v["spot"]).unwrap_or_else(Spot::usual);
                 self.settle();
                 self.placed = true;
@@ -422,6 +468,7 @@ impl Card {
                 self.under_games = arg == Some("under");
                 fine()
             }
+            "shot" => self.shoot(arg == Some("next"), view),
             "keys" => Self::keys(arg.unwrap_or_default()),
             "auto" => auto(arg),
             "open" => open(arg.unwrap_or_default()),

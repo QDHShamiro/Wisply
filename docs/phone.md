@@ -67,4 +67,5 @@ started indented below it, the talk in the middle.
   finished in the last 24 hours, agents for one hour. The rest is behind "Show older".
 - `wisply ui overlay`, or "Show it" in the settings, puts a small card on top of all windows: what works, asks you or is
   done, how much of your plans is used, and the chat of a session with one click. Ctrl+Alt+O hides and shows it.
+  The camera beside the input takes a picture of the screen, you draw on it, and Enter puts it into the chat.
 - Settings, "Control Claude sessions here" brings the plain page back.

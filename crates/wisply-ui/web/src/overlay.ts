@@ -6,8 +6,10 @@ import { T } from "./text";
 import { play, SOUNDS, type SoundName } from "./sounds";
 import { tips } from "./tips";
 import { type Colored, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
+import { drafts } from "./views/session-drafts";
 import { agentsDo, agentsGet, type Session, type Sessions } from "./views/session-data";
 import { nameOf, SEEN, seen, session } from "./views/sessions";
+import { markup } from "./views/shot";
 
 const KEY = "wisply.overlay";
 const LOOK_MS = 3000;
@@ -43,7 +45,7 @@ const wasRead = (s: Session) => s.since <= (read.get(s.id) ?? 0);
 /** When the user looked at the end of a session, here or in the window of Wisply. */
 const looked = new Map<string, { since: number; at: number }>();
 const lookedAt = (s: Session): number | null => (seen.has(s) ? Math.max(s.since, (looked.get(s.id)?.since === s.since && looked.get(s.id)?.at) || 0) : null);
-const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt);
+const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt, (s) => drafts.has(s.id));
 /** Remembers since when what is over was looked at. What was so at the start is old news. */
 function noteLooked(now: number): void {
   for (const s of data.rows) if (toneOf(s) !== "works" && seen.has(s) && looked.get(s.id)?.since !== s.since) looked.set(s.id, { since: s.since, at: now });
@@ -56,7 +58,7 @@ async function win(what: string, ...rest: string[]): Promise<string> {
   if (r.code !== 0) throw new Error(r.out.replace(/^err: /, ""));
   return r.out;
 }
-const quietly = (what: string, ...rest: string[]) => void win(what, ...rest).catch(() => "");
+const quietly = (what: string, ...rest: string[]): Promise<string> => win(what, ...rest).catch(() => "");
 
 function dress(): void {
   const wisply = localStorage.getItem("wisply.theme") === "light" ? "light" : "dark";
@@ -75,13 +77,36 @@ function dress(): void {
 }
 
 let sent = "";
+let shooting = false;
 /** The window is as big as the card. */
-function fitWindow(): void {
+async function fitWindow(): Promise<void> {
+  if (shooting) return;
   const box = card.getBoundingClientRect();
   const want = JSON.stringify({ w: Math.ceil(box.width), h: Math.ceil(box.height), spot: set.spot });
   if (want === sent || !box.height) return;
   sent = want;
-  quietly("place", want);
+  await quietly("place", want);
+}
+
+const painted = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+/** A picture of the screen without the card, drawn on by the user. The window covers the screen until that is done. */
+async function shoot(): Promise<File | null> {
+  shooting = true;
+  root.classList.add("shooting");
+  try {
+    await painted();
+    for (let what = "now"; ; what = "next") {
+      const screens = Number(await win("shot", what));
+      const got = await markup(`shot.bmp?${Date.now()}`, screens);
+      if (got !== "next") return got;
+    }
+  } finally {
+    shooting = false;
+    sent = "";
+    // The card only comes back once the window is small again.
+    await fitWindow();
+    root.classList.remove("shooting");
+  }
 }
 
 function save(change: Partial<Settings>): void {
@@ -235,7 +260,7 @@ function talkTo(s: Session): void {
     await agentsDo(argv).catch(() => "");
     await look();
   };
-  const view = session(s, box, data.writes, { act, pull: look, form: () => inWisply(s.id), programs: () => inWisply(""), hide: (id) => act(["hide", id]).then(() => open("list")), show: () => {} }, "");
+  const view = session(s, box, data.writes, { act, pull: look, form: () => inWisply(s.id), programs: () => inWisply(""), hide: (id) => act(["hide", id]).then(() => open("list")), show: () => {}, shot: shoot }, "");
   chat = { row: s, view, head, dot, name };
   tint();
   seen.add([s], data.now);
