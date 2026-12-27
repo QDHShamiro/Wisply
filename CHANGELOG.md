@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.2.0] - 2026-12-27
+
 ### Added
 
 - `wisply watch --slow` shows one motion picture by picture, and in the last picture its whole way.
@@ -14,6 +16,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   or a box in percent).
 - `wisply watch <link> mine.mp4 --compare` puts the same moments of two videos under each other.
 - `wisply watch` says where a video is watched most and moves most, and what the music and the cuts do.
+- A small card on top of all windows shows your sessions on Windows: which ones work, ask you something or are done, and
+  how much of your plans is used. A click opens the chat right there, with the answer to a question. Colours, size,
+  sounds, keys (Ctrl+Alt+O hides and shows it) and what it lists are in its settings, also if it starts with Windows.
+  "Show it" in the settings of the window or `wisply ui overlay` opens it.
 
 ### Changed
 
@@ -23,11 +29,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - An overview costs about a quarter fewer tokens and is there about twice as fast: black, blurred and equal pictures are
   left out, and captions are not waited for longer than they need.
 - What was loaded for a video is kept for 7 days, up to 5 GB.
-- When Claude asks something, the card has a line "Write your own answer" that leads to the input.
+- When Claude asks something, the card has a line "Write your own answer". A click turns it into a text field.
 
 ### Fixed
 
-- Ticked choices are no longer lost when own words go along with them in a session without a direct line.
+- Ticked choices are no longer lost when own words go along with them in a session without a direct line, or when an
+  answer did not get through.
 
 ## [7.1.0] - 2026-12-26
 

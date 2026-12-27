@@ -193,7 +193,7 @@ fn main() -> wry::Result<()> {
             }
             #[cfg(windows)]
             Event::UserEvent(Ev::Card(id, argv)) => {
-                let (code, out) = card.as_mut().map_or((2, String::new()), |c| c.run(&argv, &webview));
+                let (code, out) = card.as_mut().map_or_else(card::start, |c| c.run(&argv, &webview));
                 let text = serde_json::to_string(&out).unwrap_or_else(|_| "\"\"".into());
                 let _ = webview.evaluate_script(&format!("window.lt && window.lt.done({id}, {code}, {text})"));
             }

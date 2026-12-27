@@ -283,6 +283,16 @@ function sessionsRow(): HTMLElement {
   return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.sessions), h("div", { class: "help" }, T.settings.sessionsHelp)), box);
 }
 
+function overlayRow(): HTMLElement | undefined {
+  if (!navigator.userAgent.includes("Windows")) return undefined;
+  const state = h("div", { class: "state bad" });
+  const show = async () => {
+    const r = await call(["overlay", "show"]);
+    state.textContent = r.code === 0 ? "" : r.out;
+  };
+  return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", {}, T.settings.overlay), h("div", { class: "help" }, T.settings.overlayHelp), state), h("button", { type: "button", onclick: show }, T.settings.overlayShow));
+}
+
 function stepsRow(what: Steps): HTMLElement {
   const [name, help] = T.settings.steps[what];
   const box = h("input", { type: "checkbox", checked: stepsOn(what), "aria-label": name, onchange: () => setSteps(what, box.checked) });
@@ -397,7 +407,7 @@ export async function settings(view: HTMLElement): Promise<() => void> {
   const rows = (keys: string[]) => keys.flatMap((k) => FIELDS.filter((f) => f.key === k)).map(row);
   const [body, stop] = sections([
     ["look", [themeRow(), colorRow()]],
-    ["agents", [sessionsRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_notify", "news"])]],
+    ["agents", [sessionsRow(), overlayRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_notify", "news"])]],
     ...SECTIONS.map(([group, keys]): [string, Node[]] => [group, rows(keys)]),
   ]);
   page(body);

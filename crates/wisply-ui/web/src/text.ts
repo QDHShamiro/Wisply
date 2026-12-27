@@ -847,6 +847,9 @@ export const T = {
     sessions: "Control AI sessions here",
     muted: "Windows shows no messages right now. Switch them on in the Windows settings under System, Notifications.",
     sessionsHelp: "The page Agents becomes a chat with a list on the left: write, answer, start and stop. Off: the page as it was.",
+    overlay: "Sessions on top of everything",
+    overlayHelp: "A small card over all windows: what works, what asks you, what is done, and how much of your plan is used. Its gear has the settings, also the start with Windows.",
+    overlayShow: "Show it",
     steps: {
       thoughts: ["Show thoughts right away", "What the AI thinks stands open in every chat. Off: one line you can open."],
       commands: ["Show commands right away", "Every command and file step stands open in every chat. Off: one line you can open."],

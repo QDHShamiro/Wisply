@@ -236,6 +236,16 @@ pub fn running() -> bool {
     unsafe { PostMessageW(Some(hwnd), word(), WPARAM(0), LPARAM(0)) }.is_ok()
 }
 
+/// Shows the card, also when it does not run yet.
+pub fn start() -> (i32, String) {
+    if running() {
+        return (0, String::new());
+    }
+    let done =
+        std::env::current_exe().and_then(|me| Command::new(me).arg(OVERLAY).creation_flags(CREATE_NO_WINDOW).spawn());
+    done.map_or_else(|e| (1, format!("err: {e}")), |_| (0, String::new()))
+}
+
 /// What a message of Windows means for the card.
 pub fn heard(msg: *const std::ffi::c_void) -> Option<Ev> {
     let msg = unsafe { msg.cast::<MSG>().as_ref() }?;
