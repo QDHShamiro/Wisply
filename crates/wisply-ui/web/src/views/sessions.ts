@@ -851,7 +851,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     const same = kept?.of === of;
     const own = same ? kept : { of, text: "", open: false };
     owns.set(id, own);
-    const now: NonNullable<typeof open> = { q, key, picked: q.on ? new Set(q.on) : (same && open?.picked) || new Set() };
+    const now: NonNullable<typeof open> = { q, key, picked: (!q.on?.length && same && open?.picked) || new Set(q.on ?? []) };
     open = now;
     wordsFor(q);
     if (!card.hasChildNodes()) enter(card, 8);
