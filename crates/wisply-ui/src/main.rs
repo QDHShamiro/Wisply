@@ -154,7 +154,8 @@ fn main() -> wry::Result<()> {
             if req.uri().path() == shot::PATH
                 && let Some(picture) = shot::last()
             {
-                let answer = Response::builder().header("Content-Type", "image/bmp").header("Cache-Control", "no-store");
+                let answer =
+                    Response::builder().header("Content-Type", "image/bmp").header("Cache-Control", "no-store");
                 return answer.body(Cow::Owned(picture)).unwrap_or_default();
             }
             let (status, kind, body) = assets::serve(req.uri().path());
