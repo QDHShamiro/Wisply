@@ -3,9 +3,10 @@ import { call } from "./api";
 import { every, h, icon, mount } from "./dom";
 import { enter } from "./motion";
 import { T } from "./text";
+import { play, SOUNDS, type SoundName } from "./sounds";
 import { tips } from "./tips";
-import { type Colored, keysOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf } from "./views/overlay-data";
-import { agentsDo, agentsGet, type Plan, type Session, type Sessions } from "./views/session-data";
+import { type Colored, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
+import { agentsDo, agentsGet, type Session, type Sessions } from "./views/session-data";
 import { nameOf, SEEN, seen, session } from "./views/sessions";
 
 const KEY = "wisply.overlay";
@@ -21,7 +22,8 @@ const USUAL: Record<Colored, { dark: string; light: string }> = {
   asks: { dark: "#ffb84d", light: "#8a5200" },
   done: { dark: PRESETS[0].hex, light: "#1f45d8" },
 };
-const AIS = ["claude", "codex"];
+const AI_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
+const AIS = Object.keys(AI_NAMES);
 const W = T.overlay;
 
 const root = document.documentElement;
@@ -38,7 +40,14 @@ let auto = false;
 /** When the chat of a session was left: what it said until then was read, also if the list learns of it later. */
 const read = new Map<string, number>();
 const wasRead = (s: Session) => s.since <= (read.get(s.id) ?? 0);
-const rowsNow = () => rowsOf(data.rows, data.now, set, (s) => seen.has(s), wasRead);
+/** When the user looked at the end of a session, here or in the window of Wisply. */
+const looked = new Map<string, { since: number; at: number }>();
+const lookedAt = (s: Session): number | null => (seen.has(s) ? Math.max(s.since, (looked.get(s.id)?.since === s.since && looked.get(s.id)?.at) || 0) : null);
+const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt);
+/** Remembers since when what is over was looked at. What was so at the start is old news. */
+function noteLooked(now: number): void {
+  for (const s of data.rows) if (toneOf(s) !== "works" && seen.has(s) && looked.get(s.id)?.since !== s.since) looked.set(s.id, { since: s.since, at: now });
+}
 let keysBad = "";
 
 /** What only the window can do: its place, its keys, its start with Windows. */
@@ -112,8 +121,29 @@ function draggable(el: HTMLElement): HTMLElement {
   return el;
 }
 
-const partName = (p: Plan["parts"][number]) => W.parts[p.key] ?? (p.name || T.sessions.usage.limit);
+const partName = (p: { key: string; name: string }) => W.parts[p.key] ?? (p.name || T.sessions.usage.limit);
 const until = (t: number) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+const hear = (name: SoundName | "none") => name !== "none" && void play(name, set.volume).catch(() => {});
+
+const LIMITS = "wisply.overlay.limits";
+/** All limits seen so far: one that is not told right now can still be switched. */
+function knownLimits(): Limit[] {
+  try {
+    const got: unknown = JSON.parse(localStorage.getItem(LIMITS) ?? "[]");
+    if (Array.isArray(got)) return got.filter((l) => typeof l?.id === "string" && typeof l.ai === "string" && typeof l.key === "string" && typeof l.name === "string");
+  } catch {
+    // Then only what is told now.
+  }
+  return [];
+}
+function limits(): Limit[] {
+  const known = knownLimits();
+  const now = limitsOf(data.plans ?? [], known);
+  const text = JSON.stringify(now);
+  if (text !== localStorage.getItem(LIMITS)) localStorage.setItem(LIMITS, text);
+  return now;
+}
 
 function usage(): HTMLElement[] {
   if (!set.usage) return [];
@@ -121,19 +151,19 @@ function usage(): HTMLElement[] {
   return plans.flatMap((p) =>
     p.parts
       .filter((x) => !set.noUsage.includes(`${p.ai}/${x.key}`))
-      .map((x) => {
-        const name = p.parts.length > 1 ? partName(x) : p.name;
+      .map((x, _, shown) => {
+        const name = shown.length > 1 || x.key === "day" || x.key.startsWith("model ") ? partName(x) : p.name;
         return h("div", { class: x.used >= HIGH ? "ov-part high" : "ov-part", title: `${p.name}, ${partName(x)}: ${T.sessions.usage.help(x.used, until(x.reset))}` }, h("span", { class: "ellipsis" }, name), h("b", {}, `${Math.round(x.used)}%`), h("progress", { max: 100, value: x.used, "aria-label": name }));
       }),
   );
 }
 
-function line({ s, tone }: Row): HTMLElement {
+function line({ s, tone, read }: Row): HTMLElement {
   const more = [set.folder ? s.dir_short : "", set.last ? s.last_line : ""].filter(Boolean).join(" · ");
   const since = set.time && tone !== "works" ? T.sessions.since(data.now - s.since) : "";
   const el = h(
     "button",
-    { type: "button", class: `ov-row t-${tone}${lit.has(s.id) && set.flash ? " lit" : ""}`, "data-id": s.id, title: [nameOf(s), [W.states[tone], tone === "works" ? "" : T.sessions.since(data.now - s.since)].filter(Boolean).join(" · "), s.dir_short, s.last_line.replace(/\*\*|`/g, "")].filter(Boolean).join("\n"), onclick: () => talkTo(s) },
+    { type: "button", class: `ov-row t-${tone}${lit.has(s.id) && set.flash ? " lit" : ""}${read ? " read" : ""}`, "data-id": s.id, title: [nameOf(s), [W.states[tone], tone === "works" ? "" : T.sessions.since(data.now - s.since)].filter(Boolean).join(" · "), s.dir_short, s.last_line.replace(/\*\*|`/g, "")].filter(Boolean).join("\n"), onclick: () => talkTo(s) },
     h("span", { class: "ses-dot" }),
     h("span", { class: "ellipsis name" }, nameOf(s)),
     h("small", {}, [W.states[tone], since].filter(Boolean).join(" · ")),
@@ -149,7 +179,7 @@ function drawList(): void {
   const rows = rowsNow();
   const shown = all ? rows : rows.slice(0, set.rows);
   const parts = usage();
-  const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
+  const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, r.read, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
   if (state === drawn) return;
   drawn = state;
   const held = (document.activeElement as HTMLElement | null)?.dataset.id;
@@ -171,7 +201,11 @@ function drawList(): void {
 }
 
 function open(to: typeof page): void {
-  if (chat) read.set(chat.row.id, Date.now() / 1000);
+  if (chat) {
+    const now = Date.now() / 1000;
+    read.set(chat.row.id, now);
+    looked.set(chat.row.id, { since: chat.row.since, at: now });
+  }
   chat?.view.close();
   chat = null;
   page = to;
@@ -224,7 +258,9 @@ async function pull(): Promise<void> {
   try {
     const got = await agentsGet<Sessions>("sessions", ...(ais.length ? [`--usage=${ais.join(",")}`] : []));
     if (got.partial) got.rows = [...got.rows, ...data.rows.filter((r) => !got.rows.some((n) => n.id === r.id))];
+    if (got.plans) got.plans = whole(got.plans, knownLimits(), got.now);
     data = got;
+    limits();
     failed = "";
     // Nothing was looked at so far: what ended before today's first look is old news.
     if (!seen.all && !got.partial) seen.add([], got.now);
@@ -233,10 +269,11 @@ async function pull(): Promise<void> {
   }
   if (!failed && !data.partial) {
     seen.add(data.rows.filter(wasRead), data.now);
+    noteLooked(before ? data.now : 0);
     const fresh = [...news(before, data.rows)].filter((id) => id !== chat?.row.id && rowsNow().some((r) => r.s.id === id));
     before = new Map(data.rows.map((s) => [s.id, toneOf(s) ?? "works"]));
     for (const id of fresh) lit.add(id);
-    if (fresh.length && set.sound) quietly("sound");
+    if (fresh.length && set.sound) hear(data.rows.some((r) => fresh.includes(r.id) && toneOf(r) === "asks") ? set.askSound : set.doneSound);
   }
   if (chat) {
     const now = data.rows.find((r) => r.id === chat?.row.id) ?? data.rows.find((r) => r.sid && r.sid === chat?.row.sid);
@@ -251,12 +288,12 @@ async function pull(): Promise<void> {
 }
 
 function drawSettings(): void {
-  const flip = (name: string, on: boolean, run: (on: boolean) => void, tip = "") => h("button", { type: "button", role: "switch", "aria-checked": String(on), title: tip, "data-id": name, onclick: () => (run(!on), again()) }, name);
+  const flip = (name: string, on: boolean, run: (on: boolean) => void, tip = "", note = "") => h("button", { type: "button", role: "switch", "aria-checked": String(on), title: tip, "data-id": name, onclick: () => (run(!on), again()) }, name, note ? h("small", {}, note) : null);
   const yes = (name: string, k: "usage" | "works" | "done" | "agents" | "folder" | "last" | "time" | "flash" | "sound" | "locked") => flip(name, set[k], (on) => save({ [k]: on }), W.tips[k]);
   const slide = (name: string, k: keyof typeof RANGES, unit: string) => {
     const [min, max, step] = RANGES[k];
     const out = h("output", {}, `${set[k]}${unit}`);
-    const input: HTMLInputElement = h("input", { type: "range", min, max, step, value: set[k], "aria-label": name, "data-id": k, oninput: () => ((out.textContent = `${input.value}${unit}`), k !== "size" && save({ [k]: Number(input.value) })), onchange: () => save({ [k]: Number(input.value) }) });
+    const input: HTMLInputElement = h("input", { type: "range", min, max, step, value: set[k], "aria-label": name, "data-id": k, oninput: () => ((out.textContent = `${input.value}${unit}`), k !== "size" && save({ [k]: Number(input.value) })), onchange: () => (save({ [k]: Number(input.value) }), k === "volume" && hear(set.doneSound === "none" ? set.askSound : set.doneSound)) });
     return h("label", { class: "ov-slide", title: W.tips[k] }, h("span", {}, name), input, out);
   };
   const oneOf = <V extends string>(name: string, now: V, names: Record<V, string>, run: (v: V) => void) =>
@@ -266,7 +303,10 @@ function drawSettings(): void {
     const input: HTMLInputElement = h("input", { type: "color", value: set.colors[c] ?? USUAL[c][theme], "data-id": `color ${c}`, oninput: () => save({ colors: { ...set.colors, [c]: input.value } }), onchange: () => again() });
     return h("label", { title: W.tips.color }, input, W.colors[c]);
   };
-  const limits = (data.plans ?? []).flatMap((p) => p.parts.map((x) => [`${p.ai}/${x.key}`, `${p.name}, ${partName(x)}`] as const));
+  const told = new Set((data.plans ?? []).flatMap((p) => p.parts.map((x) => `${p.ai}/${x.key}`)));
+  const limit = (l: Limit) => flip(`${AI_NAMES[l.ai] ?? l.ai}, ${partName(l)}`, !set.noUsage.includes(l.id), (on) => without(l.id, on), told.has(l.id) ? "" : W.tips.noLimit, told.has(l.id) ? "" : W.noLimit);
+  const sound = (name: string, k: "doneSound" | "askSound") =>
+    h("div", { class: "ov-sounds", role: "group", "aria-label": name }, h("span", {}, name), h("div", {}, ...(["none", ...Object.keys(SOUNDS)] as (SoundName | "none")[]).map((v) => h("button", { type: "button", "aria-pressed": String(v === set[k]), "data-id": `${k} ${v}`, onclick: () => (save({ [k]: v }), hear(v), again()) }, W.sounds[v]))));
   const without = (id: string, on: boolean) => save({ noUsage: on ? set.noUsage.filter((x) => x !== id) : [...set.noUsage, id] });
   const catchKeys: HTMLButtonElement = h("button", { type: "button", class: "ov-keys", "data-id": "keys", title: W.tips.keys, onclick: () => listen() }, set.keys || W.noKeys);
   const listen = () => {
@@ -307,9 +347,10 @@ function drawSettings(): void {
     oneOf(W.chat, set.chat, W.chats, (v) => save({ chat: v })),
     h("div", { class: "ov-colors" }, color("works"), color("asks"), color("done")),
     Object.keys(set.colors).length ? h("button", { type: "button", class: "ov-more", onclick: () => (save({ colors: {} }), again()) }, W.colorsBack) : null,
-    h("h2", {}, W.content),
+    h("h2", {}, W.usageHead),
     yes(W.usage, "usage"),
-    ...(set.usage ? limits.map(([id, name]) => h("div", { class: "inner" }, flip(name, !set.noUsage.includes(id), (on) => without(id, on)))) : []),
+    ...(set.usage ? limits().map((l) => h("div", { class: "inner" }, limit(l))) : []),
+    h("h2", {}, W.content),
     yes(W.works, "works"),
     yes(W.done, "done"),
     set.done ? slide(W.stay, "stay", " min") : null,
@@ -321,6 +362,7 @@ function drawSettings(): void {
     h("h2", {}, W.acts),
     yes(W.flash, "flash"),
     yes(W.sound, "sound"),
+    ...(set.sound ? [sound(W.doneSound, "doneSound"), sound(W.askSound, "askSound"), slide(W.volume, "volume", "%")] : []),
     flip(W.games, set.games, (games) => (save({ games }), quietly("games", games ? "over" : "under")), W.tips.games),
     flip(W.auto, auto, (on) => ((auto = on), void win("auto", on ? "on" : "off").catch(() => (auto = !on)).then(again)), W.tips.auto),
     h("div", { class: "ov-one" }, h("span", {}, W.keys), catchKeys),
@@ -351,7 +393,10 @@ window.addEventListener("keydown", (e) => {
   open("list");
 });
 window.addEventListener("storage", (e) => {
-  if (e.key === SEEN) seen.join();
+  if (e.key === SEEN) {
+    seen.join();
+    noteLooked(before ? Date.now() / 1000 : 0);
+  }
   dress();
   drawList();
 });

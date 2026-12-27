@@ -15,7 +15,6 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW,
     MonitorFromPoint, MonitorFromWindow,
 };
-use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
@@ -416,10 +415,6 @@ impl Card {
             "keys" => Self::keys(arg.unwrap_or_default()),
             "auto" => auto(arg),
             "open" => open(arg.unwrap_or_default()),
-            "sound" => {
-                let _ = unsafe { PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC) };
-                fine()
-            }
             _ => (2, "err: the overlay does not know this".into()),
         }
     }

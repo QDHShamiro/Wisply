@@ -39,6 +39,9 @@
 #card .ov-row:is(.t-asks, .t-bad):hover { background: color-mix(in srgb, var(--c) 26%, transparent); }
 .ov-row.t-works .ses-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); }
 .ov-row:is(.t-asks, .t-done) .name { font-weight: 600; }
+/* Looked at, about to leave. */
+#card .ov-row.read { --c: var(--faint); }
+#card .ov-row.read .name { color: var(--muted); font-weight: 400; }
 .ov-row.lit { animation: ov-lit 0.7s ease-in-out 3; }
 @keyframes ov-lit { 50% { background: color-mix(in srgb, var(--c) 48%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ov-row.lit { animation-duration: 0.01s; animation-iteration-count: 1; } }
@@ -68,11 +71,14 @@
 .ov-slide { display: grid; grid-template-columns: 92px minmax(0, 1fr) 42px; align-items: center; gap: 10px; padding: 5px 6px; }
 .ov-slide input { width: 100%; }
 .ov-slide output { color: var(--muted); text-align: right; }
+.ov-set [role="switch"] small { margin-left: auto; color: var(--faint); }
+.ov-sounds { display: grid; gap: 4px; padding: 4px 6px; }
+.ov-sounds > div { display: grid; grid-template-columns: repeat(4, 1fr); padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
 .ov-one { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 6px; }
 .ov-one > div { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
-#card .ov-one > div button { padding: 3px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; }
-#card .ov-one > div button:hover { color: var(--text); }
-#card .ov-one [aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+#card :is(.ov-one, .ov-sounds) > div button { padding: 3px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; }
+#card :is(.ov-one, .ov-sounds) > div button:hover { color: var(--text); }
+#card :is(.ov-one, .ov-sounds) [aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 #card .ov-keys { padding: 4px 10px; font-size: 12.5px; }
 .ov-colors { display: flex; justify-content: space-between; gap: 8px; padding: 6px; }
 .ov-colors label { display: flex; align-items: center; gap: 7px; cursor: pointer; }

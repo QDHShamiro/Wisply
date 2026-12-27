@@ -1,4 +1,5 @@
-import type { Session } from "./session-data";
+import { SOUNDS, type SoundName } from "../sounds";
+import type { Plan, Session } from "./session-data";
 
 export type Tone = "asks" | "done" | "works" | "bad";
 export type Colored = "works" | "asks" | "done";
@@ -17,7 +18,7 @@ export type Settings = {
   rows: number;
   works: boolean;
   done: boolean;
-  /** So many minutes a finished session stays, also when the window of Wisply shows it. */
+  /** So many minutes a finished session stays after the user looked at it. */
   stay: number;
   agents: boolean;
   folder: boolean;
@@ -25,14 +26,18 @@ export type Settings = {
   time: boolean;
   flash: boolean;
   sound: boolean;
+  doneSound: SoundName | "none";
+  askSound: SoundName | "none";
+  volume: number;
   games: boolean;
   keys: string;
   locked: boolean;
   spot: Spot | null;
 };
 
-export const RANGES = { size: [80, 150, 5], solid: [40, 100, 5], width: [220, 420, 10], rows: [1, 12, 1], stay: [0, 60, 5] } as const;
-const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = { look: ["wisply", "dark", "light"], chat: ["small", "medium", "large"] };
+export const RANGES = { size: [80, 150, 5], solid: [40, 100, 5], width: [220, 420, 10], rows: [1, 12, 1], stay: [0, 60, 5], volume: [10, 100, 10] } as const;
+const HEARD = ["none", ...Object.keys(SOUNDS)];
+const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = { look: ["wisply", "dark", "light"], chat: ["small", "medium", "large"], doneSound: HEARD, askSound: HEARD };
 const HEX = /^#[0-9a-f]{6}$/i;
 const RECENT_S = 24 * 3600;
 const ORDER: Tone[] = ["asks", "bad", "works", "done"];
@@ -56,6 +61,9 @@ export const BASIC: Settings = {
   time: true,
   flash: true,
   sound: false,
+  doneSound: "chime",
+  askSound: "glass",
+  volume: 60,
   games: true,
   keys: "Ctrl+Alt+O",
   locked: false,
@@ -95,20 +103,24 @@ export function toneOf(s: Session): Tone | null {
   return s.status === "done" ? "done" : "bad";
 }
 
-export type Row = { s: Session; tone: Tone };
+/** `read` is over and was looked at. */
+export type Row = { s: Session; tone: Tone; read: boolean };
 
-/** What stands on the card: who asks comes first, then what works, then what is over: until it was read on the card, or seen in Wisply and stood here for a while. */
-export function rowsOf(all: Session[], now: number, set: Settings, seen: (s: Session) => boolean, read: (s: Session) => boolean): Row[] {
+/** What stands on the card: who asks comes first, then what works, then what is over: until a while after the user looked at it, which `looked` tells in seconds. */
+export function rowsOf(all: Session[], now: number, set: Settings, looked: (s: Session) => number | null): Row[] {
   const shown = (s: Session, tone: Tone): boolean => {
     if (s.hidden) return false;
     if (tone === "asks") return true;
     if (s.agent && !set.agents) return false;
     if (tone === "works") return set.works;
-    return set.done && now - s.since < RECENT_S && !read(s) && !(seen(s) && now - s.since >= set.stay * 60);
+    const at = looked(s);
+    return set.done && now - s.since < RECENT_S && (at === null || now - at < set.stay * 60);
   };
   return all
-    .map((s) => ({ s, tone: toneOf(s) }))
-    .filter((r): r is Row => r.tone !== null && shown(r.s, r.tone))
+    .flatMap((s): Row[] => {
+      const tone = toneOf(s);
+      return tone && shown(s, tone) ? [{ s, tone, read: tone !== "asks" && tone !== "works" && looked(s) !== null }] : [];
+    })
     .sort((a, b) => ORDER.indexOf(a.tone) - ORDER.indexOf(b.tone) || (a.tone === "works" ? a.s.id.localeCompare(b.s.id) : b.s.since - a.s.since));
 }
 
@@ -116,6 +128,26 @@ export function rowsOf(all: Session[], now: number, set: Settings, seen: (s: Ses
 export function news(before: Map<string, Tone> | null, all: Session[]): Set<string> {
   if (!before) return new Set();
   return new Set(all.filter((s) => { const t = toneOf(s); return t !== null && t !== "works" && before.has(s.id) && before.get(s.id) !== t; }).map((s) => s.id));
+}
+
+export type Limit = { id: string; ai: string; key: string; name: string; used?: number; reset?: number };
+const FIRST = ["day", "week"];
+/** The limits to choose from: those of Claude, what the programs tell now, and what they told before. */
+export function limitsOf(plans: Plan[], known: Limit[]): Limit[] {
+  const usual: Limit[] = [...FIRST.map((key) => [key, ""]), ["model Fable", "Fable"]].map(([key, name]) => ({ id: `claude/${key}`, ai: "claude", key, name }));
+  const told = plans.flatMap((p) => p.parts.map((x) => ({ id: `${p.ai}/${x.key}`, ai: p.ai, ...x })));
+  const all = new Map([...usual, ...known, ...told].map((l) => [l.id, l]));
+  return [...all.values()].sort((a, b) => a.ai.localeCompare(b.ai));
+}
+
+/** Claude does not name every limit in each answer. One it left out still counts until it starts anew. */
+export function whole(plans: Plan[], known: Limit[], now: number): Plan[] {
+  const rank = (key: string) => (FIRST.indexOf(key) + FIRST.length + 1) % (FIRST.length + 1);
+  return plans.map((p) => {
+    const left = known.filter((k) => k.ai === p.ai && (k.reset ?? 0) > now && !p.parts.some((x) => x.key === k.key));
+    const parts = [...p.parts, ...left.map(({ key, name, used = 0, reset = 0 }) => ({ key, name, used, reset }))];
+    return { ...p, parts: parts.sort((a, b) => rank(a.key) - rank(b.key)) };
+  });
 }
 
 const MODS = [["ctrlKey", "Ctrl"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "Win"]] as const;

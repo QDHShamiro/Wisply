@@ -16,9 +16,8 @@ const row = (id, status, more = {}) => ({ id, status, waits: "", context: 5, hid
 const all = [
   row("work", "running"),
   row("done", "done"),
-  row("seen", "done", { since: now - 16 * 60 }),
-  row("seen-just-now", "done", { since: now - 60 }),
-  row("read", "done"),
+  row("seen", "done", { since: now - 5000 }),
+  row("seen-just-now", "done", { since: now - 5000 }),
   row("old", "done", { since: now - 90_000 }),
   row("ask", "running", { waits: "permission", since: now - 500 }),
   row("empty", "waiting", { context: 0 }),
@@ -27,13 +26,23 @@ const all = [
   row("helper-asks", "waiting", { agent: true }),
   row("limit", "limit"),
 ];
-const seen = (s) => s.id.startsWith("seen");
-const read = (s) => s.id === "read";
-const ids = (change = {}) => m.rowsOf(all, now, { ...m.BASIC, ...change }, seen, read).map((r) => r.s.id);
+const looked = (s) => (s.id === "seen" ? now - 16 * 60 : s.id === "seen-just-now" ? now - 60 : null);
+const ids = (change = {}) => m.rowsOf(all, now, { ...m.BASIC, ...change }, looked).map((r) => r.s.id);
 assert.deepEqual(ids(), ["helper-asks", "ask", "limit", "work", "done", "seen-just-now"]);
 assert.ok(!ids({ stay: 0 }).includes("seen-just-now"));
 assert.deepEqual(ids({ works: false, done: false }), ["helper-asks", "ask"]);
 assert.ok(ids({ agents: true }).includes("helper"));
+
+assert.deepEqual(m.rowsOf(all, now, m.BASIC, looked).filter((r) => r.read).map((r) => r.s.id), ["seen-just-now"]);
+assert.equal(m.settingsOf('{"doneSound":"horn","askSound":"none"}').doneSound + m.settingsOf('{"askSound":"none"}').askSound, "chimenone");
+
+const plan = [{ ai: "codex", name: "Codex", parts: [{ key: "primary", name: "30 d" }] }];
+const before5h = [{ id: "claude/model Fable", ai: "claude", key: "model Fable", name: "Fable" }];
+assert.deepEqual(m.limitsOf(plan, before5h).map((l) => l.id), ["claude/day", "claude/week", "claude/model Fable", "codex/primary"]);
+const claude = [{ ai: "claude", name: "Claude", parts: [{ key: "week", name: "", used: 78, reset: 900 }] }];
+const old = [{ id: "claude/model Fable", ai: "claude", key: "model Fable", name: "Fable", used: 3, reset: 900 }, { id: "claude/day", ai: "claude", key: "day", name: "", used: 9, reset: 900 }];
+assert.deepEqual(m.whole(claude, old, 800)[0].parts.map((x) => x.key), ["day", "week", "model Fable"]);
+assert.deepEqual(m.whole(claude, old, 901)[0].parts.map((x) => x.key), ["week"]);
 
 assert.equal(m.news(null, all).size, 0);
 const before = new Map([["done", "works"], ["ask", "works"], ["limit", "bad"], ["work", "done"]]);
