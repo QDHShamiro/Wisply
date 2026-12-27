@@ -51,7 +51,7 @@ function dress(): void {
   const theme = set.look === "wisply" ? wisply : set.look;
   root.dataset.theme = theme;
   apply();
-  const tone = (c: Colored) => (set.colors[c] ? fit(set.colors[c], theme) : c === "done" && set.look === "wisply" ? "var(--accent)" : USUAL[c][theme]);
+  const tone = (c: Colored) => (set.colors[c] ? fit(set.colors[c], theme) : USUAL[c][theme]);
   for (const c of ["works", "asks", "done"] as const) root.style.setProperty(`--t-${c}`, tone(c));
   root.style.setProperty("--solid", `${page === "list" ? set.solid : Math.max(set.solid, FULL)}%`);
   card.style.setProperty("zoom", String(set.size / 100));
