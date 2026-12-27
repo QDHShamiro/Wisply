@@ -375,6 +375,11 @@
 .ses-prog-in > .row { flex-wrap: wrap; }
 .ses-prog-in .error:empty, .ses-prog-in > .row:empty { display: none; }
 .ses-prog-in .ses-term { height: 320px; margin: 8px 0 0; }
+.ses-account { margin-left: 22px; }
+.ses-naming { display: grid; gap: 8px; }
+.ses-naming[hidden] { display: none; }
+.ses-naming small { color: var(--muted); }
+.ses-naming input { flex: 1; min-width: 0; }
 .ses-prog-sets { display: grid; gap: 10px; }
 .ses-prog-sets h4 { margin: 4px 0 0; color: var(--faint); font-size: 12px; font-weight: 600; }
 

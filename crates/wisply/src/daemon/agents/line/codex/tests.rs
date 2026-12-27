@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::super::super::{ais::Ai, chat, direct, transcript::talks};
+use super::super::super::{ais, ais::Ai, chat, direct, transcript::talks};
 use super::*;
 use crate::daemon::claude::alone;
 
@@ -616,7 +616,7 @@ fn rest(id: &str, line: &Line, what: &str) {
 #[ignore = "talks to the real Codex: set WISPLY_HOME and WISPLY_REAL_CODEX to empty folders"]
 fn the_real_codex() {
     let Ok(dir) = std::env::var(REAL) else { return };
-    let offer = look(Path::new(&dir)).unwrap();
+    let offer = look(&ais::get(ID).unwrap(), Path::new(&dir)).unwrap();
     println!("models {}", offer["models"]);
     let k = Known { sid: direct::uuid(), dir: dir.clone(), ai: ID.into(), effort: "low".into(), ..Known::default() };
     let id = book::add(k);
