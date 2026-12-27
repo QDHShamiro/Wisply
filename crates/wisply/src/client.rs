@@ -57,7 +57,7 @@ pub fn run(raw: &[String]) -> ExitCode {
         return crate::daemon::lean(&home, &args[1..]);
     }
     if first == "ui" {
-        return open_ui(&home);
+        return open_ui(&home, args.get(1).map_or("", String::as_str));
     }
     if first == "memory" && args.get(1).is_some_and(|a| a == "bench") {
         return crate::daemon::memory_bench(&home, &args[2..]);
@@ -101,15 +101,20 @@ fn without_daemon(home: &Path, first: &str, args: &[String]) -> Option<ExitCode>
     })
 }
 
-fn open_ui(home: &Path) -> ExitCode {
+fn open_ui(home: &Path, part: &str) -> ExitCode {
+    let over = part == "overlay";
+    if over && !cfg!(windows) {
+        println!("err: the overlay is there on Windows only -> try: wisply ui");
+        return ExitCode::from(2);
+    }
     let name = if cfg!(windows) { "wisply-ui.exe" } else { "wisply-ui" };
     let ui = env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).filter(|p| p.is_file());
     let Some(ui) = ui else {
         println!("err: {name} is missing next to wisply -> try: reinstall Wisply");
         return ExitCode::from(1);
     };
-    if crate::spawn::detached(&ui, &[], home, &home.join("ui.log")) {
-        println!("ok (window opened)");
+    if crate::spawn::detached(&ui, if over { &["overlay"] } else { &[] }, home, &home.join("ui.log")) {
+        println!("ok ({} opened)", if over { "overlay" } else { "window" });
         ExitCode::SUCCESS
     } else {
         println!("err: could not start {name}");

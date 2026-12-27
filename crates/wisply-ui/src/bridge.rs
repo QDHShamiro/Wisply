@@ -29,6 +29,12 @@ pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
     let Ok(msg) = serde_json::from_str::<Value>(body) else { return };
     let id = msg["id"].as_u64().unwrap_or(0);
     let argv = argv_of(&msg);
+    // In order and at once: the card follows the mouse with these.
+    #[cfg(windows)]
+    if argv.first().is_some_and(|a| a == super::OVERLAY) {
+        let _ = proxy.send_event(Ev::Card(id, argv));
+        return;
+    }
     let secret = msg["body"].as_str().map(String::from);
     let (home, proxy) = (home.to_path_buf(), proxy.clone());
     thread::spawn(move || {

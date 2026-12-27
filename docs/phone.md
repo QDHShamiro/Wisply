@@ -65,4 +65,6 @@ started indented below it, the talk in the middle.
 - **Terminal** under **More** shows the real Claude Code screen, for the rare thing the chat cannot do.
 - A session that runs in a terminal window of its own can only be read. The list shows what works, waits for you or
   finished in the last 24 hours, agents for one hour. The rest is behind "Show older".
+- `wisply ui overlay`, or "Show it" in the settings, puts a small card on top of all windows: what works, asks you or is
+  done, how much of your plans is used, and the chat of a session with one click. Ctrl+Alt+O hides and shows it.
 - Settings, "Control Claude sessions here" brings the plain page back.

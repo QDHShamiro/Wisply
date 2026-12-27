@@ -4,7 +4,7 @@ import { enter } from "../motion";
 import { T, wordsOf } from "../text";
 import { clock, tokens, type Status } from "./agent-data";
 import { programs } from "./session-ais";
-import { question, withTicked } from "./session-card";
+import { type Own, question, withTicked } from "./session-card";
 import { type Place, talk } from "./session-chat";
 import { agentsDo, agentsGet, asRow, can, current, type Item, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
@@ -33,7 +33,7 @@ const NOTHING_NEW_MS = 150;
 /** Claude Code says this when one of its own screens is open, like the one behind /config. */
 const SCREEN = "dialog open";
 const NONE: Draft = { text: "", files: [] };
-const SEEN = "wisply.seen";
+export const SEEN = "wisply.seen";
 const SEEN_MAX = 200;
 const LAST = "wisply.last";
 /** The place of the AI programs, where else the id of a session stands. */
@@ -46,14 +46,16 @@ const AGENTS_MAX = 8;
 const PLACES_MAX = 12;
 const LISTED = /^(Task(Create|Update)|TodoWrite)$/;
 const drafts = new Map<string, Draft>();
+/** What stands in the field on the card, and for which question. */
+const owns = new Map<string, Own & { of: string }>();
 /** The talks the user left while reading further up, by their id. */
 const places = new Map<string, { items: Item[]; at: Place; from: number; to: number }>();
 /** Messages that went back into the input, by session, so that they do so only once. */
 const given = new Map<string, string>();
 
 const waitsForYou = (s: Session) => s.waits !== "" || s.status === "waiting";
-const works = (s: Session) => s.status === "running" && !s.waits;
-const nameOf = (s: Session) => s.name || s.dir_short || s.id;
+export const works = (s: Session) => s.status === "running" && !s.waits;
+export const nameOf = (s: Session) => s.name || s.dir_short || s.id;
 /** The session as its own line tells it, which is newer than the list. */
 function newest(row: Session, live: Turn | null): Session {
   if (!live || live.state === "off") return row;
@@ -88,8 +90,14 @@ function stateOf(s: Session): { tone: Status; word: string } {
 }
 
 /** Which finished sessions were looked at, by the end of their last turn. The rest stands bold in the list. */
-const seen = {
+export const seen = {
   all: JSON.parse(localStorage.getItem(SEEN) ?? "null") as { from: number; at: Record<string, number> } | null,
+  /** Takes over what was looked at in another window of Wisply. */
+  join(): void {
+    const theirs = JSON.parse(localStorage.getItem(SEEN) ?? "null") as typeof this.all;
+    if (!theirs || !this.all) return void (this.all ??= theirs);
+    for (const [id, at] of Object.entries(theirs.at)) this.all.at[id] = Math.max(at, this.all.at[id] ?? 0);
+  },
   has(s: Session): boolean {
     return works(s) || s.since <= Math.max(this.all?.from ?? 0, this.all?.at[s.id] ?? 0);
   },
@@ -104,9 +112,11 @@ const seen = {
   },
 };
 
-type Open = { id: () => string; sid: () => string; update: (s: Session) => void; do: (what: Doing) => void; rename: () => void; inTerm: () => boolean; close: () => void };
+export type Open = { id: () => string; sid: () => string; update: (s: Session) => void; do: (what: Doing) => void; rename: () => void; inTerm: () => boolean; close: () => void };
 
 export async function sessions(view: HTMLElement, first?: string, ai = ""): Promise<() => void> {
+  const joined = (e: StorageEvent) => e.key === SEEN && seen.join();
+  window.addEventListener("storage", joined);
   const last = lastList();
   let data: Sessions = last ?? { rows: [], older: 0, now: 0, writes: false };
   let left = false;
@@ -422,16 +432,17 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     left = true;
     stop();
     window.removeEventListener("keydown", keys, true);
+    window.removeEventListener("storage", joined);
     closeForm();
     open?.close();
   };
 }
 
-type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void };
+export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void };
 type Want = Partial<Now> & { ultracode?: "on" | "off" };
 type Part = "chat" | "changes" | "term";
 
-function session(start: Session, main: HTMLElement, writes: boolean, tools: Tools, sent: string): Open {
+export function session(start: Session, main: HTMLElement, writes: boolean, tools: Tools, sent: string): Open {
   let { id } = start;
   /** As the list has it, and with what its own line says. */
   let row = start;
@@ -447,8 +458,8 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
   let handed = 0;
   /** The question that has its answer: the card goes at once, Claude needs a moment to take it. */
   let answered = "";
-  /** What stands on the card, with the choices that are ticked, and if the user chose to write. */
-  let open: { q: Question; key: string; picked: Set<number>; own?: boolean } | null = null;
+  /** What stands on the card, with the choices that are ticked. */
+  let open: { q: Question; key: string; picked: Set<number> } | null = null;
   let term: Shown | "opening" | null = null;
   let diff = false;
   const W = wordsOf(other(start) ? start.ai_name : undefined);
@@ -619,6 +630,15 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
   };
   /** The talk that was cleared: what still comes from it is not shown. */
   let cleared = "";
+  /** Answers in own words, from the card or the input. */
+  const tell = async (to: NonNullable<typeof open>, text: string): Promise<boolean> => {
+    const bubble = log.sending(text);
+    const taken = await answer(to, undefined, text);
+    // An answer stands below its question in the talk. A no with a reason stands there as a message.
+    if (taken && to.q.kind !== "question") bubble.sent(() => works(s));
+    else bubble.gone();
+    return taken;
+  };
   const submit = async () => {
     await input.settled();
     const draft = input.draft();
@@ -626,16 +646,11 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     if (!text || !alive) return;
     error.textContent = "";
     input.set(NONE);
-    const words = !!open?.q.own && !!s.waits && (open.own || !/^[/!]/.test(text));
+    const words = !!open?.q.own && !!s.waits && !/^[/!]/.test(text);
     if (!words && !draft.files.length && ownCommand(text)) return;
     if (diff) go("chat");
     if (open && words) {
-      const { kind } = open.q;
-      const bubble = log.sending(text);
-      const taken = await answer(open, undefined, text);
-      // An answer stands below its question in the talk. A no with a reason stands there as a message.
-      if (taken && kind !== "question") bubble.sent(() => works(s));
-      else bubble.gone();
+      const taken = await tell(open, text);
       if (!taken && alive && !input.draft().text) input.set(draft);
       return;
     }
@@ -808,6 +823,7 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     if (to === id) return;
     drafts.set(to, input.draft());
     drafts.delete(id);
+    owns.delete(id);
     id = to;
     void tools.pull();
   };
@@ -830,22 +846,20 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     if (key === asked) return;
     asked = key;
     if (!q) return;
-    const now: NonNullable<typeof open> = { q, key, picked: new Set(q.on ?? []) };
+    const of = JSON.stringify([q.key, q.kind, q.title, q.text, q.step, q.options]);
+    const kept = owns.get(id);
+    const same = kept?.of === of;
+    const own = same ? kept : { of, text: "", open: false };
+    owns.set(id, own);
+    const now: NonNullable<typeof open> = { q, key, picked: (!q.on?.length && same && open?.picked) || new Set(q.on ?? []) };
     open = now;
     wordsFor(q);
     if (!card.hasChildNodes()) enter(card, 8);
-    const own = () => {
-      now.own = true;
-      input.say(W.ownChoice[q.kind ?? "question"]);
-      input.area.focus();
-    };
-    const give = (n?: number) => {
-      if (n || !now.own) return void answer(now, n);
-      if (join(input.draft().text, input.draft().files)) void submit();
-      else if (now.picked.size) void answer(now);
-      else own();
-    };
-    mount(card, ...question(q, canWrite(), now.picked, give, interrupt, own, W));
+    // The field loses the focus while its answer is on the way: when it comes back, typing goes on.
+    const typing = own.open && (document.activeElement === document.body || card.contains(document.activeElement));
+    const give = (n?: number, words?: string) => void (words ? tell(now, words) : answer(now, n));
+    mount(card, ...question(q, canWrite(), now.picked, own, give, interrupt, W));
+    if (typing) card.querySelector("textarea")?.focus();
     if (answered) {
       answered = "";
       paint();
@@ -857,7 +871,7 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     input.say(q?.own ? W.ownWords[q.kind ?? "question"] : W.write);
   };
   const answer = async ({ q, key, picked }: NonNullable<typeof open>, n?: number, own = ""): Promise<boolean> => {
-    for (const b of card.querySelectorAll("button")) b.disabled = true;
+    for (const b of card.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea")) b.disabled = true;
     error.textContent = "";
     const again = () => {
       if (asked === key) asked = answered = "";
@@ -870,6 +884,7 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
       await agentsDo(["pick", id, chosen || "own", ...(q.key ? [`--key=${q.key}`] : [])], own && withTicked(q, picked, own) || undefined);
       // Without a direct line the buttons stay off until Claude's screen shows something new, or the click got lost.
       if (!q.key) setTimeout(again, 5000);
+      else owns.delete(id);
       return true;
     } catch (e) {
       again();
@@ -916,7 +931,7 @@ function session(start: Session, main: HTMLElement, writes: boolean, tools: Tool
     changed.el.hidden = !!term || !diff;
     const away = write.hidden;
     write.hidden = !canWrite() || !!term;
-    if (!waits) wordsFor(null);
+    if (!waits) wordsFor(null), owns.delete(id);
     if (away && !write.hidden) input.grow();
     elsewhere.hidden = canWrite();
     halt.hidden = !works(s);
