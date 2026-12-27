@@ -5,7 +5,7 @@ const GAP = 6;
 
 /** Shows the titles below this element as tooltips of the page. Those of the system lie below a window that is always on top. */
 export function tips(root: HTMLElement): void {
-  const tip = h("div", { id: "tip", role: "tooltip" });
+  const tip = h("div", { class: "ov-tip", role: "tooltip" });
   document.body.append(tip);
   let at: HTMLElement | null = null;
   let timer = 0;

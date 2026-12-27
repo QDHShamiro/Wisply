@@ -438,7 +438,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   };
 }
 
-export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void };
+export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void; shot?: () => Promise<File | null> };
 type Want = Partial<Now> & { ultracode?: "on" | "off" };
 type Part = "chat" | "changes" | "term";
 
@@ -537,6 +537,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       refill(sets, drawSets);
     },
     history: () => log.said(),
+    shot: tools.shot,
   });
   const send = h("button", { type: "button", class: "primary", title: W.sendHelp, onclick: () => input.talks() || void submit() }, T.sessions.send) as HTMLButtonElement;
   const halt = h("button", { type: "button", title: W.haltHelp, onclick: () => interrupt() }, T.sessions.halt) as HTMLButtonElement;

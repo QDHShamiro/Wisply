@@ -55,4 +55,12 @@ assert.equal(press("Digit3", "s"), "");
 assert.equal(press("KeyO"), "");
 assert.equal(press("ControlLeft", "c"), "");
 
+const shot = await build({ entryPoints: [fileURLToPath(new URL("../src/views/shot.ts", import.meta.url))], bundle: true, format: "esm", write: false, logLevel: "silent" });
+const p = await import("data:text/javascript;base64," + Buffer.from(shot.outputFiles[0].text).toString("base64"));
+const mark = (tool, ...at) => ({ tool, color: "#ffffff", at });
+assert.deepEqual(p.rectOf([[90, 80], [-20, 10]], 100, 50), { x: 0, y: 10, w: 90, h: 40 });
+assert.deepEqual(p.cut([mark("pen", [1, 1])], 100, 50), { x: 0, y: 0, w: 100, h: 50 });
+assert.deepEqual(p.cut([mark("area", [0, 0], [50, 50]), mark("area", [20, 10], [60, 30]), mark("box", [1, 1], [9, 9])], 100, 50), { x: 20, y: 10, w: 40, h: 20 });
+assert.deepEqual([mark("pen", [1, 1]), mark("box", [1, 1], [3, 3]), mark("arrow", [1, 1], [30, 1]), mark("area", [1, 1], [30, 2]), { ...mark("text", [1, 1]), text: " " }].map((m) => p.counts(m, 1)), [true, false, true, false, false]);
+
 console.log("overlay ok");

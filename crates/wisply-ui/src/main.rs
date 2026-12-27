@@ -8,6 +8,8 @@ mod folder;
 mod link;
 #[cfg(windows)]
 mod paths;
+#[cfg(windows)]
+mod shot;
 mod win;
 
 use std::borrow::Cow;
@@ -148,6 +150,13 @@ fn main() -> wry::Result<()> {
         .with_background_color(BACKGROUND)
         .with_transparent(true)
         .with_custom_protocol("wisply".into(), |_, req| {
+            #[cfg(windows)]
+            if req.uri().path() == shot::PATH
+                && let Some(picture) = shot::last()
+            {
+                let answer = Response::builder().header("Content-Type", "image/bmp").header("Cache-Control", "no-store");
+                return answer.body(Cow::Owned(picture)).unwrap_or_default();
+            }
             let (status, kind, body) = assets::serve(req.uri().path());
             Response::builder()
                 .status(status)

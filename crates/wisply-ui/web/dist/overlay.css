@@ -86,9 +86,30 @@
 .ov-colors input::-webkit-color-swatch-wrapper { padding: 0; }
 .ov-colors input::-webkit-color-swatch { border: 0; border-radius: 50%; }
 
-#tip { position: fixed; z-index: 99; display: none; overflow: hidden; padding: 6px 10px; border: 1px solid var(--strong); border-radius: 9px; background: var(--raise); color: var(--muted); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); font-size: 12px; line-height: 1.4; pointer-events: none; }
-#tip.on { display: block; animation: ov-tip 0.12s ease-out; }
-#tip div { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
-#tip div:first-child { color: var(--text); }
-#tip div:first-child:not(:last-child) { font-weight: 600; }
+.ov-tip { position: fixed; z-index: 99; display: none; overflow: hidden; padding: 6px 10px; border: 1px solid var(--strong); border-radius: 9px; background: var(--raise); color: var(--muted); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); font-size: 12px; line-height: 1.4; pointer-events: none; }
+.ov-tip.on { display: block; animation: ov-tip 0.12s ease-out; }
+.ov-tip div { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+.ov-tip div:first-child { color: var(--text); }
+.ov-tip div:first-child:not(:last-child) { font-weight: 600; }
 @keyframes ov-tip { from { opacity: 0; } }
+
+.shooting #card { visibility: hidden; }
+.shot { position: fixed; inset: 0; z-index: 50; overflow: hidden; background: #000; }
+.shot > :is(img, canvas) { position: absolute; inset: 0; display: block; width: 100vw; height: 100vh; }
+.shot > canvas { cursor: crosshair; touch-action: none; }
+.shot > canvas[data-tool="text"] { cursor: text; }
+.shot .shot-text { position: absolute; padding: 0; border: 0; border-radius: 0; outline: 0; background: none; box-shadow: none; font: 600 22px "Segoe UI", system-ui, sans-serif; line-height: 30px; text-shadow: 0 0 3px #000, 0 0 3px #000; transform: translateY(calc(-50% - 3px)); user-select: text; }
+.shot-bar { position: absolute; bottom: 64px; left: 50%; display: flex; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--strong); border-radius: 14px; background: var(--bg); box-shadow: 0 8px 28px rgb(0 0 0 / 0.45); transform: translateX(-50%); transition: opacity 0.12s; }
+/* Out of the way of what is drawn below it. */
+.shot.busy .shot-bar { opacity: 0.12; pointer-events: none; }
+.shot-bar > i { width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
+.shot-bar button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-color: transparent; border-radius: 9px; background: none; color: var(--muted); }
+.shot-bar button:hover { background: var(--hover); color: var(--text); }
+.shot-bar button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+.shot-bar button:disabled { opacity: 0.35; }
+.shot-bar svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.shot-bar .shot-color { width: 28px; }
+.shot-bar .shot-color::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--strong); }
+.shot-bar .shot-color[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
+.shot-bar .wide { width: auto; padding: 0 14px; color: var(--text); }
+.shot-bar .wide.primary { background: var(--accent); color: var(--on-accent); }

@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+
+- The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
+  arrow, box, text, or keep only a part), and Enter puts it into the chat.
+
 ## [7.2.0] - 2026-12-27
 
 ### Added

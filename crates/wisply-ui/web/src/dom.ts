@@ -46,6 +46,13 @@ const ICONS: Record<string, string> = {
   back: "M14.5 5.5L8 12l6.5 6.5",
   out: "M13 5h6v6M19 5l-8.5 8.5M17 14v5H5V7h5",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
+  shot: "M3.5 8h4L9 5.5h6L16.5 8h4v11h-17zM12 10a3.2 3.2 0 1 0 0 6.4a3.2 3.2 0 0 0 0-6.4z",
+  undo: "M8.5 5L4 9.5L8.5 14M4 9.5h10a5 5 0 0 1 0 10h-3",
+  "shot-pen": "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
+  "shot-arrow": "M5 19L19 5M10 5h9v9",
+  "shot-box": "M4 6h16v12H4z",
+  "shot-text": "M5 7V5h14v2M12 5v14M9.5 19h5",
+  "shot-area": "M7 2.5V17h14.5M2.5 7H17v14.5",
   glass: "M12 3c4 4.5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6.5 6-11z",
 };
 

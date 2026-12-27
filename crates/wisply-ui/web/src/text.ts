@@ -1221,6 +1221,21 @@ export const T = {
     locked: "Lock the place",
     placeHelp: "Drag the card by its top. Near an edge it snaps in.",
     home: "Back to the corner",
+    shot: {
+      take: "Screenshot",
+      takeHelp: "Takes a picture of the screen to draw on. It goes with your message",
+      title: "Draw on the screenshot",
+      tools: { pen: "Pen", arrow: "Arrow", box: "Box", text: "Text", area: "Keep only a part" },
+      colors: { red: "Red", yellow: "Yellow", green: "Green", blue: "Blue", white: "White" },
+      undo: "Undo",
+      next: "Other screen",
+      nextHelp: "Takes the picture of your other screen instead",
+      cancel: "Cancel",
+      cancelHelp: "Back without a picture (Esc)",
+      add: "Add to chat",
+      addHelp: "Puts the picture into your message (Enter)",
+      failed: "The screenshot could not be read. Try it once more.",
+    },
   },
   ago: (s: number) => {
     if (s < 60) return "just now";
