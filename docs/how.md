@@ -68,7 +68,7 @@ background, `wisply config archive off` stops keeping).
 </p>
 
 `watch <link|file>` shows a video to the AI that asked: 6 to 12 scenes in one image, each with its time and the sentence
-spoken there. With a question only the spots that speak of it come back. It goes from coarse to fine: `--at 1:23` is one
+spoken there. With a question what is said about it comes back, with pictures of the whole video. It goes from coarse to fine: `--at 1:23` is one
 frame large, `--region` a small part of it sharp, `--slow` one motion in 12 steps, `--compare` a rebuild under its
 original. No other model describes the pictures; Gemini opens a YouTube link only when it cannot be loaded here, and the
 answer says so.

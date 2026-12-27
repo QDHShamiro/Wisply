@@ -30,6 +30,7 @@ const TRAIL_STEP: u16 = 60;
 const TRAIL: std::ops::Range<f64> = 0.002..0.35;
 
 /// A small grey copy of the picture at one time.
+#[derive(Clone)]
 pub struct Look {
     pub at: f64,
     gray: Vec<u8>,

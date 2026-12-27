@@ -258,8 +258,12 @@ fn described(seen: &Seen, named: bool) -> String {
 /// How to look closer, at spots that are worth it.
 fn closer(story: &Story, dur: f64) -> Option<String> {
     let job = story.job;
-    if !job.at.is_empty() || job.slow || job.fps.is_some() || !story.spots.is_empty() || dur <= 0.0 {
+    if !job.at.is_empty() || job.slow || job.fps.is_some() || dur <= 0.0 {
         return None;
+    }
+    // names and small print are not told by small pictures
+    if job.question.is_some() {
+        return Some("closer: too small to tell? look at that time large: --at m:ss[,m:ss]".into());
     }
     let busy: Vec<f64> = story.seen.iter().flat_map(|s| s.busy.clone()).collect();
     let peaks: Vec<f64> = if story.zoomed() {
@@ -371,7 +375,8 @@ mod tests {
         let mut asked = story(&job, &meta, Some(seen(&[65.0], How::Scenes)), Some(heard(120)));
         asked.spots = vec![Spot { lo: 60.0, hi: 80.0, text: "like this".into() }];
         let lines = asked.told().lines;
-        assert_eq!(lines, vec!["[watch] T - 10:00", "said about it (en, captions):", "1:00 like this"]);
+        assert_eq!(lines[..3], ["[watch] T - 10:00", "said about it (en, captions):", "1:00 like this"]);
+        assert!(lines.len() == 4 && lines[3].starts_with("closer: too small to tell?"), "{lines:?}");
     }
 
     #[test]

@@ -35,6 +35,10 @@ const CLIP: usize = 6;
 const PART: usize = 9;
 const MIDDLE_S: f64 = 600.0;
 const LONG: usize = 12;
+/// Of the pictures for a question so many at most show where it is spoken of.
+const SPOKEN: usize = 3;
+/// Two times this close show the same picture.
+const APART_S: f64 = 2.0;
 /// Without preview images so many frames are taken for one that is shown.
 const CHOICE: usize = 4;
 const SLOW: usize = 12;
@@ -117,7 +121,8 @@ impl Seen {
     }
 }
 
-/// The pictures for a call. `parts` are the spots that matter, empty for all between `lo` and `hi`.
+/// The pictures for a call, of all between `lo` and `hi`. `parts` are spots a question is spoken of at: some of the
+/// pictures show them.
 pub fn pictures(v: &Video, lo: f64, hi: Option<f64>, parts: &[(f64, f64)]) -> Result<Seen, Fail> {
     if v.job.slow || v.job.fps.is_some() {
         return slow(v, lo, hi);
@@ -128,13 +133,13 @@ pub fn pictures(v: &Video, lo: f64, hi: Option<f64>, parts: &[(f64, f64)]) -> Re
     let Some(end) = hi.or(v.meta["duration"].as_f64()).filter(|e| *e > lo) else {
         return Err(Fail::hint("the video has no known length (a live stream?)", "wisply watch <url> --at 0:10,0:20"));
     };
-    let all = [(lo, end)];
-    let parts = if parts.is_empty() { &all[..] } else { parts };
+    // what answers a question is often seen where nobody talks about it, so it gets all of the video
+    let asked = v.job.question.is_some();
     let zoomed = v.job.lo.is_some() || v.job.hi.is_some();
     let count = v.job.count.unwrap_or(match end - lo {
         _ if v.job.region.is_some() => AREAS,
-        _ if *parts != all => CLIP,
-        _ if zoomed => PART,
+        span if asked && span > SHORT_S => LONG,
+        _ if asked || zoomed => PART,
         span if span <= SHORT_S => CLIP,
         span if span <= MIDDLE_S => PART,
         _ => LONG,
@@ -143,16 +148,36 @@ pub fn pictures(v: &Video, lo: f64, hi: Option<f64>, parts: &[(f64, f64)]) -> Re
     // next to a game the small pictures have to do, they need no video to be read
     let light = board.is_some() && !zoomed && !v.job.text && !game::playing().is_empty();
     if end - lo > SHORT_S || light {
-        return wide(v, board.as_ref(), parts, count);
+        return wide(v, board.as_ref(), (lo, end), parts, count);
     }
     match dense(v, (lo, end), parts, count) {
         Err(why) if board.is_some() => {
-            let mut seen = wide(v, board.as_ref(), parts, count).map_err(|_| why.clone())?;
+            let mut seen = wide(v, board.as_ref(), (lo, end), parts, count).map_err(|_| why.clone())?;
             seen.note.get_or_insert(format!("small preview images instead of the real frames: {}", why.msg));
             Ok(seen)
         }
         other => other,
     }
+}
+
+/// The times of `count` pictures of `all`. Up to `SPOKEN` of them show what is new among the spoken spots, `near`.
+fn choose(all: &[Look], near: &[Look], cuts: &[f64], count: usize) -> Vec<f64> {
+    let times = |looks: &[Look], n: usize| -> Vec<f64> {
+        if n == 0 { Vec::new() } else { look::scenes(looks, cuts, n).into_iter().map(|i| looks[i].at).collect() }
+    };
+    let spoken = times(near, SPOKEN.min(count / 3));
+    let mut out = times(all, count - spoken.len());
+    for at in spoken {
+        if out.iter().all(|t| (t - at).abs() >= APART_S) {
+            out.push(at);
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out
+}
+
+fn within(at: f64, parts: &[(f64, f64)]) -> bool {
+    parts.iter().any(|(lo, hi)| at >= *lo && at <= *hi)
 }
 
 /// A clip or a part: everything is looked at once, and the pictures are taken from that.
@@ -172,8 +197,8 @@ fn dense(v: &Video, (lo, end): (f64, f64), parts: &[(f64, f64)], count: usize) -
     let upright = strip.tile(0).is_some_and(|(_, t)| t.height() > t.width());
     // a phone clip is told in its cuts
     let count = if upright && v.job.count.is_none() { (cuts.len() + 1).clamp(count.min(LONG), LONG) } else { count };
-    let wanted: Vec<Look> = looks.into_iter().filter(|l| parts.iter().any(|(a, b)| l.at >= *a && l.at <= *b)).collect();
-    let times: Vec<f64> = look::scenes(&wanted, &cuts, count).into_iter().map(|i| wanted[i].at).collect();
+    let near: Vec<Look> = looks.iter().filter(|l| within(l.at, parts)).cloned().collect();
+    let times = choose(&looks, &near, &cuts, count);
     let small = |times: &[f64]| times.iter().filter_map(|at| strip.tile(strip.near(*at))).collect::<Vec<Tile>>();
     let mut seen =
         if sharp { readable(v, &times, How::Scenes, || small(&times))? } else { Seen::of(small(&times), How::Scenes) };
@@ -228,10 +253,17 @@ fn readable(v: &Video, times: &[f64], how: How, small: impl FnOnce() -> Vec<Tile
 }
 
 /// A long video: the preview images of the site show where something changes, else frames spread over it.
-fn wide(v: &Video, board: Option<&Board>, parts: &[(f64, f64)], count: usize) -> Result<Seen, Fail> {
+fn wide(
+    v: &Video,
+    board: Option<&Board>,
+    (lo, end): (f64, f64),
+    parts: &[(f64, f64)],
+    count: usize,
+) -> Result<Seen, Fail> {
     if let Some(board) = board {
-        let looks = board.looks(parts, v.dir);
-        let times: Vec<f64> = look::scenes(&looks, &[], count).into_iter().map(|i| looks[i].at).collect();
+        let looks = board.looks(&[(lo, end)], v.dir);
+        let near = if parts.is_empty() { Vec::new() } else { board.looks(parts, v.dir) };
+        let times = choose(&looks, &near, &[], count);
         let small = || board.tiles(&times, v.dir);
         if v.job.text && !times.is_empty() {
             return readable(v, &times, How::Scenes, small);
@@ -241,13 +273,16 @@ fn wide(v: &Video, board: Option<&Board>, parts: &[(f64, f64)], count: usize) ->
             return Ok(Seen::of(tiles, How::Previews));
         }
     }
-    let each = (count * CHOICE).div_ceil(parts.len());
-    let times: Vec<f64> = parts.iter().flat_map(|(lo, hi)| spread(*lo, *hi, each)).collect();
+    let mut times = spread(lo, end, count * CHOICE);
+    let each = (SPOKEN * CHOICE).div_ceil(parts.len().max(1));
+    times.extend(parts.iter().flat_map(|(lo, hi)| spread(*lo, *hi, each)));
+    times.sort_by(f64::total_cmp);
     let cut = Cut { area: v.job.region, ..Cut::plain(TILE.0, TILE.1) };
     let tiles = scan::grab(v, "small", &times, &cut)?;
     let looks: Vec<Look> = tiles.iter().map(|(at, img)| Look::of(*at, img)).collect();
-    let chosen: HashSet<usize> = look::scenes(&looks, &[], count).into_iter().collect();
-    let tiles: Vec<Tile> = tiles.into_iter().enumerate().filter(|(i, _)| chosen.contains(i)).map(|(_, t)| t).collect();
+    let near: Vec<Look> = looks.iter().filter(|l| within(l.at, parts)).cloned().collect();
+    let chosen = choose(&looks, &near, &[], count);
+    let tiles: Vec<Tile> = tiles.into_iter().filter(|(at, _)| chosen.contains(at)).collect();
     if v.job.text || cut.area.is_some() {
         let times: Vec<f64> = tiles.iter().map(|t| t.0).collect();
         return readable(v, &times, How::Scenes, || tiles);
@@ -445,8 +480,25 @@ mod tests {
         assert!(seen.how == How::Previews && !seen.readable && seen.note.is_none());
         assert_eq!(seen.stamps, vec!["0:00", "1:40", "3:20", "5:00"]);
         let seen = pictures(&v, 0.0, None, &[(210.0, 390.0)]).ok().unwrap();
-        assert_eq!(seen.stamps, vec!["3:20", "5:00"], "only the spots that matter");
+        assert_eq!(seen.stamps, vec!["0:00", "1:40", "3:20", "5:00"], "a spoken spot takes nothing away");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_question_gets_all_of_the_video_and_the_spoken_spots() {
+        let look = |at: u32| {
+            let img = RgbImage::from_fn(256, 144, |x, y| {
+                image::Rgb([if (x / (4 + at % 23) + y / (3 + at / 7)) % 2 == 0 { 230 } else { 20 }; 3])
+            });
+            Look::of(f64::from(at), &img)
+        };
+        let all: Vec<Look> = (0..100).map(look).collect();
+        let near: Vec<Look> = all.iter().filter(|l| within(l.at, &[(40.0, 49.0)])).cloned().collect();
+        let got = choose(&all, &near, &[], 9);
+        assert!(got.len() <= 9 && got.windows(2).all(|p| p[0] < p[1]), "{got:?}");
+        assert!(got.iter().any(|t| (40.0..=49.0).contains(t)), "the spoken spot: {got:?}");
+        assert!(got.iter().any(|t| *t < 30.0) && got.iter().any(|t| *t > 70.0), "the rest of the video: {got:?}");
+        assert_eq!(choose(&all, &[], &[], 2).len(), 2);
     }
 
     #[test]

@@ -10,7 +10,7 @@ You look at the pictures yourself, no other model answers for you. One call, no 
 | You want | Call |
 |---|---|
 | an overview: chapters, 6 to 12 scenes in one image, one sentence for each | `watch <link>` |
-| the spots that speak of something, with their pictures | `watch <link> "how is the glow made?"` |
+| what is said about something, with pictures of the whole video | `watch <link> "how is the glow made?"` |
 | a part, in more pictures and with all its words | `--from 4:05 --to 6:00` |
 | a frame large enough to read | `--at 1:23` (up to 4 large ones: `--at 1:23,2:45`) |
 | small text, a menu, a hotbar | `--at 1:23 --region bottom-left` (or `hotbar`, `center`, `10,80,40,20`: left, top, width, height in percent) |

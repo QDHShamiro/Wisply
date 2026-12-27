@@ -17,9 +17,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
-- `wisply watch` gives its pictures to the AI that asked instead of a summary by Gemini. With a question it shows the
-  spots that speak of it. Gemini opens a YouTube link only when the video cannot be loaded, and the answer says so.
-- An overview costs about half the tokens and is there sooner: black, blurred and equal pictures are left out, and
+- `wisply watch` gives its pictures to the AI that asked instead of a summary by Gemini. With a question it gives what is
+  said about it, and pictures of the whole video, some of them from those spots. Gemini opens a YouTube link only when the video cannot be loaded, and the answer says so.
+- An overview costs about a quarter fewer tokens and is there about twice as fast: black, blurred and equal pictures are left out, and
   captions are not waited for longer than they need.
 - What was loaded for a video is kept for 7 days, up to 5 GB.
 

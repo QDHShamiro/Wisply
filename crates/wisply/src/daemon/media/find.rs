@@ -12,7 +12,7 @@ const WINDOW_S: f64 = 20.0;
 /// A long video is cut into longer spots, so that there are at most about so many.
 const SPOTS: f64 = 120.0;
 const MOST: usize = 6;
-const CHARS: usize = 2400;
+const CHARS: usize = 1600;
 const MODEL_WAIT: Duration = Duration::from_secs(6);
 /// How near a spot has to be to the question for the model, and how near to the best one.
 const MEANS: f32 = 0.38;
