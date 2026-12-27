@@ -511,6 +511,30 @@ pub fn clock(s: f64) -> String {
     }
 }
 
+/// A time to the tenth, for pictures that lie close together.
+pub fn fine_clock(s: f64) -> String {
+    let tenths = (s.max(0.0) * 10.0).round() as u64;
+    format!("{}.{}", clock((tenths / 10) as f64), tenths % 10)
+}
+
+/// The start of an ffmpeg call that reads a file, or a stream with its `heads`, from `lo` on. A stream is asked for
+/// bit by bit.
+pub fn input(ffmpeg: &Path, src: &str, heads: Option<&str>, lo: f64, span: Option<f64>) -> Vec<String> {
+    let mut args: Vec<String> = ["-loglevel", "error", "-nostdin", "-ss"].map(String::from).to_vec();
+    args.push(format!("{lo:.3}"));
+    args.extend(span.into_iter().flat_map(|s| ["-t".to_string(), format!("{s:.3}")]));
+    if let Some(heads) = heads {
+        if !heads.is_empty() {
+            args.extend(["-headers".into(), heads.to_string()]);
+        }
+        if bounded(ffmpeg) {
+            args.extend([PIECES.into(), PIECE_BYTES.into()]);
+        }
+    }
+    args.extend(["-i".into(), src.to_string()]);
+    args
+}
+
 /// The times in an answer, in seconds.
 pub fn times_in(text: &str) -> Vec<f64> {
     TIME.find_iter(text).filter(|m| !m.as_str().starts_with('"')).map(|m| stamp(m.as_str())).collect()
@@ -675,6 +699,10 @@ mod tests {
         assert_eq!(seconds(Some("1:30")), Ok(Some(90.0)));
         assert!(seconds(Some("x")).is_err());
         assert_eq!(clock(3723.0), "1:02:03");
+        assert_eq!(
+            (fine_clock(458.24), fine_clock(59.97), fine_clock(-1.0)),
+            ("7:38.2".into(), "1:00.0".into(), "0:00.0".into())
+        );
         let said = "[0:01]-[0:10] the timer shows \"0:30\" in 16:9, 1:00:05 end";
         assert_eq!(times_in(said), vec![1.0, 10.0, 3605.0]);
         assert_eq!(moved(said, 60.0), "[1:01]-[1:10] the timer shows \"0:30\" in 16:9, 1:01:05 end");

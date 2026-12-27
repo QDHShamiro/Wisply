@@ -16,6 +16,39 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup --questions` and `wisply setup --answers "name=Max" ...` do the same for every other AI. A wrong answer
   stops the setup before it changes anything, and `wisply setup --undo` takes the answers back too.
 - After a first setup without questions, the next session offers them once. After a no it never asks again.
+- The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
+  arrow, box, text, or keep only a part), and Enter puts it into the chat.
+- Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
+  own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
+
+## [7.2.0] - 2026-12-27
+
+### Added
+
+- `wisply watch --slow` shows one motion picture by picture, and in the last picture its whole way.
+- `wisply watch --region` shows one area of a frame large and sharp, for menus and small text (`hotbar`, `bottom-left`
+  or a box in percent).
+- `wisply watch <link> mine.mp4 --compare` puts the same moments of two videos under each other.
+- `wisply watch` says where a video is watched most and moves most, and what the music and the cuts do.
+- A small card on top of all windows shows your sessions on Windows: which ones work, ask you something or are done, and
+  how much of your plans is used. A click opens the chat right there, with the answer to a question. Colours, size,
+  sounds, keys (Ctrl+Alt+O hides and shows it) and what it lists are in its settings, also if it starts with Windows.
+  "Show it" in the settings of the window or `wisply ui overlay` opens it.
+
+### Changed
+
+- `wisply watch` gives its pictures to the AI that asked instead of a summary by Gemini. With a question it gives what is
+  said about it, and pictures of the whole video, some of them from those spots. Gemini opens a YouTube link only when
+  the video cannot be loaded, and the answer says so.
+- An overview costs about a quarter fewer tokens and is there about twice as fast: black, blurred and equal pictures are
+  left out, and captions are not waited for longer than they need.
+- What was loaded for a video is kept for 7 days, up to 5 GB.
+- When Claude asks something, the card has a line "Write your own answer". A click turns it into a text field.
+
+### Fixed
+
+- Ticked choices are no longer lost when own words go along with them in a session without a direct line, or when an
+  answer did not get through.
 
 ## [7.1.0] - 2026-12-26
 

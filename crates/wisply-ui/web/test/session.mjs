@@ -11,10 +11,11 @@ export { choices, composer, setter } from "./src/views/session-input";
 export { doing } from "./src/views/session-keys";
 export { fit, next } from "./src/grip";
 export { picturesIn } from "./src/views/session-pics";
-export { question } from "./src/views/session-card";
+export { question, withTicked } from "./src/views/session-card";
 export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
+export { drafts } from "./src/views/session-drafts";
 export { current } from "./src/views/session-data";
 export { lines } from "./src/views/session-work";`;
 const { outputFiles } = await build({
@@ -121,7 +122,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { drafts, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -183,9 +184,27 @@ assert.equal(codex.removeFile("Claude.png"), "Remove Claude.png");
 assert.equal(wordsOf("A$&B").write, "Write to A$&B…");
 assert.equal(wordsOf(), wordsOf("Claude"));
 assert.ok(!JSON.stringify([codex.modelHelp, codex.doing, codex.actions]).includes("Claude"));
-const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), () => {}, () => {}, codex).filter(Boolean);
+const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), { text: "", open: false }, () => {}, () => {}, codex).filter(Boolean);
 assert.equal(card({ many: true }).length, card({}).length + 1);
 assert.equal(card({}, false).length, card({}).length - 1);
+const choicesOf = (more) => card(more).find((el) => el.attrs.class?.startsWith("ses-options"))?.children ?? [];
+assert.equal(choicesOf({ own: true }).at(-1).attrs.class, "ses-own");
+assert.equal(choicesOf({}).length, 1);
+assert.equal(choicesOf({ own: true, options: [] }).length, 1);
+{
+  const sent = [];
+  const typed = (own, more = {}) => question({ text: "", options: ["A", "B"], needs: "", waits: "", kind: "question", key: "1", own: true, ...more }, true, new Set(more.many ? [2] : []), own, (...x) => sent.push(x), () => {}).filter(Boolean).flatMap((el) => [el, ...el.all]);
+  const enter = (els) => els.find((el) => el.tag === "textarea").on.keydown[0]({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+  enter(typed({ text: "  ", open: true }));
+  enter(typed({ text: " /mine ", open: true }));
+  enter(typed({ text: "mine", open: true }, { many: true }));
+  assert.deepEqual(sent, [[undefined, "/mine"], [undefined, "mine"]]);
+  assert.ok(!typed({ text: "kept", open: false }).some((el) => el.tag === "textarea"));
+}
+const ticked = (more) => withTicked({ options: ["A", "B", "C"], many: true, ...more }, new Set([3, 1]), "mine");
+assert.equal(ticked({}), "A, C, mine");
+assert.equal(ticked({ key: "1" }), "mine");
+assert.equal(ticked({ options: ["A", "B", "C", "Type something"] }), "mine");
 const seen = (text) => picturesIn(text, "C:/p");
 assert.deepEqual(seen("Done: `out/a b.png` and (C:\\x\\y.JPG)."), ["C:/p/out/a b.png", "C:/x/y.JPG"]);
 assert.deepEqual(seen("see C:/x/a.png, C:/x/a.png and /c/x/b.svg."), ["C:/x/a.png", "C:/x/b.svg"]);
@@ -530,6 +549,43 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   setSteps("commands", true);
   setSteps("thoughts", false);
   assert.deepEqual([stepsOn("commands"), stepsOn("thoughts")], [true, false]);
+  globalThis.localStorage = before;
+}
+{
+  const before = globalThis.localStorage;
+  const kept = (globalThis.localStorage = Object.create({
+    getItem(k) {
+      return Object.hasOwn(this, k) ? this[k] : null;
+    },
+    setItem(k, v) {
+      this[k] = v;
+    },
+    removeItem(k) {
+      delete this[k];
+    },
+  }));
+  const none = { text: "", files: [] };
+  drafts.set("a", { text: "half a", files: ["C:/x.png"] });
+  assert.deepEqual([drafts.get("a"), drafts.get("b")], [{ text: "half a", files: ["C:/x.png"] }, none]);
+  const at = kept["wisply.draft.a"];
+  await new Promise((done) => setTimeout(done, 5));
+  drafts.set("a", drafts.get("a"));
+  assert.equal(kept["wisply.draft.a"], at, "the same text is not written again, or two windows would answer each other for ever");
+  drafts.setOwn("a", "q1", "mango");
+  assert.deepEqual([drafts.own("a", "q1"), drafts.own("a", "q2")], ["mango", ""]);
+  drafts.move("a", "c");
+  drafts.move("a", "c");
+  assert.deepEqual([drafts.get("a"), drafts.get("c").text, drafts.own("a", "q1")], [none, "half a", ""]);
+  drafts.set("c", none);
+  assert.deepEqual(Object.keys(kept), []);
+  kept["wisply.draft.x"] = "broken";
+  assert.deepEqual(drafts.get("x"), none);
+  drafts.set("new", { text: "x", files: [] });
+  kept.other = "1";
+  drafts.tidy(Date.now() + 29 * 86_400_000);
+  assert.deepEqual(Object.keys(kept), ["wisply.draft.new", "other"]);
+  drafts.tidy(Date.now() + 31 * 86_400_000);
+  assert.deepEqual(Object.keys(kept), ["other"]);
   globalThis.localStorage = before;
 }
 console.log("session ok");

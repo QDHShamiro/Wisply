@@ -2,10 +2,14 @@
 
 mod assets;
 mod bridge;
+#[cfg(windows)]
+mod card;
 mod folder;
 mod link;
 #[cfg(windows)]
 mod paths;
+#[cfg(windows)]
+mod shot;
 mod win;
 
 use std::borrow::Cow;
@@ -17,6 +21,8 @@ use tao::window::{Icon, Theme, WindowBuilder};
 use wry::WebViewBuilder;
 use wry::http::Response;
 
+/// Starts the small card instead of the window, and names its page.
+const OVERLAY: &str = "overlay";
 const TITLE: &str = "Wisply";
 const SIZE: (f64, f64) = (1280.0, 820.0);
 const MIN_SIZE: (f64, f64) = (720.0, 480.0);
@@ -34,6 +40,17 @@ pub enum Ev {
     Reply(u64, i32, String),
     /// Another start of the window wants this page shown here.
     Page(String),
+    /// The page of the overlay wants something of its window.
+    #[cfg(windows)]
+    Card(u64, Vec<String>),
+    /// The keys of the overlay were pressed.
+    #[cfg(windows)]
+    Toggle,
+    #[cfg(windows)]
+    Show,
+    /// Time to look what is in front.
+    #[cfg(windows)]
+    Front,
 }
 
 fn ours(url: &str) -> bool {
@@ -60,20 +77,28 @@ fn main() -> wry::Result<()> {
     if page.is_some_and(|p| link::hand_over(p, quiet)) {
         return Ok(());
     }
+    let over = cfg!(windows) && arg.as_deref() == Some(OVERLAY);
+    #[cfg(windows)]
+    if over && card::running() {
+        return Ok(());
+    }
     let home = wisply_proto::home();
     let mut events = EventLoopBuilder::<Ev>::with_user_event();
     #[cfg(windows)]
     let handed = {
         use tao::platform::windows::EventLoopBuilderExtWindows;
         let (send, handed) = std::sync::mpsc::channel();
-        events.with_msg_hook(move |msg| link::taken(msg).is_some_and(|page| send.send(page).is_ok()));
+        events.with_msg_hook(move |msg| {
+            let heard = if over { card::heard(msg) } else { link::taken(msg).map(Ev::Page) };
+            heard.is_some_and(|ev| send.send(ev).is_ok())
+        });
         handed
     };
     let event_loop = events.build();
     #[cfg(windows)]
     {
         let proxy = event_loop.create_proxy();
-        std::thread::spawn(move || handed.iter().try_for_each(|page| proxy.send_event(Ev::Page(page))));
+        std::thread::spawn(move || handed.iter().try_for_each(|ev| proxy.send_event(ev)));
     }
     let proxy = event_loop.create_proxy();
     let builder = WindowBuilder::new()
@@ -87,7 +112,20 @@ fn main() -> wry::Result<()> {
     #[cfg(windows)]
     let builder = {
         use tao::platform::windows::WindowBuilderExtWindows;
-        builder.with_taskbar_icon(icon(ICON_BIG))
+        let builder = builder.with_taskbar_icon(icon(ICON_BIG));
+        if over {
+            builder
+                .with_title(card::TITLE)
+                .with_decorations(false)
+                .with_undecorated_shadow(false)
+                .with_resizable(false)
+                .with_min_inner_size(LogicalSize::new(1.0, 1.0))
+                .with_always_on_top(true)
+                .with_visible(false)
+                .with_focused(false)
+        } else {
+            builder
+        }
     };
     let window = builder.build(&event_loop).map_err(|e| wry::Error::Io(std::io::Error::other(e.to_string())))?;
     #[cfg(windows)]
@@ -95,10 +133,31 @@ fn main() -> wry::Result<()> {
         use tao::platform::windows::WindowExtWindows;
         win::set_owner(window.hwnd());
     }
-    let builder = WebViewBuilder::new()
+    #[cfg(windows)]
+    let mut card = over.then(|| {
+        use tao::platform::windows::WindowExtWindows;
+        card::watch(event_loop.create_proxy());
+        card::Card::new(window.hwnd())
+    });
+    #[cfg(windows)]
+    let mut store = wry::WebContext::new(card::store().filter(|_| over));
+    #[cfg(windows)]
+    let builder = WebViewBuilder::new_with_web_context(&mut store);
+    #[cfg(not(windows))]
+    let builder = WebViewBuilder::new();
+    let start = if over { format!("{START}{OVERLAY}.html") } else { START.to_string() };
+    let builder = builder
         .with_background_color(BACKGROUND)
         .with_transparent(true)
         .with_custom_protocol("wisply".into(), |_, req| {
+            #[cfg(windows)]
+            if req.uri().path() == shot::PATH
+                && let Some(picture) = shot::last()
+            {
+                let answer =
+                    Response::builder().header("Content-Type", "image/bmp").header("Cache-Control", "no-store");
+                return answer.body(Cow::Owned(picture)).unwrap_or_default();
+            }
             let (status, kind, body) = assets::serve(req.uri().path());
             Response::builder()
                 .status(status)
@@ -114,8 +173,8 @@ fn main() -> wry::Result<()> {
             bridge::open_outside(&url);
             wry::NewWindowResponse::Deny
         })
-        .with_focused(!quiet)
-        .with_url(page.map_or_else(|| START.to_string(), |p| format!("{START}#/{p}")));
+        .with_focused(!quiet && !over)
+        .with_url(page.map_or(start, |p| format!("{START}#/{p}")));
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows;
@@ -142,9 +201,38 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(Ev::Page(page)) => {
                 let _ = webview.evaluate_script(&format!("location.hash = \"#/{page}\""));
             }
+            #[cfg(windows)]
+            Event::UserEvent(Ev::Card(id, argv)) => {
+                let (code, out) = card.as_mut().map_or_else(card::start, |c| c.run(&argv, &webview));
+                let text = serde_json::to_string(&out).unwrap_or_else(|_| "\"\"".into());
+                let _ = webview.evaluate_script(&format!("window.lt && window.lt.done({id}, {code}, {text})"));
+            }
+            #[cfg(windows)]
+            Event::UserEvent(ev @ (Ev::Toggle | Ev::Show | Ev::Front)) => {
+                if let Some(c) = card.as_mut() {
+                    match ev {
+                        Ev::Toggle => c.toggle(&webview),
+                        Ev::Show => c.show(true, &webview),
+                        _ => c.front(&webview),
+                    }
+                }
+            }
+            // Alt+F4 only hides the overlay: its keys still have to work.
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } if card.is_some() => {
+                if let Some(c) = card.as_mut() {
+                    c.show(false, &webview);
+                }
+            }
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } if card.is_some() => {
+                if let Some(c) = card.as_ref() {
+                    c.settle();
+                }
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             #[cfg(windows)]
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } if card.is_none() => {
                 let _ = webview.set_visible(!window.is_minimized());
             }
             _ => {}
