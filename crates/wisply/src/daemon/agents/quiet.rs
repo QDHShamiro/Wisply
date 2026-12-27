@@ -81,6 +81,7 @@ mod tests {
             id: id.into(),
             sid: format!("sid-{id}"),
             ai: String::new(),
+            account: String::new(),
             name: String::new(),
             dir: String::new(),
             dir_short: String::new(),

@@ -76,7 +76,7 @@ pub struct Peer {
 impl Peer {
     /// The program of a session, after what was left over of it.
     pub fn open(line: &Line, k: &Known, input: Receiver<String>) -> Result<Peer, Fail> {
-        let ai = ais::get(&k.ai)?;
+        let ai = ais::of_session(k)?;
         if ais::find(&ai).is_none() {
             return Err(line.needs("install"));
         }

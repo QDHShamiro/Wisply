@@ -121,6 +121,7 @@ fn row_of(r: &Value, id: &str, sid: &str, stats: &Stats, now: i64) -> Row {
         ultracode: r["ultracode"].as_bool().unwrap_or_else(|| if told { ultra } else { starts_ultra(id) }),
         reset_at: limit.and_then(|t| reset_utc(t, local_parts(written as f64))),
         ai,
+        account: word("account"),
     }
 }
 

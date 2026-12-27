@@ -37,6 +37,8 @@ pub struct Known {
     pub more: Vec<String>,
     /// Whose session it is: "" for Claude, else the id from the table in `ais`.
     pub ai: String,
+    /// With which login, "" for the main one.
+    pub account: String,
     /// The id of the talk at the other program.
     pub talk: String,
     /// When its last process began, to know it again behind its number.

@@ -149,7 +149,7 @@ fn ask(dir: &Path) -> Result<Value, Fail> {
         r#"{"disableAllHooks":true}"#,
     ];
     let line = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}});
-    let answer = claude_answer(&args, dir, &line.to_string(), ASK_WAIT, |v| v["type"] == "control_response")?;
+    let answer = claude_answer(&args, dir, &[], &line.to_string(), ASK_WAIT, |v| v["type"] == "control_response")?;
     let list = list_of(&answer["response"]["response"]);
     if list["commands"].as_array().is_none_or(|c| c.len() <= SCREEN.len()) {
         return Err(Fail::new("Claude Code did not list its commands"));

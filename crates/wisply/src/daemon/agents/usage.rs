@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use wisply_core::{Fail, save};
 
-use super::ais;
+use super::account;
+use super::ais::{self, Ai};
 use super::board::now;
 use super::direct;
 use super::line;
@@ -127,17 +128,18 @@ fn keep(home: &Path, ai: &str, parts: Vec<Value>) {
 }
 
 /// A running Codex tells it by itself.
-pub fn codex_said(limits: &Value) {
+pub fn codex_said(ai: &str, limits: &Value) {
     if limits["limitId"].as_str().is_none_or(|id| id == CODEX) {
-        keep(&wisply_proto::home(), CODEX, of_codex(limits));
+        keep(&wisply_proto::home(), ai, of_codex(limits));
     }
 }
 
-fn ask_claude(home: &Path) -> Result<Vec<Value>, Fail> {
+fn ask_claude(home: &Path, ai: &Ai) -> Result<Vec<Value>, Fail> {
     let want = json!({"subtype": "get_usage", "skip_behaviors": true});
-    if let Some(said) = direct::peek(&want, LINE_WAIT) {
+    if let Some(said) = direct::peek(ai.account(), &want, LINE_WAIT) {
         return said.map(|v| of_claude(&v));
     }
+    ai.ready()?;
     let args = [
         "-p",
         "--input-format",
@@ -152,53 +154,78 @@ fn ask_claude(home: &Path) -> Result<Vec<Value>, Fail> {
     ];
     let order = |id: &str, request: &Value| json!({"type": "control_request", "request_id": id, "request": request});
     let lines = format!("{}\n{}", order("1", &json!({"subtype": "initialize"})), order("2", &want));
-    let said = claude_answer(&args, home, &lines, START_WAIT, |v| v["response"]["request_id"] == "2")?;
+    let said = claude_answer(&args, home, &ai.env, &lines, START_WAIT, |v| v["response"]["request_id"] == "2")?;
     Ok(of_claude(&said["response"]["response"]))
 }
 
-fn ask(home: &Path, ai: &str) -> Result<Vec<Value>, Fail> {
-    if ai == CLAUDE { ask_claude(home) } else { Ok(of_codex(&line::codex_limits(home)?["rateLimits"])) }
+fn ask(home: &Path, ai: &Ai) -> Result<Vec<Value>, Fail> {
+    if ai.of == CLAUDE { ask_claude(home, ai) } else { Ok(of_codex(&line::codex_limits(ai, home)?["rateLimits"])) }
 }
 
 /// Asks in the background when what is known is old enough.
-fn renew(home: &Path, ai: &str, by_hand: bool) {
-    let pause = match ai {
+fn renew(home: &Path, ai: &Ai, by_hand: bool) {
+    let pause = match ai.of.as_str() {
         _ if by_hand => BY_HAND,
-        CLAUDE if direct::peeks() => BY_LINE,
+        CLAUDE if direct::peeks(ai.account()) => BY_LINE,
         CLAUDE => BY_START,
         _ => CODEX_START,
     };
-    if locked(&ASKED).get(ai).is_some_and(|t| t.elapsed() < pause) || !locked(&ASKING).insert(ai.into()) {
+    if locked(&ASKED).get(&ai.id).is_some_and(|t| t.elapsed() < pause) || !locked(&ASKING).insert(ai.id.clone()) {
         return;
     }
-    let (home, ai) = (home.to_path_buf(), ai.to_string());
+    let (home, ai) = (home.to_path_buf(), ai.clone());
     thread::spawn(move || {
         if let Ok(parts) = ask(&home, &ai) {
-            keep(&home, &ai, parts);
+            keep(&home, &ai.id, parts);
         }
-        locked(&ASKED).insert(ai.clone(), Instant::now());
-        locked(&ASKING).remove(&ai);
+        locked(&ASKED).insert(ai.id.clone(), Instant::now());
+        locked(&ASKING).remove(&ai.id);
     });
 }
 
-/// What is known of the plans of these AIs, as "claude,codex". A newer answer is on its way when it is time for one.
+/// Forgets an account that is gone.
+pub fn forget(ai: &str) {
+    let home = wisply_proto::home();
+    let was = held(&home, |h| h.remove(ai).map(|_| json!(h).to_string()));
+    was.inspect(|left| drop(save(file(&home), left)));
+}
+
+/// If the words name this AI: "claude,codex", or "all,-claude" for all but one.
+fn wants(words: &str, id: &str) -> bool {
+    let has = |word: &str| words.split(',').any(|w| w == word);
+    if has("all") { !has(&format!("-{id}")) } else { has(id) }
+}
+
+/// What is known of the plans of these AIs and their accounts, as `wants` reads it. A newer answer is on its way when it is time for one.
 pub fn plans(home: &Path, ais: &str, by_hand: bool) -> Value {
     let mut all = Vec::new();
-    for ai in [CLAUDE, CODEX].into_iter().filter(|ai| ais.split(',').any(|a| a == *ai)) {
-        if ai == CODEX && !ais::get(CODEX).is_ok_and(|c| ais::find(&c).is_some()) {
+    if ais.is_empty() {
+        return json!(all);
+    }
+    for ai in ais::all().iter().filter(|a| a.of == CLAUDE || a.of == CODEX) {
+        if !wants(ais, &ai.id) {
+            // The window has to know it is there, to offer it again.
+            if !ai.account().is_empty() {
+                all.push(json!({"ai": ai.id, "name": ai.name, "at": null, "asking": false, "parts": []}));
+            }
+            continue;
+        }
+        if ai.of == CODEX && ais::find(ai).is_none() {
             continue;
         }
         renew(home, ai, by_hand);
-        let mut v = held(home, |h| h.get(ai).cloned()).unwrap_or(Value::Null);
-        if ai == CLAUDE {
+        let mut v = held(home, |h| h.get(&ai.id).cloned()).unwrap_or(Value::Null);
+        if ai.id == CLAUDE {
             let left = [home.join(TOLD), claude_home().join(TOLD_ELSEWHERE)];
             let newest = left.iter().filter_map(|f| read(f)).max_by_key(|v| v["at"].as_i64()).unwrap_or(Value::Null);
             v = newer(v, &newest);
         }
         let until = now();
         let parts = v["parts"].as_array().into_iter().flatten().filter(|p| p["reset"].as_i64() > Some(until));
-        let asking = locked(&ASKING).contains(ai);
-        all.push(json!({"ai": ai, "name": ais::name(ai), "at": v["at"], "asking": asking, "parts": parts.collect::<Vec<_>>()}));
+        let asking = locked(&ASKING).contains(&ai.id);
+        all.push(
+            json!({"ai": ai.id, "name": ai.name, "at": v["at"], "asking": asking, "parts": parts.collect::<Vec<_>>()}),
+        );
     }
     json!(all)
 }
@@ -217,6 +244,10 @@ fn newer(known: Value, told: &Value) -> Value {
 
 /// Keeps what the status line was told about the plan, for the window.
 pub fn keep_plan(home: &Path, input: &Value, now: u64) {
+    // This one is of another plan than the main login.
+    if account::is_folder(home, &claude_home()) {
+        return;
+    }
     let file = home.join(TOLD);
     let told = &input["rate_limits"];
     let known =
@@ -275,6 +306,12 @@ mod tests {
         assert_eq!(newer(known.clone(), &told(51, 21.0))["parts"][0]["used"], 21.0);
         assert_eq!(newer(Value::Null, &told(51, 1.0)), json!({"at": 51, "parts": [week(1.0, 9000)]}));
         assert_eq!(newer(known.clone(), &Value::Null), known);
+    }
+
+    #[test]
+    fn all_but_the_ones_turned_off_are_asked() {
+        assert!(wants("claude,codex", "codex") && !wants("claude,codex", "claude-work") && !wants("", "claude"));
+        assert!(wants("all,-claude", "claude-work") && !wants("all,-claude", "claude"));
     }
 
     #[test]

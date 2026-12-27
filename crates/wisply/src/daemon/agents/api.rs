@@ -238,6 +238,7 @@ pub mod fake {
             id: id.into(),
             sid: format!("sid-{id}"),
             ai: String::new(),
+            account: String::new(),
             name: "job".into(),
             dir: "C:\\private\\place".into(),
             dir_short: "place".into(),

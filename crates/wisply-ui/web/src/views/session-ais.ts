@@ -7,6 +7,10 @@ import type { Shown } from "./session-term";
 
 export type Ai = {
   id: string;
+  /** The program itself: another id than its own only for one more account of it. */
+  of: string;
+  /** What the user calls this account, "" for the main login. */
+  account: string;
   name: string;
   /** unknown: installed, but nothing tells if someone is signed in. */
   state: "ready" | "signin" | "missing" | "unknown";
@@ -14,7 +18,7 @@ export type Ai = {
   /** Added by the user. */
   own: boolean;
   set: Now;
-  can: Record<Deed, boolean>;
+  can: Record<Deed | "account", boolean>;
   where: string;
 };
 export type Ais = { default: string; asking: boolean; ais: Ai[] };
@@ -28,6 +32,9 @@ const W = T.sessions.programs;
 let known: Ais | null = null;
 
 export const knownAis = (): Ais | null => known;
+/** The program without the account. */
+export const programName = (a?: Ai): string | undefined => (a?.account ? a.name.slice(0, -` · ${a.account}`.length) : a?.name);
+export const isClaude = (id: string): boolean => id === "claude" || known?.ais.find((a) => a.id === id)?.of === "claude";
 export const works = (a: Ai): boolean => a.state === "ready" || a.state === "unknown";
 
 /** The programs as `agents ai` answers. The answer to an older question never covers a newer one. */
@@ -59,7 +66,7 @@ type Row = { el: HTMLDetailsElement; draw: (a: Ai, usual: boolean) => void; clos
 
 type Term = { what: Deed; shown: Shown | null };
 
-function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<void>): Row {
+function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<void>, onAccount: (of: string, name: string) => Promise<void>): Row {
   let ai = first;
   let usual = false;
   let has: Offer = { commands: [], models: [], modes: [] };
@@ -69,7 +76,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
   let drawn = "";
   let alive = true;
   let armed = 0;
-  const words = wordsOf(first.name);
+  const words = wordsOf(programName(first));
   const state = h("small", {});
   const dot = h("span", { class: "ses-dot" });
   const mark = h("small", { class: "ses-usual" }, W.default);
@@ -85,7 +92,33 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
   const termBox = h("div", { class: "ses-term" });
   const panel = h("div", { hidden: true }, h("div", { class: "row" }, h("span", { class: "grow" }, note), h("button", { type: "button", onclick: () => void shut() }, W.closeTerm)), termBox);
   const error = h("div", { class: "error", role: "alert" });
-  const el = h("details", { class: "ses-prog" }, h("summary", {}, dot, h("b", { class: "ellipsis" }, first.name), mark, state), h("div", { class: "ses-prog-in" }, about, acts, panel, error, fields));
+  const called = h("input", { type: "text", maxlength: "40", placeholder: W.accountName, "aria-label": W.accountName });
+  const naming = h(
+    "form",
+    {
+      class: "ses-naming",
+      hidden: true,
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        if (!called.value.trim()) return called.focus();
+        say("");
+        try {
+          await onAccount(ai.id, called.value.trim());
+          called.value = "";
+          naming.hidden = true;
+        } catch (x) {
+          say(x);
+        }
+      },
+    },
+    h("small", {}, W.accountHelp),
+    h("div", { class: "row" }, called, h("button", { type: "submit", class: "primary" }, W.account)),
+  );
+  const more = () => {
+    naming.hidden = !naming.hidden;
+    if (!naming.hidden) called.focus();
+  };
+  const el = h("details", { class: first.account ? "ses-prog ses-account" : "ses-prog" }, h("summary", {}, dot, h("b", { class: "ellipsis" }, first.name), mark, state), h("div", { class: "ses-prog-in" }, about, acts, naming, panel, error, fields));
   const say = (e: unknown) => {
     error.textContent = e instanceof Error ? e.message : String(e ?? "");
   };
@@ -96,7 +129,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
 
   const drawSets = () => {
     for (const { kind, el: box, line } of boxes) {
-      const claude = ai.id === "claude";
+      const claude = ai.of === "claude";
       refill(box, () => {
         const field = setter(kind, ai.set, has.models, true, (v) => void ask(`--${kind}=${v}`), claude ? undefined : has.modes ?? [], words);
         line.hidden = field.hidden;
@@ -113,7 +146,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
       has = o;
       if (o.error) say(o.error);
       drawSets();
-    }, false, ai.id);
+    }, false, ai.of === "claude" ? "claude" : ai.id);
   };
 
   const shut = async () => {
@@ -156,7 +189,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
 
   const deed = (what: Deed, primary: boolean) => (ai.can[what] ? h("button", { type: "button", class: primary ? "primary" : "", onclick: () => void run(what) }, W.does[what]) : null);
   const remove = () => {
-    const b = h("button", { type: "button", class: "danger" }, W.remove);
+    const b = h("button", { type: "button", class: "danger" }, ai.account ? W.accountGone : W.remove);
     b.addEventListener("click", () => {
       if (armed) {
         clearTimeout(armed);
@@ -164,11 +197,11 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
         void tell("remove", ai.id).catch(say);
         return;
       }
-      b.textContent = W.sure;
+      b.textContent = ai.account ? W.accountSure : W.sure;
       b.classList.add("armed");
       armed = window.setTimeout(() => {
         armed = 0;
-        b.textContent = W.remove;
+        b.textContent = ai.account ? W.accountGone : W.remove;
         b.classList.remove("armed");
       }, ARM_MS);
     });
@@ -186,7 +219,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
     state.textContent = W.states[ai.state];
     mark.hidden = !usual;
     const byHand = ai.state === "missing" && !ai.can.install;
-    mount(about, ai.own ? null : W.about[ai.state], byHand && ai.where ? ` ${W.site(ai.where)}` : ai.own ? ` ${W.byHand}` : null);
+    mount(about, ai.account ? `${W.accountAbout} ` : null, ai.own ? null : W.about[ai.state], byHand && ai.where ? ` ${W.site(ai.where)}` : ai.own ? ` ${W.byHand}` : null);
     const use = works(ai) && !usual ? h("button", { type: "button", onclick: () => void ask("--default") }, W.makeDefault) : null;
     acts.hidden = !!term;
     if (!armed)
@@ -197,7 +230,8 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
         use,
         ai.state === "unknown" ? deed("login", false) : null,
         ai.state === "missing" ? null : deed("update", false),
-        ai.own ? remove() : null,
+        ai.can.account && !ai.account && ai.state !== "missing" ? h("button", { type: "button", onclick: more }, W.account) : null,
+        ai.own || ai.account ? remove() : null,
       );
     drawSets();
     load();
@@ -262,6 +296,9 @@ function adder(tell: (...argv: string[]) => Promise<void>): HTMLElement {
   return box;
 }
 
+/** An account stands below its program, no matter which of both works. */
+const main = (all: Ais, a: Ai): Ai => all.ais.find((o) => o.id === a.of) ?? a;
+
 /** The page where the programs are installed, signed in and set. `open` names the one to start with. */
 export function programs(open: string, dir: string): { el: HTMLElement; close: () => void } {
   const rows = new Map<string, Row>();
@@ -285,13 +322,13 @@ export function programs(open: string, dir: string): { el: HTMLElement; close: (
         rows.delete(id);
       }
     for (const a of all.ais) {
-      const row = rows.get(a.id) ?? program(a, dir, tell);
+      const row = rows.get(a.id) ?? program(a, dir, tell, addAccount);
       rows.set(a.id, row);
       row.draw(a, a.id === all.default);
     }
     const els = (list: Ai[]) => list.map((a) => (rows.get(a.id) as Row).el);
     const missing = all.ais.filter((a) => a.state === "missing");
-    place(here, els(all.ais.filter((a) => a.state !== "missing").sort((a, b) => Number(works(b)) - Number(works(a)))));
+    place(here, els(all.ais.filter((a) => a.state !== "missing").sort((a, b) => Number(works(main(all, b))) - Number(works(main(all, a))))));
     place(away, els(missing));
     more.hidden = !missing.length;
     awayName.textContent = W.missing(missing.length);
@@ -308,6 +345,14 @@ export function programs(open: string, dir: string): { el: HTMLElement; close: (
   };
   const tell = async (...argv: string[]) => {
     show(await askAis(...argv));
+    look(false);
+  };
+  /** Its page opens at once: the next step is to sign in. */
+  const addAccount = async (of: string, name: string) => {
+    const had = new Set(rows.keys());
+    const got = await askAis("account", of, `--name=${name}`);
+    wanted = got.ais.find((a) => a.account && !had.has(a.id))?.id ?? "";
+    show(got);
     look(false);
   };
   if (known) show(known);

@@ -6,7 +6,7 @@ import { clock, tokens, type Status } from "./agent-data";
 import { programs } from "./session-ais";
 import { type Own, question, withTicked } from "./session-card";
 import { type Place, talk } from "./session-chat";
-import { agentsDo, agentsGet, asRow, can, current, type Item, other, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
+import { agentsDo, agentsGet, asRow, can, current, type Item, other, whose, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
 import { composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
@@ -278,7 +278,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
         h("span", { class: "ses-dot" }),
         h("span", { class: "ellipsis name" }, nameOf(s)),
         h("small", {}, s.status !== "done" || s.waits ? word : fresh ? T.sessions.unseen : T.sessions.since(data.now - s.since)),
-        h("small", { class: "ellipsis more" }, [s.hidden && !s.agent ? T.sessions.hiddenMark : "", s.helper ? T.sessions.helper : s.agent ? T.sessions.agent : "", other(s) ? s.ai_name : "", modelNow(s), s.ultracode ? T.sessions.ultra : s.effort].filter(Boolean).join(" · ")),
+        h("small", { class: "ellipsis more" }, [s.hidden && !s.agent ? T.sessions.hiddenMark : "", s.helper ? T.sessions.helper : s.agent ? T.sessions.agent : "", whose(s), modelNow(s), s.ultracode ? T.sessions.ultra : s.effort].filter(Boolean).join(" · ")),
       ),
       inside(s, fits),
     );
@@ -288,7 +288,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   const drawList = () => (query ? fill() : glide(list, fill));
   const fill = () => {
     if (failed && !data.rows.length) return mount(list, h("div", { class: "error" }, failed));
-    const fits = (s: Session) => !query || `${s.name} ${s.dir_short} ${s.last_line} ${s.ai_name ?? ""}`.toLowerCase().includes(query);
+    const fits = (s: Session) => !query || `${s.name} ${s.dir_short} ${s.last_line} ${s.ai_name ?? ""} ${s.account ?? ""}`.toLowerCase().includes(query);
     const deep = (s: Session): boolean => fits(s) || agentsOf(s).some(deep);
     const known = new Map(data.rows.map((s) => [s.id, s]));
     const inList = (s: Session) => hidden || !s.hidden || s.id === open?.id();
@@ -940,7 +940,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       mount(
         head,
         h("span", { class: `ses-dot s-${tone}` }),
-        h("div", { class: "grow" }, h("h2", { class: "ellipsis" }, name), h("div", { class: "faint ellipsis" }, [word, other(s) ? s.ai_name : "", s.dir_short, ...(canWrite() ? [] : [modelName(s.model), s.effort, s.ultracode ? T.sessions.ultra : ""])].filter(Boolean).join(" · "), s.context ? h("span", { title: `${T.sessions.contextHelp}\n${T.sessions.soFar(tokens(s.tokens), s.cost_est.toFixed(2))}` }, ` · ${T.sessions.context(s.context)}`) : null)),
+        h("div", { class: "grow" }, h("h2", { class: "ellipsis" }, name), h("div", { class: "faint ellipsis" }, [word, whose(s), s.dir_short, ...(canWrite() ? [] : [modelName(s.model), s.effort, s.ultracode ? T.sessions.ultra : ""])].filter(Boolean).join(" · "), s.context ? h("span", { title: `${T.sessions.contextHelp}\n${T.sessions.soFar(tokens(s.tokens), s.cost_est.toFixed(2))}` }, ` · ${T.sessions.context(s.context)}`) : null)),
         h("div", { class: "ses-parts" }, parts.filter(([p]) => p !== "term" || hasTerm()).map(([p, label, title]) => h("button", { type: "button", title, "aria-pressed": String(p === part()), onclick: () => go(p) }, label))),
         more(),
       );
@@ -996,7 +996,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     if (live?.error && live.error !== old?.error) {
       say(live.error);
       const fix = T.sessions.fix[live.fix ?? ""];
-      if (fix) error.append(" ", h("button", { type: "button", onclick: () => tools.programs(s.ai ?? "") }, fix));
+      if (fix) error.append(" ", h("button", { type: "button", onclick: () => tools.programs(s.account_id || (s.ai ?? "")) }, fix));
     }
     if (before !== JSON.stringify(s) || live?.state !== old?.state || live?.tasks !== old?.tasks || s.waits) paint();
     else busy.textContent = doingNow();

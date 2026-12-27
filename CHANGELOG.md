@@ -14,6 +14,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
   own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
 - The terminal of a session has its own tab next to the chat, one click there and one back.
+- Several accounts of one AI program (Claude Code, Codex, Gemini, Copilot, Qwen, Cursor): "Add account" on the page of
+  the AI programs, then sign in there. Each account keeps a login of its own, you choose it for a new session, and the
+  usage shows every account. Antigravity, Kiro and OpenCode only know one login per PC.
 
 ### Changed
 

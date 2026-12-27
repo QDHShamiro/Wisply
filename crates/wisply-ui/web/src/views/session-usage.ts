@@ -22,8 +22,8 @@ function unwanted(): Set<string> {
 
 export const usageArgs = (byHand = false): string[] => {
   const off = unwanted();
-  const on = AIS.map(([id]) => id).filter((id) => !off.has(id));
-  return on.length ? [`--usage=${on.join(",")}`, ...(byHand ? ["--now"] : [])] : [];
+  const without = [...off].filter((id) => !id.includes("/")).map((id) => `-${id}`);
+  return [`--usage=${["all", ...without].join(",")}`, ...(byHand ? ["--now"] : [])];
 };
 
 const partName = (p: Plan["parts"][number]) => W.parts[p.key] ?? (p.key.startsWith("model ") ? W.model(p.name) : p.name || W.limit);
@@ -66,7 +66,8 @@ export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (
       h("div", { class: "of" }, h("b", {}, p.name), h("small", {}, old(p))),
       ...p.parts.map((x) => h("div", { class: x.used >= HIGH ? "part high" : "part", title: W.help(x.used, at(x.reset)) }, h("span", { class: "ellipsis" }, partName(x)), h("progress", { max: 100, value: stood.get(`${p.ai}/${x.key}`) ?? 0, "data-bar": `${p.ai}/${x.key}`, "aria-label": partName(x) }), h("span", {}, `${x.used}%`), h("small", {}, W.reset(at(x.reset))))),
     ]);
-    const choices = AIS.flatMap(([id, name]) => [
+    const known = new Map([...AIS, ...plans.map((p) => [p.ai, p.name])].map(([id, name]) => [id, name]));
+    const choices = [...known].sort(([a], [b]) => a.localeCompare(b)).flatMap(([id, name]) => [
       choice(id, name, !off.has(id)),
       ...(off.has(id) ? [] : (plans.find((p) => p.ai === id)?.parts ?? []).map((x) => choice(`${id}/${x.key}`, partName(x), !off.has(`${id}/${x.key}`), true))),
     ]);
@@ -79,7 +80,7 @@ export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (
         shown.length && !setting ? h("button", { type: "button", "data-key": "again", title: W.againHelp, onclick: () => void again() }, W.again) : null,
         h("button", { type: "button", "data-key": "set", "aria-expanded": String(setting), title: W.setHelp, onclick: () => ((setting = !setting), paint()) }, setting ? W.done : W.set),
       ),
-      ...(setting ? [h("small", {}, W.choose), ...choices] : bars.length ? bars.flat() : [h("small", {}, usageArgs().length ? W.nothing : W.allOff)]),
+      ...(setting ? [h("small", {}, W.choose), ...choices] : bars.length ? bars.flat() : [h("small", {}, [...known.keys()].some((id) => !off.has(id)) ? W.nothing : W.allOff)]),
     );
     const used = new Map<string, number>(shown.flatMap((p) => p.parts.map((x) => [`${p.ai}/${x.key}`, x.used] as const)));
     // The bar has to be there with its old value before the new one can move it.

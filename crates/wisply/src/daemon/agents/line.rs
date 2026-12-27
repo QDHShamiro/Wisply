@@ -129,12 +129,12 @@ pub struct Line {
 
 /// What another AI offers in a folder: its commands, models and modes. It starts for that, and no talk stays behind.
 pub fn look(ai: &Ai, dir: &Path) -> Result<Value, Fail> {
-    if ai.speaks == Speaks::Codex { codex::look(dir) } else { acp::look(ai, dir) }
+    if ai.speaks == Speaks::Codex { codex::look(ai, dir) } else { acp::look(ai, dir) }
 }
 
 /// How much of its plan is used, from a Codex of its own.
-pub fn codex_limits(dir: &Path) -> Result<Value, Fail> {
-    codex::limits(dir)
+pub fn codex_limits(ai: &Ai, dir: &Path) -> Result<Value, Fail> {
+    codex::limits(ai, dir)
 }
 
 fn last_line(text: &str) -> &str {
@@ -601,6 +601,8 @@ impl Line {
             // One that was ended on purpose has nothing to explain.
             return if self.now().ending { Ok(()) } else { done };
         }
+        let ai = ais::of_session(&k)?;
+        ai.ready()?;
         let args = direct::begin(&self.id, |before| {
             let mut n = self.now();
             if n.before != before {
@@ -615,7 +617,7 @@ impl Line {
         File::create(&log).map_err(failed)?;
         let grows = OpenOptions::new().append(true).open(&log).map_err(failed)?;
         let mut cmd = Command::new(claude_exe());
-        clean(&mut cmd).args(FLAGS).args(&args.flags).env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+        clean(&mut cmd).args(FLAGS).args(&args.flags).envs(ai.env).env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
         cmd.stdin(Stdio::piped()).stdout(grows).stderr(File::create(&err).map_err(failed)?);
         if args.dir.is_dir() {
             cmd.current_dir(&args.dir);

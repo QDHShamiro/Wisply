@@ -32,6 +32,7 @@ fn fake(case: &str) -> Ai {
     let none = String::new;
     Ai {
         id: "kiro".into(),
+        of: "kiro".into(),
         name: "Kiro".into(),
         exe: std::env::current_exe().unwrap().display().to_string(),
         args: test("the_other_ai").to_vec(),

@@ -7,6 +7,9 @@ export type Session = {
   /** Which program answers here, missing in a list that was kept from before there was more than Claude. */
   ai?: string;
   ai_name?: string;
+  /** What the user calls its account, "" for the main login. */
+  account?: string;
+  account_id?: string;
   can?: Record<Can, boolean>;
   name: string;
   dir: string;
@@ -111,6 +114,8 @@ export function setSessions(on: boolean): void {
 
 /** If another program than Claude answers here. */
 export const other = (s: Pick<Session, "ai">): boolean => !!s.ai && s.ai !== "claude";
+/** Whose session it is, as far as that is worth a word. */
+export const whose = (s: Pick<Session, "ai" | "ai_name" | "account">): string => [other(s) ? s.ai_name : "", s.account].filter(Boolean).join(" · ");
 export const can = (s: Session, what: Can): boolean => s.can?.[what] ?? true;
 
 /** So long a session stands in the list after its last turn. The answer of an agent went to its session: it goes sooner. */
