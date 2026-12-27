@@ -31,6 +31,10 @@ const RECALL_HITS: usize = 3;
 const FIRST_ROUND: Duration = Duration::from_secs(60);
 const ROUND: Duration = Duration::from_secs(600);
 const LOOK_AT_DISK: Duration = Duration::from_secs(60);
+const LOOK_FOR_GAME: Duration = Duration::from_secs(1);
+const WORK: Duration = Duration::from_millis(50);
+const REST: u32 = 3;
+const REST_MAX: Duration = Duration::from_secs(3);
 
 pub fn on(home: &Path) -> bool {
     config_on(&load_config(home), "archive")
@@ -127,7 +131,8 @@ pub fn start(home: PathBuf, playing: fn() -> bool) {
         let mut said = String::new();
         loop {
             if on(&home) && !playing() {
-                let now = round(&home, true, &playing).err().map(|e| e.text()).unwrap_or_default();
+                let now =
+                    round(&home, true, &calm(&playing, thread::sleep)).err().map(|e| e.text()).unwrap_or_default();
                 if now != said && !now.is_empty() {
                     eprintln!("{} {now}", wisply_core::local_now());
                 }
@@ -136,6 +141,26 @@ pub fn start(home: PathBuf, playing: fn() -> bool) {
             thread::sleep(ROUND);
         }
     });
+}
+
+/// Asked between two pieces of work, this keeps the round quiet: it rests three times as long as it worked, and it
+/// looks for a game once a second, because looking at every window for each of ten thousand files costs seconds.
+fn calm(playing: &dyn Fn() -> bool, rest: impl Fn(Duration)) -> impl Fn() -> bool {
+    let looked = Cell::new(Instant::now());
+    let since = Cell::new(Instant::now());
+    let found = Cell::new(false);
+    move || {
+        let worked = since.get().elapsed();
+        if worked >= WORK {
+            rest((worked * REST).min(REST_MAX));
+            since.set(Instant::now());
+        }
+        if looked.get().elapsed() >= LOOK_FOR_GAME {
+            looked.set(Instant::now());
+            found.set(playing());
+        }
+        found.get()
+    }
 }
 
 fn behind() {
@@ -334,6 +359,21 @@ mod tests {
 
     fn words(list: &[&str]) -> Vec<String> {
         list.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    #[test]
+    fn a_quiet_round_rests_and_seldom_looks_for_a_game() {
+        let (looks, rested) = (Cell::new(0), Cell::new(Duration::ZERO));
+        let playing = || {
+            looks.set(looks.get() + 1);
+            true
+        };
+        let stop = calm(&playing, |time| rested.set(rested.get() + time));
+        assert!((0..10_000).all(|_| !stop()) && looks.get() == 0);
+        thread::sleep(LOOK_FOR_GAME);
+        assert!(stop() && stop());
+        assert_eq!(looks.get(), 1);
+        assert!(rested.get() >= REST_MAX);
     }
 
     #[test]

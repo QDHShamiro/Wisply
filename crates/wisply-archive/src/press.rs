@@ -1,5 +1,7 @@
+use std::io::Write;
+
 use rusqlite::params;
-use zstd::bulk::Compressor;
+use zstd::stream::write::Encoder;
 use zstd::zstd_safe::CParameter;
 
 use crate::pictures;
@@ -8,6 +10,7 @@ use crate::store::{ALONE, Archive, Error, LOOSE, Result, unpack};
 const LEVEL: i32 = 19;
 const ALONE_LEVEL: i32 = 9;
 const WINDOW: u32 = 26;
+const STEP: usize = 1 << 20;
 
 struct Seg {
     id: i64,
@@ -15,21 +18,29 @@ struct Seg {
     len: usize,
 }
 
-fn tight(data: &[u8]) -> Result<Vec<u8>> {
-    let mut c = Compressor::new(LEVEL)?;
+/// Packs piece by piece, so that a game that starts does not wait for a whole pack. None when it was stopped.
+fn tight(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>> {
+    let mut c = Encoder::new(Vec::new(), LEVEL)?;
+    c.set_pledged_src_size(Some(data.len() as u64))?;
     c.set_parameter(CParameter::WindowLog(WINDOW))?;
     c.set_parameter(CParameter::EnableLongDistanceMatching(true))?;
-    let small = c.compress(data)?;
+    for piece in data.chunks(STEP) {
+        if stop() {
+            return Ok(None);
+        }
+        c.write_all(piece)?;
+    }
+    let small = c.finish()?;
     if unpack(small.clone(), data.len() as i64, true)? != data {
         return Err(Error::Broken("a pack did not come back the same, nothing was changed".into()));
     }
-    Ok(small)
+    Ok(Some(small))
 }
 
 impl Archive {
     pub fn press(&self, stop: &dyn Fn() -> bool) -> Result<usize> {
         let mut done = 0;
-        while !stop() && self.press_text()? {
+        while !stop() && self.press_text(stop)? {
             done += 1;
         }
         for block in self.loose_blobs()? {
@@ -72,7 +83,7 @@ impl Archive {
         Ok(None)
     }
 
-    fn press_text(&self) -> Result<bool> {
+    fn press_text(&self, stop: &dyn Fn() -> bool) -> Result<bool> {
         let Some(ids) = self.next_pack()? else { return Ok(false) };
         let mut data = Vec::new();
         let mut places = Vec::new();
@@ -81,7 +92,7 @@ impl Archive {
             places.push((id, data.len(), block.len()));
             data.extend_from_slice(&block);
         }
-        let small = tight(&data)?;
+        let Some(small) = tight(&data, stop)? else { return Ok(false) };
         self.write(|| {
             self.db.execute("INSERT INTO pack(data, raw) VALUES(?1, ?2)", params![small, data.len() as i64])?;
             let pack = self.db.last_insert_rowid();

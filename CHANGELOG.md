@@ -26,6 +26,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   fill up, and the mark of the tabs slides. Nothing moves for a key press, in a hidden window or if Windows shows no
   animations.
 
+### Performance
+
+- Keeping your chats in the archive no longer makes the PC busy every ten minutes: the round rests three times as long
+  as it works, looks for a running game once a second instead of once per file, and stops in the middle of packing
+  when a game starts.
+
 ## [7.2.0] - 2026-12-27
 
 ### Added
