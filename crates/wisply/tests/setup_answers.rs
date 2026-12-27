@@ -181,6 +181,7 @@ fn the_first_session_offers_the_questions_once() {
         user.run(&args).1
     };
     assert!(!start("s0", "startup", &[]).contains("setup --questions"), "only a full setup owes it");
+    fs::create_dir_all(user.0.join("w/setup")).unwrap();
     fs::write(user.0.join("w/setup/ask"), "").unwrap();
     assert!(!start("s1", "startup", &[("x", "")]).contains("setup --questions"), "nobody there to answer");
     assert!(!start("s2", "resume", &[]).contains("setup --questions"));

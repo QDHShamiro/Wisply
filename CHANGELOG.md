@@ -20,10 +20,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - After a first setup without questions, the next session offers them once. After a no it never asks again.
 - An AI that gets only the link to this page now has the whole way in the README: get the file and check it, ask, set up,
   and end only when `wisply doctor` says `0 problems`.
+- One line in PowerShell for a PC without Claude Code (`scripts/start.ps1`): it brings Git and Claude Code, shows every
+  step, makes `claude` known to new windows and lets Claude Code set up Wisply.
 - The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
   arrow, box, text, or keep only a part), and Enter puts it into the chat.
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
   own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
+
+### Known
+
+- Linux: another program on the same computer can cut Wisply's desktop control off until Wisply restarts
+  (RUSTSEC-2026-0724 in `zbus` 5). It cannot read or change anything that way. The library Wisply uses has no fixed
+  version yet.
 
 ## [7.2.0] - 2026-12-27
 

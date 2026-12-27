@@ -62,6 +62,13 @@ Give your AI the link to this page and say *"set this up"*. It asks you a few qu
 language, what it may do alone) and does all the rest. In Claude Code `/wisply:setup` does the same later. You can just as
 well run the line for your system yourself:
 
+**No Claude Code yet?** On Windows this one line in PowerShell brings Git and Claude Code, shows every step and then lets
+Claude Code set up Wisply (you need a Claude account with Claude Code):
+
+```
+irm https://raw.githubusercontent.com/QDHShamiro/Wisply/main/scripts/start.ps1 | iex
+```
+
 **Windows, as a normal app:** download
 [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
 is done, the window opens; later press the Windows key and type *Wisply*. It keeps itself up to date. The file has no
