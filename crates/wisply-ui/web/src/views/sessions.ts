@@ -1,6 +1,6 @@
-import { every, h, menu, mount, pick } from "../dom";
+import { every, h, icon, menu, mount, pick } from "../dom";
 import { grip } from "../grip";
-import { enter } from "../motion";
+import { enter, glide, slide, surface } from "../motion";
 import { T, wordsOf } from "../text";
 import { clock, tokens, type Status } from "./agent-data";
 import { programs } from "./session-ais";
@@ -274,7 +274,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
       { class: "ses-item" },
       h(
         "button",
-        { type: "button", class: `ses-row s-${tone} ${s.id === open?.id() ? "on" : ""} ${fresh ? "fresh" : ""} ${s.hidden ? "covered" : ""}`, "aria-current": s.id === open?.id() ? "true" : undefined, title: `${nameOf(s)}\n${word}${s.last_line ? `\n${s.last_line}` : ""}`, onclick: () => show(s), oncontextmenu: (e: Event) => menu(e as MouseEvent, deeds(s)) },
+        { type: "button", "data-key": s.id, "data-state": tone, class: `ses-row s-${tone} ${s.id === open?.id() ? "on" : ""} ${fresh ? "fresh" : ""} ${s.hidden ? "covered" : ""}`, "aria-current": s.id === open?.id() ? "true" : undefined, title: `${nameOf(s)}\n${word}${s.last_line ? `\n${s.last_line}` : ""}`, onclick: () => show(s), oncontextmenu: (e: Event) => menu(e as MouseEvent, deeds(s)) },
         h("span", { class: "ses-dot" }),
         h("span", { class: "ellipsis name" }, nameOf(s)),
         h("small", {}, s.status !== "done" || s.waits ? word : fresh ? T.sessions.unseen : T.sessions.since(data.now - s.since)),
@@ -284,7 +284,9 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     );
   };
 
-  const drawList = () => {
+  /** While the user types into the search, the list answers at once. */
+  const drawList = () => (query ? fill() : glide(list, fill));
+  const fill = () => {
     if (failed && !data.rows.length) return mount(list, h("div", { class: "error" }, failed));
     const fits = (s: Session) => !query || `${s.name} ${s.dir_short} ${s.last_line} ${s.ai_name ?? ""}`.toLowerCase().includes(query);
     const deep = (s: Session): boolean => fits(s) || agentsOf(s).some(deep);
@@ -308,7 +310,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     mount(
       list,
       data.warn ? h("div", { class: "faint pad" }, data.warn) : null,
-      ...[...groups].map(([name, rows]) => h("section", {}, h("h3", {}, name), ...rows.map((s) => row(s, fits)))),
+      ...[...groups].map(([name, rows]) => h("section", {}, h("h3", { "data-key": `in ${name}` }, name), ...rows.map((s) => row(s, fits)))),
       seen.length ? null : h("div", { class: "faint pad" }, query ? T.sessions.noMatch : data.now ? T.sessions.none : T.sessions.loading),
       covered || hidden ? h("button", { type: "button", class: "ses-more", onclick: () => { hidden = !hidden; drawList(); } }, hidden ? T.sessions.coverHidden : T.sessions.showHidden(covered)) : null,
       older || all ? h("button", { type: "button", class: "ses-more", onclick: () => { all = !all; void pull(); } }, all ? T.sessions.onlyRecent : T.sessions.showOlder(older)) : null,
@@ -386,7 +388,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
 
   let loaded = Promise.resolve();
   // The form offers the folders of the sessions.
-  const add = h("button", { type: "button", class: "primary", onclick: () => void loaded.then(() => form(null)) }, T.sessions.newSession);
+  const add = h("button", { type: "button", class: "ses-fresh", onclick: () => void loaded.then(() => form(null)) }, icon("plus"), T.sessions.newSession);
   const toPrograms = h("button", { type: "button", class: "ses-to-ais", title: T.sessions.programs.openHelp, onclick: () => void loaded.then(() => showPrograms()) }, T.sessions.programs.open);
   const side = h("aside", {}, h("div", { class: "ses-tools-top" }, add, search), hint, list, undo, usage.el, toPrograms);
   side.append(grip(side, { key: "chats", label: T.sessions.chatsWidth, min: 180, max: 560, rest: 400 }));
@@ -540,8 +542,8 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     history: () => log.said(),
     shot: tools.shot,
   });
-  const send = h("button", { type: "button", class: "primary", title: W.sendHelp, onclick: () => input.talks() || void submit() }, T.sessions.send) as HTMLButtonElement;
-  const halt = h("button", { type: "button", title: W.haltHelp, onclick: () => interrupt() }, T.sessions.halt) as HTMLButtonElement;
+  const send = h("button", { type: "button", class: "primary ses-send", title: W.sendHelp, "aria-label": T.sessions.send, onclick: () => input.talks() || void submit() }, icon("send")) as HTMLButtonElement;
+  const halt = h("button", { type: "button", class: "ses-halt", title: W.haltHelp, "aria-label": T.sessions.halt, onclick: () => interrupt() }, icon("halt")) as HTMLButtonElement;
   input.foot.append(sets, h("span", { class: "grow" }), halt, send);
   const write = h("div", { class: "ses-foot" }, input.el, h("small", { class: "faint" }, T.sessions.keys));
   const elsewhere = h("div", { class: "ses-note" }, start.helper ? T.sessions.helperOnly : T.sessions.elsewhere);
@@ -693,6 +695,16 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     ["term", W.term, W.termHelp],
   ];
   const part = (): Part => (term ? "term" : diff ? "changes" : "chat");
+  const hasTerm = () => !!term || (canWrite() && can(s, "term"));
+  let front: Part = "chat";
+  /** Another part came to the front since the last look: it comes in, and the mark goes over to its button. */
+  const turned = (before?: DOMRect) => {
+    if (front === part()) return;
+    front = part();
+    surface(front === "term" ? termBox : front === "changes" ? changed.el : log.el);
+    const button = head.querySelector(".ses-parts [aria-pressed='true']");
+    if (before && button) slide(before, button);
+  };
   const go = (to: Part) => {
     if (to === part()) return;
     diff = to === "changes";
@@ -746,16 +758,14 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     rename,
     steps,
     fewer: steps,
-    term: () => go("term"),
     stop: () => void stopAll(),
     hide: () => void tools.hide(id),
     reopen: () => void tools.act(["reopen", id]),
     help,
   };
   const more = () => {
-    const hatch = canWrite() && can(s, "term") && !term;
     const rests = s.status !== "running" && !waitsForYou(s);
-    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", hatch && "term", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), "help"].filter((d): d is string => !!d);
+    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), "help"].filter((d): d is string => !!d);
     const list = able.map((value) => ({ value, label: W.actions[value][0], hint: W.actions[value][1] }));
     const box = pick(list, T.sessions.more, (v) => {
       paint();
@@ -923,6 +933,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     const waits = leaving && s.waits === SCREEN ? "" : s.waits;
     const { tone, word: state } = stateOf(s);
     const word = tone === "done" && log.halted() ? T.sessions.halted : state;
+    const mark = head.querySelector(".ses-parts [aria-pressed='true']")?.getBoundingClientRect();
     // A name that is typed or a list that is open stays as it is.
     if (!head.querySelector(".ses-name, .pick.open")) {
       const name = canWrite() && !term ? h("button", { type: "button", title: T.sessions.renameHelp, onclick: rename }, nameOf(s)) : nameOf(s);
@@ -930,7 +941,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
         head,
         h("span", { class: `ses-dot s-${tone}` }),
         h("div", { class: "grow" }, h("h2", { class: "ellipsis" }, name), h("div", { class: "faint ellipsis" }, [word, other(s) ? s.ai_name : "", s.dir_short, ...(canWrite() ? [] : [modelName(s.model), s.effort, s.ultracode ? T.sessions.ultra : ""])].filter(Boolean).join(" · "), s.context ? h("span", { title: `${T.sessions.contextHelp}\n${T.sessions.soFar(tokens(s.tokens), s.cost_est.toFixed(2))}` }, ` · ${T.sessions.context(s.context)}`) : null)),
-        h("div", { class: "ses-parts" }, parts.filter(([p]) => p !== "term" || term).map(([p, label, title]) => h("button", { type: "button", title, "aria-pressed": String(p === part()), onclick: () => go(p) }, label))),
+        h("div", { class: "ses-parts" }, parts.filter(([p]) => p !== "term" || hasTerm()).map(([p, label, title]) => h("button", { type: "button", title, "aria-pressed": String(p === part()), onclick: () => go(p) }, label))),
         more(),
       );
     }
@@ -938,6 +949,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     log.el.hidden = !!term || diff;
     if (covered && !log.el.hidden) log.shown();
     changed.el.hidden = !!term || !diff;
+    turned(mark);
     const away = write.hidden;
     write.hidden = !canWrite() || !!term;
     if (!waits) wordsFor(null), owns.delete(id);
@@ -1036,6 +1048,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     else if (!write.hidden) input.add(files);
   });
   mount(main, box);
+  surface(box);
   const noQuote = quoter([log.el, changed.el], (text) => {
     if (write.hidden) return;
     const draft = input.draft();

@@ -549,7 +549,6 @@ export const T = {
       rename: ["Rename", "Another name in the list"],
       steps: ["Show all steps", "Every command and file, opened up"],
       fewer: ["Fold the steps", "Only what Claude wrote"],
-      term: ["Terminal", "The bare screen of Claude Code, for the rare thing the chat cannot do"],
       stop: ["Stop session", "Ends all of it. The talk is kept and you can write to it again"],
       hide: ["Hide", "Out of the list, nothing is deleted"],
       reopen: ["Show again", "Back into the list"],

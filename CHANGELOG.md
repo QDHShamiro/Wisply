@@ -13,6 +13,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   arrow, box, text, or keep only a part), and Enter puts it into the chat.
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
   own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
+- The terminal of a session has its own tab next to the chat, one click there and one back.
+
+### Changed
+
+- The sessions look calmer and move: rows glide to their new place, new words of an answer fade in, the bars of your plans
+  fill up, and the mark of the tabs slides. Nothing moves for a key press, in a hidden window or if Windows shows no
+  animations.
 
 ## [7.2.0] - 2026-12-27
 

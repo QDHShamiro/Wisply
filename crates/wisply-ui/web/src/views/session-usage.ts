@@ -35,6 +35,8 @@ export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (
   let setting = false;
   let asked = false;
   let drawn = "";
+  /** How full each bar stood, so that it moves on from there. */
+  const stood = new Map<string, number>();
   const el = h("section", { class: "ses-plan", "aria-label": W.title });
   const again = async () => {
     asked = true;
@@ -62,7 +64,7 @@ export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (
     const focus = (document.activeElement as HTMLElement | null)?.dataset.key;
     const bars = shown.map((p) => [
       h("div", { class: "of" }, h("b", {}, p.name), h("small", {}, old(p))),
-      ...p.parts.map((x) => h("div", { class: x.used >= HIGH ? "part high" : "part", title: W.help(x.used, at(x.reset)) }, h("span", { class: "ellipsis" }, partName(x)), h("progress", { max: 100, value: x.used, "aria-label": partName(x) }), h("span", {}, `${x.used}%`), h("small", {}, W.reset(at(x.reset))))),
+      ...p.parts.map((x) => h("div", { class: x.used >= HIGH ? "part high" : "part", title: W.help(x.used, at(x.reset)) }, h("span", { class: "ellipsis" }, partName(x)), h("progress", { max: 100, value: stood.get(`${p.ai}/${x.key}`) ?? 0, "data-bar": `${p.ai}/${x.key}`, "aria-label": partName(x) }), h("span", {}, `${x.used}%`), h("small", {}, W.reset(at(x.reset))))),
     ]);
     const choices = AIS.flatMap(([id, name]) => [
       choice(id, name, !off.has(id)),
@@ -79,6 +81,14 @@ export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (
       ),
       ...(setting ? [h("small", {}, W.choose), ...choices] : bars.length ? bars.flat() : [h("small", {}, usageArgs().length ? W.nothing : W.allOff)]),
     );
+    const used = new Map<string, number>(shown.flatMap((p) => p.parts.map((x) => [`${p.ai}/${x.key}`, x.used] as const)));
+    // The bar has to be there with its old value before the new one can move it.
+    void el.offsetWidth;
+    for (const bar of el.querySelectorAll<HTMLProgressElement>("[data-bar]")) {
+      const key = bar.dataset.bar ?? "";
+      bar.value = used.get(key) ?? 0;
+      stood.set(key, bar.value);
+    }
     if (focus) el.querySelector<HTMLElement>(`[data-key="${CSS.escape(focus)}"]`)?.focus();
   };
   paint();
