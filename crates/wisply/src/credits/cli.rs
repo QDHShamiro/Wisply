@@ -37,6 +37,7 @@ fn clipboard_command() -> (&'static str, &'static [&'static str]) {
 
 /// The daemon has no window of its own: without this one would flash up.
 fn hidden(exe: &str) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, NO_WINDOW);
