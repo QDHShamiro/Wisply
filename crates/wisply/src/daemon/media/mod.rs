@@ -1,11 +1,20 @@
+mod beats;
+mod cache;
+mod compare;
+mod find;
 pub mod gemini;
 mod halves;
 mod listen;
+mod look;
 #[cfg(test)]
 mod measure;
+mod page;
+mod scan;
 mod scenes;
+mod tell;
 pub mod tools;
 mod watch;
+mod words;
 
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -28,6 +37,7 @@ pub(crate) use listen::transcribe;
 use listen::{Job as ListenJob, Live, Src};
 #[cfg(windows)]
 pub use listen::{multipart, spoken, whisper_service};
+use look::Area;
 use watch::{Done, Job, Kind};
 
 const LISTEN_WAIT: Duration = Duration::from_secs(900);
@@ -78,6 +88,8 @@ const FRAMES_MAX: i64 = 24;
 const FPS_MAX: f64 = 24.0;
 const SHORTER: &str = "try a shorter part with --from/--to";
 const TIMES_HINT: &str = "wisply watch <link> --from 1:30 --to 2:00";
+const SLOW_HINT: &str = "wisply watch <link> --at 1:23 --slow | --from 1:23 --to 1:25 --slow";
+const COMPARE_HINT: &str = "wisply watch <link> mine.mp4 --compare --from 7:19,0:00 --to 7:30";
 const ASK_PROMPT: &str =
     "Answer the question about this screenshot. Name visible labels exactly as written. Plain text, short.\nQuestion: ";
 
@@ -137,15 +149,31 @@ fn times(c: &Call) -> Result<Times, Fail> {
     let bad = || Fail::hint("--from, --to and --at take seconds or m:ss", TIMES_HINT);
     let lo = tools::seconds(c.val("from")).map_err(|()| bad())?;
     let hi = tools::seconds(c.val("to")).map_err(|()| bad())?;
-    let at = match c.val("at") {
-        Some(list) => list
-            .split(',')
-            .filter(|x| !x.trim().is_empty())
-            .map(|x| tools::seconds(Some(x.trim())).map(Option::unwrap_or_default).map_err(|()| bad()))
-            .collect::<Result<Vec<_>, _>>()?,
-        None => Vec::new(),
-    };
+    let at = list(c, "at").map_err(|()| bad())?;
     Ok((lo, hi, at))
+}
+
+/// Several times in one flag.
+fn list(c: &Call, key: &str) -> Result<Vec<f64>, ()> {
+    let one = |x: &str| tools::seconds(Some(x.trim())).map(Option::unwrap_or_default);
+    c.val(key).into_iter().flat_map(|all| all.split(',')).filter(|x| !x.trim().is_empty()).map(one).collect()
+}
+
+/// The start of the part in each of two videos and how long it is. One start alone is the one in the first video.
+fn pair_times(c: &Call) -> Result<([f64; 2], Option<f64>), Fail> {
+    let bad = || Fail::hint("--compare takes a start for each video, --to is the end in the first one", COMPARE_HINT);
+    let from = list(c, "from").map_err(|()| bad())?;
+    let from = match from[..] {
+        [] => [0.0, 0.0],
+        [a] => [a, 0.0],
+        [a, b] => [a, b],
+        _ => return Err(bad()),
+    };
+    let to = tools::seconds(c.val("to")).map_err(|()| bad())?;
+    if to.is_some_and(|to| to <= from[0]) {
+        return Err(bad());
+    }
+    Ok((from, to.map(|to| to - from[0])))
 }
 
 fn question(c: &Call) -> Option<String> {
@@ -394,7 +422,12 @@ fn number(c: &Call, key: &str) -> Result<Option<f64>, Fail> {
 }
 
 fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
-    let (lo, hi, at) = times(c)?;
+    let pair = c.on("compare").then(|| pair_times(c)).transpose()?;
+    let (lo, hi, at) = if pair.is_some() { (None, None, Vec::new()) } else { times(c)? };
+    let region = c.val("region").map(Area::read).transpose()?;
+    if c.on("slow") && lo.is_none() && at.is_empty() {
+        return Err(Fail::hint("--slow needs a time or a part", SLOW_HINT));
+    }
     let count = web::number(c, "count")?.map(|n| n.clamp(FRAMES_MIN, FRAMES_MAX) as usize);
     let fps = number(c, "fps")?.map(|f| f.clamp(0.01, FPS_MAX));
     let target = c.pos.first().map(String::as_str).filter(|t| !t.is_empty());
@@ -436,11 +469,11 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let jobs: Vec<Job> = kinds
         .into_iter()
         .map(|kind| Job {
-            key: key_of(&kind),
-            kind,
             lo,
             hi,
             at: at.clone(),
+            slow: c.on("slow"),
+            region,
             full: c.on("full"),
             text: c.on("text"),
             lang: lang(c),
@@ -450,6 +483,7 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             question: question.clone(),
             fps,
             frames: c.on("frames"),
+            ..Job::of(kind.clone(), key_of(&kind))
         })
         .collect();
     let home = d.home.clone();
@@ -458,6 +492,11 @@ fn watch(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
         Kind::Url(_) => LINK_WAIT,
     });
     let wait = waits.max().unwrap_or(LINK_WAIT);
+    if let Some((from, span)) = pair {
+        let work = move || compare::run(&home, &jobs, from, span);
+        let done = |d: &Daemon, ctx: &mut Ctx, done| shown(d, ctx, done, WATCH_CHARS);
+        return Ok(Out::Wait(background("watch", wait, SHORTER, work, done)));
+    }
     let names: Vec<String> = jobs.iter().map(watch::source).collect();
     let pending = background(
         "watch",
@@ -563,6 +602,24 @@ pub fn usage(home: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comparison_has_a_start_for_each_video() {
+        let call = |from: &str, to: &str| {
+            let mut c = Call { name: "watch".into(), ..Call::default() };
+            for (key, v) in [("from", from), ("to", to)] {
+                if !v.is_empty() {
+                    c.flags.insert(key.into(), Flag::Val(v.into()));
+                }
+            }
+            pair_times(&c).ok()
+        };
+        assert_eq!(call("7:19,0:02", "7:30"), Some(([439.0, 2.0], Some(11.0))));
+        assert_eq!(call("7:19", ""), Some(([439.0, 0.0], None)));
+        assert_eq!(call("", ""), Some(([0.0, 0.0], None)));
+        assert_eq!(call("7:19,0:02", "7:00"), None);
+        assert_eq!(call("1,2,3", ""), None);
+    }
 
     #[test]
     fn the_question_begins_after_the_last_video() {

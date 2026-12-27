@@ -48,7 +48,7 @@ pub use shot::fitted;
 #[cfg(windows)]
 pub use shot::out_path;
 pub use shot::save_picture;
-pub use shot::{distinct_moved, fine, save_sheet, sheet};
+pub use shot::{FINE, fine, save_sheet, sheet_for, sheet_rows};
 pub use url::{leak_check, local_file, normalize_url};
 pub use wait::parse_ms;
 #[cfg(windows)]
