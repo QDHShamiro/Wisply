@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Is everything there that the README promises after `wisply setup` on a clean computer?
 #   scripts/ci-fresh.sh line   prints the README's setup line for this system
+#   scripts/ci-fresh.sh ai <wisply> [words]   sets up as an AI does it: gets the questions, takes the first choice of each
 #   scripts/ci-fresh.sh        checks a finished setup
 set -u
 cd "$(dirname "$0")/.."
@@ -11,6 +12,22 @@ case "$(uname -s)" in
 esac
 if [ "${1:-}" = line ]; then
   grep -E '^curl.* setup$' README.md | grep -F "$PART"
+  exit
+fi
+if [ "${1:-}" = ai ]; then
+  W="$2"
+  shift 2
+  asked=$("$W" setup --questions < /dev/null) || exit 1
+  # The search model is a big download, so its question stays open here.
+  picks=$(jq -r '.windows[][] | select(.id != "name" and .id != "search") | "\(.id)=\(.options[0].value)"' <<< "$asked" | tr -d '\r')
+  [ "$(grep -c = <<< "$picks")" -ge 8 ] || { echo "too few questions: $asked"; exit 1; }
+  said=("name=Max")
+  while IFS= read -r pick; do said+=("$pick"); done <<< "$picks"
+  echo "wisply setup $* --answers ${said[*]}"
+  out=$("$W" setup "$@" --answers "${said[@]}" < /dev/null 2>&1)
+  code=$?
+  echo "$out"
+  [ $code = 0 ] && grep -q "as you answered:" <<< "$out" && grep -qx -- "- Call me Max.*" <(tr -d '\r' < "$HOME/.claude/CLAUDE.md")
   exit
 fi
 BIN="$HOME/.wisply/bin"
