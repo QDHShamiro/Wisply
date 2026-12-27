@@ -22,11 +22,8 @@ enum Came<A, B> {
 
 /// How long one half is waited for when the other one is good.
 pub struct Patience {
-    pub usual: Duration,
-    /// For a half that was asked for by name.
-    pub wanted: Duration,
-    pub sound: bool,
-    pub sight: bool,
+    pub sound: Duration,
+    pub sight: Duration,
 }
 
 /// Each half has a lock: a later call waits for the work of an earlier one instead of doing it again beside it.
@@ -50,6 +47,23 @@ pub fn read<A: Send + 'static, B: Send + 'static>(
     collect(&rx, patience)
 }
 
+/// One half alone, waited for as long as `most`. Later it is still finished and kept.
+pub fn one<T: Send + 'static>(
+    half: (Arc<Mutex<()>>, impl FnOnce() -> Got<T> + Send + 'static),
+    most: Duration,
+) -> Half<T> {
+    let (tx, rx) = mpsc::channel();
+    let began = Instant::now();
+    start(
+        half,
+        || true,
+        move |got| {
+            let _ = tx.send(got);
+        },
+    );
+    rx.recv_timeout(most).ok().map(|got| (got, began.elapsed()))
+}
+
 fn start<T: 'static>(
     (gate, work): (Arc<Mutex<()>>, impl FnOnce() -> Got<T> + Send + 'static),
     asked: impl FnOnce() -> bool + Send + 'static,
@@ -70,8 +84,7 @@ fn collect<A, B>(rx: &Receiver<Came<A, B>>, patience: &Patience) -> (Half<A>, Ha
     while sound.is_none() || sight.is_none() {
         let good = matches!(sound, Some((Ok(_), _))) || matches!(sight, Some((Ok(_), _)));
         let came = if good {
-            let wanted = patience.sound && sound.is_none() || patience.sight && sight.is_none();
-            let end = if wanted { patience.wanted } else { patience.usual };
+            let end = if sound.is_none() { patience.sound } else { patience.sight };
             rx.recv_timeout(end.saturating_sub(began.elapsed())).ok()
         } else {
             rx.recv().ok()
@@ -93,7 +106,7 @@ mod tests {
     const LONG: Duration = Duration::from_secs(20);
 
     fn patience(sound: bool) -> Patience {
-        Patience { usual: SOON, wanted: LONG, sound, sight: false }
+        Patience { sound: if sound { LONG } else { SOON }, sight: SOON }
     }
 
     fn after(wait: Duration, got: Got<u8>) -> (Arc<Mutex<()>>, impl FnOnce() -> Got<u8> + Send + 'static) {
@@ -146,5 +159,10 @@ mod tests {
         let broken = || -> Got<u8> { panic!("broken") };
         let got = values(read((Arc::default(), broken), after(Duration::ZERO, Ok(2)), &patience(false)));
         assert_eq!(got.0, Some(Err(Fail::new("worker stopped"))));
+    }
+    #[test]
+    fn one_half_alone_is_waited_for_only_so_long() {
+        assert_eq!(one(after(Duration::ZERO, Ok(1)), LONG).map(|h| h.0), Some(Ok(1)));
+        assert!(one(after(LONG, Ok(1)), SOON).is_none());
     }
 }

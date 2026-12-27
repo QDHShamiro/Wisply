@@ -9,6 +9,20 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- `wisply watch --slow` shows one motion picture by picture, and in the last picture its whole way.
+- `wisply watch --region` shows one area of a frame large and sharp, for menus and small text (`hotbar`, `bottom-left`
+  or a box in percent).
+- `wisply watch <link> mine.mp4 --compare` puts the same moments of two videos under each other.
+- `wisply watch` says where a video is watched most and moves most, and what the music and the cuts do.
+
+### Changed
+
+- `wisply watch` gives its pictures to the AI that asked instead of a summary by Gemini. With a question it gives what is
+  said about it, and pictures of the whole video, some of them from those spots. Gemini opens a YouTube link only when
+  the video cannot be loaded, and the answer says so.
+- An overview costs about a quarter fewer tokens and is there about twice as fast: black, blurred and equal pictures are
+  left out, and captions are not waited for longer than they need.
+- What was loaded for a video is kept for 7 days, up to 5 GB.
 - When Claude asks something, the card has a line "Write your own answer" that leads to the input.
 
 ### Fixed
