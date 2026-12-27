@@ -33,7 +33,7 @@ const NOTHING_NEW_MS = 150;
 /** Claude Code says this when one of its own screens is open, like the one behind /config. */
 const SCREEN = "dialog open";
 const NONE: Draft = { text: "", files: [] };
-const SEEN = "wisply.seen";
+export const SEEN = "wisply.seen";
 const SEEN_MAX = 200;
 const LAST = "wisply.last";
 /** The place of the AI programs, where else the id of a session stands. */
@@ -52,8 +52,8 @@ const places = new Map<string, { items: Item[]; at: Place; from: number; to: num
 const given = new Map<string, string>();
 
 const waitsForYou = (s: Session) => s.waits !== "" || s.status === "waiting";
-const works = (s: Session) => s.status === "running" && !s.waits;
-const nameOf = (s: Session) => s.name || s.dir_short || s.id;
+export const works = (s: Session) => s.status === "running" && !s.waits;
+export const nameOf = (s: Session) => s.name || s.dir_short || s.id;
 /** The session as its own line tells it, which is newer than the list. */
 function newest(row: Session, live: Turn | null): Session {
   if (!live || live.state === "off") return row;
@@ -88,8 +88,14 @@ function stateOf(s: Session): { tone: Status; word: string } {
 }
 
 /** Which finished sessions were looked at, by the end of their last turn. The rest stands bold in the list. */
-const seen = {
+export const seen = {
   all: JSON.parse(localStorage.getItem(SEEN) ?? "null") as { from: number; at: Record<string, number> } | null,
+  /** Takes over what was looked at in another window of Wisply. */
+  join(): void {
+    const theirs = JSON.parse(localStorage.getItem(SEEN) ?? "null") as typeof this.all;
+    if (!theirs || !this.all) return void (this.all ??= theirs);
+    for (const [id, at] of Object.entries(theirs.at)) this.all.at[id] = Math.max(at, this.all.at[id] ?? 0);
+  },
   has(s: Session): boolean {
     return works(s) || s.since <= Math.max(this.all?.from ?? 0, this.all?.at[s.id] ?? 0);
   },
@@ -104,9 +110,11 @@ const seen = {
   },
 };
 
-type Open = { id: () => string; sid: () => string; update: (s: Session) => void; do: (what: Doing) => void; rename: () => void; inTerm: () => boolean; close: () => void };
+export type Open = { id: () => string; sid: () => string; update: (s: Session) => void; do: (what: Doing) => void; rename: () => void; inTerm: () => boolean; close: () => void };
 
 export async function sessions(view: HTMLElement, first?: string, ai = ""): Promise<() => void> {
+  const joined = (e: StorageEvent) => e.key === SEEN && seen.join();
+  window.addEventListener("storage", joined);
   const last = lastList();
   let data: Sessions = last ?? { rows: [], older: 0, now: 0, writes: false };
   let left = false;
@@ -422,16 +430,17 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     left = true;
     stop();
     window.removeEventListener("keydown", keys, true);
+    window.removeEventListener("storage", joined);
     closeForm();
     open?.close();
   };
 }
 
-type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void };
+export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void };
 type Want = Partial<Now> & { ultracode?: "on" | "off" };
 type Part = "chat" | "changes" | "term";
 
-function session(start: Session, main: HTMLElement, writes: boolean, tools: Tools, sent: string): Open {
+export function session(start: Session, main: HTMLElement, writes: boolean, tools: Tools, sent: string): Open {
   let { id } = start;
   /** As the list has it, and with what its own line says. */
   let row = start;

@@ -1,7 +1,7 @@
 //! What a click on a message of Wisply opens: `wisply-open:agents/<id>`. Any web page can send such a link too, so it
 //! only ever names a session to show.
 
-const LINK: &str = "wisply-open:";
+pub const LINK: &str = "wisply-open:";
 const ID_MAX: usize = 64;
 
 fn known(page: &str) -> bool {

@@ -1,0 +1,368 @@
+import { apply, fit, PRESETS } from "./accent";
+import { call } from "./api";
+import { every, h, icon, mount } from "./dom";
+import { enter } from "./motion";
+import { T } from "./text";
+import { type Colored, keysOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf } from "./views/overlay-data";
+import { agentsDo, agentsGet, type Plan, type Session, type Sessions } from "./views/session-data";
+import { nameOf, SEEN, seen, session } from "./views/sessions";
+
+const KEY = "wisply.overlay";
+const LOOK_MS = 3000;
+const DRAG_PX = 4;
+const HIGH = 80;
+const FULL = 96;
+const CHATS = { small: [340, 440], medium: [400, 560], large: [480, 700] } as const;
+const SETTINGS = [330, 520] as const;
+const EDGE = 24;
+const USUAL: Record<Colored, { dark: string; light: string }> = {
+  works: { dark: "#2fe38b", light: "#0b7a45" },
+  asks: { dark: "#ffb84d", light: "#8a5200" },
+  done: { dark: PRESETS[0].hex, light: "#1f45d8" },
+};
+const AIS = ["claude", "codex"];
+const W = T.overlay;
+
+const root = document.documentElement;
+const card = document.getElementById("card") as HTMLElement;
+let set = settingsOf(localStorage.getItem(KEY));
+let data: Sessions = { rows: [], older: 0, now: 0, writes: false };
+let failed = "";
+let before: Map<string, Tone> | null = null;
+const lit = new Set<string>();
+let all = false;
+let page: "list" | "settings" | "chat" = "list";
+let chat: { row: Session; view: ReturnType<typeof session>; head: HTMLElement; dot: HTMLElement; name: HTMLElement } | null = null;
+let auto = false;
+/** When the chat of a session was left: what it said until then was read, also if the list learns of it later. */
+const read = new Map<string, number>();
+let keysBad = "";
+
+/** What only the window can do: its place, its keys, its start with Windows. */
+async function win(what: string, ...rest: string[]): Promise<string> {
+  const r = await call(["overlay", what, ...rest]);
+  if (r.code !== 0) throw new Error(r.out.replace(/^err: /, ""));
+  return r.out;
+}
+const quietly = (what: string, ...rest: string[]) => void win(what, ...rest).catch(() => "");
+
+function dress(): void {
+  const wisply = localStorage.getItem("wisply.theme") === "light" ? "light" : "dark";
+  const theme = set.look === "wisply" ? wisply : set.look;
+  root.dataset.theme = theme;
+  apply();
+  const tone = (c: Colored) => (set.colors[c] ? fit(set.colors[c], theme) : c === "done" && set.look === "wisply" ? "var(--accent)" : USUAL[c][theme]);
+  for (const c of ["works", "asks", "done"] as const) root.style.setProperty(`--t-${c}`, tone(c));
+  root.style.setProperty("--solid", `${page === "list" ? set.solid : Math.max(set.solid, FULL)}%`);
+  card.style.setProperty("zoom", String(set.size / 100));
+  const room = (px: number, most: number) => Math.min(px, (most - EDGE) / (set.size / 100));
+  const [w, tall] = page === "chat" ? CHATS[set.chat] : page === "settings" ? SETTINGS : [set.width, 0];
+  card.style.width = `${room(w, screen.availWidth)}px`;
+  card.style.height = tall ? `${room(tall, screen.availHeight)}px` : "";
+  card.style.maxHeight = `${room(screen.availHeight, screen.availHeight)}px`;
+}
+
+let sent = "";
+/** The window is as big as the card. */
+function fitWindow(): void {
+  const box = card.getBoundingClientRect();
+  const want = JSON.stringify({ w: Math.ceil(box.width), h: Math.ceil(box.height), spot: set.spot });
+  if (want === sent || !box.height) return;
+  sent = want;
+  quietly("place", want);
+}
+
+function save(change: Partial<Settings>): void {
+  set = { ...set, ...change };
+  localStorage.setItem(KEY, JSON.stringify(set));
+  dress();
+  fitWindow();
+}
+
+const button = (name: string, label: string, run: () => void, extra = "") => h("button", { type: "button", class: `ov-icon ${extra}`, title: label, "aria-label": label, onclick: run }, icon(name));
+
+/** Moves the window with the mouse. The window follows the pointer by itself, the page only says when. */
+function draggable(el: HTMLElement): HTMLElement {
+  let from: { x: number; y: number } | null = null;
+  let moving = false;
+  let due = 0;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button || set.locked || (e.target as Element).closest("button")) return;
+    from = { x: e.screenX, y: e.screenY };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!from) return;
+    if (!moving && Math.hypot(e.screenX - from.x, e.screenY - from.y) >= DRAG_PX) {
+      moving = true;
+      quietly("grab");
+    }
+    if (moving && !due) due = requestAnimationFrame(() => ((due = 0), moving && quietly("move")));
+  });
+  const end = () => {
+    if (moving) void win("drop").then((spot) => save({ spot: JSON.parse(spot) as Spot }), () => "");
+    from = null;
+    moving = false;
+  };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  return el;
+}
+
+const partName = (p: Plan["parts"][number]) => W.parts[p.key] ?? (p.name || T.sessions.usage.limit);
+const until = (t: number) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+function usage(): HTMLElement[] {
+  if (!set.usage) return [];
+  const plans = data.plans ?? [];
+  return plans.flatMap((p) =>
+    p.parts
+      .filter((x) => !set.noUsage.includes(`${p.ai}/${x.key}`))
+      .map((x) => {
+        const name = p.parts.length > 1 ? partName(x) : p.name;
+        return h("div", { class: x.used >= HIGH ? "ov-part high" : "ov-part", title: `${p.name}, ${partName(x)}: ${T.sessions.usage.help(x.used, until(x.reset))}` }, h("span", { class: "ellipsis" }, name), h("b", {}, `${Math.round(x.used)}%`), h("progress", { max: 100, value: x.used, "aria-label": name }));
+      }),
+  );
+}
+
+function line({ s, tone }: Row): HTMLElement {
+  const more = [set.folder ? s.dir_short : "", set.last ? s.last_line : ""].filter(Boolean).join(" · ");
+  const since = set.time && tone !== "works" ? T.sessions.since(data.now - s.since) : "";
+  const el = h(
+    "button",
+    { type: "button", class: `ov-row t-${tone}${lit.has(s.id) && set.flash ? " lit" : ""}`, "data-id": s.id, title: `${nameOf(s)}\n${s.dir_short}${s.last_line ? `\n${s.last_line}` : ""}`, onclick: () => talkTo(s) },
+    h("span", { class: "ses-dot" }),
+    h("span", { class: "ellipsis name" }, nameOf(s)),
+    h("small", {}, [W.states[tone], since].filter(Boolean).join(" · ")),
+    more ? h("small", { class: "ellipsis more" }, more) : null,
+  );
+  el.addEventListener("animationend", () => lit.delete(s.id));
+  return el;
+}
+
+let drawn = "";
+function drawList(): void {
+  if (page !== "list") return;
+  const rows = rowsOf(data.rows, data.now, set, (s) => seen.has(s));
+  const shown = all ? rows : rows.slice(0, set.rows);
+  const parts = usage();
+  const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
+  if (state === drawn) return;
+  drawn = state;
+  const held = (document.activeElement as HTMLElement | null)?.dataset.id;
+  const top = draggable(h("header", { class: set.locked ? "ov-top" : "ov-top free" }, h("div", { class: "ov-usage" }, ...(parts.length ? parts : [h("b", { class: "ov-word" }, T.app)])), button("less", W.off(set.keys), () => quietly("hide")), button("settings", W.settings, () => open("settings"))));
+  const none = failed ? W.offline : data.now ? W.quiet : T.sessions.loading;
+  mount(
+    card,
+    top,
+    h(
+      "div",
+      { class: "ov-list" },
+      ...shown.map(line),
+      rows.length && !failed ? null : h("p", { class: failed ? "ov-none bad" : "ov-none", role: "status" }, none),
+      rows.length > set.rows ? h("button", { type: "button", class: "ov-more", onclick: () => ((all = !all), drawList()) }, all ? W.less : W.more(rows.length - shown.length)) : null,
+    ),
+  );
+  if (held) card.querySelector<HTMLElement>(`[data-id="${CSS.escape(held)}"]`)?.focus();
+  fitWindow();
+}
+
+function open(to: typeof page): void {
+  if (chat) read.set(chat.row.id, Date.now() / 1000);
+  chat?.view.close();
+  chat = null;
+  page = to;
+  drawn = "";
+  card.className = `ses on-${to}`;
+  dress();
+  if (to === "settings") drawSettings();
+  else if (to === "list") drawList();
+  fitWindow();
+  enter(card.lastElementChild ?? card, 4);
+}
+
+const inWisply = (id: string) => {
+  quietly("open", id);
+  open("list");
+};
+
+function talkTo(s: Session): void {
+  lit.delete(s.id);
+  open("chat");
+  const box = h("div", { class: "ov-chat" });
+  const dot = h("span", { class: "ses-dot" });
+  const name = h("b", { class: "ellipsis" }, nameOf(s));
+  const head = draggable(h("header", { class: set.locked ? "ov-top" : "ov-top free" }, button("back", W.back, () => open("list")), dot, name, button("out", W.open, () => inWisply(chat?.row.id ?? s.id)), button("less", W.off(set.keys), () => quietly("hide"))));
+  mount(card, head, box);
+  const act = async (argv: string[]) => {
+    await agentsDo(argv).catch(() => "");
+    await look();
+  };
+  const view = session(s, box, data.writes, { act, pull: look, form: () => inWisply(s.id), programs: () => inWisply(""), hide: (id) => act(["hide", id]).then(() => open("list")), show: () => {} }, "");
+  chat = { row: s, view, head, dot, name };
+  tint();
+  seen.add([s], data.now);
+  fitWindow();
+}
+
+function tint(): void {
+  if (!chat) return;
+  chat.head.dataset.tone = toneOf(chat.row) ?? "done";
+  chat.name.textContent = nameOf(chat.row);
+  chat.name.title = `${nameOf(chat.row)}\n${chat.row.dir_short}`;
+}
+
+let asking: Promise<void> | null = null;
+/** One question for the list at a time. */
+const look = (): Promise<void> => (asking ??= pull().finally(() => (asking = null)));
+
+async function pull(): Promise<void> {
+  const ais = set.usage ? AIS.filter((ai) => !set.noUsage.includes(ai)) : [];
+  try {
+    const got = await agentsGet<Sessions>("sessions", ...(ais.length ? [`--usage=${ais.join(",")}`] : []));
+    if (got.partial) got.rows = [...got.rows, ...data.rows.filter((r) => !got.rows.some((n) => n.id === r.id))];
+    data = got;
+    failed = "";
+    // Nothing was looked at so far: what ended before today's first look is old news.
+    if (!seen.all && !got.partial) seen.add([], got.now);
+  } catch (e) {
+    failed = String((e as Error).message ?? e);
+  }
+  if (!failed && !data.partial) {
+    seen.add(data.rows.filter((r) => r.since <= (read.get(r.id) ?? 0)), data.now);
+    const fresh = [...news(before, data.rows)].filter((id) => id !== chat?.row.id && rowsOf(data.rows, data.now, set, (s) => seen.has(s)).some((r) => r.s.id === id));
+    before = new Map(data.rows.map((s) => [s.id, toneOf(s) ?? "works"]));
+    for (const id of fresh) lit.add(id);
+    if (fresh.length && set.sound) quietly("sound");
+  }
+  if (chat) {
+    const now = data.rows.find((r) => r.id === chat?.row.id) ?? data.rows.find((r) => r.sid && r.sid === chat?.row.sid);
+    if (now) {
+      chat.row = now;
+      chat.view.update(now);
+      if (!document.hidden) seen.add([now], data.now);
+      tint();
+    }
+  }
+  drawList();
+}
+
+function drawSettings(): void {
+  const flip = (name: string, on: boolean, run: (on: boolean) => void, off = false) => h("button", { type: "button", role: "switch", "aria-checked": String(on), disabled: off, "data-id": name, onclick: () => (run(!on), again()) }, name);
+  const yes = (name: string, k: "usage" | "works" | "done" | "agents" | "folder" | "last" | "time" | "flash" | "sound" | "locked") => flip(name, set[k], (on) => save({ [k]: on }));
+  const slide = (name: string, k: keyof typeof RANGES, unit: string) => {
+    const [min, max, step] = RANGES[k];
+    const out = h("output", {}, `${set[k]}${unit}`);
+    const input: HTMLInputElement = h("input", { type: "range", min, max, step, value: set[k], "aria-label": name, "data-id": k, oninput: () => ((out.textContent = `${input.value}${unit}`), k !== "size" && save({ [k]: Number(input.value) })), onchange: () => save({ [k]: Number(input.value) }) });
+    return h("label", { class: "ov-slide" }, h("span", {}, name), input, out);
+  };
+  const oneOf = <V extends string>(name: string, now: V, names: Record<V, string>, run: (v: V) => void) =>
+    h("div", { class: "ov-one", role: "group", "aria-label": name }, h("span", {}, name), h("div", {}, ...(Object.entries(names) as [V, string][]).map(([v, label]) => h("button", { type: "button", "aria-pressed": String(v === now), "data-id": `${name} ${v}`, onclick: () => (run(v), again()) }, label))));
+  const theme = root.dataset.theme === "light" ? "light" : "dark";
+  const color = (c: Colored) => {
+    const input: HTMLInputElement = h("input", { type: "color", value: set.colors[c] ?? USUAL[c][theme], "data-id": `color ${c}`, oninput: () => save({ colors: { ...set.colors, [c]: input.value } }), onchange: () => again() });
+    return h("label", {}, input, W.colors[c]);
+  };
+  const limits = (data.plans ?? []).flatMap((p) => p.parts.map((x) => [`${p.ai}/${x.key}`, `${p.name}, ${partName(x)}`] as const));
+  const without = (id: string, on: boolean) => save({ noUsage: on ? set.noUsage.filter((x) => x !== id) : [...set.noUsage, id] });
+  const catchKeys: HTMLButtonElement = h("button", { type: "button", class: "ov-keys", "data-id": "keys", onclick: () => listen() }, set.keys || W.noKeys);
+  const listen = () => {
+    catchKeys.textContent = W.press;
+    // The old keys would hide the card while the new ones are being pressed.
+    quietly("keys", "");
+    const stop = () => {
+      window.removeEventListener("keydown", on, true);
+      catchKeys.removeEventListener("blur", back);
+    };
+    const take = async (keys: string) => {
+      stop();
+      keysBad = await win("keys", keys).then(() => "", (e: Error) => e.message);
+      if (keysBad) quietly("keys", set.keys);
+      else save({ keys });
+      again();
+    };
+    const back = () => void take(set.keys);
+    const on = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return back();
+      if (e.key === "Backspace" || e.key === "Delete") return void take("");
+      const keys = keysOf(e);
+      if (keys) void take(keys);
+    };
+    window.addEventListener("keydown", on, true);
+    catchKeys.addEventListener("blur", back);
+  };
+  const body = h(
+    "div",
+    { class: "ov-set" },
+    h("h2", {}, W.look),
+    oneOf(W.theme, set.look, W.themes, (look) => save({ look })),
+    slide(W.size, "size", "%"),
+    slide(W.solid, "solid", "%"),
+    slide(W.width, "width", ""),
+    oneOf(W.chat, set.chat, W.chats, (v) => save({ chat: v })),
+    h("div", { class: "ov-colors" }, color("works"), color("asks"), color("done")),
+    Object.keys(set.colors).length ? h("button", { type: "button", class: "ov-more", onclick: () => (save({ colors: {} }), again()) }, W.colorsBack) : null,
+    h("h2", {}, W.content),
+    yes(W.usage, "usage"),
+    ...(set.usage ? limits.map(([id, name]) => h("div", { class: "inner" }, flip(name, !set.noUsage.includes(id), (on) => without(id, on)))) : []),
+    yes(W.works, "works"),
+    yes(W.done, "done"),
+    yes(W.agents, "agents"),
+    slide(W.rows, "rows", ""),
+    yes(W.time, "time"),
+    yes(W.folder, "folder"),
+    yes(W.last, "last"),
+    h("h2", {}, W.acts),
+    yes(W.flash, "flash"),
+    yes(W.sound, "sound"),
+    flip(W.games, set.games, (games) => (save({ games }), quietly("games", games ? "over" : "under"))),
+    flip(W.auto, auto, (on) => ((auto = on), void win("auto", on ? "on" : "off").catch(() => (auto = !on)).then(again))),
+    h("div", { class: "ov-one" }, h("span", {}, W.keys), catchKeys),
+    keysBad ? h("p", { class: "ov-none bad", role: "alert" }, keysBad) : null,
+    h("h2", {}, W.place),
+    yes(W.locked, "locked"),
+    h("p", { class: "ov-none" }, W.placeHelp),
+    set.spot ? h("button", { type: "button", class: "ov-more", onclick: () => (save({ spot: null }), again()) }, W.home) : null,
+  );
+  const again = () => {
+    if (page !== "settings") return;
+    const old = card.querySelector(".ov-set");
+    const [at, held] = [old?.scrollTop ?? 0, (document.activeElement as HTMLElement | null)?.dataset.id];
+    drawSettings();
+    const fresh = card.querySelector(".ov-set");
+    if (fresh) fresh.scrollTop = at;
+    if (held) card.querySelector<HTMLElement>(`[data-id="${CSS.escape(held)}"]`)?.focus();
+  };
+  mount(card, draggable(h("header", { class: set.locked ? "ov-top" : "ov-top free" }, button("back", W.back, () => open("list")), h("b", { class: "ellipsis" }, W.settings))), body);
+}
+
+for (const [event, by] of [["pointerdown", "pointer"], ["keydown", "keys"]]) window.addEventListener(event, () => (root.dataset.by = by), true);
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || page === "list") return;
+  const at = e.target as Element;
+  // In the text Escape stops Claude, and nobody loses what was typed.
+  if (at.closest(".pick.open, dialog") || (at.matches("textarea, input:not([type=range])") && ((at as HTMLInputElement).value || (chat && toneOf(chat.row) === "works")))) return;
+  open("list");
+});
+window.addEventListener("storage", (e) => {
+  if (e.key === SEEN) seen.join();
+  dress();
+  drawList();
+});
+const away = () => root.classList.toggle("away", !document.hasFocus());
+for (const e of ["focus", "blur"]) window.addEventListener(e, away);
+away();
+new ResizeObserver(fitWindow).observe(card);
+/** The window came back: the keys, or a second start. */
+window.addEventListener("shown", () => void look());
+
+card.className = "ses on-list";
+dress();
+drawList();
+quietly("games", set.games ? "over" : "under");
+void win("auto").then((on) => (auto = on === "on"), () => "");
+void win("keys", set.keys).catch((e: Error) => (keysBad = e.message));
+void look();
+every(() => void look(), LOOK_MS);
