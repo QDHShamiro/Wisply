@@ -644,6 +644,7 @@ export const T = {
     asksPlan: "Claude has a plan",
     asksStep: (n: number, all: number) => `Question ${n} of ${all}`,
     ownWords: { question: "Pick one above or write your own answer", tool: "Answer above or tell Claude what to do instead", plan: "Answer above or tell Claude what to change in the plan" },
+    ownChoice: { question: "Write your own answer", tool: "Tell Claude what to do instead", plan: "Tell Claude what to change" },
     asksMany: "Tick all that apply, then send.",
     term: "Terminal",
     chat: "Chat",
