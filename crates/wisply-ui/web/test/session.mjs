@@ -11,7 +11,7 @@ export { choices, composer, setter } from "./src/views/session-input";
 export { doing } from "./src/views/session-keys";
 export { fit, next } from "./src/grip";
 export { picturesIn } from "./src/views/session-pics";
-export { question } from "./src/views/session-card";
+export { question, withTicked } from "./src/views/session-card";
 export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
@@ -121,7 +121,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -183,9 +183,17 @@ assert.equal(codex.removeFile("Claude.png"), "Remove Claude.png");
 assert.equal(wordsOf("A$&B").write, "Write to A$&B…");
 assert.equal(wordsOf(), wordsOf("Claude"));
 assert.ok(!JSON.stringify([codex.modelHelp, codex.doing, codex.actions]).includes("Claude"));
-const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), () => {}, () => {}, codex).filter(Boolean);
+const card = (more, can = true) => question({ text: "", options: ["Yes", "Type something else"], needs: "", waits: "", kind: "tool", title: "Bash", key: "1", ...more }, can, new Set(), () => {}, () => {}, () => {}, codex).filter(Boolean);
 assert.equal(card({ many: true }).length, card({}).length + 1);
 assert.equal(card({}, false).length, card({}).length - 1);
+const choicesOf = (more) => card(more).find((el) => el.attrs.class?.startsWith("ses-options"))?.children ?? [];
+assert.equal(choicesOf({ own: true }).at(-1).attrs.class, "ses-own");
+assert.equal(choicesOf({}).length, 1);
+assert.equal(choicesOf({ own: true, options: [] }).length, 1);
+const ticked = (more) => withTicked({ options: ["A", "B", "C"], many: true, ...more }, new Set([3, 1]), "mine");
+assert.equal(ticked({}), "A, C, mine");
+assert.equal(ticked({ key: "1" }), "mine");
+assert.equal(ticked({ options: ["A", "B", "C", "Type something"] }), "mine");
 const seen = (text) => picturesIn(text, "C:/p");
 assert.deepEqual(seen("Done: `out/a b.png` and (C:\\x\\y.JPG)."), ["C:/p/out/a b.png", "C:/x/y.JPG"]);
 assert.deepEqual(seen("see C:/x/a.png, C:/x/a.png and /c/x/b.svg."), ["C:/x/a.png", "C:/x/b.svg"]);

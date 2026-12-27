@@ -244,6 +244,8 @@
 .ses-sets > small { animation: ses-late 0s .4s both; }
 @keyframes ses-late { from { visibility: hidden; } }
 .ses-many { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.ses-own svg { flex: none; width: 16px; height: 16px; margin: 2px -4px 0; color: var(--accent); }
+.ses-options.many .ses-own::after { content: none; }
 .ses-options .n { color: var(--accent); font-weight: 600; }
 .ses-options [aria-pressed="true"] .n { color: var(--text); }
 
