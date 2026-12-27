@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowRect, HWND_TOPMOST, IsWindowVisible, MONITORINFOF_PRIMARY, MSG, PostMessageW, RegisterWindowMessageW,
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_HOTKEY, WS_CAPTION, WS_EX_TOOLWINDOW,
+    WM_HOTKEY, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, w};
 use wry::WebView;
@@ -273,13 +273,8 @@ pub struct Card {
 
 impl Card {
     pub fn new(hwnd: isize) -> Self {
-        let hwnd = HWND(hwnd as *mut _);
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
-        }
         Self {
-            hwnd,
+            hwnd: HWND(hwnd as *mut _),
             spot: Spot::usual(),
             size: (0.0, 0.0),
             on: true,
@@ -312,6 +307,13 @@ impl Card {
         let show = self.on && self.placed && !self.covered;
         if show == unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
             return;
+        }
+        if show {
+            // The window library asks for a button in the taskbar, and that wish wins over the tool window.
+            unsafe {
+                let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) & !(WS_EX_APPWINDOW.0 as isize);
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW.0 as isize);
+            }
         }
         let _ = view.set_visible(show);
         let _ = unsafe { ShowWindow(self.hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };

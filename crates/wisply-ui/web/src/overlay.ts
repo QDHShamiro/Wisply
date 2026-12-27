@@ -3,6 +3,7 @@ import { call } from "./api";
 import { every, h, icon, mount } from "./dom";
 import { enter } from "./motion";
 import { T } from "./text";
+import { tips } from "./tips";
 import { type Colored, keysOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf } from "./views/overlay-data";
 import { agentsDo, agentsGet, type Plan, type Session, type Sessions } from "./views/session-data";
 import { nameOf, SEEN, seen, session } from "./views/sessions";
@@ -130,7 +131,7 @@ function line({ s, tone }: Row): HTMLElement {
   const since = set.time && tone !== "works" ? T.sessions.since(data.now - s.since) : "";
   const el = h(
     "button",
-    { type: "button", class: `ov-row t-${tone}${lit.has(s.id) && set.flash ? " lit" : ""}`, "data-id": s.id, title: `${nameOf(s)}\n${s.dir_short}${s.last_line ? `\n${s.last_line}` : ""}`, onclick: () => talkTo(s) },
+    { type: "button", class: `ov-row t-${tone}${lit.has(s.id) && set.flash ? " lit" : ""}`, "data-id": s.id, title: [nameOf(s), [W.states[tone], tone === "works" ? "" : T.sessions.since(data.now - s.since)].filter(Boolean).join(" · "), s.dir_short, s.last_line.replace(/\*\*|`/g, "")].filter(Boolean).join("\n"), onclick: () => talkTo(s) },
     h("span", { class: "ses-dot" }),
     h("span", { class: "ellipsis name" }, nameOf(s)),
     h("small", {}, [W.states[tone], since].filter(Boolean).join(" · ")),
@@ -209,7 +210,7 @@ function tint(): void {
   if (!chat) return;
   chat.head.dataset.tone = toneOf(chat.row) ?? "done";
   chat.name.textContent = nameOf(chat.row);
-  chat.name.title = `${nameOf(chat.row)}\n${chat.row.dir_short}`;
+  chat.name.dataset.tip = `${nameOf(chat.row)}\n${chat.row.dir_short}`;
 }
 
 let asking: Promise<void> | null = null;
@@ -248,24 +249,24 @@ async function pull(): Promise<void> {
 }
 
 function drawSettings(): void {
-  const flip = (name: string, on: boolean, run: (on: boolean) => void, off = false) => h("button", { type: "button", role: "switch", "aria-checked": String(on), disabled: off, "data-id": name, onclick: () => (run(!on), again()) }, name);
-  const yes = (name: string, k: "usage" | "works" | "done" | "agents" | "folder" | "last" | "time" | "flash" | "sound" | "locked") => flip(name, set[k], (on) => save({ [k]: on }));
+  const flip = (name: string, on: boolean, run: (on: boolean) => void, tip = "") => h("button", { type: "button", role: "switch", "aria-checked": String(on), title: tip, "data-id": name, onclick: () => (run(!on), again()) }, name);
+  const yes = (name: string, k: "usage" | "works" | "done" | "agents" | "folder" | "last" | "time" | "flash" | "sound" | "locked") => flip(name, set[k], (on) => save({ [k]: on }), W.tips[k]);
   const slide = (name: string, k: keyof typeof RANGES, unit: string) => {
     const [min, max, step] = RANGES[k];
     const out = h("output", {}, `${set[k]}${unit}`);
     const input: HTMLInputElement = h("input", { type: "range", min, max, step, value: set[k], "aria-label": name, "data-id": k, oninput: () => ((out.textContent = `${input.value}${unit}`), k !== "size" && save({ [k]: Number(input.value) })), onchange: () => save({ [k]: Number(input.value) }) });
-    return h("label", { class: "ov-slide" }, h("span", {}, name), input, out);
+    return h("label", { class: "ov-slide", title: W.tips[k] }, h("span", {}, name), input, out);
   };
   const oneOf = <V extends string>(name: string, now: V, names: Record<V, string>, run: (v: V) => void) =>
     h("div", { class: "ov-one", role: "group", "aria-label": name }, h("span", {}, name), h("div", {}, ...(Object.entries(names) as [V, string][]).map(([v, label]) => h("button", { type: "button", "aria-pressed": String(v === now), "data-id": `${name} ${v}`, onclick: () => (run(v), again()) }, label))));
   const theme = root.dataset.theme === "light" ? "light" : "dark";
   const color = (c: Colored) => {
     const input: HTMLInputElement = h("input", { type: "color", value: set.colors[c] ?? USUAL[c][theme], "data-id": `color ${c}`, oninput: () => save({ colors: { ...set.colors, [c]: input.value } }), onchange: () => again() });
-    return h("label", {}, input, W.colors[c]);
+    return h("label", { title: W.tips.color }, input, W.colors[c]);
   };
   const limits = (data.plans ?? []).flatMap((p) => p.parts.map((x) => [`${p.ai}/${x.key}`, `${p.name}, ${partName(x)}`] as const));
   const without = (id: string, on: boolean) => save({ noUsage: on ? set.noUsage.filter((x) => x !== id) : [...set.noUsage, id] });
-  const catchKeys: HTMLButtonElement = h("button", { type: "button", class: "ov-keys", "data-id": "keys", onclick: () => listen() }, set.keys || W.noKeys);
+  const catchKeys: HTMLButtonElement = h("button", { type: "button", class: "ov-keys", "data-id": "keys", title: W.tips.keys, onclick: () => listen() }, set.keys || W.noKeys);
   const listen = () => {
     catchKeys.textContent = W.press;
     // The old keys would hide the card while the new ones are being pressed.
@@ -317,14 +318,14 @@ function drawSettings(): void {
     h("h2", {}, W.acts),
     yes(W.flash, "flash"),
     yes(W.sound, "sound"),
-    flip(W.games, set.games, (games) => (save({ games }), quietly("games", games ? "over" : "under"))),
-    flip(W.auto, auto, (on) => ((auto = on), void win("auto", on ? "on" : "off").catch(() => (auto = !on)).then(again))),
+    flip(W.games, set.games, (games) => (save({ games }), quietly("games", games ? "over" : "under")), W.tips.games),
+    flip(W.auto, auto, (on) => ((auto = on), void win("auto", on ? "on" : "off").catch(() => (auto = !on)).then(again)), W.tips.auto),
     h("div", { class: "ov-one" }, h("span", {}, W.keys), catchKeys),
     keysBad ? h("p", { class: "ov-none bad", role: "alert" }, keysBad) : null,
     h("h2", {}, W.place),
     yes(W.locked, "locked"),
     h("p", { class: "ov-none" }, W.placeHelp),
-    set.spot ? h("button", { type: "button", class: "ov-more", onclick: () => (save({ spot: null }), again()) }, W.home) : null,
+    set.spot ? h("button", { type: "button", class: "ov-more", title: W.tips.home, onclick: () => (save({ spot: null }), again()) }, W.home) : null,
   );
   const again = () => {
     if (page !== "settings") return;
@@ -355,6 +356,7 @@ const away = () => root.classList.toggle("away", !document.hasFocus());
 for (const e of ["focus", "blur"]) window.addEventListener(e, away);
 away();
 new ResizeObserver(fitWindow).observe(card);
+tips(card);
 /** The window came back: the keys, or a second start. */
 window.addEventListener("shown", () => void look());
 

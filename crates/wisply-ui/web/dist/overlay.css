@@ -12,7 +12,7 @@
 .ov-top > b { flex: 1; font-weight: 600; }
 .on-chat .ov-top, .on-settings .ov-top { padding: 6px; border-bottom: 1px solid var(--line); }
 .on-chat .ov-top .ses-dot { margin: 0 5px 0 3px; }
-#card .ov-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--faint); }
+#card .ov-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
 #card .ov-icon:hover { background: var(--hover); color: var(--text); }
 .ov-icon svg { width: 15px; height: 15px; stroke-width: 1.8; }
 
@@ -76,3 +76,10 @@
 .ov-colors input { appearance: none; width: 22px; height: 22px; padding: 0; border: 1px solid var(--strong); border-radius: 50%; background: none; cursor: pointer; }
 .ov-colors input::-webkit-color-swatch-wrapper { padding: 0; }
 .ov-colors input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+
+#tip { position: fixed; z-index: 99; display: none; overflow: hidden; padding: 6px 10px; border: 1px solid var(--strong); border-radius: 9px; background: var(--raise); color: var(--muted); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); font-size: 12px; line-height: 1.4; pointer-events: none; }
+#tip.on { display: block; animation: ov-tip 0.12s ease-out; }
+#tip div { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+#tip div:first-child { color: var(--text); }
+#tip div:first-child:not(:last-child) { font-weight: 600; }
+@keyframes ov-tip { from { opacity: 0; } }
