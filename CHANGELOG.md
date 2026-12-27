@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-12-27
+
 ### Added
 
 - `/wisply:setup` asks first and then does everything. Up to 16 questions in windows to click: your name and language,
@@ -16,6 +18,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply setup --questions` and `wisply setup --answers "name=Max" ...` do the same for every other AI. A wrong answer
   stops the setup before it changes anything, and `wisply setup --undo` takes the answers back too.
 - After a first setup without questions, the next session offers them once. After a no it never asks again.
+- An AI that gets only the link to this page now has the whole way in the README: get the file and check it, ask, set up,
+  and end only when `wisply doctor` says `0 problems`.
 - The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
   arrow, box, text, or keep only a part), and Enter puts it into the chat.
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your

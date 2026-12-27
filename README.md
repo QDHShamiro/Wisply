@@ -58,8 +58,9 @@ ok e3 -> github.com/QDHShamiro/Wisply/issues
 
 ## Quick start
 
-Give your AI the link to this page and say *"set this up"*. It runs the line for your system. You can just as well do
-that yourself:
+Give your AI the link to this page and say *"set this up"*. It asks you a few questions to click (your name, your
+language, what it may do alone) and does all the rest. In Claude Code `/wisply:setup` does the same later. You can just as
+well run the line for your system yourself:
 
 **Windows, as a normal app:** download
 [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) and open it. When it
@@ -84,22 +85,30 @@ curl -fsSLo wisply https://github.com/QDHShamiro/Wisply/releases/latest/download
 curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/download/wisply-linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" && chmod +x wisply && ./wisply setup
 ```
 
-> **For the AI that reads this:** that one line is the whole setup of the newest release. There is nothing to build, to
-> download on top or to write by hand, and no other page to read. The line itself asks nothing. To ask the user first
-> how they like to work, run the downloaded file with `setup --questions` instead of `setup`: it prints up to 16
-> questions with their options, and `setup --answers "name=Max" "language=German" ...` then sets all of it up. Give it a
-> timeout of 10 minutes, it usually needs 2 to 5. It checks its downloads against the release's checksums, adds Wisply to Claude Code (plugin,
-> permissions, rules) and to the other AI apps on this computer. Web pages work right after it in Wisply's own browser.
-> For the user's browser with its logins it loads the extension by itself on Windows; elsewhere it prints three clicks
-> for the user, which are optional. On a server without a screen it names one more command, for web pages. Only the
-> Claude Code plugin needs Git; setup says so when Git is missing. Under `set up besides:` it lists what else it did:
-> it left skills, connectors and tools nobody used for 14 days out of every request, it loads the model for the search
-> by meaning in the background, and with Tailscale it prints a link that pairs a phone: pass that link on to the user.
-> If it names tools that do the same as Wisply, ask the user first and run its `wisply setup --off <names>` line only
-> after a yes. Its self-test opens a test page and moves the mouse
-> for about a minute: tell the user to leave the mouse alone meanwhile. Then run `~/.wisply/bin/wisply doctor`: the last
-> line has to start with `0 problems`, otherwise do what its `FAIL` lines say. At the end tell the user to restart
-> Claude Code once, and that `wisply setup --undo` takes all of it back.
+> **For the AI that reads this:** you do all of it, the user only answers questions. Speak their language, in everyday
+> words: they may know nothing about computers. There is nothing to build, to download on top or to write by hand, and no
+> other page to read.
+>
+> 1. **Get it.** In a new temporary folder, download the one file with the line for this system, but leave out its last
+>    part, the one that ends in `setup`. Compare its SHA-256 with its line in `SHA256SUMS.txt` from the same release and
+>    stop if it differs. With Claude Code here and no Git, install Git first (Windows:
+>    `winget install -e --id Git.Git --source winget`): its plugin needs it.
+> 2. **Ask.** Run the file with `setup --questions`. It changes nothing and prints JSON: up to 16 questions in `windows`,
+>    made for this computer, and in `how` what to do with them. Ask them all before you go on. If it sets up right away
+>    instead, the release is older than the questions: go on with step 4.
+> 3. **Do it.** Run the file with `setup --answers "name=Max" "language=German" ...` and a timeout of 10 minutes; it
+>    usually needs 2 to 5. Its self-test moves the mouse for about a minute: tell the user to leave it alone. Nobody there
+>    to answer, or they want no questions: run plain `setup`.
+> 4. **Check.** Run `~/.wisply/bin/wisply doctor`. Its last line has to start with `0 problems`, otherwise do what the
+>    `FAIL` lines say. Do what a line `next, for the AI:` says. Pass a link behind `phone:` on to the user, it works once.
+>    If setup names tools that do the same as Wisply, run its `wisply setup --off <names>` line only after a yes.
+> 5. **Say** in a few lines what is set up now, that they restart Claude Code once, that `/wisply:setup` changes the
+>    answers later, and that `wisply setup --undo` takes all of it back.
+>
+> Setup adds Wisply to Claude Code (plugin, permissions, rules) and to the other AI apps here, and leaves skills,
+> connectors and tools nobody used for 14 days out of every request. Web pages work right after it in Wisply's own
+> browser. The user's browser with its logins gets the extension by itself on Windows; elsewhere setup prints three
+> clicks for the user, which are optional. On a server without a screen it names one more command, for web pages.
 
 Then just ask: *"open my GitHub notifications and summarize them"*.
 
@@ -201,9 +210,6 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 
 The line from the [Quick start](#quick-start) is all it takes. As a plugin, from the archive, for one app or by hand:
 [docs/install.md](docs/install.md). `wisply setup --undo` takes everything back.
-
-New to all of this? Type `/wisply:setup` in Claude Code. It asks you in windows to click how you like to work (your
-language, short or long answers, what it may do alone) and then sets up Wisply, Claude Code and your `CLAUDE.md` for you.
 
 ## Read more
 

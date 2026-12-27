@@ -36,5 +36,7 @@ click, then do all of it yourself. Speak their language, in everyday words, and 
      they are optional: Wisply's own browser works already, the steps add the user's browser with its logins.
    - macOS, Accessibility or Screen Recording is missing: tell the user to allow the terminal app (and Brave/Chrome for
      the browser link) in System Settings > Privacy & Security, then run setup again.
-4. End with three things the user should know: restart Claude Code once, `wisply setup --undo` takes all of it back, and
+4. Check. Run `<wisply> doctor`. Its last line has to start with `0 problems`; otherwise do what the `FAIL` lines say and
+   run it again. Say it plainly if one stays.
+5. End with three things the user should know: restart Claude Code once, `wisply setup --undo` takes all of it back, and
    `/wisply:setup` changes the answers later.
