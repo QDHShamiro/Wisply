@@ -11,6 +11,7 @@ mod crew;
 mod direct;
 pub(in crate::daemon) mod events;
 mod extra;
+mod far;
 mod files;
 mod helpers;
 mod jobs;
@@ -77,10 +78,11 @@ pub fn start(home: PathBuf) {
     watch::start(home);
 }
 
-pub fn run(d: &Daemon, c: &Call) -> Result<Out, Fail> {
+pub fn run(d: &Daemon, sid: &str, c: &Call) -> Result<Out, Fail> {
     match c.name.as_str() {
         "agents" => cmd::agents(&d.home, c).map(Out::Text),
         "mobile" => cmd::mobile(&d.home, c).map(Out::Text),
+        "remote" => cmd::remote(&d.home, sid, c).map(Out::Text),
         _ => cmd::notify(&d.home, c).map(Out::Text),
     }
 }

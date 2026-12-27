@@ -3,7 +3,7 @@ import { heading } from "../guide";
 import { T } from "../text";
 import { bar } from "./agent-bar";
 import { type Agent, type Overview, STATUSES, type Status, clock, list, modelLabel, overview, tokens, watch } from "./agent-data";
-import { type Extras, detail } from "./agent-detail";
+import { detail } from "./agent-detail";
 
 const POLL_MS = 4000;
 const TICK_MS = 1000;
@@ -20,7 +20,7 @@ const SORTS: Record<Sort, (a: Agent, b: Agent) => number> = {
   cost: (a, b) => b.cost_est - a.cost_est,
 };
 
-export async function agents(view: HTMLElement, id?: string, extras?: Extras, top?: HTMLElement): Promise<() => void> {
+export async function agents(view: HTMLElement, id?: string): Promise<() => void> {
   let rows: Agent[] = [];
   let info: Overview | null = null;
   let loaded = false;
@@ -33,8 +33,8 @@ export async function agents(view: HTMLElement, id?: string, extras?: Extras, to
   const tiles = new Map<string, HTMLElement>();
   const grid = h("div", { class: "ag-groups" });
   const chips = h("div", { class: "ag-chips", role: "group" });
-  const stats = bar(extras ? T.agents : T.guide.bar);
-  const head = extras ? h("div", { class: "grow" }, h("h1", {}, T.agents.title), h("div", { class: "sub" }, T.agents.sub)) : heading("agents");
+  const stats = bar(T.guide.bar);
+  const head = heading("agents");
   const sum = head.querySelector(".sub") as HTMLElement;
   const calm = sum.textContent ?? "";
   const search = h("input", {
@@ -64,7 +64,7 @@ export async function agents(view: HTMLElement, id?: string, extras?: Extras, to
   }, T.agents.byProject);
   const page = h("div", { class: "page ag-page" });
   const tools = h("div", { class: "ag-tools" }, search, sorter, groupBtn);
-  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, head), top ?? null, stats.el, tools, chips, grid);
+  const board = h("div", { class: "ag-board" }, h("div", { class: "row" }, head), stats.el, tools, chips, grid);
 
   const count = (s: Status | "all") => (s === "all" ? rows.length : rows.filter((r) => r.status === s).length);
 
@@ -190,7 +190,7 @@ export async function agents(view: HTMLElement, id?: string, extras?: Extras, to
       );
       void pull();
     };
-    const d = detail(a, back, extras);
+    const d = detail(a, back);
     open = d;
     morph(
       () => mount(page, d.el),

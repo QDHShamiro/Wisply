@@ -76,4 +76,12 @@ assert.equal(m.nextOffset(0, null, 10, 5), null);
 assert.equal(m.nextOffset(507, null, 10, 0), null);
 assert.equal(m.nextOffset(403, null, 10, 0), null);
 
+// The link of a session pairs and opens it, a reload keeps it, and nothing odd gets into the address.
+assert.deepEqual(m.startOf("#pair=c0de&s=aa-11"), { code: "c0de", session: "aa-11", tab: "agents" });
+assert.deepEqual(m.startOf("#pair=c0de"), { code: "c0de", session: "", tab: "agents" });
+assert.equal(m.startOf("#pair=c0de&s=../x").session, "");
+assert.deepEqual(m.startOf("#/agents/aa-11"), { code: "", session: "aa-11", tab: "agents" });
+assert.equal(m.startOf("#asks").tab, "asks");
+assert.equal(m.startOf("").tab, "");
+
 console.log("phone ok");

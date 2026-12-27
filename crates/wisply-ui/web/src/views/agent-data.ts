@@ -89,8 +89,16 @@ async function act(argv: string[], path: string, body?: string): Promise<string 
 export const say = (id: string, text: string) => act(["agents", "say", id], `/v1/agents/${id}/reply`, text);
 export const stop = (id: string) => act(["agents", "stop", id], `/v1/agents/${id}/stop`);
 
+/** If this phone still gets in. Without an answer it keeps its key. */
+export async function paired(): Promise<boolean> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) return false;
+  const res = await fetch(`${BASE}/v1/status`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+  return res?.status !== 401;
+}
+
 export async function pair(code: string): Promise<boolean> {
-  const r = await http("POST", "/v1/pair", { code, device: "browser" });
+  const r = await http("POST", "/v1/pair", { code, device: "" });
   const token = (r.data as { token?: string } | null)?.token;
   if (!r.ok || !token) return false;
   localStorage.setItem(TOKEN_KEY, token);

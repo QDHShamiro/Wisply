@@ -1,11 +1,11 @@
-import { call } from "../api";
+import { call, far } from "../api";
 import { h, pick } from "../dom";
 import { T, wordsOf } from "../text";
 import { type Ais, creditLeft, isClaude, knownAis, programName, watchAis, works } from "./session-ais";
 import { agentsDo, type Session } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
-import { composer, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
+import { byThumb, composer, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
 import type { Mode, Model } from "./session-menu";
 
 const DIRS_MAX = 12;
@@ -42,7 +42,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   const where = h("div", {});
   const drawWhere = () =>
     where.replaceChildren(
-      pick([...(dir ? [] : [{ value: "", label: T.sessions.chooseDir }]), ...dirs.map((d) => ({ value: d, label: last(d), hint: d })), { value: ELSE, label: T.sessions.otherDir }], dir, async (v) => {
+      pick([...(dir ? [] : [{ value: "", label: T.sessions.chooseDir }]), ...dirs.map((d) => ({ value: d, label: last(d), hint: d })), ...(far() ? [] : [{ value: ELSE, label: T.sessions.otherDir }])], dir, async (v) => {
         const before = dir;
         if (v === ELSE) {
           const r = await call(["pick-folder", dir]);
@@ -56,6 +56,14 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
       }),
     );
   drawWhere();
+  void far()?.folders().then((more) => {
+    dirs.push(...more.filter((d) => !dirs.some((o) => same(o) === same(d))));
+    if (where.querySelector(".open")) return;
+    const none = !dir;
+    dir ||= dirs[0] ?? "";
+    drawWhere();
+    if (none && dir) text.reload();
+  });
   const error = h("div", { class: "error", role: "alert" });
   const place = under ? `new.${under.id}` : "new";
   const text = composer({
@@ -111,7 +119,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     const P = T.sessions.programs;
     const here = all.ais.filter((a) => a.state !== "missing" || a.id === ai());
     const list = here.map((a) => ({ value: a.id, label: a.name, hint: a.credit && a.state !== "missing" ? creditLeft(a.credit) : a.state === "signin" || a.state === "missing" ? P.states[a.state] : "" }));
-    refill(who, () => who.replaceChildren(pick([...list, { value: ELSE, label: T.sessions.aiMore, hint: T.sessions.aiMoreHint }], ai(), chooseAi)));
+    refill(who, () => who.replaceChildren(pick(far() ? list.filter((l) => all?.ais.some((a) => a.id === l.value && works(a))) : [...list, { value: ELSE, label: T.sessions.aiMore, hint: T.sessions.aiMoreHint }], ai(), chooseAi)));
   };
   const chooseAi = (id: string) => {
     const a = all?.ais.find((x) => x.id === id);
@@ -182,6 +190,6 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   );
   text.set(drafts.get(place));
   dropOn(form, text.add);
-  queueMicrotask(() => text.area.focus());
+  queueMicrotask(() => byThumb() || text.area.focus());
   return { el: form, close: () => (stopAis(), text.close()) };
 }

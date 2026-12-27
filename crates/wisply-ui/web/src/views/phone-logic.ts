@@ -116,3 +116,14 @@ export function nextOffset(status: number, data: { at?: number } | null, sent: n
   const passing = status === 0 || status === 409 || status === 429 || status === 502 || status === 503;
   return passing && tries < 5 ? { at: again, tries: tries + 1 } : null;
 }
+
+/// What the address asks for: a code to pair with, a session, or one of the tabs.
+export function startOf(hash: string): { code: string; session: string; tab: string } {
+  const at = hash.replace(/^#/, "");
+  const [, page, id = ""] = at.split("/");
+  if (page === "agents") return { code: "", session: id, tab: "agents" };
+  const asked = new URLSearchParams(at);
+  const code = asked.get("pair") ?? "";
+  const session = code ? (asked.get("s") ?? "") : "";
+  return { code, session: /^[\w-]+$/.test(session) ? session : "", tab: code ? "agents" : at };
+}

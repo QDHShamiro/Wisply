@@ -1,3 +1,4 @@
+import { far } from "../api";
 import { every, h, icon, menu, mount, pick } from "../dom";
 import { grip } from "../grip";
 import { enter, glide, slide, surface } from "../motion";
@@ -9,10 +10,11 @@ import { type Place, talk } from "./session-chat";
 import { agentsDo, agentsGet, asRow, can, current, type Item, other, whose, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
-import { composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
+import { byThumb, composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
 import { type Doing, doing, help, quoter } from "./session-keys";
 import { type Mode, type Model, modelName, modelOf } from "./session-menu";
 import { starter } from "./session-new";
+import { remote } from "./session-remote";
 import type { Shown } from "./session-term";
 import { usageArgs, usageBox } from "./session-usage";
 import { changeView, taskList } from "./session-work";
@@ -31,6 +33,8 @@ const ASKS = new Set(["AskUserQuestion", "ExitPlanMode", "EnterPlanMode"]);
 /** A session that ended has to start first. */
 const STARTS_MS = 25000;
 const NOTHING_NEW_MS = 150;
+/** A phone may ask 20 times a second, for everything together. */
+const FAR_MS = 250;
 /** Claude Code says this when one of its own screens is open, like the one behind /config. */
 const SCREEN = "dialog open";
 const NONE: Draft = { text: "", files: [] };
@@ -128,6 +132,8 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   let query = "";
   let open: Open | null = null;
   let closeForm = () => {};
+  /** Where there is only room for one, the talk covers the list. */
+  const covers = (on: boolean) => box.classList.toggle("in", on);
   /** Asked for by the address, but not in the list yet. */
   let wanted = first && first !== PROGRAMS && first !== NEW ? first : "";
   const list = h("div", { class: "ses-list" });
@@ -329,6 +335,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   };
   const welcome = () => {
     leave();
+    covers(false);
     at("");
     mount(
       main,
@@ -344,8 +351,10 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   };
 
   const showPrograms = (id = "") => {
+    if (far()) return void (hint.textContent = T.remote.onPc);
     wanted = "";
     leave();
+    covers(true);
     at(id ? `${PROGRAMS}/${id}` : PROGRAMS);
     toPrograms.setAttribute("aria-current", "true");
     const dir = [...data.rows].sort((a, b) => b.since - a.since)[0]?.dir ?? "";
@@ -358,6 +367,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   const form = (under: Session | null) => {
     wanted = "";
     leave();
+    covers(true);
     const box = starter(
       data.rows,
       under,
@@ -379,9 +389,10 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     wanted = "";
     if (open?.id() === s.id) return;
     leave();
+    covers(true);
     hint.textContent = "";
     at(s.id);
-    open = session(s, main, data.writes, { act, form, pull, programs: showPrograms, hide: (id) => hide(["hide", id]), show: (id) => show(find(id) ?? s) }, sent);
+    open = session(s, main, data.writes, { act, form, pull, programs: showPrograms, hide: (id) => hide(["hide", id]), show: (id) => show(find(id) ?? s), back: far() ? welcome : undefined }, sent);
     seen.add([s], data.now);
     drawList();
   };
@@ -390,9 +401,10 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   // The form offers the folders of the sessions.
   const add = h("button", { type: "button", class: "ses-fresh", onclick: () => void loaded.then(() => form(null)) }, icon("plus"), T.sessions.newSession);
   const toPrograms = h("button", { type: "button", class: "ses-to-ais", title: T.sessions.programs.openHelp, onclick: () => void loaded.then(() => showPrograms()) }, T.sessions.programs.open);
-  const side = h("aside", {}, h("div", { class: "ses-tools-top" }, add, search), hint, list, undo, usage.el, toPrograms);
+  const side = h("aside", {}, h("div", { class: "ses-tools-top" }, add, search), hint, list, undo, usage.el, far() ? null : toPrograms);
   side.append(grip(side, { key: "chats", label: T.sessions.chatsWidth, min: 180, max: 560, rest: 400 }));
-  mount(view, h("div", { class: "ses" }, side, main));
+  const box = h("div", { class: "ses" }, side, main);
+  mount(view, box);
   const begin = () => {
     const start = find(first);
     if (first === PROGRAMS) showPrograms(ai);
@@ -441,7 +453,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   };
 }
 
-export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void; shot?: () => Promise<File | null> };
+export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void; shot?: () => Promise<File | null>; back?: () => void };
 type Want = Partial<Now> & { ultracode?: "on" | "off" };
 type Part = "chat" | "changes" | "term";
 
@@ -468,6 +480,9 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   const W = wordsOf(other(start) ? start.ai_name : undefined);
   // Only Claude's sessions need the terminal of Windows for that.
   const canWrite = () => (writes || other(s)) && s.background;
+  /** The terminal stays on the PC. */
+  const canTerm = () => !far() && can(s, "term");
+  const toWords = () => byThumb() || input.area.focus();
 
   const busy = h("div", { class: "ses-busy", hidden: true });
   const log = talk(
@@ -555,7 +570,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   /** Shows at once that Claude is told to stop. */
   const interrupt = () => {
     if (halting) return;
-    input.area.focus();
+    toWords();
     halting = window.setTimeout(() => (goesOn(), paint()), HALT_MS);
     paint();
     void agentsDo(["break", id]).catch((e) => (goesOn(), say(e), paint()));
@@ -570,7 +585,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   sets.addEventListener("pointerdown", warm);
   sets.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") input.area.focus();
+    if (e.key === "Escape") toWords();
   });
   const readSets = async () => {
     if (!canWrite()) return;
@@ -585,7 +600,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     error.textContent = "";
     Object.assign(changing, want);
     drawSets();
-    input.area.focus();
+    toWords();
     if (batch) {
       Object.assign(batch, want);
       return;
@@ -684,7 +699,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       else drafts.set(id, both);
       say(e);
     }
-    if (screen && alive && !term) void toggleTerm();
+    if (screen && alive && !term && !far()) void toggleTerm();
     void read();
     void tools.pull();
   };
@@ -695,7 +710,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     ["term", W.term, W.termHelp],
   ];
   const part = (): Part => (term ? "term" : diff ? "changes" : "chat");
-  const hasTerm = () => !!term || (canWrite() && can(s, "term"));
+  const hasTerm = () => !!term || (canWrite() && canTerm());
   let front: Part = "chat";
   /** Another part came to the front since the last look: it comes in, and the mark goes over to its button. */
   const turned = (before?: DOMRect) => {
@@ -712,7 +727,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     if (to === "term" || term) void toggleTerm();
     else paint();
     if (diff) void changed.load(s.sid, s.dir);
-    if (to === "chat" && !write.hidden) input.area.focus();
+    if (to === "chat" && !write.hidden) toWords();
   };
   const fork = async () => {
     error.textContent = "";
@@ -765,7 +780,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   const more = () => {
     const rests = s.status !== "running" && !waitsForYou(s);
-    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), "help"].filter((d): d is string => !!d);
+    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), !far() && "help"].filter((d): d is string => !!d);
     const list = able.map((value) => ({ value, label: W.actions[value][0], hint: W.actions[value][1] }));
     const box = pick(list, T.sessions.more, (v) => {
       paint();
@@ -827,7 +842,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       termBox.replaceChildren();
     }
     paint();
-    if (!term && !write.hidden) input.area.focus();
+    if (!term && !write.hidden) toWords();
   };
 
   /** Takes over what was typed for this session in the other window. */
@@ -850,7 +865,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     wordsFor(null);
     const shut = h("button", { type: "button", onclick: () => void ((shut.disabled = true), agentsDo(["close", id, "--panel"]).catch(say).then(() => tools.pull())) }, T.sessions.closeScreen);
     const go = h("button", { type: "button", class: "primary", onclick: () => void toggleTerm() }, T.sessions.openTerm);
-    mount(card, h("p", {}, T.sessions.screenOpen), h("div", { class: "row" }, go, shut));
+    mount(card, h("p", {}, far() ? T.remote.screenOpen : T.sessions.screenOpen), h("div", { class: "row" }, far() ? null : go, shut));
   };
   const ask = async () => {
     if (s.waits === SCREEN && canWrite()) {
@@ -939,9 +954,11 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       const name = canWrite() && !term ? h("button", { type: "button", title: T.sessions.renameHelp, onclick: rename }, nameOf(s)) : nameOf(s);
       mount(
         head,
+        tools.back ? h("button", { type: "button", class: "ses-back", "aria-label": T.remote.back, onclick: tools.back }, icon("back")) : null,
         h("span", { class: `ses-dot s-${tone}` }),
         h("div", { class: "grow" }, h("h2", { class: "ellipsis" }, name), h("div", { class: "faint ellipsis" }, [word, whose(s), s.dir_short, ...(canWrite() ? [] : [modelName(s.model), s.effort, s.ultracode ? T.sessions.ultra : ""])].filter(Boolean).join(" · "), s.context ? h("span", { title: `${T.sessions.contextHelp}\n${T.sessions.soFar(tokens(s.tokens), s.cost_est.toFixed(2))}` }, ` · ${T.sessions.context(s.context)}`) : null)),
         h("div", { class: "ses-parts" }, parts.filter(([p]) => p !== "term" || hasTerm()).map(([p, label, title]) => h("button", { type: "button", title, "aria-pressed": String(p === part()), onclick: () => go(p) }, label))),
+        far() || s.helper ? null : h("button", { type: "button", class: "ses-remote", title: T.remote.help, onclick: () => remote(id, nameOf(s)) }, icon("phone"), T.remote.name),
         more(),
       );
     }
@@ -996,7 +1013,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     if (live?.error && live.error !== old?.error) {
       say(live.error);
       const fix = T.sessions.fix[live.fix ?? ""];
-      if (fix) error.append(" ", h("button", { type: "button", onclick: () => tools.programs(s.account_id || (s.ai ?? "")) }, fix));
+      if (fix && !far()) error.append(" ", h("button", { type: "button", onclick: () => tools.programs(s.account_id || (s.ai ?? "")) }, fix));
     }
     if (before !== JSON.stringify(s) || live?.state !== old?.state || live?.tasks !== old?.tasks || s.waits) paint();
     else busy.textContent = doingNow();
@@ -1024,6 +1041,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
         to = piece.to;
         hear(piece.live ?? null);
         if (live) next = piece.items.length || live.rev !== rev ? 0 : NOTHING_NEW_MS;
+        if (far() && next >= 0) next = FAR_MS;
       }
     } catch (e) {
       if (alive) say(e);
@@ -1054,7 +1072,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     const draft = input.draft();
     const said = text.split("\n").map((l) => `> ${l}`).join("\n");
     input.set({ ...draft, text: `${draft.text ? `${draft.text.trimEnd()}\n\n` : ""}${said}\n\n` });
-    input.area.focus();
+    toWords();
   });
   paint();
   const left = places.get(s.sid);
@@ -1084,7 +1102,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     else if (busy.classList.contains("on") && !starts()) paint();
     if (works(s) || log.waits() || turn % READ_IDLE === 0) void read();
   }, READ_MS);
-  if (canWrite()) input.area.focus();
+  if (canWrite()) toWords();
 
   return {
     id: () => id,
@@ -1095,7 +1113,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       if (what === "steps") steps();
       else if (what === "changes") go(diff ? "chat" : "changes");
       else if (!canWrite()) return;
-      else if (what === "term") can(s, "term") && go(term ? "chat" : "term");
+      else if (what === "term") canTerm() && go(term ? "chat" : "term");
       else if (write.hidden) return;
       else if (what === "ultracode") can(s, "ultra") && change({ ultracode: (changing.ultracode ? changing.ultracode === "on" : s.ultracode) ? "off" : "on" });
       else openSet(what);

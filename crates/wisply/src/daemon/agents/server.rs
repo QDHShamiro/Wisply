@@ -146,6 +146,10 @@ impl Backend for Live {
         crate::daemon::media::said(&self.home, file, lang)
     }
 
+    fn live(&self, argv: &[String], body: Option<&str>) -> (i32, String) {
+        live::run(&live::Ask { home: &self.home, argv, cwd: "", sid: wisply_proto::WINDOW_SID, body })
+    }
+
     fn status(&self) -> Value {
         let facts = pc::facts(&self.home);
         let guard = Guard::load(&self.home);
@@ -221,6 +225,12 @@ pub fn start(home: &Path) {
 
 pub fn phone_url(home: &Path, addrs: &[String]) -> String {
     relay::phone_url(home).unwrap_or_else(|| pair_url(addrs))
+}
+
+/// The address a phone can open, none if this PC only answers to itself.
+pub fn far_url(home: &Path, addrs: &[String]) -> Option<String> {
+    let far = addrs.iter().filter_map(|a| a.parse::<SocketAddr>().ok()).any(|a| !a.ip().is_loopback());
+    relay::phone_url(home).or_else(|| far.then(|| pair_url(addrs)))
 }
 
 pub fn pair_url(addrs: &[String]) -> String {

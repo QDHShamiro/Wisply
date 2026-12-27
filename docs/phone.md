@@ -24,9 +24,9 @@ an agent a day after its answer, one at a time and never during a game; a pinned
 - Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
   `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
   (`wisply config agents_notify off`) and appear on the phone feed.
-- On the phone: open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
+- On the phone: scan the code of `wisply remote`, or open the `web:` link `wisply mobile pair` prints (Tailscale address, or your relay) in the phone browser;
   it pairs once. Four tabs, all in the browser, no app needed:
-  - **Sessions**: the Agents page of `wisply ui`, with answers, a new task in any of your projects, and reading aloud.
+  - **Sessions**: the same live chat as in `wisply ui`, see [Remote](#remote).
   - **Questions**: when Claude Code asks for a permission or has a question, it shows up here too, with the exact command
     or change. Allow, always allow, deny and say what to do instead, or pick an answer. The dialog on the PC stays
     usable, whoever answers first wins, and only an exact yes allows something. Keys are masked. Without a paired phone
@@ -49,7 +49,23 @@ an agent a day after its answer, one at a time and never during a game; a pinned
   each token is stored. Endpoints: `GET /v1/agents`, `/v1/agents/{id}`, `/v1/status`, `/v1/events` (server-sent
   events), `/v1/asks`, `/v1/projects`, `/v1/screen`, `/v1/pc`, `/v1/actions`, `/v1/files`, `/v1/file`,
   `POST /v1/agents`, `/v1/agents/{id}/reply`, `/v1/agents/{id}/stop`, `/v1/asks/{id}/answer`, `/v1/input`,
-  `/v1/actions/{name}`, `/v1/files` and `/v1/speech` (parts of up to 8 MB, from a paired phone only), `/v1/pair`.
+  `/v1/actions/{name}`, `/v1/files`, `/v1/speech` and `/v1/live` (parts of up to 8 MB, from a paired phone only),
+  `/v1/pair`.
+
+## Remote
+
+**Remote** above a session in `wisply ui`, or `wisply remote` in a terminal, shows a QR code and a link. Scan it with the
+camera of the phone: the first time it pairs the phone, then that session opens. It runs on the PC the whole time, both
+show the same.
+
+- `wisply remote` takes the session it is called from, `wisply remote <id or name>` another one, `--json` prints the link
+  and the picture for a script. The link pairs one phone and works for 10 minutes, so do not share it.
+- The phone shows all sessions of every AI program and account. Write while the AI works, stop it, answer questions and
+  permissions, change model, effort and mode, see the changed files, add pictures, talk, start a new session in one of
+  your projects.
+- Terminal, `!` lines, AI programs, accounts and keys stay on the PC. Keys in the text are masked, and the phone only
+  opens folders of your projects. `wisply mobile revoke <name>` takes a phone out again.
+- From outside your home the phone needs a way to the PC: Tailscale on both, or a relay (`wisply mobile relay <https://host>`).
 
 ## Sessions in the window
 

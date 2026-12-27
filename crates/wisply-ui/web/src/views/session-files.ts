@@ -1,4 +1,4 @@
-import { pathOf } from "../api";
+import { far, pathOf } from "../api";
 import { h, icon } from "../dom";
 import { T } from "../text";
 import { agentsDo } from "./session-data";
@@ -47,7 +47,7 @@ function data(file: File): Promise<string> {
 export async function place(files: File[]): Promise<string[]> {
   return Promise.all(
     files.map(async (f) => {
-      const path = await pathOf(f);
+      const path = await (far()?.keep(f) ?? pathOf(f));
       if (path) return path;
       if (f.size > MAX_MB << 20) throw new Error(T.sessions.bigFile(f.name, MAX_MB));
       return agentsDo(["keep", f.name.replace(/^-+/, "") || "file"], await data(f));

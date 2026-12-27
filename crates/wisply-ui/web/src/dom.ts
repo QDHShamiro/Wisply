@@ -45,6 +45,7 @@ const ICONS: Record<string, string> = {
   less: "M6 12h12",
   send: "M12 19V5.5M6 11.5l6-6 6 6",
   halt: "M8 8h8v8H8z",
+  phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
   back: "M14.5 5.5L8 12l6.5 6.5",
   out: "M13 5h6v6M19 5l-8.5 8.5M17 14v5H5V7h5",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",

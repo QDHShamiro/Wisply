@@ -24,6 +24,6 @@
 | 🔍 **Thinks without AI** | `wisply think` checks code, web, texts and images with rules that fit the project and your own CLAUDE.md rules, fixes what is safe, proves it with your build and keeps a blind A/B for you. |
 | 🧹 **Cleans up** | When the AI finishes its reply, what it opened closes again and your window comes back. |
 | 🔒 **Safe by default** | Banking sites are read-only, buy/pay/delete buttons need `--yes`, hidden page text never reaches the model. |
-| 🛋️ **Goes on from the couch** | `mobile pair` prints a link for the browser of your phone: allow or deny what Claude Code asks, start a task, speak instead of typing, see and control the PC, send files both ways. More: [docs/phone.md](phone.md). |
+| 🛋️ **Goes on from the couch** | `remote` shows a QR code: your sessions open on the phone, live. Write, stop, answer, start new ones, speak instead of typing, see and control the PC, send files both ways. More: [docs/phone.md](phone.md). |
 | 🧊 **Builds 3D models** | `forge build mug.forge -o mug.glb` turns a few lines of text into a closed, textured model, a small prop in about a tenth of a second: GLB, FBX, OBJ, STL, 3MF and STEP, with a preview picture. Also people, animals, plants, furnished houses, parts that move, films, a page with a turnable model, and `forge prove` with an estimate if a print holds. |
 | 🎮 **Makes room for the game** | While a game runs, other programs get less of the processor and the disk. More: [docs/pc.md](pc.md). |

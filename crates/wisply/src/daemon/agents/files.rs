@@ -124,7 +124,7 @@ fn places(api: &Api) -> Vec<Place> {
         .collect()
 }
 
-fn private(name: &str) -> bool {
+pub(super) fn private(name: &str) -> bool {
     let low = name.to_lowercase();
     low.starts_with('.') || secret_name(&low) || ["credentials", "secrets", "id_"].iter().any(|s| low.starts_with(s))
 }
@@ -142,7 +142,7 @@ fn hidden(_: &fs::Metadata) -> bool {
 }
 
 /// The real path when the phone may see it. Links are followed first, so none leads out of the folders.
-fn find(api: &Api, raw: &str) -> Option<PathBuf> {
+pub(super) fn find(api: &Api, raw: &str) -> Option<PathBuf> {
     let real = fs::canonicalize(raw).ok()?;
     let (path, limits) = (norm(&real), Limits::of(api));
     if inside(&path, &limits.wisply) {
