@@ -7,17 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
-## [7.2.1] - 2026-12-28
-
 ### Added
 
 - Wisply Remote: "Remote" above a session, or `wisply remote`, shows a QR code that opens this session on your phone. There
   it is the same live chat as on the PC, for all sessions and every AI program: write while it works, stop it, answer
   questions, change the model, start new sessions. Terminal, accounts and keys stay on the PC.
-- The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
-  arrow, box, text, or keep only a part), and Enter puts it into the chat.
-- Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
-  own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
 - The terminal of a session has its own tab next to the chat, one click there and one back.
 - Sessions on the monthly API credit of a Claude plan: choose "Claude · Credits" for a new session. Key, limit per month
   and what is left stand on the page of the AI programs. A session stops at the limit, also in the middle of a turn.
@@ -36,6 +30,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Keeping your chats in the archive no longer makes the PC busy every ten minutes: the round rests three times as long
   as it works, looks for a running game once a second instead of once per file, and stops in the middle of packing
   when a game starts.
+
+## [7.2.1] - 2026-12-28
+
+### Added
+
+- The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
+  arrow, box, text, or keep only a part), and Enter puts it into the chat.
+- Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your
+  own words and for a new session. Both show the same text, and the overlay keeps a session with unsent text on the card.
 
 ## [7.2.0] - 2026-12-27
 
