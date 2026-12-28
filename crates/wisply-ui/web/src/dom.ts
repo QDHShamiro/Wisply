@@ -43,6 +43,8 @@ const ICONS: Record<string, string> = {
   edit: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
   close: "M6.5 6.5l11 11M17.5 6.5l-11 11",
   less: "M6 12h12",
+  send: "M12 19V5.5M6 11.5l6-6 6 6",
+  halt: "M8 8h8v8H8z",
   back: "M14.5 5.5L8 12l6.5 6.5",
   out: "M13 5h6v6M19 5l-8.5 8.5M17 14v5H5V7h5",
   mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",

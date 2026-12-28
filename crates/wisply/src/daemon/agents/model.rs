@@ -35,6 +35,8 @@ pub struct Row {
     pub sid: String,
     /// Whose session it is, "" for Claude.
     pub ai: String,
+    /// With which login, "" for the main one.
+    pub account: String,
     pub name: String,
     pub dir: String,
     pub dir_short: String,
@@ -58,6 +60,8 @@ impl Row {
             "id": self.id,
             "ai": ais::id(&self.ai),
             "ai_name": ais::name(&self.ai),
+            "account": ais::account_name(&self.account),
+            "account_id": self.account,
             "name": self.name,
             "dir_short": self.dir_short,
             "status": self.status.word(),

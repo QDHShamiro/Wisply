@@ -322,6 +322,40 @@ pub fn open_line(id: &str, line: &str, size: (i16, i16), more: &[(String, String
     Ok(term)
 }
 
+/// A new terminal with a Claude of its own, for a session with another account.
+pub fn open_own(
+    id: &str,
+    flags: &[String],
+    dir: &str,
+    size: (i16, i16),
+    more: &[(String, String)],
+) -> Result<Arc<Term>, Fail> {
+    close(id);
+    let line = flags.iter().fold(format!("\"{}\"", claude_exe().display()), |line, f| line + " " + &quoted(f));
+    let env = session_env().filter(|(k, _)| !more.iter().any(|(own, _)| k.eq_ignore_ascii_case(own)));
+    let own = more.iter().map(|(k, v)| (OsString::from(k), OsString::from(v)));
+    let term = begin(id, &line, dir, size, env.chain(own))?;
+    held(&TERMS).insert(id.to_string(), Arc::clone(&term));
+    Ok(term)
+}
+
+/// One word of a command line, as programs on Windows take it apart again.
+fn quoted(word: &str) -> String {
+    let (mut out, mut slashes) = (String::from("\""), 0);
+    for c in word.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(slashes + 1));
+                slashes = 0;
+            }
+            _ => slashes = 0,
+        }
+        out.push(c);
+    }
+    out + &"\\".repeat(slashes) + "\""
+}
+
 /// The line that installs or updates this program right now. It goes on without anybody who looks.
 pub fn installs(ai: &str) -> Option<String> {
     let ids = ["install", "update"].map(|what| format!("ai-{what}-{ai}"));
@@ -514,6 +548,13 @@ pub fn press(id: &str, dir: &str, keys: &[&str]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_of_a_line_stays_one_word() {
+        assert_eq!(quoted("a b"), r#""a b""#);
+        assert_eq!(quoted(r#"{"a":true}"#), r#""{\"a\":true}""#);
+        assert_eq!(quoted(r#"C:\x\"#), r#""C:\x\\""#);
+    }
 
     #[test]
     fn a_cut_letter_waits_for_its_rest() {

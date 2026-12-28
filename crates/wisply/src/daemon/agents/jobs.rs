@@ -52,6 +52,7 @@ fn row(home: &Path, job: &Job) -> Row {
         id: job.id.clone(),
         sid: SID.into(),
         ai: String::new(),
+        account: String::new(),
         name: format!("job: {task}"),
         dir: job.dir.clone(),
         dir_short: last_folder(&job.dir),

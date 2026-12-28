@@ -25,7 +25,6 @@ const USUAL: Record<Colored, { dark: string; light: string }> = {
   done: { dark: PRESETS[0].hex, light: "#1f45d8" },
 };
 const AI_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
-const AIS = Object.keys(AI_NAMES);
 const W = T.overlay;
 
 const root = document.documentElement;
@@ -177,7 +176,8 @@ function usage(): HTMLElement[] {
     p.parts
       .filter((x) => !set.noUsage.includes(`${p.ai}/${x.key}`))
       .map((x, _, shown) => {
-        const name = shown.length > 1 || x.key === "day" || x.key.startsWith("model ") ? partName(x) : p.name;
+        const second = !(p.ai in AI_NAMES);
+        const name = second ? `${p.name}, ${partName(x)}` : shown.length > 1 || x.key === "day" || x.key.startsWith("model ") ? partName(x) : p.name;
         return h("div", { class: x.used >= HIGH ? "ov-part high" : "ov-part", title: `${p.name}, ${partName(x)}: ${T.sessions.usage.help(x.used, until(x.reset))}` }, h("span", { class: "ellipsis" }, name), h("b", {}, `${Math.round(x.used)}%`), h("progress", { max: 100, value: x.used, "aria-label": name }));
       }),
   );
@@ -279,9 +279,9 @@ let asking: Promise<void> | null = null;
 const look = (): Promise<void> => (asking ??= pull().finally(() => (asking = null)));
 
 async function pull(): Promise<void> {
-  const ais = set.usage ? AIS.filter((ai) => !set.noUsage.includes(ai)) : [];
+  const without = set.noUsage.filter((id) => !id.includes("/")).map((id) => `-${id}`);
   try {
-    const got = await agentsGet<Sessions>("sessions", ...(ais.length ? [`--usage=${ais.join(",")}`] : []));
+    const got = await agentsGet<Sessions>("sessions", ...(set.usage ? [`--usage=${["all", ...without].join(",")}`] : []));
     if (got.partial) got.rows = [...got.rows, ...data.rows.filter((r) => !got.rows.some((n) => n.id === r.id))];
     if (got.plans) got.plans = whole(got.plans, knownLimits(), got.now);
     data = got;
@@ -329,7 +329,7 @@ function drawSettings(): void {
     return h("label", { title: W.tips.color }, input, W.colors[c]);
   };
   const told = new Set((data.plans ?? []).flatMap((p) => p.parts.map((x) => `${p.ai}/${x.key}`)));
-  const limit = (l: Limit) => flip(`${AI_NAMES[l.ai] ?? l.ai}, ${partName(l)}`, !set.noUsage.includes(l.id), (on) => without(l.id, on), told.has(l.id) ? "" : W.tips.noLimit, told.has(l.id) ? "" : W.noLimit);
+  const limit = (l: Limit) => flip(`${AI_NAMES[l.ai] ?? data.plans?.find((p) => p.ai === l.ai)?.name ?? l.ai}, ${partName(l)}`, !set.noUsage.includes(l.id), (on) => without(l.id, on), told.has(l.id) ? "" : W.tips.noLimit, told.has(l.id) ? "" : W.noLimit);
   const sound = (name: string, k: "doneSound" | "askSound") =>
     h("div", { class: "ov-sounds", role: "group", "aria-label": name }, h("span", {}, name), h("div", {}, ...(["none", ...Object.keys(SOUNDS)] as (SoundName | "none")[]).map((v) => h("button", { type: "button", "aria-pressed": String(v === set[k]), "data-id": `${k} ${v}`, onclick: () => (save({ [k]: v }), hear(v), again()) }, W.sounds[v]))));
   const without = (id: string, on: boolean) => save({ noUsage: on ? set.noUsage.filter((x) => x !== id) : [...set.noUsage, id] });

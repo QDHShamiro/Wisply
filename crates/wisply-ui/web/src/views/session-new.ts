@@ -1,7 +1,7 @@
 import { call } from "../api";
 import { h, pick } from "../dom";
 import { T, wordsOf } from "../text";
-import { type Ais, knownAis, watchAis, works } from "./session-ais";
+import { type Ais, creditLeft, isClaude, knownAis, programName, watchAis, works } from "./session-ais";
 import { agentsDo, type Session } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
@@ -26,7 +26,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   /** Chosen by hand. A helper is always Claude. */
   let picked = "";
   const ai = () => (under ? "claude" : picked || all?.default || "claude");
-  const words = () => wordsOf(all?.ais.find((a) => a.id === ai())?.name);
+  const words = () => wordsOf(programName(all?.ais.find((a) => a.id === ai())));
   const now: Now = { model: "", effort: "", mode: "" };
   let ultracode: "on" | "off" = "off";
   const ultraBox = h("div", {});
@@ -60,7 +60,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   const place = under ? `new.${under.id}` : "new";
   const text = composer({
     dir: () => dir,
-    ai,
+    ai: () => (isClaude(ai()) ? "claude" : ai()),
     words,
     rows: 5,
     placeholder: under ? T.sessions.taskAgent : T.sessions.taskNew,
@@ -95,7 +95,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   };
   const who = h("div", {});
   const drawWho = () => {
-    const claude = ai() === "claude";
+    const claude = isClaude(ai());
     ultraLine.hidden = !claude;
     if (!claude && ultracode === "on") {
       ultracode = "off";
@@ -110,7 +110,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     if (under || !all) return;
     const P = T.sessions.programs;
     const here = all.ais.filter((a) => a.state !== "missing" || a.id === ai());
-    const list = here.map((a) => ({ value: a.id, label: a.name, hint: a.state === "signin" || a.state === "missing" ? P.states[a.state] : "" }));
+    const list = here.map((a) => ({ value: a.id, label: a.name, hint: a.credit && a.state !== "missing" ? creditLeft(a.credit) : a.state === "signin" || a.state === "missing" ? P.states[a.state] : "" }));
     refill(who, () => who.replaceChildren(pick([...list, { value: ELSE, label: T.sessions.aiMore, hint: T.sessions.aiMoreHint }], ai(), chooseAi)));
   };
   const chooseAi = (id: string) => {

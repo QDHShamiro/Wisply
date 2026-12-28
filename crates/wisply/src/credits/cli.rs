@@ -16,6 +16,8 @@ const USAGE: &str = "wisply credits [status | on [provider] | off [provider] | k
 const STDIN_MAX: u64 = 4096;
 const CLIPBOARD_TRIES: u32 = 120;
 const CLIPBOARD_PAUSE: Duration = Duration::from_millis(1500);
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
 const WEEKS_PER_MONTH: f64 = 4.345;
 
 #[cfg(windows)]
@@ -33,9 +35,18 @@ fn clipboard_command() -> (&'static str, &'static [&'static str]) {
     ("xclip", &["-selection", "clipboard", "-o"])
 }
 
+/// The daemon has no window of its own: without this one would flash up.
+fn hidden(exe: &str) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, NO_WINDOW);
+    cmd
+}
+
 fn clipboard() -> Result<String, String> {
     let (exe, args) = clipboard_command();
-    let out = Command::new(exe)
+    let out = hidden(exe)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -68,7 +79,7 @@ pub(super) fn wait_for_key(
 
 fn clear_clipboard() {
     if cfg!(windows) {
-        let _ = Command::new("powershell")
+        let _ = hidden("powershell")
             .args(["-NoProfile", "-Command", "Set-Clipboard -Value ' '"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -106,6 +117,16 @@ fn store_key(home: &Path, kind: &Kind, key: &str) -> Result<(), String> {
     {
         fs::write(&path, key).map_err(|e| format!("could not save the key: {e}"))
     }
+}
+
+/// For the button in the window: the key the user has just copied. It goes from the clipboard into its file and
+/// nowhere else.
+pub(super) fn key_from_clipboard(home: &Path) -> Result<(), String> {
+    let (kind, key) = (kinds::claude(), clipboard()?);
+    kind.valid(&key).map_err(|e| format!("No key in the clipboard: {e}. Copy it in the Claude Console first."))?;
+    store_key(home, kind, &key)?;
+    clear_clipboard();
+    Ok(())
 }
 
 /// The provider a command names (`openai`, `codex`, ...), or Claude when it names none, and the words after it.
@@ -291,7 +312,7 @@ fn change(
     Ok(done(&s.account(kind)))
 }
 
-fn budget(home: &Path, rest: &[String]) -> Result<String, String> {
+pub(super) fn budget(home: &Path, rest: &[String]) -> Result<String, String> {
     let (kind, rest) = pick(rest);
     let example = format!("budget {} 200", kind.id);
     let n = number(rest.first(), "budget", &example)?;
@@ -311,7 +332,7 @@ fn plan_value(home: &Path, rest: &[String]) -> Result<String, String> {
     s.save(home).map(|()| plan_line(&s))
 }
 
-fn spent(home: &Path, rest: &[String]) -> Result<String, String> {
+pub(super) fn spent(home: &Path, rest: &[String]) -> Result<String, String> {
     let (kind, rest) = pick(rest);
     let n = number(rest.first(), "spent", &format!("spent {} 12.50", kind.id))?;
     let set = |a: &mut Account| {

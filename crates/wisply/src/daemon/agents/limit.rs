@@ -240,6 +240,7 @@ mod tests {
             id: id.into(),
             sid: format!("sid-{id}"),
             ai: String::new(),
+            account: String::new(),
             name: "n".into(),
             dir: "d".into(),
             dir_short: "d".into(),

@@ -333,7 +333,7 @@ pub fn run(line: &Line, k: &Known, input: Receiver<String>) -> Result<(), Fail> 
 
 impl<'a> Run<'a> {
     fn open(line: &'a Line, k: &Known, peer: &mut Peer) -> Result<Run<'a>, Fail> {
-        let ai = ais::get(&k.ai)?;
+        let ai = ais::of_session(k)?;
         let mut run = Run {
             line,
             ai,

@@ -164,13 +164,20 @@ pub(super) fn claude_in(args: &[&str], dir: Option<&Path>) -> Result<String, Fai
 pub(super) fn claude_answer(
     args: &[&str],
     dir: &Path,
+    env: &[(String, String)],
     line: &str,
     wait: Duration,
     wanted: impl Fn(&Value) -> bool,
 ) -> Result<Value, Fail> {
     let failed = |e: String| Fail::new(format!("claude failed: {e}"));
     let mut cmd = Command::new(claude_exe());
-    clean(&mut cmd).args(args).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    clean(&mut cmd)
+        .args(args)
+        .envs(env.iter().cloned())
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     quiet(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| failed(e.to_string()))?;

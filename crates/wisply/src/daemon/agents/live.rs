@@ -154,7 +154,7 @@ impl Session {
         v["hidden"] = json!(self.own.hidden && !self.busy());
         // What only Claude Code has.
         let claude = self.row.ai.is_empty();
-        v["can"] = json!({"term": claude, "fork": claude, "ultra": claude, "under": claude});
+        v["can"] = json!({"term": claude && self.row.account != ais::CREDITS, "fork": claude, "ultra": claude, "under": claude});
         v
     }
 }
@@ -399,10 +399,11 @@ fn open(ask: &Ask, c: &Call) -> Result<String, Fail> {
     let under = c.val("under").filter(|u| !u.is_empty());
     let ai = match c.val("ai").filter(|a| !a.is_empty()) {
         Some(ai) => ais::get(ai)?,
-        None if under.is_some() => ais::get("")?,
+        None if under.is_some() => ais::get(&under.and_then(book::known).unwrap_or_default().account)?,
         None => ais::get(&ais::chosen())?,
     };
-    let (set, ai) = (ais::set_of(&ai.id), if ai.speaks == ais::Speaks::Claude { "" } else { &ai.id });
+    let (set, account) = (ais::set_of(&ai.id), ai.account());
+    let ai = if ai.speaks == ais::Speaks::Claude { "" } else { &ai.of };
     let (name, mut want) = (c.val("name").unwrap_or(""), wanted(c, ai)?);
     for (slot, usual) in [(&mut want.model, &set.model), (&mut want.effort, &set.effort), (&mut want.mode, &set.mode)] {
         if slot.is_empty() {
@@ -415,7 +416,7 @@ fn open(ask: &Ask, c: &Call) -> Result<String, Fail> {
         }
         // Kiro could not write files in a folder whose path ended with a separator.
         let dir: PathBuf = dir.components().collect();
-        return direct::open(ai, &dir, name, &want, text).map(|id| json!({"id": id}).to_string());
+        return direct::open(ai, account, &dir, name, &want, text).map(|id| json!({"id": id}).to_string());
     }
     let parent = match under {
         Some(id) => {
@@ -425,8 +426,9 @@ fn open(ask: &Ask, c: &Call) -> Result<String, Fail> {
         }
         None => None,
     };
-    let id = if direct::on(ask.home) && !direct::needs_screen(text) {
-        direct::open("", &dir, name, &want, text)?
+    // A background session of Claude Code only knows the main login.
+    let id = if !account.is_empty() || direct::on(ask.home) && !direct::needs_screen(text) {
+        direct::open("", account, &dir, name, &want, text)?
     } else {
         if text.chars().count() > PROMPT_MAX {
             return Err(Fail::new(format!("too long: {PROMPT_MAX} letters at most, put the rest in a file")));
@@ -446,7 +448,7 @@ fn fork(home: &Path, s: &Session) -> Result<String, Fail> {
     if !safe_id(&s.row.sid) || path_of(&s.row.sid).is_none() {
         return Err(Fail::new("nothing was said in this session yet"));
     }
-    if direct::on(home) {
+    if direct::on(home) || !s.row.account.is_empty() {
         return Ok(json!({"id": direct::fork(&s.row)}).to_string());
     }
     let now = direct::now_set(&s.row.id);
@@ -637,6 +639,7 @@ fn ai_term(id: &str, size: (i16, i16)) -> Option<Result<String, Fail>> {
         return Some(Ok(json!({"out": "", "to": 0, "id": id}).to_string()));
     }
     let open = |ai: ais::Ai| {
+        ai.ready()?;
         term::open_line(id, &ais::line(&ai, what)?, size, if what == "update" { &[][..] } else { &ai.env })
     };
     Some(ais::get(ai).and_then(open).map(|_| json!({"out": "", "to": 0, "id": id}).to_string()))
@@ -662,6 +665,12 @@ fn terminal(ask: &Ask, c: &Call, s: &str, id: &str) -> Result<String, Fail> {
                 if let Some(opened) = ai_term(id, size(c)) {
                     return opened;
                 }
+                if let Some(own) = direct::to_terminal(id) {
+                    let (flags, ai) = own?;
+                    let dir = book::get(id)?.dir;
+                    term::open_own(id, &flags, &dir, size(c), &ai.env)?;
+                    return Ok(json!({"out": "", "to": 0, "id": id}).to_string());
+                }
                 let new = if book::has(id) { direct::to_background(id)? } else { id.to_string() };
                 let id = new.as_str();
                 term::open(id, &dir(id)?, size(c), true).map(|_| json!({"out": "", "to": 0, "id": id}).to_string())
@@ -677,6 +686,7 @@ fn terminal(ask: &Ask, c: &Call, s: &str, id: &str) -> Result<String, Fail> {
                 return Ok("goes on".into());
             }
             if c.on("panel")
+                && book::known(id).is_none_or(|k| k.account.is_empty())
                 && let Ok(all) = sessions(&Crew::new())
                 && let Ok(s) = find(&all, id, "")
                 && s.waits == DIALOG
@@ -871,8 +881,10 @@ fn act(ask: &Ask) -> Result<String, Fail> {
         "setup" if safe_id(who) => return Ok(direct::now_set(who).to_string()),
         "commands" => {
             let (dir, fresh) = (folder(ask, &c)?, c.on("fresh"));
-            return match ais::id(c.val("ai").unwrap_or("")) {
-                "claude" => Ok(menu::commands(ask.home, &dir, fresh).to_string()),
+            let ai = ais::get(c.val("ai").unwrap_or(""))?;
+            return match ai.id.as_str() {
+                // What Claude offers is the same for every account.
+                _ if ai.speaks == ais::Speaks::Claude => Ok(menu::commands(ask.home, &dir, fresh).to_string()),
                 ai => menu::offered(ai, &dir, fresh).map(|v| v.to_string()),
             };
         }
@@ -1034,6 +1046,7 @@ mod tests {
             id: id.into(),
             sid: sid.into(),
             ai: String::new(),
+            account: String::new(),
             name: format!("name {id}"),
             dir: String::new(),
             dir_short: String::new(),

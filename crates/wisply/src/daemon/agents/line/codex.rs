@@ -7,8 +7,9 @@ use std::sync::mpsc::Receiver;
 use serde_json::{Value, json};
 use wisply_core::Fail;
 
+use super::super::ais::Ai;
 use super::super::book::{self, Known, NAME_MAX, label};
-use super::super::{ais, menu, secret};
+use super::super::{menu, secret};
 use super::rpc::{End, Event, Miss, Peer, START, Talk, UNKNOWN, answer_of, message_of, unfit};
 use super::{Line, WHY_MAX, files};
 
@@ -188,9 +189,8 @@ fn offer(models: &Value, skills: &Value) -> Value {
 }
 
 /// Asks a Codex of its own what it offers in this folder. No talk begins and nothing is paid for.
-pub fn look(dir: &Path) -> Result<Value, Fail> {
-    let ai = ais::get(ID)?;
-    let mut peer = Peer::start(&ai, dir, files("look-codex").1, None)?;
+pub fn look(ai: &Ai, dir: &Path) -> Result<Value, Fail> {
+    let mut peer = Peer::start(ai, dir, files(&format!("look-{}", ai.id)).1, None)?;
     if let Some(fix) = greet(&mut peer)? {
         return Err(unfit(&ai.name, fix));
     }
@@ -201,9 +201,8 @@ pub fn look(dir: &Path) -> Result<Value, Fail> {
 }
 
 /// How much of the plan is used. No talk begins and nothing is paid for.
-pub fn limits(dir: &Path) -> Result<Value, Fail> {
-    let ai = ais::get(ID)?;
-    let mut peer = Peer::start(&ai, dir, files("limits-codex").1, None)?;
+pub fn limits(ai: &Ai, dir: &Path) -> Result<Value, Fail> {
+    let mut peer = Peer::start(ai, dir, files(&format!("limits-{}", ai.id)).1, None)?;
     if let Some(fix) = greet(&mut peer)? {
         return Err(unfit(&ai.name, fix));
     }
@@ -481,7 +480,7 @@ impl Codex<'_> {
             return;
         }
         if method == "account/rateLimits/updated" {
-            return super::super::usage::codex_said(&p["rateLimits"]);
+            return super::super::usage::codex_said(self.whose(), &p["rateLimits"]);
         }
         if p["threadId"] != self.thread.as_str() {
             let (item, id) = (&p["item"], text(&p["item"]["id"]));
@@ -571,13 +570,17 @@ impl Codex<'_> {
         }
     }
 
+    fn whose(&self) -> &str {
+        if self.k.account.is_empty() { ID } else { &self.k.account }
+    }
+
     /// Keeps what it offers for the next session.
     fn offers(&mut self, got: impl FnOnce(&mut Self)) {
         got(self);
         if self.models.is_null() || self.skills.is_null() {
             return;
         }
-        let _ = menu::keep(ID, &offer(&self.models, &self.skills));
+        let _ = menu::keep(self.whose(), &offer(&self.models, &self.skills));
     }
 
     fn started(&mut self, item: &Value) {

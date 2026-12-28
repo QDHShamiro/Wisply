@@ -24,6 +24,7 @@ use super::transcript::{claude_home, path_of};
 use super::{ais, menu};
 use crate::call::text::random_hex;
 use crate::codemode::shell::kill_tree;
+use crate::credits::purse;
 use crate::daemon::claude::claude_out;
 use crate::daemon::config;
 use crate::daemon::local::sys;
@@ -63,19 +64,25 @@ fn line_of(id: &str) -> Option<Arc<Line>> {
 }
 
 /// A line of Claude that can answer something beside its work.
-fn ear() -> Option<Arc<Line>> {
+fn ear(account: &str) -> Option<Arc<Line>> {
     let lines: Vec<_> = held(&LINES).iter().map(|(id, l)| (id.clone(), l.clone())).collect();
-    let claude = |id: &str| known(id).is_none_or(|k| k.ai.is_empty());
+    let claude = |id: &str| known(id).map_or(account.is_empty(), |k| k.ai.is_empty() && k.account == account);
     lines.into_iter().find(|(id, l)| l.open_ear() && claude(id)).map(|(_, l)| l)
 }
 
-pub fn peeks() -> bool {
-    ear().is_some()
+pub fn peeks(account: &str) -> bool {
+    ear(account).is_some()
 }
 
 /// Asks a Claude that runs anyway. Nothing when none does.
-pub fn peek(request: &Value, wait: Duration) -> Option<Result<Value, Fail>> {
-    ear().map(|l| l.peek(request, wait))
+pub fn peek(account: &str, request: &Value, wait: Duration) -> Option<Result<Value, Fail>> {
+    ear(account).map(|l| l.peek(request, wait))
+}
+
+/// If a process runs with this account.
+pub fn uses(account: &str) -> bool {
+    let lines: Vec<_> = held(&LINES).iter().filter(|(_, l)| !l.over()).map(|(id, _)| id.clone()).collect();
+    lines.iter().any(|id| known(id).is_some_and(|k| k.account == account))
 }
 
 /// The lines of the other AIs.
@@ -241,10 +248,16 @@ pub fn begin(id: &str, ended: impl Fn(u32) -> bool) -> Result<Start, Fail> {
     Ok(Start { flags: flags(&k, talked), dir: PathBuf::from(&k.dir) })
 }
 
-/// A new session: its id, at once. The AI, "" for Claude, starts behind it.
-pub fn open(ai: &str, dir: &Path, name: &str, want: &Want, text: &str) -> Result<String, Fail> {
+/// A new session: its id, at once. The AI, "" for Claude, starts behind it, with the account, "" for the main login.
+pub fn open(ai: &str, account: &str, dir: &Path, name: &str, want: &Want, text: &str) -> Result<String, Fail> {
     let sid = uuid();
-    let known = Known { sid, name: label(name, NAME_MAX), ai: ai.to_string(), ..known_as(dir, want) };
+    let known = Known {
+        sid,
+        name: label(name, NAME_MAX),
+        ai: ai.to_string(),
+        account: account.to_string(),
+        ..known_as(dir, want)
+    };
     let id = add(known);
     line(&id);
     if !text.is_empty() {
@@ -272,6 +285,7 @@ pub fn fork(row: &Row) -> String {
     let name = format!("{} (branch)", row.name.trim_end_matches(" (branch)"));
     add(Known {
         sid: uuid(),
+        account: known(&row.id).map(|k| k.account).unwrap_or_default(),
         more: known(&row.id).map_or_else(|| setup::other_flags(&row.id), |k| k.more),
         from: row.sid.clone(),
         name: label(&name, NAME_MAX),
@@ -348,6 +362,9 @@ pub fn say(id: &str, text: &str) -> Result<(), Fail> {
     if clears(text) {
         afresh(id);
         return Ok(());
+    }
+    if k.account == ais::CREDITS {
+        purse::open(&wisply_proto::home()).map_err(Fail::new)?;
     }
     let l = line(id);
     l.say(text)?;
@@ -534,12 +551,10 @@ pub fn needs_screen(text: &str) -> bool {
     text.trim_start().starts_with('!') || command.is_some_and(|c| c != "rename" && menu::on_screen(c))
 }
 
-/// Moves a resting session to a background one of Claude Code, which has a terminal: its id there.
+/// Ends the process of a resting session, so that another one can go on with the talk.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn to_background(id: &str) -> Result<String, Fail> {
-    let k = get(id)?;
-    only_claude(&k.ai)?;
-    if going(id).map_or_else(|| leftover(&k).is_some(), |l| l.busy()) {
+fn hand_over(id: &str, k: &Known) -> Result<(), Fail> {
+    if going(id).map_or_else(|| leftover(k).is_some(), |l| l.busy()) {
         return Err(Fail::new("Claude still works: the terminal opens once it is done or stopped"));
     }
     if let Some(l) = line_of(id) {
@@ -552,6 +567,35 @@ pub fn to_background(id: &str) -> Result<String, Fail> {
             l.cut();
         }
     }
+    Ok(())
+}
+
+/// The screen of Claude Code for a session with an account of its own: the flags it starts with and the account. The
+/// background sessions of Claude Code only know the main login, so this one ends with its terminal.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn to_terminal(id: &str) -> Option<Result<(Vec<String>, ais::Ai), Fail>> {
+    let k = known(id).filter(|k| k.ai.is_empty() && !k.account.is_empty())?;
+    if k.account == ais::CREDITS {
+        return Some(Err(Fail::new("The credits do not pay for Claude Code in a terminal, only for the chat here.")));
+    }
+    let ready = || {
+        let ai = ais::of_session(&k)?;
+        ai.ready()?;
+        hand_over(id, &k)?;
+        Ok((flags(&k, talked(&k.sid)), ai))
+    };
+    Some(ready())
+}
+
+/// Moves a resting session to a background one of Claude Code, which has a terminal: its id there.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn to_background(id: &str) -> Result<String, Fail> {
+    let k = get(id)?;
+    only_claude(&k.ai)?;
+    if !k.account.is_empty() {
+        return Err(Fail::new("Only a session with the main login can move to the background."));
+    }
+    hand_over(id, &k)?;
     let talked = talked(&k.sid);
     let want = Want { model: &k.model, effort: &k.effort, mode: &k.mode, ultra: if k.ultra { "on" } else { "" } };
     let mut more: Vec<&str> = match (talked, k.from.as_str()) {
@@ -620,6 +664,9 @@ fn row(id: &str, k: &Known, line: Option<&Line>, other: Option<&Holder>) -> Valu
     }
     if let Some(pid) = line.map(Line::pid).filter(|p| *p > 0) {
         v["pid"] = json!(pid);
+    }
+    if !k.account.is_empty() {
+        v["account"] = json!(k.account);
     }
     // Claude's talk says these itself.
     if !k.ai.is_empty() {
