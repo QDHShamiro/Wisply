@@ -287,7 +287,8 @@
 .ses-hear[data-state="hear"] { color: var(--text); }
 .ses-hear[data-state="hear"] i { background: var(--bad); animation: ses-hear 1.4s ease-in-out infinite; }
 .ses-hear:is([data-state="note"], [data-state="offer"], [data-state="load"]) i { display: none; }
-.ses-hear[data-state="offer"] { flex-wrap: wrap; color: var(--text); }
+.ses-hear[data-state="offer"] { color: var(--text); }
+.ses-hear button { flex: none; }
 .ses-hear progress { flex: 1; min-width: 80px; max-width: 220px; }
 @keyframes ses-hear { 50% { opacity: 0.35; transform: scale(0.75); } }
 @media (prefers-reduced-motion: reduce) { .ses-hear i { animation: none !important; } }
