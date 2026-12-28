@@ -5,9 +5,10 @@ import { enter } from "./motion";
 import { T } from "./text";
 import { play, SOUNDS, type SoundName } from "./sounds";
 import { tips } from "./tips";
-import { type Colored, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
+import { type Colored, firstOf, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
 import { drafts } from "./views/session-drafts";
 import { agentsDo, agentsGet, type Session, type Sessions } from "./views/session-data";
+import { PINNED, pinButton, pins } from "./views/session-pins";
 import { nameOf, SEEN, seen, session } from "./views/sessions";
 import { markup } from "./views/shot";
 
@@ -44,7 +45,7 @@ const wasRead = (s: Session) => s.since <= (read.get(s.id) ?? 0);
 /** When the user looked at the end of a session, here or in the window of Wisply. */
 const looked = new Map<string, { since: number; at: number }>();
 const lookedAt = (s: Session): number | null => (seen.has(s) ? Math.max(s.since, (looked.get(s.id)?.since === s.since && looked.get(s.id)?.at) || 0) : null);
-const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt, (s) => drafts.has(s.id));
+const rowsNow = () => rowsOf(data.rows, data.now, set, lookedAt, (s) => drafts.has(s.id), pins.at);
 /** Remembers since when what is over was looked at. What was so at the start is old news. */
 function noteLooked(now: number): void {
   for (const s of data.rows) if (toneOf(s) !== "works" && seen.has(s) && looked.get(s.id)?.since !== s.since) looked.set(s.id, { since: s.since, at: now });
@@ -183,7 +184,7 @@ function usage(): HTMLElement[] {
   );
 }
 
-function line({ s, tone, read }: Row): HTMLElement {
+function line({ s, tone, read, pin }: Row): HTMLElement {
   const more = [set.folder ? s.dir_short : "", set.last ? s.last_line : ""].filter(Boolean).join(" · ");
   const since = set.time && tone !== "works" ? T.sessions.since(data.now - s.since) : "";
   const el = h(
@@ -195,16 +196,17 @@ function line({ s, tone, read }: Row): HTMLElement {
     more ? h("small", { class: "ellipsis more" }, more) : null,
   );
   el.addEventListener("animationend", () => lit.delete(s.id));
-  return el;
+  return h("div", { class: pin ? "ov-item pinned" : "ov-item" }, el, pinButton(s, drawList));
 }
 
 let drawn = "";
 function drawList(): void {
   if (page !== "list") return;
   const rows = rowsNow();
-  const shown = all ? rows : rows.slice(0, set.rows);
+  const shown = all ? rows : firstOf(rows, set.rows);
+  const more = rows.length - firstOf(rows, set.rows).length;
   const parts = usage();
-  const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, r.read, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
+  const state = JSON.stringify([shown.map((r) => [r.s.id, nameOf(r.s), r.tone, r.read, r.pin, T.sessions.since(data.now - r.s.since), r.s.last_line, r.s.dir_short]), rows.length, all, parts.map((p) => p.outerHTML), set, failed, data.now > 0, [...lit]]);
   if (state === drawn) return;
   drawn = state;
   const held = (document.activeElement as HTMLElement | null)?.dataset.id;
@@ -218,7 +220,7 @@ function drawList(): void {
       { class: "ov-list" },
       ...shown.map(line),
       rows.length && !failed ? null : h("p", { class: failed ? "ov-none bad" : "ov-none", role: "status" }, none),
-      rows.length > set.rows ? h("button", { type: "button", class: "ov-more", onclick: () => ((all = !all), drawList()) }, all ? W.less : W.more(rows.length - shown.length)) : null,
+      more ? h("button", { type: "button", class: "ov-more", onclick: () => ((all = !all), drawList()) }, all ? W.less : W.more(more)) : null,
     ),
   );
   if (held) card.querySelector<HTMLElement>(`[data-id="${CSS.escape(held)}"]`)?.focus();
@@ -281,7 +283,7 @@ const look = (): Promise<void> => (asking ??= pull().finally(() => (asking = nul
 async function pull(): Promise<void> {
   const without = set.noUsage.filter((id) => !id.includes("/")).map((id) => `-${id}`);
   try {
-    const got = await agentsGet<Sessions>("sessions", ...(set.usage ? [`--usage=${["all", ...without].join(",")}`] : []));
+    const got = await agentsGet<Sessions>("sessions", ...(set.usage ? [`--usage=${["all", ...without].join(",")}`] : []), ...pins.args());
     if (got.partial) got.rows = [...got.rows, ...data.rows.filter((r) => !got.rows.some((n) => n.id === r.id))];
     if (got.plans) got.plans = whole(got.plans, knownLimits(), got.now);
     data = got;
@@ -422,6 +424,8 @@ window.addEventListener("storage", (e) => {
     seen.join();
     noteLooked(before ? Date.now() / 1000 : 0);
   }
+  // Pinned in the big window: an old one is not in the list yet.
+  if (e.key === PINNED) void look();
   dress();
   drawList();
 });

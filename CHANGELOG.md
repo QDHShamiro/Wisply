@@ -18,9 +18,15 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Several accounts of one AI program (Claude Code, Codex, Gemini, Copilot, Qwen, Cursor): "Add account" on the page of
   the AI programs, then sign in there. Each account keeps a login of its own, you choose it for a new session, and the
   usage shows every account. Antigravity, Kiro and OpenCode only know one login per PC.
+- Sessions can be pinned: a pin next to the name, in the overlay and in the list of the window. Pinned ones stay on top
+  in both, however long ago you last wrote there.
+- "My message" at the bottom of a chat brings you back to the last message you sent, and every further click to the one
+  before. It shows up once your message is out of sight.
 
 ### Changed
 
+- With "Agents too" off, the overlay no longer shows an agent that asks while its session still works: that one answers it.
+  If the session is over, the agent still shows.
 - The sessions look calmer and move: rows glide to their new place, new words of an answer fade in, the bars of your plans
   fill up, and the mark of the tabs slides. Nothing moves for a key press, in a hidden window or if Windows shows no
   animations.

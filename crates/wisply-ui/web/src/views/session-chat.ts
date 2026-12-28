@@ -7,6 +7,8 @@ import { chip, nameOf, split } from "./session-files";
 import { isPicture, load, photo, picturesIn, whenSeen } from "./session-pics";
 
 const NEAR_END = 80;
+/** So far below the top edge a message of the user lands when the talk jumps to it. */
+const LAND = 12;
 /** More new lines than that at once is catching up, not something to watch. */
 const ENTER_MAX = 6;
 const SEND_MS = 260;
@@ -128,7 +130,7 @@ const STOPPED = "Stopped";
 const KEEP_MS = 1500;
 const tell = (s: Sending, text: string) => s.el.querySelector("small")?.replaceChildren(text);
 
-export function talk(onOlder: () => void, from: () => { sid: string; dir: string }, back: (text: string) => Promise<unknown> | null, line: HTMLElement, W: Words = T.sessions) {
+export function talk(onOlder: () => Promise<void>, from: () => { sid: string; dir: string }, back: (text: string) => Promise<unknown> | null, line: HTMLElement, W: Words = T.sessions) {
   let items: Item[] = [];
   let group: Group | null = null;
   let tools = new Map<string, Tool>();
@@ -138,7 +140,7 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
   /** Files whose picture stands above already, since the last message to Claude. */
   let pictured = new Set<string>();
   let open = { commands: stepsOn("commands"), thoughts: stepsOn("thoughts") };
-  const older = h("button", { type: "button", class: "ses-older", hidden: true, onclick: () => onOlder() }, W.older);
+  const older = h("button", { type: "button", class: "ses-older", hidden: true, onclick: () => void onOlder() }, W.older);
   const log = h("div", { class: "ses-log" });
   const wait = h("div", { class: "ses-wait" });
   const words = h("div", { class: "md" });
@@ -150,7 +152,8 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
   let gone = 0;
   const inner = h("div", { class: "ses-in" }, older, log, now, wait, line);
   const down = h("button", { type: "button", class: "ses-down", hidden: true, onclick: () => toEnd() }, W.toEnd);
-  const el = h("div", { class: "ses-talk", tabindex: "0", role: "log", "aria-label": W.talk }, inner, down);
+  const up = h("button", { type: "button", class: "ses-up", title: W.toMineHelp, hidden: true, onclick: () => void toMine() }, W.toMine) as HTMLButtonElement;
+  const el = h("div", { class: "ses-talk", tabindex: "0", role: "log", "aria-label": W.talk }, inner, h("div", { class: "ses-jumps" }, up, down));
 
   const atEnd = () => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
   let stick = true;
@@ -161,6 +164,37 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
     el.scrollTop = el.scrollHeight;
     top = el.scrollTop;
   };
+  const mine = () => [...inner.querySelectorAll<HTMLElement>(".ses-you")];
+  const off = (m: HTMLElement) => m.getBoundingClientRect().top - el.getBoundingClientRect().top - LAND;
+  const above = (m: HTMLElement) => off(m) < -2;
+  /** At the end the way up is there once the last message is out of sight, further up as long as there is one before. */
+  const jumps = () => {
+    if (!el.clientHeight) return;
+    down.hidden = stick;
+    const all = mine();
+    const last = stick && all.at(-1);
+    const hide = last ? !above(last) : !(all.length && above(all[0])) && older.hidden;
+    if (up.hidden === hide) return;
+    up.hidden = hide;
+    if (stick) toEnd();
+  };
+  /** To the last message of the user above what can be seen, also when it is not loaded yet. */
+  const toMine = async () => {
+    up.disabled = true;
+    let to = mine().filter(above).at(-1);
+    while (!to && !older.hidden) {
+      const had = items.length;
+      await onOlder();
+      if (items.length === had) break;
+      to = mine().filter(above).at(-1);
+    }
+    up.disabled = false;
+    if (!to) return;
+    stick = false;
+    el.scrollTop += off(to);
+    top = el.scrollTop;
+    jumps();
+  };
   const onScroll = () => {
     if (!el.clientHeight) return;
     // A column that is dragged or a picture that loads moves the talk too, that is not the user on the way up.
@@ -168,12 +202,15 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
     stick = atEnd() || (stick && (el.scrollTop >= top || size !== was));
     was = size;
     top = el.scrollTop;
-    down.hidden = stick;
     if (stick && !atEnd()) toEnd();
+    jumps();
   };
   el.addEventListener("scroll", onScroll, { passive: true });
   // Pictures come later than their message, and the input below grows with files.
-  const sized = new ResizeObserver(() => stick && toEnd());
+  const sized = new ResizeObserver(() => {
+    if (stick) toEnd();
+    jumps();
+  });
   for (const box of [el, inner]) sized.observe(box);
 
   const same = (path: string) => path.replaceAll("\\", "/").toLowerCase();
@@ -383,10 +420,10 @@ export function talk(onOlder: () => void, from: () => { sid: string; dir: string
     },
     goTo({ block, past, top: was }: Place) {
       stick = false;
-      down.hidden = false;
       const at = log.children[block];
       el.scrollTop = at ? el.scrollTop + at.getBoundingClientRect().top - el.getBoundingClientRect().top + past : was;
       top = el.scrollTop;
+      jumps();
     },
     stepsOpen: () => open.commands && open.thoughts,
     /** Shows every step Claude took in this talk, or only what it wrote. */

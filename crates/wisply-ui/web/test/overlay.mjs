@@ -32,7 +32,21 @@ assert.deepEqual(ids(), ["helper-asks", "ask", "limit", "work", "done", "seen-ju
 assert.ok(!ids({ stay: 0 }).includes("seen-just-now"));
 assert.ok(m.rowsOf(all, now, { ...m.BASIC, stay: 0 }, looked, (s) => s.id === "seen-just-now").some((r) => r.s.id === "seen-just-now"), "with typed text it stays");
 assert.deepEqual(ids({ works: false, done: false }), ["helper-asks", "ask"]);
+{
+  const list = ["work", "old", "seen", "hidden", "empty", "helper"].filter((id) => all.some((s) => s.id === id));
+  const rows = m.rowsOf(all, now, { ...m.BASIC, works: false, done: false }, looked, undefined, (s) => list.indexOf(s.id));
+  const shown = list.filter((id) => !all.find((s) => s.id === id).hidden);
+  assert.deepEqual(rows.map((r) => r.s.id), ["helper-asks", "ask", ...shown], "pinned ones stand below who asks, in the order they were pinned");
+  assert.deepEqual(m.firstOf(rows, 1).map((r) => r.s.id), ["helper-asks", ...shown], "and are never cut off");
+}
 assert.ok(ids({ agents: true }).includes("helper"));
+{
+  const asks = (parent, change = {}) => m.rowsOf([...parent, row("a", "waiting", { agent: true, parent: "p", waits: "permission" })], now, { ...m.BASIC, ...change }, looked).some((r) => r.s.id === "a");
+  assert.ok(!asks([row("p", "running")]), "a session that works answers its agent itself");
+  assert.ok(!asks([row("p", "waiting", { waits: "permission" })]), "and goes on once the user answered it");
+  assert.ok(asks([row("p", "running")], { agents: true }));
+  assert.ok(asks([row("p", "done")]) && asks([]), "nobody else answers it");
+}
 
 assert.deepEqual(m.rowsOf(all, now, m.BASIC, looked).filter((r) => r.read).map((r) => r.s.id), ["seen-just-now"]);
 assert.equal(m.settingsOf('{"doneSound":"horn","askSound":"none"}').doneSound + m.settingsOf('{"askSound":"none"}').askSound, "chimenone");
