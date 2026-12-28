@@ -157,6 +157,16 @@ impl Auth {
         Some(code)
     }
 
+    /// A code for one more phone, "phone", "phone 2" and so on. The last one nobody used stops working.
+    pub fn next_code(&self, now: Instant) -> Option<String> {
+        let taken: Vec<String> = self.list().into_iter().map(|d| d.name).collect();
+        let name = (1..)
+            .map(|n| if n == 1 { "phone".to_string() } else { format!("phone {n}") })
+            .find(|name| !taken.iter().any(|t| t.eq_ignore_ascii_case(name)))?;
+        self.codes.lock().unwrap_or_else(PoisonError::into_inner).retain(|_, (_, wanted)| *wanted != name);
+        self.new_code(&name, now)
+    }
+
     pub fn redeem(
         &self,
         code: &str,
@@ -210,6 +220,19 @@ mod tests {
         let home = std::env::temp_dir().join(format!("wisply-agents-auth-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         (Auth::new(&home), home)
+    }
+
+    #[test]
+    fn the_next_phone_has_a_name_of_its_own_and_one_open_code() {
+        let (a, home) = auth("next");
+        let now = Instant::now();
+        let codes: Vec<String> = (0..CODES_MAX + 2).map(|_| a.next_code(now).unwrap()).collect();
+        assert_eq!(a.redeem(&codes[0], "", "1.1.1.1", now, 5), Err(PairError::Rejected));
+        assert_eq!(a.redeem(codes.last().unwrap(), "", "1.1.1.1", now, 5).unwrap().1, "phone");
+        let second = a.next_code(now).unwrap();
+        assert_eq!(a.redeem(&second, "", "1.1.1.1", now, 5).unwrap().1, "phone 2");
+        assert_eq!(a.list().len(), 2, "the first phone stays in");
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

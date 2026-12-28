@@ -1,14 +1,14 @@
+import { isFar } from "./api";
 import { h, icon, mount } from "./dom";
 import { T } from "./text";
-import { TOKEN_KEY, pair } from "./views/agent-data";
-import type { Extras } from "./views/agent-detail";
-import { agents } from "./views/agents";
+import { TOKEN_KEY, pair, paired } from "./views/agent-data";
 import { asks } from "./views/phone-asks";
-import { files, sender } from "./views/phone-files";
-import { joined } from "./views/phone-logic";
+import { files } from "./views/phone-files";
+import { startOf } from "./views/phone-logic";
+import { get, keep, live } from "./views/phone-net";
 import { screen } from "./views/phone-screen";
-import { starter } from "./views/phone-start";
-import { aloud, mic } from "./views/phone-voice";
+import { mic } from "./views/phone-voice";
+import { sessions } from "./views/sessions";
 
 const view = document.getElementById("view")!;
 const TABS = ["agents", "asks", "screen", "files"] as const;
@@ -32,16 +32,13 @@ function gate(failed: boolean): void {
   );
 }
 
-const extras: Extras = (input, note, text) => {
-  const add = (path: string) => (input.value = joined(input.value, path));
-  return [mic(input, note), sender(T.phone.files.attach, () => "", note, add), aloud(text)].filter((el) => el !== null);
-};
+const folders = async () => ((await get<{ dir: string }[]>("/v1/projects")) ?? []).map((p) => p.dir);
 
 async function start(): Promise<void> {
-  const code = new URLSearchParams(location.hash.slice(1)).get("pair");
+  const { code, session, tab } = startOf(location.hash);
   if (code) {
-    history.replaceState(null, "", location.pathname);
-    if (!(await pair(code))) return gate(true);
+    history.replaceState(null, "", `${location.pathname}${session ? `#/agents/${session}` : ""}`);
+    if (!(await paired()) && !(await pair(code))) return gate(true);
   }
   if (!localStorage.getItem(TOKEN_KEY)) return gate(false);
 
@@ -52,10 +49,11 @@ async function start(): Promise<void> {
     badge.hidden = !n;
     document.title = n ? `(${n}) Wisply` : "Wisply";
   };
-  const sessions = h("div", {});
+  isFar({ call: live, folders, mic, keep });
+  const chats = h("div", { class: "ph-chats" });
   const remote = screen();
   const shelf = files();
-  const pages: Record<Tab, { el: HTMLElement; show?: (on: boolean) => void }> = { agents: { el: sessions }, asks: { el: asks(count) }, screen: remote, files: shelf };
+  const pages: Record<Tab, { el: HTMLElement; show?: (on: boolean) => void }> = { agents: { el: chats }, asks: { el: asks(count) }, screen: remote, files: shelf };
   const buttons = new Map<Tab, HTMLElement>();
   const go = (tab: Tab) => {
     for (const t of TABS) {
@@ -64,15 +62,13 @@ async function start(): Promise<void> {
       buttons.get(t)!.classList.toggle("on", t === tab);
       buttons.get(t)!.setAttribute("aria-current", t === tab ? "page" : "false");
     }
-    history.replaceState(null, "", `${location.pathname}#${tab}`);
     view.scrollTop = 0;
   };
   for (const t of TABS) buttons.set(t, h("button", { type: "button", onclick: () => go(t) }, icon(t) as unknown as Node, h("span", {}, T.phone.tabs[t]), t === "asks" ? badge : null));
   mount(view, ...TABS.map((t) => pages[t].el));
   document.body.append(h("nav", { class: "ph-tabs" }, ...buttons.values()));
-  const wanted = location.hash.slice(1) as Tab;
-  go(TABS.includes(wanted) ? wanted : "agents");
-  await agents(sessions, undefined, extras, starter());
+  go(TABS.find((t) => t === tab) ?? "agents");
+  await sessions(chats, session);
 }
 
 void start();

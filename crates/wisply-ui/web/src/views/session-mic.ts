@@ -1,3 +1,4 @@
+import { far } from "../api";
 import { h, icon, mount } from "../dom";
 import { T } from "../text";
 import { agentsDo, agentsGet } from "./session-data";
@@ -19,7 +20,7 @@ export function mic(area: HTMLTextAreaElement, o: Options) {
 
   const line = h("div", { class: "ses-hear", role: "status", hidden: true });
   const button = h("button", { type: "button", class: "ses-plus ses-mic", title: W.help, "aria-label": W.name, "aria-pressed": "false", onclick: () => (talk ? end() : void start()) }, icon("mic"));
-  button.hidden = !navigator.userAgent.includes("Windows");
+  button.hidden = !!far() || !navigator.userAgent.includes("Windows");
 
   const tell = (state: string, text = "") => {
     clearTimeout(fading);

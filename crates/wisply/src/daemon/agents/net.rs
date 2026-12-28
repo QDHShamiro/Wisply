@@ -164,7 +164,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// Files and recordings, and only from a paired phone.
 fn body_max(api: &Api, method: &str, target: &str, auth: Option<&str>) -> Result<usize, u16> {
     let path = target.split('?').next().unwrap_or("");
-    if method != "POST" || !["/v1/files", "/v1/speech"].contains(&path) {
+    if method != "POST" || !["/v1/files", "/v1/speech", "/v1/live"].contains(&path) {
         return Ok(BODY_MAX);
     }
     if api.auth.known(auth) { Ok(PART_MAX) } else { Err(401) }

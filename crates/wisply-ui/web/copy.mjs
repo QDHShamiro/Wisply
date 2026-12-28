@@ -9,6 +9,6 @@ if (process.argv[2] === "clean") {
   copyFileSync("node_modules/@xterm/xterm/css/xterm.css", "dist/xterm.css");
   mkdirSync("dist/phone", { recursive: true });
   copyFileSync("static/phone.html", "dist/phone/phone.html");
-  writeFileSync("dist/phone/phone.css", [...STYLES, "phone.css"].map((f) => readFileSync(`static/${f}`, "utf8")).join(""));
+  writeFileSync("dist/phone/phone.css", [...STYLES, "list.css", "look.css", "sessions.css", "motion.css", "phone.css"].map((f) => readFileSync(`static/${f}`, "utf8")).join(""));
   copyFileSync("static/icon.svg", "dist/phone/icon.svg");
 }

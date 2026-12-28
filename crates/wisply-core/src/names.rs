@@ -47,6 +47,7 @@ const SYSTEM: &[&str] = &[
     "headless",
     "agents",
     "mobile",
+    "remote",
     "notify",
     "fallback",
     "local-url",
@@ -57,8 +58,9 @@ const MEMORY: &[&str] = &[
     "remember", "recall", "forget", "pins", "group", "todo", "bug", "list", "memory", "hook", "wiki", "code",
     "pyramid", "example", "heard",
 ];
-const MEMORY_LANE: &[&str] =
-    &["suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "notify", "fallback", "graph"];
+const MEMORY_LANE: &[&str] = &[
+    "suggest", "tokens", "grep", "squeeze", "board", "pc", "agents", "mobile", "remote", "notify", "fallback", "graph",
+];
 const HOOK_LANE: &[&str] = &["suggest", "hook"];
 pub const SHARED: &[&str] = &["snap", "click", "type", "press", "shot", "scroll", "hover", "drag"];
 pub const APP_ONLY: &[&str] = &["windows", "focus", "clip", "launch"];
@@ -278,7 +280,7 @@ mod tests {
                     ext-reload fallback fetch fill focus forget forward frames go graph grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
-                    read recall record refactor reload remember \
+                    read recall record refactor reload remember remote \
                     reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
                     status statusline stop storage tab table tabs test text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";

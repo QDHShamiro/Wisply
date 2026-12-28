@@ -7,6 +7,7 @@ use wisply_core::Fail;
 use super::auth::{Auth, PairError, Verdict};
 use super::board::safe_id;
 use super::extra;
+use super::far;
 use super::files;
 use super::model::{Row, Status};
 use super::plan;
@@ -64,6 +65,10 @@ pub trait Backend: Send + Sync {
     fn received(&self, _: &Path) {}
     fn speech(&self, _: &Path, _: Option<&str>) -> Result<String, Fail> {
         Err(Fail::new("no speech-to-text here"))
+    }
+    /// A command of the window about its sessions, with its exit code and what it says.
+    fn live(&self, _: &[String], _: Option<&str>) -> (i32, String) {
+        (1, "err: no sessions here".into())
     }
 }
 
@@ -148,6 +153,7 @@ impl Api {
                 .or_else(|| plan::route(self, m, p, query, body))
                 .or_else(|| files::route(self, m, p, query, body))
                 .or_else(|| speech::route(self, m, p, query, body))
+                .or_else(|| far::route(self, m, p, query, body))
                 .unwrap_or_else(|| fail(404, "not found")),
         }
     }
@@ -268,6 +274,11 @@ pub mod fake {
         fn reply(&self, row: &Row, text: &str) -> Result<(), Fail> {
             self.calls.lock().unwrap().push(format!("reply {} {text}", row.id));
             Ok(())
+        }
+
+        fn live(&self, argv: &[String], body: Option<&str>) -> (i32, String) {
+            self.calls.lock().unwrap().push(format!("live {} {}", argv.join(" "), body.unwrap_or("-")));
+            (0, json!({"id": "aa11", "text": "ghp_abcdefghijklmnopqrstuvwxyz0123456789"}).to_string())
         }
 
         fn stop(&self, row: &Row) -> Result<(), Fail> {

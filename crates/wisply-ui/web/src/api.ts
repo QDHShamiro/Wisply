@@ -21,7 +21,21 @@ window.lt = {
   },
 };
 
+/** What a phone brings along instead of the window around the page. */
+export type Far = {
+  call: (argv: string[], body?: string) => Promise<Done>;
+  /** The folders a new session can start in. */
+  folders: () => Promise<string[]>;
+  mic: (field: HTMLTextAreaElement, note: HTMLElement) => HTMLElement;
+  /** Puts a file on the PC and says where it lies, "" when it is small enough to go along with the command. */
+  keep: (file: File) => Promise<string>;
+};
+let phone: Far | null = null;
+export const far = (): Far | null => phone;
+export const isFar = (f: Far): void => void (phone = f);
+
 export function call(argv: string[], body?: string): Promise<Done> {
+  if (phone) return phone.call(argv, body);
   const id = next++;
   return new Promise((resolve) => {
     waiting.set(id, resolve);

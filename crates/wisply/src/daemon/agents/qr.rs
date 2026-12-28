@@ -1,7 +1,10 @@
 use std::fs;
+use std::io::Cursor;
 use std::path::Path;
 
-use image::{GrayImage, Luma};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use image::{GrayImage, ImageFormat, Luma};
 use qrcode::render::unicode::Dense1x2;
 use qrcode::{Color, QrCode};
 
@@ -27,17 +30,28 @@ pub fn terminal(data: &str) -> Option<String> {
     Some(code.render::<Dense1x2>().quiet_zone(true).build())
 }
 
-pub fn png(data: &str, dir: &Path) -> Option<std::path::PathBuf> {
+fn picture(data: &str) -> Option<GrayImage> {
     let code = QrCode::new(data.as_bytes()).ok()?;
     let width = code.width() as u32;
     let size = (width + QUIET * 2) * SCALE;
     let colors = code.to_colors();
-    let img = GrayImage::from_fn(size, size, |x, y| {
+    Some(GrayImage::from_fn(size, size, |x, y| {
         let (mx, my) = (x / SCALE, y / SCALE);
         let inside = mx >= QUIET && my >= QUIET && mx < width + QUIET && my < width + QUIET;
         let dark = inside && colors[((my - QUIET) * width + (mx - QUIET)) as usize] == Color::Dark;
         Luma([if dark { 0 } else { 255 }])
-    });
+    }))
+}
+
+/// The picture as an address a page can show, without a file.
+pub fn data_url(data: &str) -> Option<String> {
+    let mut png = Cursor::new(Vec::new());
+    picture(data)?.write_to(&mut png, ImageFormat::Png).ok()?;
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(png.into_inner())))
+}
+
+pub fn png(data: &str, dir: &Path) -> Option<std::path::PathBuf> {
+    let img = picture(data)?;
     fs::create_dir_all(dir).ok()?;
     let path = dir.join(FILE);
     img.save(&path).ok()?;
@@ -53,6 +67,13 @@ mod tests {
         let link = pair_link("http://100.64.1.2:47841", "ab12");
         assert_eq!(link, "wisply://pair?u=http%3A%2F%2F100.64.1.2%3A47841&c=ab12");
         assert!(!link[8..].contains("//"));
+    }
+
+    #[test]
+    fn a_page_gets_the_picture_in_its_address() {
+        let url = data_url("http://127.0.0.1:47841/#pair=ab12&s=aa11").unwrap();
+        let png = STANDARD.decode(url.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+        assert!(image::load_from_memory(&png).unwrap().width() > 200);
     }
 
     #[test]

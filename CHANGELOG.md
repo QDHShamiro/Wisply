@@ -9,6 +9,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Added
 
+- Wisply Remote: "Remote" above a session, or `wisply remote`, shows a QR code that opens this session on your phone. There
+  it is the same live chat as on the PC, for all sessions and every AI program: write while it works, stop it, answer
+  questions, change the model, start new sessions. Terminal, accounts and keys stay on the PC.
 - The chat in the overlay has a camera button. It takes a picture of the screen without the card, you draw on it (pen,
   arrow, box, text, or keep only a part), and Enter puts it into the chat.
 - Text you typed but did not send stays when the window or the overlay restarts, for each session, for an answer in your

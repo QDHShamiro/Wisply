@@ -1,3 +1,4 @@
+import { far } from "../api";
 import { debounce, h, icon, mount, pick } from "../dom";
 import { T, type Words } from "../text";
 import { agentsGet } from "./session-data";
@@ -41,6 +42,9 @@ const OWN = ["model", "effort"];
 const DANGER = "bypassPermissions";
 const DEFAULT = "default";
 let lists = 0;
+
+/** On a phone the keyboard covers half of the page: it only comes when the user wants it, and its Enter is a new line. */
+export const byThumb = (): boolean => !!far() && window.matchMedia("(pointer: coarse)").matches;
 
 /** The name of what Claude Code takes by itself, "" when that is not known. */
 function usualName(kind: Kind, models: Model[], is: Partial<Now>, W: Words): string {
@@ -169,8 +173,9 @@ export function composer(o: Options) {
     area.focus();
   };
   const shoot = h("button", { type: "button", class: "ses-plus", title: T.overlay.shot.takeHelp, "aria-label": T.overlay.shot.take, onclick: () => void snap() }, icon("shot")) as HTMLButtonElement;
-  const foot = h("div", { class: "row" }, attach, o.shot ? shoot : null, talk.button);
-  const el = h("div", { class: "ses-write" }, menu, chips, area, args, talk.line, foot, chooser);
+  const heard = h("small", { class: "ses-heard", role: "status" });
+  const foot = h("div", { class: "row" }, attach, o.shot ? shoot : null, talk.button, far()?.mic(area, heard));
+  const el = h("div", { class: "ses-write" }, menu, chips, area, args, talk.line, far() ? heard : null, foot, chooser);
 
   /** Closed by hand: stays so until the next `/`, `@` or `!`. */
   const close = () => {
@@ -387,7 +392,7 @@ export function composer(o: Options) {
     if (step && (back > 0 || (step < 0 && !area.value))) {
       if (older(-step)) e.preventDefault();
     } else if (e.key === "Escape") o.onEscape?.();
-    else if (e.key === "Enter" && !e.shiftKey) {
+    else if (e.key === "Enter" && !e.shiftKey && !byThumb()) {
       e.preventDefault();
       if (!talk.enter()) o.onSend();
     }

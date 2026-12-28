@@ -1,3 +1,4 @@
+import type { Done } from "../api";
 import { T } from "../text";
 import { BASE, TOKEN_KEY, type Wire, http } from "./agent-data";
 import { nextOffset } from "./phone-logic";
@@ -15,6 +16,28 @@ export async function get<R>(path: string): Promise<R | null> {
 }
 
 export const post = (path: string, body: unknown): Promise<Wire> => http("POST", path, body);
+
+const TRIES = 4;
+
+/// A command of the window, run on the PC.
+export async function live(argv: string[], body?: string): Promise<Done> {
+  for (let n = 1; ; n++) {
+    const r = await http("POST", "/v1/live", { argv, body });
+    if (r.ok) return r.data as Done;
+    // Refused before it ran, so asking again does nothing twice.
+    if (r.status === 429 && n < TRIES) await wait(RETRY_MS * n);
+    else return { code: 1, out: `err: ${r.status === 0 ? T.phone.offline : r.status === 413 ? T.phone.files.large : T.phone.failed}` };
+  }
+}
+
+const ALONG_MAX = 5 * 1024 * 1024;
+
+export async function keep(file: File): Promise<string> {
+  if (file.size <= ALONG_MAX) return "";
+  const got = await upload(file, "", () => {}, new AbortController().signal);
+  if (!got.path) throw new Error(got.error ?? T.phone.failed);
+  return got.path;
+}
 
 async function raw(path: string, body: Blob, signal?: AbortSignal): Promise<Wire> {
   try {

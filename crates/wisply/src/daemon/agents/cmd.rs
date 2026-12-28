@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wisply_core::{Call, Fail, ago, local_parts};
 
-use super::board::{now, snapshot, sure_rows, tail, trouble};
+use super::board::{now, safe_id, snapshot, sure_rows, tail, trouble};
+use super::book;
 use super::events::{KINDS, emit};
 use super::extra;
 use super::jobs;
@@ -17,6 +18,7 @@ use crate::daemon::config;
 
 pub const MOBILE_USAGE: &str =
     "mobile pair [--name handy] [--web] | list | revoke <name> | status | on | off | relay <https://host> | relay off";
+const REMOTE_USAGE: &str = "remote [session] [--json]";
 pub const NOTIFY_USAGE: &str = "notify event <done|waiting|ci_red|ci_green|limit|resumed|disk|bug> <title> [text]";
 const SHOWN: usize = 20;
 const NAME_SHOWN: usize = 28;
@@ -326,6 +328,61 @@ fn pair(home: &Path, c: &Call) -> Result<String, Fail> {
     Ok(out.join("\n"))
 }
 
+/// The session that is named, or the one the command comes from. An empty one means the list.
+fn session_of(home: &Path, sid: &str, word: Option<&str>) -> Result<String, Fail> {
+    let word = word.unwrap_or("").trim();
+    let of_sid = |sid: &str, rows: &[Row]| {
+        book::id_of(sid)
+            .or_else(|| rows.iter().find(|r| r.sid == sid).map(|r| r.id.clone()))
+            .filter(|_| !sid.is_empty())
+    };
+    if book::has(word) {
+        return Ok(word.to_string());
+    }
+    let rows = with_jobs(home, snapshot(false));
+    if word.is_empty() {
+        return Ok(of_sid(sid, &rows.unwrap_or_default()).unwrap_or_default());
+    }
+    let rows = rows?;
+    let named = |r: &&Row| r.id == word || r.name.eq_ignore_ascii_case(word);
+    of_sid(word, &rows)
+        .or_else(|| rows.iter().find(named).map(|r| r.id.clone()))
+        .ok_or_else(|| Fail::hint(format!("no session '{word}'"), "wisply agents"))
+}
+
+fn remote_link(url: &str, code: &str, id: &str) -> String {
+    let session = if safe_id(id) { format!("&s={id}") } else { String::new() };
+    format!("{url}/#pair={code}{session}")
+}
+
+/// A session on the phone: a link and a QR code that pair the phone the first time and open the session.
+pub fn remote(home: &Path, sid: &str, c: &Call) -> Result<String, Fail> {
+    if c.pos.len() > 1 {
+        return Err(Fail::hint("remote takes one session", format!("wisply {REMOTE_USAGE}")));
+    }
+    let id = session_of(home, sid, c.pos.first().map(String::as_str))?;
+    set(home, "phone_api", "on")?;
+    let addrs = server::ensure(home).map_err(Fail::new)?;
+    let url = server::far_url(home, &addrs).ok_or_else(|| {
+        Fail::hint(
+            "a phone cannot reach this PC yet",
+            "install Tailscale on both, or wisply mobile relay <https://host>",
+        )
+    })?;
+    let auth = &server::shared(home).auth;
+    let code = auth
+        .next_code(Instant::now())
+        .ok_or_else(|| Fail::hint("too many open pairing codes", "wait 10 minutes or use one of them"))?;
+    let link = remote_link(&url, &code, &id);
+    if c.on("json") {
+        let phones: Vec<String> = auth.list().into_iter().map(|d| d.name).collect();
+        return Ok(json!({"link": link, "qr": qr::data_url(&link), "id": id, "phones": phones}).to_string());
+    }
+    let what = if id.is_empty() { "your sessions".to_string() } else { format!("session {id}") };
+    let art = qr::terminal(&link).unwrap_or_else(|| "(QR picture failed, use the link)".into());
+    Ok(format!("{what} on the phone: scan this with its camera (pairs one phone, 10 min)\n{art}\nlink: {link}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +402,13 @@ mod tests {
         let text = summary(&rows);
         assert!(text.starts_with("agents: 1 running, 1 waiting, 1 limit, back after "), "{text}");
         assert!(text.ends_with(", 2 done"), "{text}");
+    }
+
+    #[test]
+    fn the_remote_link_opens_the_session_and_nothing_else() {
+        assert_eq!(remote_link("https://r.example/p", "c0de", "aa-11"), "https://r.example/p/#pair=c0de&s=aa-11");
+        assert_eq!(remote_link("https://r.example", "c0de", ""), "https://r.example/#pair=c0de");
+        assert_eq!(remote_link("https://r.example", "c0de", "a&b"), "https://r.example/#pair=c0de");
     }
 
     #[test]

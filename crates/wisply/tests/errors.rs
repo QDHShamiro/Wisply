@@ -46,7 +46,7 @@ impl Drop for Home {
     }
 }
 
-const WRONG: [&[&str]; 28] = [
+const WRONG: [&[&str]; 29] = [
     &["zzz"],
     &["config", "bogus"],
     &["config", "cleanup", "maybe"],
@@ -62,6 +62,7 @@ const WRONG: [&[&str]; 28] = [
     &["wiki", "bogus"],
     &["memory", "bogus"],
     &["mobile", "bogus"],
+    &["remote", "a", "b"],
     &["notify", "bogus"],
     &["viewport", "abc"],
     &["tokens", "bogus"],

@@ -405,3 +405,9 @@
 :root[data-theme="glass"] .ses-row.ses-row.on { background: var(--glass-strong); }
 :root[data-theme="glass"] .ses-options.ses-options button { border-radius: 12px; }
 :root[data-theme="glass"] .ses-go { margin-inline: -12px; padding-inline: 12px; border: 0; border-radius: 14px 14px 0 0; background: rgba(28, 30, 42, 0.34); backdrop-filter: blur(26px); }
+.ses .ses-remote { display: inline-flex; align-items: center; gap: 6px; }
+.ses-remote svg { width: 15px; height: 15px; stroke-width: 1.8; }
+.ses-far { display: grid; gap: 12px; margin: 12px 0 16px; }
+.ses-far p { margin: 0; }
+.ses-far img { justify-self: center; width: min(260px, 70vw); border-radius: 10px; background: #fff; image-rendering: pixelated; }
+.ses-keys .ellipsis { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
