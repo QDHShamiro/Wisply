@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.2.1] - 2026-12-28
+
 ### Added
 
 - Wisply Remote: "Remote" above a session, or `wisply remote`, shows a QR code that opens this session on your phone. There
