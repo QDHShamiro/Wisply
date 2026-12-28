@@ -148,6 +148,19 @@ pub fn get_talk(home: &Path, lang: &str, say: &mut dyn FnMut(String)) -> Result<
     load(home, &items, say, &|| true)
 }
 
+/// Bytes still to load for the words that show while the user talks.
+#[cfg(windows)]
+pub fn talk_missing(home: &Path, lang: &str) -> u64 {
+    talk(lang).map_or(0, |all| all.iter().filter(|i| !have(home, i)).map(|i| i.size).sum())
+}
+
+/// Bytes of the downloads that are not finished yet.
+#[cfg(windows)]
+pub fn loaded(home: &Path) -> u64 {
+    let Ok(all) = fs::read_dir(state::dir(home).join("dl")) else { return 0 };
+    all.flatten().filter_map(|e| e.metadata().ok()).filter(fs::Metadata::is_file).map(|m| m.len()).sum()
+}
+
 fn pinned_exe(root: &Path, sha: &str) -> Option<PathBuf> {
     if pinned(root, sha) { find(root, server_name(Kind::Embed), 2) } else { None }
 }

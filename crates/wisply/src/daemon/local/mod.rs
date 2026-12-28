@@ -3,6 +3,8 @@ pub mod fill;
 pub mod get;
 pub mod plan;
 mod run;
+#[cfg(windows)]
+pub mod speech;
 pub mod state;
 pub mod sys;
 

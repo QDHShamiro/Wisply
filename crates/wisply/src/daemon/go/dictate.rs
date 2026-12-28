@@ -22,6 +22,7 @@ const LEFT: Duration = Duration::from_secs(6);
 const QUIET: Duration = Duration::from_secs(60);
 const MAX_TALK: Duration = Duration::from_secs(600);
 const WRITE_WAIT: Duration = Duration::from_secs(60);
+const AGAIN: Duration = Duration::from_secs(1);
 const SECOND: usize = ASR_RATE as usize * 2;
 /// Whisper understands a bit of a sentence badly, so it waits for the next one.
 const PASS_MIN: usize = SECOND * 2;
@@ -116,7 +117,8 @@ fn frames(bytes: usize) -> usize {
     (bytes * FRAMES / SECOND + FRAMES_SPARE).clamp(FRAMES_MIN, FRAMES_MAX)
 }
 
-fn whisper(url: &str, pcm: &[u8], lang: &str) -> Option<(String, String)> {
+/// The text and its language, both empty when there were no words in the sound.
+fn whisper(url: &str, pcm: &[u8], lang: &str) -> Result<(String, String), String> {
     let frames = frames(pcm.len()).to_string();
     let fields = [("response_format", "verbose_json"), ("language", lang), ("audio_ctx", &frames)];
     let (body, kind) = multipart(&fields, "talk.wav", &wav(pcm));
@@ -126,11 +128,37 @@ fn whisper(url: &str, pcm: &[u8], lang: &str) -> Option<(String, String)> {
         .build()
         .header("Content-Type", kind)
         .send(&body[..])
-        .ok()?;
-    let v: Value = serde_json::from_str(&got.body_mut().read_to_string().ok()?).ok()?;
-    let text = v["text"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = clean(&text, "");
-    (!text.is_empty()).then(|| (text, v["detected_language"].as_str().unwrap_or("").to_string()))
+        .map_err(|e| e.to_string())?;
+    let told = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&told).map_err(|e| e.to_string())?;
+    let text = v["text"].as_str().ok_or("the speech model sent no text")?;
+    let text = clean(&text.split_whitespace().collect::<Vec<_>>().join(" "), "");
+    let lang = if text.is_empty() { "" } else { v["detected_language"].as_str().unwrap_or("") };
+    Ok((text, lang.to_string()))
+}
+
+/// Starts the model. One that fell over at the start gets a second try: on a full PC that is often enough.
+fn wake(home: &Path) -> Result<String, Why> {
+    local::asked();
+    match local::ensure(home, Kind::Asr) {
+        Err(Why::Failed(first)) => {
+            eprintln!("wisply daemon: microphone: {first}, trying once more");
+            thread::sleep(AGAIN);
+            local::ensure(home, Kind::Asr)
+        }
+        other => other,
+    }
+}
+
+fn why_not(why: &Why) -> &'static str {
+    match why {
+        Why::Gaming => "game",
+        Why::NotInstalled => "rough",
+        Why::Failed(text) => {
+            eprintln!("wisply daemon: microphone: {text}");
+            "down"
+        }
+    }
 }
 
 /// Takes together what waits, so that a slow PC catches up.
@@ -149,12 +177,10 @@ fn next_pass(waiting: &Receiver<Pass>, kept: &mut Option<Pass>) -> Option<Pass> 
 }
 
 fn write(home: &Path, id: u64, waiting: &Receiver<Pass>) {
-    local::asked();
-    let url = match local::ensure(home, Kind::Asr) {
+    let mut url = match wake(home) {
         Ok(url) => url,
         Err(why) => {
-            let note = if why == Why::Gaming { "game" } else { "rough" };
-            change(id, |t| t.note = note.into());
+            change(id, |t| t.note = why_not(&why).into());
             return;
         }
     };
@@ -165,7 +191,21 @@ fn write(home: &Path, id: u64, waiting: &Receiver<Pass>) {
             break;
         }
         local::asked();
-        let Some((text, told)) = whisper(&url, &pass.pcm, &lang) else { continue };
+        let got = whisper(&url, &pass.pcm, &lang).or_else(|first| {
+            eprintln!("wisply daemon: microphone: {first}, trying once more");
+            url = wake(home).map_err(|why| why_not(&why))?;
+            whisper(&url, &pass.pcm, &lang).map_err(|e| why_not(&Why::Failed(e)))
+        });
+        let (text, told) = match got {
+            Ok(got) => got,
+            Err(note) => {
+                change(id, |t| t.note = note.into());
+                continue;
+            }
+        };
+        if text.is_empty() {
+            continue;
+        }
         if !told.is_empty() {
             lang = told;
         }
@@ -250,9 +290,10 @@ pub fn start(home: &Path) -> Result<Value, String> {
         *slot = Some(Talk { id, rev: 1, state: "open", note, stop: false, parts, live, asked: now, spoke: now });
         id
     };
+    let live = ears::ready(home);
     let home = home.to_path_buf();
     thread::Builder::new().name("dictate".into()).spawn(move || run(&home, id)).map_err(|e| e.to_string())?;
-    Ok(json!({"id": id}))
+    Ok(json!({"id": id, "live": live}))
 }
 
 pub fn next(id: u64, rev: u64) -> Value {
@@ -308,6 +349,14 @@ mod tests {
         assert_eq!(parts, ["A.", "b", "c"]);
         put(&mut parts, &Pass { first: 1, last: 2, pcm: Vec::new() }, "B c.".into());
         assert_eq!(parts, ["A.", "B c.", ""]);
+    }
+
+    #[test]
+    fn a_model_that_is_gone_is_an_error_and_not_silence() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(whisper(&format!("http://127.0.0.1:{port}"), &[0; 64], "auto").is_err());
+        assert_eq!(why_not(&Why::Failed("x".into())), "down");
+        assert_eq!(why_not(&Why::Gaming), "game");
     }
 
     #[test]

@@ -31,6 +31,8 @@ use super::work;
 use crate::daemon::claude::{claude_out, log_tail};
 #[cfg(windows)]
 use crate::daemon::go::dictate;
+#[cfg(windows)]
+use crate::daemon::local::speech;
 
 const VERBS: &[&str] = &[
     "sessions", "read", "question", "pick", "break", "back", "open", "term", "keys", "size", "close", "say", "stop",
@@ -842,6 +844,8 @@ fn hear(home: &Path, c: &Call, verb: &str) -> Result<String, Fail> {
             dictate::start(home).map(|v| v.to_string()).map_err(|e| Fail::hint(e, "wisply local get --only asr"))
         }
         "next" => Ok(dictate::next(number(2), number(3)).to_string()),
+        "ready" => Ok(speech::now(home, crate::daemon::talk_lang()).to_string()),
+        "get" => speech::want(home, crate::daemon::talk_lang()).map(|v| v.to_string()).map_err(Fail::new),
         "stop" | "drop" => {
             dictate::stop(number(2), verb == "drop");
             Ok("ok".into())

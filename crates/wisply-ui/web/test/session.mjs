@@ -17,7 +17,8 @@ export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
 export { drafts } from "./src/views/session-drafts";
 export { current } from "./src/views/session-data";
-export { lines } from "./src/views/session-work";`;
+export { lines } from "./src/views/session-work";
+export { ended } from "./src/views/session-mic";`;
 const { outputFiles } = await build({
   stdin: { contents, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" },
   bundle: true,
@@ -122,7 +123,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { drafts, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { drafts, choices, composer, clock, current, did, doing, ended, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -518,6 +519,28 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   box.area.fire("keyup", { key: " " });
   assert.deepEqual(verbs(), ["hear next", "hear stop"]);
   box.close();
+  asks.length = 0;
+
+  // Without its speech model the microphone offers the download itself, no terminal needed.
+  const bare = inputFor("");
+  const [mic, told] = [bare.el.querySelector(".ses-mic"), bare.el.querySelector(".ses-hear")];
+  const ready = (more) => ({ words: false, live: false, mb: 242, busy: false, percent: 0, error: "", ...more });
+  mic.click();
+  const start = asks.shift();
+  window.lt.done(start.id, 1, "err: speech is not set up on this PC yet");
+  await tick();
+  assert.equal(await say(ready()), "hear ready");
+  assert.match(told.textContent, /242 MB/);
+  told.querySelectorAll("button")[0].click();
+  assert.equal(await say(ready({ busy: true, percent: 40 })), "hear get");
+  assert.match(told.textContent, /40%/);
+  mic.click();
+  assert.deepEqual(verbs(), [], "no talk while it loads");
+  told.isConnected = true;
+  await wait(750);
+  assert.equal(await say(ready({ words: true, live: true })), "hear ready");
+  assert.match(told.textContent, /Ready/);
+  bare.close();
 }
 {
   const run = (...items) => {
@@ -587,5 +610,13 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   drafts.tidy(Date.now() + 31 * 86_400_000);
   assert.deepEqual(Object.keys(kept), ["other"]);
   globalThis.localStorage = before;
+}
+{
+  const says = (note, text) => ended({ note, text });
+  assert.equal(says("", "Hallo"), "");
+  assert.match(says("", ""), /Nothing heard/);
+  assert.match(says("down", ""), /did not start/);
+  assert.match(says("game", ""), /game is in front/);
+  assert.match(says("down", "Hallo"), /quick version/);
 }
 console.log("session ok");
