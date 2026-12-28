@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -12,7 +13,38 @@ use super::{Account, DAY_S, RESERVE, Settings, claude_home, cli, iso, kinds, now
 
 /// Counting looks at every talk of the month.
 const COUNT_AGE: Duration = Duration::from_secs(20);
-static COUNTED: Mutex<Option<(Instant, f64)>> = Mutex::new(None);
+static COUNTED: Mutex<Count> = Mutex::new(Count { at: None, usd: 0.0, round: 0, busy: false });
+
+struct Count {
+    at: Option<Instant>,
+    usd: f64,
+    /// Goes up with every change of the settings, so a count that began before it is not kept.
+    round: u32,
+    busy: bool,
+}
+
+/// What is used, as counted last, and whether that is being counted right now. Counting reads for many seconds the
+/// first time, so nobody waits for it.
+fn counted(home: &Path) -> (f64, bool) {
+    let mut now = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !now.busy && now.at.is_none_or(|at| at.elapsed() > COUNT_AGE) {
+        now.busy = true;
+        let (home, round) = (home.to_path_buf(), now.round);
+        thread::spawn(move || {
+            let kind = kinds::claude();
+            let count = || used(kind, &Settings::load(&home).account(kind), &home, &claude_home(), now_secs());
+            let usd = std::panic::catch_unwind(std::panic::AssertUnwindSafe(count));
+            let mut now = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+            now.busy = false;
+            if let Ok(usd) = usd
+                && now.round == round
+            {
+                (now.at, now.usd) = (Some(Instant::now()), usd);
+            }
+        });
+    }
+    (now.usd, now.at.is_none())
+}
 
 /// The key of the credit and the dollars a session may still spend, or why it cannot.
 pub fn open(home: &Path) -> Result<(String, f64), String> {
@@ -38,19 +70,13 @@ fn rest(key: Option<String>, a: &Account, spent: f64) -> Result<(String, f64), S
 pub fn json(home: &Path) -> Value {
     let kind = kinds::claude();
     let a = Settings::load(home).account(kind);
-    let mut counted = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
-    let spent = match *counted {
-        Some((at, usd)) if at.elapsed() < COUNT_AGE => usd,
-        _ => {
-            let usd = used(kind, &a, home, &claude_home(), now_secs());
-            *counted = Some((Instant::now(), usd));
-            usd
-        }
-    };
     let key = read_key(home, kind);
+    // Without a key or a limit nothing can be spent, so there is nothing to count.
+    let (spent, asking) = if key.is_some() && a.budget > 0.0 { counted(home) } else { (0.0, false) };
     json!({
         "key": key.as_deref().map(tail).unwrap_or_default(), "budget": a.budget,
         "used": (spent * 100.0).round() / 100.0, "ready": rest(key, &a, spent).is_ok(), "reset": next_month(now_secs()),
+        "asking": asking,
     })
 }
 
@@ -66,7 +92,8 @@ pub fn set(home: &Path, budget: Option<&str>, spent: Option<&str>, clipboard: bo
     if let Some(n) = spent {
         cli::spent(home, &claude(n))?;
     }
-    *COUNTED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let mut now = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+    (now.at, now.round) = (None, now.round.wrapping_add(1));
     Ok(())
 }
 
@@ -91,6 +118,16 @@ mod tests {
         assert!(rest(key(), &with(0.0), 0.0).unwrap_err().contains("no monthly limit"));
         assert!(rest(key(), &with(200.0), 199.5).unwrap_err().contains("used up"));
         assert_eq!(rest(key(), &with(200.0), 50.0).unwrap(), ("k".to_string(), 149.0));
+    }
+
+    #[test]
+    fn without_a_key_or_a_limit_nothing_is_counted() {
+        let home = std::env::temp_dir().join(format!("wisply-purse-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let v = json(&home);
+        assert_eq!((&v["ready"], &v["asking"], &v["used"]), (&json!(false), &json!(false), &json!(0.0)));
+        assert!(!COUNTED.lock().unwrap().busy);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

@@ -470,7 +470,8 @@ fn state_in(ai: &Ai, fresh: bool, dirs: &[PathBuf]) -> (&'static str, bool) {
         return ("missing", false);
     }
     if ai.id == CREDITS {
-        return (if purse::json(&wisply_proto::home())["ready"] == true { "ready" } else { "signin" }, false);
+        let credit = purse::json(&wisply_proto::home());
+        return (if credit["ready"] == true { "ready" } else { "signin" }, credit["asking"] == true);
     }
     if ai.check.is_empty() {
         return ("unknown", false);
