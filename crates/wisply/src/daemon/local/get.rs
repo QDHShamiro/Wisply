@@ -158,7 +158,8 @@ pub fn talk_missing(home: &Path, lang: &str) -> u64 {
 #[cfg(windows)]
 pub fn loaded(home: &Path) -> u64 {
     let Ok(all) = fs::read_dir(state::dir(home).join("dl")) else { return 0 };
-    all.flatten().filter_map(|e| e.metadata().ok()).filter(fs::Metadata::is_file).map(|m| m.len()).sum()
+    // Windows lists the old size of a file that is still written, so each one is asked itself.
+    all.flatten().filter_map(|e| fs::metadata(e.path()).ok()).filter(fs::Metadata::is_file).map(|m| m.len()).sum()
 }
 
 fn pinned_exe(root: &Path, sha: &str) -> Option<PathBuf> {
@@ -615,6 +616,22 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_download_that_still_runs_counts_with_its_real_size() {
+        let home = temp("loaded");
+        assert_eq!(loaded(&home), 0);
+        let dl = state::dir(&home).join("dl");
+        fs::create_dir_all(&dl).unwrap();
+        let mut part = File::create(dl.join("model.part")).unwrap();
+        for _ in 0..3 {
+            part.write_all(&[0; 5000]).unwrap();
+        }
+        assert_eq!(loaded(&home), 15_000);
+        drop(part);
+        let _ = fs::remove_dir_all(&home);
     }
 
     /// Serves `body` once cut off after `cut` bytes, then the rest for a range request; returns the request heads.
