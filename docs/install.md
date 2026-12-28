@@ -102,6 +102,8 @@ once nothing has talked to Wisply for 5 minutes. An update that has waited 6 hou
 - The Claude Code plugin follows (`claude plugin update wisply@<marketplace>`), and so does a Codex plugin from a git
   marketplace (`codex plugin marketplace upgrade`). New sessions use the new skills and hooks.
 - `wisply status` shows the update and plugin state, the start info names what is new once.
+- The window shows your version next to System and every version under Changelog. An open window still is the old one after
+  an update and offers "Reopen", the overlay starts again by itself.
 - `wisply update` checks and installs now, `wisply update --check` only looks, `wisply update --plugins` updates the
   plugins, `wisply update --rollback` goes back.
 - `wisply config update notify` only tells you (once a day, in the start info), `config update off` turns it off.

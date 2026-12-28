@@ -6,6 +6,7 @@ import { T } from "./text";
 import { play, SOUNDS, type SoundName } from "./sounds";
 import { tips } from "./tips";
 import { type Colored, firstOf, keysOf, type Limit, limitsOf, news, RANGES, type Row, rowsOf, type Settings, settingsOf, type Spot, type Tone, toneOf, whole } from "./views/overlay-data";
+import { mayRenew } from "./views/changelog-data";
 import { drafts } from "./views/session-drafts";
 import { agentsDo, agentsGet, type Session, type Sessions } from "./views/session-data";
 import { PINNED, pinButton, pins } from "./views/session-pins";
@@ -276,6 +277,15 @@ function tint(): void {
   chat.name.dataset.tip = `${nameOf(chat.row)}\n${chat.row.dir_short}`;
 }
 
+const RENEWED = "wisply.overlay.renewed";
+/** After an update the card still is the old program. It starts again as soon as nobody needs it. */
+function renew(): void {
+  const o = { mine: window.wisply, installed: data.version, tried: localStorage.getItem(RENEWED), idle: page === "list" && !document.hasFocus(), asks: rowsNow().some((r) => r.tone === "asks") };
+  if (!mayRenew(o)) return;
+  localStorage.setItem(RENEWED, data.version ?? "");
+  void call(["reopen"]);
+}
+
 let asking: Promise<void> | null = null;
 /** One question for the list at a time. */
 const look = (): Promise<void> => (asking ??= pull().finally(() => (asking = null)));
@@ -312,6 +322,7 @@ async function pull(): Promise<void> {
     }
   }
   drawList();
+  if (!failed) renew();
 }
 
 function drawSettings(): void {

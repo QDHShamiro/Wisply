@@ -8,6 +8,8 @@ import { askTheme, fade, type Theme, THEMES } from "./look";
 import { T } from "./text";
 import { agents } from "./views/agents";
 import { blind } from "./views/blind";
+import { changelog, reopen, seenVersion } from "./views/changelog";
+import { isNew, newerThan } from "./views/changelog-data";
 import { headroom } from "./views/headroom";
 import { home } from "./views/home";
 import { improve } from "./views/improve";
@@ -49,18 +51,22 @@ const links = (): [string, string, string][] => PAGES.filter((n) => entryOf(n) =
 const nav = h("nav", { id: "nav" });
 const marker = h("i", { class: "nav-mark", "aria-hidden": "true", hidden: true });
 const badges = new Map<string, HTMLElement>();
+const version = h("span", { class: "nav-version" });
+const renew = h("div", { class: "nav-renew", hidden: true });
+let last: Side | null = null;
 function drawNav(): void {
   mount(
     nav,
     h("a", { href: "#/", title: `${T.guide.start.name}\n${T.guide.start.what}` }, icon("start"), h("span", {}, T.guide.start.name)),
     ...groupLinks(links()).flatMap((g) => [
-      h("div", { class: "group" }, T.groups[g.title as keyof typeof T.groups] ?? g.title),
+      h("div", { class: "group" }, T.groups[g.title as keyof typeof T.groups] ?? g.title, g.title === "system" ? version : null),
       ...g.links.map(([href, name, text]) => {
         const badge = h("em", { class: "badge", hidden: "" });
         badges.set(name, badge);
         return h("a", { href, title: `${text}\n${about(name as PageName).what}`, "data-area": areaOf(name) }, icon(name), h("span", {}, text), badge);
       }),
     ]),
+    renew,
     marker,
   );
 }
@@ -211,6 +217,7 @@ const VIEWS: Record<string, Page> = {
   learned: (view) => learned(view),
   blind: (view) => blind(view),
   news: (view) => news(view),
+  changelog: (view) => changelog(view),
   settings: (view) => settings(view),
 };
 
@@ -300,7 +307,24 @@ const resumer = h("button", {
 }, T.side.resume);
 mount(actions, remember, resumer);
 
+/** Which version is installed, what is new in it, and whether this window still is the one before. */
+function drawVersion(now: Side["wisply"]): void {
+  version.textContent = now ? (now.next ? `${now.version} → ${now.next}` : now.version) : "";
+  const badge = badges.get("changelog");
+  if (badge) {
+    badge.textContent = T.changelog.fresh;
+    badge.hidden = !isNew(now, seenVersion());
+  }
+  const to = newerThan(window.wisply, now?.version);
+  if (to === (renew.dataset.to ?? "")) return;
+  renew.dataset.to = to;
+  renew.hidden = !to;
+  mount(renew, to ? reopen(T.changelog.reopenTo(to)) : null);
+}
+window.addEventListener("changelog", () => drawVersion(last?.wisply));
+
 function drawSide(data: Side | null): void {
+  last = data;
   for (const [name, el] of badges) {
     const n = badgeOf(name, data);
     el.textContent = String(n);
@@ -310,6 +334,7 @@ function drawSide(data: Side | null): void {
     mount(nowBox);
     return;
   }
+  drawVersion(data.wisply);
   resumer.hidden = data.memory;
   nav.querySelector<HTMLElement>(`a[href="${hrefOf(entryOf("speed"))}"]`)?.setAttribute("data-tone", data.light.tone);
   mount(

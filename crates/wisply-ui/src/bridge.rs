@@ -17,6 +17,7 @@ const ALLOWED: &[&str] = &[
 ];
 const PICK_FOLDER: &str = "pick-folder";
 const THEME: &str = "theme";
+const REOPEN: &str = "reopen";
 const CLI: &str = if cfg!(windows) { "wisply.exe" } else { "wisply" };
 
 fn argv_of(msg: &Value) -> Vec<String> {
@@ -44,6 +45,14 @@ pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
             super::folder::pick(argv.get(1).map(String::as_str))
         } else if argv.first().is_some_and(|a| a == THEME) {
             super::win::theme(argv.get(1).map(String::as_str))
+        } else if argv.first().is_some_and(|a| a == REOPEN) {
+            match super::reopen::start() {
+                Ok(()) => {
+                    let _ = proxy.send_event(Ev::Quit);
+                    return;
+                }
+                Err(e) => (1, format!("err: {e}")),
+            }
         } else if allowed(&argv) {
             call(&home, &argv, secret.as_deref())
         } else {

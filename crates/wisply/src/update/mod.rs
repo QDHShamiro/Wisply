@@ -15,7 +15,7 @@ pub use auto::{Gate, start};
 pub use release::REPO;
 pub(crate) use release::unpack;
 pub use restart::{offer_line, waiting};
-pub use state::{notice, status_line};
+pub use state::{board, brief, notice, status_line};
 
 const USAGE: &str =
     "wisply update [--check | --plugins | --rollback | --restart <session>]   (config update auto|notify|off)";

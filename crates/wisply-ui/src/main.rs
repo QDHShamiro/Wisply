@@ -8,6 +8,7 @@ mod folder;
 mod link;
 #[cfg(windows)]
 mod paths;
+mod reopen;
 #[cfg(windows)]
 mod shot;
 mod win;
@@ -40,6 +41,8 @@ pub enum Ev {
     Reply(u64, i32, String),
     /// Another start of the window wants this page shown here.
     Page(String),
+    /// The program was started again, this one is over.
+    Quit,
     /// The page of the overlay wants something of its window.
     #[cfg(windows)]
     Card(u64, Vec<String>),
@@ -70,6 +73,7 @@ fn main() -> wry::Result<()> {
         println!("{}", if arg.contains('V') || arg == "--version" { version } else { format!("{version}: {HELP}") });
         return Ok(());
     }
+    let again = reopen::wait();
     let arg = std::env::args().nth(1);
     let page = arg.as_deref().and_then(link::page);
     let quiet = std::env::var_os(QUIET_ENV).is_some();
@@ -174,7 +178,8 @@ fn main() -> wry::Result<()> {
             wry::NewWindowResponse::Deny
         })
         .with_focused(!quiet && !over)
-        .with_url(page.map_or(start, |p| format!("{START}#/{p}")));
+        .with_initialization_script(format!("window.wisply = \"{}\"", env!("CARGO_PKG_VERSION")))
+        .with_url(page.or(again.filter(|_| !over)).map_or(start, |p| format!("{START}#/{p}")));
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows;
@@ -230,7 +235,9 @@ fn main() -> wry::Result<()> {
                     c.settle();
                 }
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } | Event::UserEvent(Ev::Quit) => {
+                *flow = ControlFlow::Exit;
+            }
             #[cfg(windows)]
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } if card.is_none() => {
                 let _ = webview.set_visible(!window.is_minimized());

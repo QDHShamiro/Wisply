@@ -386,6 +386,7 @@ fn side_view(d: &Daemon) -> Result<Value, Fail> {
     out["working"] = json!(working.len());
     out["memory"] = json!(config::on(&config::load(&d.home), "memory"));
     out["badges"]["news"] = json!(news::badge(&d.home));
+    out["wisply"] = crate::update::brief(&d.home);
     Ok(out)
 }
 
@@ -436,6 +437,7 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "side" => side_view(d)?,
         "insight" => super::insight::board(d)?,
         "news" => news::board(&d.home),
+        "changelog" => crate::update::board(&d.home),
         "news-seen" => news::seen(&d.home)?,
         "lessons" => lessons(d)?,
         "unlearn" => unlearn(d, c)?,
