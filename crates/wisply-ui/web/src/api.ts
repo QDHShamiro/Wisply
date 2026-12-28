@@ -4,6 +4,8 @@ declare global {
   interface Window {
     lt: { done(id: number, code: number, out: string): void };
     ipc: { postMessage(message: string): void };
+    /** The version of the program around this page. After an update it is older than that of the daemon. */
+    wisply?: string;
     chrome?: { webview?: { postMessageWithAdditionalObjects?(message: string, objects: File[]): void } };
   }
 }
@@ -172,7 +174,9 @@ export type InsightFailure = { cmd: string; error: string; count: number };
 export type InsightFinding = { kind: string; cmd: string; text: string; proof: string };
 export type Light = { tone: "good" | "warn" | "bad"; err_pct: number; avg_ms: number; runs: number };
 export type Insight = { commands: InsightCmd[]; failures: InsightFailure[]; findings: InsightFinding[]; light: Light };
-export type Side = { light: Light; badges: { todos: number; insight: number; news?: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean };
+/** `next`: the version that waits to be installed. `from`: the one before, if Wisply came here by an update. */
+export type Version = { version: string; next: string | null; from: string | null };
+export type Side = { light: Light; badges: { todos: number; insight: number; news?: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean; wisply?: Version };
 export type NoteRow = { id: number; title: string; project: string; kind: string; source: string; updated: number; path: string; groups?: string[] };
 export type Todo = { id: number; task: string; status: string; list: string; note: string; updated: number };
 export type Run = { id: string; title: string; summary: string; next: string; last: number; status: string };

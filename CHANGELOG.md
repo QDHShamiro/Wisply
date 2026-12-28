@@ -22,6 +22,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   in both, however long ago you last wrote there.
 - "My message" at the bottom of a chat brings you back to the last message you sent, and every further click to the one
   before. It shows up once your message is out of sight.
+- The window has a page Changelog with every version and what changed in it. The side bar shows your version next to
+  System, the one that comes next, and "New" at Changelog after an update.
+- After an update the window has a button that opens the new version, and the overlay starts again by itself as soon as
+  nobody uses it and nothing asks you.
 
 ### Changed
 

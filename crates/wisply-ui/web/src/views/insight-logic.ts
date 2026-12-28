@@ -53,7 +53,7 @@ export const GROUPS: NavGroup[] = [
   { title: "work", names: ["todos", "projects", "agents", "live"] },
   { title: "knowledge", names: ["memory", "intelligence", "graph", "news"] },
   { title: "improve", names: ["improve", "speed", "tokens", "learned", "blind"] },
-  { title: "system", names: ["settings"] },
+  { title: "system", names: ["changelog", "settings"] },
 ];
 
 export function groupLinks<T extends [string, string, string]>(links: T[], groups: NavGroup[] = GROUPS): { title: string; links: T[] }[] {

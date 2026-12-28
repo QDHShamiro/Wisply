@@ -40,7 +40,7 @@ export type Can = "term" | "fork" | "ultra" | "under";
 /** How much of what the plan of an AI allows is used, in percent. */
 export type Plan = { ai: string; name: string; at: number | null; asking: boolean; parts: { key: string; name: string; used: number; reset: number }[] };
 /** `more`: a newer list is on its way. `partial`: Claude Code has not answered yet. `warn`: why it could not be asked. */
-export type Sessions = { rows: Session[]; older: number; now: number; writes: boolean; more?: boolean; partial?: boolean; warn?: string; plans?: Plan[] };
+export type Sessions = { rows: Session[]; older: number; now: number; writes: boolean; more?: boolean; partial?: boolean; warn?: string; plans?: Plan[]; version?: string };
 export type Task = { name: string; about: string; state: "pending" | "in_progress" | "completed" };
 export type Change = { path: string; add: number | null; del: number | null; state: "changed" | "new" | "deleted" };
 export type Repo = { root: string; branch: string; more: number; files: Change[] };

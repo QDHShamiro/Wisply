@@ -155,6 +155,27 @@ fn plugin_lines(state: &mut Value) -> Vec<String> {
     lines
 }
 
+/// What the side bar of the window says about this version.
+pub fn brief(home: &Path) -> Value {
+    let state = load(home);
+    let last = &state["last"];
+    let fresh = last["ok"] == json!(true) && last["to"] == json!(VERSION);
+    json!({"version": VERSION, "next": super::waiting(home), "from": if fresh { last["from"].clone() } else { Value::Null }})
+}
+
+/// The page of the window with every version, and how far the next one is.
+pub fn board(home: &Path) -> Value {
+    let state = load(home);
+    let mut out = brief(home);
+    out["mode"] = json!(mode(home));
+    out["managed"] = json!(managed(home));
+    out["ready"] = json!(state["staged"]["version"].as_str().is_some_and(|v| newer(VERSION, v)));
+    out["checked"] = state["checked"].clone();
+    out["last"] = state["last"].clone();
+    out["changes"] = json!(CHANGES);
+    out
+}
+
 pub fn status_line(home: &Path) -> Vec<String> {
     let mut lines = vec![update_line(&load(home), &mode(home), managed(home), now())];
     lines.extend(summary(home));
@@ -274,6 +295,21 @@ mod tests {
         let item = &news(&long, "1.0.0")[0];
         assert!(item.ends_with('…') && item.chars().count() <= NEWS_CHARS, "{item}");
         assert!(!news(CHANGES, VERSION).is_empty(), "CHANGELOG.md needs a section for {VERSION}");
+    }
+
+    #[test]
+    fn the_window_learns_the_version_and_where_it_came_from() {
+        let h = home("window");
+        assert_eq!(brief(&h), json!({"version": VERSION, "next": null, "from": null}));
+        finished(&h, "0.0.1", VERSION, false, "no");
+        assert_eq!(brief(&h)["from"], Value::Null);
+        finished(&h, "0.0.1", VERSION, true, "");
+        assert_eq!(brief(&h)["from"], json!("0.0.1"));
+        staged(&h, "999.0.0", &h);
+        let page = board(&h);
+        assert!(page["ready"] == json!(true) && page["mode"] == json!("auto") && page["last"]["to"] == json!(VERSION));
+        assert!(page["changes"].as_str().unwrap().contains(&format!("## [{VERSION}]")));
+        fs::remove_dir_all(&h).unwrap();
     }
 
     #[test]

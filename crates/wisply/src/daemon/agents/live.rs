@@ -171,7 +171,8 @@ fn shown(all: &[Session], every: bool, pinned: &str, plans: &Value) -> Value {
         v
     });
     let rows: Vec<Value> = rows.collect();
-    json!({"older": all.len() - rows.len(), "rows": rows, "now": at, "writes": cfg!(windows), "plans": plans})
+    let version = env!("CARGO_PKG_VERSION");
+    json!({"older": all.len() - rows.len(), "rows": rows, "now": at, "writes": cfg!(windows), "plans": plans, "version": version})
 }
 
 /// Something is not in the list. When Claude Code gave none, that may be the reason.
