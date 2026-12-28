@@ -239,7 +239,7 @@ pub fn plans(home: &Path, ais: &str, by_hand: bool) -> Value {
 fn of_purse(ai: &Ai, v: &Value) -> Option<Value> {
     let budget = v["budget"].as_f64().filter(|b| *b > 0.0 && v["key"] != "")?;
     let month = part("month", "", &json!(v["used"].as_f64()? / budget * 100.0), v["reset"].as_i64())?;
-    Some(json!({"ai": ai.id, "name": ai.name, "at": now(), "asking": false, "parts": [month]}))
+    Some(json!({"ai": ai.id, "name": ai.name, "at": now(), "asking": v["asking"] == true, "parts": [month]}))
 }
 
 /// What is known, or what a status line said after that. It knows nothing of single models: those stay.
