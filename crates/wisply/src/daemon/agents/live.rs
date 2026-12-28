@@ -159,10 +159,12 @@ impl Session {
     }
 }
 
-/// What the window lists: the sessions of the last days, or every one.
-fn shown(all: &[Session], every: bool, plans: &Value) -> Value {
+/// What the window lists: the sessions of the last days with the `pinned` ones, or every one.
+fn shown(all: &[Session], every: bool, pinned: &str, plans: &Value) -> Value {
     let at = now();
-    let recent = |s: &&Session| every || s.busy() || at - s.row.since < RECENT_S;
+    let pinned: Vec<&str> = pinned.split(',').filter(|p| !p.is_empty()).collect();
+    let kept = |s: &Session| pinned.contains(&s.row.id.as_str()) || pinned.contains(&s.row.sid.as_str());
+    let recent = |s: &&Session| every || s.busy() || kept(s) || at - s.row.since < RECENT_S;
     let rows = all.iter().filter(recent).map(|s| {
         let mut v = s.json(all);
         v["helpers"] = json!(if s.row.ai.is_empty() { helpers::of(&s.row.sid, s.busy()) } else { Vec::new() });
@@ -922,6 +924,7 @@ fn act(ask: &Ask) -> Result<String, Fail> {
         let mut v = shown(
             &known(&crew, &held.list),
             c.on("all"),
+            c.val("pinned").unwrap_or(""),
             &usage::plans(ask.home, c.val("usage").unwrap_or(""), c.on("now")),
         );
         (v["more"], v["partial"]) = (json!(held.more), json!(held.partial));
@@ -1110,10 +1113,12 @@ mod tests {
         assert!(find(&all, "lint", "other").is_err() && find(&all, "nope", "talk-1").is_err());
         let v = all[2].json(&all);
         assert!(v["parent"] == "p1" && v["hidden"] == false && v["agent"] == true);
-        let v = shown(&all, false, &json!({}));
+        let v = shown(&all, false, "", &json!({}));
         assert!(
-            v["older"] == 3 && v["rows"][0]["id"] == "a1" && shown(&all, true, &json!({}))["rows"][3]["sid"] == "y"
+            v["older"] == 3 && v["rows"][0]["id"] == "a1" && shown(&all, true, "", &json!({}))["rows"][3]["sid"] == "y"
         );
+        let v = shown(&all, false, "p2,talk-1,gone", &json!({}));
+        assert!(v["older"] == 1 && v["rows"][0]["id"] == "p1" && v["rows"][1]["id"] == "p2");
         assert!(all[3].json(&all)["hidden"] == true && all[0].json(&all)["agent"] == false);
         assert!(mine(&all, &[], "talk-2").is_err() && mine(&all, &[], "talk-3").is_err());
     }

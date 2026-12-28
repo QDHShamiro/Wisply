@@ -1184,6 +1184,17 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .ses-row.s-waiting small:not(.more), .ses-row.s-running small:not(.more), .ses-row.s-limit small:not(.more), .ses-row.s-error small:not(.more) { color: var(--c); }
 .ses-row .more { grid-column: 2 / -1; }
 .ses-row .more:empty { display: none; }
+.ses-item { position: relative; }
+.ses .ses-pin { position: absolute; top: 3px; right: 5px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--faint); opacity: 0; }
+.ses-item > .ses-pin.ses-pin { top: 5px; }
+.ses-pin svg { width: 15px; height: 15px; stroke-width: 1.8; }
+.ses .ses-pin.on { color: var(--accent); opacity: 1; }
+.ses-pin.on path { fill: currentColor; }
+.ses .ses-row:has(+ .ses-pin.on), #card .ov-row:has(+ .ses-pin.on) { padding-right: 32px; }
+.ses .ses-pin:hover { color: var(--text); background: var(--hover); }
+.ses :is(.ses-row, .ov-row):hover + .ses-pin, .ses .ses-pin:is(:hover, :focus-visible) { opacity: 1; }
+/* The pin takes the place of the time while the mouse is there. */
+:is(.ses-row, .ov-row):is(:hover, :has(+ .ses-pin:is(:hover, :focus-visible))):not(:has(+ .ses-pin.on)):has(+ .ses-pin) > small:not(.more) { visibility: hidden; }
 .ses-row.covered > * { opacity: 0.6; }
 .ses-undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 6px 6px 6px 10px; border-radius: 8px; background: var(--raise); font-size: 12.5px; }
 .ses-undo button { padding: 3px 10px; font-size: 12.5px; }
@@ -1486,8 +1497,11 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .ses-ai > .ses-copy { margin-top: 4px; }
 .ses-code { position: relative; }
 .ses-code > .ses-copy { position: absolute; top: 7px; right: 7px; }
-.ses .ses-down { position: sticky; bottom: 10px; display: block; margin: 0 auto; padding: 5px 13px; border-radius: 99px; background: var(--raise); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12.5px; }
-.ses .ses-down::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ses-jumps { position: sticky; bottom: 10px; display: flex; justify-content: center; gap: 8px; pointer-events: none; }
+.ses .ses-jumps button { padding: 5px 13px; pointer-events: auto; border-radius: 99px; background: var(--raise); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); font-size: 12.5px; }
+.ses .ses-jumps button::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ses .ses-jumps .ses-up::before { margin-bottom: -1px; transform: rotate(225deg); }
+:is(.ov-chat, .phone) .ses-jumps .ses-up { display: none; }
 .ses-open > .ses-note { margin: 0 auto; padding: 10px 20px 16px; }
 .ses-term { flex: 1; min-height: 0; margin: 12px; padding: 8px; border-radius: 10px; background: #0f1015; overflow: hidden; }
 
@@ -1552,7 +1566,7 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
   .ses { --usual: 210px; }
   .ses-field { grid-template-columns: 1fr; gap: 6px; }
 }
-:root[data-theme="glass"] :is(.ses-row, .ses-more, .ses-fold, .ses-plan button, .ses-title h2 button, .ses-parts button, .ses-quiet, .ses-sets .pick > button, .ses-ultra, .ses-chip button, .ses-to-ais, .ses-big):not(:focus-visible) { box-shadow: none; }
+:root[data-theme="glass"] :is(.ses-row, .ses-pin, .ses-more, .ses-fold, .ses-plan button, .ses-title h2 button, .ses-parts button, .ses-quiet, .ses-sets .pick > button, .ses-ultra, .ses-chip button, .ses-to-ais, .ses-big):not(:focus-visible) { box-shadow: none; }
 :root[data-theme="glass"] .ses-row.ses-row.on { background: var(--glass-strong); }
 :root[data-theme="glass"] .ses-options.ses-options button { border-radius: 12px; }
 :root[data-theme="glass"] .ses-go { margin-inline: -12px; padding-inline: 12px; border: 0; border-radius: 14px 14px 0 0; background: rgba(28, 30, 42, 0.34); backdrop-filter: blur(26px); }

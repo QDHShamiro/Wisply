@@ -14,6 +14,7 @@ import { byThumb, composer, type Draft, dropOn, type Kind, type Now, refill, set
 import { type Doing, doing, help, quoter } from "./session-keys";
 import { type Mode, type Model, modelName, modelOf } from "./session-menu";
 import { starter } from "./session-new";
+import { PINNED, pinButton, pins } from "./session-pins";
 import { remote } from "./session-remote";
 import type { Shown } from "./session-term";
 import { usageArgs, usageBox } from "./session-usage";
@@ -120,7 +121,10 @@ export const seen = {
 export type Open = { id: () => string; sid: () => string; update: (s: Session) => void; do: (what: Doing) => void; rename: () => void; inTerm: () => boolean; close: () => void };
 
 export async function sessions(view: HTMLElement, first?: string, ai = ""): Promise<() => void> {
-  const joined = (e: StorageEvent) => e.key === SEEN && seen.join();
+  const joined = (e: StorageEvent) => {
+    if (e.key === SEEN) seen.join();
+    if (e.key === PINNED) void pull();
+  };
   window.addEventListener("storage", joined);
   const last = lastList();
   let data: Sessions = last ?? { rows: [], older: 0, now: 0, writes: false };
@@ -143,7 +147,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   const unfolded = new Map<string, boolean>();
   const allOf = new Set<string>();
   const agentsOf = (s: Session): Session[] => {
-    const own = [...data.rows.filter((r) => r.agent && r.parent === s.id && r.id !== s.id), ...(s.helpers ?? []).map((a) => asRow(a, s))];
+    const own = [...data.rows.filter((r) => r.agent && r.parent === s.id && r.id !== s.id && !pins.has(r)), ...(s.helpers ?? []).map((a) => asRow(a, s))];
     return own.sort((a, b) => Number(works(b)) - Number(works(a)) || b.since - a.since);
   };
   const find = (id?: string): Session | undefined => {
@@ -177,7 +181,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     asking += 1;
     try {
       const every = all;
-      const got = await agentsGet<Sessions>("sessions", ...(every ? ["--all"] : []), ...usageArgs(byHand));
+      const got = await agentsGet<Sessions>("sessions", ...(every ? ["--all"] : pins.args()), ...usageArgs(byHand));
       // Claude Code has not answered yet: what was known of it stays.
       if (got.partial) got.rows = [...got.rows, ...data.rows.filter((r) => !other(r) && !got.rows.some((n) => n.id === r.id))];
       data = got;
@@ -242,6 +246,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     if (s.helper) return [];
     const [rename, off, on] = (["rename", "hide", "reopen"] as const).map((k) => T.sessions.actions[k][0]);
     return [
+      s.hidden || far() ? null : { label: pins.has(s) ? T.sessions.unpin : T.sessions.pin, run: () => (pins.flip(s), drawList()) },
       data.writes ? { label: rename, run: () => (show(s), open?.rename()) } : null,
       s.hidden ? { label: on, run: () => void act(["reopen", s.id]) } : s.status !== "running" && !waitsForYou(s) ? { label: off, run: () => void hide(["hide", s.id]) } : null,
     ].filter((d) => d !== null);
@@ -252,7 +257,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     looks = 0;
   });
 
-  const stays = (s: Session): boolean => s.id === open?.id() || current(s, data.now) || agentsOf(s).some(stays);
+  const stays = (s: Session): boolean => s.id === open?.id() || pins.has(s) || current(s, data.now) || agentsOf(s).some(stays);
 
   /** The agents of a session that work or just finished, and all of them once the older ones are shown. */
   const inside = (s: Session, fits: (s: Session) => boolean): HTMLElement | null => {
@@ -284,8 +289,9 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
         h("span", { class: "ses-dot" }),
         h("span", { class: "ellipsis name" }, nameOf(s)),
         h("small", {}, s.status !== "done" || s.waits ? word : fresh ? T.sessions.unseen : T.sessions.since(data.now - s.since)),
-        h("small", { class: "ellipsis more" }, [s.hidden && !s.agent ? T.sessions.hiddenMark : "", s.helper ? T.sessions.helper : s.agent ? T.sessions.agent : "", whose(s), modelNow(s), s.ultracode ? T.sessions.ultra : s.effort].filter(Boolean).join(" · ")),
+        h("small", { class: "ellipsis more" }, [pins.has(s) && s.name ? s.dir_short : "", s.hidden && !s.agent ? T.sessions.hiddenMark : "", s.helper ? T.sessions.helper : s.agent ? T.sessions.agent : "", whose(s), modelNow(s), s.ultracode ? T.sessions.ultra : s.effort].filter(Boolean).join(" · ")),
       ),
+      s.helper || s.hidden ? null : pinButton(s, drawList),
       inside(s, fits),
     );
   };
@@ -300,14 +306,17 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     const inList = (s: Session) => hidden || !s.hidden || s.id === open?.id();
     /** An agent stands below its session, also when it is done and hidden. */
     const below = (s: Session): boolean => {
-      const of = s.agent && s.parent !== s.id ? known.get(s.parent) : undefined;
+      const of = s.agent && s.parent !== s.id && !pins.has(s) ? known.get(s.parent) : undefined;
       return !!of && (inList(of) || below(of));
     };
     const listed = data.rows.filter((s) => !below(s) && inList(s) && deep(s));
     const seen = all || query ? listed : listed.filter((s) => (hidden && s.hidden) || stays(s));
     const older = data.older + listed.length - seen.length;
     const groups = new Map<string, Session[]>();
+    const pinned = seen.filter(pins.has).sort((a, b) => pins.at(a) - pins.at(b));
+    if (pinned.length) groups.set(T.sessions.pinned, pinned);
     for (const s of seen) {
+      if (pinned.includes(s)) continue;
       const key = s.dir_short || "—";
       groups.set(key, [...(groups.get(key) ?? []), s]);
     }
@@ -486,7 +495,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
 
   const busy = h("div", { class: "ses-busy", hidden: true });
   const log = talk(
-    () => void older(),
+    () => older(),
     () => s,
     (text) => (live ? agentsDo(["back", id], text).then(() => (log.unsent([text]), giveBack([text])), say) : null),
     busy,
@@ -854,6 +863,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   const moved = (to: string) => {
     if (to === id) return;
     drafts.move(id, to);
+    pins.move(id, to);
     owns.delete(id);
     id = to;
     theirs(id);

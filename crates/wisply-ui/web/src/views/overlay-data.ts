@@ -104,24 +104,33 @@ export function toneOf(s: Session): Tone | null {
 }
 
 /** `read` is over and was looked at. */
-export type Row = { s: Session; tone: Tone; read: boolean };
+export type Row = { s: Session; tone: Tone; read: boolean; pin: boolean };
 
-/** What stands on the card: who asks comes first, then what works, then what is over: until a while after the user looked at it, which `looked` tells in seconds. With `typed` text that was not sent it stays. */
-export function rowsOf(all: Session[], now: number, set: Settings, looked: (s: Session) => number | null, typed: (s: Session) => boolean = () => false): Row[] {
+/** What stands on the card: who asks comes first, then what works, then what is over: until a while after the user looked at it, which `looked` tells in seconds. With `typed` text that was not sent it stays. What is pinned always stands there, below who asks: `pinned` tells its place, or -1. */
+export function rowsOf(all: Session[], now: number, set: Settings, looked: (s: Session) => number | null, typed: (s: Session) => boolean = () => false, pinned: (s: Session) => number = () => -1): Row[] {
+  // The session that started an agent answers it, as long as it still goes on itself.
+  const answered = (s: Session) => all.some((p) => p.id === s.parent && p.id !== s.id && (p.status === "running" || p.waits !== ""));
   const shown = (s: Session, tone: Tone): boolean => {
     if (s.hidden) return false;
+    if (s.agent && !set.agents) return tone === "asks" && !answered(s);
     if (tone === "asks") return true;
-    if (s.agent && !set.agents) return false;
     if (tone === "works") return set.works;
     const at = looked(s);
     return set.done && now - s.since < RECENT_S && (at === null || now - at < set.stay * 60 || typed(s));
   };
   return all
     .flatMap((s): Row[] => {
-      const tone = toneOf(s);
-      return tone && shown(s, tone) ? [{ s, tone, read: tone !== "asks" && tone !== "works" && looked(s) !== null }] : [];
+      const pin = pinned(s) >= 0;
+      const tone = toneOf(s) ?? (pin ? "done" : null);
+      return tone && (pin ? !s.hidden : shown(s, tone)) ? [{ s, tone, read: tone !== "asks" && tone !== "works" && looked(s) !== null, pin }] : [];
     })
-    .sort((a, b) => ORDER.indexOf(a.tone) - ORDER.indexOf(b.tone) || (a.tone === "works" ? a.s.id.localeCompare(b.s.id) : b.s.since - a.s.since));
+    .sort((a, b) => Number(b.tone === "asks") - Number(a.tone === "asks") || Number(b.pin) - Number(a.pin) || (a.pin ? pinned(a.s) - pinned(b.s) : 0) || ORDER.indexOf(a.tone) - ORDER.indexOf(b.tone) || (a.tone === "works" ? a.s.id.localeCompare(b.s.id) : b.s.since - a.s.since));
+}
+
+/** The first rows of the card. What is pinned is always among them and takes no place from the others. */
+export function firstOf(rows: Row[], most: number): Row[] {
+  let left = most;
+  return rows.filter((r) => r.pin || left-- > 0);
 }
 
 /** Who just began to ask or came to an end since the last look. Nobody on the first one. */

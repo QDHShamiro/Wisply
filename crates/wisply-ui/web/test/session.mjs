@@ -16,6 +16,7 @@ export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
 export { drafts } from "./src/views/session-drafts";
+export { pins } from "./src/views/session-pins";
 export { current } from "./src/views/session-data";
 export { lines } from "./src/views/session-work";`;
 const { outputFiles } = await build({
@@ -122,7 +123,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { drafts, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { drafts, pins, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -578,6 +579,18 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   assert.deepEqual([drafts.get("a"), drafts.get("c").text, drafts.own("a", "q1")], [none, "half a", ""]);
   drafts.set("c", none);
   assert.deepEqual(Object.keys(kept), []);
+  const [one, two] = [{ id: "b1", sid: "talk" }, { id: "b2", sid: "" }];
+  assert.deepEqual([pins.has(one), pins.args()], [false, []]);
+  pins.flip(one);
+  pins.flip(two);
+  assert.deepEqual([pins.at(one), pins.at(two), pins.has({ id: "b3", sid: "" }), pins.args()], [0, 1, false, ["--pinned=b1,talk,b2"]]);
+  assert.ok(pins.has({ id: "talk", sid: "talk" }), "it goes on in a window of its own");
+  pins.move("b2", "b9");
+  pins.flip({ id: "talk", sid: "talk" });
+  assert.deepEqual([pins.has(one), pins.at({ id: "b9", sid: "new" })], [false, 0]);
+  kept["wisply.pinned"] = "broken";
+  assert.equal(pins.has(one), false);
+  delete kept["wisply.pinned"];
   kept["wisply.draft.x"] = "broken";
   assert.deepEqual(drafts.get("x"), none);
   drafts.set("new", { text: "x", files: [] });
