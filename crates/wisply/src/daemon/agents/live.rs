@@ -23,12 +23,14 @@ use super::menu;
 use super::model::{Row, Status};
 use super::prompt;
 use super::setup::{self, Want};
+use super::switch;
 #[cfg(windows)]
 use super::term;
 use super::transcript;
 use super::usage;
 use super::work;
 use crate::daemon::claude::{claude_out, log_tail};
+use crate::daemon::config;
 #[cfg(windows)]
 use crate::daemon::go::dictate;
 
@@ -371,8 +373,13 @@ fn wanted<'a>(c: &'a Call, ai: &str) -> Result<Want<'a>, Fail> {
     Ok(want)
 }
 
+const NO_ACCOUNT: &str = "the account only changes in a session that rests and runs in Wisply itself";
+
 /// Changes the model, the effort, the mode or ultracode of one session; the defaults of the user stay as they are.
 fn set(s: &Session, c: &Call) -> Result<String, Fail> {
+    if c.val("account").is_some() {
+        return Err(Fail::new(NO_ACCOUNT));
+    }
     let want = wanted(c, "")?;
     if [want.model, want.effort, want.mode, want.ultra].iter().all(|w| w.is_empty()) {
         return Err(Fail::hint("set what?", "wisply agents set <name> --model sonnet --effort high --mode plan"));
@@ -797,7 +804,12 @@ fn act_direct(ask: &Ask, c: &Call, verb: &str, id: &str) -> Option<Result<String
                     .map(|()| "answered".into()),
             }
         }
-        "set" => wanted(c, &ai_of(id)).and_then(|want| direct::set(id, &want)).map(|v| v.to_string()),
+        "set" => c
+            .val("account")
+            .map_or(Ok(()), |to| direct::account(id, to))
+            .and_then(|()| wanted(c, &ai_of(id)))
+            .and_then(|want| direct::set(id, &want))
+            .map(|v| v.to_string()),
         "break" => direct::halt(id).map(|()| "stopping".into()),
         "back" => direct::back(id, ask.body.unwrap_or("")).map(|()| "taken back".into()),
         "warm" => {
@@ -922,12 +934,15 @@ fn act(ask: &Ask) -> Result<String, Fail> {
     let crew = crew::load(ask.home);
     if verb == "sessions" {
         let held = held_list();
+        let all = known(&crew, &held.list);
         let mut v = shown(
-            &known(&crew, &held.list),
+            &all,
             c.on("all"),
             c.val("pinned").unwrap_or(""),
             &usage::plans(ask.home, c.val("usage").unwrap_or(""), c.on("now")),
         );
+        let rows: Vec<Row> = all.into_iter().map(|s| s.row).filter(|r| r.status == Status::Limit).collect();
+        switch::mark(ask.home, &config::load(ask.home), &rows, &mut v["rows"], now());
         (v["more"], v["partial"]) = (json!(held.more), json!(held.partial));
         if let Some(why) = trouble() {
             v["warn"] = json!(why);

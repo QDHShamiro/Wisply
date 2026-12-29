@@ -29,6 +29,8 @@ export type Session = {
   effort: string;
   ultracode: boolean;
   reset_at?: number;
+  /** It stands at the limit of its account, and this one has room. */
+  offer?: { id: string; name: string; used: number | null };
   /** The agents Claude started itself in here. */
   helpers?: Helper[];
   /** This is such an agent, not a session: it can only be read. */

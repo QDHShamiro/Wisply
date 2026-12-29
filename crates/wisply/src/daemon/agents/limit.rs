@@ -74,6 +74,11 @@ pub struct Waiting {
     pub dir: String,
     pub resumed: bool,
     pub since: i64,
+    /// Whose limit it is, and when that ends.
+    pub account: String,
+    pub at: i64,
+    /// Another account was tried for it already.
+    pub tried: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -85,8 +90,9 @@ pub struct Change {
 
 #[derive(Default, Debug)]
 pub struct Guard {
-    pub reset_at: i64,
     pub waiting: Vec<Waiting>,
+    /// The accounts at their limit, and until when.
+    pub full: BTreeMap<String, i64>,
     pub last: BTreeMap<String, Status>,
 }
 
@@ -97,8 +103,9 @@ impl Guard {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null);
         let text = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
+        // Before there was more than one account, one time counted for all.
+        let all = v["reset_at"].as_i64().unwrap_or(0);
         Guard {
-            reset_at: v["reset_at"].as_i64().unwrap_or(0),
             waiting: v["waiting"]
                 .as_array()
                 .into_iter()
@@ -109,7 +116,16 @@ impl Guard {
                     dir: text(w, "dir"),
                     resumed: w["resumed"].as_bool().unwrap_or(false),
                     since: w["since"].as_i64().unwrap_or(i64::MAX),
+                    account: text(w, "account"),
+                    at: w["at"].as_i64().unwrap_or(all),
+                    tried: w["tried"].as_bool().unwrap_or(false),
                 })
+                .collect(),
+            full: v["full"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, at)| Some((k.clone(), at.as_i64()?)))
                 .collect(),
             last: v["last"]
                 .as_object()
@@ -125,21 +141,22 @@ impl Guard {
         let waiting: Vec<Value> = self
             .waiting
             .iter()
-            .map(|w| json!({"id": w.id, "sid": w.sid, "dir": w.dir, "resumed": w.resumed, "since": w.since}))
+            .map(|w| {
+                json!({"id": w.id, "sid": w.sid, "dir": w.dir, "resumed": w.resumed, "since": w.since,
+                    "account": w.account, "at": w.at, "tried": w.tried})
+            })
             .collect();
         let last: serde_json::Map<String, Value> =
             self.last.iter().map(|(k, s)| (k.clone(), json!(s.word()))).collect();
-        let body = json!({"reset_at": self.reset_at, "waiting": waiting, "last": last});
+        let body = json!({"reset_at": self.reset_at(), "waiting": waiting, "full": self.full, "last": last});
         let _ = fs::create_dir_all(&dir);
         let _ = wisply_core::save(dir.join(FILE), body.to_string());
     }
 
     pub fn observe(&mut self, rows: &[Row], now: i64) -> Vec<Change> {
         let first = self.last.is_empty();
-        if self.reset_at > now + LONGEST_S {
-            self.reset_at = 0;
-            self.waiting.clear();
-        }
+        self.waiting.retain(|w| w.at <= now + LONGEST_S);
+        self.full.retain(|_, until| *until > now && *until <= now + LONGEST_S);
         let mut changes = Vec::new();
         for row in rows {
             let old = self.last.get(&row.id).copied();
@@ -154,7 +171,7 @@ impl Guard {
             }
             let at = row.reset_at.unwrap_or(0);
             let ran = match self.waiting.iter().find(|w| w.id == row.id) {
-                Some(w) => w.resumed && row.since > w.since && at > now,
+                Some(w) => (w.resumed || w.account != row.account) && row.since > w.since && at > now,
                 None => old == Some(Status::Running) || (old.is_none() && at > now - STALE_S),
             };
             if ran {
@@ -165,25 +182,40 @@ impl Guard {
                     dir: row.dir.clone(),
                     resumed: false,
                     since: row.since,
+                    account: row.account.clone(),
+                    at,
+                    tried: false,
                 });
-                self.reset_at = self.reset_at.max(at);
+                let until = self.full.entry(row.account.clone()).or_default();
+                *until = (*until).max(at);
             }
         }
         let live: Vec<&str> = rows.iter().filter(|r| r.status == Status::Limit).map(|r| r.id.as_str()).collect();
         self.waiting.retain(|w| live.contains(&w.id.as_str()));
         self.last.retain(|id, _| rows.iter().any(|r| &r.id == id));
-        if self.waiting.iter().all(|w| w.resumed) {
-            self.reset_at = 0;
-        }
         changes
     }
 
+    /// When the limit of an account ends: the last one its sessions wait for. 0 when none waits or nobody knows.
+    fn ends(&self, account: &str) -> i64 {
+        self.waiting.iter().filter(|w| !w.resumed && w.account == account).map(|w| w.at).max().unwrap_or(0)
+    }
+
+    /// When the first sessions go on. 0 when none waits.
+    pub fn reset_at(&self) -> i64 {
+        let ends = self.waiting.iter().filter(|w| !w.resumed).map(|w| self.ends(&w.account));
+        ends.filter(|at| *at > 0).min().unwrap_or(0)
+    }
+
     pub fn due(&mut self, now: i64, playing: bool) -> Vec<Waiting> {
-        if self.reset_at == 0 || now < self.reset_at + GRACE_S || playing {
+        if playing {
             return Vec::new();
         }
+        let ends: BTreeMap<String, i64> =
+            self.waiting.iter().map(|w| (w.account.clone(), self.ends(&w.account))).collect();
+        let over = |w: &Waiting| ends.get(&w.account).is_some_and(|at| *at > 0 && now >= at + GRACE_S);
         let mut out: Vec<Waiting> = Vec::new();
-        for w in self.waiting.iter_mut().filter(|w| !w.resumed) {
+        for w in self.waiting.iter_mut().filter(|w| !w.resumed && over(w)) {
             w.resumed = true;
             if !out.iter().any(|o| o.sid == w.sid) {
                 out.push(w.clone());
@@ -227,12 +259,15 @@ mod tests {
 
     #[test]
     fn a_limit_that_would_last_a_year_is_dropped_and_starts_nothing() {
-        let old = Waiting { id: "a".into(), sid: "s".into(), dir: "d".into(), resumed: false, since: 1 };
-        let mut g = Guard { reset_at: 10_000 + 300 * DAY_S, waiting: vec![old], ..Guard::default() };
+        let at = 10_000 + 300 * DAY_S;
+        let (account, tried) = (String::new(), false);
+        let old =
+            Waiting { id: "a".into(), sid: "s".into(), dir: "d".into(), resumed: false, since: 1, account, at, tried };
+        let mut g = Guard { waiting: vec![old], full: BTreeMap::from([(String::new(), at)]), ..Guard::default() };
         g.last.insert("a".into(), Status::Limit);
         g.observe(&[row("a", Status::Limit, Some(900))], 10_000);
-        assert_eq!(g.reset_at, 0);
-        assert!(g.waiting.is_empty() && g.due(20_000, false).is_empty());
+        assert_eq!(g.reset_at(), 0);
+        assert!(g.full.is_empty() && g.waiting.is_empty() && g.due(20_000, false).is_empty());
     }
 
     fn row(id: &str, status: Status, reset: Option<i64>) -> Row {
@@ -290,10 +325,39 @@ mod tests {
                 g.observe(&[at(Status::Running, 1900, None)], 5200);
             }
             g.observe(&[at(Status::Limit, 6000, Some(20_000))], 6010);
-            assert!(g.hit() && g.reset_at == 20_000, "{seen_running} {g:?}");
+            assert!(g.hit() && g.reset_at() == 20_000, "{seen_running} {g:?}");
             assert_eq!(g.due(20_000 + GRACE_S, false).len(), 1);
             assert!(g.due(30_000, false).is_empty());
         }
+    }
+
+    #[test]
+    fn each_account_has_its_own_reset() {
+        let of = |id: &str, account: &str, status, reset| Row { account: account.into(), ..row(id, status, reset) };
+        let mut g = Guard::default();
+        g.observe(&[of("a", "", Status::Running, None), of("b", "work", Status::Running, None)], 1000);
+        g.observe(&[of("a", "", Status::Limit, Some(90_000)), of("b", "work", Status::Limit, Some(5000))], 2000);
+        assert_eq!((g.reset_at(), g.full[""], g.full["work"]), (5000, 90_000, 5000));
+        let ids = |due: Vec<Waiting>| due.into_iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(ids(g.due(5000 + GRACE_S, false)), ["b"], "the other account still waits");
+        assert_eq!(g.reset_at(), 90_000);
+        assert_eq!(ids(g.due(90_000 + GRACE_S, false)), ["a"]);
+    }
+
+    #[test]
+    fn a_session_that_changed_its_account_counts_again_at_the_next_limit() {
+        let of = |account: &str, since, reset| Row {
+            account: account.into(),
+            since,
+            ..row("a", Status::Limit, Some(reset))
+        };
+        let mut g = Guard::default();
+        g.observe(&[row("a", Status::Running, None)], 1000);
+        g.observe(&[of("", 1900, 90_000)], 2000);
+        g.observe(&[of("work", 1900, 90_000)], 2100);
+        assert!(!g.full.contains_key("work"), "the old message is not a limit of the new account");
+        g.observe(&[of("work", 2200, 50_000)], 2300);
+        assert_eq!((g.full["work"], g.reset_at()), (50_000, 50_000));
     }
 
     #[test]
@@ -340,9 +404,9 @@ mod tests {
         g.save(&dir);
         let mut back = Guard::load(&dir);
         assert_eq!(back.waiting, g.waiting);
-        assert_eq!(back.reset_at, 5000);
+        assert_eq!((back.reset_at(), &back.full), (5000, &g.full));
         back.observe(&[row("a", Status::Running, None)], 3000);
-        assert!(back.waiting.is_empty() && back.reset_at == 0);
+        assert!(back.waiting.is_empty() && back.reset_at() == 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

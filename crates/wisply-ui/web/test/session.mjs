@@ -13,6 +13,7 @@ export { fit, next } from "./src/grip";
 export { picturesIn } from "./src/views/session-pics";
 export { question, withTicked } from "./src/views/session-card";
 export { clock, did, setSteps, stepsOn } from "./src/views/session-chat";
+export { accountChoices, accountOf, usedOf } from "./src/views/session-accounts";
 export { programs, watchAis } from "./src/views/session-ais";
 export { wordsOf } from "./src/text";
 export { drafts } from "./src/views/session-drafts";
@@ -123,7 +124,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { drafts, pins, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { accountChoices, accountOf, usedOf, drafts, pins, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -600,5 +601,16 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   drafts.tidy(Date.now() + 31 * 86_400_000);
   assert.deepEqual(Object.keys(kept), ["other"]);
   globalThis.localStorage = before;
+}
+{
+  const ai = (id, account, state = "ready", of = "claude") => ({ id, of, account, name: id, state });
+  const plan = (id, used) => ({ ai: id, name: id, at: 5, asking: false, parts: [{ key: "day", name: "", used, reset: 1_800_000_000 }, { key: "week", name: "", used: 7, reset: 1_800_500_000 }] });
+  const list = accountChoices([ai("claude", ""), ai("work", "Work"), ai("home", "Home", "signin"), ai("gone", "Gone", "missing"), ai("codex", "", "ready", "codex")], [plan("claude", 40), { ...plan("work", 0), at: null, parts: [] }], "claude");
+  assert.deepEqual(list.map((c) => c.value), ["claude", "work", "home", "more"], "only accounts of Claude that are there");
+  assert.match(list[0].hint, /^5 hours 40% until .+ · Week 7% until .+/);
+  assert.equal(list[1].hint, "No number yet");
+  assert.notEqual(list[2].hint, list[1].hint, "it says that nobody is signed in");
+  assert.equal(usedOf({ ...plan("x", 1), parts: [] }), "Nothing used", "every window is over");
+  assert.deepEqual([accountOf({}), accountOf({ account_id: "" }), accountOf({ account_id: "work" })], ["claude", "claude", "work"]);
 }
 console.log("session ok");

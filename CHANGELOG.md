@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.2.2] - 2026-12-29
+
 ### Added
 
 - Wisply Remote: "Remote" above a session, or `wisply remote`, shows a QR code that opens this session on your phone. There
@@ -18,6 +20,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Several accounts of one AI program (Claude Code, Codex, Gemini, Copilot, Qwen, Cursor): "Add account" on the page of
   the AI programs, then sign in there. Each account keeps a login of its own, you choose it for a new session, and the
   usage shows every account. Antigravity, Kiro and OpenCode only know one login per PC.
+- A Claude session can change its account and keep its talk: "Account" below the chat lists your logins, each with what
+  is used of it and until when. When the account of a session is at its limit, Wisply offers the one with the most room
+  and one click goes on there. "When a Claude account is at its limit" in the settings (`wisply config agents_switch
+  ask|auto|off`) does that by itself or waits for the reset. It never changes to the API credit by itself.
 - Sessions can be pinned: a pin next to the name, in the overlay and in the list of the window. Pinned ones stay on top
   in both, however long ago you last wrote there.
 - "My message" at the bottom of a chat brings you back to the last message you sent, and every further click to the one
@@ -34,6 +40,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The sessions look calmer and move: rows glide to their new place, new words of an answer fade in, the bars of your plans
   fill up, and the mark of the tabs slides. Nothing moves for a key press, in a hidden window or if Windows shows no
   animations.
+
+### Fixed
+
+- With several accounts, a session at its limit goes on when its own account is free again, not when the last one is.
 
 ### Performance
 

@@ -488,7 +488,7 @@ mod tests {
     fn a_question_gets_all_of_the_video_and_the_spoken_spots() {
         let look = |at: u32| {
             let img = RgbImage::from_fn(256, 144, |x, y| {
-                image::Rgb([if (x / (4 + at % 23) + y / (3 + at / 7)) % 2 == 0 { 230 } else { 20 }; 3])
+                image::Rgb([if (x / (4 + at % 23) + y / (3 + at / 7)).is_multiple_of(2) { 230 } else { 20 }; 3])
             });
             Look::of(f64::from(at), &img)
         };

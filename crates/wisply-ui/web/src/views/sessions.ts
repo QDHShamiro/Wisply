@@ -4,10 +4,11 @@ import { grip } from "../grip";
 import { enter, glide, slide, surface } from "../motion";
 import { T, wordsOf } from "../text";
 import { clock, tokens, type Status } from "./agent-data";
-import { programs } from "./session-ais";
+import { accountChoices, accountOf } from "./session-accounts";
+import { type Ai, programs, watchAis, works as canRun } from "./session-ais";
 import { type Own, question, withTicked } from "./session-card";
 import { type Place, talk } from "./session-chat";
-import { agentsDo, agentsGet, asRow, can, current, type Item, other, whose, type Piece, type Question, type Session, type Sessions, type Turn } from "./session-data";
+import { agentsDo, agentsGet, asRow, can, current, type Item, other, whose, type Piece, type Plan, type Question, type Session, type Sessions, type Turn } from "./session-data";
 import { join } from "./session-files";
 import { drafts } from "./session-drafts";
 import { byThumb, composer, type Draft, dropOn, type Kind, type Now, refill, setter, ultra } from "./session-input";
@@ -17,7 +18,7 @@ import { starter } from "./session-new";
 import { PINNED, pinButton, pins } from "./session-pins";
 import { remote } from "./session-remote";
 import type { Shown } from "./session-term";
-import { usageArgs, usageBox } from "./session-usage";
+import { at as clockAt, usageArgs, usageBox } from "./session-usage";
 import { changeView, taskList } from "./session-work";
 
 const LIST_MS = 3000;
@@ -401,7 +402,7 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
     covers(true);
     hint.textContent = "";
     at(s.id);
-    open = session(s, main, data.writes, { act, form, pull, programs: showPrograms, hide: (id) => hide(["hide", id]), show: (id) => show(find(id) ?? s), back: far() ? welcome : undefined }, sent);
+    open = session(s, main, data.writes, { act, form, pull, programs: showPrograms, hide: (id) => hide(["hide", id]), show: (id) => show(find(id) ?? s), back: far() ? welcome : undefined, plans: () => data.plans ?? [] }, sent);
     seen.add([s], data.now);
     drawList();
   };
@@ -462,8 +463,8 @@ export async function sessions(view: HTMLElement, first?: string, ai = ""): Prom
   };
 }
 
-export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void; shot?: () => Promise<File | null>; back?: () => void };
-type Want = Partial<Now> & { ultracode?: "on" | "off" };
+export type Tools = { act: (argv: string[]) => Promise<void>; form: (under: Session) => void; pull: () => Promise<void>; programs: (id: string) => void; hide: (id: string) => Promise<void>; show: (id: string) => void; shot?: () => Promise<File | null>; back?: () => void; plans?: () => Plan[] };
+type Want = Partial<Now> & { ultracode?: "on" | "off"; account?: string };
 type Part = "chat" | "changes" | "term";
 
 export function session(start: Session, main: HTMLElement, writes: boolean, tools: Tools, sent: string): Open {
@@ -505,6 +506,9 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   const head = h("div", { class: "ses-title" });
   const error = h("div", { class: "error", role: "alert" });
   const card = h("div", { class: "ses-card", hidden: true });
+  /** At its limit: where it could go on. */
+  const limit = h("div", { class: "ses-card", hidden: true });
+  let moving = false;
   const termBox = h("div", { class: "ses-term", hidden: true });
   const say = (e: unknown) => {
     error.textContent = message(e);
@@ -585,14 +589,73 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     void agentsDo(["break", id]).catch((e) => (goesOn(), say(e), paint()));
   };
 
+  let ais: Ai[] = [];
+  const account = () => {
+    const now = changing.account ?? accountOf(s);
+    const list = accountChoices(ais, tools.plans?.() ?? [], now);
+    const el = pick(list, now, (to) => {
+      const a = ais.find((x) => x.id === to);
+      if (a && canRun(a)) return to === now ? undefined : change({ account: to });
+      drawSets();
+      tools.programs(a ? to : "claude");
+    });
+    el.dataset.kind = "account";
+    const button = el.querySelector("button");
+    button?.setAttribute("aria-label", `${T.sessions.accounts.label}: ${list.find((c) => c.value === now)?.label ?? now}`);
+    button?.setAttribute("title", T.sessions.accounts.help);
+    return el;
+  };
+  let plansDrawn = "";
+  /** New numbers of the plans go into the list of the accounts, unless someone is in there. */
+  const freshPlans = () => {
+    const now = JSON.stringify(tools.plans?.());
+    if (!ais.length || now === plansDrawn || sets.contains(document.activeElement)) return;
+    plansDrawn = now;
+    drawSets();
+  };
+  /** Goes on where the limit stopped it, with another account. */
+  const goOn = async (to: NonNullable<Session["offer"]>) => {
+    error.textContent = "";
+    moving = true;
+    paint();
+    let bubble: ReturnType<typeof log.sending> | null = null;
+    try {
+      await inLine(() => agentsDo(["set", id, `--account=${to.id}`]));
+      warmed = 0;
+      if (alive) bubble = log.sending(T.sessions.accounts.goes, true);
+      handed = Date.now();
+      await inLine(() => agentsDo(["say", id], T.sessions.accounts.goes));
+      bubble?.sent(() => works(s));
+    } catch (e) {
+      bubble?.gone();
+      say(e);
+    }
+    await tools.pull();
+    moving = false;
+    if (!alive) return;
+    paint();
+    void read();
+  };
+  const drawLimit = () => {
+    const to = s.offer;
+    limit.hidden = !to || !!far() || !canWrite() || works(s) || !!term || diff;
+    if (!to || limit.hidden) return limit.replaceChildren();
+    const A = T.sessions.accounts;
+    const go = h("button", { type: "button", class: "primary", onclick: () => void goOn(to) }, A.goOn(to.name)) as HTMLButtonElement;
+    go.disabled = moving;
+    mount(limit, h("p", {}, A.full(s.reset_at ? clockAt(s.reset_at) : "")), h("div", { class: "row" }, go, to.used === null ? null : h("small", { class: "faint" }, A.used(to.used))));
+  };
+
   const drawSets = () => {
     if (sets.querySelector(".open")) return;
     const shown = { ...now, ...changing };
     const [model, effort, mode] = (["model", "effort", "mode"] as Kind[]).map((k) => setter(k, shown, models, false, (v) => change({ [k]: v }), modes, W, usual));
     mount(sets, model, effort, can(s, "ultra") ? ultra(changing.ultracode ? changing.ultracode === "on" : s.ultracode, (v) => change({ ultracode: v })) : null, mode);
+    if (ais.length) sets.append(account());
     if (Object.keys(changing).length) sets.append(h("small", { class: "faint" }, T.sessions.changing));
   };
-  sets.addEventListener("pointerdown", warm);
+  // Another account starts a process of its own: the old one is not needed for that.
+  sets.addEventListener("pointerdown", (e) => (e.target as HTMLElement).closest('[data-kind="account"]') || warm());
   sets.addEventListener("keydown", (e) => {
     if (e.key === "Escape") toWords();
   });
@@ -619,6 +682,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     void inLine(async () => {
       if (batch === mine) batch = null;
       const got = JSON.parse(await agentsDo(["set", id, ...Object.entries(mine).map(([k, v]) => `--${k}=${v}`)])) as Now;
+      if (mine.account) warmed = 0;
       if (alive && !mine.ultracode) isSet(got);
       if (mine.model && s.context) {
         const name = modelOf(models, got.model)?.name ?? modelName(got.model);
@@ -630,7 +694,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
         say(e);
         await readSets();
       })
-      .then(() => (mine.ultracode ? tools.pull() : undefined))
+      .then(() => (mine.ultracode || mine.account ? tools.pull() : undefined))
       .then(() => {
         for (const k of Object.keys(mine) as (keyof Want)[]) if (changing[k] === mine[k] && !(batch && k in batch)) delete changing[k];
         if (alive) refill(sets, drawSets);
@@ -972,6 +1036,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
         more(),
       );
     }
+    drawLimit();
     const covered = log.el.hidden;
     log.el.hidden = !!term || diff;
     if (covered && !log.el.hidden) log.shown();
@@ -1069,7 +1134,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     log.prepend(piece.items, from > 0);
   };
 
-  const box = h("div", { class: "ses-open" }, head, log.el, changed.el, termBox, card, error, tasks.el, write, elsewhere);
+  const box = h("div", { class: "ses-open" }, head, log.el, changed.el, termBox, card, limit, error, tasks.el, write, elsewhere);
   dropOn(box, (files) => {
     if (!canWrite()) return;
     if (term && term !== "opening") term.add(files);
@@ -1100,6 +1165,16 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     if (own) drafts.setOwn(id, own.of, own.text);
   });
   void readSets();
+  const stopAis =
+    far() || other(start) || start.helper
+      ? () => {}
+      : watchAis(
+          (got) => {
+            ais = got.ais;
+            refill(sets, drawSets);
+          },
+          () => {},
+        );
   if (sent) {
     log.sending(sent);
     handed = Date.now();
@@ -1137,6 +1212,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       if (diff && works(s) && !works(next)) void changed.load(next.sid, next.dir);
       s = next;
       if (other || s.waits) paint();
+      freshPlans();
       if (other) {
         void read();
         void readSets();
@@ -1147,6 +1223,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
       if (read) places.set(s.sid, { ...read, from, to });
       for (const [old] of [...places].slice(0, -PLACES_MAX)) places.delete(old);
       alive = false;
+      stopAis();
       goesOn();
       stopRead();
       stopDrafts();
