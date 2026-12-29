@@ -1,0 +1,92 @@
+name: buildbench
+on:
+  push:
+    branches: ["perf/faster-builds"]
+    paths: [".github/workflows/buildbench.yml"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+        mode: ["fat 1", "thin 16", "thin 1"]
+        include:
+          - { os: macos-26-intel, mode: "thin 16", target: aarch64-apple-darwin }
+          - { os: macos-26-intel, mode: "thin 16", target: x86_64-apple-darwin }
+          - { os: macos-26-intel, mode: "fat 1", target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+          [ -z "${{ matrix.target }}" ] || rustup target add ${{ matrix.target }}
+          if [ "$RUNNER_OS" = Linux ]; then sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; bash scripts/ci-apt.sh libxkbcommon-dev libwebkit2gtk-4.1-dev libgtk-3-dev; fi
+      - name: Build
+        shell: bash
+        run: |
+          set -- ${{ matrix.mode }}
+          echo "CARGO_PROFILE_RELEASE_LTO=$1" >> "$GITHUB_ENV"; echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$2" >> "$GITHUB_ENV"
+          export CARGO_PROFILE_RELEASE_LTO=$1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$2
+          T=; [ -z "${{ matrix.target }}" ] || T="--target ${{ matrix.target }}"
+          s=$SECONDS
+          cargo build --release --locked --timings $T -p wisply -p wisply-ui -p wisply-browser -p wisply-forge
+          echo "BENCH ${{ matrix.os }} ${{ matrix.target }} ${{ matrix.mode }} build $((SECONDS-s))s"
+          for b in wisply wisply-full wisply-ui wisply-browser wisply-forge; do for f in target/release/$b target/release/$b.exe target/*/release/$b; do [ -f $f ] && echo "BENCH size $b $(wc -c < $f)"; done; done; true
+      - name: Speed
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          X=; [ "$RUNNER_OS" = Windows ] && X=.exe
+          for f in chair barrel crate; do for i in 1 2 3 4 5; do
+            a=$(date +%s%N); target/release/wisply-forge$X build crates/wisply-forge/examples/$f.forge -o x.glb --png x.png > /dev/null; echo "BENCH forge $f $((($(date +%s%N)-a)/1000000))ms"
+          done; done
+          cargo test --release --locked -p wisply --test hook_speed -- --ignored --nocapture | sed 's/^/BENCH hook /'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rel-${{ matrix.os }}-${{ matrix.target }}-${{ matrix.mode }}
+          path: target/cargo-timings/
+          retention-days: 3
+  dev:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [base, lld, lld-nodebug]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Measure
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+          case ${{ matrix.mode }} in lld*) export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe ;; esac
+          [ ${{ matrix.mode }} = lld-nodebug ] && export CARGO_PROFILE_DEV_DEBUG=false
+          t() { n=$1; shift; s=$(date +%s%N); "$@" > log.txt 2>&1; rc=$?; echo "BENCH ${{ matrix.mode }} $n $((($(date +%s%N)-s)/1000000))ms rc=$rc"; [ $rc = 0 ] || tail -30 log.txt; }
+          t tests-cold cargo test --locked --workspace --no-run --timings
+          t check-cold cargo check --locked -p wisply
+          for i in 1 2; do
+            echo "// $i" >> crates/wisply/src/daemon/words.rs
+            sed -i "1i const _E$i: u8 = $i;" crates/wisply/src/daemon/words.rs
+            t check-edit cargo check --locked -p wisply
+            t build-edit cargo build --locked -p wisply
+            t tests-edit cargo test --locked -p wisply --no-run
+          done
+          t clippy-cold cargo check --locked --workspace --all-targets
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dev-${{ matrix.mode }}
+          path: target/cargo-timings/
+          retention-days: 3
