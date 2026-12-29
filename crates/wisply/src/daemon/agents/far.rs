@@ -244,6 +244,7 @@ mod tests {
     #[test]
     fn terminal_keys_programs_and_unknown_flags_stay_on_the_pc() {
         for line in [
+            "agents set aa11 --account=work",
             "config list",
             "agents",
             "agents hear",

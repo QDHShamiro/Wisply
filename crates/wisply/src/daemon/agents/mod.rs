@@ -42,6 +42,7 @@ mod server;
 mod setup;
 mod source;
 mod speech;
+pub(in crate::daemon) mod switch;
 mod tasks;
 #[cfg(windows)]
 mod term;

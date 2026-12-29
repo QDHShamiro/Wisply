@@ -263,7 +263,7 @@ function talkTo(s: Session): void {
     await agentsDo(argv).catch(() => "");
     await look();
   };
-  const view = session(s, box, data.writes, { act, pull: look, form: () => inWisply(s.id), programs: () => inWisply(""), hide: (id) => act(["hide", id]).then(() => open("list")), show: () => {}, shot: shoot }, "");
+  const view = session(s, box, data.writes, { act, pull: look, form: () => inWisply(s.id), programs: () => inWisply(""), hide: (id) => act(["hide", id]).then(() => open("list")), show: () => {}, shot: shoot, plans: () => data.plans ?? [] }, "");
   chat = { row: s, view, head, dot, name };
   tint();
   seen.add([s], data.now);

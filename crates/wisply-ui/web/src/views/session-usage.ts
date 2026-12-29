@@ -26,8 +26,8 @@ export const usageArgs = (byHand = false): string[] => {
   return [`--usage=${["all", ...without].join(",")}`, ...(byHand ? ["--now"] : [])];
 };
 
-const partName = (p: Plan["parts"][number]) => W.parts[p.key] ?? (p.key.startsWith("model ") ? W.model(p.name) : p.name || W.limit);
-const at = (t: number) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+export const partName = (p: Plan["parts"][number]) => W.parts[p.key] ?? (p.key.startsWith("model ") ? W.model(p.name) : p.name || W.limit);
+export const at = (t: number) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 /** How much of the plans is used, and which of them stand here. `renew` asks the programs again. */
 export function usageBox(renew: () => Promise<void>): { el: HTMLElement; draw: (plans?: Plan[]) => void } {

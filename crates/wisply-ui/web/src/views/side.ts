@@ -14,6 +14,7 @@ type Field = { key: string; kind: "bool" | "text" | "pick" | "path"; options?: s
 
 const FIELDS: Field[] = [
   { key: "agents_notify", kind: "bool" },
+  { key: "agents_switch", kind: "pick", options: ["ask", "auto", "off"] },
   { key: "news", kind: "bool" },
   { key: "gemini", kind: "bool" },
   { key: "gemini_model", kind: "text" },
@@ -407,7 +408,7 @@ export async function settings(view: HTMLElement): Promise<() => void> {
   const rows = (keys: string[]) => keys.flatMap((k) => FIELDS.filter((f) => f.key === k)).map(row);
   const [body, stop] = sections([
     ["look", [themeRow(), colorRow()]],
-    ["agents", [sessionsRow(), overlayRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_notify", "news"])]],
+    ["agents", [sessionsRow(), overlayRow(), stepsRow("thoughts"), stepsRow("commands"), ...rows(["agents_switch", "agents_notify", "news"])]],
     ...SECTIONS.map(([group, keys]): [string, Node[]] => [group, rows(keys)]),
   ]);
   page(body);

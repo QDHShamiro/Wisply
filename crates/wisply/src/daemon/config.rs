@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use wisply_core::Fail;
 
+use super::agents::switch;
 use super::hosts::yes;
 
 pub const SHOT_WIDTH: i64 = 1024;
@@ -15,8 +16,9 @@ const UPDATE_MODES: [&str; 3] = ["auto", "notify", "off"];
 const PUSH_MODES: [&str; 2] = ["off", "ntfy"];
 const GAME_MODES: [&str; 2] = ["pause", "allow"];
 const ASR_MODES: [&str; 2] = ["local", "groq"];
-/// `job_*` keys: when heavy jobs wait for an idle PC, which helper model starts and which AI app runs it.
-const JOB_CHOICES: [(&str, &[&str]); 3] = [
+/// Settings that take one word of a list. `job_*`: when heavy jobs wait for an idle PC, which helper model starts and which AI app runs it.
+const CHOICES: [(&str, &[&str]); 4] = [
+    ("agents_switch", &switch::MODES),
     ("job_idle", &["auto", "always", "off"]),
     ("job_model", &["auto", "haiku", "sonnet"]),
     ("job_with", &["auto", "claude", "codex"]),
@@ -94,6 +96,7 @@ fn defaults() -> Map<String, Value> {
         ("news", json!(true)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
+        ("agents_switch", json!("ask")),
         ("fallback", json!(false)),
         ("fallback_port", json!(9947)),
         ("fallback_small_chain", json!("groq,openrouter,nvidia,local")),
@@ -300,7 +303,7 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
             "wisply config voice_asr local",
         ));
     }
-    if let Some((_, modes)) = JOB_CHOICES.iter().find(|(name, _)| name == key)
+    if let Some((_, modes)) = CHOICES.iter().find(|(name, _)| name == key)
         && !modes.contains(&raw.to_lowercase().as_str())
     {
         return Err(Fail::hint(
@@ -308,7 +311,7 @@ pub fn command(home: &Path, pos: &[String]) -> Result<(String, bool), Fail> {
             format!("wisply config {key} {}", modes[0]),
         ));
     }
-    let val = if JOB_CHOICES.iter().any(|(name, _)| name == key) { json!(raw.to_lowercase()) } else { val };
+    let val = if CHOICES.iter().any(|(name, _)| name == key) { json!(raw.to_lowercase()) } else { val };
     let line = format!("{key} = {}", dumps(&val));
     let mut own = own(home).map_err(|why| {
         Fail::hint(
@@ -399,6 +402,7 @@ agents_notify = true
 agents_resume = true
 agents_rotate = false
 agents_rotate_tokens = 100000
+agents_switch = \"ask\"
 agents_work = \"\"
 archive = true
 archive_dir = \"\"
@@ -415,7 +419,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_direct, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_work, archive, archive_dir, audio"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_direct, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_switch, agents_work, archive, archive_dir"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

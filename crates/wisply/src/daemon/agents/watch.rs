@@ -20,6 +20,7 @@ use super::model::{Row, Status};
 use super::quiet;
 use super::rotate;
 use super::source::Source;
+use super::switch;
 use super::transcript::claude_home;
 use crate::daemon::config;
 use crate::daemon::pc;
@@ -228,7 +229,7 @@ impl Gate {
 
 fn write_board(home: &Path, rows: &[Row], guard: &Guard, at: i64, last: &mut (String, i64)) {
     let count = |s: Status| rows.iter().filter(|r| r.status == s).count();
-    let reset = if guard.hit() && guard.reset_at > 0 { clock(guard.reset_at) } else { String::new() };
+    let reset = if guard.hit() && guard.reset_at() > 0 { clock(guard.reset_at()) } else { String::new() };
     let mut body = serde_json::json!({
         "running": count(Status::Running),
         "waiting": count(Status::Waiting),
@@ -348,10 +349,15 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
     let at = now();
     let rows = &gate.rows;
     write_board(home, rows, guard, at, &mut gate.board);
-    let before = (guard.reset_at, guard.waiting.clone(), guard.last.clone());
+    let before = (guard.full.clone(), guard.waiting.clone(), guard.last.clone());
     let changes = guard.observe(rows, at);
     let toast = flag(&cfg, "agents_notify");
-    let notes = notes_for(&changes, rows);
+    let mut notes = notes_for(&changes, rows);
+    let playing = pc::facts(home).playing;
+    let mode = switch::mode(&cfg);
+    if mode == "ask" {
+        offer(home, &mut notes, rows, guard, at);
+    }
     for n in &notes {
         emit(home, n.kind, n.id.as_deref(), &n.title, &n.body, false);
     }
@@ -363,9 +369,12 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
     let rows = &gate.rows;
     let mut due = Vec::new();
     if flag(&cfg, "agents_resume") {
-        due = guard.due(at, pc::facts(home).playing);
+        due = guard.due(at, playing);
     }
-    if (guard.reset_at, guard.waiting.clone(), guard.last.clone()) != before || !due.is_empty() {
+    if mode == "auto" && !playing {
+        go_on(home, rows, guard, at, toast);
+    }
+    if (guard.full.clone(), guard.waiting.clone(), guard.last.clone()) != before || !due.is_empty() {
         guard.save(home);
     }
     for w in due {
@@ -402,6 +411,39 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
         }
     }
     end_quiet(home, &cfg, gate, at);
+}
+
+/// The message about a limit asks right away if the session should go on with another account.
+fn offer(home: &Path, notes: &mut [Note], rows: &[Row], guard: &Guard, at: i64) {
+    for n in notes.iter_mut().filter(|n| n.kind == "limit") {
+        let row = n.id.as_ref().and_then(|id| rows.iter().find(|r| &r.id == id));
+        if let Some((row, to)) = row.and_then(|r| Some((r, switch::offer(home, r, guard, at)?))) {
+            n.title = format!("{} is at its limit: go on with {}?", called(row), to.name);
+        }
+    }
+}
+
+/// Sessions at their limit go on with another account that is known to have room. Each is tried once per limit.
+fn go_on(home: &Path, rows: &[Row], guard: &mut Guard, at: i64, toast: bool) {
+    for i in 0..guard.waiting.len() {
+        let w = guard.waiting[i].clone();
+        let Some(row) = rows.iter().find(|r| r.id == w.id).filter(|_| !w.resumed && !w.tried) else { continue };
+        // What still runs behind it would end with the change.
+        if !book::has(&w.id) || direct::tasks(&w.id) {
+            continue;
+        }
+        let Some(to) = switch::offer(home, row, guard, at).filter(|o| o.used.is_some()) else { continue };
+        guard.waiting[i].tried = true;
+        match direct::account(&w.id, &to.id).and_then(|()| resume(&w.sid, &w.dir, RESUME_TEXT)) {
+            Ok(()) => {
+                guard.waiting[i].resumed = true;
+                log_line(home, &format!("{} goes on with account {}", w.id, to.id));
+                let said = format!("{} continues with {}", called(row), to.name);
+                emit(home, "resumed", Some(&w.id), "account changed", &said, toast);
+            }
+            Err(e) => log_line(home, &format!("account of {} not changed: {}", w.id, e.msg)),
+        }
+    }
 }
 
 /// One session per look, so a long list never starts a pile of programs at once, and none during a game.

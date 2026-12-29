@@ -42,6 +42,8 @@ const END_WAIT: Duration = Duration::from_secs(4);
 /// How long a turn may take to stop before its process is ended.
 const STOP_WAIT: Duration = Duration::from_millis(1500);
 const STOP_LOOK: Duration = Duration::from_millis(25);
+#[cfg_attr(not(windows), allow(dead_code))]
+const IN_TERMINAL: &str = "Claude still works: the terminal opens once it is done or stopped";
 const IN_WINDOW: &str = "this session is open in a terminal window: write there, or close it";
 
 static LINES: LazyLock<Mutex<HashMap<String, Arc<Line>>>> = LazyLock::new(Mutex::default);
@@ -551,11 +553,40 @@ pub fn needs_screen(text: &str) -> bool {
     text.trim_start().starts_with('!') || command.is_some_and(|c| c != "rename" && menu::on_screen(c))
 }
 
+/// Another login for a session that rests: the talk stays, the next message starts Claude with that account.
+pub fn account(id: &str, to: &str) -> Result<(), Fail> {
+    let k = get(id)?;
+    only_claude(&k.ai)?;
+    let ai = ais::get(to)?;
+    if ai.speaks != ais::Speaks::Claude {
+        return Err(Fail::new(format!("{} is no account of Claude: start a new session with it.", ai.name)));
+    }
+    if ai.account() == k.account {
+        return Ok(());
+    }
+    if in_window(&k) {
+        return Err(Fail::new(IN_WINDOW));
+    }
+    if ai.id == ais::CREDITS {
+        purse::open(&wisply_proto::home()).map_err(Fail::new)?;
+    } else if ais::state(&ai, false)["state"] == "signin" {
+        return Err(Fail::new(format!("{} is not signed in: do that on the page of the AI programs.", ai.name)));
+    }
+    ai.ready()?;
+    hand_over(id, &k, "Claude still works: change the account once it is done or stopped")?;
+    change(id, |k| k.account = ai.account().to_string());
+    Ok(())
+}
+
+/// If something it started still runs behind its turns: that would end with its process.
+pub fn tasks(id: &str) -> bool {
+    going(id).is_some_and(|l| l.json()["tasks"].as_u64() > Some(0))
+}
+
 /// Ends the process of a resting session, so that another one can go on with the talk.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn hand_over(id: &str, k: &Known) -> Result<(), Fail> {
+fn hand_over(id: &str, k: &Known, busy: &str) -> Result<(), Fail> {
     if going(id).map_or_else(|| leftover(k).is_some(), |l| l.busy()) {
-        return Err(Fail::new("Claude still works: the terminal opens once it is done or stopped"));
+        return Err(Fail::new(busy));
     }
     if let Some(l) = line_of(id) {
         l.end();
@@ -581,7 +612,7 @@ pub fn to_terminal(id: &str) -> Option<Result<(Vec<String>, ais::Ai), Fail>> {
     let ready = || {
         let ai = ais::of_session(&k)?;
         ai.ready()?;
-        hand_over(id, &k)?;
+        hand_over(id, &k, IN_TERMINAL)?;
         Ok((flags(&k, talked(&k.sid)), ai))
     };
     Some(ready())
@@ -595,7 +626,7 @@ pub fn to_background(id: &str) -> Result<String, Fail> {
     if !k.account.is_empty() {
         return Err(Fail::new("Only a session with the main login can move to the background."));
     }
-    hand_over(id, &k)?;
+    hand_over(id, &k, IN_TERMINAL)?;
     let talked = talked(&k.sid);
     let want = Want { model: &k.model, effort: &k.effort, mode: &k.mode, ultra: if k.ultra { "on" } else { "" } };
     let mut more: Vec<&str> = match (talked, k.from.as_str()) {

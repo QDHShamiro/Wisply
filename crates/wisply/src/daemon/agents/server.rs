@@ -153,7 +153,7 @@ impl Backend for Live {
     fn status(&self) -> Value {
         let facts = pc::facts(&self.home);
         let guard = Guard::load(&self.home);
-        let reset = guard.waiting.iter().filter(|w| !w.resumed).map(|_| guard.reset_at).max().filter(|a| *a > 0);
+        let reset = Some(guard.reset_at()).filter(|at| *at > 0);
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "pc": {"free_gb_c": facts.free_gb, "free_ram_gb": facts.free_ram_gb, "game_mode": facts.playing},

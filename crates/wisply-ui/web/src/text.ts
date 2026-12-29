@@ -593,6 +593,19 @@ export const T = {
       ["@", "Files of the project"],
       ["Ctrl V", "Put in a picture or a file"],
     ] as [string, string][],
+    accounts: {
+      label: "Account",
+      help: "Which Claude account this session uses. The talk stays when you change it.",
+      main: "Main login",
+      more: "More accounts…",
+      moreHint: "Add one or sign in",
+      part: (name: string, used: number, reset: string) => `${name} ${used}% until ${reset}`,
+      unused: "Nothing used",
+      full: (until: string) => `This account is at its limit${until ? ` until ${until}` : ""}.`,
+      goOn: (name: string) => `Continue with ${name}`,
+      used: (used: number) => `${used}% used`,
+      goes: "weiter",
+    },
     usage: {
       title: "Used of your plan",
       parts: { day: "5 hours", week: "Week", month: "Month" } as Record<string, string>,
@@ -915,6 +928,7 @@ export const T = {
     fitted: (light: boolean) => `Shown ${light ? "darker" : "lighter"} here so text stays readable.`,
     labels: {
       agents_notify: "Message when a session is done or asks",
+      agents_switch: "When a Claude account is at its limit",
       news: "News about AI",
       gemini: "Use Gemini for video, images and learning",
       gemini_model: "Gemini model",
@@ -931,6 +945,7 @@ export const T = {
       vault_inbox: "Vault inbox folder",
     } as Record<string, string>,
     help: {
+      agents_switch: "Takes the signed-in account with the most room. API credits are never used by themselves.",
       agents_notify: "Comes from Windows, also with this window closed. A click opens the session. Quiet while you look at it or play.",
       news: "Reads the news pages of Anthropic, OpenAI and Google while this window is open. Gemini puts them into German.",
       vault: "Your Obsidian vault. Notes here show up in recall, the graph and Projects.",
@@ -944,6 +959,9 @@ export const T = {
       gemini_model: "gemini-3.5-flash-lite",
     } as Record<string, string>,
     options: {
+      "agents_switch.ask": "Ask to use another account",
+      "agents_switch.auto": "Go on with another account",
+      "agents_switch.off": "Wait for the reset",
       "focus.never": "Never",
       "focus.away": "When you are away",
       "focus.idle": "When the PC is idle",
