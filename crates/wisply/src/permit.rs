@@ -1,7 +1,6 @@
 //! Claude Code asks for a permission or has a question: it goes to the paired phone as well. The dialog on the PC stays
 //! usable and whoever answers first wins. Only an answer from the phone is printed, everything else leaves no trace.
 
-use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -34,7 +33,7 @@ const FIND_FOR: u32 = 5;
 const DECLINED: &str = "The user declined this in the permission dialog, answering from their paired phone";
 
 pub fn run(home: &Path) -> ExitCode {
-    let program = env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk"));
+    let program = wisply_proto::by_program();
     if program || !paired(home) {
         return ExitCode::SUCCESS;
     }
@@ -48,7 +47,8 @@ pub fn run(home: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn paired(home: &Path) -> bool {
+/// Whether a phone or tablet was ever connected to this computer.
+pub fn paired(home: &Path) -> bool {
     fs::read_to_string(home.join("agents").join("devices.json")).is_ok_and(|t| t.contains("\"hash\""))
 }
 
@@ -335,7 +335,7 @@ mod tests {
     use super::*;
 
     fn folder(tag: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!("wisply-permit-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wisply-permit-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

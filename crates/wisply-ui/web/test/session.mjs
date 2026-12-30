@@ -395,7 +395,7 @@ const timers = new Map();
 const real = [globalThis.setTimeout, globalThis.clearTimeout];
 let polls = null;
 let ticket = 0;
-Object.assign(window, { setTimeout: (f) => (timers.set(++ticket, f), ticket), setInterval: (f) => ((polls = f), 0) });
+Object.assign(window, { setTimeout: (f) => (timers.set(++ticket, f), ticket), setInterval: (f) => ((polls = f), 0), clearTimeout: (id) => timers.delete(id) });
 globalThis.clearTimeout = (id) => timers.delete(id);
 globalThis.clearInterval = () => {};
 globalThis.document.createElementNS = globalThis.document.createElement;
@@ -411,6 +411,10 @@ const page = new Node();
 const opened = start(page);
 await board({ more: true, partial: true });
 const leave = await opened;
+// The setup card asks on its own; a daemon that does not know the word leaves it hidden.
+assert.equal(asks.length, 1);
+window.lt.done(asks.shift().id, 1, "");
+await settle();
 const says = () => page.querySelector("h1").textContent;
 assert.equal(says(), "Looking for sessions…");
 for (let i = 0; i < 5; i++) {

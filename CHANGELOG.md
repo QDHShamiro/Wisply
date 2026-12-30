@@ -7,7 +7,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
-## [7.3.0] - 2026-12-30
+## [7.5.0] - 2026-12-30
 
 ### Added
 
@@ -16,6 +16,17 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   and the disk. What is safe and can be undone it repairs at once; before it deletes, loads something big or changes
   how an AI works it asks. What you leave as it is costs no points. In the shell: `wisply doctor score`, `config
   setup_check off` turns the daily look off.
+- `/wisply:setup` asks first and then does everything. Up to 16 questions in windows to click: your name and language,
+  how long answers should be, what you use the AI for, what it may do alone, models, saving, status line and phone. It
+  only asks what fits your computer and what it does not know yet.
+- Your answers become a part `## About me` in `CLAUDE.md` and `AGENTS.md`. Every line you wrote yourself stays as it is.
+- `wisply setup --questions` and `wisply setup --answers "name=Max" ...` do the same for every other AI. A wrong answer
+  stops the setup before it changes anything, and `wisply setup --undo` takes the answers back too.
+- After a first setup without questions, the next session offers them once. After a no it never asks again.
+- An AI that gets only the link to this page now has the whole way in the README: get the file and check it, ask, set up,
+  and end only when `wisply doctor` says `0 problems`.
+- One line in PowerShell for a PC without Claude Code (`scripts/start.ps1`): it brings Git and Claude Code, shows every
+  step, makes `claude` known to new windows and lets Claude Code set up Wisply.
 - Your AI no longer forgets the tests: with a file it hears which test belongs to it, and it is sent back when that
   test did not run after a change. In six small tasks with tests Haiku was right 18 of 18 times, without this 11 of 18
   times, in about the same time. `config test_hint off` turns that off.
@@ -94,6 +105,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- The microphone in the chat loads its speech model itself: press it, then "Download". It used to name a terminal command.
+- The microphone says why no text came (the model did not start, or a game is in front) instead of "Nothing heard", and
+  tries once more when the model falls over at the start.
 - Dollars follow the current API prices of every Claude model, also Fable, the higher price of the one-hour cache and
   that of Haiku for more than 100,000 tokens at once. Before, Opus and Sonnet were too expensive and a read from the
   cache cost twice as much as it does. The monthly API credit is counted with the same prices, so it lasts as long as
@@ -136,14 +150,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - `wisply tokens claude` reads your chats line by line. Before, it loaded every new or changed chat whole and many at
   once, which could fill the memory of the PC: a long chat has more than a gigabyte.
 
+### Known
+
+- Linux: another program on the same computer can cut Wisply's desktop control off until Wisply restarts
+  (RUSTSEC-2026-0724 in `zbus` 5). It cannot read or change anything that way. The library Wisply uses has no fixed
+  version yet.
+
 ## [7.2.2] - 2026-12-29
-### Fixed
-
-- The microphone in the chat loads its speech model itself: press it, then "Download". It used to name a terminal command.
-- The microphone says why no text came (the model did not start, or a game is in front) instead of "Nothing heard", and
-  tries once more when the model falls over at the start.
-
-## [7.2.1] - 2026-12-28
 
 ### Added
 

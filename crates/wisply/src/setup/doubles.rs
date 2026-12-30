@@ -16,6 +16,7 @@ const SAME: [(&str, &str); 7] = [
     ("server-memory", "memory"),
     ("windows-mcp", "desktop"),
 ];
+const ALL: &str = "all";
 const PLUGINS: &str = "enabledPlugins";
 const DENIED: &str = "deniedMcpServers";
 const SERVER_NAME: &str = "serverName";
@@ -112,9 +113,13 @@ fn pick<'a>(found: &'a [Double], word: &str) -> Result<&'a Double, String> {
     })
 }
 
-/// Switches the named ones off; the caller keeps a copy of the settings.
+/// Switches the named ones off, `all` of them too; the caller keeps a copy of the settings.
 pub fn off(found: &[Double], words: &[String]) -> Result<Vec<String>, String> {
-    let picked = words.iter().map(|word| pick(found, word)).collect::<Result<BTreeSet<_>, _>>()?;
+    let picked = if words.iter().any(|w| w == ALL) {
+        found.iter().collect()
+    } else {
+        words.iter().map(|word| pick(found, word)).collect::<Result<BTreeSet<_>, _>>()?
+    };
     let file = claude_env::settings_file();
     let mut settings = claude_env::load(&file)?;
     for one in &picked {

@@ -62,6 +62,21 @@ Besides that it
 - names other tools that do the same as Wisply and cost tokens in every request. It switches none of them off by
   itself: `wisply setup --off <names>` does.
 
+`setup --questions` prints what an AI should ask you first, as JSON: up to four windows with up to four questions, made
+for this computer, without what you answered before (`--questions all` prints every one). It changes nothing.
+`setup --answers "name=Max" "language=German" "rights=auto"` then does the setup the way you want it:
+
+| Answer | What it sets |
+|---|---|
+| `name`, `language`, `style`, `level`, `work`, `ask_first`, `check` | the part `## About me` in `CLAUDE.md` and `AGENTS.md`; your own lines stay |
+| `rights=ask`, `edits`, `auto` | how freely Claude Code works when a session starts. Working without any check is not on offer |
+| `models=split`, `keep` | Sonnet writes, Opus advises, Haiku searches, or the models you have |
+| `saving=all`, `unused`, `off` | how much `wisply lean` takes out of every request |
+| `statusline`, `phone`, `search`, `update`, `doubles` | the status line, phone link, search by meaning, updates, and other tools that do the same |
+
+A wrong answer stops it before anything changes. The answers are kept in `~/.wisply/setup/answers.json`, so a later run
+only changes what you answer anew. In Claude Code, `/wisply:setup` does both steps.
+
 Every file it changes outside `~/.wisply` is copied first. `wisply setup --undo` puts them back, also takes back the
 model and the access for phones, and keeps what you changed in those files since. `setup --manual` only copies
 and registers (the updater uses it). `install <app>` adds the MCP server to one app setup did not find and leaves

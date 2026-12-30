@@ -343,6 +343,7 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
     let mut argv: Vec<String> = args.iter().filter(|a| *a != "--stats").cloned().collect();
     if (first == "suggest" || hook) && !hook_input.is_empty() {
         argv.push(hook_input.replace('\0', " "));
+        argv.extend((hook && wisply_proto::by_program()).then(|| wisply_proto::BY_PROGRAM.to_string()));
     }
     let pass = (!hook_input.is_empty()).then_some(hook_input.as_str());
     let Some(token) = wisply_proto::key_token(home) else {

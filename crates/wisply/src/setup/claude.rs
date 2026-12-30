@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use super::claude_env;
+use super::{about, claude_env};
 use crate::daemon::config;
 
 /// What Claude Code needs to run Wisply without a prompt: the CLI, the CLI behind rtk and the plugin's MCP tool.
@@ -56,6 +56,19 @@ pub fn allow(file: &Path) -> Result<Vec<&'static str>, String> {
     Ok(added)
 }
 
+/// Sets how freely Claude Code works when a session starts. True when that is new.
+pub fn start_mode(file: &Path, mode: &str) -> Result<bool, String> {
+    let mut map = claude_env::load(file)?;
+    let perms = object(&mut map, "permissions")
+        .ok_or_else(|| format!("{}: permissions has an unknown form, left alone", file.display()))?;
+    if perms.get("defaultMode").and_then(Value::as_str) == Some(mode) {
+        return Ok(false);
+    }
+    perms.insert("defaultMode".into(), mode.into());
+    claude_env::save(file, map)?;
+    Ok(true)
+}
+
 /// Takes the RULES out of `permissions.allow` again (uninstall). True when one was there.
 pub fn disallow(file: &Path) -> Result<bool, String> {
     if !file.is_file() {
@@ -74,7 +87,7 @@ pub fn disallow(file: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn read(file: &Path) -> Result<String, String> {
+pub fn read(file: &Path) -> Result<String, String> {
     match fs::read_to_string(file) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -87,13 +100,17 @@ fn write(file: &Path, lines: &[&str], eol: &str) -> Result<(), String> {
     if !out.is_empty() {
         out.push_str(eol);
     }
+    save(file, &out)
+}
+
+pub fn save(file: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    wisply_core::save(file, out).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    wisply_core::save(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
-fn eol(text: &str) -> &'static str {
+pub fn eol(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
@@ -132,7 +149,8 @@ pub fn add_block(file: &Path, short: bool) -> Result<bool, String> {
         write(file, &lines, eol(&text))?;
         return Ok(true);
     }
-    if text.lines().any(|l| l.trim_end() != OLD_LINE && l.to_lowercase().contains("wisply")) {
+    let theirs = |l: &str| l.trim_end() != OLD_LINE && !about::marker(l) && l.to_lowercase().contains("wisply");
+    if text.lines().any(theirs) {
         return Ok(false);
     }
     let mut lines: Vec<&str> = text.lines().filter(|l| l.trim_end() != OLD_LINE).collect();
@@ -205,6 +223,20 @@ mod tests {
         assert!(disallow(&file).unwrap() && !disallow(&file).unwrap());
         let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(v["permissions"]["allow"], serde_json::json!(["Bash(git *)"]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_start_mode_is_set_next_to_the_other_rights() {
+        let dir = temp("mode");
+        let file = dir.join("settings.json");
+        fs::write(&file, r#"{"model":"x","permissions":{"deny":["Read(.env)"]}}"#).unwrap();
+        assert!(start_mode(&file, "auto").unwrap() && !start_mode(&file, "auto").unwrap());
+        let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!((&v["permissions"]["defaultMode"], &v["model"]), (&"auto".into(), &"x".into()));
+        assert_eq!(v["permissions"]["deny"][0], "Read(.env)");
+        fs::write(&file, r#"{"permissions":7}"#).unwrap();
+        assert!(start_mode(&file, "auto").unwrap_err().contains("left alone"));
         let _ = fs::remove_dir_all(&dir);
     }
 

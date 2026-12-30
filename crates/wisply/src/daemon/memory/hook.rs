@@ -173,6 +173,9 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
     let tests = (!resumed).then(|| crate::webtest::start_line(&d.home, Path::new(&cwd))).flatten();
+    // A program that drives Claude has nobody to ask, the offer waits for a session with a user.
+    let alone = c.pos.get(2).is_some_and(|by| by == wisply_proto::BY_PROGRAM);
+    let offer = (!resumed && !alone).then(|| crate::setup::offer::take(&d.home)).flatten().map(str::to_string);
     let parts: Vec<String> = [
         cleared,
         Some(text),
@@ -183,6 +186,7 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         crate::archive::start_line(&d.home),
         rules,
         crate::update::notice(&d.home),
+        offer,
     ]
     .into_iter()
     .flatten()

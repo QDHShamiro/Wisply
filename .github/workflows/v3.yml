@@ -139,6 +139,18 @@ jobs:
           MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge' /v HideFirstRunExperience /t REG_DWORD /d 1 /f
           MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge' /v StartupBoostEnabled /t REG_DWORD /d 0 /f
           taskkill //F //IM msedge.exe || true
+      - name: The one command for a new Windows PC
+        id: start
+        if: runner.os == 'Windows' && steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: powershell
+        env:
+          WISPLY_NO_START: "1"
+        run: |
+          Get-Content -Raw scripts/start.ps1 | iex
+          & "$env:USERPROFILE\.local\bin\claude.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Claude Code for the setup
         if: steps.build.outcome == 'success'
         continue-on-error: true
@@ -150,7 +162,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          target/ci/wisply.exe setup edge --no-search --no-phone
+          bash scripts/ci-fresh.sh ai target/ci/wisply.exe edge --no-search
           L="$USERPROFILE/.wisply/bin/wisply.exe"
           "$L" status
           "$L" status | grep -E "^browser .*edge"
@@ -193,7 +205,7 @@ jobs:
         run: |
           target/ci/wisply stop || true
           rm -rf ~/.wisply ~/.claude ~/.claude.json
-          target/ci/wisply setup --no-search --no-phone < /dev/null
+          bash scripts/ci-fresh.sh ai target/ci/wisply --no-search
           bash scripts/ci-fresh.sh
       # The only step that moves the user's Safari settings of this computer, so it comes last.
       - name: Selftest in Safari
@@ -215,12 +227,12 @@ jobs:
       - name: Result
         if: always()
         shell: bash
-        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
+        run: echo "::notice title=v3 ${{ matrix.os }}::fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} start=${{ steps.start.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
       - name: Fail when a step failed
         if: always()
         shell: bash
         run: |
-          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
+          marks="fmt=${{ steps.fmt.outcome }} files=${{ steps.files.outcome }} lint=${{ steps.lint.outcome }} test=${{ steps.test.outcome }} web=${{ steps.web.outcome }} db=${{ steps.db.outcome }} xdesk=${{ steps.xdesk.outcome }} deny=${{ steps.deny.outcome }} build=${{ steps.build.outcome }} start=${{ steps.start.outcome }} setup=${{ steps.setup.outcome }} fresh=${{ steps.fresh.outcome }} selftest=${{ steps.selftest.outcome }} safari=${{ steps.safari.outcome }}"
           case "$marks" in
             *=failure*) echo "::error title=v3 ${{ matrix.os }}::$marks"; exit 1 ;;
           esac

@@ -139,6 +139,7 @@ mod tests {
             let all = before["command"].as_str().unwrap();
             let words = all.strip_prefix(PICK).unwrap_or_else(|| panic!("{event} has another shell line: {all}"));
             let words = words.strip_prefix(&format!("{line}; ")).unwrap_or(words);
+            let words = words.find(RUN).map_or(words, |at| &words[at..]);
             let words: Vec<&str> = words.strip_prefix(RUN).unwrap().split(' ').collect();
             assert!(words.iter().all(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-')), "{event}: {words:?}");
             assert_eq!((&after["command"], &after["args"]), (&json!("C:/w/wisply.exe"), &json!(words)), "{event}");
@@ -185,6 +186,37 @@ mod tests {
         fs::remove_file(bin.join("wisply.exe")).unwrap();
         assert_eq!(run(), HOOKS, "the program is gone");
         fs::remove_dir_all(&claude).unwrap();
+    }
+
+    /// The plugin of someone who has no program yet: the first session offers the setup, the next ones say nothing.
+    #[test]
+    fn a_plugin_without_a_program_offers_the_setup_once() {
+        let dir = env::temp_dir().join(format!("wisply-hookoffer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("plugin/hooks")).unwrap();
+        let all = entries(HOOKS);
+        let line = all.iter().find(|(event, _)| event == "SessionStart").unwrap().1["command"].as_str().unwrap();
+        let start = |by: &str| {
+            let out =
+                std::process::Command::new(if cfg!(windows) { "C:/Program Files/Git/bin/bash.exe" } else { "sh" })
+                    .args(["-c", line])
+                    .env("WISPLY_HOME", dir.join("home").to_string_lossy().replace('\\', "/"))
+                    .env("CLAUDE_PLUGIN_ROOT", dir.join("plugin").to_string_lossy().replace('\\', "/"))
+                    .env("CLAUDE_CODE_ENTRYPOINT", by)
+                    .env_remove("WISPLY_BIN")
+                    .env_remove("WISPLY_CLIENT")
+                    .output();
+            let out = out.ok()?;
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        // No Git Bash here: Claude Code cannot run this line either.
+        let Some(quiet) = start("sdk-cli") else { return };
+        assert_eq!(quiet, "", "a program has nobody to ask");
+        let said = start("cli").unwrap();
+        assert!(said.contains("AskUserQuestion") && said.contains("plugin/commands/setup.md"), "{said}");
+        assert_eq!(start("cli").unwrap(), "");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

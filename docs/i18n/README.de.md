@@ -50,8 +50,9 @@ Tabellen stehen in der [englischen README](../../README.md#the-numbers).
 
 ## Schnellstart
 
-Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie führt die Zeile für dein System aus. Du kannst
-das auch selbst tun:
+Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie stellt dir ein paar Fragen zum Anklicken (dein
+Name, deine Sprache, was sie allein darf) und macht den ganzen Rest. Du kannst die Zeile für dein System auch selbst
+ausführen:
 
 **Windows, als normale App:** [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe)
 herunterladen und öffnen. Danach geht das Fenster auf; später Windows-Taste drücken und *Wisply* tippen. Updates kommen
@@ -83,6 +84,8 @@ Oder als Plugin in Claude Code:
 /plugin install wisply@wisply
 /wisply:setup
 ```
+
+Der Befehl fragt dich zuerst in Fenstern zum Anklicken, wie du arbeiten willst, und richtet dann alles selbst ein.
 
 Andere Apps: [Install](../../README.md#install).
 

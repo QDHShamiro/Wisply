@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -11,6 +12,7 @@ use super::api::{Api, BODY_MAX, Reply, Work};
 use super::events;
 use super::files::PART_MAX;
 use super::web;
+use crate::daemon::media::tools::which;
 
 const HEAD_MAX: usize = 8 * 1024;
 const READ_WAIT: Duration = Duration::from_secs(5);
@@ -53,6 +55,11 @@ pub fn parse_binds(list: &str) -> (Vec<IpAddr>, Vec<String>) {
         }
     }
     (ok, refused)
+}
+
+/// Whether Tailscale is installed; says nothing about being signed in.
+pub fn tailscale_here() -> bool {
+    TAILSCALE.iter().any(|exe| Path::new(exe).is_file() || which(exe).is_some())
 }
 
 pub fn tailscale_ips() -> Vec<IpAddr> {

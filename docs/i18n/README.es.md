@@ -50,7 +50,8 @@ están en el [README en inglés](../../README.md#the-numbers).
 
 ## Inicio rápido
 
-Dale a tu IA el enlace a esta página y dile *«configúralo»*. Ejecuta la línea de tu sistema. También puedes hacerlo tú:
+Dale a tu IA el enlace a esta página y dile *«configúralo»*. Te hace unas preguntas para hacer clic (tu nombre, tu
+idioma, qué puede hacer sola) y se encarga de todo lo demás. También puedes ejecutar tú la línea de tu sistema:
 
 **Windows, como una app normal:** descarga
 [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) y ábrelo. Al
@@ -82,6 +83,8 @@ O como plugin en Claude Code:
 /plugin install wisply@wisply
 /wisply:setup
 ```
+
+El comando te pregunta primero, en ventanas para hacer clic, cómo quieres trabajar y después lo configura todo solo.
 
 Otras apps: [Install](../../README.md#install).
 

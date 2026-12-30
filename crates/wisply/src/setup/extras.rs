@@ -4,7 +4,7 @@ use std::path::Path;
 use super::{backup, doubles};
 use crate::client::ask;
 use crate::daemon::memory::embed::{Search, search_mode};
-use crate::daemon::{lean, local::fill};
+use crate::daemon::{config, lean, local::fill};
 
 /// Names in the backup of what setup did besides changing files.
 pub const SEARCH: &str = "search";
@@ -27,14 +27,20 @@ fn counted(n: usize, group: &str) -> String {
 }
 
 fn saved(groups: &[(&str, usize)]) -> String {
-    if groups.is_empty() {
+    let (tuned, unused): (Vec<_>, Vec<_>) = groups.iter().partition(|(group, _)| lean::TUNED.contains(group));
+    let mut parts = Vec::new();
+    if !unused.is_empty() {
+        let list: Vec<String> = unused.iter().map(|(group, n)| counted(*n, group)).collect();
+        parts.push(format!("{} nobody used for 14 days left out of every request", list.join(", ")));
+    }
+    if !tuned.is_empty() {
+        let list: Vec<&str> = tuned.iter().map(|(group, _)| *group).collect();
+        parts.push(format!("{} set to what your sessions need", list.join(", ")));
+    }
+    if parts.is_empty() {
         return "saving: nothing unused to take out (wisply lean shows what else saves tokens)".to_string();
     }
-    let list: Vec<String> = groups.iter().map(|(group, n)| counted(*n, group)).collect();
-    format!(
-        "saving: {} nobody used for 14 days left out of every request (back: wisply lean undo; more: wisply lean)",
-        list.join(", ")
-    )
+    format!("saving: {} (back: wisply lean undo; more: wisply lean)", parts.join("; "))
 }
 
 /// The value behind `key: ` in the answer of `wisply mobile pair`.
@@ -43,8 +49,8 @@ fn part<'a>(out: &'a str, key: &str) -> Option<&'a str> {
 }
 
 impl Extras {
-    pub fn save(&mut self, home: &Path) {
-        self.lines.push(match lean::save_idle(home) {
+    pub fn save(&mut self, home: &Path, all: bool) {
+        self.lines.push(match lean::save(home, all) {
             Ok(groups) => saved(&groups),
             Err(why) => format!("saving: skipped ({why}) -> wisply lean"),
         });
@@ -89,6 +95,17 @@ impl Extras {
             _ => "needs Tailscale (free) on this computer and the phone, then: wisply mobile pair".to_string(),
         };
         self.lines.push(format!("phone: {line}"));
+    }
+
+    /// The user said no: a phone that could reach this computer cannot any more.
+    pub fn no_phone(&mut self, home: &Path) {
+        if !config::on(&config::load(home), "phone_api") {
+            return;
+        }
+        self.lines.push(match ask(home, &["mobile", "off"]) {
+            Ok((0, _)) => "phone: off (on: wisply mobile pair)".to_string(),
+            Ok((_, why)) | Err(why) => format!("phone: still on ({why}) -> wisply mobile off"),
+        });
     }
 
     fn pair(&mut self, home: &Path) -> Result<String, String> {
@@ -151,6 +168,8 @@ mod tests {
         assert!(line.starts_with("saving: 14 skills, 1 connector nobody used"), "{line}");
         let line = saved(&[("helpers", 2), (lean::MEMORY, 1)]);
         assert!(line.starts_with("saving: 2 helpers, the memory of Claude Code nobody used"), "{line}");
+        let line = saved(&[("skills", 2), ("effort", 1), ("cache", 1)]);
+        assert!(line.contains("out of every request; effort, cache set to what"), "{line}");
         assert!(saved(&[]).starts_with("saving: nothing unused"));
     }
 

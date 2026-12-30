@@ -158,6 +158,11 @@ pub fn run_entry(name: &str, line: Option<&str>) -> io::Result<()> {
     }
 }
 
+/// The region the user picked in Windows, like `de-DE`.
+pub fn locale() -> Option<String> {
+    read(HKEY_CURRENT_USER, r"Control Panel\International", "LocaleName")
+}
+
 const OPERA_KEY: &str = r"Software\Opera Software";
 const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
 
