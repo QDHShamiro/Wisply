@@ -212,7 +212,10 @@ fn claude_code(new: &Answers, settings: &Path) -> Vec<Result<String, String>> {
     }
     let twice = new.many("doubles");
     if !twice.is_empty() && twice != [NONE] {
-        done.push(doubles::off(&doubles::found(), twice).map(|names| format!("off from the next session on: {}", names.join(", "))));
+        done.push(
+            doubles::off(&doubles::found(), twice)
+                .map(|names| format!("off from the next session on: {}", names.join(", "))),
+        );
     }
     done
 }

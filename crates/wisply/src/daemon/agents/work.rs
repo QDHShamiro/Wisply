@@ -51,7 +51,7 @@ fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     // Without the lock Git takes for a refresh of its index, it never stands in the way of Claude's own commands.
     cmd.args(["--no-optional-locks", "--literal-pathspecs", "-c", "core.quotePath=false", "-C"]).arg(root).args(args);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     cmd.output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
 }
 

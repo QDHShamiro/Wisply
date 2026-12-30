@@ -151,7 +151,7 @@ impl Pipe {
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        crate::v2::hide(&mut cmd);
+        crate::hidden::hide(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| Miss::Lost(format!("could not start {command} ({e})")))?;
         let group = sys::Group::of(&child);
         let input: Input = Arc::new(Mutex::new(child.stdin.take()));
