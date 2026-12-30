@@ -4,11 +4,22 @@ import { T } from "../text";
 import { agentsDo, agentsGet } from "./session-data";
 
 type Heard = { rev: number; state: "open" | "hear" | "tidy" | "done" | "failed" | "gone"; note: string; text: string };
+type Ready = { words: boolean; live: boolean; mb: number; busy: boolean; percent: number; error: string };
 type Talk = { id: number; before: string; after: string; ending: boolean; send: boolean };
 type Options = { changed: () => void; send: () => void; onError: (text: string) => void };
 
 const HOLD_MS = 250;
 const NOTE_MS = 6000;
+const LOAD_LOOK_MS = 700;
+/** Set once the user does not want the words while talking. */
+const NO_LIVE = "wisply-mic-no-live";
+
+/** What stands under the input once a talk is over. */
+export function ended(got: { note: string; text: string }): string {
+  const W = T.sessions.mic;
+  if (got.text) return got.note === "game" ? W.game : got.note ? W.rough : "";
+  return got.note === "down" ? W.down : got.note === "game" ? W.paused : W.nothing;
+}
 
 /** The microphone of an input: what is said stands in it while one talks, sending stays with the user. */
 export function mic(area: HTMLTextAreaElement, o: Options) {
@@ -17,6 +28,7 @@ export function mic(area: HTMLTextAreaElement, o: Options) {
   let holding = 0;
   let held = false;
   let fading = 0;
+  let loading = false;
 
   const line = h("div", { class: "ses-hear", role: "status", hidden: true });
   const button = h("button", { type: "button", class: "ses-plus ses-mic", title: W.help, "aria-label": W.name, "aria-pressed": "false", onclick: () => (talk ? end() : void start()) }, icon("mic"));
@@ -45,16 +57,58 @@ export function mic(area: HTMLTextAreaElement, o: Options) {
     held = false;
     tell(state, text);
   };
+  const offer = (text: string, no: () => void) => {
+    tell("offer", text);
+    const yes = h("button", { type: "button", onclick: () => void load() }, W.get);
+    line.append(yes, h("button", { type: "button", class: "ghost", onclick: () => (no(), tell(""), area.focus()) }, W.later));
+  };
+  const load = async () => {
+    if (loading) return;
+    loading = true;
+    try {
+      for (let now = await agentsGet<Ready>("hear", "get"); ; now = await agentsGet<Ready>("hear", "ready")) {
+        if (!now.busy) {
+          if (now.error) throw new Error(now.error);
+          tell("note", W.loaded);
+          return;
+        }
+        tell("load", W.loads(now.percent));
+        line.append(h("progress", { max: 100, value: now.percent, "aria-label": W.loads(now.percent) }));
+        await new Promise((go) => setTimeout(go, LOAD_LOOK_MS));
+        if (!line.isConnected) return;
+      }
+    } catch (e) {
+      tell("");
+      o.onError((e as Error).message);
+    } finally {
+      loading = false;
+    }
+  };
+  /** True when the speech model is missing and the line now offers it. */
+  const lacks = async () => {
+    const now = await agentsGet<Ready>("hear", "ready").catch(() => null);
+    if (!now || now.words || now.live) return false;
+    if (now.busy) void load();
+    else offer(W.need(now.mb), () => {});
+    return true;
+  };
+  const offerLive = async () => {
+    if (localStorage.getItem(NO_LIVE)) return;
+    const now = await agentsGet<Ready>("hear", "ready").catch(() => null);
+    if (now && !now.live && !now.busy && now.mb && !talk) offer(W.needLive(now.mb), () => localStorage.setItem(NO_LIVE, "1"));
+  };
   const forget = (t: Talk) => t.id && void agentsDo(["hear", "drop", String(t.id)]).catch(() => "");
 
   const start = async () => {
+    if (loading) return;
     const [from, to] = [area.selectionStart, area.selectionEnd];
     const t: Talk = { id: 0, before: area.value.slice(0, from), after: area.value.slice(to), ending: false, send: false };
     talk = t;
     area.focus();
     tell("open", W.opens);
     try {
-      t.id = (await agentsGet<{ id: number }>("hear", "start")).id;
+      const begun = await agentsGet<{ id: number; live: boolean }>("hear", "start");
+      t.id = begun.id;
       if (talk !== t) return void forget(t);
       if (t.ending) stop(t);
       for (let rev = 0; talk === t; ) {
@@ -66,16 +120,18 @@ export function mic(area: HTMLTextAreaElement, o: Options) {
         write(t, got.text);
         if (got.state === "done") {
           forget(t);
-          close("note", got.text ? (got.note === "game" ? W.game : got.note ? W.rough : "") : W.nothing);
+          close("note", ended(got));
           if (t.send && got.text) o.send();
+          if (begun.live === false && got.text && !got.note) void offerLive();
           return;
         }
         if (got.state === "tidy" || t.ending) tell("tidy", t.send ? W.sends : W.tidy);
-        else if (got.state === "hear") tell("hear", held ? W.hearsHeld : W.hears);
+        else if (got.state === "hear") tell("hear", held ? W.hearsHeld : begun.live === false ? W.hearsLater : W.hears);
       }
     } catch (e) {
       if (talk !== t) return;
       close();
+      if (!t.id && (await lacks())) return;
       o.onError((e as Error).message);
     }
   };

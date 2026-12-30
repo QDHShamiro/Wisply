@@ -137,6 +137,13 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   once, which could fill the memory of the PC: a long chat has more than a gigabyte.
 
 ## [7.2.2] - 2026-12-29
+### Fixed
+
+- The microphone in the chat loads its speech model itself: press it, then "Download". It used to name a terminal command.
+- The microphone says why no text came (the model did not start, or a game is in front) instead of "Nothing heard", and
+  tries once more when the model falls over at the start.
+
+## [7.2.1] - 2026-12-28
 
 ### Added
 
