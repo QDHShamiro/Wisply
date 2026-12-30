@@ -117,7 +117,7 @@ impl Run<'_> {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn log(&self, by: &str, said: Option<&Said>, cost: f64, how: &str) {
+    fn log(&self, by: &str, said: Option<&Said>, cost: f64) {
         let line = json!({
             "at": now(),
             "by": by,
@@ -125,7 +125,6 @@ impl Run<'_> {
             "cost": cost,
             "places": said.map_or(0, |s| s.places.len()),
             "dropped": said.map_or(0, |s| s.dropped),
-            "how": how,
         });
         let path = self.home.join("scout").join("log.jsonl");
         let _ = fs::create_dir_all(self.home.join("scout"));
@@ -248,7 +247,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     if !ask.fresh
         && let Some(text) = memory::find(home, &root, &asked)
     {
-        run.log("memory", None, 0.0, "");
+        run.log("memory", None, 0.0);
         return show(&format!("{text}\n(scout: from memory, its files are unchanged; --fresh asks again)"));
     }
     let names = flash::names(&ask.question);
@@ -257,7 +256,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         let inside = |said: &Said| said.places.iter().all(|p| p.path.starts_with(&place.within));
         if let Some(mut said) = flash::answer(&ask.question, &names, &map, &root).filter(inside) {
             around::add(&mut said, &ask.question, &root, Search::new(&root, &place.within).as_ref());
-            run.log("flash", Some(&said), 0.0, "");
+            run.log("flash", Some(&said), 0.0);
             return show(&check::render(&said, "(scout: code map, no AI)"));
         }
     }
@@ -273,7 +272,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     let got = match ask::run(home, &place, &ask.with, &ask.question, hints, Duration::from_secs(ask.timeout_s)) {
         Ok(got) => got,
         Err(why) => {
-            run.log("none", None, 0.0, &why);
+            run.log("none", None, 0.0);
             let near = flash::near(home, &root, &ask.question, flash::until());
             if let Some(text) = without_helper(&why, &near, &place.within) {
                 return show(&text);
@@ -284,8 +283,8 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     };
     let (mut said, search) = (got.said, got.search);
     around::add(&mut said, &ask.question, &root, search.as_ref());
-    run.log(got.by, Some(&said), got.seen.cost, got.how);
-    let footer = helper_footer(got.model, got.ms, &got.seen, &said);
+    run.log(got.by, Some(&said), got.seen.cost);
+    let footer = helper_footer(&got.model, got.ms, &got.seen, &said);
     let body = check::render(&said, "");
     let shown = show(&check::render(&said, &footer));
     if said.whole() {
