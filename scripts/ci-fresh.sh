@@ -37,7 +37,10 @@ check() {
   shift
   if "$@" > /dev/null 2>&1; then echo "ok   $what"; else echo "FAIL $what"; bad=1; fi
 }
-programs() { for p in wisply wisply-full wisply-ui wisply-browser; do [ -f "$BIN/$p$EXE" ] || return 1; done; }
+# A build from source that left Forge out (target/ci has wisply but no wisply-forge) is checked without it.
+forge=1
+[ -f "target/ci/wisply$EXE" ] && [ ! -f "target/ci/wisply-forge$EXE" ] && forge=
+programs() { for p in wisply wisply-full wisply-ui wisply-browser ${forge:+wisply-forge}; do [ -f "$BIN/$p$EXE" ] || return 1; done; }
 plugin() { claude plugin list | grep -q "wisply@wisply"; }
 videos() {
   local p
@@ -46,12 +49,31 @@ videos() {
   done
   return 1
 }
+model() {
+  local d
+  d="$(mktemp -d)"
+  printf 'model box\npart a mat=oak\n  box 1 1 1 at 0 0.5 0\n' > "$d/box.forge"
+  "$BIN/wisply$EXE" forge build "$d/box.forge" -o "$d/box.glb" --png "$d/box.png" && [ -s "$d/box.glb" ] && [ -s "$d/box.png" ]
+}
+person() {
+  local d
+  d="$(mktemp -d)"
+  [ -s "$BIN/human.bin" ] || return 1
+  printf 'model anna\nhuman anna height=1.68 sex=female age=30 top=tshirt\n' > "$d/anna.forge"
+  "$BIN/wisply$EXE" forge build "$d/anna.forge" -o "$d/anna.glb" && [ -s "$d/anna.glb" ]
+}
 doctor() { "$BIN/wisply$EXE" doctor | tail -1 | grep -q "^0 problems"; }
 check "every program is in $BIN" programs
 check "the Claude Code plugin is installed" plugin
 check "Claude Code may run wisply without asking" grep -qF "Bash(wisply *)" "$HOME/.claude/settings.json"
 check "the rules are in CLAUDE.md" grep -q "^## Wisply" "$HOME/.claude/CLAUDE.md"
 check "yt-dlp is there and starts" videos
+if [ "$forge" ]; then
+  check "wisply forge builds a model" model
+  check "wisply forge builds a person" person
+else
+  echo "skip wisply forge (not part of this build)"
+fi
 check "wisply doctor finds no problem" doctor
 "$BIN/wisply$EXE" doctor | grep -vE "^ok"
 exit $bad

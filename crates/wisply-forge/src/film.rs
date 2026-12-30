@@ -161,6 +161,10 @@ pub fn strip(file: &str, model: &Model, texs: &[Option<Tex>], out: &Path, r: &mu
     let still_cam = Motion::default();
     let m = model.motion.as_deref().unwrap_or(&still_cam);
     let rig = Rig::of(model);
+    let figures: Vec<usize> = (0..model.nodes.len()).filter(|&i| model.nodes[i].skin.is_some()).collect();
+    if rig.is_none() && m.cams.is_empty() && !figures.is_empty() {
+        return figure_strip(model, texs, figures[0], out, r);
+    }
     if rig.is_none() && m.cams.is_empty() {
         r.diags.push(format!("{file}:1:1: warn: --strip: nothing moves | hint: joint door hinge at=left to=90"));
         return;
@@ -189,7 +193,31 @@ pub fn strip(file: &str, model: &Model, texs: &[Option<Tex>], out: &Path, r: &mu
     let tiles: Vec<Img> =
         poses.iter().zip(&cams).map(|(p, c)| stage.shot(p, &view(c.as_ref(), model.shift), w, h, false).0).collect();
     let img = crate::render::sheet_named(&tiles, STRIP, &labels);
-    write_img(file, out, &img, r);
+    write_img(out, &img, r);
+}
+
+/// The strip of a person or an animal: one row for each of its clips.
+fn figure_strip(model: &Model, texs: &[Option<Tex>], node: usize, out: &Path, r: &mut BuildResult) {
+    use crate::cine::gait;
+    let Some(skin) = &model.nodes[node].skin else { return };
+    let ahead = gait::heading(skin).unwrap_or(crate::math::v3(0.0, 0.0, 1.0));
+    let (mut all, mut labels) = (Vec::new(), Vec::new());
+    for g in gait::gaits_of(model, skin, ahead) {
+        for i in 0..STRIP {
+            let p = i as f32 / STRIP as f32;
+            all.push(gait::bent(model, node, &g, p));
+            labels.push(format!("{} {:.2}", g.name.to_uppercase(), p * g.secs));
+        }
+    }
+    let mut room = model.bounds;
+    all.iter().flat_map(|m| &m.nodes[node].prims).flat_map(|p| &p.mesh.pos).for_each(|p| {
+        room.add(*p + model.nodes[node].pos);
+    });
+    let side = View::Side { ahead };
+    let tiles: Vec<Img> =
+        all.iter().map(|m| Stage::new(m, texs, room).shot(&still(m), &side, 256, 256, false).0).collect();
+    let img = crate::render::sheet_named(&tiles, STRIP, &labels);
+    write_img(out, &img, r);
 }
 
 fn view(c: Option<&CamKey>, shift: V3) -> View {
@@ -218,7 +246,7 @@ pub fn frames(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &m
     for (_, d) in dirs.iter().filter(|d| d.0) {
         if let Err(e) = std::fs::create_dir_all(d) {
             r.ok = false;
-            r.diags.push(format!("{file}:1:1: error: cannot make {}: {e} | hint: check the folder", d.display()));
+            r.diags.push(crate::cannot_write(d, &e));
             return;
         }
     }
@@ -257,7 +285,7 @@ pub fn frames(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &m
     match bad {
         Some(e) => {
             r.ok = false;
-            r.diags.push(format!("{file}:1:1: error: cannot write {}: {e} | hint: check the folder", f.dir.display()));
+            r.diags.push(crate::cannot_write(&f.dir, &e));
         }
         None => {
             let dir = f.dir.to_string_lossy().replace('\\', "/");

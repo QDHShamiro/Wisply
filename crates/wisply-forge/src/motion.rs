@@ -70,6 +70,10 @@ pub struct Line {
     pub line: u32,
     pub col: u32,
     pub file: Arc<str>,
+    /// the other parts of the loop row the line stands behind: it moves every one of them
+    pub row: Vec<String>,
+    /// set when the line is meant for one more copy of its part
+    pub copy: Option<crate::joints::Copy>,
 }
 
 // ---------------------------------------------------------------- resolved
@@ -146,11 +150,15 @@ pub struct Motion {
     pub reach: Option<crate::math::Aabb>,
     /// `camera ... secs=8`
     pub cam_secs: Option<f32>,
+    /// `joint` lines on creature bones: clips on a skin, not on nodes
+    pub bones: Vec<crate::creature::joints::BoneJoint>,
+    /// what was put right in the `joint` lines
+    pub said: Vec<String>,
 }
 
 impl Motion {
     pub fn is_empty(&self) -> bool {
-        self.joints.is_empty() && self.cams.is_empty() && self.moves.is_empty()
+        self.joints.is_empty() && self.cams.is_empty() && self.moves.is_empty() && self.bones.is_empty()
     }
     pub fn secs(&self, clip: &str) -> f32 {
         self.clips.iter().find(|c| &*c.0 == clip).map_or(DEFAULT_SECS, |c| c.1)
@@ -212,7 +220,7 @@ pub fn gears(p: &Part) -> Vec<gear::Placed> {
 }
 
 /// A rotation around an axis through a point.
-fn about(at: V3, axis: V3, deg: f32) -> Xf {
+pub(crate) fn about(at: V3, axis: V3, deg: f32) -> Xf {
     let q = axis_angle(axis, deg);
     let m = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)].map(|d| rotate(q, d));
     let m = [[m[0].x, m[1].x, m[2].x], [m[0].y, m[1].y, m[2].y], [m[0].z, m[1].z, m[2].z]];
@@ -235,6 +243,14 @@ fn set_phase(p: &mut Part, g: &gear::Placed, by: f32) {
         if b.copies.first().is_some_and(|c| (c.t - g.at).len() < 1e-6) {
             b.copies.iter_mut().for_each(|c| *c = x.then(c));
         }
+    }
+}
+
+fn metres(v: f32) -> String {
+    if v < 1.0 {
+        format!("{} cm", fmt_num((v * 1000.0).round() / 10.0))
+    } else {
+        format!("{} m", fmt_num((v * 100.0).round() / 100.0))
     }
 }
 
@@ -276,6 +292,7 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
     };
     let alive = scene.humans.first().map(|h| h.name.clone()).or(scene.creatures.first().map(|c| c.name.clone()));
     let first = scene.motion.joints.len();
+    let l_file = lines[0].file.clone();
     let mut good: Vec<Line> = Vec::new();
     for l in lines {
         let r = find(&l, &l.part).and_then(|i| {
@@ -288,17 +305,24 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
             Ok(i) => {
                 let clip: Arc<str> = l.clip.as_deref().unwrap_or("Motion").into();
                 scene.motion.clip(&clip, l.secs);
-                let j = joint(&scene.parts[i], &l, clip);
+                let j = joint(&scene.parts, i, &l, clip, &mut scene.motion.said);
                 scene.motion.joints.push(j);
                 good.push(l);
             }
-            // people and animals bring their own clips: a walk written by hand is not needed
-            Err(d) if alive.is_some() && nearest(&l.part, names.iter().map(|s| s.as_str())).is_none() => {
-                let who = alive.as_deref().unwrap_or_default();
-                let msg = format!("joint {}: not a part; {who} already moves by itself, line skipped", l.part);
-                diags.push(Diag::warn(&d.file, d.line, msg));
-            }
-            Err(d) => diags.push(d),
+            // no such part: a creature may have a bone of that name
+            Err(d) => match (!names.contains(&l.part))
+                .then(|| crate::creature::joints::take(&scene.creatures, &mut scene.motion, &l))
+                .flatten()
+            {
+                Some(said) => diags.extend(said),
+                // people and animals bring their own clips: a walk written by hand is not needed
+                None if alive.is_some() && nearest(&l.part, names.iter().map(|s| s.as_str())).is_none() => {
+                    let who = alive.as_deref().unwrap_or_default();
+                    let msg = format!("joint {}: not a part; {who} already moves by itself, line skipped", l.part);
+                    diags.push(Diag::warn(&d.file, d.line, msg));
+                }
+                None => diags.push(d),
+            },
         }
     }
     // those that follow another one, drivers first
@@ -345,7 +369,24 @@ pub fn resolve(scene: &mut Scene, lines: Vec<Line>, diags: &mut Vec<Diag>) {
         let msg = format!("joint: '{}' and '{}' wait for each other", l.part, l.with.as_deref().unwrap_or(""));
         diags.push(Diag::error(&l.file, l.line, l.col, msg, "one of them needs turns=, to= or by="));
     }
+    let mut said = std::mem::take(&mut scene.motion.said);
+    crate::joints::take_along(scene, first, &mut said);
+    crate::joints::open_outward(scene, first, &mut said);
+    for (line, part, a, b) in crate::joints::left_behind(scene, first) {
+        let msg = format!("{part} stays still while {a} and {b} move");
+        let mut d = Diag::warn(&l_file, line, msg);
+        d.hint = format!("write: part {part} parent={a}");
+        diags.push(d);
+    }
+    scene.motion.said = said;
     formulas(scene, first, diags);
+    for j in &scene.motion.joints[first..] {
+        if matches!(j.drive, Drive::To { from, to, .. } if from == to) {
+            let way = if j.slide { "to=0.2" } else { "to=90" };
+            let msg = format!("joint {} moves nothing: write {way}", j.part);
+            diags.push(Diag::warn(&l_file, j.line, msg));
+        }
+    }
     // the part turns around the point of its joint in a game too
     for j in &scene.motion.joints[first..] {
         if let Some(p) = scene.parts.iter_mut().find(|p| p.name == j.part)
@@ -372,17 +413,46 @@ fn formulas(scene: &Scene, first: usize, diags: &mut Vec<Diag>) {
 }
 
 /// A joint on its own: axis, point and what moves it (one that follows is finished by [`follow`]).
-fn joint(p: &Part, l: &Line, clip: Arc<str>) -> Joint {
+fn joint(parts: &[Part], i: usize, l: &Line, clip: Arc<str>, said: &mut Vec<String>) -> Joint {
+    let p = &parts[i];
     let b = part_box(p);
     let b = if b.is_empty() { Aabb { min: V3::ZERO, max: V3::ZERO } } else { b };
     let gear = gears(p).first().copied();
     let size = b.size();
     let slide = l.word == Word::Slide;
     let thin = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)];
-    let axis = match (l.axis, l.word, gear) {
+    // where the point or the sides are meant, for a copy of the part mirrored or moved there
+    let mirrored = l.copy.is_some_and(|c| c.mirrored);
+    let spot = match l.at {
+        Some(Spot::Side(s)) if mirrored => Some(Spot::Side([-s[0], s[1], s[2]])),
+        Some(Spot::Point(q)) => {
+            let q = l.outer.apply(q);
+            Some(Spot::Point(match l.copy {
+                Some(c) if c.mirrored => v3(c.from.x + c.to.x - q.x, q.y, q.z),
+                Some(c) => q + (c.to - c.from),
+                None => q,
+            }))
+        }
+        s => s,
+    };
+    let (mut side, mut point) = match spot {
+        Some(Spot::Side(s)) => (Some(s), None),
+        Some(Spot::Point(q)) => (None, Some(q)),
+        None => (None, None),
+    };
+    let hinge = l.word == Word::Hinge && l.by.is_none() && l.turns.is_none() && l.with.is_none();
+    // the axis of a hinge that names none lies along the edge it hangs on
+    let (usual, edge) = crate::joints::hinge_axis(&p.name, &b, side, point.or(p.pivot));
+    let mut axis = match (l.axis, l.word, gear) {
         (Some(a), ..) => l.outer.dir(a).norm() * if slide { 1.0 } else { l.outer.det().signum() },
         (None, Word::Slide, Some(g)) if g.gear.kind == gear::Kind::Rack => g.zero,
         (None, Word::Slide, _) => l.outer.dir(thin[2]).norm(),
+        (None, Word::Hinge, None) if hinge => {
+            if point.is_none() && p.pivot.is_none() {
+                side = side.or(edge);
+            }
+            usual
+        }
         (None, Word::Hinge, None) => l.outer.dir(thin[1]).norm(),
         (None, _, Some(g)) => g.axis,
         // a wheel or a fan is flat: it turns around its short side
@@ -391,14 +461,53 @@ fn joint(p: &Part, l: &Line, clip: Arc<str>) -> Joint {
             thin[(0..3).rev().min_by(|&i, &k| s[i].total_cmp(&(s[k] * 0.999))).unwrap_or(2)]
         }
     };
-    let side = |s: [i8; 3]| {
+    if hinge && crate::joints::in_plane(&p.name, &b, axis, side) {
+        axis = usual;
+        said.push(format!("{} {} opens around its edge, not inside its own plane", l.line, p.name));
+    }
+    let shown = size.max_elem().max(1e-3);
+    // a wheel on an axle along X must not turn like a turntable
+    if l.word == Word::Spin && l.axis.is_some() && gear.is_none() {
+        let s = size.arr();
+        let flat = (0..3).min_by(|&i, &k| s[i].total_cmp(&s[k])).unwrap_or(2);
+        let (u, v) = (s[(flat + 1) % 3], s[(flat + 2) % 3]);
+        let round = s[flat] < 0.7 * u.min(v) && (u - v).abs() < 0.08 * u.max(v);
+        let n = p.name.to_ascii_lowercase();
+        let wheel = ["wheel", "tire", "tyre", "fan", "rotor", "prop", "blade"].iter().any(|w| n.contains(w));
+        if round && wheel && axis.arr()[flat].abs() < 0.1 {
+            axis = thin[flat];
+            let k = ["x", "y", "z"][flat];
+            said.push(format!("{} {} spins around {k}, as it lies", l.line, p.name));
+        }
+    }
+    // a point in the air, beside the part and every other one
+    if hinge && let Some(q) = point {
+        let far = crate::joints::misses(&b, q, axis);
+        let lone = parts.iter().enumerate().all(|(k, o)| {
+            let other = part_box(o);
+            k == i || other.is_empty() || crate::joints::misses(&other, q, axis) > shown * 0.1
+        });
+        // a door or a lid hangs at its own edge, also when the point lies on something else
+        let across = (size - size.mul(axis.abs())).max_elem();
+        if (far > shown * 0.15 && lone) || (crate::joints::opens(&p.name) && far > across * 0.3) {
+            point = None;
+            side = crate::joints::hinge_axis(&p.name, &b, None, None).1.or(Some([-1, 0, 0]));
+            if axis.x.abs() > 0.9 {
+                side = Some([0, 0, -1]);
+            } else if axis.z.abs() > 0.9 {
+                side = Some([-1, 0, 0]);
+            }
+            said.push(format!("{} {} hinge at its edge, at= was {} beside it", l.line, p.name, metres(far)));
+        }
+    }
+    let at_side = |s: [i8; 3]| {
         let c = b.center();
         c + size.mul(v3(s[0] as f32, s[1] as f32, s[2] as f32)) * 0.5
     };
     // a door or a lid hangs on the face it opens to, else its other edge would swing into the frame
     let hang = |s: [i8; 3]| {
-        let (at, c) = (side(s), b.center());
-        if l.word != Word::Hinge || l.by.is_some() || l.turns.is_some() || l.with.is_some() {
+        let (at, c) = (at_side(s), b.center());
+        if !hinge {
             return at;
         }
         let way = axis.cross(c - at).norm() * (l.to.unwrap_or(90.0) - l.from).signum();
@@ -407,15 +516,19 @@ fn joint(p: &Part, l: &Line, clip: Arc<str>) -> Joint {
         let own = v3(s[0] as f32, s[1] as f32, s[2] as f32).dot(way).abs() > 0.5;
         if plate && !own { at + way * (thick * 0.5) } else { at }
     };
-    let at = match (l.at, p.pivot, gear) {
-        (Some(Spot::Point(q)), ..) => l.outer.apply(q),
-        (Some(Spot::Side(s)), ..) => hang(s),
-        (None, Some(q), _) => q,
-        (None, None, Some(g)) => g.at,
+    let at = match (point, side, p.pivot, gear) {
+        (Some(q), ..) => q,
+        (None, Some(s), ..) => hang(s),
+        (None, None, Some(q), _) => q,
+        (None, None, None, Some(g)) => g.at,
         // a door hangs on its left side
-        _ if l.word == Word::Hinge && axis.y.abs() > 0.9 => hang([-1, 0, 0]),
+        _ if l.word == Word::Hinge && axis.y.abs() > 0.9 => hang([if mirrored { 1 } else { -1 }, 0, 0]),
         _ => b.center(),
     };
+    // the mirrored copy of a door or a lid turns the other way round
+    if mirrored && ((l.word == Word::Hinge && axis.x.abs() < 0.5) || (slide && axis.x.abs() > 0.5)) {
+        axis = -axis;
+    }
     let drive = if l.word == Word::Link {
         let (a, bp) = (l.with.clone().unwrap_or_default(), l.to_part.clone().unwrap_or_default());
         let put = |q: Option<V3>, to: &str, or: V3| match q {
@@ -554,6 +667,25 @@ fn arc(a: V3, b: V3) -> Quat {
     }
     let n = (c.dot(c) + w * w).sqrt();
     [c.x / n, c.y / n, c.z / n, w / n]
+}
+
+/// Degrees of a joint that stands on its own at `t` of its loop (creature bones).
+pub(crate) fn alone(d: &Drive, t: f64) -> f64 {
+    let v = match d {
+        Drive::To { from, to, once } => {
+            let e = if *once { t * t * (3.0 - 2.0 * t) } else { 0.5 - 0.5 * (std::f64::consts::TAU * t).cos() };
+            *from as f64 + (*to as f64 - *from as f64) * e
+        }
+        Drive::Turns(n) => 360.0 * *n as f64 * t,
+        Drive::By(f) => formula(f, t).unwrap_or(0.0),
+        _ => 0.0,
+    };
+    if v.is_finite() { v.clamp(-36_000.0, 36_000.0) } else { 0.0 }
+}
+
+/// A `by=` formula at `t`, or what is wrong with it.
+pub(crate) fn formula(f: &Formula, t: f64) -> Result<f64, String> {
+    expr::eval(&f.src, &At { t, vars: &f.vars }).map(|v| v.0).map_err(|e| e.msg.to_string())
 }
 
 /// Variables of a formula and the time.

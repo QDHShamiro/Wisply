@@ -23,9 +23,9 @@ pub(super) fn vertex_normals<'a>(pos: &[V3], faces: impl Iterator<Item = &'a [(u
 /// instead of showing them, and its open edges (hems) smoothed along the edge so they run clean, not
 /// in quad steps. Returns positions and normals for all vertices (only the garment's ones move).
 pub(super) fn cloth(pos: &[V3], faces: &[&[(u16, u16); 4]], iters: usize) -> (Vec<V3>, Vec<V3>) {
-    use std::collections::HashMap;
-    let mut nb: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut edges: HashMap<(usize, usize), u32> = HashMap::new();
+    use crate::math::FastMap;
+    let mut nb: FastMap<usize, Vec<usize>> = FastMap::default();
+    let mut edges: FastMap<(usize, usize), u32> = FastMap::default();
     for c in faces {
         let vs: Vec<usize> = c.iter().filter(|x| x.0 != 0xFFFF).map(|x| x.0 as usize).collect();
         for k in 0..vs.len() {
@@ -35,7 +35,7 @@ pub(super) fn cloth(pos: &[V3], faces: &[&[(u16, u16); 4]], iters: usize) -> (Ve
             *edges.entry((a.min(b), a.max(b))).or_default() += 1;
         }
     }
-    let mut rim: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut rim: FastMap<usize, Vec<usize>> = FastMap::default();
     for (&(a, b), &n) in &edges {
         if n == 1 {
             rim.entry(a).or_default().push(b);
@@ -69,7 +69,9 @@ pub(super) fn cloth(pos: &[V3], faces: &[&[(u16, u16); 4]], iters: usize) -> (Ve
 
 /// Fabric spans the front of the chest instead of tracing it: the forward depth of the front
 /// vertices is Gaussian-blurred over side and height (sigma 3 cm), fading out toward the sides.
-pub(super) fn drape(p: &mut [V3], faces: &[&[(u16, u16); 4]], chest: V3, fwd: V3, side: V3) {
+/// `reach` is how far the trunk goes to the side: a sleeve further out has a front and a back at
+/// the same side and height, and blurring over both would press it flat.
+pub(super) fn drape(p: &mut [V3], faces: &[&[(u16, u16); 4]], chest: V3, fwd: V3, side: V3, reach: f32) {
     let mut vs: Vec<usize> =
         faces.iter().flat_map(|c| c.iter().filter(|x| x.0 != 0xFFFF).map(|x| x.0 as usize)).collect();
     vs.sort_unstable();
@@ -81,7 +83,7 @@ pub(super) fn drape(p: &mut [V3], faces: &[&[(u16, u16); 4]], chest: V3, fwd: V3
             (d.dot(side), d.y, d.dot(fwd))
         })
         .collect();
-    let front: Vec<usize> = (0..vs.len()).filter(|&k| loc[k].2 > 0.02).collect();
+    let front: Vec<usize> = (0..vs.len()).filter(|&k| loc[k].2 > 0.02 && loc[k].0.abs() < reach).collect();
     let s2 = 2.0 * 0.03f32 * 0.03;
     let moved: Vec<(usize, f32)> = front
         .iter()
@@ -98,7 +100,9 @@ pub(super) fn drape(p: &mut [V3], faces: &[&[(u16, u16); 4]], chest: V3, fwd: V3
                 }
             }
             // full on the chest, fading out above the belly so the hem stays on the body
-            let w = ((z - 0.02) / 0.04).clamp(0.0, 1.0) * ((y + 0.12) / 0.08).clamp(0.0, 1.0);
+            let w = ((z - 0.02) / 0.04).clamp(0.0, 1.0)
+                * ((y + 0.12) / 0.08).clamp(0.0, 1.0)
+                * ((reach - x.abs()) / 0.03).clamp(0.0, 1.0);
             (vs[k], (sz / sw - z) * w)
         })
         .collect();
@@ -109,7 +113,17 @@ pub(super) fn drape(p: &mut [V3], faces: &[&[(u16, u16); 4]], chest: V3, fwd: V3
 
 /// Trousers hang from the hips instead of hugging the legs: every leg vertex is pushed out from
 /// its hip-ankle line to at least `k0 - k1 * t` times the upper-thigh radius (t = 0 hip, 1 ankle).
-pub(super) fn loosen(p: &mut [V3], verts: &[usize], legs: &[(V3, V3)], mid: V3, side: V3, k0: f32, k1: f32) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn loosen(
+    p: &mut [V3],
+    faces: &[&[(u16, u16); 4]],
+    verts: &[usize],
+    legs: &[(V3, V3)],
+    mid: V3,
+    side: V3,
+    k0: f32,
+    k1: f32,
+) {
     let near = |q: V3| -> (usize, f32, V3) {
         let mut best = (0usize, 0.0f32, q, f32::MAX);
         for (i, &(a, b)) in legs.iter().enumerate() {
@@ -132,24 +146,57 @@ pub(super) fn loosen(p: &mut [V3], verts: &[usize], legs: &[(V3, V3)], mid: V3, 
     }
     let rt: Vec<f32> = rs
         .into_iter()
-        .map(|mut l| {
+        .zip(legs)
+        .map(|(mut l, &(a, b))| {
             if l.is_empty() {
                 return 0.07;
             }
             l.sort_by(f32::total_cmp);
-            l[l.len() * 3 / 4]
+            // a child's thigh is thick for its short leg: cut to the leg, else the trousers are bags
+            l[l.len() * 3 / 4].min(0.14 * (b - a).len())
         })
         .collect();
+    // the looseness comes in over the whole thigh: all at once it stands out like riding breeches
+    let mut shift = vec![V3::ZERO; p.len()];
     for &v in verts {
         let (i, t, f) = near(p[v]);
-        let w = ((t - 0.06) / 0.1).clamp(0.0, 1.0);
+        let w = (t / 0.45).clamp(0.0, 1.0);
+        let w = w * w * (3.0 - 2.0 * w);
         let d = p[v] - f;
         let r = d.len();
         let want = rt[i] * (k0 - k1 * t);
-        if w <= 0.0 || r >= want || r < 1e-5 {
-            continue;
+        if w > 0.0 && r < want && r >= 1e-5 {
+            shift[v] = d * ((want / r - 1.0) * w);
         }
-        let mut q = f + d * (1.0 + (want / r - 1.0) * w);
+    }
+    // the offset is relaxed, not the body under it
+    let raw = shift.clone();
+    let mut near_of = vec![Vec::new(); p.len()];
+    for c in faces {
+        let vs: Vec<usize> = c.iter().filter(|x| x.0 != 0xFFFF).map(|x| x.0 as usize).collect();
+        for k in 0..vs.len() {
+            let (a, b) = (vs[k], vs[(k + 1) % vs.len()]);
+            near_of[a].push(b);
+            near_of[b].push(a);
+        }
+    }
+    for _ in 0..8 {
+        let next: Vec<V3> = verts
+            .iter()
+            .map(|&v| {
+                let ns = &near_of[v];
+                let avg = ns.iter().fold(V3::ZERO, |s, &u| s + shift[u]) / ns.len().max(1) as f32;
+                (shift[v] + avg) * 0.5
+            })
+            .collect();
+        for (&v, n) in verts.iter().zip(next) {
+            shift[v] = n;
+        }
+    }
+    for &v in verts {
+        let (_, t, f) = near(p[v]);
+        // by the ankle the cloth needs its full room again, or the foot comes through
+        let mut q = p[v] + shift[v].lerp(raw[v], ((t - 0.6) / 0.3).clamp(0.0, 1.0));
         // stay on this leg's side of the middle
         let sg = if (f - mid).dot(side) >= 0.0 { 1.0 } else { -1.0 };
         let x = (q - mid).dot(side) * sg;
@@ -216,11 +263,11 @@ pub(super) fn lathe(pos: &[V3], fit: &[usize], y0: f32, y1: f32, flare: f32, pw:
 /// Split a mesh along the zero set of `f` into (f >= 0, f < 0); crossing triangles are cut
 /// at the interpolated zero, so the border follows `f` instead of the triangle edges.
 pub(super) fn clip_mesh(m: &Mesh, f: &dyn Fn(V3) -> f32) -> (Mesh, Mesh) {
-    use std::collections::HashMap;
+    use crate::math::FastMap;
     let val: Vec<f32> = m.pos.iter().map(|&p| f(p)).collect();
     let mut out = [Mesh::default(), Mesh::default()];
-    let mut vmap: [HashMap<u32, u32>; 2] = [HashMap::new(), HashMap::new()];
-    let mut emap: [HashMap<(u32, u32), u32>; 2] = [HashMap::new(), HashMap::new()];
+    let mut vmap: [FastMap<u32, u32>; 2] = [FastMap::default(), FastMap::default()];
+    let mut emap: [FastMap<(u32, u32), u32>; 2] = [FastMap::default(), FastMap::default()];
     for t in m.idx.chunks(3) {
         for side in 0..2 {
             let inside = |v: u32| (val[v as usize] >= 0.0) == (side == 0);
@@ -297,33 +344,6 @@ pub(super) fn strip(a: V3, b: V3, up: V3, w: f32, n: V3) -> Mesh {
         uv: vec![[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
         idx: vec![0, 2, 1, 1, 2, 3],
     }
-}
-
-/// A bun on the back of the head.
-pub(super) fn bun(_pos: &[V3], head: &[V3], bi: &dyn Fn(&str) -> Option<usize>, _s: f32, fwd: V3) -> Mesh {
-    let Some(h) = bi("head") else { return Mesh::default() };
-    let c = head[h] + v3(0.0, 0.12, 0.0) - fwd * 0.09;
-    let r = 0.045;
-    let (nu, nv) = (12, 8);
-    let mut m = Mesh::default();
-    for j in 0..=nv {
-        let th = std::f32::consts::PI * j as f32 / nv as f32;
-        for i in 0..=nu {
-            let ph = std::f32::consts::TAU * i as f32 / nu as f32;
-            let d = v3(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
-            m.pos.push(c + d * r);
-            m.nrm.push(d);
-            m.uv.push([i as f32 / nu as f32, j as f32 / nv as f32]);
-        }
-    }
-    let w = (nu + 1) as u32;
-    for j in 0..nv as u32 {
-        for i in 0..nu as u32 {
-            let a = j * w + i;
-            m.idx.extend_from_slice(&[a, a + 1, a + w, a + 1, a + w + 1, a + w]);
-        }
-    }
-    m
 }
 
 #[cfg(test)]

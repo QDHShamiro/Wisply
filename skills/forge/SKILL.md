@@ -1,6 +1,7 @@
 ---
 name: forge
 description: Builds 3D models, animations and short films from short .forge code with `wisply forge` (Wisply Forge) and shows a preview PNG to check. Use for every 3D model - props, characters, moving parts, camera films, game assets (FBX/GLB for Unity), 3D printing (STL/3MF), CAD (STEP). Do not model by hand in another tool.
+effort: medium
 ---
 
 # 3D models with Wisply Forge
@@ -12,11 +13,12 @@ description: Builds 3D models, animations and short films from short .forge code
 - Not for photos, 2D art or editing an existing scene in an engine.
 
 ## Workflow
-1. Read the grammar once: `wisply forge grammar` prints the core (units, shapes, materials, finished parts). People, animals, motion and films, rooms, photos and exports have their own chapter, print it only when needed: `wisply forge grammar human`.
+1. Read the grammar once: `wisply forge grammar` prints the core (units, shapes, materials, finished parts). Animals and simple joints are in it. The clothes and hair of people, films, nature, rooms, photos and exports have their own chapter, print it only when needed: `wisply forge grammar human`.
 2. Write `x.forge` (units and axes are in the grammar; keep real sizes, e.g. a chair is about 0.45 x 0.9 x 0.45 m).
 3. Build: `wisply forge build x.forge -o x.fbx`
-   - One line comes back: `ok chair tris=1840 parts=4 mats=2 size=0.44x0.97x0.42 9ms`. Warnings are one line each and name what a picture would show: `x.forge:6: warn cup floats 1.5 cm off top | hint: move it by 0 -0.015 0`.
-   - An error reads `x.forge:7:12: error: ... | hint: ...`.
+   - One line comes back: `ok tris=1840 parts=4 mats=2 size=0.44x0.97x0.42 9ms`. Warnings are one line each (line number, fault, repair): `6: warn cup floats 1.5 cm off top | move it by 0 -0.015 0`.
+   - Small faults are repaired by the program itself: `repaired, nothing to do: ...`. Leave the file as it is, it is done again at every build. A flat label or word on a bottle or a barrel is bent around it the same way.
+   - An error reads `7:12: error: ... | repair`.
 4. Change only what is wrong. Never write the whole file again: send the changed blocks, `wisply forge patch x.forge -o x.fbx <<'E'` followed by the new `part`, `def` or `let` (same name = replaced, `drop NAME` = removed) and `E`.
 5. No warning left: add `--png x.png` once and look at it (front, side, top, 3/4). Compare with what was asked: proportions, missing parts, wrong colours. Patch, and look again only when the change can be seen.
 
@@ -26,7 +28,7 @@ description: Builds 3D models, animations and short films from short .forge code
 - No long numbers: 3 decimals are 1 mm. Let `n` and formulas do the arithmetic, do not write results out.
 
 ## Animation and film
-1. Build the still model first until it is right. Then `wisply forge grammar motion` and add one `joint` line per moving part, one `camera` line per shot, by `patch`.
+1. Build the still model first until it is right. Then add one `joint` line per moving part by `patch`; for a film one `camera` line per shot (`wisply forge grammar motion`).
 2. `--strip s.png` shows six moments of every clip in one picture. Look at it once; parts that collide come as a warning.
 3. `--frames dir fps=24 size=1280x720` writes the film as pictures, `ffmpeg -framerate 24 -i dir/%04d.png -pix_fmt yuv420p film.mp4` joins them. Do this last, once the strip is right.
 

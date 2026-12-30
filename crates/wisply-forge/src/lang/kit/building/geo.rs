@@ -3,18 +3,30 @@
 
 use crate::math::{V3, hash3, v3};
 use crate::mesh::Raw;
+use std::sync::Arc;
+
+/// (part, material, mesh, mesh for far away: the same one when there is no detail to leave out)
+pub(in crate::lang) type Made = (&'static str, String, Arc<Raw>, Arc<Raw>);
 
 #[derive(Default)]
 pub(in crate::lang) struct Kit {
     /// (part name, material, triangles) in the order first used
     pub parts: Vec<(&'static str, String, Raw)>,
-    pub seed: u32,
+    seed: u32,
+    /// triangles (part, from, to) that only show from near
+    near: Vec<(usize, usize, usize)>,
+    /// what takes their place from far away
+    far: Vec<(&'static str, String, Raw)>,
 }
 
 /// Box corners: the bottom ring then the top ring, in the same order.
 const FACES: [[usize; 4]; 6] = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
 
 impl Kit {
+    pub fn new(seed: u32) -> Self {
+        Kit { seed, ..Kit::default() }
+    }
+
     pub fn raw(&mut self, part: &'static str, mat: &str) -> &mut Raw {
         let i = match self.parts.iter().position(|p| p.0 == part) {
             Some(i) => i,
@@ -24,6 +36,50 @@ impl Kit {
             }
         };
         &mut self.parts[i].2
+    }
+
+    /// Fine detail: whatever `f` adds is left out of the mesh for far away.
+    pub fn near(&mut self, f: impl FnOnce(&mut Kit)) {
+        let had: Vec<usize> = self.parts.iter().map(|p| p.2.tri.len()).collect();
+        f(self);
+        for (i, p) in self.parts.iter().enumerate() {
+            let from = had.get(i).copied().unwrap_or(0);
+            if p.2.tri.len() > from {
+                self.near.push((i, from, p.2.tri.len()));
+            }
+        }
+    }
+
+    /// The plain stand-in for detail: whatever `f` adds is only in the mesh for far away.
+    pub fn far(&mut self, f: impl FnOnce(&mut Kit)) {
+        std::mem::swap(&mut self.parts, &mut self.far);
+        f(self);
+        std::mem::swap(&mut self.parts, &mut self.far);
+    }
+
+    /// The parts with their two meshes.
+    pub fn finish(self) -> Vec<Made> {
+        let Kit { parts, near, far, .. } = self;
+        let light = |i: usize, name: &str, r: &Arc<Raw>| {
+            let extra = far.iter().find(|f| f.0 == name).map(|f| &f.2);
+            let cut: Vec<(usize, usize)> = near.iter().filter(|n| n.0 == i).map(|n| (n.1, n.2)).collect();
+            if extra.is_none() && cut.is_empty() {
+                return r.clone();
+            }
+            let keep = |t: usize| !cut.iter().any(|c| (c.0..c.1).contains(&t));
+            let mut out = r.only(keep);
+            if let Some(e) = extra {
+                out.append(e);
+            }
+            // a part that is nothing but detail stays as it is
+            if out.tri.is_empty() { r.clone() } else { Arc::new(out) }
+        };
+        let done = |(i, (name, mat, r)): (usize, (&'static str, String, Raw))| {
+            let r = Arc::new(r);
+            let l = light(i, name, &r);
+            (name, mat, r, l)
+        };
+        parts.into_iter().enumerate().map(done).collect()
     }
 
     /// 0..1, the same for the same seed and keys.
@@ -182,6 +238,14 @@ impl Face {
         k.rod(part, mat, self.p(a[0], a[1], a[2]), self.p(b[0], b[1], b[2]), r, sides);
     }
 
+    /// A thin upright panel that runs from depth `v.0` at `u.0` to depth `v.1` at `u.1`.
+    pub fn pleat(&self, k: &mut Kit, part: &'static str, mat: &str, u: (f32, f32), y: (f32, f32), v: (f32, f32)) {
+        const THICK: f32 = 0.012;
+        let q = |y: f32| [(u.0, v.0), (u.1, v.1), (u.1, v.1 + THICK), (u.0, v.0 + THICK)].map(|(u, v)| self.p(u, y, v));
+        let (d, t) = (q(y.0), q(y.1));
+        k.block(part, mat, [d[0], d[1], d[2], d[3], t[0], t[1], t[2], t[3]]);
+    }
+
     /// A block whose cross section in (y, v) is the quad `q`, extruded along u.
     pub fn wedge(&self, k: &mut Kit, part: &'static str, mat: &str, u: (f32, f32), q: [[f32; 2]; 4]) {
         let at = |u: f32, i: usize| self.p(u, q[i][0], q[i][1]);
@@ -196,6 +260,26 @@ mod tests {
 
     fn volume(r: &Raw) -> f32 {
         r.tri.iter().map(|t| r.pos[t[0] as usize].dot(r.pos[t[1] as usize].cross(r.pos[t[2] as usize])) / 6.0).sum()
+    }
+
+    #[test]
+    fn detail_has_a_plain_stand_in_for_far_away() {
+        let mut k = Kit::default();
+        let at = |i: usize| (v3(i as f32, 0.0, 0.0), v3(i as f32 + 0.5, 1.0, 1.0));
+        k.cube("wall", "red", at(0).0, at(0).1);
+        k.near(|k| (1..9).for_each(|i| k.cube("wall", "red", at(i).0, at(i).1)));
+        k.cube("wall", "red", at(9).0, at(9).1);
+        k.far(|k| k.cube("wall", "red", at(1).0, at(8).1));
+        k.near(|k| k.blob("bell", "brass", V3::ZERO, 0.1));
+        k.cube("door", "red", at(0).0, at(0).1);
+        let p = k.finish();
+        assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), ["wall", "bell", "door"]);
+        let far = &p[0].3;
+        assert_eq!((p[0].2.tri.len(), far.tri.len()), (120, 36));
+        assert!(far.is_closed() && far.pos.len() == 24);
+        let (a, b) = (p[0].2.bounds(), far.bounds());
+        assert!((a.min - b.min).len() < 1e-6 && (a.max - b.max).len() < 1e-6);
+        assert!([1, 2].iter().all(|&i| Arc::ptr_eq(&p[i].2, &p[i].3)), "nothing but detail, and no detail at all");
     }
 
     #[test]

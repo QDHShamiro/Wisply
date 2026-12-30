@@ -152,7 +152,11 @@ impl Interp<'_> {
             })?),
             None => None,
         };
-        let mat = o.iter().find(|o| o.0 == "mat").map_or_else(|| "grass".into(), |o| o.1.clone());
+        let mut mat = o.iter().find(|o| o.0 == "mat").map_or_else(|| "grass".into(), |o| o.1.clone());
+        // a small tile would repeat visibly from above: one sheet of turf spans the whole ground
+        if matches!(mat.as_str(), "grass" | "lawn" | "turf") {
+            mat = format!("turf scale={:.4} tex=1024", w.max(d) / 64.0);
+        }
         let t = Terrain { w, d, h, seed, cells: (cells.0.max(1), cells.1.max(1)), hill, map, mat };
         self.city.terrain = Some((t, l.clone()));
         self.cur = None;

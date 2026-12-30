@@ -3,6 +3,27 @@
 use crate::math::V3;
 use crate::mesh::{Mesh, Raw};
 
+/// Split off the faces whose corners `keep` all names, so the budget leaves them as they are
+/// (lips and lids lose their shape first): (the rest, the kept faces).
+pub(super) fn split(m: &Mesh, keep: &dyn Fn(V3) -> bool) -> [Mesh; 2] {
+    let mut parts = [Mesh::default(), Mesh::default()];
+    let mut map = [vec![u32::MAX; m.pos.len()], vec![u32::MAX; m.pos.len()]];
+    for c in m.idx.chunks_exact(3) {
+        let side = usize::from(c.iter().all(|&v| keep(m.pos[v as usize])));
+        for &v in c {
+            let (v, out) = (v as usize, &mut parts[side]);
+            if map[side][v] == u32::MAX {
+                map[side][v] = out.pos.len() as u32;
+                out.pos.push(m.pos[v]);
+                out.nrm.push(m.nrm[v]);
+                out.uv.push(m.uv[v]);
+            }
+            out.idx.push(map[side][v]);
+        }
+    }
+    parts
+}
+
 /// Quadric decimation of a uv-mapped mesh to about `target` triangles. Open borders and uv seams
 /// stay where they are; seam corners pick the uv of their own side.
 pub fn decimate_mesh(m: &Mesh, target: usize) -> Mesh {
@@ -13,7 +34,7 @@ pub fn decimate_mesh(m: &Mesh, target: usize) -> Mesh {
     let mut wid = Vec::with_capacity(m.pos.len());
     let mut welded: Vec<V3> = Vec::new();
     let mut corners: Vec<Vec<u32>> = Vec::new();
-    let mut seen: std::collections::HashMap<(i64, i64, i64), u32> = std::collections::HashMap::new();
+    let mut seen: crate::math::FastMap<(i64, i64, i64), u32> = Default::default();
     for (i, p) in m.pos.iter().enumerate() {
         let k = ((p.x as f64 * 1e6) as i64, (p.y as f64 * 1e6) as i64, (p.z as f64 * 1e6) as i64);
         let w = *seen.entry(k).or_insert_with(|| {
@@ -28,7 +49,7 @@ pub fn decimate_mesh(m: &Mesh, target: usize) -> Mesh {
         m.idx.chunks_exact(3).map(|c| [wid[c[0] as usize], wid[c[1] as usize], wid[c[2] as usize]]).collect();
     // lock borders and seams
     let mut locked: Vec<bool> = corners.iter().map(|c| c.len() > 1).collect();
-    let mut edges: std::collections::HashMap<(u32, u32), i32> = std::collections::HashMap::new();
+    let mut edges: crate::math::FastMap<(u32, u32), i32> = Default::default();
     for t in &tri {
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
@@ -41,31 +62,11 @@ pub fn decimate_mesh(m: &Mesh, target: usize) -> Mesh {
             locked[b as usize] = true;
         }
     }
-    let raw = Raw { pos: welded, tri };
-    let run = |eps: f32| {
-        let mut r = raw.clone();
-        let keep = crate::sdf::decimate_locked(&mut r, eps, &locked);
-        (r, keep)
-    };
-    let (mut lo, mut hi) = (1e-5f32, 0.05f32);
-    let mut best = run(hi);
-    for _ in 0..14 {
-        let mid = (lo * hi).sqrt();
-        let r = run(mid);
-        if r.0.tri.len() > target {
-            lo = mid;
-        } else {
-            hi = mid;
-            best = r;
-        }
-        if hi / lo < 1.08 {
-            break;
-        }
-    }
-    let (r, keep) = best;
+    let mut r = Raw { pos: welded, tri };
+    let keep = crate::sdf::decimate_to(&mut r, target, &locked);
     // rebuild with uvs: a seam corner takes the source vertex whose uv is nearest the face's others
     let mut out = Mesh::default();
-    let mut map: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut map: crate::math::FastMap<u32, u32> = Default::default();
     let mut fn_acc = vec![V3::ZERO; r.pos.len()];
     for t in &r.tri {
         let f = (r.pos[t[1] as usize] - r.pos[t[0] as usize]).cross(r.pos[t[2] as usize] - r.pos[t[0] as usize]);

@@ -65,7 +65,9 @@ fn dir_of(file: &Path) -> &Path {
 impl Interp<'_> {
     pub(super) fn place_stmt(&mut self, l: &Line, t: &Tok) -> Res<()> {
         let rel = t.s.trim_matches('"').to_string();
-        let m = self.mods(l, 2, true)?;
+        let mut m = self.mods(l, 2, true)?;
+        let outer = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
+        self.stand_group(l, &mut m, &outer);
         if m.round > 0.0
             || m.bevel > 0.0
             || m.seg.or(m.subd).is_some()
@@ -75,7 +77,6 @@ impl Interp<'_> {
             self.warn(l, "a used model takes at, rot, scale, mirror, rep, ring, pivot, mat= and parent=; rest ignored");
         }
         let u = self.used_model(l, t, &rel)?;
-        let outer = self.frames.iter().fold(vec![Xf::IDENTITY], |acc, f| cross(&acc, &f.copies));
         let spots = cross(&outer, &m.copies());
         let each = u.parts.len() + u.humans.len() + u.creatures.len();
         let have = self.scene.parts.len() + self.scene.humans.len() + self.scene.creatures.len();
@@ -115,6 +116,9 @@ impl Interp<'_> {
             let at = x.then(&Xf::translate(u.shift));
             let size = at.det().abs().cbrt();
             let new: HashMap<&str, String> = parts.iter().map(|p| (p.name.as_str(), name(&p.name))).collect();
+            if self.calls.len() < 2000 {
+                self.calls.push((u.name.clone(), parts.iter().map(|p| new[p.name.as_str()].clone()).collect()));
+            }
             for p in parts {
                 let of = match &p.of {
                     Some(o) => Placed { at: at.then(&o.at), ..o.clone() },

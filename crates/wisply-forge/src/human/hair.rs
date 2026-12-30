@@ -30,6 +30,12 @@ impl HeadFrame {
     }
 }
 
+/// The angle at which the strand that leaves the head at angle `t` hangs at height `y`. Strands fall
+/// straight down: kept at one angle they would spread over the shoulders like a cape.
+pub(super) fn gathered(hf: &HeadFrame, t: f32, y: f32) -> f32 {
+    t * (1.0 - 0.42 * smooth(hf.neck + 0.09, hf.neck - 0.07, y))
+}
+
 /// Largest body radius per (angle, height) bin.
 pub struct Radial {
     n: usize,
@@ -122,22 +128,24 @@ pub(super) fn normals(m: &mut Mesh) {
 
 /// A curtain of long hair from the crown down to `y_end` at the back; the sides end on the
 /// shoulders, the front stays open for the face.
-pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
-    let half = 118f32.to_radians();
-    let nt = 56usize;
-    let dy = 0.012f32;
+/// `detail` 1 is the film mesh; game models pass less and get fewer columns and rows.
+pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32, detail: f32) -> Mesh {
+    // ends beside the ears: further forward it would wrap round the jaw and show its inside
+    let half = 100f32.to_radians();
+    let nt = (56.0 * detail).round().max(16.0) as usize;
+    let dy = 0.012 / detail.max(0.2);
     let top = hf.crown + 0.004;
     let rows = (((top - y_end) / dy).ceil() as usize + 4).max(4);
     // the ends: long at the back, resting on the shoulders at the sides, a little ragged
     let end_of = |t: f32| {
         let back = y_end + 0.008 * (t * 7.0).sin() + 0.005 * (t * 13.0 + 1.0).sin()
             - 0.04 * (1.0 - (t / 0.6).powi(2)).max(0.0);
-        let shoulder = (hf.neck - 0.04).max(y_end);
+        let shoulder = (hf.neck - 0.04).max(y_end).min(y_end + 0.09);
         back + (shoulder - back) * smooth(70f32.to_radians(), 100f32.to_radians(), t.abs())
     };
     // radius of a column at every row when it hangs free; a side column that would have to step
     // out onto the shoulder ends just above it
-    let gap_at = |y: f32| 0.012 + 0.006 * smooth(hf.neck + 0.05, hf.neck - 0.1, y);
+    let gap_at = |y: f32| 0.006 + 0.002 * smooth(hf.neck + 0.05, hf.neck - 0.1, y);
     let cols: Vec<f32> = (0..=nt).map(|j| -half + 2.0 * half * j as f32 / nt as f32).collect();
     let mut ends: Vec<f32> = cols
         .iter()
@@ -149,7 +157,7 @@ pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
                 if y <= ye {
                     break;
                 }
-                let want = rad.at(t, y) + gap_at(y);
+                let want = rad.at(gathered(hf, t, y), y) + gap_at(y);
                 if i > 0 && y < hf.neck + 0.04 && t.abs() > 55f32.to_radians() && want > prev + 1.5 * dy {
                     ye = ye.max(y + dy);
                     break;
@@ -175,7 +183,9 @@ pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
             let mut y = (top - dy * i as f32).max(ye);
             // on the head the hair hugs the skull; below it falls from the widest point above
             let fall = prev - 0.12 * dy;
-            let mut r = (rad.at(t, y) + gap_at(y)).max(fall);
+            // past its end a column stays put: letting it creep inwards would leave a shelf
+            let done = i > 0 && y > last_y - 1e-6;
+            let mut r = if done { prev } else { (rad.at(gathered(hf, t, y), y) + gap_at(y)).max(fall) };
             if i > 0 && y < hf.neck + 0.04 && t.abs() > 55f32.to_radians() && r > prev + 0.9 * dy {
                 // it would cut into the shoulder: the strand ends on it
                 ye = last_y;
@@ -185,8 +195,8 @@ pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
             prev = r;
             last_y = y;
             // strands: fine grooves, a little more volume towards the ends
-            let r = r + 0.0022 * (t * 38.0).sin() + 0.006 * smooth(hf.neck, y_end, y);
-            m.pos.push(hf.c + hf.dir(t) * r + v3(0.0, y - hf.c.y, 0.0));
+            let r = r + 0.0012 * (t * 38.0).sin() + 0.002 * smooth(hf.neck, y_end, y);
+            m.pos.push(hf.c + hf.dir(gathered(hf, t, y)) * r + v3(0.0, y - hf.c.y, 0.0));
             m.uv.push([j as f32 / nt as f32, y]);
         }
     }
@@ -208,25 +218,64 @@ pub fn curtain(rad: &Radial, hf: &HeadFrame, y_end: f32) -> Mesh {
     m
 }
 
+/// Radius of a curtain at an angle and a height; None below the end of that column.
+pub fn curtain_radius(m: &Mesh, hf: &HeadFrame, t: f32, y: f32) -> Option<f32> {
+    let radius = |p: V3| {
+        let d = p - hf.c;
+        d.x.hypot(d.z)
+    };
+    // the column whose direction is nearest, then the two rows around the height
+    let dir = hf.dir(t);
+    let facing = |p: &V3| v3(p.x - hf.c.x, 0.0, p.z - hf.c.z).norm().dot(dir);
+    let mut best: Option<(f32, f32)> = None;
+    for tri in m.idx.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (m.pos[tri[k] as usize], m.pos[tri[(k + 1) % 3] as usize]);
+            if (a.y - y) * (b.y - y) > 0.0 || (a.y - b.y).abs() < 1e-6 {
+                continue;
+            }
+            let q = a + (b - a) * ((y - a.y) / (b.y - a.y));
+            let f = facing(&q);
+            if best.is_none_or(|x| f > x.0) {
+                best = Some((f, radius(q)));
+            }
+        }
+    }
+    best.filter(|x| x.0 > 0.995).map(|x| x.1)
+}
+
 /// The path of a tail from the back of the head down the back: (point, radius) pairs.
-fn tail_path(rad: &Radial, hf: &HeadFrame, len: f32, r0: f32) -> Vec<(V3, f32)> {
+pub(super) fn tail_path(rad: &Radial, hf: &HeadFrame, len: f32, r0: f32) -> Vec<(V3, f32)> {
     let y0 = hf.c.y + 0.035;
-    let mut out = Vec::new();
     let mut d = rad.at(0.0, y0) - 0.01;
     let steps = (len / 0.015).ceil() as usize;
-    for k in 0..=steps {
+    let height = |k: usize| y0 - len * k as f32 / steps as f32;
+    // widest just below the band, then a long taper to a soft tip
+    let thick = |k: usize| {
         let s = k as f32 / steps as f32;
-        let y = y0 - len * s;
-        // widest just below the band, then a long taper to a soft tip
-        let r = r0 * (0.8 + 0.45 * smooth(0.0, 0.15, s)) * (1.0 - 0.75 * smooth(0.5, 1.0, s));
-        // it swings out over the back of the head and then hangs on the back
-        d = (rad.at(0.0, y) + r + 0.004).max(d - 0.25 * 0.015);
-        if k == 0 {
-            d = rad.at(0.0, y0) - 0.005;
-        }
-        out.push((hf.c - hf.fwd * d + v3(0.0, y - hf.c.y, 0.0), r));
+        r0 * (0.8 + 0.45 * smooth(0.0, 0.15, s)) * (1.0 - 0.75 * smooth(0.5, 1.0, s))
+    };
+    let mut far: Vec<f32> = (0..=steps)
+        .map(|k| {
+            // it swings out over the back of the head and then hangs on the back
+            d = (rad.at(0.0, height(k)) + thick(k) + 0.004).max(d - 0.25 * 0.015);
+            if k == 0 {
+                d = rad.at(0.0, y0) - 0.005;
+            }
+            d
+        })
+        .collect();
+    // the shoulders push it out from below: it leaves the neck in a bow, not with a corner
+    for k in (1..steps).rev() {
+        far[k] = far[k].max(far[k + 1] - 0.35 * 0.015);
     }
-    out
+    for _ in 0..4 {
+        let f = far.clone();
+        for k in 2..steps {
+            far[k] = f[k].max((f[k - 1] + f[k + 1]) * 0.5);
+        }
+    }
+    (0..=steps).map(|k| (hf.c - hf.fwd * far[k] + v3(0.0, height(k) - hf.c.y, 0.0), thick(k))).collect()
 }
 
 /// A ponytail (`braid = false`) or a single braid down the back.
@@ -285,11 +334,13 @@ pub fn tail(rad: &Radial, hf: &HeadFrame, braid: bool) -> Mesh {
 }
 
 /// Small balls of hair spread over a hair shell: curls. `size` is the ball radius.
+/// Replaced by the lock styles; kept for its test.
+#[cfg(test)]
 pub fn curls(shell: &Mesh, size: f32) -> Mesh {
     let spacing = size * 1.25;
     let mut picked: Vec<(V3, V3)> = Vec::new();
     let cell = |p: V3| ((p.x / spacing).floor() as i32, (p.y / spacing).floor() as i32, (p.z / spacing).floor() as i32);
-    let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<usize>> = std::collections::HashMap::new();
+    let mut grid: crate::math::FastMap<(i32, i32, i32), Vec<usize>> = Default::default();
     for (k, &p) in shell.pos.iter().enumerate() {
         let (cx, cy, cz) = cell(p);
         let near = (0..27).any(|n| {
@@ -371,7 +422,7 @@ mod tests {
     fn long_hair_lies_outside_the_body_and_reaches_down_the_back() {
         let (pts, hf) = body();
         let rad = Radial::new(&pts, &hf, 1.0);
-        let m = curtain(&rad, &hf, 1.2);
+        let m = curtain(&rad, &hf, 1.2, 1.0);
         let low = m.pos.iter().map(|p| p.y).fold(f32::MAX, f32::min);
         assert!(low < 1.24, "ends at {low}");
         // nothing of the hair is inside the head sphere or the torso

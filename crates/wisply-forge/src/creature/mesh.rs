@@ -3,11 +3,12 @@
 //! collapse down to the triangle budget that spends more of it where the eye looks.
 
 use super::field::Body;
+use crate::math::FastMap;
 use crate::math::{V3, v3};
 use crate::mesh::Raw;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 /// A box that wants cells of size `h`.
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +99,7 @@ pub fn polygonize(body: &Body, h: f32, fine: &[Fine]) -> Raw {
     });
     let signs: [f32; 6] = std::array::from_fn(|t| tet_sign(&TETS[t]));
     let mut raw = Raw::default();
-    let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut edges: FastMap<(u32, u32), u32> = FastMap::default();
     for k in 0..n[2] - 1 {
         for j in 0..n[1] - 1 {
             for i in 0..n[0] - 1 {
@@ -181,38 +182,86 @@ impl Quad {
     }
 }
 
+/// Share of the length term in the cost of an edge: it keeps flat skin evenly meshed.
+const EVEN: f32 = 0.004;
+
 /// Collapse edges of a closed mesh until at most `target` triangles are left. `weight` says how
 /// much a place matters: a high value keeps small triangles there.
 pub fn simplify(raw: &mut Raw, target: usize, weight: &(dyn Fn(V3) -> f32 + Sync)) {
-    let nv = raw.pos.len();
-    let mut live = raw.tri.len();
-    if live <= target {
+    if raw.tri.len() <= target {
         return;
     }
-    let mut pos = std::mem::take(&mut raw.pos);
-    let mut tris = std::mem::take(&mut raw.tri);
-    let mut alive = vec![true; tris.len()];
-    let w: Vec<f32> = pos.par_iter().map(|p| weight(*p)).collect();
-    let mut q = vec![Quad::default(); nv];
-    let mut faces: Vec<Vec<u32>> = vec![Vec::new(); nv];
-    for (i, t) in tris.iter().enumerate() {
-        let p = t.map(|v| pos[v as usize]);
+    let w: Vec<f32> = raw.pos.par_iter().map(|p| weight(*p)).collect();
+    let mut quads = vec![Quad::default(); raw.pos.len()];
+    let mut area = 0.0f64;
+    for t in &raw.tri {
+        let p = t.map(|v| raw.pos[v as usize]);
         let n = (p[1] - p[0]).cross(p[2] - p[0]);
-        let area = n.len();
-        for &v in t {
-            faces[v as usize].push(i as u32);
-            if area > 1e-20 {
-                q[v as usize].add(&Quad::plane(n / area, p[0], 1.0));
-            }
+        let len = n.len();
+        if len > 1e-20 {
+            let plane = Quad::plane(n / len, p[0], 1.0);
+            t.iter().for_each(|&v| quads[v as usize].add(&plane));
+            area += (0.5 * len * w[t[0] as usize]) as f64;
         }
     }
-    let mut stamp = vec![0u32; nv];
-    // cost of an edge and the best place for the merged vertex
-    let cost = |q: &[Quad], pos: &[V3], a: u32, b: u32| -> (u32, V3) {
+    let mut mesh = Shrink::new(std::mem::take(&mut raw.pos), std::mem::take(&mut raw.tri), quads, w);
+    // Far more triangles than wanted: slices of the mesh lose their short edges first, side by
+    // side, each with its cut rings left alone. The limit is a fraction of what an edge costs in
+    // the end, so these are edges the last run over the whole mesh would take as well. The second
+    // round has fewer slices, cut elsewhere, and takes what the first left at its rings.
+    let end = EVEN * (area / (0.433 * target as f64)) as f32;
+    for _ in 0..2 {
+        let slices = mesh.tris.len() / SLICE;
+        if slices > 1 && mesh.tris.len() > 3 * target {
+            mesh = mesh.in_slices(slices, EARLY * end);
+        }
+    }
+    mesh.run(target, f32::MAX);
+    let (pos, tri) = mesh.packed();
+    (raw.pos, raw.tri) = (pos, tri);
+}
+
+/// Triangles in one slice of the first run.
+const SLICE: usize = 8000;
+/// How far the first run goes, as a share of the cost at which the last one ends.
+const EARLY: f32 = 0.5;
+const END: u32 = u32::MAX;
+
+/// A mesh whose edges are being collapsed.
+struct Shrink {
+    pos: Vec<V3>,
+    tris: Vec<[u32; 3]>,
+    quads: Vec<Quad>,
+    w: Vec<f32>,
+    /// the corners at each vertex as a chain: corner = 3 * triangle + place
+    first: Vec<u32>,
+    next: Vec<u32>,
+    alive: Vec<bool>,
+    live: usize,
+    /// vertices that must stay where they are
+    fixed: Vec<bool>,
+}
+
+impl Shrink {
+    fn new(pos: Vec<V3>, tris: Vec<[u32; 3]>, quads: Vec<Quad>, w: Vec<f32>) -> Shrink {
+        let mut first = vec![END; pos.len()];
+        let mut next = vec![END; tris.len() * 3];
+        for (i, t) in tris.iter().enumerate().rev() {
+            for (k, &v) in t.iter().enumerate() {
+                next[3 * i + k] = first[v as usize];
+                first[v as usize] = (3 * i + k) as u32;
+            }
+        }
+        let (live, alive, fixed) = (tris.len(), vec![true; tris.len()], vec![false; pos.len()]);
+        Shrink { pos, tris, quads, w, first, next, alive, live, fixed }
+    }
+
+    /// Cost of an edge and the best place for the merged vertex.
+    fn cost(&self, a: u32, b: u32) -> (f32, V3) {
         let (au, bu) = (a as usize, b as usize);
-        let mut s = q[au];
-        s.add(&q[bu]);
-        let (pa, pb) = (pos[au], pos[bu]);
+        let mut s = self.quads[au];
+        s.add(&self.quads[bu]);
+        let (pa, pb) = (self.pos[au], self.pos[bu]);
         let mut best = (f64::MAX, pa);
         for p in [(pa + pb) * 0.5, pa, pb] {
             let e = s.err(p);
@@ -221,127 +270,203 @@ pub fn simplify(raw: &mut Raw, target: usize, weight: &(dyn Fn(V3) -> f32 + Sync
             }
         }
         let l = (pb - pa).dot(pb - pa);
-        let c = (best.0.max(0.0) as f32 + 0.004 * l) * w[au].max(w[bu]);
-        // non-negative floats sort like their bits
-        (c.max(0.0).to_bits(), best.1)
-    };
-    let mut heap = BinaryHeap::with_capacity(tris.len() * 2);
-    for t in &tris {
-        for e in 0..3 {
-            let (a, b) = (t[e], t[(e + 1) % 3]);
-            if a < b {
-                heap.push(Reverse((cost(&q, &pos, a, b).0, a, b, 0u32, 0u32)));
+        (((best.0.max(0.0) as f32 + EVEN * l) * self.w[au].max(self.w[bu])).max(0.0), best.1)
+    }
+
+    /// The live triangles at `v`; dead ones leave the chain on the way.
+    fn around(&mut self, v: u32, out: &mut Vec<u32>) {
+        out.clear();
+        let (mut c, mut last) = (self.first[v as usize], END);
+        while c != END {
+            let after = self.next[c as usize];
+            if self.alive[c as usize / 3] {
+                out.push(c / 3);
+                last = c;
+            } else if last == END {
+                self.first[v as usize] = after;
+            } else {
+                self.next[last as usize] = after;
             }
+            c = after;
         }
     }
-    let mut seen = vec![0u32; nv];
-    let mut tick = 0u32;
-    while live > target {
-        let Some(Reverse((_, a, b, sa, sb))) = heap.pop() else { break };
-        let (au, bu) = (a as usize, b as usize);
-        if stamp[au] != sa || stamp[bu] != sb {
-            continue;
-        }
-        let shared = faces[au].iter().filter(|&&t| alive[t as usize] && tris[t as usize].contains(&b)).count();
-        if shared != 2 {
-            continue;
-        }
-        // link condition: the two ends share exactly the two opposite corners
-        tick += 2;
-        for &t in &faces[au] {
-            if alive[t as usize] {
-                for &x in &tris[t as usize] {
-                    seen[x as usize] = tick - 1;
+
+    /// Collapse the cheapest edge again and again, until `target` triangles are left or the next
+    /// edge costs more than `limit`.
+    fn run(&mut self, target: usize, limit: f32) {
+        let nv = self.pos.len();
+        let mut stamp = vec![0u32; nv];
+        let mut first = Vec::with_capacity(self.tris.len() * 2);
+        for t in &self.tris {
+            for e in 0..3 {
+                let (a, b) = (t[e], t[(e + 1) % 3]);
+                if a < b && !self.fixed[a as usize] && !self.fixed[b as usize] {
+                    let c = self.cost(a, b).0;
+                    if c <= limit {
+                        // non-negative floats sort like their bits
+                        first.push(Reverse((c.to_bits(), a, b, 0u32, 0u32)));
+                    }
                 }
             }
         }
-        let mut common = 0;
-        for &t in &faces[bu] {
-            if alive[t as usize] {
-                for &x in &tris[t as usize] {
+        let mut heap = BinaryHeap::from(first);
+        let mut seen = vec![0u32; nv];
+        let mut tick = 0u32;
+        let (mut at_a, mut at_b) = (Vec::new(), Vec::new());
+        while self.live > target {
+            let Some(Reverse((_, a, b, sa, sb))) = heap.pop() else { break };
+            let (au, bu) = (a as usize, b as usize);
+            if stamp[au] != sa || stamp[bu] != sb {
+                continue;
+            }
+            self.around(a, &mut at_a);
+            self.around(b, &mut at_b);
+            // link condition: the two ends share exactly the two opposite corners
+            tick += 2;
+            let mut shared = 0;
+            for &t in &at_a {
+                let t = self.tris[t as usize];
+                shared += t.contains(&b) as u32;
+                t.iter().for_each(|&x| seen[x as usize] = tick - 1);
+            }
+            let mut common = 0;
+            for &t in &at_b {
+                for &x in &self.tris[t as usize] {
                     if x != a && x != b && seen[x as usize] == tick - 1 {
                         seen[x as usize] = tick;
                         common += 1;
                     }
                 }
             }
-        }
-        if common != 2 {
-            continue;
-        }
-        let np = cost(&q, &pos, a, b).1;
-        // no face may turn over
-        let flips = [(a, b), (b, a)].iter().any(|&(v, other)| {
-            faces[v as usize].iter().any(|&t| {
-                let tt = tris[t as usize];
-                if !alive[t as usize] || tt.contains(&other) {
-                    return false;
-                }
-                let p = tt.map(|x| pos[x as usize]);
-                let p2 = tt.map(|x| if x == v { np } else { pos[x as usize] });
-                let n0 = (p[1] - p[0]).cross(p[2] - p[0]);
-                let n1 = (p2[1] - p2[0]).cross(p2[2] - p2[0]);
-                let e2: f32 = (0..3).map(|k| (p2[(k + 1) % 3] - p2[k]).dot(p2[(k + 1) % 3] - p2[k])).sum();
-                let quality = 3.464 * n1.len() / e2.max(1e-30);
-                n0.len() > 1e-12 && (n0.norm().dot(n1.norm()) < 0.25 || quality < 0.04)
-            })
-        });
-        if flips {
-            continue;
-        }
-        let moved = std::mem::take(&mut faces[bu]);
-        faces[au].retain(|&t| alive[t as usize]);
-        for t in moved {
-            let tu = t as usize;
-            if !alive[tu] {
+            if shared != 2 || common != 2 {
                 continue;
             }
-            if tris[tu].contains(&a) {
-                alive[tu] = false;
-                live -= 1;
-            } else {
-                for x in tris[tu].iter_mut() {
-                    if *x == b {
-                        *x = a;
+            let np = self.cost(a, b).1;
+            if self.turns(&at_a, a, b, np) || self.turns(&at_b, b, a, np) {
+                continue;
+            }
+            for &t in &at_b {
+                let tri = &mut self.tris[t as usize];
+                if tri.contains(&a) {
+                    self.alive[t as usize] = false;
+                    self.live -= 1;
+                } else if let Some(k) = tri.iter().position(|x| *x == b) {
+                    tri[k] = a;
+                    let c = 3 * t as usize + k;
+                    self.next[c] = self.first[au];
+                    self.first[au] = c as u32;
+                }
+            }
+            self.pos[au] = np;
+            let other = self.quads[bu];
+            self.quads[au].add(&other);
+            stamp[au] += 1;
+            stamp[bu] += 1;
+            tick += 1;
+            seen[au] = tick;
+            self.around(a, &mut at_a);
+            for &t in &at_a {
+                for x in self.tris[t as usize] {
+                    if seen[x as usize] != tick {
+                        seen[x as usize] = tick;
+                        if !self.fixed[x as usize] {
+                            let c = self.cost(a, x).0;
+                            if c <= limit {
+                                heap.push(Reverse((c.to_bits(), a, x, stamp[au], stamp[x as usize])));
+                            }
+                        }
                     }
                 }
-                faces[au].push(t);
-            }
-        }
-        faces[au].retain(|&t| alive[t as usize]);
-        pos[au] = np;
-        let qb = q[bu];
-        q[au].add(&qb);
-        stamp[au] += 1;
-        stamp[bu] += 1;
-        tick += 1;
-        seen[au] = tick;
-        for &t in &faces[au] {
-            for &x in &tris[t as usize] {
-                if seen[x as usize] != tick {
-                    seen[x as usize] = tick;
-                    let (c, _) = cost(&q, &pos, a, x);
-                    heap.push(Reverse((c, a, x, stamp[au], stamp[x as usize])));
-                }
             }
         }
     }
-    let mut remap = vec![u32::MAX; nv];
-    for (i, t) in tris.iter_mut().enumerate() {
-        if !alive[i] {
-            continue;
-        }
-        let mut nt = [0u32; 3];
-        for (k, &v) in t.iter().enumerate() {
-            if remap[v as usize] == u32::MAX {
-                remap[v as usize] = raw.pos.len() as u32;
-                raw.pos.push(pos[v as usize]);
+
+    /// Would a triangle at `v` turn over or become a needle if `v` moved to `to`?
+    fn turns(&self, at: &[u32], v: u32, other: u32, to: V3) -> bool {
+        at.iter().any(|&t| {
+            let t = self.tris[t as usize];
+            if t.contains(&other) {
+                return false;
             }
-            nt[k] = remap[v as usize];
-        }
-        raw.tri.push(nt);
+            let p = t.map(|x| self.pos[x as usize]);
+            let q = t.map(|x| if x == v { to } else { self.pos[x as usize] });
+            let n0 = (p[1] - p[0]).cross(p[2] - p[0]);
+            let n1 = (q[1] - q[0]).cross(q[2] - q[0]);
+            let e2: f32 = (0..3).map(|k| (q[(k + 1) % 3] - q[k]).dot(q[(k + 1) % 3] - q[k])).sum();
+            let quality = 3.464 * n1.len() / e2.max(1e-30);
+            n0.len() > 1e-12 && (n0.norm().dot(n1.norm()) < 0.25 || quality < 0.04)
+        })
     }
-    pos.clear();
+
+    /// `run` up to `limit` in `n` slices of the vertex list at once. The polygonizer numbers its
+    /// vertices along the body, so a slice is a stretch of it.
+    fn in_slices(self, n: usize, limit: f32) -> Shrink {
+        let nv = self.pos.len();
+        let step = nv.div_ceil(n);
+        let mut inner: Vec<Vec<[u32; 3]>> = vec![Vec::new(); n];
+        let mut fixed = vec![false; nv];
+        let mut tris = Vec::new();
+        for t in &self.tris {
+            let s = t[0] as usize / step;
+            if t.iter().all(|&v| v as usize / step == s) {
+                inner[s].push(t.map(|v| v - (s * step) as u32));
+            } else {
+                t.iter().for_each(|&v| fixed[v as usize] = true);
+                tris.push(*t);
+            }
+        }
+        let parts: Vec<Shrink> = inner
+            .into_par_iter()
+            .enumerate()
+            .map(|(s, tris)| {
+                let r = s * step..((s + 1) * step).min(nv);
+                let (pos, quads) = (self.pos[r.clone()].to_vec(), self.quads[r.clone()].to_vec());
+                let mut part = Shrink::new(pos, tris, quads, self.w[r.clone()].to_vec());
+                part.fixed.copy_from_slice(&fixed[r]);
+                part.run(0, limit);
+                part
+            })
+            .collect();
+        let (mut pos, mut quads) = (Vec::with_capacity(nv), Vec::with_capacity(nv));
+        for (s, p) in parts.into_iter().enumerate() {
+            let live = p.tris.iter().zip(&p.alive).filter(|x| *x.1);
+            tris.extend(live.map(|(t, _)| t.map(|v| v + (s * step) as u32)));
+            pos.extend(p.pos);
+            quads.extend(p.quads);
+        }
+        // leave out what is gone, in the same order: a later run works on close neighbours
+        let mut map = vec![0; nv];
+        tris.iter().flatten().for_each(|&v| map[v as usize] = 1);
+        let mut out = (Vec::new(), Vec::new(), Vec::new());
+        for v in (0..nv).filter(|&v| map[v] == 1).collect::<Vec<_>>() {
+            map[v] = out.0.len() as u32;
+            out.0.push(pos[v]);
+            out.1.push(quads[v]);
+            out.2.push(self.w[v]);
+        }
+        tris.iter_mut().flatten().for_each(|v| *v = map[*v as usize]);
+        Shrink::new(out.0, tris, out.1, out.2)
+    }
+
+    /// The live triangles with the vertices they use.
+    fn packed(self) -> (Vec<V3>, Vec<[u32; 3]>) {
+        let mut map = vec![END; self.pos.len()];
+        let mut pos = Vec::new();
+        let live = self.tris.iter().zip(&self.alive).filter(|x| *x.1);
+        let tri = live
+            .map(|(t, _)| {
+                t.map(|v| {
+                    let u = v as usize;
+                    if map[u] == END {
+                        map[u] = pos.len() as u32;
+                        pos.push(self.pos[u]);
+                    }
+                    map[u]
+                })
+            })
+            .collect();
+        (pos, tri)
+    }
 }
 
 #[cfg(test)]
@@ -360,16 +485,20 @@ mod tests {
         l.cut.push(Prim::oval(v3(0.27, 0.1, 0.5), v3(1.0, 0.0, 0.0), v3(0.08, 0.08, 0.08), 0.01, 0, Tag::Socket));
         let body = Body::new(l);
         let fine = [Fine { lo: v3(-0.4, -0.4, -0.3), hi: v3(0.4, 0.4, 0.2), h: 0.012 }];
-        let mut r = polygonize(&body, 0.03, &fine);
-        assert!(r.is_closed(), "shell not closed");
-        assert!(r.volume() > 0.1, "volume {}", r.volume());
-        let v0 = r.volume();
-        simplify(&mut r, 1500, &|_| 1.0);
-        assert!(r.tri_count() <= 1500, "{} tris", r.tri_count());
-        assert!(r.is_closed(), "shell not closed after simplifying");
-        assert!((r.volume() - v0).abs() < 0.03 * v0, "volume {} -> {}", v0, r.volume());
-        // the vertical radius is the wider one
-        let bb = r.bounds();
-        assert!(bb.max.y > 0.3 && bb.max.x < 0.3, "{bb:?}");
+        // the finer one is large enough to be taken in slices first
+        for (h, least) in [(0.03, 1500), (0.01, 4 * SLICE)] {
+            let mut r = polygonize(&body, h, &fine);
+            assert!(r.tri_count() > least, "only {} tris", r.tri_count());
+            assert!(r.is_closed(), "shell not closed");
+            assert!(r.volume() > 0.1, "volume {}", r.volume());
+            let v0 = r.volume();
+            simplify(&mut r, 1500, &|_| 1.0);
+            assert!((1400..=1500).contains(&r.tri_count()), "{} tris", r.tri_count());
+            assert!(r.is_closed(), "shell not closed after simplifying");
+            assert!((r.volume() - v0).abs() < 0.03 * v0, "volume {} -> {}", v0, r.volume());
+            // the vertical radius is the wider one
+            let bb = r.bounds();
+            assert!(bb.max.y > 0.3 && bb.max.x < 0.3, "{bb:?}");
+        }
     }
 }

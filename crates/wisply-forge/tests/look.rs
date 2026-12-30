@@ -11,7 +11,7 @@ fn build(src: &str) -> (Model, Vec<String>) {
 fn clean(src: &str) -> Model {
     let (m, mut d) = build(src);
     // these shapes hang in the air so that each can be measured alone
-    d.retain(|d| !d.contains(" floats "));
+    d.retain(|d| !d.contains(" floats ") && !d.contains(" hang free, "));
     assert!(d.is_empty(), "{d:?}\n{src}");
     m
 }

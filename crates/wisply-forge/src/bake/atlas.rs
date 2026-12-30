@@ -1,6 +1,5 @@
 //! Lightmap atlas: faces grouped into non-overlapping charts by their main axis, shelf-packed.
 
-use super::PAD;
 use crate::math::V3;
 use crate::mesh::Mesh;
 use std::collections::HashMap;
@@ -233,12 +232,13 @@ fn shelf(sizes: &[[usize; 2]], order: &[usize], res: usize) -> Option<Vec<[usize
 }
 
 /// Texels per metre and the place of every chart (`ext` = chart size in metres).
-pub(super) fn pack(ext: &[[f32; 2]], res: usize) -> Option<(f32, Vec<[usize; 2]>)> {
+/// `pad`: empty texels around every chart.
+pub(super) fn pack(ext: &[[f32; 2]], res: usize, pad: usize) -> Option<(f32, Vec<[usize; 2]>)> {
     let mut order: Vec<usize> = (0..ext.len()).collect();
     order.sort_by(|&a, &b| ext[b][1].total_cmp(&ext[a][1]).then(a.cmp(&b)));
     let sizes = |s: f32| -> Vec<[usize; 2]> {
         ext.iter()
-            .map(|e| [(e[0] * s).ceil() as usize + 1 + 2 * PAD, (e[1] * s).ceil() as usize + 1 + 2 * PAD])
+            .map(|e| [(e[0] * s).ceil() as usize + 1 + 2 * pad, (e[1] * s).ceil() as usize + 1 + 2 * pad])
             .collect()
     };
     let area: f32 = ext.iter().map(|e| e[0] * e[1]).sum();

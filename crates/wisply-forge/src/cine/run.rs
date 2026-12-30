@@ -2,6 +2,7 @@
 //! after the other (finished ones are kept), and the mp4 through an `ffmpeg` on the PATH.
 
 use super::geo::{Geo, MAX_TRIS, Pose};
+use super::indoor::Indoor;
 use super::motion::Movers;
 use super::raster::Cam;
 use super::render::{self, BEST, DRAFT, Frame, GOOD, Quality, Shadow, World};
@@ -64,6 +65,7 @@ fn placed(n: &Nature, shift: V3) -> Nature {
         c.at += shift.y;
     }
     n.emit.iter_mut().for_each(|e| e.at += shift);
+    n.houses.iter_mut().for_each(|h| *h = h.moved(shift));
     n.lens.iter_mut().for_each(|l| l.at = l.at.map(|p| p + shift));
     n
 }
@@ -76,12 +78,24 @@ struct Stage<'a> {
     geo: Geo,
     env: Env,
     waves: Vec<Waves>,
+    beds: Vec<Option<f32>>,
     movers: Movers<'a>,
     cuts: Vec<Cut>,
     total: f32,
     fps: f32,
     size: (usize, usize),
     quality: Quality,
+    /// what the last frame drew that the next may take over
+    kept: std::sync::Mutex<Kept>,
+}
+
+#[derive(Default)]
+struct Kept {
+    /// the pose the shadow maps were drawn for, and the maps
+    shadow: Option<(Vec<V3>, Shadow)>,
+    /// cameras and poses at both ends of the shutter, and the solid picture they gave
+    solid: Option<(Cam, Cam, Vec<V3>, Vec<V3>, Frame)>,
+    mirror: Option<Frame>,
 }
 
 impl<'a> Stage<'a> {
@@ -122,14 +136,31 @@ impl<'a> Stage<'a> {
         let pose = self.pose(t);
         let pose0 = self.pose(before);
         lap("pose");
-        let sh = Shadow::build(world, &pose);
+        // where nothing moved since the last frame, the light falls as it did
+        let mut kept = self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Kept { shadow, solid, mirror: seen } = &mut *kept;
+        if shadow.as_ref().is_none_or(|k| k.0 != pose.pos) {
+            *shadow = Some((pose.pos.clone(), Shadow::build(world, &pose)));
+            *solid = None;
+        }
+        let Some((_, sh)) = shadow.as_ref() else { unreachable!("filled above") };
         lap("shadow");
         let (w, h) = self.size;
-        let mut f = render::solid(world, &cam, &pose, (&cam0, &pose0), &sh, w, h);
+        // and where the camera rests too, the solid things look as they did
+        let same = solid.as_ref().is_some_and(|k| k.0 == cam && k.1 == cam0 && k.2 == pose.pos && k.3 == pose0.pos);
+        let mut f = match solid {
+            Some(k) if same => k.4.clone(),
+            _ => {
+                let f = render::solid(world, &cam, &pose, (&cam0, &pose0), sh, w, h);
+                *solid = Some((cam, cam0, pose.pos.clone(), pose0.pos.clone(), f.clone()));
+                *seen = None;
+                f
+            }
+        };
         lap("solid");
         if !self.nature.water.is_empty() || !self.nature.falls.is_empty() {
             let mirror = water::level(&self.nature.water).filter(|&l| cam.eye.y > l).map(|l| {
-                let mut m = water::reflection(world, &cam, &pose, &sh, l, w, h);
+                let mut m = seen.get_or_insert_with(|| water::reflection(world, &cam, &pose, sh, l, w, h)).clone();
                 if let Some(c) = &self.nature.clouds {
                     sky::clouds(world, c, &water::mirrored(&cam, l), t, self.total, &mut m);
                 }
@@ -139,13 +170,14 @@ impl<'a> Stage<'a> {
                 water: &self.nature.water,
                 falls: &self.nature.falls,
                 waves: &self.waves,
+                beds: &self.beds,
                 t,
                 total: self.total,
             };
-            water::draw(world, &pass, &cam, &cam0, &pose, &sh, mirror.as_ref(), &mut f);
+            water::draw(world, &pass, &cam, &cam0, &pose, sh, mirror.as_ref(), &mut f);
             lap("water");
         }
-        render::glass(world, &cam, &pose, &sh, &mut f);
+        render::glass(world, &cam, &pose, sh, &mut f);
         lap("glass");
         let n = &self.nature;
         if let Some(c) = &n.clouds {
@@ -153,7 +185,7 @@ impl<'a> Stage<'a> {
             lap("clouds");
         }
         if n.rays > 0.0 {
-            sky::rays(world, &sh, &cam, n.rays, &mut f);
+            sky::rays(world, sh, &cam, n.rays, &mut f);
             lap("rays");
         }
         let haze = n.fog.as_ref().map(|x| sky::Haze::new(x, world, &cam));
@@ -166,17 +198,22 @@ impl<'a> Stage<'a> {
             particles::draw(world, &pass, &cam, haze.as_ref(), &mut f);
             lap("particles");
         }
+        let post_lap = render::lapper("post");
         post::motion_blur(&mut f, &self.quality);
+        post_lap("motion");
         if let Some(l) = self.nature.lens.iter().find(|l| l.shot == i)
             && l.blur > 0.0
         {
             let dist = l.at.map_or(l.dist, |p| (p - cam.eye).dot(cam.fwd));
             post::depth_of_field(&mut f, dist.max(0.1), l.blur, &self.quality);
         }
+        post_lap("dof");
         post::bloom(&mut f);
+        post_lap("bloom");
         let ramp = |len: f32, at: f32| if len > 0.0 { (at / len).clamp(0.0, 1.0) } else { 1.0 };
         let fade = ramp(cut.fade, t - cut.start) * ramp(cut.out, cut.start + cut.secs - t - 1.0 / self.fps);
         let rgb = post::finish(&f, fade, self.env.rig.is_some());
+        post_lap("finish");
         lap("post");
         (rgb, f)
     }
@@ -219,7 +256,8 @@ fn stage<'a>(model: &'a Model, motion: &'a Motion, f: &Frames) -> Result<Stage<'
     }
     // loops close over exactly the frames that are written
     let total = n as f32 / f.fps;
-    let geo = Geo::new(model, &nature);
+    let movers = Movers::new(model, &nature, total);
+    let geo = Geo::new(model, &nature, &movers.bent());
     if geo.tri.len() > MAX_TRIS {
         return Err(format!("{} triangles (max {MAX_TRIS}) | hint: fewer plants or less grass", geo.tri.len()));
     }
@@ -237,7 +275,6 @@ fn stage<'a>(model: &'a Model, motion: &'a Motion, f: &Frames) -> Result<Stage<'
         let d = k.eye - k.look;
         env.aim(d.x.atan2(d.z));
     }
-    let movers = Movers::new(model, &nature, total);
     let written = model.nature.as_deref().map_or(&[][..], |n| &n.water);
     let waves = written
         .iter()
@@ -247,13 +284,30 @@ fn stage<'a>(model: &'a Model, motion: &'a Motion, f: &Frames) -> Result<Stage<'
             waves
         })
         .collect();
+    let beds = geo.beds(nature.water.len());
     let cuts = cuts(&nature, motion.cams.len(), total);
     let quality = match f.quality {
         Some(0) => DRAFT,
         Some(2) => BEST,
         _ => GOOD,
     };
-    Ok(Stage { model, nature, motion, geo, env, waves, movers, cuts, total, fps: f.fps, size: (f.w, f.h), quality })
+    let kept = Default::default();
+    Ok(Stage {
+        model,
+        nature,
+        motion,
+        geo,
+        env,
+        waves,
+        beds,
+        movers,
+        cuts,
+        total,
+        fps: f.fps,
+        size: (f.w, f.h),
+        quality,
+        kept,
+    })
 }
 
 fn world<'a>(s: &'a Stage, texs: &'a [Option<Tex>]) -> World<'a> {
@@ -272,6 +326,7 @@ fn world<'a>(s: &'a Stage, texs: &'a [Option<Tex>]) -> World<'a> {
         bounds,
         ground: floor.then_some(bounds.min.y - 0.002),
         quality: s.quality,
+        indoor: Indoor::new(&s.nature.houses, &s.env).over(&s.geo, &s.model.mats, &looks),
     }
 }
 
@@ -344,7 +399,7 @@ fn film(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut Bui
     let dirs = [(true, dir.clone()), (f.depth, dir.join("depth")), (f.mask, dir.join("mask"))];
     for (_, d) in dirs.iter().filter(|d| d.0) {
         if let Err(e) = std::fs::create_dir_all(d) {
-            return fail(r, format!("cannot make {}: {e}", d.display()));
+            return lost(r, d, &e);
         }
     }
     let n = (s.total * f.fps).round() as usize;
@@ -354,7 +409,7 @@ fn film(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut Bui
     let same = std::fs::read_to_string(&mark_file).is_ok_and(|m| m == mark);
     if !same {
         if let Err(e) = std::fs::write(&mark_file, &mark) {
-            return fail(r, format!("cannot write {}: {e}", mark_file.display()));
+            return lost(r, &mark_file, &e);
         }
         // frames of another picture must not pass for finished ones
         for i in 0..n {
@@ -375,6 +430,7 @@ fn film(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut Bui
             continue;
         }
         let (rgb, frame) = s.picture(&world, i as f32 / f.fps);
+        let lap = render::lapper("file");
         let wrote = write_whole(&dirs[0].1.join(&name), &rgb, f.w, f.h, 3).and_then(|()| {
             if f.mask {
                 let px: Vec<u8> = frame.z.iter().map(|z| if z.is_finite() { 255 } else { 0 }).collect();
@@ -390,8 +446,9 @@ fn film(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut Bui
             Ok(())
         });
         if let Err(e) = wrote {
-            return fail(r, format!("cannot write {}: {e}", dir.display()));
+            return lost(r, &dir, &e);
         }
+        lap("png");
         made += 1;
     }
     let shown = dir.to_string_lossy().replace('\\', "/");
@@ -410,6 +467,12 @@ fn film(file: &str, model: &Model, texs: &[Option<Tex>], f: &Frames, r: &mut Bui
             Err(e) => fail(r, e),
         }
     }
+}
+
+/// A picture or folder of the film that could not be written: named with the reason.
+fn lost(r: &mut BuildResult, path: &Path, why: &dyn std::fmt::Display) {
+    r.ok = false;
+    r.diags.push(crate::cannot_write(path, why));
 }
 
 fn mp4(dir: &Path, out: &Path, fps: f32, n: usize) -> Result<(), String> {
@@ -432,7 +495,13 @@ fn mp4(dir: &Path, out: &Path, fps: f32, n: usize) -> Result<(), String> {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => {
             let why = String::from_utf8_lossy(&o.stderr);
-            Err(format!("ffmpeg failed: {} | hint: the frames are in {}", why.trim(), dir.display()))
+            // killed from outside (or no space left) it says nothing at all
+            let why =
+                if why.trim().is_empty() { format!("it was stopped ({})", o.status) } else { why.trim().to_string() };
+            Err(format!(
+                "ffmpeg failed: {why} | hint: run the same command again, the frames in {} are kept",
+                dir.display()
+            ))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
             "--film needs ffmpeg on the PATH, none found | hint: the frames are in {}; install ffmpeg to join them",
@@ -470,5 +539,5 @@ fn sheet(file: &str, model: &Model, texs: &[Option<Tex>], out: &Path, r: &mut Bu
         labels.push(format!("{:.2}", t / s.total));
     }
     let img = crate::render::sheet_named(&tiles, 6, &labels);
-    crate::pipeline::write_img(file, out, &img, r);
+    crate::pipeline::write_img(out, &img, r);
 }

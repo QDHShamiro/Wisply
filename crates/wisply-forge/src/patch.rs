@@ -88,8 +88,9 @@ pub fn apply(old: &str, change: &str) -> Result<(String, String), String> {
     let mut parts: Vec<(String, String, String)> =
         blocks(old).iter().map(|b| (b.kind.into(), b.name.into(), b.text.into())).collect();
     let (mut new, mut set, mut gone) = (0, 0, 0);
+    let mut unknown = Vec::new();
     for b in blocks(&change) {
-        if b.kind.is_empty() {
+        if b.kind.is_empty() || crate::lang::is_prose(b.text[b.from..].lines().next().unwrap_or("")) {
             continue;
         }
         if b.kind == "drop" {
@@ -97,7 +98,7 @@ pub fn apply(old: &str, change: &str) -> Result<(String, String), String> {
                 let n = parts.len();
                 parts.retain(|p| p.1 != name || ONCE.contains(&p.0.as_str()));
                 if parts.len() == n {
-                    return Err(format!("drop {name}: the file has no part, def or let of this name"));
+                    unknown.push(format!("no {name} to drop"));
                 }
                 gone += n - parts.len();
             }
@@ -149,6 +150,9 @@ pub fn apply(old: &str, change: &str) -> Result<(String, String), String> {
         }
     }
     if new + set + gone == 0 {
+        if !unknown.is_empty() {
+            return Err(format!("{}: the file has no part, def or let of this name", unknown.join(", ")));
+        }
         return Err("nothing to change: send whole blocks (part, def, let ...) or `drop NAME`".into());
     }
     let mut did = Vec::new();
@@ -157,6 +161,7 @@ pub fn apply(old: &str, change: &str) -> Result<(String, String), String> {
             did.push(format!("{n} {w}"));
         }
     }
+    did.append(&mut unknown);
     Ok((parts.into_iter().map(|p| p.2).collect(), did.join(", ")))
 }
 
@@ -198,6 +203,17 @@ mod tests {
         let dos = CHAIR.replace('\n', "\r\n");
         let (t, _) = apply(&dos, "let h = 0.5\n").unwrap();
         assert_eq!(t, dos.replace("let h = 0.45", "let h = 0.5"));
+    }
+
+    #[test]
+    fn a_remark_or_a_wrong_name_does_not_stop_the_rest() {
+        let note = "Note: the back is only roughly placed, so it may stand off a little.\n";
+        let (t, did) = apply(CHAIR, &format!("{note}part seat mat=walnut\n  box 0.4 0.04 0.4\ndrop table\n")).unwrap();
+        assert_eq!(did, "1 changed, no table to drop");
+        assert!(t.contains("part seat mat=walnut") && !t.contains("Note:"), "{t}");
+        // a remark in the file belongs to nothing and is gone with the block above it
+        let old = format!("{CHAIR}\n{note}");
+        assert!(!apply(&old, "part legs mat=oak\n  leg2 0.03\n").unwrap().0.contains("Note:"));
     }
 
     #[test]

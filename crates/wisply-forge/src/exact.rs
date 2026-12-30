@@ -2,7 +2,7 @@
 
 use crate::math::{V3, v3};
 use crate::mesh::{Raw, cube};
-use crate::scene::{Body, Op, Prim, Shape2, signed_area};
+use crate::scene::{Body, Item2, Op, Prim, Shape2, signed_area};
 
 /// sin/cos in degrees, exact at multiples of 90.
 pub fn sincos_deg(a: f32) -> (f32, f32) {
@@ -30,8 +30,9 @@ pub fn auto_seg(r: f32, detail: f32, unit: f32) -> u32 {
     let near = if detail >= 2.0 {
         3.0
     } else if detail >= 0.9 {
-        // a round form that fills the picture (a mug, a lampshade) shows its corners at the outline
-        1.0 + 1.9 * ((r / unit.max(1e-6) - 0.07) / 0.15).clamp(0.0, 1.0)
+        // a wheel, a ring or a mug shows its corners at the outline, a screw head does not
+        let s = r / unit.max(1e-6);
+        1.0 + ((s - 0.01) / 0.02).clamp(0.0, 1.0) + 0.9 * ((s - 0.07) / 0.15).clamp(0.0, 1.0)
     } else {
         1.0
     };
@@ -108,6 +109,75 @@ pub fn round_steps(r: f32, detail: f32, unit: f32) -> u32 {
     (std::f32::consts::FRAC_PI_2 / (2.0 * half)).ceil().clamp(1.0, 8.0) as u32
 }
 
+/// How far an outline or a path may move without anyone seeing it: a small part of the chord error of circles.
+fn blur(detail: f32, unit: f32) -> f32 {
+    0.12 * CHORD * unit.max(1e-6) / (detail.max(0.1) * if detail >= 2.0 { 3.0 } else { 1.0 })
+}
+
+/// The points of a line that it needs to stay within `e` of where it was (Douglas-Peucker). Corners stay.
+fn thin_out(p: &[V3], closed: bool, e: f32) -> Vec<V3> {
+    let n = p.len();
+    if n < 3 {
+        return p.to_vec();
+    }
+    let at = |i: usize| p[i % n];
+    let mut keep = vec![false; n + 1];
+    // a loop is split at the point that is farthest from its start
+    let far = (0..n).max_by(|&a, &b| (p[a] - p[0]).len().total_cmp(&(p[b] - p[0]).len())).unwrap_or(0);
+    let mut todo = if closed { vec![(0, far), (far, n)] } else { vec![(0, n - 1)] };
+    for &(a, b) in &todo {
+        (keep[a], keep[b]) = (true, true);
+    }
+    while let Some((a, b)) = todo.pop() {
+        let (from, d) = (at(a), at(b) - at(a));
+        let off = |i: usize| {
+            let q = at(i) - from;
+            (q - d * (q.dot(d) / d.dot(d).max(1e-18)).clamp(0.0, 1.0)).len()
+        };
+        let Some((i, o)) = (a + 1..b).map(|i| (i, off(i))).max_by(|x, y| x.1.total_cmp(&y.1)) else { continue };
+        if o > e {
+            keep[i] = true;
+            todo.extend([(a, i), (i, b)]);
+        }
+    }
+    (0..n).filter(|&i| keep[i]).map(at).collect()
+}
+
+/// A drawn curve (a gear, a bottle) without the points that nobody can see at this size.
+fn thin_loop(p: Vec<[f32; 2]>, e: f32) -> Vec<[f32; 2]> {
+    if p.len() <= 12 {
+        return p;
+    }
+    let line: Vec<V3> = p.iter().map(|q| v3(q[0], q[1], 0.0)).collect();
+    let got: Vec<[f32; 2]> = thin_out(&line, true, e).iter().map(|q| [q.x, q.y]).collect();
+    // two sides that nearly touch may cross now: then every point stays
+    if got.len() < 3 || crosses(&got) { p } else { got }
+}
+
+/// The shape with thinned drawn outlines; circles and other round forms get their points later.
+fn thin_shape(shape: &Shape2, e: f32) -> Shape2 {
+    let mut shape = shape.clone();
+    for it in &mut shape.items {
+        if let Item2::Poly(p) = &mut it.item {
+            *p = thin_loop(std::mem::take(p), e);
+        }
+    }
+    shape
+}
+
+/// Does a closed outline cut itself?
+fn crosses(p: &[[f32; 2]]) -> bool {
+    let n = p.len();
+    let side = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    (0..n).any(|i| {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        (i + 2..n).filter(|j| (j + 1) % n != i).any(|j| {
+            let (c, d) = (p[j], p[(j + 1) % n]);
+            side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
+        })
+    })
+}
+
 /// Mesh a primitive in local space. `None` = needs the SDF mesher (e.g. rounded wedge).
 /// `unit` is the model's longest side in this body's local units (sets the circle segments).
 pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32, unit: f32) -> Option<Raw> {
@@ -166,7 +236,8 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
         }
         Prim::Torus { big, r } => {
             let n = seg.unwrap_or_else(|| auto_seg(*big + r, detail, unit));
-            let m = ((auto_seg(*r, detail, unit) as f32 * 0.75) as u32).max(8);
+            // a multiple of 4, so that the ring is as thick as written
+            let m = (auto_seg(*r, detail, unit) * 3 / 4).max(8).next_multiple_of(4);
             let prof: Vec<[f32; 2]> = (0..m)
                 .map(|i| {
                     let (s, c) = sincos_deg(360.0 * i as f32 / m as f32);
@@ -199,6 +270,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
             }
         }
         Prim::Ext { shape, h } => {
+            let shape = &thin_shape(shape, blur(detail, unit));
             let (mn, mx) = shape.bounds();
             let big = (mx[0] - mn[0]).max(mx[1] - mn[1]);
             let cs = seg.unwrap_or_else(|| auto_seg(big * 0.25, detail, unit).max(16));
@@ -217,7 +289,7 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
                     };
                     shape.items.iter().map(turned).collect()
                 } else {
-                    crate::region::contour(shape, cs as usize, grid2(detail), false)
+                    crate::region::loops(shape, cs as usize, grid2(detail), false)
                 };
                 let mut out = Raw::default();
                 for o in loops.iter().filter(|l| signed_area(l) > 0.0) {
@@ -239,7 +311,8 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
         Prim::Sweep { shape, path, closed } => {
             let (mn, mx) = shape.bounds();
             let cs = seg.unwrap_or_else(|| auto_seg((mx[0] - mn[0]).max(mx[1] - mn[1]) * 0.5, detail, unit).max(8));
-            return Some(crate::sweep::sweep(shape, path, *closed, cs as usize));
+            let e = blur(detail, unit).min(0.02 * (mx[0] - mn[0]).min(mx[1] - mn[1]));
+            return Some(crate::sweep::sweep(shape, &thin_out(path, *closed, e), *closed, cs as usize));
         }
         Prim::Mesh(m) => return Some((*m.0).clone()),
         Prim::Lathe { shape } => {
@@ -250,13 +323,13 @@ pub fn shell(prim: &Prim, round: f32, bevel: f32, seg: Option<u32>, detail: f32,
             let loops: Vec<Vec<[f32; 2]>> = if crate::region::simple(shape, 24, true) {
                 shape.items.iter().map(|it| it.polygon(24)).collect()
             } else {
-                crate::region::contour(shape, 24, grid2(detail), true)
+                crate::region::loops(shape, 24, grid2(detail), true)
             };
             let mut out = Raw::default();
             for p in &loops {
                 let p = if rr > 0.0 { fillet(p, rr, steps, |q| q[0] > 1e-7) } else { p.clone() };
                 let p = if detail >= 2.0 { smooth_profile(&p, 3) } else { p };
-                out.append(&lathe_open(&p, n));
+                out.append(&lathe_open(&thin_loop(p, blur(detail, unit)), n));
             }
             if out.volume() < 0.0 {
                 for t in out.tri.iter_mut() {
@@ -819,13 +892,57 @@ pub(crate) fn seg_cross(p1: [f32; 2], p2: [f32; 2], q1: [f32; 2], q2: [f32; 2]) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Item2, Shape2, Shape2Item};
+    use crate::scene::Shape2Item;
 
     fn check(p: Prim, round: f32) -> Raw {
         let r = shell(&p, round, 0.0, None, 1.0, 1.0).expect("exact");
         assert!(r.is_closed(), "{p:?} not closed");
         assert!(r.volume() > 0.0, "{p:?}");
         r
+    }
+
+    #[test]
+    fn points_nobody_sees_are_left_out() {
+        let round =
+            |r| Shape2 { items: vec![Shape2Item { op: Op::Add, item: Item2::Circle { r }, at: [0.0; 2], rot: 0.0 }] };
+        let tris = |p: Prim, detail| {
+            let r = shell(&p, 0.0, 0.0, None, detail, 1.0).expect("exact");
+            assert!(r.is_closed() && r.volume() > 0.0);
+            r.tri_count()
+        };
+        // a guitar string is one straight piece, a hanging cable still hangs
+        let (a, b) = (v3(0.0, 0.0, 0.0), v3(0.0, 0.8, 0.1));
+        let cable =
+            |sag| Prim::Sweep { shape: round(0.0006), path: crate::sweep::cable_path(a, b, sag, 64), closed: false };
+        assert_eq!(tris(cable(0.0), 1.0), 28);
+        let hangs = thin_out(&crate::sweep::cable_path(a, b, 0.2, 64), false, blur(1.0, 1.0));
+        assert!((8..40).contains(&hangs.len()), "{}", hangs.len());
+        // corners of a frame stay where they are, in a loop too
+        let mut frame = Vec::new();
+        for (p, q) in
+            [([0.0, 0.0], [1.0, 0.0]), ([1.0, 0.0], [1.0, 0.5]), ([1.0, 0.5], [0.0, 0.5]), ([0.0, 0.5], [0.0, 0.0])]
+        {
+            frame.extend(
+                (0..8).map(|i| i as f32 / 8.0).map(|t| v3(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, 0.0)),
+            );
+        }
+        assert_eq!(thin_out(&frame, true, 1e-5).len(), 4);
+        // small teeth on a big machine are simple, a gear on its own keeps its flanks
+        let gear = |m: f32| crate::gear::Gear {
+            kind: crate::gear::Kind::Outer,
+            teeth: 46,
+            module: m,
+            width: 0.01,
+            helix: 0.0,
+        };
+        let ext = |m: f32| Prim::Ext {
+            shape: Shape2 {
+                items: vec![Shape2Item { op: Op::Add, item: Item2::Poly(gear(m).outline()), at: [0.0; 2], rot: 0.0 }],
+            },
+            h: 0.01,
+        };
+        let (small, big, near) = (tris(ext(0.0026), 1.0), tris(ext(0.02), 1.0), tris(ext(0.0026), 2.0));
+        assert!(small < 1400 && small * 2 < big && small < near, "{small} {big} {near}");
     }
 
     #[test]

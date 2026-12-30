@@ -5,6 +5,7 @@ use super::raster::Cam;
 use super::render::{Frame, Shadow, World, noise};
 use super::{Clouds, Fog};
 use crate::math::{V3, hash32, smoothstep, v3};
+use crate::render::untone;
 use rayon::prelude::*;
 use std::f32::consts::TAU;
 
@@ -51,6 +52,30 @@ fn density(c: &Clouds, p: V3, drift: V3, octaves: u32) -> f32 {
     let shape = smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.45, 1.0, h));
     let edge = 0.74 - 0.44 * c.cover.clamp(0.0, 1.0);
     smoothstep(edge, edge + 0.13, n * (0.55 + 0.45 * shape)) * shape.min(1.0)
+}
+
+/// The sky behind a still picture of a building: blue fading into haze, with the clouds a film
+/// would have. Depends on the direction only, so every view of a scene shows the same sky.
+pub(crate) fn backdrop(rd: V3, sun: V3) -> V3 {
+    // mixed as displayed light and then taken back through the tone curve
+    let haze = v3(0.60, 0.70, 0.82);
+    let mut c = haze.lerp(v3(0.13, 0.30, 0.66), rd.y.max(0.0).sqrt());
+    let clouds = Clouds { cover: 0.5, at: 300.0, thick: 90.0, size: 190.0, seed: 3 };
+    if rd.y > 0.02 {
+        let at = |share: f32| rd * ((clouds.at + clouds.thick * share) / rd.y);
+        let (mut open, mut shade) = (1.0, 0.0);
+        for share in [0.15, 0.35, 0.55, 0.75] {
+            let p = at(share);
+            let d = density(&clouds, p, V3::ZERO, 5);
+            open *= 1.0 - 0.75 * d;
+            shade += density(&clouds, p + sun * 40.0, V3::ZERO, 3);
+        }
+        // grey bellies where more cloud stands between here and the sun
+        let white = v3(0.92, 0.91, 0.89).lerp(v3(0.50, 0.56, 0.66), (shade * 0.45).min(1.0));
+        // clouds near the horizon drown in the haze
+        c = c.lerp(white, (1.0 - open) * smoothstep(0.02, 0.2, rd.y));
+    }
+    v3(untone(c.x), untone(c.y), untone(c.z))
 }
 
 /// Light and remaining see-through of the clouds along a ray of at most `most` metres.

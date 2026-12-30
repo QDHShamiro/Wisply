@@ -35,7 +35,7 @@ fn a_change_gives_the_same_model_as_the_whole_file() {
     let change = "let h = 0.6\npart top mat=marble\n  cyl 0.27 0.03 at 0 h-0.015 0 round 0.004\n";
     let (said, code) = patch(&d, change, &["-o", "a.glb"]);
     assert_eq!(code, 0, "{said}");
-    assert!(said.starts_with("2 changed\nok table "), "{said}");
+    assert!(said.starts_with("2 changed\nok tris="), "{said}");
     let text = std::fs::read_to_string(d.join("t.forge")).unwrap();
     assert!(
         text.starts_with("# side table\nmodel table\nlet h = 0.6\n\npart top mat=marble\n")

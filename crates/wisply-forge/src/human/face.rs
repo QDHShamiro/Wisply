@@ -57,13 +57,13 @@ impl FacePhoto {
     }
 
     /// Photo pixel of a face-plane point.
-    fn at(&self, x: f32, y: f32) -> [f32; 2] {
+    pub(super) fn at(&self, x: f32, y: f32) -> [f32; 2] {
         let [l, r, m] = self.pts;
         let mid = [(l[0] + r[0]) * 0.5, (l[1] + r[1]) * 0.5];
         [l[0] + (x + 0.5) * (r[0] - l[0]) + y * (m[0] - mid[0]), l[1] + (x + 0.5) * (r[1] - l[1]) + y * (m[1] - mid[1])]
     }
 
-    fn sample(&self, p: [f32; 2]) -> [f32; 3] {
+    pub(super) fn sample(&self, p: [f32; 2]) -> [f32; 3] {
         let x = p[0].clamp(0.0, self.w as f32 - 1.001);
         let y = p[1].clamp(0.0, self.h as f32 - 1.001);
         let (x0, y0) = (x as usize, y as usize);
@@ -114,7 +114,21 @@ impl Frame {
     }
 }
 
-fn ell(x: f32, y: f32) -> f32 {
+/// Bilinear read of a `texture` at face-plane coordinates.
+pub(super) fn lookup(tex: &[u8], size: usize, x: f32, y: f32) -> [f32; 3] {
+    let s = ((x - WIN.0) / (WIN.1 - WIN.0) * size as f32 - 0.5).clamp(0.0, size as f32 - 1.001);
+    let t = ((y - WIN.2) / (WIN.3 - WIN.2) * size as f32 - 0.5).clamp(0.0, size as f32 - 1.001);
+    let (i, j) = (s as usize, t as usize);
+    let (fx, fy) = (s - i as f32, t - j as f32);
+    let at = |i: usize, j: usize, k: usize| tex.get((j * size + i) * 4 + k).map_or(0.0, |&v| v as f32 / 255.0);
+    [0, 1, 2].map(|k| {
+        let top = at(i, j, k) + (at(i + 1, j, k) - at(i, j, k)) * fx;
+        let low = at(i, j + 1, k) + (at(i + 1, j + 1, k) - at(i, j + 1, k)) * fx;
+        top + (low - top) * fy
+    })
+}
+
+pub(super) fn ell(x: f32, y: f32) -> f32 {
     ((x / ELL.1).powi(2) + ((y - ELL.0) / ELL.2).powi(2)).sqrt()
 }
 

@@ -17,11 +17,44 @@ pub(super) struct Flow {
     runs: u32,
     copies: usize,
     inside: u32,
+    /// loop variables that are running
+    pub(super) vars: Vec<String>,
+    /// first part of the def that runs
+    pub(super) from: usize,
     /// last number given to a part name, so thousands of equal names stay quick
     suffix: HashMap<String, u32>,
     /// names of the parts indexed so far (only looked up, never walked)
     taken: HashSet<String>,
     indexed: usize,
+}
+
+impl Flow {
+    /// `step{i}`, `step_$i`, `leg_i` in a loop over i: the name is `step` and `leg`, copies are numbered anyway.
+    pub(super) fn meant(&self, name: &str) -> String {
+        let mut out = String::new();
+        let (mut depth, mut var) = (0u32, false);
+        for c in name.chars() {
+            match c {
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth = depth.saturating_sub(1),
+                '$' => var = true,
+                _ if depth > 0 => {}
+                _ if var && c.is_ascii_alphanumeric() => {}
+                _ => {
+                    var = false;
+                    out.push(c);
+                }
+            }
+        }
+        let plain = |s: &str| s.trim_matches(['_', '-', '+', '"']).to_string();
+        let mut out = plain(&out);
+        for v in &self.vars {
+            if let Some(cut) = out.strip_suffix(v.as_str()).filter(|c| c.ends_with('_')) {
+                out = plain(cut);
+            }
+        }
+        if out.is_empty() { name.to_string() } else { out }
+    }
 }
 
 fn head(toks: &[Tok]) -> String {
@@ -394,6 +427,14 @@ impl Interp<'_> {
             (_, Some(r)) if r.is_empty() || r.starts_with(' ') => (false, r.trim()),
             _ => return Err(self.err(l, &l.toks[0], "for needs a name and its values", usage)),
         };
+        // `for 0=0`: a number counts nothing and no line can read it, so the lines are built once
+        let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if both && number(var) && number(spec) {
+            self.warn(l, format!("for {var}={spec} counts nothing, built once | leave the for out"));
+            let from = self.diags.len();
+            self.run_block(l, body, from);
+            return Ok(());
+        }
         let v = &l.toks[1];
         let var = var.to_string();
         let named = var.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
@@ -409,6 +450,7 @@ impl Interp<'_> {
         let kept_num = self.scopes.last().and_then(|s| s.get(&var).copied());
         let kept_word = self.words.get(&var).cloned();
         let from = self.diags.len();
+        self.flow.vars.push(var.clone());
         for k in 0..items.len() {
             let top = self.scopes.len() - 1;
             match items.get(k) {
@@ -425,6 +467,7 @@ impl Interp<'_> {
                 break;
             }
         }
+        self.flow.vars.pop();
         if let Some(s) = self.scopes.last_mut() {
             s.remove(&var);
             if let Some(x) = kept_num {
@@ -618,6 +661,18 @@ mod tests {
         assert_eq!(v.len(), 10);
         assert!((v[9] - 0.9).abs() < 1e-6);
         assert_eq!(ok(&format!("{CUBE} 7 0 0\nfor i in 3..3\n  {CUBE} i 0 0")), vec![7.0]);
+    }
+
+    #[test]
+    fn a_loop_over_a_number_builds_its_lines_once() {
+        for src in [format!("{CUBE} 4 0 0 for 0=0"), format!("for 1=1\n  {CUBE} 4 0 0")] {
+            let p = run(&src);
+            assert!(errs(&p).is_empty(), "{src}: {:?}", errs(&p));
+            assert_eq!(xs(&p), vec![4.0], "{src}");
+            assert!(p.diags.iter().any(|d| d.to_string().contains("counts nothing")), "{src}: {:?}", p.diags);
+        }
+        // several values are no slip of the pen: somebody wanted copies
+        assert_eq!(errs(&run(&format!("{CUBE} 4 0 0 for 3=1..4"))).len(), 1);
     }
 
     #[test]

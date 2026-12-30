@@ -34,7 +34,7 @@ def handle(l=0.12, r=0.006)
 
 def button(r=0.01)
   tube r r*0.18 r*0.4 rot 90 0 0 at 0 0 r*0.2 round r*0.06
-  cyl r*0.78 r*0.55 rot 90 0 0 at 0 0 r*0.275 round r*0.14
+  cyl r*0.84 r*0.55 rot 90 0 0 at 0 0 r*0.275 round r*0.14
 
 def hinge(h=0.08, r=0.007)
   cyl r h*0.19 at 0 h*0.1 r round r*0.1 rep 5 0 h*0.2 0
@@ -73,7 +73,13 @@ def frame(w=0.5, h=0.4, b=0.03, t=0.02)
   box b h-2*b t at w/2-b/2 h/2 0 mirror x round 0.002
 
 def slats(w=0.4, h=0.3, n=5, t=0.015)
-  box w/max(n,2)*0.6 h t at -w/2+w/max(n,2)/2 h/2 0 rep max(n,2) w/max(n,2) 0 0 round 0.002
+  let c = max(n, 2)
+  if h*c >= w*1.2
+    box w/c*0.6 h t at -w/2+w/c/2 h/2 0 rep c w/c 0 0 round 0.002
+  if h*c < w*1.2 and h >= t*c*0.6
+    box w h/c*0.6 t at 0 h/c/2 0 rep c 0 h/c 0 round 0.002
+  if h*c < w*1.2 and h < t*c*0.6
+    box w t h at 0 t/2 -h*1.3*(c-1)/2 rep c 0 0 h*1.3 round 0.002
 
 def wheel(r=0.3, w=0.08)
   lathe "poly r*0.64,-w*0.4 r*0.86,-w*0.5 r*0.96,-w*0.43 r,-w*0.3 r,-w*0.15 r*0.975,-w*0.14 r*0.975,-w*0.09 r,-w*0.08 r,w*0.08 r*0.975,w*0.09 r*0.975,w*0.14 r,w*0.15 r,w*0.3 r*0.96,w*0.43 r*0.86,w*0.5 r*0.64,w*0.4" rot 0 0 90 at 0 r 0 mat rubber
@@ -106,7 +112,7 @@ def jar(r=0.05, h=0.12)
 
 def can(r=0.033, h=0.12)
   lathe "poly 0,h*0.05 r*0.72,h*0.03 r*0.78,0 r*0.84,0 r,h*0.08 r,h*0.86 r*0.83,h*0.965 r*0.85,h*0.985 r*0.83,h r*0.79,h r*0.76,h*0.965 0,h*0.965" round r*0.03 mat aluminum
-  ext "rounded r*0.42 r*0.72 r*0.2 - circle r*0.11 at 0 -r*0.17" r*0.05 rot 90 0 0 at 0 h*0.975 r*0.12 mat aluminum
+  ext "rounded r*0.42 r*0.72 r*0.2 - circle r*0.11 at 0 -r*0.17" r*0.05 rot 90 0 0 at 0 h*0.965+r*0.02 r*0.12 mat aluminum
 
 def hoop(rr=0.1, r=0.01)
   torus rr r rot 90 0 0 at 0 r 0
@@ -163,7 +169,7 @@ def shelf(w=0.8, h=1.6, d=0.3, n=4)
 
 def cabinet(w=0.6, h=0.8, d=0.5)
   box w-0.03 0.06 d-0.05 at 0 0.03 -0.01
-  box w h-0.08 d-0.024 at 0 h/2+0.02 -0.012 round 0.002
+  box w h-0.08 d-0.0205 at 0 h/2+0.02 -0.01025 round 0.002
   board w+0.02 d+0.02 0.022 at 0 h-0.022 0
   door_panel w/2-0.006 h-0.09 0.022 at w/4 0.062 d/2-0.01 mirror x
   knob 0.012 at 0.035 h*0.6 d/2 mirror x mat brass
@@ -193,7 +199,7 @@ def gauge(r=0.04)
   cyl r*0.92 r*0.24 rot 90 0 0 at 0 0 r*0.12 mat white
   box r*0.16 r*0.03 r*0.02 ring 12 r*0.72 z at 0 0 r*0.245 mat black
   box r*0.09 r*0.015 r*0.02 ring 60 r*0.75 z at 0 0 r*0.245 mat black
-  box r*0.04 r*0.72 r*0.02 at 0 r*0.26 r*0.27 rot 0 0 -40 mat red
+  box r*0.04 r*0.72 r*0.02 at r*0.167 r*0.199 r*0.27 rot 0 0 -40 mat red
   cyl r*0.08 r*0.06 rot 90 0 0 at 0 0 r*0.27 round r*0.02 mat black
 
 def grip(l=0.11, r=0.014)
@@ -216,7 +222,7 @@ def star_base(r=0.3, h=0.11, n=5)
   foot r*0.05 h*0.24 ring n r*0.93 y
 
 def vent(w=0.3, h=0.2, n=8)
-  box w-0.01 h-0.01 0.004 at 0 h/2 0.002 mat black
+  box w-0.01 h-0.01 0.004 at 0 h/2 0.0025 mat black
   box w h*0.09 0.012 at 0 h*0.045 0.006 round 0.002
   box w h*0.09 0.012 at 0 h*0.955 0.006 round 0.002
   box h*0.09 h 0.012 at w/2-h*0.045 h/2 0.006 mirror x round 0.002

@@ -83,7 +83,7 @@ fn bad_film_lines_end_in_one_clear_error() {
         let (ok, text) = run(&dir, &format!("box 1 1 1\n{line}\n"), &["--check"]);
         assert!(!ok, "accepted: {line}\n{text}");
         assert!(text.contains("error") && !text.contains("panicked"), "{line}\n{text}");
-        assert!(text.contains("t.forge:2:"), "no line number for: {line}\n{text}");
+        assert!(text.lines().any(|l| l.starts_with("2:")), "no line number for: {line}\n{text}");
     }
 }
 
@@ -247,4 +247,20 @@ fn a_film_with_an_env_line_shows_that_light() {
     }
     let d = apart(&shots[0], &shots[1]);
     assert!(d > 8.0, "studio and night look alike: {d}");
+}
+
+#[test]
+fn a_flooded_street_is_water_and_not_foam() {
+    let dir = folder("street");
+    let shot = |foam: &str, bed: &str| {
+        let src = format!(
+            "env noon\npart road mat=asphalt\n  box 12 0.3 12 at 0 {bed} 0\nwater 6 6 at 0 0.05 0 wave=0.01 len=1 {foam}\ncamera 0 at 0 1.6 4 look 0 0 0\n"
+        );
+        let (ok, text) = run(&dir, &src, &["--frames", "f", "size=160x90", "secs=0.04", "draft"]);
+        assert!(ok, "{text}");
+        rgb(&dir.join("f/0001.png"))
+    };
+    // seven centimetres of water on a flat road: the road is no shore
+    let gap = apart(&shot("foam=0.15", "-0.17"), &shot("foam=0", "-0.17"));
+    assert!(gap < 1.0, "foam over the whole street: {gap}");
 }

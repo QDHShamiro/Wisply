@@ -322,6 +322,27 @@ pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// `x.exp()` for bumps that fade out: far away it is 0 at once, the library takes its slow way there.
+#[inline]
+pub fn exp_neg(x: f32) -> f32 {
+    if x < -104.0 { 0.0 } else { x.exp() }
+}
+
+/// Times of the steps of one piece of work, printed when FORGE_PROF is set.
+pub struct Clock(Option<(std::time::Instant, String)>);
+impl Clock {
+    pub fn new(what: &str) -> Clock {
+        Clock(std::env::var_os("FORGE_PROF").map(|_| (std::time::Instant::now(), what.to_string())))
+    }
+    /// The step that ends here.
+    pub fn mark(&mut self, step: &str) {
+        if let Some((t, what)) = &mut self.0 {
+            eprintln!("{what} {step} {:?}", t.elapsed());
+            *t = std::time::Instant::now();
+        }
+    }
+}
+
 /// FNV-1a 64-bit, for stable keys.
 pub fn fnv64(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -370,6 +391,13 @@ mod tests {
         let p = v3(0.3, -0.7, 1.1);
         let q = x.inverse().apply(x.apply(p));
         assert!((q - p).len() < 1e-5);
+    }
+    #[test]
+    fn a_far_bump_is_nothing() {
+        for i in 0..4000 {
+            let x = -80.0 - i as f32 * 0.01;
+            assert_eq!(exp_neg(x).to_bits(), x.exp().to_bits(), "{x}");
+        }
     }
     #[test]
     fn rot_order() {

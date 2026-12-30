@@ -81,7 +81,7 @@ fn open_edges(model: &Model) -> (usize, Option<(usize, P3)>) {
         let mut ids: FastMap<(i64, i64, i64), u32> = FastMap::default();
         let mut at = Vec::new();
         let mut edges: Vec<(u32, u32, i32)> = Vec::new();
-        for pr in &n.prims {
+        for pr in model.prims(ni).iter() {
             for c in pr.mesh.idx.chunks_exact(3) {
                 let t: [u32; 3] = std::array::from_fn(|k| {
                     let p = pr.mesh.pos[c[k] as usize] + n.pos;

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::cine::Shot;
 use crate::math::{Aabb, V3, v3};
 use crate::motion::{CamKey, Drive, Joint, Motion, part_box};
 use crate::scene::Scene;
@@ -78,11 +79,32 @@ pub fn keys(moves: &[CamMove], room: Aabb) -> Vec<CamKey> {
 }
 
 /// Turns the moves of a film into places; `room` is the box of the model as it was written.
-pub fn settle(m: &mut Motion, room: Aabb) {
+/// A film with shots has its own moves (or places) in each of them.
+pub fn settle(m: &mut Motion, shots: &mut [Shot], room: Aabb) {
     if m.moves.is_empty() {
         return;
     }
     let room = m.reach.map_or(room, |r| r.union(&room));
+    if !shots.is_empty() {
+        let from: Vec<(usize, usize)> = shots.iter().map(|s| (s.cam_from, s.move_from)).collect();
+        // lines above the first shot belong to no shot
+        let mut cams = m.cams[..from[0].0].to_vec();
+        for (i, s) in shots.iter_mut().enumerate() {
+            let (c, k) = from.get(i + 1).copied().unwrap_or((m.cams.len(), m.moves.len()));
+            let moves = &m.moves[from[i].1..k];
+            s.cam_from = cams.len();
+            if moves.is_empty() {
+                cams.extend_from_slice(&m.cams[from[i].0..c]);
+            } else {
+                cams.extend(keys(moves, room));
+                if s.open {
+                    s.secs = moves.iter().map(|k| k.secs).sum::<f32>().min(120.0);
+                }
+            }
+        }
+        m.cams = cams;
+        return;
+    }
     m.cams = keys(&m.moves, room);
     m.cam_secs = m.cam_secs.or(Some(m.moves.iter().map(|k| k.secs).sum()));
 }
@@ -178,7 +200,7 @@ mod tests {
         let s = scene(&format!("{TWO}camera orbit secs=6\n"));
         let mut m = s.motion.clone();
         let room = Aabb { min: v3(-0.5, 0.0, -0.5), max: v3(0.5, 0.4, 0.5) };
-        settle(&mut m, room);
+        settle(&mut m, &mut [], room);
         assert_eq!((m.cam_secs, m.cams.len()), (Some(6.0), 25));
         assert!((m.cams[0].eye - m.cams[24].eye).len() < 1e-4, "it ends where it began");
         for c in &m.cams {
@@ -194,7 +216,7 @@ mod tests {
     fn moves_go_on_from_each_other() {
         let s = scene(&format!("{TWO}camera orbit turn=90 secs=3\ncamera push look=b secs=1 fov=25\n"));
         let mut m = s.motion.clone();
-        settle(&mut m, Aabb { min: v3(-0.5, 0.0, -0.5), max: v3(0.5, 0.4, 0.5) });
+        settle(&mut m, &mut [], Aabb { min: v3(-0.5, 0.0, -0.5), max: v3(0.5, 0.4, 0.5) });
         assert_eq!(m.cam_secs, Some(4.0));
         let ts: Vec<f32> = m.cams.iter().map(|c| c.t.unwrap()).collect();
         assert!(ts.windows(2).all(|w| w[1] > w[0]) && ts[6] == 0.75, "{ts:?}");
@@ -203,6 +225,36 @@ mod tests {
         // 90 degrees further than the start at 30
         let d = last.eye - last.look;
         assert!((d.x.atan2(d.z).to_degrees() - 120.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn every_shot_has_its_own_moves_or_places() {
+        let s = scene(&format!(
+            "{TWO}shot a\ncamera orbit turn=60 secs=2\ncamera push secs=1\nshot b secs=5\ncamera 0 at 2 1 3 look 0 0 0\n\
+             camera 1 at 3 1 2 look 0 0 0\nshot c\nshot d secs=4\ncamera hold from=90 secs=9\n"
+        ));
+        let (mut m, mut shots) = (s.motion.clone(), s.nature.shots.clone());
+        settle(&mut m, &mut shots, Aabb { min: v3(-0.5, 0.0, -0.5), max: v3(0.5, 0.4, 0.5) });
+        // without secs= a shot lasts as long as its moves
+        assert_eq!(shots.iter().map(|s| s.secs).collect::<Vec<_>>(), [3.0, 5.0, 3.0, 4.0]);
+        let from: Vec<usize> = shots.iter().map(|s| s.cam_from).collect();
+        assert_eq!(from, [0, 9, 11, 11]);
+        // time runs from 0 to 1 in each of them
+        for r in [0..9, 9..11, 11..m.cams.len()] {
+            assert_eq!((m.cams[r.start].t, m.cams[r.end - 1].t), (Some(0.0), Some(1.0)), "{r:?}");
+        }
+        assert_eq!(m.cams[9].eye, v3(2.0, 1.0, 3.0));
+        let d = m.cams[11].eye - m.cams[11].look;
+        assert!((d.x.atan2(d.z).to_degrees() - 90.0).abs() < 0.1, "a new shot starts where from= says");
+    }
+
+    #[test]
+    fn places_and_moves_do_not_mix_inside_a_shot() {
+        for bad in ["camera orbit\ncamera 1 at 2 1 3 look 0 0 0\n", "camera 0 at 2 1 3 look 0 0 0\ncamera orbit\n"] {
+            let src = format!("{TWO}shot 1\ncamera hold\nshot 2\n{bad}");
+            let p = crate::lang::parse("t.forge", &src, &|_| Err(std::io::Error::other("no")), false);
+            assert_eq!(p.diags.len(), 1, "{:?}", p.diags);
+        }
     }
 
     #[test]

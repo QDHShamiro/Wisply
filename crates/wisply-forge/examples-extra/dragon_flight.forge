@@ -3,10 +3,10 @@ model dragon_flight
 origin keep
 env sunset
 
-creature drake dragon length=9 at=0,6,0 color=#56604a belly=#b9a477 wings=1.1 horns
+creature mount dragon length=9 at=0,6,0 color=#56604a belly=#b9a477 wings=1.1 horns
 human rider height=1.75 sex=female top=jacket:#6a2a1c bottom=pants:#26262c shoes=boot:#1c120c hair=ponytail:#3a2416
-ride rider on drake
-travel drake path=-13,7.6,-5,-4,6.0,0,3,6.2,1,13,8.0,-4 secs=6 flap=0.75
+ride rider on mount
+travel mount path=-13,7.6,-5,-4,6.0,0,3,6.2,1,13,8.0,-4 secs=6 flap=0.75
 
 water 260 260 at 0 0 -60 wave=0.22 len=6.5 color=#33606a deep=#051820
 

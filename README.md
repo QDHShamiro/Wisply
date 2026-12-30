@@ -138,7 +138,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | **Video and research** | Watches a video with its speech and scenes, and answers a question from several web pages with links. |
 | **Your AI sessions** | On Windows [one window](#the-window) for your sessions with Claude, Codex and other AI programs, as a chat. |
 | **From the couch** | Your phone shows Claude's questions, takes a spoken task, sends files and controls the PC. |
-| **3D models** | A few lines of text become a finished model for a game engine or a 3D printer, from a mug to a furnished house, with moving parts and short films. |
+| **3D models** | A few lines of text become a finished model for a game engine or a 3D printer, from a mug to a furnished house, with moving parts and short films. More: [docs/forge.md](docs/forge.md). |
 | **While you play** | Slows other programs down while a game runs, and lets them go again after it. |
 
 Every feature with its command: [docs/features.md](docs/features.md). How it does that: [docs/how.md](docs/how.md).
@@ -221,6 +221,30 @@ Nothing else. No Python, no Node, no account. Wisply is one program.
 The line from the [Quick start](#quick-start) is all it takes. As a plugin, from the archive, for one app or by hand:
 [docs/install.md](docs/install.md). `wisply setup --undo` takes everything back.
 
+## 3D models and films
+
+Forge comes with the line in [Quick start](#quick-start). A first model, saved as `mug.forge`:
+
+```
+model mug
+part body mat=ceramic(#2a6ab0) round 0.003
+  tube 0.045 0.005 0.1 at 0 0.05 0
+  cyl 0.045 0.006 at 0 0.003 0
+part handle mat=ceramic(#2a6ab0)
+  torus 0.03 0.007 at 0.05 0.05 0
+```
+
+```
+wisply forge build mug.forge -o mug.glb --png mug.png
+```
+
+- **Any AI:** Claude Code has the skill `wisply:forge`, the other apps above have the MCP tool `forge`, and any AI that
+  can run commands starts with `wisply forge help`.
+- **Files:** GLB, FBX, OBJ, STL, 3MF, STEP, an HTML viewer, and films as pictures or MP4 (MP4 needs ffmpeg).
+- **Licence:** Apache 2.0, like the rest of Wisply.
+
+More: [3D models and films](docs/forge.md).
+
 ## Read more
 
 | | |
@@ -234,6 +258,7 @@ The line from the [Quick start](#quick-start) is all it takes. As a plugin, from
 | [Headroom](docs/headroom.md) | how long logs get short, and how to see the full text |
 | [Many steps, routine jobs, own tools](docs/automation.md) | `codemode`, `job`, `proof`, headless |
 | [Agent board and phone](docs/phone.md) | your sessions in the window, and answering and controlling from the couch |
+| [3D models and films](docs/forge.md) | what Forge builds, which files it writes, checks before printing |
 | [PC optimizer](docs/pc.md) | what it slows down while you play, and what never |
 | [Browsers](docs/browsers.md) | which work, and how to add one |
 | [The numbers](docs/numbers.md), [honest numbers](docs/honest-numbers.md) | every measurement, and where another tool is better |

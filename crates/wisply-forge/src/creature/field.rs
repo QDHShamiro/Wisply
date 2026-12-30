@@ -79,6 +79,21 @@ impl Prim {
         Prim { shape: Shape::Oval { c, x, y, z, r: v3(r.x.max(1e-4), r.y.max(1e-4), r.z.max(1e-4)) }, k, bone, tag }
     }
 
+    /// The same piece with its cross-section turned so that "up" (the thin way of a flat one) points along `to`.
+    pub fn turned(mut self, to: V3) -> Prim {
+        match &mut self.shape {
+            Shape::Cone { axis, up, side, .. } => {
+                *up = (to - *axis * to.dot(*axis)).norm();
+                *side = axis.cross(*up).norm();
+            }
+            Shape::Oval { x, y, z, .. } => {
+                *y = (to - *z * to.dot(*z)).norm();
+                *x = y.cross(*z).norm();
+            }
+        }
+        self
+    }
+
     pub fn dist(&self, p: V3) -> f32 {
         match self.shape {
             Shape::Cone { a, axis, len, ra, rb, up, side, su } => {
@@ -136,6 +151,120 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
     -smin(-a, -b, k)
 }
 
+type F4 = [f32; 4];
+
+#[inline(always)]
+fn each(f: impl Fn(usize) -> f32) -> F4 {
+    [f(0), f(1), f(2), f(3)]
+}
+
+/// A piece ready for measuring: its axes already carry the squash or the radii, so a distance is
+/// three dot products and a root. The bake of one skin asks for some hundred million of them.
+struct Fast {
+    at: V3,
+    x: V3,
+    y: V3,
+    z: V3,
+    /// cone: length, first radius, slope and squash; oval: one over the radii and the depth inside
+    n: [f32; 4],
+    k: f32,
+    /// half of one over `k`
+    ik: f32,
+    oval: bool,
+}
+
+impl Fast {
+    fn new(p: &Prim) -> Fast {
+        let ik = if p.k > 0.0 { 0.5 / p.k } else { 0.0 };
+        match p.shape {
+            Shape::Cone { a, axis, len, ra, rb, up, side, su } => Fast {
+                at: a,
+                x: up / su,
+                y: side * su,
+                z: axis,
+                n: [len, ra, (rb - ra) / len, su.min(1.0 / su)],
+                k: p.k,
+                ik,
+                oval: false,
+            },
+            Shape::Oval { c, x, y, z, r } => Fast {
+                at: c,
+                x: x / r.x,
+                y: y / r.y,
+                z: z / r.z,
+                n: [1.0 / r.x, 1.0 / r.y, 1.0 / r.z, -r.x.min(r.y).min(r.z)],
+                k: p.k,
+                ik,
+                oval: true,
+            },
+        }
+    }
+
+    #[inline(always)]
+    fn dist(&self, p: V3) -> f32 {
+        let q = p - self.at;
+        let (u, v, w) = (q.dot(self.x), q.dot(self.y), q.dot(self.z));
+        let [a, b, c, d] = self.n;
+        if self.oval {
+            let k0 = (u * u + v * v + w * w).sqrt();
+            let (u, v, w) = (u * a, v * b, w * c);
+            let k1 = (u * u + v * v + w * w).sqrt();
+            if k1 < 1e-9 { d } else { k0 * (k0 - 1.0) / k1 }
+        } else {
+            let t = w.clamp(0.0, a);
+            let w = w - t;
+            ((u * u + v * v + w * w).sqrt() - (b + c * t)) * d
+        }
+    }
+
+    /// `dist` of four points at once.
+    #[inline(always)]
+    fn dist4(&self, px: &F4, py: &F4, pz: &F4) -> F4 {
+        let (o, x, y, z) = (self.at, self.x, self.y, self.z);
+        let (qx, qy, qz) = (each(|i| px[i] - o.x), each(|i| py[i] - o.y), each(|i| pz[i] - o.z));
+        let u = each(|i| qx[i] * x.x + qy[i] * x.y + qz[i] * x.z);
+        let v = each(|i| qx[i] * y.x + qy[i] * y.y + qz[i] * y.z);
+        let w = each(|i| qx[i] * z.x + qy[i] * z.y + qz[i] * z.z);
+        let [a, b, c, d] = self.n;
+        if self.oval {
+            let k0 = each(|i| (u[i] * u[i] + v[i] * v[i] + w[i] * w[i]).sqrt());
+            let (u, v, w) = (each(|i| u[i] * a), each(|i| v[i] * b), each(|i| w[i] * c));
+            let k1 = each(|i| (u[i] * u[i] + v[i] * v[i] + w[i] * w[i]).sqrt());
+            each(|i| if k1[i] < 1e-9 { d } else { k0[i] * (k0[i] - 1.0) / k1[i] })
+        } else {
+            let t = each(|i| w[i].max(0.0).min(a));
+            let w = each(|i| w[i] - t[i]);
+            each(|i| ((u[i] * u[i] + v[i] * v[i] + w[i] * w[i]).sqrt() - (b + c * t[i])) * d)
+        }
+    }
+
+    /// `smin(d, e, k)`, done with one comparison for the many pieces that are out of reach.
+    #[inline(always)]
+    fn blend(&self, d: f32, e: f32) -> f32 {
+        if e >= d + self.k {
+            d
+        } else if d >= e + self.k {
+            e
+        } else {
+            let h = 0.5 + (e - d) * self.ik;
+            e + (d - e) * h - self.k * h * (1.0 - h)
+        }
+    }
+
+    #[inline(always)]
+    fn blend4(&self, d: F4, e: F4) -> F4 {
+        let far = each(|i| e[i] - d[i] - self.k);
+        if far[0].min(far[1]).min(far[2].min(far[3])) >= 0.0 {
+            return d;
+        }
+        each(|i| {
+            let h = (0.5 + (e[i] - d[i]) * self.ik).clamp(0.0, 1.0);
+            let mix = e[i] + (d[i] - e[i]) * h - self.k * h * (1.0 - h);
+            if self.k > 0.0 { mix } else { d[i].min(e[i]) }
+        })
+    }
+}
+
 /// The three layers of the body, in the order they act.
 #[derive(Clone, Default)]
 pub struct Layers {
@@ -155,6 +284,8 @@ struct Grid {
 
 pub struct Body {
     pub l: Layers,
+    /// the pieces of `l`, prepared: adds, cuts, late details
+    fast: [Vec<Fast>; 3],
     pub bounds: Aabb,
     grid: Grid,
 }
@@ -198,42 +329,58 @@ impl Body {
         let n = [0, 1, 2].map(|k| ((size[k] + 4.0 * cell) / cell).ceil() as usize + 1);
         // distances are not exactly metric for squashed shapes: keep a margin
         let slack = 1.5 * 0.866 * cell;
-        let per: Vec<(Vec<u16>, [u32; 3])> = (0..n[0] * n[1] * n[2])
+        let fast = [&l.add, &l.cut, &l.late].map(|v| v.iter().map(Fast::new).collect::<Vec<_>>());
+        // a row of cells along x at a time, four neighbours measured together
+        let rows: Vec<(Vec<u16>, Vec<[u32; 3]>)> = (0..n[1] * n[2])
             .into_par_iter()
-            .map(|c| {
-                let i = [c % n[0], (c / n[0]) % n[1], c / (n[0] * n[1])];
-                let m = lo + v3(i[0] as f32 + 0.5, i[1] as f32 + 0.5, i[2] as f32 + 0.5) * cell;
-                let best = l.add.iter().map(|s| s.dist(m)).fold(1e9f32, f32::min);
+            .map_init(Vec::new, |near: &mut Vec<F4>, row| {
+                let (y, z) = ((row % n[1]) as f32 + 0.5, (row / n[1]) as f32 + 0.5);
                 let mut ids = Vec::new();
-                for (j, s) in l.add.iter().enumerate() {
-                    if s.dist(m) - slack <= best + slack + s.k {
-                        ids.push(j as u16);
+                let mut counts = Vec::with_capacity(n[0]);
+                for x in (0..n[0]).step_by(4) {
+                    let m: [V3; 4] = std::array::from_fn(|i| lo + v3((x + i) as f32 + 0.5, y, z) * cell);
+                    let (px, py, pz) = (each(|i| m[i].x), each(|i| m[i].y), each(|i| m[i].z));
+                    near.clear();
+                    near.extend(fast.iter().flatten().map(|s| s.dist4(&px, &py, &pz)));
+                    let (adds, rest) = near.split_at(fast[0].len());
+                    let (cuts, lates) = rest.split_at(fast[1].len());
+                    for i in 0..4.min(n[0] - x) {
+                        let from = ids.len();
+                        let best = adds.iter().map(|d| d[i]).fold(1e9f32, f32::min);
+                        for (j, (s, d)) in fast[0].iter().zip(adds).enumerate() {
+                            if d[i] - slack <= best + slack + s.k {
+                                ids.push(j as u16);
+                            }
+                        }
+                        let na = (ids.len() - from) as u32;
+                        for (j, (s, d)) in fast[1].iter().zip(cuts).enumerate() {
+                            if d[i] - slack < s.k + cell {
+                                ids.push(j as u16);
+                            }
+                        }
+                        let nc = (ids.len() - from) as u32 - na;
+                        for (j, (s, d)) in fast[2].iter().zip(lates).enumerate() {
+                            if d[i] - slack < s.k + cell + best.max(0.0) {
+                                ids.push(j as u16);
+                            }
+                        }
+                        counts.push([na, nc, (ids.len() - from) as u32 - na - nc]);
                     }
                 }
-                let na = ids.len() as u32;
-                for (j, s) in l.cut.iter().enumerate() {
-                    if s.dist(m) - slack < s.k + cell {
-                        ids.push(j as u16);
-                    }
-                }
-                let nc = ids.len() as u32 - na;
-                for (j, s) in l.late.iter().enumerate() {
-                    if s.dist(m) - slack < s.k + cell + best.max(0.0) {
-                        ids.push(j as u16);
-                    }
-                }
-                let nt = ids.len() as u32 - na - nc;
-                (ids, [na, nc, nt])
+                (ids, counts)
             })
             .collect();
-        let mut at = Vec::with_capacity(per.len());
-        let mut ids = Vec::new();
-        for (v, [na, nc, nt]) in per {
-            let s = ids.len() as u32;
-            at.push([s, s + na, s + na + nc, s + na + nc + nt]);
+        let mut at = Vec::with_capacity(n[0] * n[1] * n[2]);
+        let mut ids = Vec::with_capacity(rows.iter().map(|r| r.0.len()).sum());
+        for (v, counts) in rows {
+            let mut s = ids.len() as u32;
+            for [na, nc, nt] in counts {
+                at.push([s, s + na, s + na + nc, s + na + nc + nt]);
+                s += na + nc + nt;
+            }
             ids.extend(v);
         }
-        Body { l, bounds, grid: Grid { lo, cell, n, at, ids } }
+        Body { l, fast, bounds, grid: Grid { lo, cell, n, at, ids } }
     }
 
     fn cell_of(&self, p: V3) -> Option<[u32; 4]> {
@@ -247,19 +394,65 @@ impl Body {
     }
 
     pub fn dist(&self, p: V3) -> f32 {
-        match self.cell_of(p) {
-            Some([a, b, c, d]) => {
-                let r = |x: u32, y: u32| self.grid.ids[x as usize..y as usize].iter().map(|&i| i as usize);
-                eval(&self.l, r(a, b), r(b, c), r(c, d), p)
-            }
-            None => eval(&self.l, 0..self.l.add.len(), 0..self.l.cut.len(), 0..self.l.late.len(), p),
+        let Some([a, b, c, d]) = self.cell_of(p) else { return rough_dist(&self.l, p) };
+        let ids = |x: u32, y: u32| &self.grid.ids[x as usize..y as usize];
+        let [add, cuts, late] = &self.fast;
+        let mut o = 1e9f32;
+        for &i in ids(a, b) {
+            let s = &add[i as usize];
+            o = s.blend(o, s.dist(p));
         }
+        for &i in ids(b, c) {
+            let s = &cuts[i as usize];
+            o = -s.blend(-o, s.dist(p));
+        }
+        for &i in ids(c, d) {
+            let s = &late[i as usize];
+            o = s.blend(o, s.dist(p));
+        }
+        o
+    }
+
+    /// `dist` of four neighbouring points: together when one cell holds them all.
+    fn dist4(&self, p: [V3; 4]) -> F4 {
+        let cell = self.cell_of(p[0]);
+        let Some([a, b, c, d]) = cell.filter(|_| p[1..].iter().all(|q| self.cell_of(*q) == cell)) else {
+            return p.map(|q| self.dist(q));
+        };
+        let (x, y, z) = (p.map(|q| q.x), p.map(|q| q.y), p.map(|q| q.z));
+        let ids = |x: u32, y: u32| &self.grid.ids[x as usize..y as usize];
+        let [add, cuts, late] = &self.fast;
+        let mut o = [1e9f32; 4];
+        for (n, &i) in ids(a, b).iter().enumerate() {
+            let s = &add[i as usize];
+            let e = s.dist4(&x, &y, &z);
+            o = if n == 0 { e } else { s.blend4(o, e) };
+        }
+        for &i in ids(b, c) {
+            let s = &cuts[i as usize];
+            o = s.blend4(o.map(|v| -v), s.dist4(&x, &y, &z)).map(|v| -v);
+        }
+        for &i in ids(c, d) {
+            let s = &late[i as usize];
+            o = s.blend4(o, s.dist4(&x, &y, &z));
+        }
+        o
     }
 
     pub fn grad(&self, p: V3, h: f32) -> V3 {
-        let f = |q: V3| self.dist(q);
-        let (x, y, z) = (v3(h, 0.0, 0.0), v3(0.0, h, 0.0), v3(0.0, 0.0, h));
-        v3(f(p + x) - f(p - x), f(p + y) - f(p - y), f(p + z) - f(p - z)) / (2.0 * h)
+        self.sample(p, h).0
+    }
+
+    /// Gradient and value at `p` from four samples on a tetrahedron: six samples for the gradient
+    /// and one for the value were the bulk of a texture bake.
+    fn sample(&self, p: V3, h: f32) -> (V3, f32) {
+        let corners = [v3(1.0, -1.0, -1.0), v3(-1.0, -1.0, 1.0), v3(-1.0, 1.0, -1.0), v3(1.0, 1.0, 1.0)];
+        let (mut g, mut d) = (V3::ZERO, 0.0);
+        for (k, f) in corners.into_iter().zip(self.dist4(corners.map(|k| p + k * h))) {
+            g += k * f;
+            d += f;
+        }
+        (g / (4.0 * h), d / 4.0)
     }
 
     /// The point of the surface next to `p` (a few Newton steps).
@@ -267,13 +460,13 @@ impl Body {
         let mut q = p;
         let mut g = v3(0.0, 1.0, 0.0);
         for _ in 0..steps {
-            let gr = self.grad(q, h);
+            let (gr, d) = self.sample(q, h);
             let gg = gr.dot(gr);
             if gg < 1e-8 {
                 break;
             }
             g = gr;
-            q = q - gr * (self.dist(q) / gg);
+            q = q - gr * (d / gg);
         }
         (q, g.norm())
     }
@@ -288,7 +481,7 @@ impl Body {
         let mut best: (f32, Option<&Prim>) = (f32::MAX, None);
         for &i in &ids[a as usize..b as usize] {
             let s = &self.l.add[i as usize];
-            let e = s.dist(p);
+            let e = self.fast[0][i as usize].dist(p);
             if e < best.0 {
                 best = (e, Some(s));
             }
@@ -296,14 +489,14 @@ impl Body {
         let near = 0.35 * self.grid.cell;
         for &i in &ids[b as usize..c as usize] {
             let s = &self.l.cut[i as usize];
-            let e = s.dist(p);
+            let e = self.fast[1][i as usize].dist(p);
             if e < near.min(s.k + near * 0.3) && -e >= best.0 - near {
                 best = (-e, Some(s));
             }
         }
         for &i in &ids[c as usize..d as usize] {
             let s = &self.l.late[i as usize];
-            let e = s.dist(p);
+            let e = self.fast[2][i as usize].dist(p);
             if e <= best.0 + near * 0.3 {
                 best = (e, Some(s));
             }

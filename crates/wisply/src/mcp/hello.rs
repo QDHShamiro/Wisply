@@ -80,7 +80,7 @@ fn forge() -> Value {
     json!({
         "name": "forge",
         "title": "Wisply Forge: 3D models",
-        "description": "Builds a 3D model from .forge text: exports plus a 2x2 PNG, look at it once no warning is left. To change a model give its path and as code only the changed blocks (part, def, let; `drop NAME` removes). Grammar: wisply forge grammar.",
+        "description": "Builds a 3D model from .forge text: exports plus a 2x2 PNG to look at. To change it give its path and as code only the changed blocks (part, def, let; `drop NAME`). Read the language first: wisply tool, cmd \"forge grammar\".",
         "inputSchema": {
             "type": "object",
             "properties": {

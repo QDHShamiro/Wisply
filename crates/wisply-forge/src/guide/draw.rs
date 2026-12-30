@@ -18,7 +18,7 @@ pub fn tris(model: &Model) -> Vec<Tri> {
     let mut shells = 0;
     for (i, n) in model.nodes.iter().enumerate() {
         let from = out.len();
-        for m in n.prims.iter().map(|p| &p.mesh) {
+        for m in model.prims(i).iter().map(|p| &p.mesh) {
             for t in m.idx.chunks_exact(3) {
                 let at = |k: usize| m.pos[t[k] as usize] + n.pos;
                 let nr = |k: usize| m.nrm[t[k] as usize];

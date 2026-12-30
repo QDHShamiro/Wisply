@@ -242,8 +242,7 @@ pub fn examine(model: &Model, a: &Args) -> Result<report::Report, String> {
         let s = stress::run(model, &solid, &setup).map_err(|(m, h)| error(m, h))?;
         if let Some(out) = &a.heat {
             let img = heat::render(&solid, &s, &s.arrows);
-            crate::tex::write_png(out, &img.rgb, img.w, img.h, 3)
-                .map_err(|e| error(format!("cannot write {}: {e}", out.display()), "check the folder".into()))?;
+            crate::tex::write_png(out, &img.rgb, img.w, img.h, 3).map_err(|e| crate::cannot_write(out, &e))?;
             r.heat = Some(out.display().to_string());
         }
         r.stress = Some(s);

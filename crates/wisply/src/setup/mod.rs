@@ -487,7 +487,7 @@ fn setup(home: &Path, wants: Wants, global: bool, browser: Option<&str>) -> Resu
     } else {
         println!("browser link and PATH left alone (WISPLY_HOME is set; --register writes them for this folder)");
     }
-    if full && given.is_empty() && !known && moved.is_none() {
+    if full && given.is_empty() && !known {
         offer::plan(home);
     }
     if !given.is_empty() {

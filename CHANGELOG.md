@@ -59,6 +59,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   fixed pauses.
 - `config codemode_private on`: your AI reads `[EMAIL_1]` and `[PHONE_1]` instead of the addresses and numbers a
   script returns, the script itself works with the real ones. It is off by default.
+- Forge people look real: faces from age and sex, skin, hair as strands, clothes with folds, collars, buttons and seams,
+  shoes, bags and jewellery. A person stays under 14,000 triangles and an animal under 12,000, except for a big mane.
+- Forge puts small faults right by itself and says so: parts that hang just off their neighbour move to it, short rods
+  grow to the joint, a flat label bends around a can, a door turns at its outer edge, and handles and trim go along.
+- `wisply setup` brings Forge along, and `docs/forge.md` shows the first model and how any AI can use it.
 
 ### Changed
 
@@ -111,6 +116,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Fixed
 
+- People can be built with an installed release. The body shapes were not shipped next to the program; setup and updates
+  now bring them.
 - The microphone in the chat loads its speech model itself: press it, then "Download". It used to name a terminal command.
 - The microphone says why no text came (the model did not start, or a game is in front) instead of "Nothing heard", and
   tries once more when the model falls over at the start.

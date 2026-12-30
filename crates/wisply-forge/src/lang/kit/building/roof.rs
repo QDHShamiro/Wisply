@@ -11,6 +11,7 @@ const VERGE: f32 = 0.24;
 const TILE: f32 = 0.25;
 const COURSE: f32 = 0.31;
 const SHADES: [&str; 3] = ["tiles_a", "tiles_b", "tiles_c"];
+const TONES: [f32; 3] = [1.0, 1.14, 0.84];
 
 /// The same colour a little lighter or darker.
 fn tone(base: &str, k: f32) -> String {
@@ -63,7 +64,35 @@ impl Slope {
 
     /// Tile courses; `half(s)` is the half length of the slope at height `s`.
     fn tiles(&self, k: &mut Kit, spec: &Spec, len: f32, half: impl Fn(f32) -> f32) {
-        let shades = [tone(&spec.tiles, 1.0), tone(&spec.tiles, 1.14), tone(&spec.tiles, 0.84)];
+        let n = (len / COURSE).ceil().max(1.0) as usize;
+        let step = len / n as f32;
+        k.near(|k| self.single_tiles(k, spec, len, &half));
+        // long runs of tiles; every shade gets some, or its single tiles would stay
+        k.far(|k| {
+            let mut count = 0;
+            for row in 0..n {
+                let e = half((row as f32 * step - 0.035).max(0.0) + step * 0.5) - 0.001 * (row % 2) as f32;
+                if e > 0.02 {
+                    let s = (row as f32 * step - 0.035, ((row + 1) as f32 * step + 0.03).min(len - 0.005));
+                    let key = (row * 977 + self.face.side * 100_003) as u32;
+                    let cut = e * (k.rand(key, 63) * 1.2 - 0.6);
+                    for (i, u) in [(-e, cut), (cut, e)].into_iter().enumerate() {
+                        let shade = if count < 3 {
+                            count
+                        } else {
+                            [0, 1, 0, 2, 0][(k.rand(key, 64 + i as u32) * 4.99) as usize]
+                        };
+                        count += 1;
+                        let mat = tone(&spec.tiles, TONES[shade]);
+                        self.slab(k, SHADES[shade], &mat, u, s, (0.002, -0.006), (0.037, 0.006));
+                    }
+                }
+            }
+        });
+    }
+
+    fn single_tiles(&self, k: &mut Kit, spec: &Spec, len: f32, half: &impl Fn(f32) -> f32) {
+        let shades = TONES.map(|t| tone(&spec.tiles, t));
         let n = (len / COURSE).ceil().max(1.0) as usize;
         let step = len / n as f32;
         for row in 0..n {
@@ -160,7 +189,7 @@ fn gutters(k: &mut Kit, spec: &Spec, sides: &[usize], half: impl Fn(usize) -> f3
         for p in &route[1..4] {
             k.blob("downpipes", zinc, f.p(p[0], p[1], p[2]), 0.052);
         }
-        let mut y = 0.9;
+        let mut y = 0.913;
         while y < e - 0.8 {
             f.cube(k, "iron", "iron", (u - 0.065, u + 0.065), (y, y + 0.03), (-0.005, 0.135));
             y += 1.7;
@@ -176,11 +205,14 @@ fn ridge(k: &mut Kit, spec: &Spec, a: V3, b: V3) {
     let len = (b - a).len();
     let n = (len / 0.42).ceil().max(1.0) as usize;
     let mat = tone(&spec.tiles, 0.75);
-    for i in 0..n {
-        let p = a + (b - a) * (i as f32 / n as f32);
-        let q = a + (b - a) * ((i + 1) as f32 / n as f32);
-        k.cone("ridge", &mat, p, q, 0.095, 0.078, 10);
-    }
+    k.near(|k| {
+        for i in 0..n {
+            let p = a + (b - a) * (i as f32 / n as f32);
+            let q = a + (b - a) * ((i + 1) as f32 / n as f32);
+            k.cone("ridge", &mat, p, q, 0.095, 0.078, 10);
+        }
+    });
+    k.far(|k| k.rod("ridge", &mat, a, b, 0.088, 6));
 }
 
 fn gable(k: &mut Kit, spec: &Spec) {
@@ -314,12 +346,7 @@ fn hip(k: &mut Kit, spec: &Spec) {
     }
 }
 
-fn chimney(k: &mut Kit, spec: &Spec, x: f32, z: f32, pots: u32) {
-    let base = height(spec, x, z + 0.3) - 0.35;
-    let top = height(spec, 0.0, 0.0) + 0.55;
-    let rows = ((top - base) / 0.085).ceil().max(1.0) as usize;
-    let step = (top - base) / rows as f32;
-    k.cube("mortar", "#b9b0a0 rough=1", v3(x - 0.27, base, z - 0.2), v3(x + 0.27, top, z + 0.2));
+fn bricks(k: &mut Kit, x: f32, z: f32, base: f32, step: f32, rows: usize) {
     for i in 0..rows {
         let y = base + i as f32 * step;
         let shift = if i % 2 == 0 { 0.0 } else { 0.11 };
@@ -337,6 +364,18 @@ fn chimney(k: &mut Kit, spec: &Spec, x: f32, z: f32, pots: u32) {
             a += 0.22;
         }
     }
+}
+
+fn chimney(k: &mut Kit, spec: &Spec, x: f32, z: f32, pots: u32) {
+    let base = height(spec, x, z + 0.3) - 0.35;
+    let top = height(spec, 0.0, 0.0) + 0.55;
+    let rows = ((top - base) / 0.085).ceil().max(1.0) as usize;
+    let step = (top - base) / rows as f32;
+    k.cube("mortar", "#b9b0a0 rough=1", v3(x - 0.27, base, z - 0.2), v3(x + 0.27, top, z + 0.2));
+    k.near(|k| bricks(k, x, z, base, step, rows));
+    k.far(|k| {
+        k.cube("chimney", "#96503c rough=0.9", v3(x - 0.285, base, z - 0.215), v3(x + 0.285, top - 0.006, z + 0.215));
+    });
     k.cube("chimney_cap", "concrete", v3(x - 0.34, top, z - 0.27), v3(x + 0.34, top + 0.07, z + 0.27));
     let y = height(spec, x, z) - 0.02;
     k.cube(
@@ -502,7 +541,7 @@ fn flat(k: &mut Kit, spec: &Spec) {
         letters(
             k,
             &f,
-            ["BAKERY", "BOOKS", "CAFE", "MARKET", "FLOWERS"][spec.seed as usize % 5],
+            ["BAKERY", "BOOKS", "CAFE", "MARKET", "FLOWERS", "PHARMACY", "TOYS", "BIKES"][spec.seed as usize % 8],
             0.0,
             e + 0.19,
             0.28,

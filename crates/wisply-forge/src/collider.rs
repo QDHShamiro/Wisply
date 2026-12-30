@@ -31,20 +31,26 @@ pub fn shell(points: &[V3], kind: Collider) -> Raw {
         return Raw::default();
     }
     if kind == Collider::Hull
-        && let Some(h) = hull(&extremes(points, 7))
+        && let Some(h) = hull(&extremes(points, 7, &[]))
     {
-        return h;
+        if h.tri.len() <= 200 {
+            return h;
+        }
+        // something round: fewer directions, and the six main ones so that it stays as big as the part
+        let main = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)];
+        let main = [main, main.map(|d| d * -1.0)].concat();
+        return hull(&extremes(points, 4, &main)).unwrap_or(h);
     }
     let mut r = crate::mesh::cube(b.size() * 0.5);
     r.transform(&crate::math::Xf::translate(b.center()));
     r
 }
 
-/// The extreme points of the cloud along about 4·k² directions (keeps the hull small).
-fn extremes(points: &[V3], k: usize) -> Vec<V3> {
+/// The extreme points of the cloud along 4·k² directions and `more` (keeps the hull small).
+fn extremes(points: &[V3], k: usize, more: &[V3]) -> Vec<V3> {
     let n = 4 * k * k;
     let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    let mut best: Vec<(f32, V3)> = vec![(f32::MIN, V3::ZERO); n];
+    let mut best: Vec<(f32, V3)> = vec![(f32::MIN, V3::ZERO); n + more.len()];
     let dirs: Vec<V3> = (0..n)
         .map(|i| {
             let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
@@ -52,6 +58,7 @@ fn extremes(points: &[V3], k: usize) -> Vec<V3> {
             let a = golden * i as f32;
             v3(r * a.cos(), y, r * a.sin())
         })
+        .chain(more.iter().copied())
         .collect();
     for p in points {
         for (d, b) in dirs.iter().zip(best.iter_mut()) {

@@ -68,6 +68,7 @@ function parse() {
   const wide = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
   const read = (i) => {
     const a = j.accessors[i], bv = j.bufferViews[a.bufferView], k = kinds[a.componentType], w = wide[a.type];
+    if (!bv) return new k(a.count * w); // an accessor without data is all zeros (a face shape that moves nothing here)
     const o = bin + (bv.byteOffset || 0) + (a.byteOffset || 0), step = bv.byteStride || 0, size = k.BYTES_PER_ELEMENT;
     let d;
     if (step && step !== w * size) {

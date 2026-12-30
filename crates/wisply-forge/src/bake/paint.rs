@@ -8,6 +8,9 @@ use crate::mesh::Mesh;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+/// Padding of a skin atlas: seen from far away, filtering reaches several texels past a chart.
+const SKIN_PAD: usize = 6;
+
 /// A surface height in metres over the base mesh at (point, normal); bumps turn into a normal map.
 pub type Height<'a> = &'a (dyn Fn(V3, V3) -> f32 + Sync);
 
@@ -26,7 +29,7 @@ pub fn paint_atlas_bump(
     color: &(dyn Fn(V3, V3) -> [u8; 3] + Sync),
     height: Option<(Height, f32)>,
 ) -> Option<(Mesh, Vec<u8>, Option<Vec<u8>>)> {
-    let (out, texel) = unwrap(m, res, &|_| 1.0, false)?;
+    let (out, texel) = unwrap(m, res, &|_| 1.0, false, PAD)?;
     let mut img: Vec<u8> = texel
         .par_iter()
         .flat_map_iter(|t| match t {
@@ -38,7 +41,7 @@ pub fn paint_atlas_bump(
         })
         .collect();
     let filled: Vec<bool> = img.chunks_exact(4).map(|px| px[3] != 0).collect();
-    bleed(&mut img, &filled, res, 4);
+    bleed(&mut img, &filled, res, 4, PAD + 2);
     for px in img.chunks_exact_mut(4) {
         px[3] = 255;
     }
@@ -56,7 +59,7 @@ pub fn paint_atlas_bump(
                 None => [128, 128, 255],
             })
             .collect();
-        bleed(&mut n8, &filled, res, 3);
+        bleed(&mut n8, &filled, res, 3, PAD + 2);
         n8
     });
     Some((out, img, nrm))
@@ -66,7 +69,7 @@ pub fn paint_atlas_bump(
 type Texel = Option<(V3, V3, V3, V3)>;
 
 /// Lay the mesh out in charts; `density` (by chart centre) gives a part more texels.
-fn unwrap(m: &Mesh, res: usize, density: &dyn Fn(V3) -> f32, even: bool) -> Option<(Mesh, Vec<Texel>)> {
+fn unwrap(m: &Mesh, res: usize, density: &dyn Fn(V3) -> f32, even: bool, pad: usize) -> Option<(Mesh, Vec<Texel>)> {
     let mut out = Mesh::default();
     let mut p2 = Vec::new();
     let mut ext = Vec::new();
@@ -106,14 +109,14 @@ fn unwrap(m: &Mesh, res: usize, density: &dyn Fn(V3) -> f32, even: bool) -> Opti
         dense.push(d);
         span.push((v0, out.pos.len(), lo, hi));
     }
-    let (s, at) = pack(&ext, res)?;
+    let (s, at) = pack(&ext, res, pad)?;
     let r = res as f32;
     for (c, &(v0, v1, lo, hi)) in span.iter().enumerate() {
         let [ox, oy] = at[c];
         for v in v0..v1 {
             let q = p2[v];
-            let x = ox as f32 + PAD as f32 + 0.5 + (q[0] - lo[0]) * (s * dense[c]);
-            let y = oy as f32 + PAD as f32 + 0.5 + (hi[1] - q[1]) * (s * dense[c]);
+            let x = ox as f32 + pad as f32 + 0.5 + (q[0] - lo[0]) * (s * dense[c]);
+            let y = oy as f32 + pad as f32 + 0.5 + (hi[1] - q[1]) * (s * dense[c]);
             out.uv[v] = [x / r, 1.0 - y / r];
         }
     }
@@ -176,7 +179,7 @@ pub fn paint_atlas_surface(
     density: &dyn Fn(V3) -> f32,
     shade: Shade,
 ) -> Option<(Mesh, Vec<u8>, Vec<u8>)> {
-    let (out, texel) = unwrap(m, res, density, true)?;
+    let (out, texel) = unwrap(m, res, density, true, SKIN_PAD)?;
     let px: Vec<([u8; 4], [u8; 3])> = texel
         .par_iter()
         .map(|t| match t {
@@ -193,8 +196,8 @@ pub fn paint_atlas_surface(
     let mut img: Vec<u8> = px.iter().flat_map(|x| x.0).collect();
     let mut nrm: Vec<u8> = px.iter().flat_map(|x| x.1).collect();
     let filled: Vec<bool> = texel.iter().map(|t| t.is_some()).collect();
-    bleed(&mut img, &filled, res, 4);
-    bleed(&mut nrm, &filled, res, 3);
+    bleed(&mut img, &filled, res, 4, SKIN_PAD + 2);
+    bleed(&mut nrm, &filled, res, 3, SKIN_PAD + 2);
     for p in img.chunks_exact_mut(4) {
         p[3] = 255;
     }
@@ -206,36 +209,39 @@ fn enc(x: f32) -> u8 {
 }
 
 /// Spread the colour of filled texels into the empty padding around the charts.
-fn bleed(img: &mut [u8], filled: &[bool], res: usize, ch: usize) {
+fn bleed(img: &mut [u8], filled: &[bool], res: usize, ch: usize, rounds: usize) {
     let mut have = filled.to_vec();
-    for _ in 0..PAD + 2 {
-        let prev = img.to_vec();
-        let was = have.clone();
-        for y in 0..res {
-            for x in 0..res {
-                if was[y * res + x] {
-                    continue;
+    let near = |i: usize| {
+        let (x, y) = (i % res, i / res);
+        let all = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < res).then(|| i + 1),
+            (y > 0).then(|| i - res),
+            (y + 1 < res).then(|| i + res),
+        ];
+        all.into_iter().flatten()
+    };
+    // only texels next to the ones filled last can be reached by the next round
+    let mut open: Vec<usize> = (0..res * res).filter(|&i| !have[i] && near(i).any(|j| have[j])).collect();
+    for _ in 0..rounds {
+        // what is read was filled before this round, so nothing has to be copied
+        for &i in &open {
+            let (mut s, mut n) = ([0u32; 3], 0u32);
+            for j in near(i).filter(|&j| have[j]) {
+                for k in 0..ch.min(3) {
+                    s[k] += img[j * ch + k] as u32;
                 }
-                let (mut s, mut n) = ([0u32; 4], 0u32);
-                for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
-                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if nx >= 0 && ny >= 0 && (nx as usize) < res && (ny as usize) < res {
-                        let j = ny as usize * res + nx as usize;
-                        if was[j] {
-                            for k in 0..ch.min(3) {
-                                s[k] += prev[j * ch + k] as u32;
-                            }
-                            n += 1;
-                        }
-                    }
-                }
-                if let Some(o) = (n > 0).then_some((y * res + x) * ch) {
-                    for k in 0..ch.min(3) {
-                        img[o + k] = s[k].checked_div(n).unwrap_or(0) as u8;
-                    }
-                    have[y * res + x] = true;
-                }
+                n += 1;
+            }
+            for k in 0..ch.min(3) {
+                img[i * ch + k] = s[k].checked_div(n).unwrap_or(0) as u8;
             }
         }
+        for &i in &open {
+            have[i] = true;
+        }
+        open = open.iter().flat_map(|&i| near(i)).filter(|&j| !have[j]).collect();
+        open.sort_unstable();
+        open.dedup();
     }
 }

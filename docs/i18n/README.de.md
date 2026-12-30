@@ -28,7 +28,8 @@ Recherche im Web.
 | Recherche | ein Recherche-Tool | `wisply research` |
 
 Dazu kommen: Fragen von Claude am Handy beantworten und den PC von dort steuern, Datenbanken lesen, Webseiten nach
-jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text.
+jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text
+([mehr dazu, Englisch](../forge.md)).
 Alles auf einen Blick (Englisch): [docs/features.md](../features.md).
 
 ## Das Fenster
