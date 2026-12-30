@@ -45,7 +45,7 @@ pub fn login(home: &Path, key: &str) -> Result<(), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("could not start codex: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(key.as_bytes());

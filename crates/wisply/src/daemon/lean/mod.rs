@@ -571,7 +571,7 @@ mod tests {
         assert!(!left.touched());
         assert_eq!(left.declined, ["connectors", "cache", "skills"], "what was taken back is not done again by itself");
         assert_eq!(undo(&home, &[]).unwrap(), ["nothing to undo"]);
-        assert!(idle_of(&home, &reread(seen)).unwrap().is_empty());
+        assert!(save_groups(&home, &reread(seen), &IDLE).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 

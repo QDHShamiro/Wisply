@@ -40,7 +40,7 @@ pub(super) fn run_review(dir: &Path, model: &str) -> Result<String, Fail> {
     let mut cmd = command(model);
     cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::credits::apply_here(&mut cmd);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| Fail::hint(format!("cannot start claude: {e}"), "install Claude Code"))?;
     let pipe = |r: Option<Box<dyn Read + Send>>| {
         thread::spawn(move || {

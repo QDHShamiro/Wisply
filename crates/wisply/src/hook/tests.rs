@@ -117,7 +117,7 @@ fn exact_reads_listings_and_own_commands_stay_whole() {
     ] {
         assert_eq!(untouchable(cmd).map(|u| u.0), Some("exact"), "{cmd}");
     }
-    for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Lighting/bin/lighting.exe\" recall x", "lighting snap"] {
+    for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Wisply/bin/wisply.exe\" recall x", "wisply snap"] {
         assert_eq!(untouchable(cmd).map(|u| u.0), Some("own"), "{cmd}");
     }
     for cmd in [

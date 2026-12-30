@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::daemon::MARKER;
-use crate::v2;
+use crate::hidden;
 use code::Code;
 use hello::{INSTRUCTIONS, PLUGIN_INSTRUCTIONS, error, result};
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ enum Got {
     Bytes(Vec<u8>),
     Busy,
     Down,
-    Old,
+    NotSetUp,
 }
 
 pub fn serve(plugin: bool) {
@@ -85,7 +85,7 @@ fn handle(msg: &Value, plugin: bool, call: &Daemon<'_>) -> Option<Value> {
     }
     Some(match method {
         "tools/call" => match params.get("name").and_then(Value::as_str) {
-            Some("wisply" | "lighting") => {
+            Some("wisply") => {
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 if let Some(code) = code::from_args(&args) {
                     return Some(result(id, run_code(code)));
@@ -287,7 +287,7 @@ fn call_daemon(argv: &[String], secret: Option<&str>) -> Value {
             let log = home.join("daemon.log");
             reply_text(&format!("err: the wisply daemon did not start, see {}", log.display()), true)
         }
-        Ok(Got::Old) => old(argv, secret),
+        Ok(Got::NotSetUp) => reply_text("err: Wisply is not set up on this computer -> try: setup", true),
         Err(_) => reply_text("err: no answer from wisply daemon", true),
     }
 }
@@ -309,7 +309,7 @@ fn reach(
     loop {
         match once() {
             Ok(buf) => return Got::Bytes(buf),
-            Err(Conn::Missing) if !current => return Got::Old,
+            Err(Conn::Missing) if !current => return Got::NotSetUp,
             Err(Conn::Missing) => {
                 if !started {
                     start();
@@ -334,13 +334,6 @@ fn own(argv: &[String]) -> Value {
     }
 }
 
-fn old(argv: &[String], secret: Option<&str>) -> Value {
-    match v2::client_exe() {
-        Some(exe) => delegate(&exe, argv, secret, None),
-        None => reply_text("err: Wisply is not set up on this computer -> try: setup", true),
-    }
-}
-
 fn delegate(exe: &Path, argv: &[String], secret: Option<&str>, input: Option<&str>) -> Value {
     let mut cmd = Command::new(exe);
     cmd.args(argv);
@@ -349,7 +342,7 @@ fn delegate(exe: &Path, argv: &[String], secret: Option<&str>, input: Option<&st
     }
     let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
-    v2::hide(&mut cmd);
+    hidden::hide(&mut cmd);
     let ran = cmd.spawn().and_then(|mut child| {
         if let (Some(text), Some(mut pipe)) = (input.map(str::to_string), child.stdin.take()) {
             thread::spawn(move || {

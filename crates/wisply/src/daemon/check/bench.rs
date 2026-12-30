@@ -77,7 +77,7 @@ fn mcp_probe(home: &std::path::Path) -> Probe {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.arg("mcp").env("WISPLY_HOME", home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         return Err("no pipes to wisply mcp".into());

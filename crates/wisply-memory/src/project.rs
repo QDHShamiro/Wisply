@@ -23,7 +23,7 @@ const BUILD_FILES: &[&str] = &[
 const MONOREPO_MIN: usize = 3;
 const CACHE_MAX: usize = 8192;
 const MIRROR: [&str; 2] = ["sftp", "server"];
-const SCRATCH: &[&str] = &["AppData", ".claude", ".cache", ".local", "Downloads", ".wisply", ".lighting"];
+const SCRATCH: &[&str] = &["AppData", ".claude", ".cache", ".local", "Downloads", ".wisply"];
 
 static NAMES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static KNOWN: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));

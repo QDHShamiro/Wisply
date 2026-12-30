@@ -103,6 +103,12 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - When Wisply is not sure which button you mean, it names those that come close, about 10 instead of 3. The right one
   is among them in 97 of 100 tries, before in 74, so your AI has to read the whole page less often.
 
+### Removed
+
+- The old name Lighting is gone for good: setup writes no second program under that name, the command is only
+  recognised as `wisply`, and `LIGHTING_HOME` and `LIGHTING_BIN` are no longer read. Setup also no longer takes over
+  data from a 2.x install or hands commands to it. Coming from 2.x, install 6.x once and then update.
+
 ### Fixed
 
 - The microphone in the chat loads its speech model itself: press it, then "Download". It used to name a terminal command.

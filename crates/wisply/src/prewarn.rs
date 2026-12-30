@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 pub const FRESH_S: f64 = 900.0;
 pub const ARG_SEP: char = '\u{1f}';
-const NAMES: [&str; 3] = ["wisply", "lighting", "wisply-full"];
-const CHEAP: [&str; 2] = ["wisply", "lighting"];
+const NAMES: [&str; 2] = ["wisply", "wisply-full"];
+const CHEAP: [&str; 1] = ["wisply"];
 const STATS: &str = "--stats";
 const ENV: &str = "--env";
 
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(calls(r#"echo "wisply" ; wisply press Enter\ Key"#), vec![v(&["press", "Enter Key"])]);
         assert!(calls("wisply").is_empty() && calls("git status").is_empty());
         assert_eq!(
-            calls("x=$(wisply text -f price) && Lighting.EXE tabs"),
+            calls("x=$(wisply text -f price) && Wisply.EXE tabs"),
             vec![v(&["text", "-f", "price"]), v(&["tabs"])]
         );
     }

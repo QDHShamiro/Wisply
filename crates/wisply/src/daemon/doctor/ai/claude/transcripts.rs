@@ -16,7 +16,7 @@ const NOT_DENIALS: [&str; 2] = ["interrupted", "cancelled"];
 const TOP_DENIALS: usize = 5;
 const IDENT_MAX: usize = 40;
 const IDENT_CHARS: &str = "_-./~:=@\\";
-const OWN: [&str; 2] = ["wisply", "lighting"];
+const OWN: &str = "wisply";
 const INNER_KEY: &str = "\"ms\":";
 const INNER_LOGS: [&str; 2] = ["log.1.jsonl", "log.jsonl"];
 
@@ -113,7 +113,7 @@ fn hook(entry: &Value, scan: &mut Scan) {
     }
     if let Some(ms) = a.get("durationMs").and_then(Value::as_u64) {
         let command = text("command").to_lowercase();
-        let map = if OWN.iter().any(|n| command.contains(n)) { &mut scan.own } else { &mut scan.hooks };
+        let map = if command.contains(OWN) { &mut scan.own } else { &mut scan.hooks };
         map.entry(key).or_default().push(ms);
     }
 }

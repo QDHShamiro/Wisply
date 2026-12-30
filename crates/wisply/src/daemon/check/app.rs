@@ -21,7 +21,7 @@ fn start(title: &str, chat: bool) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = Command::new(exe);
     cmd.arg("testapp").args(chat.then_some("chat")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     if cmd.spawn().is_err() {
         return false;
     }

@@ -52,7 +52,7 @@ static LISTING: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static NEXT_STEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?:[;\n]|&&|\|\|)\s*\S"));
-static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?(?:wisply|lighting)(?:\.exe)?\b")));
+static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?wisply(?:\.exe)?\b")));
 /// Folded even when the agent asks for a part of it.
 static LOG_NAME: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?i){LOG}")));
 static SSH: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:timeout\s+\S+\s+)?ssh\s([^\n]*)")));

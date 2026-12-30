@@ -303,7 +303,7 @@ fn verdict(head: &str, raw: &[String]) -> Option<String> {
         }
         "git" => git(&args),
         "gh" => gh(&args),
-        "wisply" | "lighting" if !WISPLY_OK.contains(&first) => no(format!("wisply {first} is not part of a job")),
+        "wisply" if !WISPLY_OK.contains(&first) => no(format!("wisply {first} is not part of a job")),
         "curl" => curl(raw),
         "wget"
             if args.iter().any(|a| a.starts_with("--post") || a.starts_with("--method") || a.starts_with("--body")) =>

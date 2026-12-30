@@ -20,12 +20,8 @@ pub fn default_home() -> PathBuf {
     user_dir().join(".wisply")
 }
 
-pub fn old_home() -> PathBuf {
-    user_dir().join(".lighting")
-}
-
 fn raw_var() -> Option<PathBuf> {
-    ["WISPLY_HOME", "LIGHTING_HOME"].iter().filter_map(env::var_os).find(|h| !h.is_empty()).map(PathBuf::from)
+    env::var_os("WISPLY_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
 fn full(path: PathBuf) -> PathBuf {
