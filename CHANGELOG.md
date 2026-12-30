@@ -58,9 +58,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   7.2.1 made 52 right and 3 wrong ones in 1,148 tries on 48 other pages, and 8 where it was not there.
 - The same few lines again and again in an output, like one long error per request, reach your AI once, with how often
   they came and every number that changed. The whole output stays on disk.
-- A chat with the Claude Code plugin starts faster and needs less memory: one check that needed Git Bash on Windows held
-  up every start, it now runs when the chat ends and without Git Bash. And the big program of Wisply starts only when
-  your AI uses the tool for the first time, before it ran in every open chat.
+- A chat with the Claude Code plugin starts faster and needs less memory: one check that needed Git Bash on Windows
+  held up every start, by 0.2 to 1.7 s on the PC where it was noticed, it now runs when the chat ends and without Git
+  Bash. And the big program of Wisply starts only when your AI uses the tool for the first time, before it ran in
+  every open chat. On a Windows server with nothing else to do the first question goes out 0.05 s later than without
+  Wisply, and each command takes 0.04 s longer.
 - The search by meaning in your memory runs with a new, much smaller model: 137 instead of 639 MB to load, about 130
   instead of 370 MB of memory, and a question takes less than 30 instead of about 240 ms. It works on the processor,
   so the graphics card stays free. Clicks get a small model of their own, just as big, which starts with the first
