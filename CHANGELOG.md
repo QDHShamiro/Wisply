@@ -51,11 +51,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ### Changed
 
-- A click by meaning ("herunterladen" for "Download") happens more than four times as often by itself. Wisply now
-  knows what about 200 kinds of buttons are for, in English, German and about 110 more languages, and has a small
-  model of its own, trained on exactly that. In 1,148 tries on 48 pages 231 instead of 52 right clicks, 4 instead of 3
-  wrong ones, and 8 as before where the page did not have what was asked for. On 67 more pages that neither the
-  training nor the choice of the limits used: 343 right and 4 wrong clicks in 1,578 tries.
+- A click by meaning ("herunterladen" for "Download") happens far more often by itself. Wisply now knows what about
+  200 kinds of buttons are for, in English, German and about 110 more languages, has a small model of its own, trained
+  on exactly that, and has learned when the two can be trusted. On 115 pages that nothing was trained or tuned on it
+  made 684 right clicks and 1 wrong one in 2,668 tries, and 10 where the page did not have what was asked for. Version
+  7.2.1 made 52 right and 3 wrong ones in 1,148 tries on 48 other pages, and 8 where it was not there.
 - The same few lines again and again in an output, like one long error per request, reach your AI once, with how often
   they came and every number that changed. The whole output stays on disk.
 - A chat with the Claude Code plugin starts faster and needs less memory: one check that needed Git Bash on Windows held
@@ -87,8 +87,6 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Your AI is told to search the memory in both languages at once, and the memory knows over 2,300 more groups of
   German and English words that mean the same.
 - `wisply recall 12345 12399 12401` opens all these notes in one go. Before it said that it remembers nothing.
-- `wisply scout`: a question that asks for several things gets a place in the code for each of them. If the check
-  misses one, the same small helper looks again with all it has seen, before a stronger one started over from nothing.
 - When Wisply is not sure which button you mean, it names those that come close, about 10 instead of 3. The right one
   is among them in 97 of 100 tries, before in 74, so your AI has to read the whole page less often.
 
