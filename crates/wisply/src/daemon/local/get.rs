@@ -736,7 +736,9 @@ mod tests {
             assert!(it.url.starts_with("https://"));
             assert!(!it.url.contains("/main/"), "{}", it.url);
             if it.form == Form::File {
-                assert!(it.url.contains("/resolve/") && it.url.split("/resolve/").nth(1).is_some_and(|r| r.len() > 40));
+                let commit = it.url.split("/resolve/").nth(1).is_some_and(|r| r.len() > 40);
+                // The model for clicks is Wisply's own: it lies at a release that never changes.
+                assert!(commit || it.url.starts_with("https://github.com/QDHShamiro/Wisply/releases/download/words-"));
             }
         }
         assert!(table().iter().any(|i| i.part == Kind::Llm && i.form == Form::File));

@@ -363,7 +363,7 @@ pub fn warm(home: &Path) {
     }
 }
 
-fn hand_out(home: &Path, asked_with: &str, role: Role) -> Result<String, String> {
+fn hand_out(home: &Path, asked_with: &str) -> Result<String, String> {
     if !allowed(home) {
         return Err(format!("{SWITCH} is off"));
     }
@@ -414,7 +414,7 @@ fn take_back(home: &Path, ids: &[&str]) -> String {
 pub fn serve(home: &Path, args: &[String]) -> (i32, String) {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
-        ["take", key, role] => Role::of(role).ok_or("no such role".into()).and_then(|role| hand_out(home, key, role)),
+        ["take", key, role] => Role::of(role).ok_or("no such role".into()).and_then(|_| hand_out(home, key)),
         ["say", id, line] => answer(id, line),
         ["drop", ids @ ..] => Ok(take_back(home, ids)),
         _ => Err("helper take, say or drop".into()),

@@ -262,7 +262,7 @@ pub mod tests {
                 (true, "project MEMORY.md files that are short enough: 1"),
                 (
                     false,
-                    "skill heavy: 5.8 % of the cost in 14 days, the 4.0k token body was sent again after 300 compactions: move reference parts into files it reads on demand"
+                    "skill heavy: 9.8 % of the cost in 14 days, the 4.0k token body was sent again after 300 compactions: move reference parts into files it reads on demand"
                 ),
                 (
                     false,

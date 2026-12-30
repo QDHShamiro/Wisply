@@ -201,7 +201,7 @@ fn day_rows(saved: &Saved, chats: &Models) -> Vec<Value> {
 fn input_price(models: &Models) -> Option<f64> {
     let priced = per_model(models).into_iter().filter_map(|(m, c)| Some((price::rate(m)?.input, (c[1] + c[2]) as f64)));
     let (cost, tokens) = priced.fold((0.0, 0.0), |(cost, all), (rate, n)| (cost + rate * n, all + n));
-    (tokens > 0.0).then(|| cost / tokens)
+    (tokens > 0.0).then_some(cost / tokens)
 }
 
 /// Clicks and typing that worked: a screenshot agent needs one more model turn to see what each one did.

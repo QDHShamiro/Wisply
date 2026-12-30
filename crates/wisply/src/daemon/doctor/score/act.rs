@@ -175,7 +175,9 @@ mod tests {
         fs::write(&home, "").unwrap();
         fs::write(&old, "old").unwrap();
         let why = with_copy(&home, [old.clone(), new.clone()], || {
-            [&old, &new].map(|f| fs::write(f, "changed").unwrap());
+            for file in [&old, &new] {
+                fs::write(file, "changed").unwrap();
+            }
             Ok("done".into())
         });
         assert!(why.unwrap_err().ends_with("everything is as it was"));
