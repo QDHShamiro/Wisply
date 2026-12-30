@@ -22,3 +22,5 @@ pub use skew::older_daemon;
 pub use words::{own, steps, words};
 
 pub const WINDOW_SID: &str = "wisply-ui";
+/// Set for every program a script (code mode) starts.
+pub const IN_SCRIPT: &str = "WISPLY_CODEMODE";

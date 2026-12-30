@@ -21,6 +21,7 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:19|20)\d\d-\d\d
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:19|20)\d\d$").expect("year"));
 const PROMPT_WORDS: usize = 64;
 const NAME_WORDS: usize = 3;
+const TOLD_WORDS: usize = 5;
 const REPLACE_WITHIN_S: f64 = 1800.0;
 const FEW_RUNS_DAYS: f64 = 30.0;
 const MANY_RUNS_DAYS: f64 = 90.0;
@@ -54,6 +55,31 @@ pub fn code_of(home: &Path, name: &str) -> Option<String> {
     store::load(home, name).ok().filter(is_script).map(|r| text(&r["script"]["code"]))
 }
 
+/// A saved routine by its name, also as a script writes it: `prStatus` and `pr2Status` are `pr-status` and `pr-2-status`.
+fn like(home: &Path, name: &str) -> Option<Value> {
+    super::defaults::ensure(home);
+    let read = |name: &str| serde_json::from_str(&fs::read_to_string(file(home, name)).ok()?).ok();
+    let flat = |n: &str| n.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
+    let want = flat(name);
+    read(name).or_else(|| load_all(home).into_iter().find(|r| !want.is_empty() && flat(&text(&r["name"])) == want))
+}
+
+pub fn code_like(home: &Path, name: &str) -> Option<(String, String)> {
+    like(home, name).filter(is_script).map(|r| (text(&r["name"]), text(&r["script"]["code"])))
+}
+
+/// What a script needs to run a saved one: its code, its check and all its values. A routine made of steps has no
+/// code, so only its name comes and it runs as a command.
+pub fn piece(home: &Path, name: &str, given: BTreeMap<String, String>) -> Result<Value, Fail> {
+    let r = like(home, name).map_or_else(|| store::load(home, name), Ok)?;
+    if !is_script(&r) {
+        return Ok(json!({"name": r["name"]}));
+    }
+    let check = if skills::is_skill(&r) { text(&r["learn"]["check"]) } else { String::new() };
+    let args = super::run::complete(&r, given)?;
+    Ok(json!({"name": r["name"], "code": r["script"]["code"], "check": check, "args": args}))
+}
+
 /// Offered only when it was named on purpose or run again since, and when the request says most of its name. The words
 /// of the request it was saved from say nothing: with them, 301 of 694 real requests got an offer, nearly all wrong.
 pub fn fits(typed: &[String], r: &Value, cwd: &str) -> bool {
@@ -71,7 +97,7 @@ fn values(r: &Value) -> BTreeMap<String, String> {
 }
 
 fn next_time(r: &Value) -> String {
-    format!("-> next time: {}", usage(r, &values(r)))
+    format!("-> again: {}", usage(r, &values(r)))
 }
 
 fn guess_name(code: &str) -> String {
@@ -157,6 +183,13 @@ fn lift(code: &str, typed: &HashSet<String>) -> (String, Map<String, Value>) {
     (out.into_owned(), params)
 }
 
+/// What the first line says the script does: `// open pull requests` -> `open-pull-requests`.
+fn told_name(code: &str) -> String {
+    code.trim_start()
+        .strip_prefix("//")
+        .map_or_else(String::new, |t| name_slug(&store::main_words(t.lines().next().unwrap_or("")), TOLD_WORDS))
+}
+
 fn free_name(home: &Path, base: &str) -> String {
     let (mut name, mut n) = (base.to_string(), 2);
     while file(home, &name).exists() {
@@ -202,7 +235,7 @@ fn given_name(body: &Value) -> Option<String> {
 
 /// The saved script a new one is the next version of: the one with the same `--name`, or, without
 /// a name, a copy for the same task (`x`, `x-2`, ...) whose code is mostly the same both ways.
-fn again(home: &Path, base: &str, named: bool, code: &str) -> Option<String> {
+fn again(all: &[Value], base: &str, named: bool, code: &str) -> Option<String> {
     let copy_of = |n: &str| {
         n == base
             || (!named
@@ -210,8 +243,7 @@ fn again(home: &Path, base: &str, named: bool, code: &str) -> Option<String> {
                     .and_then(|t| t.strip_prefix('-'))
                     .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())))
     };
-    load_all(home)
-        .into_iter()
+    all.iter()
         .filter(|r| is_script(r) && !skills::is_skill(r) && copy_of(&text(&r["name"])))
         .find(|r| named || close(&text(&r["script"]["code"]), code))
         .map(|r| text(&r["name"]))
@@ -287,8 +319,9 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
         return Err(Fail::new("routine script needs the code"));
     }
     let h = hash(&code);
-    let same = load_all(&d.home).into_iter().filter(|r| r["script"]["hash"] == h.as_str()).max_by_key(skills::is_skill);
-    if let Some(mut same) = same {
+    let all = load_all(&d.home);
+    let same = all.iter().filter(|r| r["script"]["hash"] == h.as_str()).max_by_key(|r| skills::is_skill(r));
+    if let Some(mut same) = same.cloned() {
         same["stats"]["seen"] = json!(same["stats"]["seen"].as_u64().unwrap_or(1) + 1);
         let note = skills::offer_note(&mut same).map(|n| format!("\n{n}")).unwrap_or_default();
         save(&d.home, &same)?;
@@ -296,7 +329,7 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
         if skills::is_skill(&same) {
             return Ok(format!("this script is the skill {name} -> next time: {}", skills::usage_of(&same)));
         }
-        return Ok(format!("this script is saved as routine {name} {}{note}", next_time(&same)));
+        return Ok(format!("saved before {}{note}", next_time(&same)));
     }
     let t0 = now() - body["ms"].as_f64().unwrap_or(0.0) / 1000.0;
     let prompts = d.prompts_of(&ctx.sid);
@@ -312,15 +345,20 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
     {
         return Ok(note);
     }
-    prune(&d.home);
+    let all = kept(&d.home, all);
     let tags = task_words(prompt_words(&prompts, t0, &args, PROMPT_WORDS), &code);
     let said = name_slug(&tags.join(" "), NAME_WORDS);
     let given = given_name(body);
     let named = given.is_some();
+    let told = told_name(&code);
+    let said = if told.is_empty() { said } else { told };
     let guessed = !named && said.is_empty();
     let base = given.unwrap_or_else(|| if guessed { guess_name(&code) } else { said });
     let last = ctx.last_script.clone().filter(|(_, at, last)| !named && *last == base && recent(*at)).map(|(n, ..)| n);
-    if let Some(name) = last.or_else(|| (!guessed).then(|| again(&d.home, &base, named, &code)).flatten())
+    // Two scripts of one request are often two tasks: only one that looks like the last one takes its place.
+    let last =
+        last.filter(|n| all.iter().any(|r| r["name"] == n.as_str() && alike(&text(&r["script"]["code"]), &code)));
+    if let Some(name) = last.or_else(|| (!guessed).then(|| again(&all, &base, named, &code)).flatten())
         && let Some(note) = renew(d, &name, &new, "updated", named)
     {
         ctx.last_script = Some((name, now(), base));
@@ -343,7 +381,7 @@ fn saved(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
     } else {
         String::new()
     };
-    Ok(format!("saved as routine {name}{was} {}{rename}", next_time(&r)))
+    Ok(format!("saved{was} {}{rename}", next_time(&r)))
 }
 
 fn ran(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
@@ -356,6 +394,10 @@ fn ran(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
     let typed = usage(&r, &BTreeMap::new()).chars().count() / 4 + 1;
     let err = body["error"].as_str().map(str::to_string);
     store::record(&d.home, &mut r, ok, body["ms"].as_f64().unwrap_or(0.0), typed, err);
+    // The script that runs this one tells its AI what happened, and that script is the one to fix.
+    if body["nested"] == true {
+        return Ok(String::new());
+    }
     if ok {
         ctx.broken_script = None;
         let note = skills::offer_note(&mut r);
@@ -363,6 +405,9 @@ fn ran(d: &Daemon, ctx: &mut Ctx, body: &Value) -> Result<String, Fail> {
             let _ = save(&d.home, &r);
         }
         return Ok(note.unwrap_or_default());
+    }
+    if body["error"].as_str().is_some_and(store::away) {
+        return Ok(store::away_note(&format!("routine {name}")));
     }
     ctx.broken_script = Some((name.clone(), now()));
     Ok(format!(
@@ -403,16 +448,24 @@ pub fn show(r: &Value) -> Vec<String> {
 }
 
 pub fn prune(home: &Path) {
+    kept(home, load_all(home));
+}
+
+/// Takes the scripts nobody ran for long out of the folder and gives back the others.
+fn kept(home: &Path, all: Vec<Value>) -> Vec<Value> {
     let few = stamp(now() - FEW_RUNS_DAYS * DAY_S);
     let many = stamp(now() - MANY_RUNS_DAYS * DAY_S);
-    for r in load_all(home).into_iter().filter(|r| is_script(r) && !skills::is_skill(r) && r["named"] != true) {
+    let old = |r: &Value| {
         let last =
             r["stats"]["last"].as_str().filter(|l| !l.is_empty()).map_or_else(|| text(&r["created"]), str::to_string);
         let limit = if r["stats"]["runs"].as_u64().unwrap_or(0) >= MANY_RUNS { &many } else { &few };
-        if last.len() == 16 && last < *limit {
-            let _ = fs::remove_file(file(home, &text(&r["name"])));
-        }
+        is_script(r) && !skills::is_skill(r) && r["named"] != true && last.len() == 16 && last < *limit
+    };
+    let (gone, stay): (Vec<Value>, Vec<Value>) = all.into_iter().partition(old);
+    for r in gone {
+        let _ = fs::remove_file(file(home, &text(&r["name"])));
     }
+    stay
 }
 
 #[cfg(test)]

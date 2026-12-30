@@ -26,7 +26,9 @@ pub use defaults::{ensure as ensure_shipped, start as start_shipped};
 pub use episode::{close, observe};
 pub use learn::{current_steps, save_episode};
 pub use run::{run, transient};
-pub use script::{code_of as script_code, project_of as script_project, values_in};
+pub use script::{
+    code_like as script_like, code_of as script_code, piece as script_piece, project_of as script_project, values_in,
+};
 pub use skills::{PRACTICE_ROUNDS, check_of as script_check, is_skill, weak};
 pub use store::{argv_of, load_all, save as save_one, step_line, words};
 

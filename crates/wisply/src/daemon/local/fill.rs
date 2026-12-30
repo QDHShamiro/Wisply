@@ -18,6 +18,9 @@ const AFTER_FAILURE: Duration = Duration::from_secs(30 * 60);
 const LET_GO: Duration = Duration::from_secs(6);
 const NAP: Duration = Duration::from_millis(100);
 const LEAVE_FREE_GB: f64 = 4.0;
+/// How `progress` begins when the download cannot go on.
+const WAITS: &str = "waits: ";
+const AGAIN: &str = "tries again in ";
 const MIN_RAM_MB: u64 = 6 * 1024;
 const GB: f64 = (1u64 << 30) as f64;
 const MB: u64 = 1 << 20;
@@ -44,6 +47,11 @@ pub fn wanted(home: &Path) -> bool {
 /// What the background download said last, while one is wanted.
 pub fn progress(home: &Path) -> Option<String> {
     fs::read_to_string(mark(home)).ok().map(|t| t.trim().to_string())
+}
+
+/// Why a wanted download does not get on. A game it waits for is no reason.
+pub fn stuck(home: &Path) -> Option<String> {
+    progress(home).filter(|said| said.starts_with(WAITS) || said.starts_with(AGAIN))
 }
 
 /// Size in MB of everything the search by meaning still has to load.
@@ -117,8 +125,11 @@ pub fn drop_search(home: &Path) -> bool {
         return false;
     }
     call_off(home);
-    release(home, Kind::Embed);
-    get::remove(home, Kind::Embed);
+    for kind in [Kind::Embed, Kind::Names] {
+        release(home, kind);
+        get::remove(home, kind);
+    }
+    let _ = fs::remove_file(old_model(home));
     true
 }
 
@@ -138,7 +149,7 @@ fn load(home: &Path) {
         return later(AFTER_GAME);
     }
     if let Some(why) = unfit(home) {
-        note(home, &format!("waits: {why}"));
+        note(home, &format!("{WAITS}{why}"));
         return later(AFTER_FAILURE);
     }
     let looked = std::cell::Cell::new(Instant::now());
@@ -159,14 +170,44 @@ fn load(home: &Path) {
             later(AFTER_GAME);
         }
         Err(why) => {
-            note(home, &format!("tries again in {} minutes: {why}", AFTER_FAILURE.as_secs() / 60));
+            note(home, &format!("{AGAIN}{} minutes: {why}", AFTER_FAILURE.as_secs() / 60));
             later(AFTER_FAILURE);
         }
     }
 }
 
+/// The search model an older Wisply loaded into its own folder.
+fn old_model(home: &Path) -> PathBuf {
+    state::dir(home).join("models").join(crate::daemon::memory::embed::FIRST_READER)
+}
+
+/// Whoever had the search by meaning before an update gets the new model by itself; once that is there, the old file goes, and
+/// the programs for the graphics card with it, which the new one does not need.
+fn renew(home: &Path) {
+    let old = old_model(home);
+    if wanted(home) {
+        return;
+    }
+    let (notes, names) = (get::installed(home, Kind::Embed), get::installed(home, Kind::Names));
+    if !old.is_file() {
+        // One of the two is there and the other is not, or is an older one.
+        if notes && !names {
+            let _ = want(home);
+        }
+        return;
+    }
+    if notes && names {
+        if fs::remove_file(old).is_ok() && !get::installed(home, Kind::Rerank) {
+            get::drop_gpu(home);
+        }
+    } else {
+        let _ = want(home);
+    }
+}
+
 /// Called every few seconds by the daemon; one download at a time, in its own thread.
 pub fn tick(home: &Path) {
+    renew(home);
     if !wanted(home) || !is_due() || BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -197,8 +238,29 @@ mod tests {
         want(&home).unwrap();
         note(&home, "Qwen3 40% (256 MB)");
         assert_eq!(progress(&home).as_deref(), Some("Qwen3 40% (256 MB)"));
+        assert_eq!(stuck(&home), None);
+        note(&home, "waits while Minecraft runs");
+        assert_eq!(stuck(&home), None, "a game ends by itself");
+        note(&home, &format!("{WAITS}needs 5.0 GB free space, there are 4.1"));
+        assert_eq!(stuck(&home).as_deref(), Some("waits: needs 5.0 GB free space, there are 4.1"));
         call_off(&home);
-        assert!(!wanted(&home) && progress(&home).is_none());
+        assert!(!wanted(&home) && progress(&home).is_none() && stuck(&home).is_none());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_update_loads_the_new_model_only_where_the_old_one_was() {
+        let home = temp("renew");
+        renew(&home);
+        assert!(!wanted(&home), "nobody asked for the search by meaning here");
+        fs::create_dir_all(old_model(&home).parent().unwrap()).unwrap();
+        fs::write(old_model(&home), b"old").unwrap();
+        renew(&home);
+        assert!(wanted(&home) && old_model(&home).is_file(), "the old file stays until the new one is there");
+        let card = state::dir(&home).join("bin/llama-gpu");
+        fs::create_dir_all(&card).unwrap();
+        get::remove(&home, Kind::Asr);
+        assert!(!card.exists(), "only the re-sorting model needs the programs for the graphics card");
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -226,14 +288,16 @@ mod tests {
         let home = temp("drop");
         assert!(!drop_search(&home));
         let (search, chat) = (get::model_path(&home, Kind::Embed), get::model_path(&home, Kind::Llm));
+        let names = get::model_path(&home, Kind::Names);
         fs::create_dir_all(search.parent().unwrap()).unwrap();
         fs::write(&search, "x").unwrap();
+        fs::write(&names, "x").unwrap();
         fs::write(&chat, "x").unwrap();
         let programs = get::bin_dir(&home, Kind::Llm);
         fs::create_dir_all(&programs).unwrap();
         want(&home).unwrap();
         assert!(drop_search(&home));
-        assert!(!search.exists() && chat.exists() && programs.exists() && !wanted(&home));
+        assert!(!search.exists() && !names.exists() && chat.exists() && programs.exists() && !wanted(&home));
         fs::remove_file(&chat).unwrap();
         want(&home).unwrap();
         assert!(drop_search(&home));

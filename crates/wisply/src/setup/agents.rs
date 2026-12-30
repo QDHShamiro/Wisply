@@ -89,6 +89,54 @@ pub fn found() -> Vec<&'static str> {
     NAMES.iter().copied().filter(|n| present(n)).collect()
 }
 
+/// How an AI app stands to Wisply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    In,
+    /// Its entry starts a program that is gone.
+    Dead,
+    Out,
+    /// Its settings cannot be read, so nobody can say.
+    Unread,
+}
+
+fn servers_key(name: &str) -> &'static str {
+    match name {
+        "vscode" => "servers",
+        "zed" => "context_servers",
+        _ => "mcpServers",
+    }
+}
+
+fn link_of(name: &str, text: &str) -> Link {
+    if text.trim().is_empty() {
+        return Link::Out;
+    }
+    let command = if name == "codex" {
+        let Ok(all) = text.parse::<toml::Table>() else { return Link::Unread };
+        let entry = all.get("mcp_servers").and_then(|s| s.get("wisply"));
+        entry.map(|e| e.get("command").and_then(toml::Value::as_str).unwrap_or("").to_string())
+    } else {
+        let Ok(all) = serde_json::from_str::<Value>(text) else { return Link::Unread };
+        let entry = all.get(servers_key(name)).and_then(|s| s.get("wisply"));
+        entry.map(|e| e.get("command").and_then(Value::as_str).unwrap_or("").to_string())
+    };
+    match command {
+        None => Link::Out,
+        Some(exe) if Path::new(&exe).is_absolute() && !Path::new(&exe).is_file() => Link::Dead,
+        Some(_) => Link::In,
+    }
+}
+
+pub fn link(name: &str) -> Link {
+    let text = config_file(name).and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
+    match link_of(name, &text) {
+        // The Wisply plugin for Codex brings the tools as well.
+        Link::Out if name == "codex" && !crate::update::codex_markets(&text).is_empty() => Link::In,
+        link => link,
+    }
+}
+
 /// Every file `install` writes for an app, so setup can copy them first.
 pub fn files(name: &str) -> Vec<PathBuf> {
     let mut list: Vec<PathBuf> = config_file(name).into_iter().collect();
@@ -248,6 +296,22 @@ pub fn install(name: &str, exe: &Path, root: Option<&Path>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_is_in_out_or_starts_a_program_that_is_gone() {
+        let here = std::env::current_exe().unwrap().display().to_string();
+        let entry = |key: &str, exe: &str| json!({key: {"wisply": {"command": exe}}}).to_string();
+        let gone = if cfg!(windows) { r"C:\gone\wisply.exe" } else { "/gone/wisply" };
+        assert_eq!(link_of("cursor", &entry("mcpServers", &here)), Link::In);
+        assert_eq!(link_of("cursor", &entry("mcpServers", "wisply")), Link::In);
+        assert_eq!(link_of("vscode", &entry("servers", gone)), Link::Dead);
+        assert_eq!(link_of("zed", &entry("mcpServers", &here)), Link::Out);
+        assert_eq!((link_of("cursor", ""), link_of("cursor", "{oops")), (Link::Out, Link::Unread));
+        let toml = |exe: &str| format!("[mcp_servers.wisply]\ncommand = '{exe}'\n");
+        assert_eq!(link_of("codex", &toml(&here)), Link::In);
+        assert_eq!(link_of("codex", &toml(gone)), Link::Dead);
+        assert_eq!(link_of("codex", "model = 'x'\n"), Link::Out);
+    }
 
     #[test]
     fn mcp_entries_merge_into_existing_files_and_keep_line_endings() {

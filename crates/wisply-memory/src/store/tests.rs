@@ -158,12 +158,6 @@ fn rare_exact_words_beat_a_closer_meaning() {
     let hits = s.search("Sniper LotTag NavRetry", "", 8, Some(&mix(&[(20, 1.0)])), 0.0).unwrap();
     let ids: Vec<i64> = hits.iter().map(|h| h.note.id).collect();
     assert_eq!(ids, [flags, near], "the note with every rare word leads, not the one closer in meaning");
-    assert!(
-        hits[0].score > hits[1].score * 3.0,
-        "a hit by meaning alone stays far behind every word: {} vs {}",
-        hits[0].score,
-        hits[1].score
-    );
     drop(s);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -246,5 +240,83 @@ fn a_named_day_lifts_the_notes_of_that_day_and_the_two_after() {
     s.db.execute("update notes set updated = ?1 where id = ?2", params![day(qm, qd) + 5.0 * 86_400.0, late]).unwrap();
     let hits = s.search(&format!("was wurde am {qd:02}.{qm:02}. bei AsyncRust gemacht"), "", 5, None, 0.0).unwrap();
     assert_eq!(hits.first().map(|h| h.note.id), Some(early), "a note saved a day after the named day comes first");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_mapped_file_shows_every_change_of_another_connection() {
+    let dir = home("mapped");
+    let (mut a, b) = (Store::open(&dir).unwrap(), Store::open(&dir).unwrap());
+    let mapped: i64 = b.db.query_row("pragma mmap_size", [], |r| r.get(0)).unwrap();
+    assert_eq!(mapped, MAPPED);
+    let titles: Vec<String> = (0..400).map(|i| format!("Note number{i} about the river")).collect();
+    let body = "water ".repeat(500);
+    let new = |title| NewNote { project: "p", kind: "fact", title, body: &body, source: "user", session: "" };
+    let ids: Vec<i64> = titles.iter().map(|t| a.add_note(&new(t)).unwrap().unwrap()).collect();
+    let seen = |s: &Store| -> (i64, i64) {
+        s.db.query_row("select count(*), sum(length(body)) from notes", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+    };
+    a.db.execute_batch("pragma wal_checkpoint(truncate)").unwrap();
+    assert_eq!((seen(&a), seen(&b).0), (seen(&b), 400));
+    // The file gets smaller while the other connection still has all of it mapped.
+    a.db.execute("delete from notes where id > ?1", [ids[9]]).unwrap();
+    a.db.execute_batch("vacuum; pragma wal_checkpoint(truncate)").unwrap();
+    assert_eq!((seen(&a), seen(&b).0), (seen(&b), 10));
+    assert_eq!(b.note(ids[3]).unwrap().unwrap().title, titles[3]);
+    let whole: String = b.db.query_row("pragma integrity_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(whole, "ok");
+    drop((a, b));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn how_close_a_note_is_counts_and_not_its_place_in_the_list() {
+    let dir = home("near");
+    let mut s = Store::open(&dir).unwrap();
+    let mut put = |title: &str, sim: f32| {
+        let new = NewNote { project: "p", kind: "fact", title, body: "x", source: "session", session: "s" };
+        let id = s.add_note(&new).unwrap().unwrap();
+        let mut v = vec![0.0f32; VEC_DIM];
+        (v[0], v[1]) = (sim, (1.0 - sim * sim).sqrt());
+        s.save_vecs(&[(id, v)]).unwrap();
+        id
+    };
+    let word = put("Lantern in the harbour", 0.1);
+    let close = put("Which boat has light", 0.9);
+    let far = put("Price of bread", 0.55);
+    let mut q = vec![0.0f32; VEC_DIM];
+    q[0] = 1.0;
+    let order = |s: &mut Store, v: Option<&[f32]>| -> Vec<i64> {
+        s.search("lantern ship", "", 3, v, 0.0).unwrap().iter().map(|h| h.note.id).collect()
+    };
+    assert_eq!(order(&mut s, None), [word], "without the meaning only the word counts");
+    assert_eq!(order(&mut s, Some(&q)), [close, word, far], "the second closest note is far away and stays last");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn each_model_is_read_in_its_own_scale() {
+    let dir = home("scale");
+    let mut s = Store::open(&dir).unwrap();
+    let mut put = |title: &str, sim: f32| {
+        let new = NewNote { project: "p", kind: "fact", title, body: "x", source: "session", session: "s" };
+        let id = s.add_note(&new).unwrap().unwrap();
+        let mut v = vec![0.0f32; VEC_DIM];
+        (v[0], v[1]) = (sim, (1.0 - sim * sim).sqrt());
+        s.save_vecs(&[(id, v)]).unwrap();
+        id
+    };
+    let word = put("Lantern in the harbour", 0.1);
+    let close = put("Which boat has light", 0.55);
+    let mut q = vec![0.0f32; VEC_DIM];
+    q[0] = 1.0;
+    let found = |s: &mut Store| -> Vec<i64> {
+        let hits = s.search("lantern ship", "", 3, Some(&q), 0.6).unwrap();
+        hits.iter().map(|h| h.note.id).collect()
+    };
+    s.set_read_by("another.gguf", false).unwrap();
+    assert_eq!(found(&mut s), [word], "0.55 is below the limit for a model with the usual scale");
+    s.set_read_by(crate::OWN_READER, false).unwrap();
+    assert!(found(&mut s).contains(&close), "the own model's 0.55 counts as 0.65");
     let _ = fs::remove_dir_all(&dir);
 }

@@ -127,6 +127,8 @@ pub struct Engine {
     rested: HashMap<u32, u64>,
     disk_since: Option<u64>,
     net_since: Option<u64>,
+    /// The power plan was looked at since the game began. Every look starts two programs.
+    plan_seen: bool,
 }
 
 /// Whether `busy` has lasted `secs`; `since` holds its start.
@@ -160,6 +162,7 @@ impl Engine {
             rested: HashMap::new(),
             disk_since: None,
             net_since: None,
+            plan_seen: false,
         }
     }
 
@@ -244,7 +247,7 @@ impl Engine {
     }
 
     fn power(&mut self, p: &mut dyn Platform) {
-        if self.state.plan.is_some() {
+        if self.state.plan.is_some() || std::mem::replace(&mut self.plan_seen, true) {
             return;
         }
         let (Some(now), Some(fast)) = (p.power_plan(), p.fast_power_plan()) else { return };
@@ -399,6 +402,7 @@ impl Engine {
             self.rested.clear();
             self.disk_since = None;
             self.net_since = None;
+            self.plan_seen = false;
             return;
         }
         if sample.procs.is_empty() {
@@ -533,6 +537,23 @@ mod tests {
             assert_eq!(f.prio, before);
             assert_eq!(f.plan, "balanced");
             assert!(!e.active() && !h.join("pc").join(FILE).exists());
+            fs::remove_dir_all(&h).ok();
+        }
+    }
+
+    #[test]
+    fn the_power_plan_is_looked_at_once_a_game() {
+        for plan in ["fast", "balanced"] {
+            let h = home("plan-once");
+            let mut e = Engine::load(&h);
+            let mut f = world();
+            f.plan = plan.into();
+            for (round, mode) in [Mode::Play, Mode::Play, Mode::Play, Mode::Off, Mode::Play].into_iter().enumerate() {
+                let s = snap(&mut f, 1000 + round as u64 * 5000);
+                e.tick(&mut f, &s, &acting(), Some("game.exe"), mode);
+                assert_eq!(f.plan, if mode == Mode::Play { "fast" } else { plan });
+            }
+            assert_eq!(f.plan_looks, 2, "{plan}");
             fs::remove_dir_all(&h).ok();
         }
     }

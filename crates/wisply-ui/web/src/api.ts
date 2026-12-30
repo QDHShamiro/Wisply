@@ -159,12 +159,26 @@ export type IntelData = {
   now: number;
 };
 
-export type SmartWeek = { week: string; score: number; sessions: number; calls: number; errors: number; again: number; tokens: number; looks: number };
+/** `errors` and `again` per 100 steps, `stops` per 100 things the user asked for (null: nobody asked). `running`: the week we are in. */
+export type SmartWeek = { week: string; score: number; sessions: number; calls: number; errors: number; again: number; stops: number | null; asked: number; running: boolean };
+/** `help`: what to do instead. `told`: the AI hears about it at the start of a session. */
+export type Mistake = { text: string; now: number; before: number; help: string | null; told: boolean };
 export type SmartApp = { id: string; calls: number; weeks: SmartWeek[] };
-export type Smart = { apps: SmartApp[]; at: number; now: number; counting: boolean };
+export type Smart = { apps: SmartApp[]; often: Mistake[]; at: number; now: number; counting: boolean };
 export type CompareRow = { task: string; ok: boolean; ms: number; tokens: number; steps: number; cost: number };
 export type CompareRun = { at: number; model: string; with: CompareRow[]; without: CompareRow[] };
 export type Compare = { running: boolean; stopping: boolean; done: number; total: number; why: string; plan: { pct: number; age: number } | null; blocked: string | null; runs: CompareRun[] };
+
+export type SetupItem = { key: string; area: string; level: "ok" | "warn" | "fail"; say: string; fix: string; act: "none" | "safe" | "ask" | "hand"; left: boolean };
+/** `result` is null before the first check. `back`: null when it cannot be taken back. */
+export type Setup = {
+  at: number;
+  running: boolean;
+  why: string;
+  on: boolean;
+  result: { points: number; areas: { area: string; of: number; points: number | null }[]; items: SetupItem[] } | null;
+  done: { at: number; key: string; say: string; back: string | null }[];
+};
 
 export type Card = { name: string; notes: number; todos: number; sessions: number; last: number; title: string };
 export type Pulse = { pid: number; up: number; working: number; queued: number; drafts: number; notes: number; problem: string };
@@ -176,7 +190,7 @@ export type Light = { tone: "good" | "warn" | "bad"; err_pct: number; avg_ms: nu
 export type Insight = { commands: InsightCmd[]; failures: InsightFailure[]; findings: InsightFinding[]; light: Light };
 /** `next`: the version that waits to be installed. `from`: the one before, if Wisply came here by an update. */
 export type Version = { version: string; next: string | null; from: string | null };
-export type Side = { light: Light; badges: { todos: number; insight: number; news?: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean; wisply?: Version };
+export type Side = { light: Light; badges: { todos: number; insight: number; news?: number }; live: { cmd: string; age: number; project: string | null; title: string | null }[]; working: number; memory: boolean; game: boolean; wisply?: Version };
 export type NoteRow = { id: number; title: string; project: string; kind: string; source: string; updated: number; path: string; groups?: string[] };
 export type Todo = { id: number; task: string; status: string; list: string; note: string; updated: number };
 export type Run = { id: string; title: string; summary: string; next: string; last: number; status: string };
@@ -267,7 +281,18 @@ export type Savers = {
   models: { model: string; requests: number; tokens: number; cached: number; usd: number | null }[];
   cheaper_usd: number;
   bases: { recall: number; grep: number; code: number };
+  /** The ids of the savers, in the order of the numbers of a day. */
+  savers: string[];
+  days: SaverDay[];
+  today: string;
+  /** Dollars per million input tokens, null when no model of these days has a known price. */
+  price: number | null;
 };
+/** `used`: fresh tokens of all Claude chats. `saved`: what each saver kept away from them. */
+export type SaverDay = { date: string; used: number; saved: number[] };
+/** `about`: a day from before Wisply counted this exactly. */
+export type Best = { date: string; saved: number; about: boolean };
+export type Limit = { key: string; name: string; used: number; reset: number };
 export type TokenData = {
   title: string;
   by: "day" | "week" | "month";
@@ -281,6 +306,10 @@ export type TokenData = {
   cmds: { cmd: string; runs: number; used: number; without: number | null; saved: number | null }[];
   first: string | null;
   gap: string | null;
+  /** The last day that was not counted exactly. */
+  about: string | null;
+  best: Best | null;
+  scripts: { steps: number; kept: number } | null;
   routines: { runs: number; saved: number } | null;
   brain: { snaps: number; saved: number } | null;
   trimmed: { tokens: number; since: string | null } | null;

@@ -111,6 +111,7 @@ fn the_first_scan_finds_risky_literals_before_anything_runs() {
     assert!(is_block(&scan(&r, true, "const b = 'main';\nawait $`git push origin ${b}`", &dir, true)));
     assert!(is_ask(&scan(&r, false, "await $(\"rm -rf /\")", &dir, true)));
     assert!(is_ask(&scan(&r, false, "await write('~/.ssh/config', 'x')", &dir, true)));
+    assert!(is_ask(&scan(&r, false, "await write`~/.ssh/config\na`", &dir, true)));
     assert_eq!(scan(&r, false, "const t = `rm -rf /`; t.length", &dir, true), Gate::Pass);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -122,4 +123,44 @@ fn path_rules_follow_claude_code_patterns() {
     assert!(path_fits(&path_glob("/secrets/**", base), "/work/app/secrets/a/b.txt"));
     assert!(!path_fits(&path_glob("/secrets/**", base), "/work/other/secrets/a.txt"));
     assert!(path_fits(&path_glob("src/*.rs", base), "/work/app/src/main.rs"));
+}
+
+fn of<'a>(id: &'a str, tool: &'a str, listed: bool, granted: &'a [String], notes: Option<&'a Value>) -> Tool<'a> {
+    Tool { server: id, id, tool, listed, granted, notes }
+}
+
+#[test]
+fn tools_of_servers_follow_the_rules_and_what_is_said_about_them() {
+    let dir = base("tools");
+    let r = rules(&["mcp__notes__delete*", "mcp__shut"], &["mcp__notes__get_secret"], &dir);
+    let plain = |id, tool| self::tool(&r, false, &of(id, tool, false, &[], None));
+    assert_eq!(plain("notes", "get_page"), Gate::Pass);
+    assert_eq!(plain("notes", "listAllPages"), Gate::Pass);
+    assert!(is_ask(&plain("notes", "get_or_create_page")) && is_ask(&plain("notes", "make_page")));
+    assert!(is_ask(&plain("notes", "get_secret")));
+    assert!(is_block(&plain("notes", "delete_page")) && is_block(&plain("shut", "get_page")));
+    assert!(is_block(&self::tool(&r, true, &of("notes", "delete_page", true, &[], None))));
+    assert_eq!(self::tool(&r, true, &of("notes", "make_page", false, &[], None)), Gate::Pass);
+    assert_eq!(self::tool(&r, false, &of("notes", "make_page", true, &[], None)), Gate::Pass);
+
+    let said = |notes: Value, tool| self::tool(&r, false, &of("notes", tool, false, &[], Some(&notes)));
+    assert_eq!(said(serde_json::json!({"readOnlyHint": true}), "make_page"), Gate::Pass);
+    assert!(is_ask(&said(serde_json::json!({"readOnlyHint": false}), "get_page")));
+    assert_eq!(said(serde_json::json!({"destructiveHint": false, "openWorldHint": false}), "make_page"), Gate::Pass);
+    assert!(is_ask(&said(serde_json::json!({"destructiveHint": false}), "make_page")));
+
+    let granted = |rule: &str| is_ask(&self::tool(&r, false, &of("notes", "make_page", false, &[rule.into()], None)));
+    assert!(!granted("mcp__notes") && !granted("mcp__notes__*") && !granted("mcp__notes__make_page"));
+    assert!(granted("mcp__*") && granted("mcp__no*") && granted("mcp__other__*"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn rules_of_cursor_for_tools_are_read() {
+    let dir = base("cursor");
+    let r = rules(&["Mcp(notes:delete*)"], &[], &dir);
+    let t = |tool| of("notes", tool, true, &[], None);
+    assert!(is_block(&tool(&r, false, &t("delete_page"))));
+    assert_eq!(tool(&r, false, &t("make_page")), Gate::Pass);
+    fs::remove_dir_all(&dir).unwrap();
 }

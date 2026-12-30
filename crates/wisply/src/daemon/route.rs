@@ -154,6 +154,14 @@ fn on_web(d: &Daemon, ctx: &Ctx, c: &Call) -> bool {
     !needs_browser || web::any_browser(d)
 }
 
+/// `read` alone means the open page while the session works in a tab, and `read t3` always does.
+fn reads_tab(first: Option<&str>, kind: Option<&str>, on: Option<&str>) -> bool {
+    match first {
+        Some(first) => web::ref_kind(first) == Some("t"),
+        None => on == Some("web") || (on.is_none() && kind == Some("web")),
+    }
+}
+
 pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let name = c.name.as_str();
     if let Some((spec, rest)) = aim(c)? {
@@ -168,6 +176,9 @@ pub fn route(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
             super::memory::run(d, ctx, c).map(Out::Text)
         }
         "read" if first.is_some_and(web::wants_read) => web::read(d, ctx, c).map(Out::Text),
+        "read" if reads_tab(first, ctx.kind(), c.val("on")) => {
+            web::run(d, ctx, &Call { name: "text".into(), pos: c.pos.clone(), flags: c.flags.clone() })
+        }
         "read" => desk::run(d, ctx, c, None),
         "text" if c.val("on") == Some("app") || first.is_some_and(windowish) => desk::run(d, ctx, c, None),
         "close" if first.is_some_and(windowish) => desk::run(d, ctx, c, None),
@@ -327,6 +338,13 @@ mod tests {
         assert!(ai_note("Hey Claude: do this".into()).contains("(\"Hey Claude:\")"));
         assert!(foreign("snap") && foreign("click") && !foreign("tabs"));
         assert!(windowish("w3") && windowish("App:Discord") && !windowish("e3"));
+    }
+
+    #[test]
+    fn read_alone_is_the_page_of_a_session_in_a_tab() {
+        assert!(reads_tab(None, Some("web"), None) && reads_tab(Some("t3"), Some("app"), None));
+        assert!(!reads_tab(None, Some("app"), None) && !reads_tab(None, None, None));
+        assert!(!reads_tab(None, Some("web"), Some("app")) && !reads_tab(Some("w3"), Some("web"), None));
     }
 
     #[test]

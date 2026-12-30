@@ -13,10 +13,11 @@ use serde_json::{Value, json};
 use super::engine::{Done, Host, Step};
 use super::files;
 use super::gate::{self, Gate, Op, Rules};
+use super::servers::{Fleet, Stop};
 use super::shell::{self, Job, Shell};
 
 const WORKERS: usize = 8;
-pub const NESTED: &str = "WISPLY_CODEMODE";
+pub use wisply_proto::IN_SCRIPT as NESTED;
 const BLOCKED: &[&str] = &[
     "daemon",
     "host",
@@ -50,6 +51,8 @@ pub struct Setup {
     pub rules: Rules,
     pub deadline: Instant,
     pub args: BTreeMap<String, String>,
+    /// The MCP servers, for a script that names them.
+    pub fleet: Option<Arc<Fleet>>,
 }
 
 #[derive(Default)]
@@ -64,12 +67,38 @@ pub struct Shared {
 }
 
 enum Work {
-    Shell { line: String, cwd: PathBuf, env: Vec<(String, String)>, stdin: Option<String>, until: Instant },
-    Wisply { argv: Vec<String>, secret: Option<String> },
+    Shell {
+        line: String,
+        cwd: PathBuf,
+        env: Vec<(String, String)>,
+        stdin: Option<String>,
+        until: Instant,
+    },
+    Wisply {
+        argv: Vec<String>,
+        secret: Option<String>,
+    },
     Read(PathBuf),
     Write(PathBuf, String),
-    Edit { path: PathBuf, from: String, to: String, all: bool },
+    Edit {
+        path: PathBuf,
+        from: String,
+        to: String,
+        all: bool,
+    },
     Glob(PathBuf, String),
+    Tool(Value, Instant),
+    /// A saved script this one wants to run: its code and its values.
+    Saved(String, BTreeMap<String, String>),
+    /// How it went.
+    Ran(Value),
+}
+
+impl Work {
+    /// Only what a script does counts as its calls, not how it gets at a saved one.
+    fn counts(&self) -> bool {
+        !matches!(self, Work::Saved(..) | Work::Ran(_))
+    }
 }
 
 pub struct Runner {
@@ -94,23 +123,25 @@ fn work(setup: &Setup, shared: &Shared, queue: &Mutex<Receiver<(i32, Work)>>, do
         let next = queue.lock().map_err(|_| ()).and_then(|q| q.recv().map_err(|_| ()));
         let Ok((id, task)) = next else { return };
         shared.busy.fetch_add(1, Ordering::SeqCst);
-        let (ok, text, seen) = match perform(setup, shared, task) {
-            Ok((text, seen)) => (true, text, seen),
-            Err(text) => (false, text, 0),
+        let counts = task.counts();
+        let (ok, text, seen, halt) = match perform(setup, shared, task) {
+            Ok((text, seen)) => (true, text, seen, false),
+            Err(Stop::Fail(text)) => (false, text, 0, false),
+            Err(Stop::Halt(gate)) => (false, gate.stop().unwrap_or_default(), 0, true),
         };
         shared.seen.fetch_add(seen, Ordering::Relaxed);
-        if !ok {
-            shared.failed.fetch_add(1, Ordering::SeqCst);
+        if !halt && counts {
+            shared.failed.fetch_add(usize::from(!ok), Ordering::SeqCst);
+            shared.finished.fetch_add(1, Ordering::SeqCst);
         }
-        shared.finished.fetch_add(1, Ordering::SeqCst);
         shared.busy.fetch_sub(1, Ordering::SeqCst);
-        if done.send(Done { id, ok, text }).is_err() {
+        if done.send(Done { id, ok, text, halt }).is_err() {
             return;
         }
     }
 }
 
-fn perform(setup: &Setup, shared: &Shared, task: Work) -> Result<(String, usize), String> {
+fn perform(setup: &Setup, shared: &Shared, task: Work) -> Result<(String, usize), Stop> {
     match task {
         Work::Shell { line, cwd, env, stdin, until } => {
             let job = Job { line: &line, cwd: &cwd, env: &env, stdin: stdin.as_deref(), until, stop: &shared.stop };
@@ -123,24 +154,50 @@ fn perform(setup: &Setup, shared: &Shared, task: Work) -> Result<(String, usize)
                 shared.secret.store(true, Ordering::SeqCst);
             }
             let (code, out) = wisply(setup, shared, &argv, secret.as_deref())?;
-            if out.starts_with(wisply_proto::HANDOFF) {
-                return Err(super::saved::INSIDE.to_string());
+            if let Some(run) = handed(&out) {
+                return Ok((json!({"code": 0, "run": run}).to_string(), 0));
             }
             let seen = out.chars().count();
             Ok((json!({"code": code, "out": out}).to_string(), seen))
         }
-        Work::Read(path) => files::read(&path).map(|text| {
+        Work::Read(path) => {
+            let text = files::read(&path)?;
             let seen = text.chars().count();
-            (text, seen)
-        }),
-        Work::Write(path, text) => files::write(&path, &text).map(|p| (p, 0)),
-        Work::Edit { path, from, to, all } => files::edit(&path, &from, &to, all).map(|n| (n, 0)),
-        Work::Glob(cwd, pattern) => files::glob(&cwd, &pattern).map(|list| {
-            let text = Value::from(list).to_string();
+            Ok((text, seen))
+        }
+        Work::Write(path, text) => Ok((files::write(&path, &text)?, 0)),
+        Work::Edit { path, from, to, all } => Ok((files::edit(&path, &from, &to, all)?, 0)),
+        Work::Glob(cwd, pattern) => {
+            let text = Value::from(files::glob(&cwd, &pattern)?).to_string();
             let seen = text.chars().count();
-            (text, seen)
-        }),
+            Ok((text, seen))
+        }
+        Work::Tool(ask, until) => {
+            let fleet = setup.fleet.as_ref().ok_or("write mcp.<server>.<tool>(...) by name in the code".to_string())?;
+            fleet.run(&ask, until, &shared.stop)
+        }
+        Work::Saved(name, given) => {
+            let piece = crate::daemon::script_piece(&setup.home, &name, given).map_err(|e| {
+                let text = e.text();
+                text.strip_prefix("err: ").unwrap_or(&text).to_string()
+            })?;
+            Ok((piece.to_string(), 0))
+        }
+        Work::Ran(report) => {
+            let argv = ["routine".to_string(), "script".to_string(), report.to_string()];
+            let _ = crate::client::ask_as(&setup.home, &argv, &setup.sid, None, &setup.cwd);
+            Ok((String::new(), 0))
+        }
     }
+}
+
+/// `wisply run x k=v` of a saved script, which the daemon gives back to be run here.
+fn handed(out: &str) -> Option<Value> {
+    let (argv, _) = wisply_proto::handoff(out)?;
+    let name = argv.get(2)?;
+    let pairs = argv.windows(2).filter(|w| w[0] == "--arg").filter_map(|w| w[1].split_once('='));
+    let args: BTreeMap<&str, &str> = pairs.collect();
+    Some(json!({"name": name, "args": args}))
 }
 
 fn wisply(setup: &Setup, shared: &Shared, argv: &[String], secret: Option<&str>) -> Result<(i32, String), String> {
@@ -228,21 +285,18 @@ fn take_env(argv: &mut Vec<String>) -> Result<Option<String>, String> {
 }
 
 fn halt(gate: &Gate) -> Option<Step> {
-    let again = super::AGAIN;
-    let (reason, hint) = match gate {
-        Gate::Pass => return None,
-        Gate::Ask { what, risk: Some(risk), mark } => {
-            (format!("{what} {} ('{mark}'), so the user decides", risk.what()), again)
-        }
-        Gate::Ask { what, risk: None, mark } => (format!("{what} needs the user's ok first ({mark})"), again),
-        Gate::Block { what, rule, from } => {
-            (format!("{what} is forbidden by the user's rule {rule} in {from}"), "leave that step out, the rule stays")
-        }
-    };
-    Some(Step::Halt(format!("{reason}\0{hint}")))
+    gate.stop().map(Step::Halt)
 }
 
 impl Runner {
+    /// When a step has to be over: the time it got itself, at the latest that of the whole script.
+    fn until(&self, payload: &Value) -> Instant {
+        let ms = payload.get("timeout").and_then(Value::as_f64).filter(|ms| *ms > 0.0);
+        ms.map_or(self.setup.deadline, |ms| {
+            (Instant::now() + Duration::from_millis(ms as u64)).min(self.setup.deadline)
+        })
+    }
+
     fn shell_work(&self, payload: &Value) -> Result<Work, Step> {
         let parts = payload.get("parts").and_then(Value::as_array).cloned().unwrap_or_default();
         let line = shell::line(self.setup.shell.kind, &parts);
@@ -260,10 +314,7 @@ impl Runner {
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
             .unwrap_or_default();
         env.push((NESTED.into(), "1".into()));
-        let ms = payload.get("timeout").and_then(Value::as_f64).filter(|ms| *ms > 0.0);
-        let until = ms.map_or(self.setup.deadline, |ms| {
-            (Instant::now() + Duration::from_millis(ms as u64)).min(self.setup.deadline)
-        });
+        let until = self.until(payload);
         let stdin = payload.get("stdin").and_then(Value::as_str).map(str::to_string);
         Ok(Work::Shell { line, cwd, env, stdin, until })
     }
@@ -313,6 +364,20 @@ impl Host for Runner {
             "sh" => self.shell_work(&payload),
             "wisply" => Runner::wisply_work(&payload),
             "read" | "write" | "edit" | "glob" => self.file_work(kind, &payload),
+            "saved" => {
+                let given = payload["args"].as_object().into_iter().flatten();
+                let given = given.map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+                Ok(Work::Saved(payload["name"].as_str().unwrap_or_default().to_string(), given))
+            }
+            "ran" => {
+                let mut report = payload;
+                report["nested"] = Value::Bool(true);
+                Ok(Work::Ran(report))
+            }
+            "mcp" => {
+                let until = self.until(&payload);
+                Ok(Work::Tool(payload, until))
+            }
             _ => Err(Step::Now(false, format!("code mode has no call named {kind}"))),
         };
         match work {

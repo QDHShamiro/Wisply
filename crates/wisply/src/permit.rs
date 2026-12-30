@@ -138,7 +138,7 @@ fn call(home: &Path, words: &[&str]) -> Option<String> {
     let token = wisply_proto::key_token(home)?;
     let argv: Vec<String> =
         std::iter::once("hook").chain(words.iter().copied()).map(|w| w.replace('\0', " ")).collect();
-    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, step: false, argv: &argv }.encode();
     let until = Instant::now() + BUSY_FOR;
     loop {
         match wisply_proto::exchange_once(home, &req) {

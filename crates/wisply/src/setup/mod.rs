@@ -1,9 +1,9 @@
-mod agents;
-mod backup;
+pub(crate) mod agents;
+pub(crate) mod backup;
 mod claude;
 pub(crate) mod claude_env;
 pub(crate) mod compact;
-mod doubles;
+pub(crate) mod doubles;
 mod extras;
 pub(crate) mod firefox;
 pub(crate) mod hooks;
@@ -348,6 +348,11 @@ fn repair(home: &Path, exe: &Path) {
             }
             Err(e) => println!("{} failed: {e}", argv.join(" ")),
         }
+    }
+    println!("checking the whole setup (doctor score --fix) ...");
+    match installed(home, exe, &["doctor", "score", "--fix"]) {
+        Ok(out) => println!("{}", out.trim_end()),
+        Err(e) => println!("doctor score failed: {e}"),
     }
 }
 

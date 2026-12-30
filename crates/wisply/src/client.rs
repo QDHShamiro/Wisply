@@ -192,7 +192,9 @@ pub fn send(home: &Path, args: &[String]) -> ExitCode {
         },
     };
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = Request { token: &token, cwd: &cwd, sid: &sid, secret: secret.as_deref(), argv: &argv }.encode();
+    let req =
+        Request { token: &token, cwd: &cwd, sid: &sid, secret: secret.as_deref(), step: in_script(), argv: &argv }
+            .encode();
     // A test on a slow computer wants the answer, however long it takes.
     let patient = env::var_os("WISPLY_TEST_PATIENT").is_some();
     let limit = wisply_proto::hook_limit(args).filter(|_| !patient).map(|d| started + d);
@@ -232,7 +234,7 @@ pub fn ask(home: &Path, argv: &[&str]) -> Result<(i32, String), String> {
     let token = wisply_proto::key_token(home).or_else(|| first_key(home)).ok_or("the daemon made no key")?;
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
-    let req = Request { token: &token, cwd: &cwd, sid: "", secret: None, argv: &argv }.encode();
+    let req = Request { token: &token, cwd: &cwd, sid: "", secret: None, step: false, argv: &argv }.encode();
     Ok(explained(home, Reply::decode(&exchange(home, &req, None)?)))
 }
 
@@ -240,7 +242,7 @@ pub fn ask(home: &Path, argv: &[&str]) -> Result<(i32, String), String> {
 pub fn tell(home: &Path, argv: &[&str]) -> bool {
     let Some(token) = wisply_proto::key_token(home) else { return false };
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
-    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, step: false, argv: &argv }.encode();
     let deadline = Instant::now() + TELL_WAIT;
     loop {
         match Link::connect(home) {
@@ -251,6 +253,12 @@ pub fn tell(home: &Path, argv: &[&str]) -> bool {
     }
 }
 
+/// Started by a script (code mode): what comes back goes to the script.
+pub fn in_script() -> bool {
+    env::var_os(crate::codemode::IN_SCRIPT).is_some()
+}
+
+/// One step of a script.
 pub fn ask_as(
     home: &Path,
     argv: &[String],
@@ -260,7 +268,7 @@ pub fn ask_as(
 ) -> Result<(i32, String), String> {
     let token = wisply_proto::key_token(home).or_else(|| first_key(home)).ok_or("the daemon made no key")?;
     let cwd = cwd.display().to_string();
-    let req = Request { token: &token, cwd: &cwd, sid, secret, argv }.encode();
+    let req = Request { token: &token, cwd: &cwd, sid, secret, step: true, argv }.encode();
     Ok(explained(home, Reply::decode(&exchange(home, &req, None)?)))
 }
 
@@ -358,6 +366,11 @@ fn unmangle(arg: &str, root: &str) -> String {
     if let Some(v) = strip_root(arg, &prefix) {
         return v;
     }
+    if arg.contains("://")
+        && let Some(i) = arg.to_ascii_lowercase().find(&prefix.to_ascii_lowercase())
+    {
+        return format!("{}/{}", &arg[..i], &arg[i + prefix.len()..]);
+    }
     if let Some(i) = arg.find('=') {
         let (key, value) = arg.split_at(i + 1);
         if let Some(v) = strip_root(value, &prefix) {
@@ -417,6 +430,7 @@ mod tests {
         assert_eq!(unmangle("c:/program files/git", root), "/");
         assert_eq!(unmangle("a=C:/Program Files/Git/b", root), "a=/b");
         assert_eq!(unmangle("C:/Users/x", root), "C:/Users/x");
+        assert_eq!(unmangle("http://localhost:8123C:/Program Files/Git/app", root), "http://localhost:8123/app");
         assert_eq!(unmangle("C:/Program Files/Gitx", root), "C:/Program Files/Gitx");
     }
 

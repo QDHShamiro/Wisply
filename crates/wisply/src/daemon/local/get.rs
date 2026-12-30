@@ -14,9 +14,11 @@ const LLAMA: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b12
 const WHISPER: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907";
 const QWEN: &str = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0";
 const EMBED: &str =
-    "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728";
+    "https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m-GGUF/resolve/e66a79ccc629ecce20a9c54c55bf3d5a8d7a4b13";
 const RERANK: &str =
     "https://huggingface.co/mradermacher/Qwen3-Reranker-0.6B-GGUF/resolve/6727da811d2cc45b078b744bffaaab122a0691da";
+/// The model for the names of buttons and links, trained for Wisply on top of the one for the notes.
+const WORDS: &str = "https://github.com/QDHShamiro/wisply/releases/download/words-1";
 const SMALL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 /// Limit for one request's whole body, not for a pause in it: a slow line hits it on a big model, and the download
 /// then goes on where it broke off.
@@ -75,14 +77,15 @@ fn llama_archive() -> Option<Item> {
     Some(item(Kind::Llm, Form::Archive, "llama.cpp b12676", format!("{LLAMA}/{file}"), sha256, size, "bin/llama"))
 }
 
-/// The Vulkan build of the same llama.cpp release runs the search model on the graphics card, about 12 times faster
-/// than the CPU on a GTX 1060. It is optional: without it, or when it fails to start, the CPU build runs.
+/// The Vulkan build of the same llama.cpp release runs the re-sorting model on the graphics card. It is optional:
+/// without it, or when it fails to start, the CPU build runs. The search model stays on the processor: a question takes
+/// 26 ms there and 15 on a GTX 1060, and the card costs 150 MB of RAM more and room a game wants.
 pub fn gpu_archive() -> Option<Item> {
     if !cfg!(windows) || !vulkan_loader() {
         return None;
     }
     Some(item(
-        Kind::Embed,
+        Kind::Rerank,
         Form::Archive,
         "llama.cpp b12676 Vulkan",
         format!("{LLAMA}/llama-b12676-bin-win-vulkan-x64.zip"),
@@ -189,10 +192,19 @@ pub fn table() -> Vec<Item> {
     let embed = item(
         Kind::Embed,
         Form::File,
-        "Qwen3-Embedding-0.6B Q8_0",
+        "bekko-embedding-v1-a25m Q8_0",
         format!("{EMBED}/{}", model_file(Kind::Embed)),
-        "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
-        639_150_592,
+        "f905325002c0ac60729f0abefaf5ea515a8e233f74fe07445ec2a613b5694795",
+        137_000_384,
+        "models",
+    );
+    let names = item(
+        Kind::Names,
+        Form::File,
+        "Wisply words 1 Q8_0",
+        format!("{WORDS}/{}", model_file(Kind::Names)),
+        "5963bfb8b9a26b5ee570f57781d5c23638e10f20316d8c83816c5500bf875e29",
+        137_000_384,
         "models",
     );
     let rerank = item(
@@ -204,7 +216,7 @@ pub fn table() -> Vec<Item> {
         639_150_752,
         "models",
     );
-    [llama_archive(), Some(qwen), whisper_archive(), Some(small), Some(embed), Some(rerank)]
+    [llama_archive(), Some(qwen), whisper_archive(), Some(small), Some(embed), Some(names), Some(rerank)]
         .into_iter()
         .flatten()
         .collect()
@@ -214,15 +226,16 @@ pub fn model_file(kind: Kind) -> &'static str {
     match kind {
         Kind::Llm => "Qwen3.5-0.8B-Q4_K_M.gguf",
         Kind::Asr => "ggml-small-q5_1.bin",
-        Kind::Embed => "Qwen3-Embedding-0.6B-Q8_0.gguf",
+        Kind::Embed => wisply_memory::OWN_READER,
         Kind::Rerank => "Qwen3-Reranker-0.6B.Q8_0.gguf",
+        Kind::Names => "wisply-words-1-Q8_0.gguf",
     }
 }
 
 pub fn server_name(kind: Kind) -> &'static str {
     match (kind, cfg!(windows)) {
-        (Kind::Llm | Kind::Embed | Kind::Rerank, true) => "llama-server.exe",
-        (Kind::Llm | Kind::Embed | Kind::Rerank, false) => "llama-server",
+        (Kind::Llm | Kind::Embed | Kind::Rerank | Kind::Names, true) => "llama-server.exe",
+        (Kind::Llm | Kind::Embed | Kind::Rerank | Kind::Names, false) => "llama-server",
         (Kind::Asr, true) => "whisper-server.exe",
         (Kind::Asr, false) => "whisper-server",
     }
@@ -230,7 +243,7 @@ pub fn server_name(kind: Kind) -> &'static str {
 
 pub fn bin_dir(home: &Path, kind: Kind) -> PathBuf {
     state::dir(home).join(match kind {
-        Kind::Llm | Kind::Embed | Kind::Rerank => "bin/llama",
+        Kind::Llm | Kind::Embed | Kind::Rerank | Kind::Names => "bin/llama",
         Kind::Asr => "bin/whisper",
     })
 }
@@ -467,7 +480,7 @@ fn verified(home: &Path, it: &Item) -> bool {
     }
 }
 
-/// Loads the graphics card build; a failure only means the search model stays on the CPU.
+/// Loads the graphics card build; a failure only means the re-sorting model stays on the CPU.
 fn gpu(home: &Path, say: &mut dyn FnMut(String), go: &dyn Fn() -> bool) -> Result<(), String> {
     let Some(it) = gpu_archive() else { return Ok(()) };
     let _ = fs::remove_file(gpu_off(home));
@@ -478,26 +491,28 @@ fn gpu(home: &Path, say: &mut dyn FnMut(String), go: &dyn Fn() -> bool) -> Resul
     say(format!("local: loading {} ({} MB)", it.name, it.size / MB));
     match install(home, &it, say, go) {
         Ok(()) => {
-            // A search model already running on the CPU keeps going until it is stopped; stop it so the
+            // A re-sorting model already running on the CPU keeps going until it is stopped; stop it so the
             // next search starts it on the graphics card instead of after the next idle stop or reboot.
-            let _ = crate::client::ask(home, &["local-url", Kind::Embed.label(), "stop"]);
-            say(format!("local: {} ok, the search model runs on the graphics card", it.name));
+            let _ = crate::client::ask(home, &["local-url", Kind::Rerank.label(), "stop"]);
+            say(format!("local: {} ok, the re-sorting model runs on the graphics card", it.name));
         }
         Err(e) if e == HELD => return Err(e),
-        Err(e) => say(format!("local: {} skipped ({e}), the search model runs on the CPU", it.name)),
+        Err(e) => say(format!("local: {} skipped ({e}), the re-sorting model runs on the CPU", it.name)),
     }
     Ok(())
 }
 
-/// Written when the graphics card build failed to start, so later starts go straight to the CPU build;
-/// `wisply local get` removes it and tries again.
+/// Written when the graphics card build failed to start: for an hour the next starts go straight to the CPU build.
+/// `wisply local get` removes it and tries again at once.
 pub fn gpu_off(home: &Path) -> PathBuf {
     state::dir(home).join("gpu-off.txt")
 }
 
+/// The search by meaning is two small models: one for the notes, one for the names of buttons and links.
 fn wanted_by(kind: Kind, it: &Item) -> bool {
-    let llama = matches!(kind, Kind::Embed | Kind::Rerank) && it.part == Kind::Llm && it.form == Form::Archive;
-    it.part == kind || llama
+    let llama =
+        matches!(kind, Kind::Embed | Kind::Rerank | Kind::Names) && it.part == Kind::Llm && it.form == Form::Archive;
+    it.part == kind || llama || (kind == Kind::Embed && it.part == Kind::Names)
 }
 
 /// What `wisply local get` loads without a name: everything but the re-sorting model, which makes every search
@@ -516,21 +531,26 @@ pub fn offered(kind: Kind) -> bool {
 
 /// Bytes still to load for one kind, with the build for the graphics card.
 pub fn missing(home: &Path, kind: Kind) -> u64 {
-    let gpu = gpu_archive().filter(|_| kind == Kind::Embed);
+    let gpu = gpu_archive().filter(|_| kind == Kind::Rerank);
     let all = table().into_iter().filter(|i| wanted_by(kind, i)).chain(gpu);
     all.filter(|i| !have(home, i)).map(|i| i.size).sum()
+}
+
+/// Only the re-sorting model uses the graphics card.
+pub fn drop_gpu(home: &Path) {
+    let _ = fs::remove_dir_all(state::dir(home).join("bin/llama-gpu"));
+    let _ = fs::remove_file(gpu_off(home));
 }
 
 /// Deletes one model, and its programs when no other model needs them.
 pub fn remove(home: &Path, kind: Kind) {
     let _ = fs::remove_file(model_path(home, kind));
-    let users = [Kind::Llm, Kind::Embed, Kind::Rerank];
+    let users = [Kind::Llm, Kind::Embed, Kind::Rerank, Kind::Names];
     if kind == Kind::Asr || !users.into_iter().any(|k| model_path(home, k).is_file()) {
         let _ = fs::remove_dir_all(bin_dir(home, kind));
     }
-    if kind == Kind::Embed {
-        let _ = fs::remove_dir_all(state::dir(home).join("bin/llama-gpu"));
-        let _ = fs::remove_file(gpu_off(home));
+    if !model_path(home, Kind::Rerank).is_file() {
+        drop_gpu(home);
     }
     let _ = fs::remove_dir_all(state::dir(home).join("dl"));
 }
@@ -564,8 +584,12 @@ pub fn run_while(
     if items.is_empty() {
         return Err("no local programs for this system, install llama-server and whisper-server yourself".into());
     }
+    // A server that still runs an older model must not answer for the new one.
+    for kind in [Kind::Embed, Kind::Names].into_iter().filter(|k| !installed(home, *k)) {
+        super::release(home, kind);
+    }
     load(home, &items, say, go)?;
-    if only.is_none_or(|k| matches!(k, Kind::Embed | Kind::Rerank)) {
+    if only == Some(Kind::Rerank) {
         gpu(home, say, go)?;
     }
     let missing: Vec<&str> = super::KINDS
@@ -583,6 +607,16 @@ pub fn run_while(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_by_meaning_brings_the_model_for_names_along() {
+        let of = |only| table().into_iter().filter(|i| wanted(only, i)).map(|i| (i.part, i.form)).collect::<Vec<_>>();
+        let search = of(Some(Kind::Embed));
+        assert!(search.contains(&(Kind::Embed, Form::File)) && search.contains(&(Kind::Names, Form::File)));
+        assert!(!of(Some(Kind::Names)).contains(&(Kind::Embed, Form::File)), "the other way round is not needed");
+        assert!(!of(Some(Kind::Llm)).contains(&(Kind::Names, Form::File)));
+        assert_ne!(model_file(Kind::Embed), model_file(Kind::Names));
+    }
 
     #[test]
     fn the_graphics_card_build_counts_only_with_its_pin() {

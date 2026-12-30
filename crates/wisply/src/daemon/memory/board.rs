@@ -11,13 +11,13 @@ use wisply_core::{Call, Fail, local_parts};
 use wisply_memory::{Note, links};
 
 use super::super::ctx::Ctx;
-use super::super::{Daemon, agents::muted, config, news};
+use super::super::{Daemon, agents::muted, config, game, news};
 use super::{QUERY_BUDGET, embed, group, index, with_store};
 
 const USAGE: &str = "wisply board home | pulse | project <name> | note <id> | save <path> --mtime <ms> | todo <id> <status> | \
-                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | looks | live | side | insight | news | news-seen | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
+                     todo-add <project> <task> | search <words> [group:<name>] | group <id> <name> [--drop] | graph [project] | looks | live | side | insight | news | news-seen | changelog | lessons | unlearn <sig> | settings | tokens [today|<days>|all] [day|week|month] | blind | blind-pick <run> <n> 1|2|same | \
                      headroom [today|<days>|all] | learning | skills | \
-                     memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | smart | compare [start|stop] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
+                     memory [--source s --project p --group g --words w --offset n] | forget <id> | intelligence [days|all] | smart | compare [start|stop] | setup [check|fix <key|all>|leave <key>|ask <key>|undo <key>] | list | entry <id> | entry-set | entry-add | entry-undo | entry-note | mute | unmute | server";
 const MEMORY_PAGE: usize = 200;
 const SNIPPET: usize = 160;
 const NOTES_SHOWN: usize = 400;
@@ -218,7 +218,7 @@ fn search(d: &Daemon, c: &Call) -> Result<Value, Fail> {
         grouped(d, &mut hits)?;
         return Ok(json!({"hits": hits, "group": inside.map(|(n, _)| n), "said": said}));
     }
-    let vec = embed::embed(&d.home, std::slice::from_ref(&text), true, QUERY_BUDGET).ok().and_then(|mut v| v.pop());
+    let vec = embed::ask(&d.home, &text, QUERY_BUDGET).ok();
     let mut found = with_store(d, |s| s.search_in(&text, scope, HITS, vec.as_deref(), 0.0, ids.as_ref()))?;
     let mut said = said;
     if found.is_empty()
@@ -385,6 +385,7 @@ fn side_view(d: &Daemon) -> Result<Value, Fail> {
         .collect();
     out["working"] = json!(working.len());
     out["memory"] = json!(config::on(&config::load(&d.home), "memory"));
+    out["game"] = json!(!game::running().is_empty());
     out["badges"]["news"] = json!(news::badge(&d.home));
     out["wisply"] = crate::update::brief(&d.home);
     Ok(out)
@@ -433,6 +434,7 @@ pub fn board(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
         "looks" => super::looks::board(d),
         "smart" => super::smart::board(d),
         "compare" => super::compare::board(d, c)?,
+        "setup" => super::super::doctor::score::board(d, c)?,
         "live" => live(d)?,
         "side" => side_view(d)?,
         "insight" => super::insight::board(d)?,

@@ -7,6 +7,11 @@ on:
   pull_request:
     paths: ["crates/**", "extension/**", "scripts/**", "skills/**", "Cargo.toml", "Cargo.lock", "deny.toml", "rustfmt.toml", ".cargo/**", "hooks/**", ".mcp.json", ".claude-plugin/**", ".codex-plugin/**", ".github/workflows/v3.yml"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: One system instead of all three
+        type: choice
+        options: ["", windows-latest, macos-26-intel, ubuntu-24.04]
 
 permissions:
   contents: read
@@ -26,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         # The Mac is an Intel one: GitHub had no Apple chip for hours, and Intel builds the release too.
-        os: [windows-latest, macos-26-intel, ubuntu-24.04]
+        os: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["windows-latest", "macos-26-intel", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:

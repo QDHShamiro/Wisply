@@ -7,9 +7,23 @@ use serde_json::Value;
 
 use crate::local_now;
 
+/// 1: a step of a script, 0: a script whose steps are marked, missing: read by the AI (or older than the mark).
+pub const STEP: &str = "in";
 const SKIP: &[&str] = &["ping", "status", "log", "suggest", "tokens"];
 const MAX_BYTES: u64 = 5_000_000;
 const REOPEN_EVERY: u32 = 500;
+
+/// Who reads the answer of a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Part {
+    /// The AI.
+    #[default]
+    Own,
+    /// A script: the AI never sees it.
+    Step,
+    /// A whole script, whose steps carry the mark.
+    Script,
+}
 
 pub struct Row<'a> {
     pub name: &'a str,
@@ -23,6 +37,7 @@ pub struct Row<'a> {
     pub id: &'a str,
     pub queued_ms: u64,
     pub stages: &'a [(&'a str, u64)],
+    pub part: Part,
 }
 
 impl Row<'_> {
@@ -40,6 +55,11 @@ impl Row<'_> {
         }
         if self.test {
             row.raw("x", "1");
+        }
+        match self.part {
+            Part::Own => {}
+            Part::Step => row.raw(STEP, "1"),
+            Part::Script => row.raw(STEP, "0"),
         }
         if self.cut > 0 {
             row.raw("c", &self.cut.to_string());
@@ -183,7 +203,20 @@ mod tests {
     }
 
     fn row<'a>(name: &'a str, argv: &'a [String], code: i32, out: &'a str) -> Row<'a> {
-        Row { name, argv, code, ms: 12, out, test: false, cut: 0, sid: "", id: "7.1", queued_ms: 0, stages: &[] }
+        Row {
+            name,
+            argv,
+            code,
+            ms: 12,
+            out,
+            test: false,
+            cut: 0,
+            sid: "",
+            id: "7.1",
+            queued_ms: 0,
+            stages: &[],
+            part: Part::Own,
+        }
     }
 
     #[test]
@@ -210,6 +243,18 @@ mod tests {
         assert_eq!(v["st"]["route"].as_i64(), Some(5));
         assert!(line.contains(r#""st": {"route": 5, "observe": 1}"#), "{line}");
         assert_eq!(v["ref"].as_str(), Some(""));
+    }
+
+    #[test]
+    fn a_row_says_when_a_script_read_the_answer() {
+        let a = argv(&["snap"]);
+        let mut r = row("snap", &a, 0, "x");
+        let mark = |r: &Row| serde_json::from_str::<Value>(&r.json("2026-10-30 12:00:02")).unwrap()[STEP].as_i64();
+        assert_eq!(mark(&r), None);
+        r.part = Part::Step;
+        assert_eq!(mark(&r), Some(1));
+        r.part = Part::Script;
+        assert_eq!(mark(&r), Some(0));
     }
 
     #[test]

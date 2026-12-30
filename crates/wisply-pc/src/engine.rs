@@ -203,7 +203,9 @@ impl Pc {
             self.set_suggestions(&r.brakes);
             let n = self.remember(lag.fix.clone(), &lag.text);
             self.log.add("warning", &lag.text, &format!("fix {n}"), 0);
-            if self.cfg.notify {
+            // On a full disk one program after the other is the one that moves the most: the log names each, one message is enough.
+            let kind = lag.key.split(':').next().unwrap_or_default();
+            if self.cfg.notify && self.cool.allow(&format!("shown {kind}"), now, self.cfg.notify_gap_secs) {
                 (self.notifier)("Wisply PC", &format!("{} - wisply pc fix {n}", lag.text));
             }
         }
@@ -338,6 +340,22 @@ mod tests {
         let status = fs::read_to_string(dir(&h).join(STATUS_FILE)).unwrap();
         assert!(status.contains("\"score\"") && status.contains("RAM 90 %"), "{status}");
         assert!(p.log.show(5).contains("warning"));
+        fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn the_same_trouble_with_another_program_is_logged_but_not_shown_again() {
+        let h = home("kinds");
+        let sink = Arc::new(Mutex::new(Vec::new()));
+        let mut p = pc(&h, roomy(200), Arc::clone(&sink));
+        let r = p.fresh().report.clone();
+        let lag = |key: &str| Lag { key: key.into(), text: format!("{key} is slow"), fix: Fix::Net };
+        p.warn(&[lag("disk:java"), lag("disk:ffmpeg")], &r);
+        p.warn(&[lag("disk:brave"), lag("cpu:java")], &r);
+        let got = sink.lock().unwrap().clone();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].contains("disk:java") && got[1].contains("cpu:java"), "{got:?}");
+        assert!(["java", "ffmpeg", "brave"].iter().all(|n| p.log.show(9).contains(&format!("disk:{n}"))));
         fs::remove_dir_all(&h).ok();
     }
 

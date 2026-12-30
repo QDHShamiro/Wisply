@@ -198,6 +198,14 @@ pub fn typed(prompt: &str) -> bool {
     !head.trim().is_empty() && !NOT_TYPED.is_match(&head)
 }
 
+/// A prompt that wants to know something and changes nothing.
+#[allow(dead_code)] // only wisply-full looks names up before the AI starts
+pub fn question(prompt: &str) -> bool {
+    static EXPLAIN: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\W*(?:erklär\w*|explain|wer|who)\b"));
+    let head = head(prompt);
+    QUESTION.is_match(&head) || EXPLAIN.is_match(&head)
+}
+
 /// The first word after the verb that names the object, past articles and small words.
 fn object(rest: &str) -> Option<String> {
     rest.split_whitespace()

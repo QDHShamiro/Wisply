@@ -175,35 +175,52 @@ fn pass(
 
 fn embed_some(home: &Path, store: &mut Store) {
     let end = Instant::now() + EMBED_PASS;
-    let why = loop {
+    let why = 'pass: loop {
         if Instant::now() >= end {
             break String::new();
         }
         if !embed::ready(home) {
             break "the model is not ready".to_string();
         }
-        let todo = match store.unembedded(embed::batch(home, EMBED_BATCH)) {
+        match embed::settle(home, store) {
+            Ok(true) => {}
+            Ok(false) => break "the set model is away".to_string(),
+            Err(e) => break format!("cannot tell who read the notes ({e})"),
+        }
+        // The search for notes without numbers goes through all of them, so it fetches many at once.
+        let todo = match store.unembedded(EMBED_BATCH) {
             Ok(todo) => todo,
             Err(e) => break format!("cannot list the notes ({e})"),
         };
         if todo.is_empty() {
             break String::new();
         }
-        if let Some(game) = local::paused_by(home) {
-            break format!("paused while {game} runs (wisply config local_game allow keeps them going)");
+        let mut saved = 0;
+        for part in todo.chunks(embed::batch(home, EMBED_BATCH)) {
+            if let Some(game) = local::paused_by(home) {
+                break 'pass format!("paused while {game} runs (wisply config local_game allow keeps them going)");
+            }
+            // A click waits on the model right now; the notes get their vectors on a later pass.
+            if Instant::now() >= end || embed::held() {
+                break 'pass String::new();
+            }
+            let texts: Vec<String> = part.iter().map(|(_, t)| t.clone()).collect();
+            let vecs = match embed::notes(home, &texts, EMBED_WAIT) {
+                // The set server came or went in between: the next pass decides anew.
+                Ok((_, by)) if store.read_by().ok().flatten().is_some_and(|was| was != by) => {
+                    break 'pass String::new();
+                }
+                Ok((vecs, _)) => vecs,
+                Err(e) => break 'pass e,
+            };
+            match store.save_read(part, &vecs) {
+                Ok(n) => saved += n,
+                Err(e) => break 'pass format!("cannot save the vectors ({e})"),
+            }
         }
-        // A click waits on the model right now; the notes get their vectors on a later pass.
-        if embed::held() {
+        // All of them changed while they were read: the next pass takes them, instead of the same ones over and over.
+        if saved == 0 {
             break String::new();
-        }
-        let texts: Vec<String> = todo.iter().map(|(_, t)| t.clone()).collect();
-        let vecs = match embed::embed(home, &texts, false, EMBED_WAIT) {
-            Ok(vecs) => vecs,
-            Err(e) => break e,
-        };
-        let pairs: Vec<(i64, Vec<f32>)> = todo.iter().map(|(id, _)| *id).zip(vecs).collect();
-        if let Err(e) = store.save_vecs(&pairs) {
-            break format!("cannot save the vectors ({e})");
         }
     };
     stopped(&why);

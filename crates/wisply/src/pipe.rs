@@ -8,7 +8,7 @@ use wisply_squeeze::{decode, read_limited};
 
 use crate::daemon::{SQUEEZE_MAX_BYTES, SQUEEZE_USAGE};
 
-fn which(name: &str) -> PathBuf {
+pub(crate) fn which(name: &str) -> PathBuf {
     let plain = PathBuf::from(name);
     if plain.components().count() > 1 || plain.extension().is_some() || !cfg!(windows) {
         return plain;

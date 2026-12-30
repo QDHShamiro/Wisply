@@ -118,9 +118,11 @@ pub(super) fn save_note(d: &Daemon, new: &NewNote, text: String) -> Result<i64, 
 fn embed_later(d: &Daemon, id: i64, text: String) {
     let home = d.home.clone();
     let _ = thread::Builder::new().name("embed".into()).spawn(move || {
-        if let Ok(mut vecs) = embed::embed(&home, std::slice::from_ref(&text), false, EMBED_BUDGET)
+        if let Ok((mut vecs, by)) = embed::notes(&home, std::slice::from_ref(&text), EMBED_BUDGET)
             && let Some(v) = vecs.pop()
             && let Ok(mut s) = Store::open(&home)
+            && embed::settle(&home, &mut s).is_ok_and(|same| same)
+            && s.read_by().is_ok_and(|was| was == Some(by))
         {
             let _ = s.save_vecs(&[(id, v)]);
         }

@@ -199,7 +199,7 @@ fn on_needs_a_key_and_a_limit_and_off_works_without() {
 }
 
 #[test]
-fn the_status_line_shows_only_credits_in_use_and_keeps_them_for_a_minute_and_a_half() {
+fn the_status_line_shows_only_credits_in_use_and_keeps_them_for_ten_minutes() {
     let home = dir("line");
     let at = now_secs();
     let line = |at: i64| {
@@ -213,16 +213,16 @@ fn the_status_line_shows_only_credits_in_use_and_keeps_them_for_a_minute_and_a_h
     save(&home, "openai", on(20.0));
     assert!(!line(at).1, "a change of the settings drops the figures");
     count(&home, &home, at);
-    assert_eq!(line(at + 5), (Some("credit OpenAI $20".into()), true));
+    assert_eq!(line(at + LINE_CACHE_S), (Some("credit OpenAI $20".into()), true));
     assert_eq!(said(&kept(&home, at).0, true).as_deref(), Some("Guthaben OpenAI $20"));
     fs::remove_file(home.join("credits.openai.key")).unwrap();
     assert_eq!(
-        line(at + 91),
+        line(at + LINE_CACHE_S + 1),
         (Some("credit OpenAI $20".into()), false),
         "the old figures stand until the count is done"
     );
-    count(&home, &home, at + 91);
-    assert_eq!(line(at + 91), (None, true));
+    count(&home, &home, at + LINE_CACHE_S + 1);
+    assert_eq!(line(at + LINE_CACHE_S + 1), (None, true));
     put_key(&home, "openai", OPENAI);
     save(&home, "openai", Account { base: 19.5, base_at: iso(at), ..on(20.0) });
     count(&home, &home, at);

@@ -1,6 +1,7 @@
 pub(crate) mod ai;
 pub(crate) mod install;
 mod look;
+pub(in crate::daemon) mod score;
 pub(super) mod ytdlp;
 
 use std::fs;
@@ -273,7 +274,7 @@ fn recall_row(search: Search) -> Row {
             Level::Warn,
             "recall",
             format!("words only: {why}"),
-            format!("{OWN_HINT} (about 640 MB, then recall also finds notes by meaning)"),
+            format!("{OWN_HINT} (about 140 MB, then recall also finds notes by meaning)"),
         ),
         Search::Paused(game) => row(
             Level::Warn,
@@ -377,8 +378,11 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
     if let Some(first) = args.first().filter(|a| ai::handles(a)) {
         return ai::run(first, &args[1..]);
     }
+    if args.first().is_some_and(|a| a == score::WORD) {
+        return score::run(home, &args[1..], ask);
+    }
     if let Some(bad) = args.iter().find(|a| *a != "--fix") {
-        eprintln!("err: doctor takes --fix or ai ({bad}) -> try: wisply doctor --fix");
+        eprintln!("err: doctor takes --fix, ai or score ({bad}) -> try: wisply doctor --fix");
         return ExitCode::from(2);
     }
     println!(
@@ -412,6 +416,12 @@ pub fn run(home: &Path, args: &[String], ask: Ask) -> ExitCode {
     rows.push(recall_row(search_mode(home)));
     rows.extend(error_rows(home));
     rows.extend(statusline_rows(home));
+    rows.push(match score::line(home) {
+        Some(line) => row(Level::Ok, "setup", line, ""),
+        None => {
+            row(Level::Warn, "setup", "not checked as a whole yet", "wisply doctor score (0 to 100 points, only looks)")
+        }
+    });
     print(&rows)
 }
 

@@ -12,6 +12,9 @@ use super::{Kind, Why, fill, get, sys};
 use crate::daemon::game;
 
 const START_WAIT: Duration = Duration::from_secs(30);
+/// How long one failed start keeps the re-sorting model off the graphics card. A PC that is busy, or a card a game has
+/// filled, fails once and works an hour later.
+const GPU_PAUSE: Duration = Duration::from_secs(3600);
 const POLL: Duration = Duration::from_millis(250);
 const CHECK: Duration = Duration::from_secs(15);
 const HEALTH_WAIT: Duration = Duration::from_secs(2);
@@ -22,9 +25,8 @@ const ASR_PATH: &str = "/v1/audio/transcriptions";
 const ASKED_S: u64 = 60;
 const LOCALHOST: &str = "127.0.0.1";
 const MB: u64 = 1 << 20;
-/// All layers of the search model on the graphics card (it needs ~0.7 GB there).
-/// The model file is read and not mapped: a mapped file stays in the RAM of the program, 620 MB that nobody uses once
-/// the layers are on the card.
+/// All layers of the re-sorting model on the graphics card. The model file is read and not mapped: a mapped file stays in
+/// the RAM of the program, where nobody uses it once the layers are on the card.
 const ON_GPU: &[&str] = &["-ngl", "99", "--load-mode", "none"];
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -85,11 +87,24 @@ pub fn args(kind: Kind, model: &Path, port: u16, threads: usize) -> Vec<String> 
             "256",
         ],
         Kind::Asr => &["--inference-path", ASR_PATH, "-bo", "1", "-l", "auto"],
-        // Eight slots on one shared cache: a question does not wait behind the background index (a note takes
-        // ~2.5 s on a CPU), and the short control labels of a page go through together (32 in 0.9 s, not 1.4 s).
-        Kind::Embed => {
-            &["--embedding", "--pooling", "last", "-c", EMBED_CONTEXT, "-np", "8", "-kvu", "--no-webui", "-cram", "0"]
-        }
+        // Eight slots on one shared cache: a question does not wait behind the background index, and the short control
+        // labels of a page go through together. How the words become one vector stands in the model file. This model
+        // reads a text in one piece, so a batch has to hold the longest one.
+        Kind::Embed | Kind::Names => &[
+            "--embedding",
+            "-c",
+            EMBED_CONTEXT,
+            "-b",
+            EMBED_CONTEXT,
+            "-ub",
+            EMBED_CONTEXT,
+            "-np",
+            "8",
+            "-kvu",
+            "--no-webui",
+            "-cram",
+            "0",
+        ],
         // Six slots: the first six hits of a search are judged at once.
         Kind::Rerank => &["-c", EMBED_CONTEXT, "-np", "6", "-kvu", "--no-webui", "-cram", "0"],
     };
@@ -193,13 +208,21 @@ fn make_room(home: &Path, kind: Kind, set: &Settings) -> Result<(), Why> {
     })
 }
 
+fn gpu_rests(home: &Path) -> bool {
+    let failed = fs::metadata(get::gpu_off(home)).and_then(|m| m.modified());
+    failed.is_ok_and(|at| at.elapsed().is_ok_and(|ago| ago < GPU_PAUSE))
+}
+
 fn launch(home: &Path, kind: Kind, set: &Settings, playing: &str) -> Result<Slot, Why> {
-    if matches!(kind, Kind::Embed | Kind::Rerank)
-        && !get::gpu_off(home).exists()
+    if kind == Kind::Rerank
+        && !gpu_rests(home)
         && let Some(gpu) = get::gpu_exe(home)
     {
         match spawn_on(home, kind, set, playing, &gpu, ON_GPU) {
-            Ok(slot) => return Ok(slot),
+            Ok(slot) => {
+                let _ = fs::remove_file(get::gpu_off(home));
+                return Ok(slot);
+            }
             Err(why) => {
                 let _ = fs::write(get::gpu_off(home), format!("{why:?}\n"));
             }
@@ -454,6 +477,20 @@ mod tests {
         let said = wipe(&home, false).unwrap();
         assert!(said.contains("would delete") && said.contains("3 MB") && state::dir(&home).exists());
         assert!(wipe(&home, true).unwrap().contains("deleted") && !state::dir(&home).exists());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn one_failed_start_keeps_the_card_away_for_an_hour_and_not_for_good() {
+        let home = std::env::temp_dir().join(format!("wisply-local-gpu-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(state::dir(&home)).unwrap();
+        assert!(!gpu_rests(&home));
+        fs::write(get::gpu_off(&home), "embed did not get ready in 30 s").unwrap();
+        assert!(gpu_rests(&home));
+        let file = fs::File::options().write(true).open(get::gpu_off(&home)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - GPU_PAUSE - Duration::from_secs(1)).unwrap();
+        assert!(!gpu_rests(&home));
         let _ = fs::remove_dir_all(&home);
     }
 

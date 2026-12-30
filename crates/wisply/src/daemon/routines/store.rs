@@ -51,6 +51,13 @@ pub fn name_slug(text: &str, n: usize) -> String {
     slug(text, usize::MAX).split('-').filter(|w| !reply.contains(w)).take(n).collect::<Vec<_>>().join("-")
 }
 
+/// A sentence without its small words, short names like `pr` stay.
+pub fn main_words(text: &str) -> String {
+    let stop: Vec<&str> = STOP.split_whitespace().collect();
+    let small = |w: &str| stop.contains(&w.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()));
+    text.split_whitespace().filter(|w| !small(w)).collect::<Vec<_>>().join(" ")
+}
+
 pub fn load_all(home: &Path) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(dir(home)) else { return Vec::new() };
     let mut names: Vec<PathBuf> =
@@ -313,6 +320,26 @@ pub fn check_of(w: Option<&Map<String, Value>>, values: &[(String, String)]) -> 
     json!({"kind": "web", "has": has, "url": if has.is_empty() { json!(url) } else { Value::Null }})
 }
 
+/// What an error says when the browser or Wisply itself was away. A routine cannot do anything about that.
+const AWAY: [&str; 7] = [
+    "Wisply extension does not answer",
+    "Wisply extension is not connected",
+    "Wisply extension in ",
+    "no browser is connected",
+    "it is closed and a game is running",
+    "Wisply daemon is not reachable",
+    "daemon did not start",
+];
+
+pub fn away(err: &str) -> bool {
+    AWAY.iter().any(|a| err.contains(a))
+}
+
+/// What the AI hears then, or it would rewrite a script that is fine.
+pub fn away_note(name: &str) -> String {
+    format!("{name} itself is fine, the browser or Wisply was away -> try: get it back first, then the same call again")
+}
+
 pub fn record(home: &Path, r: &mut Value, ok: bool, ms: f64, out_tokens: usize, err: Option<String>) {
     let cost = r["cost"].as_u64().unwrap_or(0);
     let st = &mut r["stats"];
@@ -320,6 +347,13 @@ pub fn record(home: &Path, r: &mut Value, ok: bool, ms: f64, out_tokens: usize, 
         *st = json!({"runs": 0, "ok": 0, "fail": 0, "ms": 0, "saved": 0, "seen": 1, "recent": []});
     }
     let n = |v: &Value| v.as_u64().unwrap_or(0);
+    // It would be called unreliable and no longer offered, for something it did not do.
+    if !ok && err.as_deref().is_some_and(away) {
+        st["away"] = json!(n(&st["away"]) + 1);
+        st["last_error"] = err.map_or(Value::Null, Value::String);
+        let _ = save(home, r);
+        return;
+    }
     st["runs"] = json!(n(&st["runs"]) + 1);
     st["offered"] = json!(0);
     let key = if ok { "ok" } else { "fail" };
@@ -378,6 +412,17 @@ mod tests {
         record(&home, &mut saved, true, 1200.0, 100, None);
         let back = load(&home, "github").unwrap();
         assert_eq!((back["stats"]["runs"].as_u64(), back["stats"]["saved"].as_u64()), (Some(1), Some(800)));
+        for _ in 0..4 {
+            let gone = "err: brave is open but its Wisply extension does not answer".to_string();
+            record(&home, &mut saved, false, 10.0, 0, Some(gone));
+        }
+        let st = &saved["stats"];
+        assert_eq!((st["runs"].as_u64(), st["fail"].as_u64(), st["away"].as_u64()), (Some(1), Some(0), Some(4)));
+        assert_eq!(saved["flaky"], false, "the browser was away, the routine is fine");
+        for _ in 0..3 {
+            record(&home, &mut saved, false, 10.0, 0, Some("err: nothing matches \"Issues\"".into()));
+        }
+        assert_eq!((saved["stats"]["fail"].as_u64(), saved["flaky"].as_bool()), (Some(3), Some(true)));
         assert_eq!(load(&home, "github-issues page=").unwrap()["name"], "github-issues");
         assert_eq!(find(&home, "github issues bitte").unwrap()["name"], "github-issues");
         let typo = load(&home, "zeig-issues-schnell").unwrap_err().text();

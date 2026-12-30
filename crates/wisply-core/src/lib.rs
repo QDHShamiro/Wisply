@@ -13,13 +13,13 @@ mod tally;
 
 pub use args::{Call, Flag, parse, wants_help};
 pub use cap::{OUT_CHARS, cap, out_file};
-pub use clock::{ago, local_now, local_parts, local_to_utc, stamp_secs};
+pub use clock::{ago, local_day, local_now, local_parts, local_to_utc, stamp_secs};
 pub use close::close_match;
-pub use entry::{entry_meta, stamp_of};
+pub use entry::{each_line, entry_meta, stamp_of};
 pub use fail::Fail;
 pub use git::git;
 pub mod ledger;
-pub use log::{Log, Row, listing};
+pub use log::{Log, Part, Row, listing};
 pub use names::{
     APP_ONLY, CHAT, CLIENT, INTERNAL, Lane, QUIET, SHARED, WEB_ONLY, built_later, is_command, lane, same, unknown,
 };

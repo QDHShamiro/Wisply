@@ -92,6 +92,8 @@ mod tests {
         split(r#"remember "the shop closes at 8"; snap"#, &[r#"remember "the shop closes at 8""#, "snap"]);
         split("js let a = 1; text", &["js let a = 1; text"]);
         split("snap;", &["snap"]);
+        split(r#"scout "where is the login?"; snap"#, &[r#"scout "where is the login?""#, "snap"]);
+        split(r#"recall "login"; scout "the login""#, &[r#"recall "login""#, r#"scout "the login""#]);
         split("nonsense; snap", &["nonsense; snap"]);
         split(r#"do "click e3; snap""#, &[r#"do "click e3; snap""#]);
         split("  ", &[""]);

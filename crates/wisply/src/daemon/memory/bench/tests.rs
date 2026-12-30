@@ -9,7 +9,7 @@ const NOTES: [(&str, &str, &str); 4] = [
     ("kitchen", "fact", "The oven needs ten minutes to preheat"),
 ];
 const ASKED: &str = r#"{"id": "door", "class": "fact", "project": "garden", "query": "greenhouse door code", "good": [1]}
-{"id": "bees", "class": "fact", "cross": true, "project": "garden", "query": "Wo steht der Bienenstock genau", "good": [2]}
+{"id": "bees", "class": "fact", "cross": true, "project": "garden", "query": "Wo wohnen die Bienen genau", "good": [2]}
 {"id": "cactus", "class": "rule", "project": "garden", "query": "water the cactus shelf"}
 {"id": "tower", "class": "none", "project": "garden", "query": "how tall is the lighthouse"}
 {"id": "oven", "class": "fact", "split": "hold", "project": "kitchen", "query": "oven preheat minutes", "good": [4]}
@@ -85,7 +85,7 @@ fn an_invented_memory_is_frozen_measured_judged_and_compared() {
     let words = say(&home, &["run", "--tag", "base one", "--misses"]).expect("words run");
     assert!(words.contains("words only, tune set: 3 questions (1 without a label skipped), copy of"), "{words}");
     assert!(words.contains("hit@1 50.0 % (1/2)") && words.contains("hit@3 50.0 % (1/2)"), "{words}");
-    assert!(words.contains("  bees fact rank - \"Wo steht der Bienenstock genau\""), "{words}");
+    assert!(words.contains("  bees fact rank - \"Wo wohnen die Bienen genau\""), "{words}");
     assert!(words.contains("-baseone-words-tune.json") && !words.contains("door fact rank"), "{words}");
     assert!(words.contains("missed, good note not in the top 3: 1 (question"), "{words}");
 

@@ -130,3 +130,61 @@ fn lean_says_what_is_wrong_and_checks_the_texts() {
         "{out}"
     );
 }
+
+#[test]
+fn the_score_asks_before_it_changes_something_and_every_step_can_be_taken_back() {
+    let home = Home::new("score");
+    (0..SESSIONS).for_each(|n| home.session(n));
+    fs::write(home.settings(), "{\"env\":{\"KEEP\":\"1\"}}").unwrap();
+    let settings = || serde_json::from_str::<Value>(&fs::read_to_string(home.settings()).unwrap()).unwrap();
+    let before = settings();
+    let points = |out: &str| -> u32 {
+        let line = out.lines().find_map(|l| l.strip_prefix("setup: ")).unwrap_or_else(|| panic!("{out}"));
+        line.split(' ').next().unwrap().parse().unwrap()
+    };
+
+    let first_look = home.run(&["doctor"]).1;
+    assert!(first_look.contains("-> fix: wisply doctor score (0 to 100 points"), "{first_look}");
+    let (code, out) = home.run(&["doctor", "score"]);
+    assert!(code == 0 && out.contains("open [idle] Not used for 14 days, but sent along"), "{code} {out}");
+    assert!(out.contains("with every request: 1 skill, Claude Code's own memory, which is empty\n"), "{out}");
+    assert!(out.contains("open [lean:cache] ") && out.contains("-> wisply doctor score yes lean:cache "), "{out}");
+    assert!(!out.contains("[app:") && !out.contains("[plugin]"), "not for a second home: {out}");
+    assert_eq!(settings(), before, "looking changes nothing");
+    let first = points(&out);
+    assert!(home.run(&["doctor"]).1.contains(&format!("{first} of 100 points, ")));
+
+    let (code, out) = home.run(&["doctor", "score", "yes", "idle", "lean:cache"]);
+    assert!(code == 0 && out.contains("done Took out of every request: 1 skill, "), "{code} {out}");
+    assert_eq!(settings()["skillOverrides"], json!({"idle": "name-only"}));
+    assert_eq!(settings()["autoMemoryEnabled"], json!(false));
+    let second = points(&out);
+    assert!(second > first, "{first} then {second}: {out}");
+
+    let (code, out) = home.run(&["doctor", "score", "undo", "idle"]);
+    assert!(
+        code == 0 && out.starts_with("done took back: ") && out.contains("removed skillOverrides.idle"),
+        "{code} {out}"
+    );
+    assert!(settings().get("skillOverrides").is_none() && settings().get("autoMemoryEnabled").is_none(), "{out}");
+    assert!(!out.contains("open [idle]"), "wanted that way now: {out}");
+    let (code, out) = home.run(&["doctor", "score", "undo", "lean:cache"]);
+    assert!(code == 0 && points(&out) >= second, "{code} {out}");
+    assert_eq!(settings(), before);
+
+    let left: Vec<String> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix("open [").or_else(|| l.strip_prefix("by hand ["))?.split(']').next())
+        .map(str::to_string)
+        .collect();
+    let mut last = out;
+    for key in &left {
+        last = home.run(&["doctor", "score", "no", key]).1;
+    }
+    assert_eq!(last.lines().count(), 1, "{last}");
+    assert_eq!(points(&last), 100, "{last}");
+    for bad in [&["doctor", "score", "maybe"][..], &["doctor", "score", "no"], &["doctor", "score", "no", "nope"]] {
+        assert_eq!(home.run(bad).0, 2, "{bad:?}");
+    }
+    assert_eq!(home.run(&["doctor", "score", "yes", "nope"]).0, 1);
+}

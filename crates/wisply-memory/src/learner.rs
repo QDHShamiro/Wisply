@@ -20,6 +20,10 @@ const UNSUMMARIZED: &str = "select s.id, s.project, s.transcript, s.last, s.ende
      and (n.id is null or n.updated + ?2 < s.last or (s.ended = 1 and n.updated < s.last)) \
      order by s.last desc";
 
+const DUE: &str = "select id, project, transcript, offset, started, title, summary, why, rejected, next from sessions \
+     where status = 'open' and transcript != '' and tries < ?1 and retry_at <= ?2 \
+     and (ended = 1 or last < ?3) order by last desc";
+
 #[derive(Debug, Clone, Default)]
 pub struct Due {
     pub id: String,
@@ -91,11 +95,7 @@ fn key(text: &str) -> Vec<String> {
 
 impl Store {
     pub fn due_sessions(&self, at: f64, quiet: f64) -> rusqlite::Result<Vec<Due>> {
-        let mut stmt = self.db.prepare(
-            "select id, project, transcript, offset, started, title, summary, why, rejected, next from sessions \
-             where status = 'open' and transcript != '' and tries < ?1 and retry_at <= ?2 \
-             and (ended = 1 or last < ?3) order by last desc",
-        )?;
+        let mut stmt = self.db.prepare(DUE)?;
         let rows = stmt.query_map(params![MAX_TRIES, at, at - quiet], |r| {
             Ok(Due {
                 id: r.get(0)?,
@@ -293,7 +293,11 @@ mod tests {
         let mut stmt = s.db.prepare(&format!("explain query plan {UNSUMMARIZED}")).unwrap();
         let plan: Vec<String> = stmt.query_map([0.0, 600.0], |r| r.get(3)).unwrap().map(Result::unwrap).collect();
         let used = |index: &str| plan.iter().any(|p| p.contains(index));
-        assert!(used("sessions_last") && used("notes_origin"), "{plan:?}");
+        assert!(used("sessions_open") && used("notes_origin"), "{plan:?}");
+        drop(stmt);
+        let mut stmt = s.db.prepare(&format!("explain query plan {DUE}")).unwrap();
+        let plan: Vec<String> = stmt.query_map([5.0, 0.0, 0.0], |r| r.get(3)).unwrap().map(Result::unwrap).collect();
+        assert!(plan.iter().any(|p| p.contains("sessions_open")), "{plan:?}");
         drop(stmt);
         drop(s);
         let _ = fs::remove_dir_all(&dir);

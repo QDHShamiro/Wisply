@@ -41,6 +41,57 @@ static LEXICON: LazyLock<Lexicon> = LazyLock::new(|| {
     lex
 });
 
+/// Many more everyday words, three times the list above. They only help a word that hardly any note has, so they stay
+/// text, and a small table says in which lines a word stands.
+const WIDE_WORDS: &str = include_str!("wide.txt");
+
+struct Wide {
+    lines: Vec<&'static str>,
+    exact: Vec<(u32, u16)>,
+    stems: Vec<(u32, u16)>,
+}
+
+static WIDE: LazyLock<Wide> = LazyLock::new(|| {
+    let mut wide = Wide { lines: WIDE_WORDS.lines().collect(), exact: Vec::new(), stems: Vec::new() };
+    for (at, line) in wide.lines.iter().enumerate() {
+        for word in line.split_whitespace() {
+            wide.exact.push((mark(&fold(word)), at as u16));
+            let stem = stem_word(word);
+            if stem.chars().count() >= MIN_KEY {
+                wide.stems.push((mark(&stem), at as u16));
+            }
+        }
+    }
+    for table in [&mut wide.exact, &mut wide.stems] {
+        table.sort_unstable();
+        table.dedup();
+        table.shrink_to_fit();
+    }
+    wide
+});
+
+/// A short number for a word (FNV-1a).
+fn mark(word: &str) -> u32 {
+    word.bytes().fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
+impl Wide {
+    fn direct(&self, key: &str) -> Option<Vec<&'static str>> {
+        let lines = |table: &[(u32, u16)], key: &str, form: fn(&str) -> String| {
+            let mark = mark(key);
+            let from = table.partition_point(|(m, _)| *m < mark);
+            let here = table[from..].iter().take_while(|(m, _)| *m == mark).map(|(_, at)| self.lines[*at as usize]);
+            // Two words can have the same number.
+            let found: Vec<_> = here.filter(|l| l.split_whitespace().any(|w| form(w) == key)).collect();
+            (!found.is_empty()).then_some(found)
+        };
+        lines(&self.exact, key, fold).or_else(|| {
+            let stem = stem_word(key);
+            (stem.chars().count() >= MIN_KEY).then(|| lines(&self.stems, &stem, stem_word)).flatten()
+        })
+    }
+}
+
 /// The words of the memory that mean the same, German next to English.
 pub fn word_groups() -> &'static [Vec<&'static str>] {
     &LEXICON.groups
@@ -114,16 +165,34 @@ fn direct(key: &str) -> Option<&'static [usize]> {
     LEXICON.stems.get(&stem).map(Vec::as_slice)
 }
 
+/// As it is written, else without its ending.
+fn by_form<T>(key: &str, direct: impl Fn(&str) -> Option<T>) -> Option<T> {
+    direct(key).or_else(|| {
+        ENDINGS
+            .iter()
+            .filter_map(|e| key.strip_suffix(e))
+            .filter(|base| base.chars().count() >= MIN_KEY)
+            .find_map(&direct)
+    })
+}
+
 fn lookup(key: &str) -> &'static [usize] {
-    direct(key)
-        .or_else(|| {
-            ENDINGS
-                .iter()
-                .filter_map(|e| key.strip_suffix(e))
-                .filter(|base| base.chars().count() >= MIN_KEY)
-                .find_map(direct)
-        })
-        .unwrap_or(&[])
+    by_form(key, direct).unwrap_or(&[])
+}
+
+/// What an everyday word means in the other language, only for words `variants` does not know.
+pub fn wide(term: &str) -> Vec<&'static str> {
+    let key = fold(&term.to_lowercase());
+    if !lookup(&key).is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for w in by_form(&key, |k| WIDE.direct(k)).unwrap_or_default().into_iter().flat_map(str::split_whitespace) {
+        if fold(w) != key && !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    out
 }
 
 pub fn variants(term: &str) -> Vec<&'static str> {
@@ -216,7 +285,7 @@ mod tests {
     #[test]
     fn word_list_is_clean() {
         let mut lines = 0;
-        for line in WORDS.lines() {
+        for line in WORDS.lines().chain(WIDE_WORDS.lines()) {
             let group: Vec<&str> = line.split_whitespace().collect();
             assert!(!group.is_empty(), "empty line");
             for (i, w) in group.iter().enumerate() {
@@ -226,6 +295,14 @@ mod tests {
             lines += 1;
         }
         assert!(lines > 500);
+    }
+
+    #[test]
+    fn everyday_words_come_from_the_wide_list_only_when_the_short_one_has_nothing() {
+        assert!(wide("publikum").contains(&"audience") && wide("Kühe").contains(&"cow"), "{:?}", wide("Kühe"));
+        assert!(wide("geruckelt").contains(&"stutter"), "{:?}", wide("geruckelt"));
+        assert!(wide("lizenzen").is_empty() && wide("qwertz").is_empty());
+        assert!(WIDE.lines.len() < usize::from(u16::MAX));
     }
 
     #[test]

@@ -45,13 +45,19 @@ itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply
 Git), sets `WISPLY_BIN` (on Windows also `PYTHONIOENCODING`) in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
-and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`), says how well everything is set up from 0 to 100 (`doctor score`)
+and ends with the self-test.
 
 Besides that it
 - leaves skills, connectors and tools nobody used for 14 days out of every request (`wisply lean` shows them, `wisply
   lean undo` brings them back),
+- sets when Claude Code sums up a long chat (250k tokens, later what fits your own chats) if you did not choose that
+  yourself; `wisply lean undo compact` takes it back,
 - loads the model for the search by meaning in the background, never during a game, and goes on where it stopped
   (`--no-search` leaves it out, `wisply local status` shows how far it is). It needs 6 GB of memory,
+- looks at the whole setup again once a day while nobody is at the computer: Wisply itself, your AI apps, their settings
+  and skills, slow hooks, tokens, model and effort, the disk. What is safe and can be undone it repairs at once, for the
+  rest it asks on the page Start or in `wisply doctor score` (`wisply config setup_check off` turns it off),
 - prints a link that pairs a phone if this computer has Tailscale (`--no-phone` leaves it out),
 - names other tools that do the same as Wisply and cost tokens in every request. It switches none of them off by
   itself: `wisply setup --off <names>` does.

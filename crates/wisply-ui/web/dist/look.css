@@ -131,7 +131,7 @@
   & .stat .value { font: 600 26px/1.25 var(--display); letter-spacing: -0.3px; }
   & .stat .note { display: block; overflow: visible; white-space: normal; }
   & .panel h2 { margin-top: 0; }
-  & .meter, & .bars .stack, & .sstack { background: var(--hover); }
+  & .meter { background: var(--hover); }
   & .sday { display: flex; justify-content: center; }
 
   & .work { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 24px; margin: 0 0 8px; }

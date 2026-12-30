@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::mem;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -94,6 +94,8 @@ pub struct Ctx {
     pub fails: Fails,
     pub secret: Option<String>,
     pub cwd: String,
+    /// The project whose code this session asked about last.
+    pub project: Option<PathBuf>,
     pub notes: Vec<String>,
     pub cut: usize,
     pub steps: Vec<(String, u64)>,
@@ -138,6 +140,7 @@ impl Ctx {
             fails: Fails::default(),
             secret: None,
             cwd: String::new(),
+            project: None,
             notes: Vec::new(),
             cut: 0,
             steps: Vec::new(),

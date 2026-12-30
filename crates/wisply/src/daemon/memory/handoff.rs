@@ -178,7 +178,7 @@ pub fn from_folder(text: &str, cwd: &str) -> String {
 }
 
 pub fn from_transcript(path: &Path, todos: &[String]) -> String {
-    ledger::fresh(path).map(|(told, _)| compose(&told, todos, Next::Nothing)).unwrap_or_default()
+    ledger::fresh(path, |_| true).map(|(told, _)| compose(&told, todos, Next::Nothing)).unwrap_or_default()
 }
 
 pub fn for_rotation(path: &Path) -> String {
@@ -223,10 +223,9 @@ pub fn goal_in(text: &str) -> String {
 }
 
 pub fn early(path: &Path, min_chars: usize, min_users: usize) -> Option<Early> {
-    let (told, tail) = ledger::fresh(path)?;
-    if tail.text.chars().count() < min_chars || (tail.users < min_users && tail.edits == 0) {
-        return None;
-    }
+    let (told, tail) = ledger::fresh(path, |tail| {
+        tail.text.chars().count() >= min_chars && (tail.users >= min_users || tail.edits > 0)
+    })?;
     let text = compose(&told, &[], Next::Nothing);
     let mut body: Vec<&str> = text.lines().skip(1).collect();
     if let Some(at) = body.iter().position(|l| l.starts_with(LATEST)) {

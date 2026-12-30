@@ -15,7 +15,9 @@ use super::{Found, hook, shown, todo_hits};
 
 mod label;
 
-const USAGE: &str = "wisply memory bench [freeze [--again] | run [--hold] [--vectors] [--rerank] [--tag name] [--misses] | \
+/// More than any memory holds.
+const ALL_NOTES: usize = 1 << 30;
+const USAGE: &str = "wisply memory bench [freeze [--again] | run [--hold] [--vectors [--sure n]] [--rerank] [--tag name] [--misses] | \
                      compare <old> <new> | open | judge <question> good|bad|old <note> ...]";
 const QUESTIONS: &str = "questions.jsonl";
 const VECTORS: &str = "vectors.jsonl";
@@ -243,12 +245,18 @@ fn answers(
     asked: &[&Question],
     cache: &HashMap<String, Vec<f32>>,
     rr: Option<&str>,
-) -> Result<Vec<Row>, DbError> {
+    from: f64,
+) -> Result<(Vec<Row>, usize), DbError> {
     s.ask(asked[0], None)?;
     let mut rows = Vec::with_capacity(asked.len());
+    let mut model = 0;
     for q in asked {
         let vec = cache.get(&q.query).map(Vec::as_slice);
-        let (mut hits, mut ms) = s.ask(q, vec)?;
+        let (mut hits, mut ms) = s.ask(q, None)?;
+        if vec.is_some() && !super::sure(&hits, from) {
+            let (by_meaning, more) = s.ask(q, vec)?;
+            (hits, ms, model) = (by_meaning, ms + more, model + 1);
+        }
         if let Some(base) = rr {
             let t0 = std::time::Instant::now();
             super::rerank::resort_on(base, &q.query, &mut hits, super::rerank::BUDGET);
@@ -264,7 +272,7 @@ fn answers(
         row.hint(q, &hinted.iter().take(hook::HINTS).map(|h| h.note.id).collect::<Vec<_>>());
         rows.push(row);
     }
-    Ok(rows)
+    Ok((rows, model))
 }
 
 fn report(total: &Sums, parts: &BTreeMap<String, Sums>, start: &Value, game: &str) -> Vec<String> {
@@ -349,7 +357,10 @@ fn measure(base: &Path, dir: &Path, args: &[String]) -> Result<String, Fail> {
     } else {
         None
     };
-    let rows = answers(&mut s, &asked, &cache, rr.as_deref()).map_err(db_fail)?;
+    // Above 1 no word hit is sure enough: every question goes to the model, as before.
+    let from =
+        args.iter().position(|a| a == "--sure").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(super::SURE);
+    let (rows, model) = answers(&mut s, &asked, &cache, rr.as_deref(), from).map_err(db_fail)?;
     let start = start_info(&mut s, &asked).map_err(db_fail)?;
     let (total, parts) = (sums(&rows), by_class(&rows));
     let game = game::running();
@@ -375,6 +386,18 @@ fn measure(base: &Path, dir: &Path, args: &[String]) -> Result<String, Fail> {
         if COMMIT.is_empty() { "unknown" } else { COMMIT }
     )];
     lines.extend(report(&total, &parts, &start, &game));
+    let blind = if cached { s.unembedded(ALL_NOTES).map_err(db_fail)?.len() } else { 0 };
+    if blind > 0 {
+        lines.push(format!(
+            "careful: {blind} notes of this copy have no vector, the model cannot find them and looks worse than it is"
+        ));
+    }
+    if cached {
+        lines.push(format!(
+            "the model was needed for {model} of {} questions (word hits are sure from {from})",
+            asked.len()
+        ));
+    }
     if misses {
         lines.extend(missed(&asked, &rows));
     }

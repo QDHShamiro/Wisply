@@ -6,6 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::files;
+use super::servers::find;
 use crate::risk::{self, Risk};
 
 static RULE: LazyLock<Regex> = LazyLock::new(|| {
@@ -17,8 +18,9 @@ static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||[;|&\n\r]"
 static SHELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$`((?:[^`\\]|\\.)*)`").expect("shell"));
 static PLAIN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\$\(\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*\)"#).expect("plain"));
-static FILE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\b(write|edit|read)\(\s*(?:"([^"\\]+)"|'([^'\\]+)')"#).expect("file"));
+static FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(write|edit|read)(?:\(\s*(?:"([^"\\]+)"|'([^'\\]+)')|`\s*([^\n`$]+))"#).expect("file")
+});
 static HOLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{[^}]*\}").expect("hole"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,12 +53,35 @@ struct PathRule {
     from: String,
 }
 
+/// A rule for tools of MCP servers, like `mcp__notion__delete*`.
+#[derive(Debug, Clone)]
+struct ToolRule {
+    glob: String,
+    shown: String,
+    from: String,
+}
+
+/// A tool of an MCP server that a script wants to call.
+pub struct Tool<'a> {
+    pub server: &'a str,
+    pub id: &'a str,
+    pub tool: &'a str,
+    /// The user put it on the list `codemode_allow`.
+    pub listed: bool,
+    /// The allow rules of Claude Code that hold here.
+    pub granted: &'a [String],
+    /// What the server says about it (`readOnlyHint` and the like).
+    pub notes: Option<&'a Value>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Rules {
     deny: Vec<Rule>,
     ask: Vec<Rule>,
     deny_paths: Vec<PathRule>,
     ask_paths: Vec<PathRule>,
+    deny_tools: Vec<ToolRule>,
+    ask_tools: Vec<ToolRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +89,25 @@ pub enum Gate {
     Pass,
     Ask { what: String, risk: Option<Risk>, mark: String },
     Block { what: String, rule: String, from: String },
+}
+
+impl Gate {
+    /// Why the script stops here, and after a zero byte what to do now.
+    pub fn stop(&self) -> Option<String> {
+        let again = super::AGAIN;
+        let (reason, hint) = match self {
+            Gate::Pass => return None,
+            Gate::Ask { what, risk: Some(risk), mark } => {
+                (format!("{what} {} ('{mark}'), so the user decides", risk.what()), again)
+            }
+            Gate::Ask { what, risk: None, mark } => (format!("{what} needs the user's ok first ({mark})"), again),
+            Gate::Block { what, rule, from } => {
+                let reason = format!("{what} is forbidden by the user's rule {rule} in {from}");
+                (reason, "leave that step out, the rule stays")
+            }
+        };
+        Some(format!("{reason}\0{hint}"))
+    }
 }
 
 fn shown_from(path: &Path) -> String {
@@ -105,6 +149,12 @@ impl Rules {
         let (tool, inner) = split_rule(rule);
         let from = shown_from(from);
         let shown = rule.to_string();
+        let cursor = inner.filter(|_| tool == "Mcp").map(|i| format!("mcp__{}", i.trim().replacen(':', "__", 1)));
+        if let Some(glob) = cursor.or_else(|| tool.starts_with("mcp__").then(|| tool.to_string())) {
+            let list = if ask { &mut self.ask_tools } else { &mut self.deny_tools };
+            list.push(ToolRule { glob, shown, from });
+            return;
+        }
         let shell = match tool {
             "Bash" | "Shell" | "run_shell_command" => Some(Some(true)),
             "PowerShell" => Some(Some(false)),
@@ -383,6 +433,80 @@ pub fn file(rules: &Rules, yes: bool, op: Op, path: &Path, cwd: &Path) -> Gate {
     Gate::Pass
 }
 
+/// Words that open the name of a tool that only looks, and words that rule that out again.
+const LOOKS: &[&str] = &[
+    "browse", "check", "count", "describe", "docs", "fetch", "find", "get", "help", "info", "inspect", "list",
+    "lookup", "read", "search", "show", "status", "version", "view",
+];
+const CHANGES: &[&str] = &[
+    "add", "apply", "approve", "buy", "cancel", "clear", "close", "code", "command", "create", "delete", "deploy",
+    "edit", "eval", "exec", "execute", "insert", "install", "kill", "mark", "merge", "move", "order", "out", "pay",
+    "post", "publish", "push", "remove", "rename", "replace", "reply", "reset", "restart", "run", "save", "script",
+    "send", "set", "sql", "start", "stop", "store", "submit", "update", "upload", "write",
+];
+
+/// `getUserList`, `get-user_list` -> get, user, list.
+fn name_words(name: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut low = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (c.is_uppercase() && low) {
+            out.push(String::new());
+        }
+        low = c.is_lowercase();
+        if c.is_alphanumeric() {
+            out.last_mut().expect("never empty").extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// What the server says about a tool counts; where it says nothing, its name.
+fn harmless(tool: &str, notes: Option<&Value>) -> bool {
+    let hint = |key: &str| notes.and_then(|n| n[key].as_bool());
+    match hint("readOnlyHint") {
+        Some(true) => true,
+        None if hint("destructiveHint").is_none() => {
+            let words = name_words(tool);
+            words.first().is_some_and(|w| LOOKS.contains(&w.as_str()))
+                && !words.iter().any(|w| CHANGES.contains(&w.as_str()))
+        }
+        _ => hint("destructiveHint") == Some(false) && hint("openWorldHint") == Some(false),
+    }
+}
+
+fn tool_hits(glob: &str, t: &Tool) -> bool {
+    let server = format!("mcp__{}", t.id);
+    files::fits(glob, &server) || files::fits(glob, &format!("{server}__{}", find::plain(t.tool, "_-")))
+}
+
+/// Claude Code takes a star in an allow rule only behind the name of a server, so one rule never opens all of them.
+fn grants(glob: &str, t: &Tool) -> bool {
+    let named = glob.split_once('*').is_none_or(|(head, _)| head.get(5..).is_some_and(|s| s.find("__") > Some(0)));
+    named && tool_hits(glob, t)
+}
+
+pub fn tool(rules: &Rules, yes: bool, t: &Tool) -> Gate {
+    let name = format!("{}.{}", t.server, t.tool);
+    let what = format!("the tool {name}");
+    if let Some(rule) = rules.deny_tools.iter().find(|r| tool_hits(&r.glob, t)) {
+        return Gate::Block { what, rule: rule.shown.clone(), from: rule.from.clone() };
+    }
+    if yes {
+        return Gate::Pass;
+    }
+    if let Some(rule) = rules.ask_tools.iter().find(|r| tool_hits(&r.glob, t)) {
+        return Gate::Ask { what, risk: None, mark: format!("{} in {}", rule.shown, rule.from) };
+    }
+    if t.listed || harmless(t.tool, t.notes) || t.granted.iter().any(|glob| grants(glob, t)) {
+        return Gate::Pass;
+    }
+    let mark =
+        format!("it may change something; the user allows it for good with: wisply config codemode_allow {name}");
+    Gate::Ask { what, risk: None, mark }
+}
+
 pub fn scan(rules: &Rules, yes: bool, source: &str, cwd: &Path, bash: bool) -> Gate {
     let bodies = SHELL.captures_iter(source).map(|c| HOLE.replace_all(&c[1], "x").into_owned()).chain(
         PLAIN.captures_iter(source).filter_map(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str().to_string())),
@@ -395,7 +519,7 @@ pub fn scan(rules: &Rules, yes: bool, source: &str, cwd: &Path, bash: bool) -> G
     }
     for c in FILE.captures_iter(source) {
         let op = if &c[1] == "read" { Op::Read } else { Op::Write };
-        let Some(path) = c.get(2).or_else(|| c.get(3)) else { continue };
+        let Some(path) = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4)) else { continue };
         let gate = file(rules, yes, op, &files::resolve(cwd, path.as_str()), cwd);
         if gate != Gate::Pass {
             return gate;

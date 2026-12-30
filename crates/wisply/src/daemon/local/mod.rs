@@ -16,11 +16,14 @@ pub use run::{ensure, flight, paused_by, release, start, status, stop_all, wipe}
 pub enum Kind {
     Llm,
     Asr,
+    /// Reads the notes for the search by meaning.
     Embed,
     Rerank,
+    /// Knows what buttons and links are for: a click whose words are not on the page.
+    Names,
 }
 
-pub const KINDS: [Kind; 4] = [Kind::Llm, Kind::Asr, Kind::Embed, Kind::Rerank];
+pub const KINDS: [Kind; 5] = [Kind::Llm, Kind::Asr, Kind::Embed, Kind::Rerank, Kind::Names];
 
 impl Kind {
     pub fn label(self) -> &'static str {
@@ -29,6 +32,7 @@ impl Kind {
             Kind::Asr => "asr",
             Kind::Embed => "embed",
             Kind::Rerank => "rerank",
+            Kind::Names => "names",
         }
     }
 
@@ -38,6 +42,7 @@ impl Kind {
             "asr" => Some(Kind::Asr),
             "embed" => Some(Kind::Embed),
             "rerank" => Some(Kind::Rerank),
+            "names" => Some(Kind::Names),
             _ => None,
         }
     }
@@ -78,7 +83,7 @@ impl Why {
 
 pub fn url_line(home: &Path, args: &[String]) -> (i32, String) {
     let Some(kind) = args.first().and_then(|a| Kind::parse(a)) else {
-        return (1, "local: say asr, llm, embed or rerank".to_string());
+        return (1, "local: say asr, llm, embed, names or rerank".to_string());
     };
     match args.get(1).map(String::as_str) {
         Some("stop") => release(home, kind),

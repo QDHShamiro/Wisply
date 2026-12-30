@@ -278,12 +278,19 @@ fn skill_rows(ctx: &Ctx, c: &Cli) -> Vec<Row> {
     rows
 }
 
+/// Only how it is set up: its settings, instruction files and skills.
+pub fn setup_rows(ctx: &Ctx, id: &str) -> Vec<Row> {
+    let Some(c) = cli(id) else { return Vec::new() };
+    let mut rows = config_rows(ctx, c);
+    rows.extend(doc_rows(ctx, c));
+    rows.extend(skill_rows(ctx, c));
+    rows
+}
+
 pub fn rows(ctx: &Ctx, id: &str) -> Vec<Row> {
     let Some(c) = cli(id) else { return Vec::new() };
     let mut rows = vec![install_row(ctx, c)];
-    rows.extend(config_rows(ctx, c));
-    rows.extend(doc_rows(ctx, c));
-    rows.extend(skill_rows(ctx, c));
+    rows.extend(setup_rows(ctx, id));
     if super::sessions::reads(id) {
         rows.extend(super::grade::rows(&super::sessions::weeks(ctx, id)));
     }

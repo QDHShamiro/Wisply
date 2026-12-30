@@ -47,7 +47,7 @@ mod tasks;
 #[cfg(windows)]
 mod term;
 mod transcript;
-mod usage;
+pub(super) mod usage;
 mod watch;
 mod web;
 mod work;

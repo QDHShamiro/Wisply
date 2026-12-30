@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use wisply_core::{entry_meta, local_to_utc, stamp_of};
+use wisply_core::{each_line, entry_meta, local_to_utc, stamp_of};
 
 use super::num::date_of;
 
@@ -124,37 +124,44 @@ fn size(content: &Value) -> i64 {
         .sum()
 }
 
-pub fn parse(text: &str) -> Vec<Req> {
-    let (mut reqs, mut index): (Vec<Req>, HashMap<String, usize>) = (Vec::new(), HashMap::new());
-    let (mut tools, mut effort, mut got): (HashMap<String, usize>, String, [i64; 3]) =
-        (HashMap::new(), String::new(), [0; 3]);
-    for line in text.lines() {
+/// What was read of one chat so far.
+#[derive(Default)]
+struct Chat {
+    reqs: Vec<Req>,
+    index: HashMap<String, usize>,
+    tools: HashMap<String, usize>,
+    effort: String,
+    got: [i64; 3],
+}
+
+impl Chat {
+    fn line(&mut self, line: &str) {
         if line.contains(r#""type":"api-request""#) {
             if let Some(m) = EFFORT.captures(line) {
-                effort = m[1].to_string();
+                self.effort = m[1].to_string();
             }
-            continue;
+            return;
         }
         let answer = line.contains(r#""type":"assistant""#) && line.contains(r#""usage""#);
         if !answer && !line.contains(r#""type":"user""#) && !line.contains(r#""type":"attachment""#) {
-            continue;
+            return;
         }
-        let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(e) = serde_json::from_str::<Value>(line) else { return };
         if e.get("isSidechain").is_some_and(super::super::routines::truthy) {
-            continue;
+            return;
         }
         let m = &e["message"];
         match e["type"].as_str() {
-            Some("attachment") => got[2] += size(&e["rendered"]),
+            Some("attachment") => self.got[2] += size(&e["rendered"]),
             Some("user") => {
                 let content = &m["content"];
                 let blocks = content.as_array().cloned().unwrap_or_else(|| vec![json!({"text": content})]);
                 for b in &blocks {
                     if b["type"] == "tool_result" {
-                        let slot = b["tool_use_id"].as_str().and_then(|id| tools.get(id)).copied().unwrap_or(2);
-                        got[slot] += size(&b["content"]);
+                        let slot = b["tool_use_id"].as_str().and_then(|id| self.tools.get(id)).copied().unwrap_or(2);
+                        self.got[slot] += size(&b["content"]);
                     } else {
-                        got[2] += size(&json!([b]));
+                        self.got[2] += size(&json!([b]));
                     }
                 }
             }
@@ -165,34 +172,53 @@ pub fn parse(text: &str) -> Vec<Req> {
                         Some("Read") => 1,
                         _ => 2,
                     };
-                    tools.insert(b["id"].as_str().unwrap_or("").to_string(), slot);
+                    self.tools.insert(b["id"].as_str().unwrap_or("").to_string(), slot);
                 }
                 let u = &m["usage"];
                 let n = |k: &str| u[k].as_i64().unwrap_or(0);
                 let key = m["id"].as_str().or_else(|| e["uuid"].as_str()).unwrap_or("").to_string();
-                let at = match index.get(&key) {
+                let at = match self.index.get(&key) {
                     Some(at) => *at,
                     None => {
                         let write = n("cache_creation_input_tokens");
                         let ctx = n("input_tokens") + write + n("cache_read_input_tokens");
                         if ctx == 0 {
-                            continue;
+                            return;
                         }
                         let t: String = e["timestamp"].as_str().unwrap_or("").chars().take(19).collect();
-                        reqs.push(Req { t, ctx, write, effort: effort.clone(), got, ..Req::default() });
-                        got = [0; 3];
-                        index.insert(key, reqs.len() - 1);
-                        reqs.len() - 1
+                        self.reqs.push(Req {
+                            t,
+                            ctx,
+                            write,
+                            effort: self.effort.clone(),
+                            got: self.got,
+                            ..Req::default()
+                        });
+                        self.got = [0; 3];
+                        self.index.insert(key, self.reqs.len() - 1);
+                        self.reqs.len() - 1
                     }
                 };
-                let r = &mut reqs[at];
+                let r = &mut self.reqs[at];
                 r.out = r.out.max(n("output_tokens"));
                 r.vis += visible(&m["content"]);
             }
             _ => {}
         }
     }
-    reqs
+}
+
+#[cfg(test)]
+pub fn parse(text: &str) -> Vec<Req> {
+    let mut chat = Chat::default();
+    text.lines().for_each(|l| chat.line(l));
+    chat.reqs
+}
+
+fn read(path: &Path) -> Option<Vec<Req>> {
+    let mut chat = Chat::default();
+    each_line(path, |l| chat.line(l)).ok()?;
+    Some(chat.reqs)
 }
 
 fn iso(secs: i64) -> String {
@@ -208,7 +234,7 @@ fn parse_all(paths: &[&Path], misses: &[usize]) -> Vec<(usize, Option<Vec<Req>>)
         for _ in 0..workers {
             s.spawn(|| {
                 while let Some(&at) = misses.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let reqs = fs::read(paths[at]).ok().map(|raw| parse(&String::from_utf8_lossy(&raw)));
+                    let reqs = read(paths[at]);
                     done.lock().unwrap_or_else(PoisonError::into_inner).push((at, reqs));
                 }
             });

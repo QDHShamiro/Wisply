@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
-use wisply_core::{QUIET, Row};
+use wisply_core::{Part, QUIET, Row};
 
 use super::ctx::{Contexts, Ctx, now};
 use super::{Daemon, Out, Pending, Req, Res, STOPPED, Work, config, panic_text, route, system, web};
@@ -205,6 +205,7 @@ fn finish(d: &Daemon, ctx: &mut Ctx, req: Req, name: &str, mut out: String, code
         id: &req.id,
         queued_ms: req.started.duration_since(req.recv).as_millis() as u64,
         stages: &stages,
+        part: if req.step { Part::Step } else { Part::Own },
     };
     if logged(name, &req.sid, code) {
         d.log.write(&row);

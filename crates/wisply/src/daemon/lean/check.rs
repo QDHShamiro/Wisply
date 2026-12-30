@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::model::{READ, Units, WRITE_1H, WRITE_5M, measured, percent};
+use super::model::{Units, WRITE_1H, WRITE_5M, measured, percent, read_x};
 use super::scan::{OTHER, Session};
 use super::{pct, plan, short, state};
 use crate::daemon::doctor::ai::{Env, skill_dirs, skill_sizes as skills, text_tokens as tokens};
@@ -90,7 +90,7 @@ fn carried(sessions: &[Session]) -> BTreeMap<&str, (u64, Units)> {
             for (name, chars) in &c.skills {
                 let slot = all.entry(name.as_str()).or_insert((0, [0.0; OTHER + 1]));
                 slot.0 += 1;
-                slot.1[c.family.min(OTHER)] += plan::tokens(*chars) as f64 * (write + READ * rest as f64);
+                slot.1[c.family.min(OTHER)] += plan::tokens(*chars) as f64 * (write + read_x(c.family) * rest as f64);
             }
         }
     }

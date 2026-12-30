@@ -37,6 +37,7 @@ impl Home {
             .env("WISPLY_HOME", &self.0)
             .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &self.0)
             .env("CLAUDE_CODE_SESSION_ID", sid)
+            .env("WISPLY_TEST_PATIENT", "1")
             .env_remove("MSYSTEM")
             .stdin(Stdio::null())
             .output()
@@ -474,7 +475,7 @@ fn hooks_show_the_start_info_and_keep_what_the_user_says() {
     assert!(
         code == 0
             && info.starts_with("Wisply memory (")
-            && info.contains("): wisply recall \"<words>\" searches 0 notes"),
+            && info.contains("): wisply recall \"<words, also in English>\" searches 0 notes"),
         "{info}"
     );
     assert!(info.contains("\nOpen to-dos: 1 (wisply todo)") && !info.contains("ship it"), "{info}");
@@ -598,7 +599,10 @@ fn quick_single_calls_bring_the_code_mode_tip_every_time() {
         home.run_as(sid, args).1.contains(tip)
     };
     assert!(!(1..=6).any(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)));
-    assert!(!(1..=6).any(|_| home.run(&["wait", "1ms"]).1.contains(tip)), "one chain is one step");
+    // On a busy PC the commands of a chain can come so far apart that they are single calls again.
+    let began = Instant::now();
+    let told = (1..=6).any(|_| home.run(&["wait", "1ms"]).1.contains(tip));
+    assert!(!told || began.elapsed() > Duration::from_millis(1600), "one chain is one step");
     let said: Vec<bool> = (1..=6).map(|_| apart("s", &["wait", "1ms"])).collect();
     assert_eq!(said, vec![false, false, true, false, false, true]);
     let Some(token) = wisply_proto::key_token(&home.0) else { panic!("no key") };

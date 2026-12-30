@@ -309,9 +309,7 @@ fn grab(src: &Source) -> Result<Got, Fail> {
         }
         Source::Web(url) => url,
     };
-    let failed = |e: String| {
-        Fail::hint(format!("read failed: {}", head(&e, 200)), format!("wisply open {url} (uses the real browser)"))
-    };
+    let failed = |e: String| Fail::hint(format!("read failed: {}", head(&e, 200)), way_on(url, &e));
     let agent = format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) wisply/{}", env!("CARGO_PKG_VERSION"));
     let mut res = AGENT
         .get(url.as_str())
@@ -325,6 +323,23 @@ fn grab(src: &Source) -> Result<Got, Fail> {
     let mut raw = Vec::new();
     res.body_mut().as_reader().take(limit).read_to_end(&mut raw).map_err(|e| failed(e.to_string()))?;
     Ok(Got { raw, ctype, place, local: false })
+}
+
+/// What helps after a failed read: the real browser, or a search when the page does not exist at all.
+fn way_on(url: &str, why: &str) -> String {
+    if !why.contains("status: 404") && !why.contains("status: 410") {
+        return format!("wisply open {url} (uses the real browser)");
+    }
+    let bare = bare(url);
+    let place = bare.split_once("://").map_or(bare.as_str(), |(_, rest)| rest);
+    let mut words: Vec<&str> = place
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 1 && !["www", "com", "org", "io", "html", "htm", "md"].contains(w))
+        .collect();
+    if words.len() > 6 {
+        words.drain(1..words.len() - 5);
+    }
+    format!("wisply research \"{}\" (this page does not exist, the search finds the right one)", words.join(" "))
 }
 
 fn bare(url: &str) -> String {
@@ -456,6 +471,15 @@ fn paragraphs(text: &str, f: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_page_leads_to_a_search_and_a_blocked_one_to_the_browser() {
+        let gone =
+            way_on("https://www.docs.rs/tokio/latest/tokio/net/tcp/struct.TcpStreams.html?x=1", "http status: 404");
+        assert!(gone.starts_with("wisply research \"docs tokio net tcp struct tcpstreams\""), "{gone}");
+        assert!(way_on("https://a.de/b", "http status: 410").starts_with("wisply research \"de\""));
+        assert_eq!(way_on("https://a.de/b", "http status: 403"), "wisply open https://a.de/b (uses the real browser)");
+    }
 
     #[test]
     fn markdown_loses_links_but_keeps_code() {

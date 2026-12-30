@@ -48,7 +48,7 @@ pub use list::{
 pub use pages::{WIKI_KINDS, render as render_page, safe_name, template, write_draft, write_session};
 pub use pins::PIN_MAX;
 pub use project::{know, project_of, root_of};
-pub use rank::{mentions, snippet, terms, words};
+pub use rank::{OWN_READER, lift, mentions, snippet, terms, words};
 pub use rows::{READ_AT_ONCE, raw_rows, rows, side_row};
 pub use sorting::{Doubt, Sorted, doubt, names_nothing, sort_drafts};
 pub use start::{Counts, DRAFTS_MAX, Session};

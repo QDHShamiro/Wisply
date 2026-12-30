@@ -14,7 +14,7 @@ pub const RULES: [&str; 3] = ["Bash(wisply *)", "Bash(rtk wisply *)", "mcp__plug
 pub const BLOCK: [&str; 6] = [
     "## Wisply",
     "- Browser/PC: the wisply skill (`wisply` command); Claude in Chrome only as a fallback.",
-    "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words>\"`; save learnings with `wisply remember`.",
+    "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words, also in English>\"`; save learnings with `wisply remember`.",
     "- Several steps: one `wisply codemode` script, not many single calls. First `wisply routines -f <word>`;",
     "  a fitting one runs with `wisply run <name> k=v`. A new one gets `--name <what-it-does>`, values `--arg k=v`.",
     "- Read a file before editing it. No polling in short loops; wait for the notification.",
@@ -24,6 +24,7 @@ pub const BLOCK: [&str; 6] = [
 const STEPS: std::ops::Range<usize> = 3..5;
 
 /// The one line older setups wrote; the block takes its place.
+const OLD_RECALL: &str = "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words>\"`; save learnings with `wisply remember`.";
 const OLD_LINE: &str = "- **Browser/PC:** use the wisply skill (`wisply` command) for all browser and desktop UI work; Claude in Chrome only as a fallback.";
 
 /// The user CLAUDE.md next to the settings file (honors CLAUDE_CONFIG_DIR).
@@ -110,8 +111,10 @@ fn block(short: bool) -> Vec<&'static str> {
     BLOCK.iter().enumerate().filter(|(i, _)| !short || !STEPS.contains(i)).map(|(_, l)| *l).collect()
 }
 
+/// Where the block stands, also with the line about recall as setup wrote it before.
 fn find(lines: &[&str], block: &[&str]) -> Option<usize> {
-    lines.windows(block.len()).position(|w| w.iter().map(|l| l.trim_end()).eq(block.iter().copied()))
+    let same = |l: &str, b: &str| l.trim_end() == b || (b == BLOCK[2] && l.trim_end() == OLD_RECALL);
+    lines.windows(block.len()).position(|w| w.iter().zip(block).all(|(l, b)| same(l, b)))
 }
 
 /// Puts the block at the end of the file, in place of the old one-line rule. A block setup wrote before is changed
@@ -120,8 +123,12 @@ pub fn add_block(file: &Path, short: bool) -> Result<bool, String> {
     let text = read(file)?;
     let (wanted, other) = (block(short), block(!short));
     let mut lines: Vec<&str> = text.lines().collect();
-    if let Some(at) = find(&lines, &other) {
-        lines.splice(at..at + other.len(), wanted);
+    for old in [&other, &wanted] {
+        let Some(at) = find(&lines, old) else { continue };
+        if lines[at..at + old.len()].iter().map(|l| l.trim_end()).eq(wanted.iter().copied()) {
+            return Ok(false);
+        }
+        lines.splice(at..at + old.len(), wanted.iter().copied());
         write(file, &lines, eol(&text))?;
         return Ok(true);
     }
@@ -259,6 +266,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), around(&short));
         assert!(add_block(&file, false).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), around(&full));
+        let before = |b: &str| around(b).replace(BLOCK[2], OLD_RECALL);
+        fs::write(&file, before(&full)).unwrap();
+        assert!(add_block(&file, false).unwrap() && !add_block(&file, false).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), around(&full), "the line about recall is brought up to date");
+        fs::write(&file, before(&full)).unwrap();
+        assert!(remove_block(&file).unwrap(), "and an old block can still be taken out");
         fs::write(&file, around(&short)).unwrap();
         assert!(remove_block(&file).unwrap() && !remove_block(&file).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "# Me\r\n- own wisply rule\r\n");

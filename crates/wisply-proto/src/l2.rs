@@ -3,6 +3,9 @@ pub struct Request<'a> {
     pub cwd: &'a str,
     pub sid: &'a str,
     pub secret: Option<&'a str>,
+    /// A script reads the answer, not the AI. A step with a secret goes without this mark: its answer is one line,
+    /// and a daemon that does not know the mark must still get the secret.
+    pub step: bool,
     pub argv: &'a [String],
 }
 
@@ -22,7 +25,7 @@ impl Request<'_> {
                 req.push('+');
                 req.push_str(&clean(s));
             }
-            None => req.push('-'),
+            None => req.push_str(if self.step { STEP } else { "-" }),
         }
         for a in self.argv {
             req.push('\0');
@@ -31,6 +34,8 @@ impl Request<'_> {
         req.into_bytes()
     }
 }
+
+const STEP: &str = "-s";
 
 fn clean(s: &str) -> String {
     s.replace('\0', "")
@@ -42,6 +47,7 @@ pub struct Incoming {
     pub cwd: String,
     pub sid: String,
     pub secret: Option<String>,
+    pub step: bool,
     pub argv: Vec<String>,
 }
 
@@ -61,6 +67,7 @@ impl Incoming {
             cwd: parts[1].into(),
             sid: sid.into(),
             secret: parts[2].strip_prefix('+').map(String::from),
+            step: parts[2] == STEP,
             argv: parts[3..].iter().map(|s| (*s).to_string()).collect(),
         })
     }
@@ -95,9 +102,9 @@ mod tests {
     #[test]
     fn request_matches_the_2x_fast_format() {
         let argv: Vec<String> = ["snap", "-f", "a b"].map(String::from).to_vec();
-        let req = Request { token: "ab", cwd: "C:/x", sid: "s\0id", secret: None, argv: &argv };
+        let req = Request { token: "ab", cwd: "C:/x", sid: "s\0id", secret: None, step: false, argv: &argv };
         assert_eq!(req.encode(), b"L2\0ab\0C:/x\0sid\0-\0snap\0-f\0a b".to_vec());
-        let req = Request { token: "ab", cwd: "", sid: "", secret: Some("k"), argv: &[] };
+        let req = Request { token: "ab", cwd: "", sid: "", secret: Some("k"), step: false, argv: &[] };
         assert_eq!(req.encode(), b"L2\0ab\0\0\0+k".to_vec());
     }
 
@@ -114,7 +121,7 @@ mod tests {
     #[test]
     fn incoming_reads_both_fast_formats_like_the_2x_daemon() {
         let argv: Vec<String> = ["recall", "a b", ""].map(String::from).to_vec();
-        let req = Request { token: "ab", cwd: "C:/x", sid: "s1", secret: Some("k"), argv: &argv };
+        let req = Request { token: "ab", cwd: "C:/x", sid: "s1", secret: Some("k"), step: false, argv: &argv };
         let got = Incoming::decode(&req.encode()).unwrap();
         assert_eq!((got.token.as_str(), got.cwd.as_str(), got.sid.as_str()), ("ab", "C:/x", "s1"));
         assert_eq!((got.secret.as_deref(), got.argv), (Some("k"), argv));
@@ -124,6 +131,18 @@ mod tests {
         assert!(Incoming::decode(b"L1\0ab\0x").is_none());
         assert!(Incoming::decode(b"{\"argv\":[]}").is_none());
         assert!(Incoming::decode(b"L2\0\xff\0\0\0-").is_none());
+    }
+
+    #[test]
+    fn a_step_of_a_script_is_marked_and_never_loses_its_secret() {
+        let argv = ["open".to_string()];
+        let sent = |secret, step| {
+            let raw = Request { token: "ab", cwd: "", sid: "s", secret, step, argv: &argv }.encode();
+            Incoming::decode(&raw).map(|m| (m.secret, m.step, m.argv.len()))
+        };
+        assert_eq!(sent(None, true), Some((None, true, 1)));
+        assert_eq!(sent(None, false), Some((None, false, 1)));
+        assert_eq!(sent(Some("k"), true), Some((Some("k".to_string()), false, 1)));
     }
 
     #[test]

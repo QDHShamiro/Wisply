@@ -80,7 +80,7 @@ fn call(home: &Path, argv: &[String], secret: Option<&str>) -> (i32, String) {
     let mut started = false;
     loop {
         let token = key_token(home).unwrap_or_default();
-        let req = Request { token: &token, cwd: "", sid: WINDOW_SID, secret, argv }.encode();
+        let req = Request { token: &token, cwd: "", sid: WINDOW_SID, secret, step: false, argv }.encode();
         match exchange_once(home, &req) {
             Ok(raw) if !raw.is_empty() => {
                 let r = Reply::decode(&raw);

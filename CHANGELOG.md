@@ -7,6 +7,130 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.3.0] - 2026-12-30
+
+### Added
+
+- The page Start shows from 0 to 100 how well everything is set up, and one button repairs the rest. Wisply looks once
+  a day while you are away: at itself, your AI apps, their settings and skills, slow hooks, tokens, model and effort,
+  and the disk. What is safe and can be undone it repairs at once; before it deletes, loads something big or changes
+  how an AI works it asks. What you leave as it is costs no points. In the shell: `wisply doctor score`, `config
+  setup_check off` turns the daily look off.
+- Your AI no longer forgets the tests: with a file it hears which test belongs to it, and it is sent back when that
+  test did not run after a change. In six small tasks with tests Haiku was right 18 of 18 times, without this 11 of 18
+  times, in about the same time. `config test_hint off` turns that off.
+- Your AI learns from its mistakes: the Intelligence page lists the most frequent ones of the last 7 days, and at the
+  start of each session your AI is told what to do instead. `config coach off` turns that off.
+- `wisply lean effort` knows which effort fits which model, measured with 8 programming tasks: Opus on low solves the
+  same tasks as on xhigh in half the time for a good third of the cost, Sonnet is as good on medium as on high, and
+  Haiku needs medium to be reliable. It only suggests what fits, and nothing you took back. `wisply lean spent` says
+  so too when Opus and Sonnet on xhigh or max make up a tenth of your cost or more; before it called xhigh right for
+  routine work. And it no longer takes the `effortLevel` for all models as the setting of Opus, Sonnet and Haiku 5.5
+  or newer: Claude Code reads theirs only below `modelSettings`.
+- `wisply config no_playwright on` keeps your AI from Playwright, Puppeteer and Selenium, in commands, files and
+  scripts, and tells it how Wisply does the same. Off unless you switch it on. Wisply looks before each command
+  anyway, so this needs no hook of your own, which would start one more program every time.
+- The Tokens page shows only what counts: how many tokens your Claude chats used and how many Wisply saved, in one
+  bar, in dollars at API prices, by what saved them and per day. Everything else is in "Details" at the end.
+- The Intelligence page starts with the comparison: the same tasks with and without Wisply, checked by the computer.
+  It adds up all comparisons, and it also says where Wisply is slower.
+- What you name is looked up before your AI starts: every line with a name from the code, the lines that matter in a
+  long log, what is in the columns of a table, the text of a short source file you ask about. Without a name it is the
+  places in the code that fit. It takes no AI and at most 0.4 seconds. For names and places it needs a project folder
+  or an earlier `wisply code` in the session. `config code_hint off` turns that off.
+- Scripts can call the tools of your other MCP servers: `await mcp.server.tool({...})` in `wisply codemode`, for the
+  servers set up in Claude Code, Codex, Gemini and Cursor. A long answer stays in the script, your AI gets only the
+  result, and it reads what a tool can do only when it needs it. Tools that only read run at once, others ask first;
+  `config codemode_allow server.tool` allows one for good.
+- A script can run a saved one: `await run.prStatus({pr: 101})` gives its result. Before, that was refused, and your
+  AI had to write the same steps again.
+- `page(".price")` gives a script the texts of the open page as a list, `until("Thank you")` waits for a text, without
+  fixed pauses.
+- `config codemode_private on`: your AI reads `[EMAIL_1]` and `[PHONE_1]` instead of the addresses and numbers a
+  script returns, the script itself works with the real ones. It is off by default.
+
+### Changed
+
+- A click by meaning ("herunterladen" for "Download") happens more than four times as often by itself. Wisply now
+  knows what about 200 kinds of buttons are for, in English, German and about 110 more languages, and has a small
+  model of its own, trained on exactly that. In 1,148 tries on 48 pages 231 instead of 52 right clicks, 4 instead of 3
+  wrong ones, and 8 as before where the page did not have what was asked for. On 67 more pages that neither the
+  training nor the choice of the limits used: 343 right and 4 wrong clicks in 1,578 tries.
+- The search by meaning in your memory runs with a new, much smaller model: 137 instead of 639 MB to load, about 130
+  instead of 370 MB of memory, and a question takes less than 30 instead of about 240 ms. It works on the processor,
+  so the graphics card stays free. Clicks get a small model of their own, just as big, which starts with the first
+  page and ends when nobody needs it. In 1,974 questions nobody tuned it on, the note that was meant is among the
+  first three for 87.1 instead of 85.6 of 100. Who had the old model gets the new one by itself, the old file goes,
+  and all notes are read once more in the background.
+- Wisply does less in the background. A changed note costs only its own few KB, before all notes were read again
+  (about 60 MB). After a pause of a session only the end of its chat file is looked at, before it was the whole file,
+  which can be over 1 GB. The memory is read about four times faster, with hardly any reads of its file. While a game
+  runs, Wisply asks once for the power plan and no longer starts two programs every 5 seconds for it. What is left of
+  an API credit is counted every ten minutes for the status line, before every 90 seconds. While no background session
+  works, Claude Code is started every 15 minutes to ask for the list, before every three.
+- The page Changelog shows every version in a few short lines, a click opens the full text. News leads there too.
+- The weekly score is made of three things: mistakes, repeated mistakes, and how often you had to stop your AI. Tokens
+  per step and looks into the memory are out, they say nothing about how well it worked.
+- The weekly score and the collected knowledge stand side by side in the same size, the other charts are in "Details".
+- Numbers that are not measured exactly say "ca.", also the days from before this version that nobody can count again.
+- Everything is counted in the background from files on this PC, without tokens.
+- Every script that worked is saved, also one with a single step, and named after its first line (`// what it does`).
+  Another script for the same request gets its own name; before, it could take the place of the first one.
+- A second Wisply with its own folder (`WISPLY_HOME`, for one project or a test) ends when nobody used it for two
+  hours, and the next command starts it again. Before it ran on until the PC was shut down. One that serves the phone,
+  a calendar, a reminder or a fallback stays on.
+- Your AI is told to search the memory in both languages at once, and the memory knows over 2,300 more groups of
+  German and English words that mean the same.
+- `wisply recall 12345 12399 12401` opens all these notes in one go. Before it said that it remembers nothing.
+- `wisply scout`: a question that asks for several things gets a place in the code for each of them. If the check
+  misses one, the same small helper looks again with all it has seen, before a stronger one started over from nothing.
+- When Wisply is not sure which button you mean, it names those that come close, about 10 instead of 3. The right one
+  is among them in 97 of 100 tries, before in 74, so your AI has to read the whole page less often.
+
+### Fixed
+
+- Dollars follow the current API prices of every Claude model, also Fable, the higher price of the one-hour cache and
+  that of Haiku for more than 100,000 tokens at once. Before, Opus and Sonnet were too expensive and a read from the
+  cache cost twice as much as it does. The monthly API credit is counted with the same prices, so it lasts as long as
+  it should.
+- PC: a full disk or processor brought a new message for every program, on a busy evening over 100, also while a game
+  runs. Now each kind of trouble brings one message per 30 minutes, and `wisply pc log` still names every program.
+- A long chat is summed up at the right point by itself: setup and the daily check set it to 250,000 tokens at first,
+  later to what your own chats show to be cheapest. A limit you chose stays until you say yes, and
+  `wisply lean undo compact` takes it back for good.
+- Several commands in one line of the MCP tool are cut apart when `scout` or `forge` is one of them; before, the rest
+  of the line became part of the question.
+- Words agents typed and got "unknown command" for name the right one: `sessions`, `servers`, `errors`, `health`,
+  `use`, `send` and nine more, and `plan-usage` and `budget` show how full the plan is.
+- A script that starts as for Node or a web page (`require`, `import`, `process`, `fetch`, `document`) is told how the
+  same goes in `wisply codemode`.
+- `click "text=Save"` clicks Save, `viewport 390 844` and `390,844` are read, an address into which Git Bash put its
+  own folder is put right, and `read` alone is the text of the open page while the session works in a tab.
+- `read` on a page that does not exist suggests a search for the right one, no longer the browser, where it is missing
+  too.
+- A skill or connector you added only lately no longer counts as "not used for 14 days". It keeps its description
+  until it has been in the list for ten sessions over five days, as tools and helpers already did.
+- Intelligence: a search without a hit counted as a mistake, and so did a call that was only cancelled or that Claude
+  Code held back to ask you first. Now only real mistakes count, and every week whose chats are still there is counted
+  again.
+- Intelligence: the weekly score compares every week with the same seven days before it, so a week that just began no
+  longer looks better than it is.
+- Tokens: text that only a script read counted as if your AI had read it.
+- Tokens: an answer that stands in two copies of a chat counted twice, and what your chats used in the first hours
+  after midnight counted for the day before.
+- A saved script is no longer called unreliable, and so no longer offered, because the browser or Wisply itself was
+  away.
+- The script that waits for the checks of a pull request says "open" when they still run at the end of its time, and
+  no longer fails.
+- The advice when a long chat should be summed up now counts that your AI reads much of its code again after every
+  summary. Before, it left that out and never named a higher limit. It also says when a higher limit costs the same
+  and needs fewer summaries. `wisply tokens claude` names 250,000 tokens instead of 400,000.
+
+### Performance
+
+- `wisply tokens claude` reads your chats line by line. Before, it loaded every new or changed chat whole and many at
+  once, which could fill the memory of the PC: a long chat has more than a gigabyte.
+
 ## [7.2.2] - 2026-12-29
 
 ### Added

@@ -21,7 +21,7 @@ const DESCRIPTION: &str = concat!(
     "watch <video url|file|e40> | reply \"@Name\" \"hi\" --wait | inbox \"@Name\" | listen (sound) | keys. ",
     "Refs: e web, d app, o screen text, w window, t tab. -f after an action shows its result. ",
     "Ask the user by phone ring and get the answer: call ask \"<question>\" --choices yes,no --wait 90 (blocks, prints the answer). Repeated task: run <name or words>. Memory: recall \"words\" | recall group:<name> \"words\" (one group only, fewer tokens) | remember \"fact\" --group <name> | todo add \"task\". More: help. ",
-    "Many steps at once (code mode): code = JavaScript with await wisply`snap -f x`, $`git status`, read/write/edit/glob ",
+    "Many steps at once (code mode): code = JavaScript with await wisply`snap -f x`, $`git status`, read/write/edit/glob, page(css), run.<saved script>({k: v}) ",
     "and Promise.all; only the result comes back (help codemode)"
 );
 const INSTRUCTIONS: &str = concat!(
@@ -340,7 +340,7 @@ fn call_daemon(argv: &[String], secret: Option<&str>) -> Value {
     };
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let sid = env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let req = Request { token: &token, cwd: &cwd, sid: &sid, secret, argv }.encode();
+    let req = Request { token: &token, cwd: &cwd, sid: &sid, secret, step: false, argv }.encode();
     let wait = Duration::try_from_secs_f64(CLIENT_TIMEOUT_S.max(wait_seconds(argv) + 30.0)).unwrap_or(Duration::MAX);
     let (tx, rx) = mpsc::channel();
     let at = home.clone();

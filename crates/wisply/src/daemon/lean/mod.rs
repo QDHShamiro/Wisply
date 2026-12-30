@@ -11,7 +11,7 @@ mod state;
 mod tools;
 mod tune;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
@@ -32,6 +32,7 @@ const ALL: &str = "all";
 const SETTINGS: [&str; 8] =
     [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY, tune::EFFORT, tune::COMPACT, tune::CACHE];
 const IDLE: [&str; 5] = [plan::SKILLS, plan::CONNECTORS, tools::TOOLS, helpers::HELPERS, MEMORY];
+pub(crate) const IDLE_ALL: &str = "idle";
 const WEEK: u64 = 7 * DAY;
 const MAX_NAMES: usize = 12;
 const USAGE: &str = "usage: wisply lean [status] | apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all>... | undo [group...|all] | spent [days] | report | check | measure";
@@ -193,6 +194,49 @@ pub(crate) struct Advice {
     pub fix: String,
 }
 
+/// One group of `wisply lean` as the setup check reads it.
+pub(crate) struct Open {
+    pub group: &'static str,
+    pub lines: Vec<String>,
+    /// How many settings it would change.
+    pub changes: usize,
+    /// Why the first of them is worth it.
+    pub why: Option<String>,
+    /// It only takes out what nobody used, so nobody has to be asked.
+    pub idle: bool,
+    /// Nobody chose this setting, so Wisply may set it by itself. It can be taken back.
+    pub free: bool,
+}
+
+/// All groups, and the texts that are too long. With too few Claude Code sessions there are no texts, and the only group
+/// is the window for long chats while nothing sets it.
+pub(crate) fn open(home: &Path) -> Result<(Vec<Open>, Option<Vec<String>>), String> {
+    let seen = Seen::look(home)?;
+    // Without Claude Code there is nothing to set, and no folder may appear for it.
+    Ok(if seen.env.claude.is_dir() { opened(home, &seen) } else { (Vec::new(), None) })
+}
+
+fn opened(home: &Path, seen: &Seen) -> (Vec<Open>, Option<Vec<String>>) {
+    let facts = seen.facts();
+    let state = State::load(home);
+    // What the user took back with `lean undo` is wanted that way.
+    let left = |g: &Group| if state.declined.iter().any(|d| d == g.name) { 0 } else { g.changes.len() };
+    let free = !tune::window_is_theirs(&facts, &state.applied);
+    let of = |g: Group| Open {
+        group: g.name,
+        idle: IDLE.contains(&g.name),
+        free: g.name == tune::COMPACT && free,
+        changes: left(&g),
+        why: g.changes.into_iter().next().map(|c| c.why),
+        lines: g.lines,
+    };
+    if !facts.enough {
+        return (Some(of(tune::compact(&facts))).filter(|g| g.changes > 0).into_iter().collect(), None);
+    }
+    let long = check::findings(&seen.env, &seen.sessions, &seen.settings).into_iter().filter(|f| !f.ok);
+    (groups(&facts).into_iter().map(of).collect(), Some(long.map(|f| f.text).collect()))
+}
+
 /// The findings of `wisply lean` for `wisply doctor ai`, so both name the same numbers.
 pub(crate) fn advice(env: Env, home: &Path) -> Vec<Advice> {
     let seen = match Seen::of(env, home) {
@@ -252,6 +296,7 @@ fn apply(home: &Path, seen: &Seen, wanted: &[String]) -> Result<Vec<String>, Str
     let changes: Vec<Change> = groups(&f).into_iter().filter(|g| picked(g.name)).flat_map(|g| g.changes).collect();
     let mut state = State::load(home);
     let fresh = !state.touched();
+    state.declined.retain(|g| !picked(g));
     let mut out = state::apply(&seen.file, &changes, &mut state, seen.now)?;
     let wrote = !out.is_empty();
     if !wrote && SETTINGS.iter().any(|g| picked(g)) {
@@ -275,7 +320,7 @@ fn apply(home: &Path, seen: &Seen, wanted: &[String]) -> Result<Vec<String>, Str
 }
 
 /// How many idle skills, connectors, tools and helpers setup took out of every request, by group. Nothing that was used in the
-/// last 14 days is touched; effort and compact size stay the user's choice.
+/// last 14 days is touched; the effort stays the user's choice.
 pub(crate) fn save_idle(home: &Path) -> Result<Vec<(&'static str, usize)>, String> {
     idle_of(home, &Seen::look(home)?)
 }
@@ -286,13 +331,30 @@ fn idle_of(home: &Path, seen: &Seen) -> Result<Vec<(&'static str, usize)>, Strin
     }
     let count = |state: &State, group: &str| state.applied.iter().filter(|a| a.group == group).count();
     let before = State::load(home);
-    apply(home, seen, &IDLE.map(str::to_string))?;
+    let wanted: Vec<String> =
+        IDLE.iter().filter(|g| !before.declined.iter().any(|d| d == *g)).map(|g| (*g).to_string()).collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    apply(home, seen, &wanted)?;
     let after = State::load(home);
     Ok(IDLE
         .into_iter()
         .map(|group| (group, count(&after, group).saturating_sub(count(&before, group))))
         .filter(|(_, n)| *n > 0)
         .collect())
+}
+
+/// Applies one group after the user's yes; without a gain left it says so.
+pub(crate) fn apply_group(home: &Path, group: &str) -> Result<Vec<String>, String> {
+    apply(home, &Seen::look(home)?, &[group.to_string()])
+}
+
+/// Takes one group back, or with `idle` everything `save_idle` took out.
+pub(crate) fn undo_group(home: &Path, group: &str) -> Result<Vec<String>, String> {
+    let one = [group.to_string()];
+    let groups = if group == IDLE_ALL { IDLE.map(str::to_string).to_vec() } else { one.to_vec() };
+    undo(home, &groups)
 }
 
 /// What lean remembers for its undo; setup copies it with the settings it belongs to.
@@ -309,6 +371,13 @@ fn undo(home: &Path, wanted: &[String]) -> Result<Vec<String>, String> {
     let settings: Vec<String> = wanted.iter().filter(|w| !everything && *w != TEXTS).cloned().collect();
     let mut out = Vec::new();
     if everything || !settings.is_empty() {
+        let back: Vec<String> = state.applied.iter().map(|a| a.group.clone()).collect();
+        let back = back.into_iter().filter(|g| everything || settings.contains(g));
+        for group in back.collect::<BTreeSet<_>>() {
+            if !state.declined.contains(&group) {
+                state.declined.push(group);
+            }
+        }
         out.extend(state::undo(&mut state, &settings)?);
         state.save(home)?;
     }
@@ -320,7 +389,7 @@ fn undo(home: &Path, wanted: &[String]) -> Result<Vec<String>, String> {
         return Ok(vec!["nothing to undo".to_string()]);
     }
     if state.applied.is_empty() && state.texts.is_none() {
-        state = State::default();
+        state = State { declined: state.declined, ..State::default() };
     }
     state.save(home)?;
     Ok(out)
@@ -484,14 +553,18 @@ mod tests {
         assert_eq!(apply(&home, &seen, &words(&["skills"])).unwrap(), ["nothing to change in the picked groups"]);
         let all = apply(&home, &seen, &words(&["all"])).unwrap();
         assert_eq!(all[0], "set disableClaudeAiConnectors = true (no claude.ai connector used for 14 days)");
-        let shown = status(&reread(seen), &State::load(&home));
+        let seen = reread(seen);
+        let shown = status(&seen, &State::load(&home));
         assert!(shown.contains(&"applied by lean: cache 1, connectors 1, skills 2".to_string()), "{shown:?}");
         assert_eq!(undo(&home, &words(&["connectors"])).unwrap(), ["removed disableClaudeAiConnectors"]);
         assert!(State::load(&home).touched());
         assert_eq!(undo(&home, &words(&["all"])).unwrap().len(), 3);
         assert_eq!(fs::read_to_string(root.join("claude").join("settings.json")).unwrap(), original);
-        assert_eq!(State::load(&home), State::default());
+        let left = State::load(&home);
+        assert!(!left.touched());
+        assert_eq!(left.declined, ["connectors", "cache", "skills"], "what was taken back is not done again by itself");
         assert_eq!(undo(&home, &[]).unwrap(), ["nothing to undo"]);
+        assert!(idle_of(&home, &reread(seen)).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -505,6 +578,22 @@ mod tests {
         assert!(idle_of(&home, &seen).unwrap().is_empty());
         let empty = Seen { sessions: Vec::new(), ..seen };
         assert!(idle_of(&home, &empty).unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_user_gets_a_window_by_itself_and_what_they_take_back_stays_away() {
+        let (root, seen) = seen("start", "{}");
+        let (home, seen) = (root.join("home"), Seen { sessions: Vec::new(), ..seen });
+        let (open, texts) = opened(&home, &seen);
+        assert_eq!((open.len(), open[0].group, open[0].changes, open[0].free), (1, tune::COMPACT, 1, true));
+        assert!(texts.is_none(), "too few chats to judge the texts");
+        apply(&home, &seen, &words(&["compact"])).unwrap();
+        let seen = reread(seen);
+        assert_eq!(seen.settings["autoCompactWindow"], 250_000);
+        assert!(opened(&home, &seen).0.is_empty());
+        assert_eq!(undo(&home, &words(&["compact"])).unwrap(), ["removed autoCompactWindow"]);
+        assert!(opened(&home, &reread(seen)).0.is_empty(), "taken back, so it is wanted that way");
         let _ = fs::remove_dir_all(root);
     }
 

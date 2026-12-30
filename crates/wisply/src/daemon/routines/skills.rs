@@ -376,6 +376,9 @@ pub fn ran(home: &Path, mut r: Value, body: &Value) -> String {
         let typed = usage_of(&r).chars().count() / 4 + 1;
         store::record(home, &mut r, ok, body["ms"].as_f64().unwrap_or(0.0), typed, (!ok).then(|| err.clone()));
     }
+    if !ok && store::away(&err) {
+        return store::away_note(&format!("skill {name}"));
+    }
     let l = &mut r["learn"];
     if ok && body["checked"] == true {
         l["practice"]["ok"] = json!(count(&l["practice"]["ok"]) + count(&body["rounds"]).max(1));

@@ -74,6 +74,20 @@ Gemini and Cursor, and the four risk classes: a risky step stops the script befo
 the same code with `--yes`. Deleting inside the project is fine. It is on by default; `wisply config codemode off`
 turns it off. `wisply codemode help` lists every call.
 
+A script also calls the tools of the MCP servers you have set up in Claude Code, Codex, Gemini or Cursor. Their long
+answers stay in the script, and the AI reads what a tool can do only when it needs that tool:
+
+```js
+const open = (await mcp.tracker.list_issues({ state: "open" })).filter((i) => i.labels.includes("bug"));
+for (const i of open) await mcp.notes.add_line({ page: "Bugs", text: `${i.id} ${i.title}` });
+`${open.length} bugs noted`
+```
+
+What only reads runs at once. A tool that changes something asks you first, unless you allowed it in Claude Code or with
+`wisply config codemode_allow notes.add_line` (also `notes`, `notes.get*`, several with a comma). Servers that need a
+sign-in in the browser cannot be reached from a script. With `wisply config codemode_private on` the AI reads
+`[EMAIL_1]` and `[PHONE_1]` instead of the real values, and the script still works with the real ones.
+
 A script that worked and made at least two calls is kept as a routine on this computer, once per script. The AI
 names it after what it does with `--name pr-status` (MCP `name`); the same name again saves a new version, and a named
 script stays until you remove it. Without a name the name comes from the request, and a script for the same task with

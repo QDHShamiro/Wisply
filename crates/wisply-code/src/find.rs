@@ -25,6 +25,8 @@ const W_BAG: f32 = 0.5;
 /// The path of a file and the comment at its top weigh this much against one name in it.
 const W_TOP: f32 = 3.0;
 const K: f32 = 1.2;
+/// What a word is worth that the name, its comment or its path holds; one of the body alone stays below it.
+pub(super) const SAID: f32 = W_DOC / (W_DOC + K);
 /// How much a long file has to say more often what a short one says once.
 const LONG_FILE: f32 = 0.6;
 /// The best file lifts its names by this much.
@@ -69,8 +71,8 @@ const TEST_MODULES: &[&str] = &["test", "tests"];
 type Postings = HashMap<String, Vec<(u32, f32)>>;
 type Terms = HashMap<String, f32>;
 
-struct Doc {
-    sym: Sym,
+pub(super) struct Doc {
+    pub(super) sym: Sym,
     file: u32,
     scale: f32,
 }
@@ -101,8 +103,8 @@ impl Ways {
 }
 
 pub struct Lex {
-    docs: Vec<Doc>,
-    names: Postings,
+    pub(super) docs: Vec<Doc>,
+    pub(super) names: Postings,
     files: Postings,
     file_count: usize,
     vocab: Vec<String>,

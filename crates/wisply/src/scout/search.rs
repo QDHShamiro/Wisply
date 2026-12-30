@@ -3,7 +3,6 @@
 //! the helper needs no tools: it reads, names what else it wants to see, and answers.
 
 pub mod block;
-mod brief;
 mod called;
 mod calls;
 mod intro;
@@ -25,7 +24,6 @@ use std::time::{Duration, Instant};
 use regex::{Regex, RegexBuilder};
 
 use block::Span;
-pub use brief::by_name;
 pub use calls::Line;
 
 /// Code, and the files a program is set up with.

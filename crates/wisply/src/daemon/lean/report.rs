@@ -7,6 +7,8 @@ use super::short;
 pub const MIN_SESSIONS: usize = 20;
 const PER: f64 = 1_000_000.0;
 const LABEL: usize = 12;
+/// Raise when `model::cost_of` counts another way: what was kept before is then no measure for what comes after.
+const WEIGHTS: u64 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape {
@@ -30,16 +32,17 @@ pub fn shape(sessions: &[Session], since: u64) -> Shape {
 
 pub fn baseline(sessions: &[Session], now: u64) -> Value {
     let one = shape(sessions, 0);
-    json!({"at": now, "sessions": one.sessions, "start_load": one.start_load, "reqs": one.reqs, "units": one.units})
+    json!({"at": now, "weights": WEIGHTS, "sessions": one.sessions, "start_load": one.start_load, "reqs": one.reqs, "units": one.units})
 }
 
 fn read(v: &Value) -> Option<(u64, Shape)> {
     let list = |key: &str| v.get(key).and_then(Value::as_array).filter(|l| l.len() == OTHER + 1);
     let (reqs, units) = (list("reqs")?, list("units")?);
+    let same = v.get("weights").and_then(Value::as_u64) == Some(WEIGHTS);
     let one = Shape {
         sessions: usize::try_from(v.get("sessions")?.as_u64()?).ok()?,
         start_load: v.get("start_load")?.as_u64()?,
-        reqs: std::array::from_fn(|i| reqs[i].as_u64().unwrap_or(0)),
+        reqs: std::array::from_fn(|i| reqs[i].as_u64().filter(|_| same).unwrap_or(0)),
         units: std::array::from_fn(|i| units[i].as_f64().unwrap_or(0.0)),
     };
     Some((v.get("at")?.as_u64()?, one))
@@ -142,22 +145,26 @@ mod tests {
         assert_eq!(early, ["lean report: too early, 5 sessions since lean was applied 3 days ago and it needs 20"]);
         assert_eq!(headline(&all, &stored), None);
         all.extend(sessions(20, 30_000, 26_000, 0));
-        all.extend(sessions(2, 40_000, 26_000, 3));
+        all.extend(sessions(2, 40_000, 26_000, OTHER));
         let report = lines(&all, &stored, 10_000 + 8 * DAY);
         assert_eq!(report[0], "lean report: applied 8 days ago, 27 sessions since");
         assert_eq!(report[1], "start load  28k -> 26k tokens in the first request (-7 %)");
-        assert_eq!(report[2], "opus        $0.1520 -> $0.1415 per request (-7 %)");
+        assert_eq!(report[2], "opus        $0.1188 -> $0.1106 per request (-7 %)");
         assert_eq!(report.len(), 4);
         assert_eq!(headline(&all, &stored).unwrap(), "start load 28k -> 26k tokens (-7 %) since lean");
     }
 
     #[test]
     fn a_model_without_a_price_is_shown_in_tokens() {
-        let old = sessions(30, 1_000, 28_000, 3);
+        let old = sessions(30, 1_000, 28_000, OTHER);
         let stored = baseline(&old, 10_000);
         let mut all = old;
-        all.extend(sessions(25, 20_000, 14_000, 3));
+        all.extend(sessions(25, 20_000, 14_000, OTHER));
+        let mut older = stored.clone();
+        older.as_object_mut().unwrap().remove("weights");
+        let kept = lines(&all, &older, 10_000 + DAY);
+        assert!(!kept[2].contains("->"), "costs counted another way are not compared: {kept:?}");
         let report = lines(&all, &stored, 10_000 + DAY);
-        assert_eq!(report[2], "fable       30k -> 16k weighted tokens per request (-48 %) (no list price)");
+        assert_eq!(report[2], "other       30k -> 16k weighted tokens per request (-48 %) (no list price)");
     }
 }

@@ -163,7 +163,10 @@ mod tests {
             }
             String::from_utf8_lossy(&all).to_string()
         });
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        let t0 = std::time::Instant::now();
+        while !reader.is_finished() && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         pty.resize((100, 30));
         drop(pty);
         let said = reader.join().unwrap();

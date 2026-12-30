@@ -68,6 +68,10 @@ pub fn add(home: &Path, at: f64, say: &str, what: &str) -> Result<u64, Fail> {
     Ok(id)
 }
 
+pub fn any(home: &Path) -> bool {
+    !load(home).is_empty()
+}
+
 pub fn list(home: &Path) -> String {
     let jobs = load(home);
     if jobs.is_empty() {

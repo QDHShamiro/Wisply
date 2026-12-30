@@ -38,6 +38,7 @@ mod readstate;
 mod readview;
 mod review;
 mod risk;
+mod rivals;
 mod scout;
 mod search;
 mod setup;
@@ -47,6 +48,7 @@ mod startrules;
 mod statusline;
 #[cfg(windows)]
 mod testapp;
+mod testhint;
 mod update;
 mod v2;
 #[cfg(windows)]

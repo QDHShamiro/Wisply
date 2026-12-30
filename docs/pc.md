@@ -17,7 +17,7 @@ pc 72/100 · RAM 87 % (brave 6.1 GB) · C: 18 GB free · 6 autostarts · ping 1.
   it did, `pc config` shows the settings.
 - The daemon looks every 5 seconds in the background (about 0.3 % of one CPU core and 10 MB of RAM, measured). It warns, with a system
   notification, when RAM is above 85 %, a program grows fast, CPU stays above 80 % for 30 s or the disk stays busy for
-  30 s, and it names the program. The same warning comes once per 30 minutes at most and never brings a window to the
+  30 s, and it names the program. The same kind of warning comes once per 30 minutes at most and never brings a window to the
   front. The status line gets a short `pc 72 RAM 87 %` field (`wisply statusline set pc off` hides it).
 - New users: it shows and warns, it does not act. `wisply pc on` lets it act by itself: lower priorities, give memory
   back, clean temp files and run the game mode. Closing programs, switching autostarts off and deleting outside temp

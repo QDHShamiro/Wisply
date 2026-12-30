@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
 use rusqlite::Connection;
 
-use super::expand::{near, parts, stem_word, variants};
+use super::expand::{near, parts, stem_word, variants, wide};
 use super::text::stop_word;
 
 const BODY_TERMS: usize = 220;
@@ -14,7 +14,10 @@ const TITLE_W: f32 = 3.0;
 const BODY_W: f32 = 0.5;
 const BODY_CAP: u8 = 4;
 const K1: f32 = 1.2;
-const B: f32 = 0.5;
+const B: f32 = 0.85;
+const WIDE_W: f32 = 0.85;
+/// So many notes at most have a word that is also looked up in the wide list.
+const RARE: usize = 3;
 const VARIANT_W: f32 = 0.85;
 const PART_W: f32 = 0.7;
 const PREFIX_W: f32 = 0.6;
@@ -23,7 +26,7 @@ const PREFIX_FROM: usize = 5;
 const PREFIX_MAX: usize = 6;
 const FUZZY_MAX: usize = 3;
 const REBUILD_DEAD: f32 = 0.25;
-const BODY_COVER: f32 = 0.6;
+const BODY_COVER: f32 = 0.75;
 
 /// One note a word is in: the note's place, whether its title has the word and how often its text does (up to
 /// `BODY_CAP`), in 28, 1 and 3 bits. There are millions of these.
@@ -260,7 +263,15 @@ impl NoteIndex {
                 for v in variants(t) {
                     add(v, VARIANT_W);
                 }
+                // Everyday words from the wide list only where the notes hardly have the word itself.
+                let rare = |word: &str| self.post.get(word).map_or(0, |list| list.len()) <= RARE;
+                if rare(&key) {
+                    wide(t).into_iter().for_each(|v| add(v, WIDE_W));
+                }
                 for p in parts(t) {
+                    if rare(&stem_word(&p)) {
+                        wide(&p).into_iter().for_each(|v| add(v, PART_W * WIDE_W));
+                    }
                     add(&p, PART_W);
                     for v in variants(&p) {
                         add(v, PART_W * VARIANT_W);

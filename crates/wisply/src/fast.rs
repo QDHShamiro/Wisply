@@ -43,8 +43,12 @@ mod reads;
 mod readstate;
 #[path = "readview.rs"]
 mod readview;
+#[path = "rivals.rs"]
+mod rivals;
 #[path = "startrules.rs"]
 mod startrules;
+#[path = "testhint.rs"]
+mod testhint;
 #[path = "waits.rs"]
 mod waits;
 #[allow(dead_code)] // wisply-full runs the tests, the hook only marks and starts them
@@ -335,7 +339,8 @@ fn send(home: &Path, raw: &[String], args: &[String]) -> ExitCode {
         return if silent { ExitCode::SUCCESS } else { full(raw, pass, limit) };
     };
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = Request { token: &token, cwd: &cwd, sid: &sid, secret: None, argv: &argv }.encode();
+    let step = env::var_os(wisply_proto::IN_SCRIPT).is_some();
+    let req = Request { token: &token, cwd: &cwd, sid: &sid, secret: None, step, argv: &argv }.encode();
     let home_owned = home.to_path_buf();
     let idle_owned = idle.map(str::to_string);
     let busy_until = limit.map_or(started + BUSY_LIMIT, |at| at.min(started + BUSY_LIMIT));
@@ -382,7 +387,7 @@ fn drawn_by_daemon(home: &Path, input: &str) -> Option<String> {
     let token = wisply_proto::key_token(home)?;
     let columns = env::var("COLUMNS").unwrap_or_default().replace('\0', " ");
     let argv = ["statusline".to_string(), input.replace('\0', " "), columns];
-    let req = Request { token: &token, cwd: "", sid: "", secret: None, argv: &argv }.encode();
+    let req = Request { token: &token, cwd: "", sid: "", secret: None, step: false, argv: &argv }.encode();
     let (home, at) = (home.to_path_buf(), Instant::now() + LINE_WAIT);
     let Some(Got::Reply(buf)) = within(move || ask_daemon(&home, &req, None, at), at) else { return None };
     let reply = Reply::decode(&buf);
@@ -439,6 +444,11 @@ fn unmangle(arg: &str, root: &str) -> String {
     if let Some(v) = strip_root(arg, &prefix) {
         return v;
     }
+    if arg.contains("://")
+        && let Some(i) = arg.to_ascii_lowercase().find(&prefix.to_ascii_lowercase())
+    {
+        return format!("{}/{}", &arg[..i], &arg[i + prefix.len()..]);
+    }
     if let Some(i) = arg.find('=') {
         let (key, value) = arg.split_at(i + 1);
         if let Some(v) = strip_root(value, &prefix) {
@@ -478,6 +488,7 @@ mod tests {
         assert_eq!(unmangle("C:/Program Files/Git/QDHShamiro", root), "/QDHShamiro");
         assert_eq!(unmangle("a=C:/Program Files/Git/b", root), "a=/b");
         assert_eq!(unmangle("C:/Users/x", root), "C:/Users/x");
+        assert_eq!(unmangle("http://localhost:8123C:/Program Files/Git/app", root), "http://localhost:8123/app");
     }
 
     #[test]

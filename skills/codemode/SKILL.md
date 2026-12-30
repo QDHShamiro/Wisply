@@ -15,7 +15,12 @@ const price = page.match(/\d+[.,]\d+ ?€/)?.[0];
 ({ price: price ?? "not found", inStock: /in stock/i.test(page) })
 ```
 
-- `` wisply`...` `` any command, `` $`cmd ${value}` `` the shell (`.text() .lines() .json() .nothrow() .timeout(ms) .cwd(dir)`), `read`, `write`, `edit(path, from, to)`, `glob`, `sleep`. Up to 8 at once with `Promise.all`.
+- `` wisply`...` `` any command, `` $`cmd ${value}` `` the shell (`.text() .lines() .json() .nothrow() .timeout(ms) .cwd(dir)`), `read`, `write`, `glob`. Up to 8 at once with `Promise.all`.
+- `page(".price")` gives the texts from the open page as a list, `page("a", "href")` a property, `page("tr", (r) => ...)` what you make of each, `page((x) => ..., x)` runs any code there. `until("text")` or `until(() => ...)` waits. No `sleep` after `open`, `click`, `fill`, `press`: they wait by themselves.
+- `run.prStatus({pr: 5})` runs a saved script inside this one.
+- Change files with `await edit("a.rs", "old();", "new();")`, one per place: a part of a line is enough when it is there only once. `` write`a.md `` and the text below it needs no escapes.
+- Tools of the user's MCP servers: `` await mcp.server.tool({...}) `` gives an object. `mcp("words")` finds a tool, `mcp.server()` lists one server. Several tool calls, or one with a long answer: always here, so only the result reaches you.
+- Start with a line `// what it does`: it names the saved script.
 - Values that change are `--arg k=v` (`args.k`), never part of the code: the script is kept and replays with other values.
 - 10 minutes for the whole script. Give a slow step its own limit: `.timeout(60000)`, `wait "text" --timeout 30s`.
 - Tabs of an earlier reply are closed: open the page inside the script. Refs like `e12` change with every page, take them from a fresh `snap -f`.

@@ -8,7 +8,7 @@ description: Drives the user's logged-in browser and desktop apps (read, click, 
 `wisply <command>` in a shell or the `wisply` MCP tool; flags: `wisply help <command>`. Refs: `e12` page element, `d5` app control, `o3` screen text, `w2` window, `t4` tab.
 
 ## Code mode first
-More than one step = one `wisply codemode --file x.js` (MCP: `code`): look, decide, act, check inside the script, return the result. Values that change go in as `--arg pr=100` (`args.pr`), never into the code: a working script is kept as a routine and replays as `wisply run <name> pr=101`. `references/codemode.md`
+More than one step = one `wisply codemode --file x.js` (MCP: `code`): look, decide, act, check inside the script, return the result. Values that change go in as `--arg pr=100` (`args.pr`), never into the code: a working script is kept and replays as `wisply run <name> pr=101`, or as `run.<name>({pr: 101})` in the next one. Files change with `edit(path, from, to)`, not with a script that searches and replaces. `references/codemode.md`
 
 ## Cheapest first
 1. `Wisply skill|routine fits ...` in the prompt, or done before: `wisply run <name or words> k=v`. Orders (send, play, open): `wisply go "schreib Anna hi"`, `--dry` previews.

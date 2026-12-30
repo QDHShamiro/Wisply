@@ -101,6 +101,15 @@ pub fn usual_listing(sessions: &[Session]) -> &[Listed] {
     usual.map_or(&[], |s| s.listing.as_slice())
 }
 
+/// The skills that have been in the list for long enough to call them idle. A new one gets its time first.
+fn known<'a>(f: &Facts<'a>) -> BTreeSet<&'a str> {
+    let mut with: BTreeMap<&str, Vec<&Session>> = BTreeMap::new();
+    for s in f.sessions {
+        s.listing.iter().for_each(|l| with.entry(&l.name).or_default().push(s));
+    }
+    with.into_iter().filter(|(_, sessions)| enough(sessions.iter().copied(), f.now)).map(|(name, _)| name).collect()
+}
+
 struct Idle<'a> {
     own: Vec<(&'a str, u64)>,
     plugins: BTreeMap<&'a str, (usize, usize, u64)>,
@@ -109,10 +118,11 @@ struct Idle<'a> {
 fn idle<'a>(f: &Facts, listing: &'a [Listed]) -> Idle<'a> {
     let overrides = f.settings.get(OVERRIDES).and_then(Value::as_object);
     let set = |name: &str| overrides.and_then(|o| o.get(name)).and_then(Value::as_str).is_some_and(|m| m != ON);
+    let known = known(f);
     let mut found = Idle { own: Vec::new(), plugins: BTreeMap::new() };
     for l in listing {
         let saved = l.chars.saturating_sub(l.name.chars().count() as u64 + BARE);
-        let unused = l.described && uses(&l.name, f.sessions) == 0;
+        let unused = l.described && known.contains(l.name.as_str()) && uses(&l.name, f.sessions) == 0;
         match l.name.split_once(':') {
             Some((plugin, _)) => {
                 let slot = found.plugins.entry(plugin).or_default();
@@ -231,8 +241,10 @@ pub fn connectors(f: &Facts) -> Group {
         return group.say(THIN);
     }
     let used = |name: &str| f.sessions.iter().any(|s| s.servers_used.contains_key(name));
+    let known = |name: &str| enough(f.sessions.iter().filter(|s| s.server_chars.contains_key(name)), f.now);
+    let idle = |name: &str| known(name) && !used(name);
     let web: Vec<&(&str, u64)> = present.iter().filter(|(n, _)| n.starts_with(WEB_PREFIX)).collect();
-    let web_idle = !web.is_empty() && web.iter().all(|(n, _)| !used(n));
+    let web_idle = !web.is_empty() && web.iter().all(|(n, _)| idle(n));
     let off = f.settings.get(WEB_OFF).and_then(Value::as_bool) == Some(true);
     if web_idle && !off {
         let saved = tokens(web.iter().map(|(_, c)| c).sum());
@@ -251,7 +263,7 @@ pub fn connectors(f: &Facts) -> Group {
         });
     }
     let other: Vec<&(&str, u64)> =
-        present.iter().filter(|(n, _)| !used(n) && !(web_idle && n.starts_with(WEB_PREFIX))).collect();
+        present.iter().filter(|(n, _)| idle(n) && !(web_idle && n.starts_with(WEB_PREFIX))).collect();
     if !other.is_empty() {
         let list: Vec<&str> = other.iter().map(|(n, _)| *n).collect();
         let saved = tokens(other.iter().map(|(_, c)| c).sum());
@@ -262,7 +274,7 @@ pub fn connectors(f: &Facts) -> Group {
         ));
     }
     if group.lines.len() == 1 {
-        group.lines.push("all of them were used".to_string());
+        group.lines.push("all of them were used or are new".to_string());
     }
     group
 }
@@ -346,6 +358,23 @@ pub mod tests {
         );
         let typed = busy("remotion-maps", "iris");
         assert!(skills(&facts(&typed, &free)).lines.iter().all(|l| !l.starts_with("plugin")));
+    }
+
+    #[test]
+    fn what_is_new_gets_its_time_before_it_counts_as_idle() {
+        let mut sessions = busy("git-flow", "iris");
+        for s in &mut sessions[..4] {
+            s.listing.retain(|l| l.name != "loop" && l.name != "remotion:remotion-maps");
+            s.server_chars.remove("claude_ai_Drive");
+        }
+        let map = settings("{}");
+        let group = skills(&facts(&sessions, &map));
+        let named: Vec<&str> = group.changes.iter().map(|c| c.path[1].as_str()).collect();
+        assert_eq!(named, ["old"]);
+        assert!(group.lines.iter().all(|l| !l.starts_with("plugin")), "{:?}", group.lines);
+        let group = connectors(&facts(&sessions, &map));
+        assert!(group.changes.is_empty(), "one new connector keeps all of them on");
+        assert!(group.lines[0].starts_with("4 servers") && !group.lines[1].contains("Drive"), "{:?}", group.lines);
     }
 
     #[test]

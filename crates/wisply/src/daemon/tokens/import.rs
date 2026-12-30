@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
-use wisply_core::ledger;
+use wisply_core::{ledger, local_day, stamp_secs};
 
 use super::transcript::claude_home;
 
@@ -47,7 +47,8 @@ pub(super) fn rows(text: &str) -> Vec<Value> {
             continue;
         }
         let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
-        let t = e["timestamp"].as_str().unwrap_or("").replace('T', " ");
+        let at = e["timestamp"].as_str().and_then(|t| t.get(..19)).and_then(stamp_secs);
+        let t = at.map(local_day).unwrap_or_default();
         for b in e["message"]["content"].as_array().into_iter().flatten() {
             match b["type"].as_str() {
                 Some("tool_use") => {
@@ -84,13 +85,15 @@ pub(super) fn fill(l: &mut ledger::Ledger, found: BTreeMap<String, ledger::Day>,
 
 pub fn run(home: &Path) -> String {
     ledger::fold_pending(home);
-    let mut logged = BTreeMap::new();
+    let mut logged = ledger::Ledger::default();
     for name in ["log.old.jsonl", "log.jsonl"] {
         if let Ok(raw) = fs::read(home.join(name)) {
             ledger::fold_text(&mut logged, &String::from_utf8_lossy(&raw));
         }
     }
-    let Some(first) = logged.keys().next().cloned() else { return "nothing logged yet, nothing to rebuild".into() };
+    let Some(first) = logged.days.keys().next().cloned() else {
+        return "nothing logged yet, nothing to rebuild".into();
+    };
     let mut found = BTreeMap::new();
     let mut files = 0;
     for dir in fs::read_dir(claude_home().join("projects")).into_iter().flatten().flatten() {
@@ -146,8 +149,8 @@ mod tests {
     #[test]
     fn only_missing_days_before_the_log_are_filled() {
         let mut l = ledger::Ledger::default();
-        l.days.insert("2026-11-10".into(), BTreeMap::from([("open".into(), [9, 0, 9, 0, 0])]));
-        let one = || BTreeMap::from([("open".to_string(), [1, 0, 4, 0, 0])]);
+        l.days.insert("2026-11-10".into(), BTreeMap::from([("open".into(), [9, 0, 9, 0, 0, 0])]));
+        let one = || BTreeMap::from([("open".to_string(), [1, 0, 4, 0, 0, 0])]);
         let found = BTreeMap::from([
             ("2026-11-09".to_string(), one()),
             ("2026-11-10".to_string(), one()),

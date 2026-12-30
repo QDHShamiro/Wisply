@@ -72,7 +72,7 @@ fn a_cold_session_is_stopped_once_per_pause_with_the_price() {
     let reason = told["reason"].as_str().unwrap();
     assert!(reason.contains("went cold (last answer 2 h 10 min ago)"), "{reason}");
     assert!(
-        reason.contains("re-reads 158k tokens") && reason.contains("about $1.58 at API list prices instead of $0.08")
+        reason.contains("re-reads 158k tokens") && reason.contains("about $1.26 at API list prices instead of $0.03")
     );
     assert_eq!(case.send("now write the migration note", at() + LATER + 30), None);
     let next = answered("2026-03-02T10:00:00.000Z", "claude-opus-5-5", BIG, &[]);
@@ -129,10 +129,10 @@ fn a_scheduled_prompt_is_never_stopped() {
 
 #[test]
 fn a_model_without_a_price_is_stopped_by_size_alone() {
-    let fable = |tokens| answered(STAMPED, "claude-fable-5-2", tokens, &[]);
-    let case = Case::new("fable", &[fable(WORTH_TOKENS - 1_000)], &[]);
+    let unknown = |tokens| answered(STAMPED, "claude-next", tokens, &[]);
+    let case = Case::new("unknown", &[unknown(WORTH_TOKENS - 1_000)], &[]);
     assert_eq!(case.send("now write the migration note", at() + LATER), None);
-    fs::write(&case.path, fable(BIG) + "\n").unwrap();
+    fs::write(&case.path, unknown(BIG) + "\n").unwrap();
     let told = case.send("now write the migration note", at() + LATER).unwrap();
     assert!(told.contains("re-reads 158k tokens") && !told.contains('$'), "{told}");
 }

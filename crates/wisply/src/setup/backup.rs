@@ -80,6 +80,17 @@ impl Snapshot {
         self.dir = Some(dir.clone());
         Ok(Some((dir, count)))
     }
+
+    /// Like `keep`, but without a backup no change stays: every file gets its old content again.
+    pub fn keep_or_back(&mut self, home: &Path) -> Result<Option<(PathBuf, usize)>, String> {
+        self.keep(home, &[]).map_err(|why| {
+            let changed = self.files.iter().filter(|(p, old)| fs::read(p).ok() != *old);
+            match changed.map(|(path, old)| put(path, old.as_deref())).fold(Ok(()), Result::and) {
+                Ok(()) => format!("{why}; everything is as it was"),
+                Err(e) => format!("{why}; and a changed file could not be put back: {e}"),
+            }
+        })
+    }
 }
 
 fn all(home: &Path) -> Vec<(u64, PathBuf)> {
@@ -168,6 +179,17 @@ impl Undone {
 pub fn undo(home: &Path) -> Result<Option<Undone>, String> {
     let mut backups = all(home);
     let Some((_, dir)) = backups.pop() else { return Ok(None) };
+    undo_at(home, dir, backups.len()).map(Some)
+}
+
+/// Puts back the files of one backup, whatever came after it.
+pub fn undo_one(home: &Path, dir: &Path) -> Result<Undone, String> {
+    let backups = all(home);
+    let dir = backups.iter().map(|(_, d)| d).find(|d| *d == dir).ok_or("this backup is no longer there")?;
+    undo_at(home, dir.clone(), backups.len() - 1)
+}
+
+fn undo_at(home: &Path, dir: PathBuf, left: usize) -> Result<Undone, String> {
     let broken = || format!("backup {} is broken, delete that folder", dir.display());
     let raw = fs::read_to_string(dir.join(MANIFEST)).map_err(|_| broken())?;
     let manifest: Value = serde_json::from_str(&raw).map_err(|_| broken())?;
@@ -187,7 +209,7 @@ pub fn undo(home: &Path) -> Result<Option<Undone>, String> {
     if !failed.is_empty() {
         return Err(format!("{}; close the program that holds the file and run it again", failed.join("; ")));
     }
-    Ok(Some(Undone { lines, did, left: backups.len(), dir }))
+    Ok(Undone { lines, did, left, dir })
 }
 
 #[cfg(test)]

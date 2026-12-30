@@ -10,10 +10,11 @@ use wisply_core::Fail;
 use crate::daemon::local::{self, Kind, Why, get};
 
 const HELP: &str = "wisply local [status] (what is installed and running)
-wisply local get [--only llm|asr|embed|rerank] (loads the small models, about 1.4 GB, checked by sha256)
+wisply local get [--only llm|asr|embed|rerank] (loads the small models, about 1 GB, checked by sha256)
 wisply local get --only talk (60 MB, Windows: the microphone of a session shows your words while you speak)
 wisply local stop (ends the programs) | rm [--yes] (deletes everything loaded)
-embed gives recall its search by meaning when no other model is set or reachable
+embed gives recall its search by meaning when no other model is set or reachable, and brings names along: the model
+that knows what buttons and links are for, for a click whose words are not on the page
 rerank (only with --only rerank, 640 MB) re-sorts the first six hits of every recall: a little better, seconds slower
 RAM for all together: wisply config local_ram_mb <MB> (0 = automatic, RAM/16 between 1 and 3 GB)
 used by wisply call for answers the word rules cannot place (call set understand=auto|off, default auto)";

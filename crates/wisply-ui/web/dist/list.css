@@ -117,17 +117,17 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .item .tag { font-size: 12px; padding: 1px 8px; border-radius: 6px; background: var(--raise); color: var(--muted); white-space: nowrap; }
 .pager { margin-top: 14px; }
 
-.intel-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat.accent .value { color: var(--accent); }
-.smart-top { margin-top: 16px; }
-.smart .stats { margin: 16px 0 0; }
-.smart .stat { background: var(--raise); }
 .smart-head { display: flex; align-items: center; gap: 18px; }
 .smart-score { font-size: 56px; font-weight: 700; letter-spacing: -2px; line-height: 1; }
-.smart .good, .smart-table .good { color: var(--good); }
-.smart .bad, .smart-table .bad { color: var(--bad); }
-.smart-top > div > .footnote { margin: 0 0 16px; }
-.smart-compare .note { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.twin .good, .intel .stat .good, .mistakes .good { color: var(--good); }
+.twin .bad, .smart-table .bad, .intel .stat .bad, .mistakes .bad { color: var(--bad); }
+.twins ~ div > .footnote { margin: 0 0 8px; }
+.smart-compare { margin: 0 0 16px; }
+.smart-compare .verdict { margin: 0 0 16px; font-size: 17px; font-weight: 500; }
+:is(.smart-compare, .smart-more) .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.smart-compare .footnote { margin: 8px 0 0; max-width: none; }
+.smart-compare .row + .note { color: var(--muted); font-size: 13px; margin: 8px 0; }
 .smart-compare progress { width: 100%; accent-color: var(--accent); }
 .smart-compare .error { margin: 8px 0; }
 .smart-compare summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 8px 0; }
@@ -136,8 +136,6 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .smart-table th, .smart-table td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); }
 .smart-table td + td { font-family: var(--mono); }
 .smart-table th:first-child, .smart-table td:first-child { width: 40%; }
-.intel-old { margin-top: 28px; }
-.row.head.intel-old h2 { margin: 0 0 2px; }
 .intel-chart h2 { margin: 0 0 12px; }
 .intel-chart h2 .big { font-family: var(--mono); color: var(--text); font-size: 15px; }
 .intel-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -159,8 +157,10 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 .axis { display: flex; justify-content: space-between; color: var(--faint); font-size: 12px; font-family: var(--mono); margin-top: 6px; }
 .sbars { display: flex; gap: 3px; height: 170px; align-items: stretch; }
 .scol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.sstack { flex: 1; display: flex; flex-direction: column-reverse; border-radius: 4px; overflow: hidden; background: var(--raise); }
-.scol:hover .sstack { box-shadow: 0 0 0 1px var(--strong); }
+.sstack { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; justify-content: flex-start; }
+.sstack .slab { display: block; padding: 0; border: 0; border-radius: 0; min-height: 1px; }
+.sstack .slab:last-child { border-radius: 4px 4px 0 0; }
+.scol:hover { background: var(--hover); border-radius: 4px; }
 .sday { height: 14px; text-align: center; color: var(--faint); font-size: 12px; font-family: var(--mono); white-space: nowrap; overflow: visible; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .intel-chart .legend { flex-direction: row; }
@@ -179,7 +179,6 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 :is(.sstack, .legend) .s-ideas { background: #b48cff; }
 
 @media (max-width: 1100px) {
-  .intel-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .entry-row > :nth-child(6) { display: none; }
 }

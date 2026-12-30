@@ -23,12 +23,14 @@ Set up Wisply for this user and switch Claude Code over to it. Keep your report 
    `mcp__plugin_wisply_wisply__wisply`, puts the `## Wisply` block into `~/.claude/CLAUDE.md` (and into
    `~/.codex/AGENTS.md` if that file exists; a file with its own lines about Wisply stays as it is; the rule about
    several steps is left out where this plugin's session start says it), adds the MCP server to
-   every other AI app it finds, runs `doctor --fix` and `doctor ai --fix` and ends with the self-test. Do not repeat
-   any of that by hand.
+   every other AI app it finds, runs `doctor --fix`, `doctor ai --fix` and `doctor score --fix` and ends with the self-test. Do not
+   repeat any of that by hand.
    Report the lines it prints, at most 12: what it changed, the lines under `set up besides:`, any `FAIL`/`warn` line
    and the `self-test: N/M passed` line. Tell the user to restart Claude Code once, and that `wisply setup --undo`
    takes all of it back.
    - `phone: open http://...`: give the user that link as it is. It works once, for 10 minutes.
+   - `setup: N of 100 | ...`: tell the user the points. `open [key] ...`: ask the user one question for all of them,
+     with what each one does, and run `wisply doctor score yes <keys>` or `no <key>`. Never run a `yes` nobody gave.
    - `does the same as Wisply: ...`: ask the user which of them to switch off, one question for all. On yes run the
      printed `wisply setup --off <names>` with only the picked names. Never switch one off without a yes.
 2. macOS only: if it says Accessibility or Screen Recording is missing, tell the user to allow the terminal app (and

@@ -1,0 +1,215 @@
+# What a control is for, in the words people and pages use for it. One purpose per line, phrases divided by "|".
+# "!" lines name purposes that must never be taken for each other.
+login: log in | login | sign in | signin | log on | anmelden | einloggen | login page | melde mich an | connexion
+signup: sign up | signup | register | registration | create account | create an account | create new account | new account | open an account | join | join now | become a member | registrieren | registrierung | konto erstellen | konto anlegen | konto eröffnen | neues konto | neues konto erstellen | neues konto anlegen | benutzerkonto erstellen | account erstellen | account anlegen | mitglied werden | beitreten
+logout: log out | logout | sign out | signout | log off | abmelden | ausloggen
+account: account | my account | profile | my profile | your profile | user profile | konto | mein konto | profil | mein profil | benutzerkonto | kundenkonto
+password: forgot password | forgot your password | reset password | lost password | passwort vergessen | passwort zurücksetzen | kennwort vergessen | kennwort zurücksetzen
+search: search | find | look up | search this site | site search | search the site | search field | search box | suche | suchen | suchfeld | suche starten | seite durchsuchen | durchsuchen | suchbegriff | suchbegriff eingeben | find something | etwas suchen
+advsearch: advanced search | detailed search | erweiterte suche | detailsuche | detaillierte suche
+home: home | homepage | home page | start page | main page | front page | landing page | startseite | hauptseite | zur startseite | zurück zur startseite | back to home | anfangsseite
+help: help | support | help center | help centre | get help | get support | need help | customer support | customer service | help and support | hilfe | hilfe und support | hilfebereich | hilfe center | hilfe bekommen | kundendienst | kundenservice | kundenbetreuung | unterstützung
+faq: faq | faqs | frequently asked questions | common questions | questions and answers | q and a | häufige fragen | häufig gestellte fragen | fragen und antworten
+docs: docs | documentation | manual | user manual | handbook | reference manual | user guide | read the docs | dokumentation | handbuch | benutzerhandbuch | anleitung | bedienungsanleitung | dokumente zum programm
+start: get started | getting started | quick start | quickstart | beginner guide | beginners guide | first steps | start here | erste schritte | loslegen | schnellstart | einstieg | für einsteiger | für anfänger | einsteiger anleitung
+tutorial: tutorial | tutorials | lessons | guides | how to guides | lernprogramm | lernprogramme | lektionen | schritt für schritt anleitungen
+learn: learn | learning | training | courses | education | lernen | kurse | schulung | schulungen | weiterbildung | bildung
+examples: examples | samples | sample code | code examples | beispiele | codebeispiele | beispielcode
+download: download | downloads | get the software | get the program | download now | free download | herunterladen | runterladen | jetzt herunterladen | jetzt downloaden | download seite | programm herunterladen | software herunterladen | downloadbereich
+install: install | installation | installer | set up | how to install | installieren | einrichten | installationsanleitung
+update: update | updates | check for updates | upgrade | aktualisieren | aktualisierung | aktualisierungen
+releases: releases | all releases | all versions | versions | previous versions | older versions | old versions | previous releases | past releases | version history | versionen | alle versionen | ältere versionen | alte versionen | frühere versionen
+changelog: changelog | change log | release notes | what changed | whats new | what is new | änderungen | änderungsprotokoll | versionshinweise | neuerungen | was ist neu
+source: source | source code | view source | get the source | code | quellcode | quelltext | programmcode
+license: license | licence | licensing | licenses | lizenz | lizenzen | lizenzbedingungen
+issues: issues | bug tracker | report a bug | report bug | report an issue | report a problem | bug reports | fehler melden | problem melden | bug melden | fehlerberichte | known issues
+pulls: pull requests | merge requests
+roadmap: roadmap | future plans | whats planned | zukunftspläne | fahrplan für die entwicklung
+api: api | api reference | api docs | api documentation | programming interface | schnittstelle | programmierschnittstelle | api referenz
+plugins: plugins | extensions | add ons | addons | erweiterungen | zusatzmodule
+themes: themes | designs | designvorlagen
+templates: templates | vorlagen | muster
+packages: packages | libraries | pakete | bibliotheken
+features: features | what it can do | capabilities | funktionen | was es kann | merkmale | leistungsumfang
+products: products | our products | all products | produkte | unsere produkte | alle produkte | sortiment
+services: services | our services | dienste | leistungen | dienstleistungen | service angebote
+solutions: solutions | lösungen
+pricing: pricing | prices | price list | plans | plans and pricing | costs | how much does it cost | preise | preisliste | tarife | kosten | was kostet es
+shop: shop | store | online shop | online store | merchandise | merch | laden | einkaufen | fanartikel
+cart: cart | shopping cart | basket | shopping basket | shopping bag | my cart | warenkorb | einkaufswagen | einkaufskorb
+wishlist: wishlist | wish list | favorites | favourites | saved items | my favorites | merkliste | wunschliste | favoriten | merkzettel | gemerkte artikel
+offers: offers | deals | special offers | sale | discounts | bargains | angebote | schnäppchen | rabatte | aktionen | sonderangebote
+giftcards: gift cards | gift card | vouchers | gutscheine | geschenkgutscheine | geschenkkarten
+donate: donate | donation | donations | make a donation | give money | support us with money | spenden | spende | jetzt spenden | geld spenden | geld geben
+sponsor: sponsors | sponsor | sponsoring | our sponsors | sponsoren | förderer | unterstützer
+partners: partners | our partners | partner | become a partner | partner werden
+about: about | about us | who we are | about the project | our story | about the company | über uns | wer wir sind | über das projekt | über das unternehmen | wer steckt dahinter
+team: team | our team | the people behind it | meet the team | unser team | mitarbeiter
+history: history | geschichte | unsere geschichte | entstehungsgeschichte
+contact: contact | contact us | get in touch | reach us | contact form | write to us | kontakt | kontaktieren | kontakt aufnehmen | kontaktformular | ansprechpartner | schreib uns
+imprint: imprint | legal notice | site notice | impressum | rechtliche angaben | anbieterkennzeichnung
+privacy: privacy | privacy policy | privacy notice | data protection | privacy statement | data privacy | datenschutz | datenschutzerklärung | datenschutzhinweise | datenschutzrichtlinie | datenschutzbestimmungen
+terms: terms | terms of use | terms of service | terms and conditions | conditions of use | usage terms | nutzungsbedingungen | agb | allgemeine geschäftsbedingungen | geschäftsbedingungen
+legal: legal | legal information | rechtliches | rechtliche hinweise
+cookies: cookies | cookie settings | cookie preferences | manage cookies | cookie policy | cookie einstellungen | cookies verwalten | cookie hinweis | cookie richtlinie
+accept: accept | accept all | accept all cookies | allow all | agree | i agree | akzeptieren | alle akzeptieren | alle cookies akzeptieren | zustimmen | allem zustimmen | alle annehmen | alles erlauben | einverstanden
+reject: reject | reject all | decline | decline all | deny | only necessary | only essential | necessary cookies only | ablehnen | alle ablehnen | alles ablehnen | nur notwendige | nur erforderliche | nur notwendige cookies | nur essenzielle
+accessibility: accessibility | accessibility statement | barrierefreiheit | erklärung zur barrierefreiheit | bedienungshilfen | zugänglichkeit
+easylang: plain language | easy language | easy read | simple language | leichte sprache | einfache sprache
+signlang: sign language | gebärdensprache | videos für gehörlose
+jobs: jobs | careers | career | work with us | work for us | we are hiring | join our team | open positions | vacancies | job openings | career openings | job offers | karriere | stellen | stellenangebote | offene stellen | jobangebote | arbeiten bei uns | freie stellen
+press: press | press office | media center | for journalists | newsroom | press releases | presse | pressestelle | pressebereich | für journalisten | pressemitteilungen | medieninformationen
+news: news | latest news | whats happening | headlines | nachrichten | neuigkeiten | aktuelles | neueste nachrichten | meldungen | schlagzeilen
+blog: blog | our blog | blog posts | blogbeiträge
+events: events | upcoming events | event calendar | conferences | veranstaltungen | termine | veranstaltungskalender
+calendar: calendar | kalender
+newsletter: newsletter | email updates | get updates by email | news by email | rundbrief | neuigkeiten per mail | e mail newsletter
+rss: rss | rss feed | feed | news feed
+podcasts: podcasts | podcast | audio shows
+videos: videos | video | clips | watch videos | filme ansehen
+live: live | live stream | livestream | watch live | live tv | live ansehen | direktübertragung
+photos: photos | pictures | images | gallery | photo gallery | fotos | bilder | galerie | bildergalerie | fotogalerie
+music: music | songs | musik | lieder
+books: books | bücher
+games: games | spiele
+community: community | gemeinschaft
+forum: forum | forums | discussion board | message board | discussions | discussion forum | diskussionsforum | diskussionen | austausch im forum
+chat: chat | live chat | chat with us | chatten
+mailinglists: mailing lists | mailing list | email lists | mailinglisten | mailverteiler
+contribute: contribute | get involved | participate | how to contribute | volunteer | help out | take part | mitmachen | mitwirken | beitragen | mithelfen | sich beteiligen | ehrenamtlich helfen
+developers: developers | for developers | developer | developer resources | entwickler | für entwickler | entwicklerbereich
+enterprise: enterprise | for business | business | for companies | for enterprises | für unternehmen | geschäftskunden | für firmen
+personal: personal customers | private customers | privatkunden
+education2: students | for students | studierende | studenten | für studierende | für studenten
+teachers: teachers | for teachers | educators | lehrer | lehrkräfte | für lehrkräfte
+research: research | forschung
+library: library | bibliothek
+study: degree programs | courses of study | studiengänge | studienangebot | academics
+apply: apply | apply now | application | admissions | bewerben | jetzt bewerben | bewerbung
+locations: locations | find a store | store finder | store locator | our branches | find a branch | nearest store | standorte | filialen | filialfinder | filiale finden | filialsuche | geschäfte in der nähe
+map: map | show map | karte | landkarte | stadtplan | kartenansicht
+directions: directions | how to get there | getting here | anfahrt | wegbeschreibung | so kommst du hin | anreise
+hours: opening hours | opening times | business hours | when are you open | öffnungszeiten | geschäftszeiten
+weather: weather | weather forecast | forecast | wetter | wettervorhersage | wetterbericht | vorhersage
+warnings: warnings | weather warnings | alerts | warnungen | unwetterwarnungen | wetterwarnungen
+sports: sports | sport | sportnachrichten
+football: football | soccer | fußball
+politics: politics | politik | political news
+business: economy | finance | wirtschaft | finanzen | wirtschaftsnachrichten | business news
+culture: culture | arts | arts and culture | kultur | kunst und kultur
+science: science | wissenschaft | wissen
+technology: technology | tech | technik | digital | technik nachrichten
+health: health | gesundheit
+travel: travel | reise | reisen | urlaub
+opinion: opinion | commentary | editorials | meinung | kommentare und meinungen
+world: world | world news | international news | ausland | weltnachrichten | aus aller welt
+local: local news | regional | near me | lokales | regionales | nachrichten aus der region | aus der region
+climate: climate | environment | klima | umwelt | climate change | klimawandel
+recipes: recipes | cooking recipes | rezepte | kochrezepte | dishes to cook
+tests: tests | reviews | testberichte | produkttests | product tests | product reviews
+quiz: quiz | rätsel | puzzles | crosswords | kreuzworträtsel | quizze
+tvguide: tv guide | tv schedule | program schedule | fernsehprogramm | tv programm | sendeplan
+mediathek: media library | mediathek | catch up tv | sendungen nachschauen
+archive: archive | archives | archiv | older articles | past issues | ältere beiträge
+topics: topics | subjects | themen | themenübersicht | all topics | alle themen
+categories: categories | all categories | kategorien | alle kategorien | rubriken
+tags: tags | labels | schlagwörter | schlagworte | stichwörter
+popular: popular | most popular | trending | most read | most viewed | beliebt | am beliebtesten | meistgelesen | am meisten gelesen | im trend | beliebteste
+newest: newest | latest | most recent | recent | neueste | neuste | zuletzt hinzugefügt | aktuellste
+random: random | random article | random page | surprise me | zufall | zufällige seite | zufälliger artikel | zufallsseite | überrasche mich
+sitemap: sitemap | site map | overview of all pages | inhaltsverzeichnis der seite | seitenübersicht
+contents: contents | table of contents | outline | inhalt | inhaltsverzeichnis | gliederung
+index: a to z | a z | alphabetical index | a bis z | von a bis z | alphabetische liste
+statistics: statistics | stats | numbers and figures | statistik | statistiken | zahlen und fakten
+security: security | security advisories | sicherheit | sicherheitshinweise
+status: status | system status | server status | is it down | systemstatus | serverstatus | service status
+glossary: glossary | dictionary of terms | glossar | begriffserklärungen
+language: language | change language | choose language | switch language | select language | languages | sprache | sprache ändern | sprache wechseln | sprache wählen | sprachauswahl | sprachen | andere sprache
+country: country | choose country | change country | region | choose region | land wählen | land ändern | land auswählen | region auswählen
+english: english | in english | english version | switch to english | englisch | auf englisch | englische version
+german: german | in german | german version | deutsch | auf deutsch | deutsche version
+french: french | francais | français | französisch | auf französisch
+spanish: spanish | espanol | español | spanisch | auf spanisch
+settings: settings | preferences | options | change settings | customize | einstellungen | optionen | einstellungen ändern | anpassen
+appearance: theme | toggle theme | change theme | switch theme | appearance | color scheme | farbschema | darstellung | aussehen ändern | hell dunkel umschalten | toggle dark mode | switch between light and dark
+darkmode: dark mode | dark theme | night mode | dunkles design | dunkelmodus | nachtmodus | dunkler modus
+lightmode: light mode | light theme | day mode | helles design | heller modus | tagmodus
+larger: larger | larger text | bigger text | make text bigger | increase font size | zoom in | größer | schrift vergrößern | größere schrift | text vergrößern | vergrößern
+smaller: smaller | smaller text | make text smaller | decrease font size | zoom out | kleiner | schrift verkleinern | kleinere schrift | text verkleinern | verkleinern
+menu: menu | main menu | open menu | navigation | show menu | open navigation | toggle navigation | menü | hauptmenü | menü öffnen | navigation öffnen | menü anzeigen
+close: close | dismiss | close window | close dialog | close menu | schließen | zumachen | fenster schließen | menü schließen | ausblenden
+skip: skip to content | skip to main content | skip navigation | jump to content | zum inhalt | zum inhalt springen | zum hauptinhalt springen | direkt zum inhalt | navigation überspringen
+back: back | go back | previous page | zurück | vorherige seite | eine seite zurück
+previous: previous | prev | previous slide | vorherige | vorheriges | voriges bild | vorheriges bild
+next: next | next page | next slide | weiter | nächste | nächste seite | nächstes bild | forward
+top: back to top | to the top | scroll to top | nach oben | zum seitenanfang | seitenanfang
+more: more | show more | see more | load more | view more | mehr | mehr anzeigen | mehr laden | weitere anzeigen
+less: show less | see less | weniger anzeigen | weniger
+readmore: read more | learn more | more information | find out more | mehr erfahren | weiterlesen | mehr lesen | mehr informationen | weitere informationen
+showall: show all | view all | see all | see everything | alle anzeigen | alles anzeigen | alle ansehen | alles ansehen
+play: play | start playback | play video | abspielen | wiedergeben | video abspielen
+pause: pause | stop playback | anhalten | pausieren | wiedergabe anhalten
+mute: mute | sound off | turn off sound | stummschalten | ton aus | ton ausschalten
+unmute: unmute | sound on | turn on sound | ton an | ton einschalten | stummschaltung aufheben
+fullscreen: full screen | fullscreen | vollbild | ganzer bildschirm
+edit: edit | edit page | edit this page | change this page | bearbeiten | seite bearbeiten | ändern
+save: save | save changes | speichern | sichern | änderungen speichern
+copy: copy | copy to clipboard | copy link | kopieren | in die zwischenablage kopieren | link kopieren
+print: print | print page | print version | printable version | drucken | seite drucken | druckversion | ausdrucken
+pdf: pdf | download as pdf | save as pdf | als pdf herunterladen | als pdf speichern
+reload: reload | refresh | neu laden | seite neu laden
+undo: undo | rückgängig | rückgängig machen
+redo: redo | wiederholen | wiederherstellen
+filter: filter | filters | narrow down results | filtern | ergebnisse eingrenzen
+sort: sort | sort by | change order | sortieren | reihenfolge ändern | sortierung
+preview: preview | vorschau
+notifications: notifications | benachrichtigungen | mitteilungen
+inbox: inbox | messages | my messages | posteingang | meine nachrichten
+bookmark: bookmark | bookmarks | add bookmark | lesezeichen | lesezeichen setzen
+feedback: feedback | give feedback | send us your opinion | rückmeldung | rückmeldung geben | meinung sagen
+demo: demo | live demo | try it | try it out | try it online | playground | ausprobieren | online ausprobieren | testen
+trial: free trial | try for free | start free trial | kostenlos testen | gratis testen | probezeitraum
+showcase: showcase | who uses it | case studies | customers | customer stories | success stories | referenzen | kunden | fallstudien | erfolgsgeschichten
+wiki: wiki
+github: github | github repository | code repository | on github | github seite
+discord: discord | discord server
+facebook: facebook
+instagram: instagram
+youtube: youtube | youtube channel | youtube kanal
+twitter: twitter | x twitter
+linkedin: linkedin
+mastodon: mastodon
+bluesky: bluesky
+reddit: reddit
+whatsapp: whatsapp
+tiktok: tiktok
+app: app | apps | mobile app | get the app | download the app | handy app | app herunterladen | app laden
+windows: windows | for windows | windows version | für windows
+macos: macos | mac os x | mac | for mac | mac version | für mac | apple computers
+linux: linux | for linux | für linux | linux version
+android: android | for android | für android
+ios: ios | iphone | for iphone | für iphone
+returns: returns | return an item | returns and refunds | rückgabe | retoure | retouren | artikel zurückgeben | rücksendung
+shipping: shipping | delivery | shipping costs | delivery information | versand | lieferung | versandkosten | versandinformationen
+tracking: track | track package | track shipment | track my package | sendungsverfolgung | sendung verfolgen | paket verfolgen | wo ist mein paket
+timetable: timetable | schedule | departures | fahrplan | fahrpläne | abfahrten | abfahrtszeiten
+tickets: tickets | fahrkarten | fahrscheine | eintrittskarten
+appointment: book an appointment | make an appointment | termin vereinbaren | termin buchen | termin machen
+emergency: emergency | emergency numbers | notfall | notruf | notfallnummern
+!: login signup logout
+!: accept reject
+!: larger smaller
+!: darkmode lightmode
+!: play pause
+!: mute unmute
+!: next previous back
+!: undo redo
+!: more less
+!: menu close
+!: english german french spanish
+!: windows macos linux android ios
+!: returns shipping
+!: terms privacy imprint cookies
+!: facebook instagram youtube twitter linkedin mastodon bluesky reddit whatsapp tiktok discord github
+!: donate help
+!: home start

@@ -49,7 +49,7 @@ fn expected(method: &str) -> Option<Kind> {
     }
 }
 
-fn version(exe: &Path) -> Option<String> {
+pub fn version(exe: &Path) -> Option<String> {
     let ran = tools::run(exe, &["--version".to_string()], VERSION_WAIT).ok()?;
     ran.out.split_whitespace().next().map(str::to_string)
 }

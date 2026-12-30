@@ -30,7 +30,7 @@ static FULL_SNAP: LazyLock<Regex> =
     LazyLock::new(|| re(r"since your last snap[^\n]*\(all \d+ lines, ~([\d,]+) tokens"));
 static SEARCHY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)such|search"));
 static CLOSED: LazyLock<Regex> = LazyLock::new(|| re(r"^closed (t\d+)"));
-static VIEWPORT: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d{2,4})x(\d{2,4})$"));
+static VIEWPORT: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d{2,4}) ?[xX×*, ] ?(\d{2,4})\b"));
 
 fn with(c: &Call, name: &str, pos: Vec<String>, keep: &[&str]) -> Call {
     let flags = c.flags.iter().filter(|(k, _)| keep.is_empty() || keep.contains(&k.as_str()));
@@ -349,7 +349,13 @@ pub fn js(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if code.trim().is_empty() {
         return Err(Fail::hint("js needs code", "wisply js \"document.title\" or wisply js --file script.js"));
     }
-    out(d, ctx, "js", obj(json!({"code": &code})), JS_SECS, 200).map_err(|fail| {
+    // A script reads the whole answer, only an AI has to be spared a long one.
+    let got = if c.on("whole") {
+        call(d, ctx, "js", obj(json!({"code": &code})), JS_SECS).map(|msg| text_of(&msg, "out").to_string())
+    } else {
+        out(d, ctx, "js", obj(json!({"code": &code})), JS_SECS, 200)
+    };
+    got.map_err(|fail| {
         if !super::hints::silent(&fail) {
             return super::hints::js(fail, &code);
         }
@@ -525,7 +531,8 @@ pub fn viewport(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if size == "reset" || size == "off" {
         return out(d, ctx, "viewport", Map::new(), CALL_TIMEOUT, SNAP_LINES);
     }
-    let Some(m) = VIEWPORT.captures(size) else {
+    let whole = c.pos.join(" ");
+    let Some(m) = VIEWPORT.captures(&whole) else {
         return Err(Fail::hint("viewport wants WxH like 390x844", "wisply viewport 390x844"));
     };
     let args = obj(json!({"width": m[1].parse::<u32>().unwrap_or(0), "height": m[2].parse::<u32>().unwrap_or(0)}));
@@ -545,6 +552,17 @@ mod tests {
         assert!(only_keys(&pos(&["f1.e3"])).unwrap_err().text().contains("wisply press Enter"));
         assert!(only_keys(&pos(&["ctrl+a", "t3"])).is_ok());
         assert!(only_keys(&[]).is_err());
+    }
+
+    #[test]
+    fn a_window_size_is_read_however_it_is_written() {
+        for size in ["390x844", "390X844", "390 844", "390 x 844", "390,844", "390, 844", "390×844", "390x844 t3"] {
+            let found = VIEWPORT.captures(size).map(|m| (m[1].to_string(), m[2].to_string()));
+            assert_eq!(found, Some(("390".into(), "844".into())), "{size}");
+        }
+        for size in ["390", "phone", "390x", "39000x844", "390 t3"] {
+            assert!(VIEWPORT.captures(size).is_none(), "{size}");
+        }
     }
 
     #[test]

@@ -165,7 +165,10 @@ pub fn near(root: &Path, max: usize) -> Vec<String> {
     let mut found = git_files(root).unwrap_or_else(|| {
         let (mut all, mut dirs) = (Vec::new(), VecDeque::from([root.to_path_buf()]));
         while let Some(dir) = dirs.pop_front().filter(|_| all.len() < max) {
-            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            // Linux lists a folder in no order at all.
+            let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
                 let name = e.file_name().to_string_lossy().into_owned();
                 match e.file_type() {
                     Ok(t) if t.is_dir() && !name.starts_with('.') && !SKIP.contains(&name.as_str()) => {

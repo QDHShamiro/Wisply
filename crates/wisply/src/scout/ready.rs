@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::ask;
 use crate::daemon::config;
@@ -50,16 +50,15 @@ const SIGN_IN_ONE: [&str; 7] = [
     "NODE_EXTRA_CA_CERTS",
 ];
 
-/// What a helper is taken for. While the first ones answer, the next ones start: the check, and the stronger helper.
+/// What a helper is taken for. While the first ones answer, the next one starts for the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Talk,
     Check,
-    Judge,
 }
 
 impl Role {
-    const ALL: [(Self, &'static str); 3] = [(Self::Talk, "talk"), (Self::Check, "check"), (Self::Judge, "judge")];
+    const ALL: [(Self, &'static str); 2] = [(Self::Talk, "talk"), (Self::Check, "check")];
 
     fn name(self) -> &'static str {
         Self::ALL.iter().find(|(role, _)| *role == self).map_or("", |(_, name)| name)
@@ -67,14 +66,6 @@ impl Role {
 
     fn of(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|(_, n)| *n == name).map(|(role, _)| *role)
-    }
-
-    /// How many should wait after one was taken for this.
-    fn after(self) -> usize {
-        match self {
-            Self::Talk | Self::Check => 1,
-            Self::Judge => 0,
-        }
     }
 }
 
@@ -198,12 +189,6 @@ impl Helper {
         let told = locked(&self.told);
         let _ = self.input.send(format!("{}\n", line.trim_end()));
         told.recv().map_err(|_| locked(&self.err).clone())
-    }
-
-    fn use_model(&self, model: &str) {
-        let ask = json!({"type": "control_request", "request_id": "model",
-            "request": {"subtype": "set_model", "model": model}});
-        let _ = self.input.send(format!("{ask}\n"));
     }
 
     fn ended(&self) -> bool {
@@ -396,16 +381,13 @@ fn hand_out(home: &Path, asked_with: &str, role: Role) -> Result<String, String>
         pool.last_id += 1;
         let waiting = pool.waiting.pop_front();
         // When none was ready the processor is busy enough with this one.
-        pool.next = if waiting.is_some() { role.after() } else { 0 };
+        pool.next = usize::from(waiting.is_some());
         (waiting, pool.last_id)
     };
     let helper = match waiting {
         Some(helper) => helper,
         None => Helper::start(command(home, &exe), false)?,
     };
-    if role == Role::Judge {
-        helper.use_model(ask::STRONG);
-    }
     locked(&POOL).taken.insert(id, (helper, Instant::now() + LONGEST));
     watch(home);
     fill(home);
@@ -520,7 +502,7 @@ mod tests {
         let helper = Helper::start(echo(), false).unwrap();
         pool.taken.insert(1, (Arc::clone(&helper), Instant::now()));
         assert_eq!(pool.wanted(), 0, "none was ready, so the taken one starts alone");
-        pool.next = Role::Talk.after();
+        pool.next = 1;
         assert_eq!(pool.wanted(), 1, "the others start after the answer");
         pool.waiting.push_back(Arc::clone(&helper));
         assert!(pool.sort_out(None).is_empty() && pool.waiting.len() == 1);
@@ -539,6 +521,6 @@ mod tests {
         assert_eq!(ask(&["take", "k", "boss"]), (1, "no such role".into()));
         assert_eq!(ask(&["drop", "0", "x"]).0, 0);
         assert_eq!(ask(&["take"]).0, 1);
-        assert_eq!(Role::of(Role::Judge.name()), Some(Role::Judge));
+        assert_eq!(Role::of(Role::Check.name()), Some(Role::Check));
     }
 }

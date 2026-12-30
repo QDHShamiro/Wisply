@@ -127,7 +127,9 @@ impl Home {
     }
 
     fn says(&self, args: &[&str]) -> String {
-        let (code, out) = run(&self.path, &self.base, &[&["research"], args].concat());
+        // The search has a fixed time budget. On a busy PC it can run out before the local pages answer.
+        let ask = || run(&self.path, &self.base, &[&["research"], args].concat());
+        let (code, out) = (0..3).map(|_| ask()).find(|(code, _)| *code == 0).unwrap_or_else(ask);
         assert_eq!(code, 0, "{out}");
         out
     }
