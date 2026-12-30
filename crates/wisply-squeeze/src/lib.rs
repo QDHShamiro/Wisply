@@ -1,3 +1,4 @@
+mod blocks;
 mod focus;
 mod grep;
 mod html;
@@ -127,23 +128,25 @@ fn page(stripped: &str, chars: usize) -> Option<Vec<String>> {
 /// The error says why an output stays whole.
 pub fn squeeze_command(text: &str, download: bool) -> Result<Squeezed, &'static str> {
     let stripped = pat::strip_ansi(text);
-    let lines = log::lines(&stripped);
-    if let Some(s) = page(&stripped, size(&lines)).and_then(|out| finish(&lines, out, false)).filter(pays) {
+    let all = log::lines(&stripped);
+    if let Some(s) = page(&stripped, size(&all)).and_then(|out| finish(&all, out, false)).filter(pays) {
         return Ok(s);
     }
-    let (log, hits) = (Log::new(&lines), Hits::of(&lines));
+    let hits = Hits::of(&all);
+    let folded = if download || hits.is_some() { None } else { blocks::fold(&all) };
+    let log = folded.as_ref().map_or_else(|| Log::new(&all), |f| Log::folded(f));
     let whole = hits.as_ref().map_or_else(|| log.tidy(), Hits::whole);
     let chars = size(&whole);
     let why = if chars < WHOLE_CHARS {
         "small gain"
     } else {
-        match shorter(&lines, chars, download, &log, hits.as_ref()) {
+        match shorter(&all, chars, download, &log, hits.as_ref()) {
             Ok(s) if s.chars_out + PAYS_CHARS <= chars => return Ok(s),
             Ok(_) => "small gain",
             Err(why) => why,
         }
     };
-    let s = Squeezed { chars_in: text::len(text), ..measure(&lines, whole, false) };
+    let s = Squeezed { chars_in: text::len(text), ..measure(&all, whole, false) };
     if worth(&s) { Ok(s) } else { Err(why) }
 }
 
@@ -161,7 +164,7 @@ fn shorter(
     if download {
         return Err("download");
     }
-    let around = if hits.is_none() { grep::context(lines) } else { None };
+    let around = if hits.is_none() && !log.is_folded() { grep::context(lines) } else { None };
     let read = hits.is_some() || around.is_some() || log.varied();
     if read && chars < TEXT_CHARS {
         return Err("text");

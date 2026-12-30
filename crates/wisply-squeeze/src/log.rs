@@ -411,11 +411,11 @@ fn reach<'l, 'a: 'l>(lines: impl Iterator<Item = &'l Line<'a>>, most: usize) -> 
 }
 
 /// What stands out in a part that is left out, each line with its number in the whole text.
-fn telling_lines(lines: &[Line], first: usize) -> Vec<String> {
+fn telling_lines(lines: &[Line], number: impl Fn(usize) -> usize) -> Vec<String> {
     let keep = telling(lines, |l| l.loud(), AFTER, TRACE_TIGHT);
     let (mut out, mut used, mut shown) = (Vec::new(), 0, 0);
     for (i, line) in lines.iter().enumerate().filter(|(i, l)| keep[*i] && !strip(l.raw).is_empty()) {
-        let text = format!("L{}: {}", first + i, clip(line.raw, LINE_CHARS));
+        let text = format!("L{}: {}", number(i), clip(line.raw, LINE_CHARS));
         used += text::len(&text) + 1;
         if used > ERROR_CHARS {
             break;
@@ -431,38 +431,60 @@ fn telling_lines(lines: &[Line], first: usize) -> Vec<String> {
 }
 
 /// An output read line by line once, for every way to shorten it.
-pub(crate) struct Log<'a>(Vec<Line<'a>>);
+pub(crate) struct Log<'a> {
+    lines: Vec<Line<'a>>,
+    /// The number of each line in the whole output, when repeated rounds became one line.
+    numbers: Option<Vec<usize>>,
+}
 
 impl<'a> Log<'a> {
     pub(crate) fn new<S: AsRef<str>>(raw: &'a [S]) -> Self {
-        Log(raw.iter().map(|r| Line::new(r.as_ref())).collect())
+        Log { lines: raw.iter().map(|r| Line::new(r.as_ref())).collect(), numbers: None }
+    }
+
+    pub(crate) fn folded(raw: &'a [(usize, std::borrow::Cow<'a, str>)]) -> Self {
+        let lines = raw.iter().map(|(_, l)| Line::new(l)).collect();
+        Log { lines, numbers: Some(raw.iter().map(|(n, _)| *n).collect()) }
+    }
+
+    pub(crate) fn is_folded(&self) -> bool {
+        self.numbers.is_some()
+    }
+
+    /// The last line before `end` in the whole output.
+    fn last(&self, end: usize) -> usize {
+        self.numbers.as_ref().and_then(|n| n.get(end)).map_or(end, |n| n - 1)
+    }
+
+    fn number(&self, at: usize) -> usize {
+        self.numbers.as_ref().map_or(at + 1, |n| n[at])
     }
 
     /// The lines say different things: a text, a list or a table, not a log that repeats itself.
     pub(crate) fn varied(&self) -> bool {
-        data(self.0.iter())
+        data(self.lines.iter())
     }
 
     pub(crate) fn tidy(&self) -> Vec<String> {
-        unabridged(&self.0, usize::MAX)
+        unabridged(&self.lines, usize::MAX)
     }
 
     /// The top and the end of a long text in one piece. The note between them names the lines left out,
     /// so that they can be read on, and shows the errors among them.
     pub(crate) fn ends(&self) -> Vec<String> {
-        let lines = &self.0;
+        let lines = &self.lines;
         let top = reach(lines.iter(), TOP_CHARS);
         let end = lines.len() - reach(lines[top..].iter().rev(), END_CHARS);
         let mut out = unabridged(&lines[..top], TEXT_LINE);
         if top < end {
-            let note = format!("... lines {}-{end} left out (see the full file)", top + 1);
-            let among = telling_lines(&lines[top..end], top + 1);
+            let note = format!("... lines {}-{} left out (see the full file)", self.number(top), self.last(end));
+            let among = telling_lines(&lines[top..end], |i| self.number(top + i));
             if among.is_empty() {
                 out.push(note);
             } else {
                 out.push(format!("{note}, among them:"));
                 out.extend(among);
-                out.push(format!("... from line {} on:", end + 1));
+                out.push(format!("... from line {} on:", self.last(end) + 1));
             }
         }
         out.extend(unabridged(&lines[end..], TEXT_LINE));
@@ -470,7 +492,7 @@ impl<'a> Log<'a> {
     }
 
     pub(crate) fn squeeze(&self, data: bool) -> Vec<String> {
-        let lines = &self.0;
+        let lines = &self.lines;
         let odd = odd(lines, &marked(lines, AFTER, TRACE_LONG));
         let marked = |after, trace| {
             let mut keep = marked(lines, after, trace);

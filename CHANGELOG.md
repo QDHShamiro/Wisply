@@ -56,6 +56,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   model of its own, trained on exactly that. In 1,148 tries on 48 pages 231 instead of 52 right clicks, 4 instead of 3
   wrong ones, and 8 as before where the page did not have what was asked for. On 67 more pages that neither the
   training nor the choice of the limits used: 343 right and 4 wrong clicks in 1,578 tries.
+- The same few lines again and again in an output, like one long error per request, reach your AI once, with how often
+  they came and every number that changed. The whole output stays on disk.
 - A chat with the Claude Code plugin starts faster and needs less memory: one check that needed Git Bash on Windows held
   up every start, it now runs when the chat ends and without Git Bash. And the big program of Wisply starts only when
   your AI uses the tool for the first time, before it ran in every open chat.
