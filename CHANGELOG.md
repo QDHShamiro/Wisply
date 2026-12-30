@@ -7,7 +7,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
-## [7.5.0] - 2026-12-30
+## [7.5.0] - 2026-12-31
 
 ### Added
 
@@ -48,7 +48,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - What you name is looked up before your AI starts: every line with a name from the code, the lines that matter in a
   long log, what is in the columns of a table, the text of a short source file you ask about. Without a name it is the
   places in the code that fit. It takes no AI and at most 0.4 seconds. For names and places it needs a project folder
-  or an earlier `wisply code` in the session. `config code_hint off` turns that off.
+  or an earlier `wisply code` in the session. When you ask what code gives for certain values, your AI reads that code
+  itself: with the code beside the question, Sonnet sometimes guessed the answer from the name of the function.
+  `config code_hint off` turns that off.
 - Scripts can call the tools of your other MCP servers: `await mcp.server.tool({...})` in `wisply codemode`, for the
   servers set up in Claude Code, Codex, Gemini and Cursor. A long answer stays in the script, your AI gets only the
   result, and it reads what a tool can do only when it needs it. Tools that only read run at once, others ask first;

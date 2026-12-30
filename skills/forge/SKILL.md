@@ -30,7 +30,7 @@ effort: medium
 ## Animation and film
 1. Build the still model first until it is right. Then add one `joint` line per moving part by `patch`; for a film one `camera` line per shot (`wisply forge grammar motion`).
 2. `--strip s.png` shows six moments of every clip in one picture. Look at it once; parts that collide come as a warning.
-3. `--frames dir fps=24 size=1280x720` writes the film as pictures, `ffmpeg -framerate 24 -i dir/%04d.png -pix_fmt yuv420p film.mp4` joins them. Do this last, once the strip is right.
+3. `--frames dir fps=24 size=1280x720` writes the film as pictures, `ffmpeg -framerate 24 -i dir/%04d.png -pix_fmt yuv420p film.mp4` joins them.
 
 ## Will it print, stand and hold?
 - `wisply forge prove x.forge` checks walls, overhangs, joint gaps and the tipping angle.
@@ -44,10 +44,9 @@ effort: medium
 - Exit code is not 0 on an error. A missing exe prints one line: `err: wisply-forge is not installed -> try: wisply setup`.
 
 ## MCP
-The `forge` tool takes `code` (source text, no file needed) or `path`, `out` (list of export files) and `png` (default true). It returns the result line, `png: <path>` and `path: <file>`. To change the model call it with that `path` and as `code` only the changed blocks. Open the PNG once no warning is left.
+The `forge` tool takes `code` (source text, no file needed) or `path`, `out` (list of export files) and `png` (default true). It returns the result line, `png: <path>` and `path: <file>`. To change the model call it with that `path` and as `code` only the changed blocks.
 
 ## Rules
 - Look at the PNG before you call a model done; the result line does not show a wrong shape.
 - 3D printing: run `prove`, then export STL or 3MF and compare `size=` with the wanted size in metres.
 - Game assets: export FBX (Unity, Y-up, cm) or GLB; keep `tris=` reasonable for the target.
-- The same code gives the same file.

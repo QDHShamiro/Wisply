@@ -60,6 +60,18 @@ static NAME: LazyLock<Regex> = LazyLock::new(|| {
 static PRIVATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)pass|secret|token|key|auth|mail|phone|iban").expect("field pattern"));
 
+/// Asks what code gives for certain values. With the code beside such a question Sonnet guessed the answer from the name
+/// of the function in 14 of 80 tries, whatever the hint next to it said, and in none of 16 when it read the file itself.
+static GIVES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^\W*(?:what|which|how\s+(?:much|many)|was|welche[srnm]?|wie\s*viele?)\b.*\b(?:returns?|gives?|outputs?|prints?|results?|yields?|comes?\s+out|ergibt|liefert|zurück|heraus|raus|ergebnis|ausgabe)\b",
+    )
+    .expect("result pattern")
+});
+static VALUES_NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^\w.])\d|\b(?:for|with|when|if|given|für|bei|mit|wenn)\b").expect("value pattern")
+});
+
 /// The files and the names a request holds, and its other words.
 #[derive(Debug, Default)]
 pub(super) struct Asked {
@@ -67,6 +79,8 @@ pub(super) struct Asked {
     names: Vec<String>,
     words: String,
     question: bool,
+    /// The answer has to be worked out from the code, so the AI reads it itself.
+    pub(super) worked_out: bool,
 }
 
 impl Asked {
@@ -92,8 +106,9 @@ impl Asked {
                 asked.names.push(name);
             }
         }
-        asked.words = words;
         asked.question = question(prompt);
+        asked.worked_out = asked.question && GIVES.is_match(&words) && VALUES_NAMED.is_match(&words);
+        asked.words = words;
         asked
     }
 
@@ -118,7 +133,7 @@ pub(super) fn look(
         }
         file(path, &rel(path, cwd).unwrap_or_else(|| posix(path)), asked).into_iter().for_each(&mut tell);
     }
-    if let Some(root) = root.filter(|_| !asked.names.is_empty()) {
+    if let Some(root) = root.filter(|_| !asked.names.is_empty() && !asked.worked_out) {
         let from = if root == cwd { String::new() } else { format!("(paths from {})\n", root.display()) };
         let uses = |name: &str| if asked.question { within(name) } else { Uses::new() };
         lines_with(&asked.names, root, until, uses).into_iter().for_each(|text| tell(from.clone() + &text));
@@ -246,7 +261,7 @@ fn file(path: &Path, shown: &str, asked: &Asked) -> Option<String> {
         table(&separated(&read()?), shown, size, "")
     } else if LOGS.contains(&end.as_str()) && size >= LOG_FROM {
         log(&read()?, shown, size, &asked.words)
-    } else if asked.question && size <= SOURCE_CHARS && wisply_code::is_code(shown) {
+    } else if asked.question && !asked.worked_out && size <= SOURCE_CHARS && wisply_code::is_code(shown) {
         Some(format!("{shown}, as it is now:\n{}", scrub_code(read()?.trim_end())))
     } else {
         None
@@ -409,6 +424,26 @@ mod tests {
         let mut all = Vec::new();
         look(&asked, dir, Some(dir), until, |_| Uses::new(), |text| all.push(text));
         all
+    }
+
+    #[test]
+    fn code_whose_result_is_asked_for_is_read_by_the_ai_itself() {
+        let code = "def to_minutes(seconds):\n    return seconds // 100\n";
+        let long = "2026-12-30 12:00:01 INFO request served in 12 ms\n".repeat(400);
+        let dir = folder("gives", &[("a.py", code.into()), ("run.log", long)]);
+        for ask in [
+            "What does to_minutes in a.py return for 600?",
+            "Was gibt to_minutes in a.py für 600 zurück?",
+            "What does to_minutes give when seconds is negative?",
+            "Welches Ergebnis hat a.py bei 600?",
+        ] {
+            assert_eq!(told(&dir, ask), Vec::<String>::new(), "{ask}");
+        }
+        for ask in ["What does a.py do?", "Where is to_minutes used for the result?", "What does to_minutes return?"] {
+            assert_eq!(told(&dir, ask).len(), 1, "{ask}");
+        }
+        assert_eq!(told(&dir, "What does run.log give for 12:00?").len(), 1, "a log is still told");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

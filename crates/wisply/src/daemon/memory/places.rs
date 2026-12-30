@@ -59,6 +59,7 @@ pub(super) fn begin(d: &Daemon, ctx: &Ctx, cwd: &str, prompt: &str) -> Option<Se
     });
     let start: String = prompt.chars().take(ASKED_CHARS).collect();
     let asked = Asked::of(&start, Path::new(cwd), root.as_deref());
+    let mapped = mapped.filter(|_| !asked.worked_out);
     if mapped.is_none() && asked.nothing() {
         return None;
     }
