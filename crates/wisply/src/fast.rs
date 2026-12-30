@@ -16,6 +16,9 @@ mod brief;
 mod filelock;
 #[path = "goalbrake.rs"]
 mod goalbrake;
+#[allow(dead_code)] // wisply-full uses the rest
+#[path = "mcp/hello.rs"]
+mod hello;
 #[path = "hook.rs"]
 mod hook;
 #[path = "hookform.rs"]
@@ -25,6 +28,8 @@ mod junk;
 #[allow(dead_code)] // the resume, the status line and `read` use the rest in wisply-full
 #[path = "kept.rs"]
 mod kept;
+#[path = "mcpfront.rs"]
+mod mcpfront;
 #[path = "more.rs"]
 mod more;
 #[path = "peek.rs"]
@@ -164,6 +169,11 @@ fn main() -> ExitCode {
     }
     if first == "statusline" && raw.len() == 1 && !io::stdin().is_terminal() {
         return status_line(&home, &raw);
+    }
+    if raw == ["mcp", "--plugin"]
+        && let Ok(exe) = full_path()
+    {
+        return mcpfront::run(&exe);
     }
     if local {
         return full(&raw, None, None);

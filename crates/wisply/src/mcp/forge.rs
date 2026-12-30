@@ -9,25 +9,6 @@ use serde_json::{Value, json};
 
 use super::{delegate, reply_text};
 
-pub fn tool() -> Value {
-    json!({
-        "name": "forge",
-        "title": "Wisply Forge: 3D models",
-        "description": "Builds a 3D model from .forge text: exports plus a 2x2 PNG, look at it once no warning is left. To change a model give its path and as code only the changed blocks (part, def, let; `drop NAME` removes). Grammar: wisply forge grammar.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "code": {"type": "string", "description": ".forge source (written to a temp file); with path: only the changed blocks"},
-                "path": {"type": "string", "description": "an existing .forge file"},
-                "out": {"type": "array", "items": {"type": "string"}, "description": "export files by extension: glb fbx obj stl 3mf step html"},
-                "png": {"type": "boolean", "description": "2x2 preview image (default true)"}
-            },
-            "additionalProperties": false
-        },
-        "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
-    })
-}
-
 pub fn call(args: &Value) -> Value {
     call_with(args, crate::forge::locate().as_deref(), &std::env::temp_dir())
 }

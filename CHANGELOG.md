@@ -56,6 +56,9 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   model of its own, trained on exactly that. In 1,148 tries on 48 pages 231 instead of 52 right clicks, 4 instead of 3
   wrong ones, and 8 as before where the page did not have what was asked for. On 67 more pages that neither the
   training nor the choice of the limits used: 343 right and 4 wrong clicks in 1,578 tries.
+- A chat with the Claude Code plugin starts faster and needs less memory: one check that needed Git Bash on Windows held
+  up every start, it now runs when the chat ends and without Git Bash. And the big program of Wisply starts only when
+  your AI uses the tool for the first time, before it ran in every open chat.
 - The search by meaning in your memory runs with a new, much smaller model: 137 instead of 639 MB to load, about 130
   instead of 370 MB of memory, and a question takes less than 30 instead of about 240 ms. It works on the processor,
   so the graphics card stays free. Clicks get a small model of their own, just as big, which starts with the first

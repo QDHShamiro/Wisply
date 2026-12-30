@@ -18,7 +18,7 @@ const EMBED: &str =
 const RERANK: &str =
     "https://huggingface.co/mradermacher/Qwen3-Reranker-0.6B-GGUF/resolve/6727da811d2cc45b078b744bffaaab122a0691da";
 /// The model for the names of buttons and links, trained for Wisply on top of the one for the notes.
-const WORDS: &str = "https://github.com/QDHShamiro/wisply/releases/download/words-1";
+const WORDS: &str = "https://github.com/QDHShamiro/Wisply/releases/download/words-1";
 const SMALL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 /// Limit for one request's whole body, not for a pause in it: a slow line hits it on a big model, and the download
 /// then goes on where it broke off.
