@@ -52,6 +52,30 @@ never used while tuning Wisply.
 Tokens here are the API's own count. These tasks are not in the repository, so this is the one table you cannot
 repeat with a command.
 
+### Version 7.5 against plain Claude Code and rtk
+
+19 tasks, each done in turn by plain Claude Code, with rtk 1.4.0 and with Wisply, with a fresh home folder. A script
+checks every answer. The build was made a day before the release; what went in after it (microphone, setup questions,
+Forge) is not part of these numbers.
+
+**Read the two rows apart.** 14 of the tasks were used while tuning Wisply, 5 were not. All of the gain is in the first
+14: there the request names a file, a function, a log or a table, and Wisply looks that up before the AI starts.
+
+| Tokens per task | Claude Code alone | rtk | With Wisply | Wisply against alone (95% range) |
+|---|---:|---:|---:|---:|
+| Haiku 5.5, the 14 tasks known from tuning (66 runs each) | 71,500 | 72,800 | **30,200** | **−58%** (−77 to −24) |
+| Haiku 5.5, 5 new tasks (20 runs each) | 44,000 | 46,500 | 44,200 | 0% (−16 to +20), no difference |
+| Sonnet 5.6, the 14 tasks known from tuning (28 runs each) | 31,500 | 33,800 | 27,000 | −14% (−33 to +4), may be chance |
+| Sonnet 5.6, 5 new tasks (10 runs each) | 36,000 | 36,300 | 36,200 | 0% (−14 to +17), no difference |
+
+- **Cost on Haiku:** −47% on the 14 tasks (−64 to −14), +2% on the 5 new ones (−8 to +16).
+- **Time:** no real difference on either model.
+- **Right answers:** Haiku 86 of 86 in every column. Sonnet 38 of 38 with rtk, 37 alone, 36 with Wisply. Both mistakes
+  with Wisply were the same question, what a function returns for certain numbers: with the code beside the question
+  Sonnet guessed from the name. 7.5.0 lets it read the file itself, and then it was right in 24 of 24 such questions.
+- **The 5 new tasks:** repair failing tests, find a change in the git history, review a diff, read the warning of a
+  build, find the biggest file.
+
 ### Version 7.0 against 6.1
 
 27 tasks of the same kind, each done twice per version by Haiku 5.5, 54 runs each. 17 of them were never used while

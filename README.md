@@ -203,7 +203,10 @@ never used while tuning Wisply.
 | Right answers | 208 of 208 | 208 of 208 | the same |
 
 Version 7.0 needs 35% fewer tokens than 6.1 on tasks like these (29% on the ones kept apart) when setup may leave out
-the tools and skills of Claude Code that nobody used for 14 days, and as many as before when it may not. How all of
+the tools and skills of Claude Code that nobody used for 14 days, and as many as before when it may not.
+
+Version 7.5 in the same kind of test (19 tasks, Haiku 5.5): 58% fewer tokens on the 14 tasks that were used while
+tuning it, no difference on 5 new ones. It helps most when a request names a file, a function or a log. How all of
 this was measured, single steps, other tools: [docs/numbers.md](docs/numbers.md).
 
 ## What you need
