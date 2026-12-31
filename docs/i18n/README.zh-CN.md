@@ -41,7 +41,7 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 
 ## 实测数据
 
-查看一个网页：用截图约 15,850 个 token，用 Wisply 约 440 个（−97%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
+查看一个网页：用截图约 4,090 个 token，用 Wisply 约 470 个（−88%）。一个 14 分钟的视频：约 14,100 对约 518（−96%）。
 每个数字都可以自己重测：`wisply bench`、`wisply bench --real`、`wisply bench stack`。完整表格见[英文 README](../../README.md#the-numbers)。
 
 ## 快速开始

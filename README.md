@@ -35,7 +35,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.svg">
-  <img src="docs/stack-light.svg" width="880" alt="Stop stacking plugins. A usual stack is six tools: a browser tool, a memory plugin, a code map, a log squeezer, a video tool and a research tool. With Wisply it is one install and one command for the same six jobs. Tokens to look at a page: 15,850 with screenshots, 440 with Wisply (−97%).">
+  <img src="docs/stack-light.svg" width="880" alt="Stop stacking plugins. A usual stack is six tools: a browser tool, a memory plugin, a code map, a log squeezer, a video tool and a research tool. With Wisply it is one install and one command for the same six jobs. Tokens to look at a page: 4,090 with screenshots, 470 with Wisply (−88%).">
 </picture>
 
 ## In one minute
@@ -185,7 +185,7 @@ Where another tool is still shorter, and what was not measured: [Honest numbers]
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/compare-dark.svg">
-  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+  <img src="docs/compare-light.svg" width="880" alt="Tokens per step. Look at a page: 4,090 with screenshots, 470 with Wisply (−88%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
 </picture>
 
 The picture counts single steps. This one counts whole jobs: 26 small tasks (find code, fix a bug, read a build

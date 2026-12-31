@@ -7,6 +7,11 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- `wisply tokens` and the Tokens page claimed too much for an opened page: they counted 15,850 tokens without Wisply, from
+  one old measurement. Five GitHub repositories measured again need about 4,090 (3,400 to 6,560), so that is what counts
+  now. Your saved number gets smaller, also for past days. The README and its pictures show the new number.
+
 ## [7.5.0] - 2026-12-31
 
 ### Added

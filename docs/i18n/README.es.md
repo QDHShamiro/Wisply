@@ -44,7 +44,7 @@ preguntas con un clic, cambiar de modelo y ver cuánto has gastado de tu límite
 
 ## Medido
 
-Ver una página: ~15.850 tokens con capturas, ~440 con Wisply (−97 %). Un vídeo de 14 minutos: ~14.100 frente a ~518
+Ver una página: ~4.090 tokens con capturas, ~470 con Wisply (−88 %). Un vídeo de 14 minutos: ~14.100 frente a ~518
 (−96 %). Cada número se puede repetir: `wisply bench`, `wisply bench --real`, `wisply bench stack`. Todas las tablas
 están en el [README en inglés](../../README.md#the-numbers).
 

@@ -45,7 +45,7 @@ einem Klick beantworten, Modell wechseln und sehen, wie viel von deinem Limit ve
 
 ## Gemessen
 
-Eine Seite ansehen: ~15.850 Tokens mit Screenshots, ~440 mit Wisply (−97 %). Ein 14-Minuten-Video: ~14.100 gegen
+Eine Seite ansehen: ~4.090 Tokens mit Screenshots, ~470 mit Wisply (−88 %). Ein 14-Minuten-Video: ~14.100 gegen
 ~518 (−96 %). Jede Zahl lässt sich wiederholen: `wisply bench`, `wisply bench --real`, `wisply bench stack`. Alle
 Tabellen stehen in der [englischen README](../../README.md#the-numbers).
 

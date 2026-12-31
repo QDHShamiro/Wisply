@@ -7,12 +7,12 @@ Every number comes from a run you can repeat: `wisply bench`, `wisply bench --re
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="compare-dark.svg">
-  <img src="compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+  <img src="compare-light.svg" width="880" alt="Tokens per step. Look at a page: 4,090 with screenshots, 470 with Wisply (−88%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
 </picture>
 
 | Action | Without Wisply | With Wisply | Saved |
 |---|---:|---:|---:|
-| Look at a page (GitHub repo) | ~15,850 (screenshot + page text) | **~440** (`open`) | **−97%** |
+| Look at a page (GitHub repo) | ~4,090 (screenshot + page text) | **~470** (`open`) | **−88%** |
 | See a 14-minute video | ~14,100 (6 screenshots, waiting while it plays) | **~518** (`frames`, 2.1 s) | **−96%** |
 | See what a click did | ~2,350 (new screenshot) | **13–53** (one line) | **−98%** |
 | Find one thing on a page | ~2,350 (screenshot) | **~36–50** (`snap -f`) | **−98%** |
@@ -20,10 +20,14 @@ Every number comes from a run you can repeat: `wisply bench`, `wisply bench --re
 | Five checks over git, files and memory | ~674 (6 calls) | **~155** (`codemode`, 1 call) | **−77%** |
 | A screenshot, when you need one | ~2,350 | ~700 (1024 px JPEG) | **−70%** |
 
-A 10-step task: **~37,000 tokens with screenshots, ~890 with Wisply.**
+A 10-step task: **~25,200 tokens with screenshots, ~920 with Wisply** (one look at a page, then 9 clicks).
 
-`wisply tokens` shows the same for your own use. From the author's PC over 30 days: 22,438 commands, 5.2M tokens
-used, ~34M without Wisply, **84% saved**.
+The page row is the middle of five repositories, measured again on 31 December 2026: vscode, react, rust, claude-code and
+this one, from 3,400 to 6,560 tokens against 459 to 482. Before, this page said 15,850, from an earlier
+measurement of a single page. The longer the page, the more it saves: the Wikipedia article on Minecraft is 41,700
+against 369.
+
+`wisply tokens` shows the same for your own use.
 
 ### Whole tasks against plain Claude Code
 
@@ -159,7 +163,7 @@ move a little from run to run, and `rtk log` gives another answer when asked twi
 |---|---|---|---|---|
 | Your real browser and logins | ✅ | ✅ | with its extension ([3]) | a profile copy or CDP ([2]) |
 | Desktop apps | ✅ Windows, macOS, Linux | – | – | – |
-| Tokens for a first look at a page | **~440** (measured) | ~15,850 (measured) | 15,000–30,000 on dense pages ([1]) | not published ([2]) |
+| Tokens for a first look at a page | **~470** (measured) | ~4,090 (screenshot + page text, measured) | 15,000–30,000 on dense pages ([1]) | not published ([2]) |
 | Repeated tasks | learned routines, one call | saved shortcuts | – | – |
 | Memory across sessions | ✅ local | – | – | – |
 | Headless mode | ✅ `wisply headless` (Chrome for Testing, no window) | – | ✅ | ✅ |

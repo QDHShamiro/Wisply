@@ -30,9 +30,9 @@
 <line x1="32" y1="304" x2="848" y2="304" stroke="#e4e4e7"/>
 <text x="32" y="346" font-weight="600" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#111111">Tokens to look at a page</text>
 <rect x="250" y="320" width="430.0" height="16" rx="3" fill="#d4d4d8"/>
-<text x="688" y="333" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#6b6b73">15,850 with screenshots</text>
-<rect x="250" y="344" width="11.9" height="16" rx="3" fill="#111111"/>
-<text x="269.9" y="357" font-weight="700" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#111111">440 with Wisply</text>
-<text x="848" y="362" font-weight="800" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#111111">−97%</text>
+<text x="688" y="333" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#6b6b73">4,090 with screenshots</text>
+<rect x="250" y="344" width="49.4" height="16" rx="3" fill="#111111"/>
+<text x="307.4" y="357" font-weight="700" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#111111">470 with Wisply</text>
+<text x="848" y="362" font-weight="800" text-anchor="end" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#111111">−88%</text>
 <text x="32" y="398" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#6b6b73">Repeat it yourself: wisply bench --real · wisply bench stack · Tokens = characters / 4</text>
 </svg>
