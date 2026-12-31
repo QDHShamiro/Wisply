@@ -7,12 +7,12 @@ Every number comes from a run you can repeat: `wisply bench`, `wisply bench --re
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="compare-dark.svg">
-  <img src="compare-light.svg" width="880" alt="Tokens per step. Look at a page: 15,850 with screenshots, 440 with Wisply (−97%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
+  <img src="compare-light.svg" width="880" alt="Tokens per step. Look at a page: 4,090 with screenshots, 470 with Wisply (−88%). See what a click did: 2,350 vs 13–53 (−98%). A 14-minute video: 14,100 vs 518 (−96%). A task done before: 916 vs 40 (−96%).">
 </picture>
 
 | Action | Without Wisply | With Wisply | Saved |
 |---|---:|---:|---:|
-| Look at a page (GitHub repo) | ~15,850 (screenshot + page text) | **~440** (`open`) | **−97%** |
+| Look at a page (GitHub repo) | ~4,090 (screenshot + page text) | **~470** (`open`) | **−88%** |
 | See a 14-minute video | ~14,100 (6 screenshots, waiting while it plays) | **~518** (`frames`, 2.1 s) | **−96%** |
 | See what a click did | ~2,350 (new screenshot) | **13–53** (one line) | **−98%** |
 | Find one thing on a page | ~2,350 (screenshot) | **~36–50** (`snap -f`) | **−98%** |
@@ -20,10 +20,14 @@ Every number comes from a run you can repeat: `wisply bench`, `wisply bench --re
 | Five checks over git, files and memory | ~674 (6 calls) | **~155** (`codemode`, 1 call) | **−77%** |
 | A screenshot, when you need one | ~2,350 | ~700 (1024 px JPEG) | **−70%** |
 
-A 10-step task: **~37,000 tokens with screenshots, ~890 with Wisply.**
+A 10-step task: **~25,200 tokens with screenshots, ~920 with Wisply** (one look at a page, then 9 clicks).
 
-`wisply tokens` shows the same for your own use. From the author's PC over 30 days: 22,438 commands, 5.2M tokens
-used, ~34M without Wisply, **84% saved**.
+The page row is the middle of five repositories, measured again on 31 December 2026: vscode, react, rust, claude-code and
+this one, from 3,400 to 6,560 tokens against 459 to 482. Before, this page said 15,850, from an earlier
+measurement of a single page. The longer the page, the more it saves: the Wikipedia article on Minecraft is 41,700
+against 369.
+
+`wisply tokens` shows the same for your own use.
 
 ### Whole tasks against plain Claude Code
 
@@ -51,6 +55,30 @@ never used while tuning Wisply.
 
 Tokens here are the API's own count. These tasks are not in the repository, so this is the one table you cannot
 repeat with a command.
+
+### Version 7.5 against plain Claude Code and rtk
+
+19 tasks, each done in turn by plain Claude Code, with rtk 1.4.0 and with Wisply, with a fresh home folder. A script
+checks every answer. The build was made a day before the release; what went in after it (microphone, setup questions,
+Forge) is not part of these numbers.
+
+**Read the two rows apart.** 14 of the tasks were used while tuning Wisply, 5 were not. All of the gain is in the first
+14: there the request names a file, a function, a log or a table, and Wisply looks that up before the AI starts.
+
+| Tokens per task | Claude Code alone | rtk | With Wisply | Wisply against alone (95% range) |
+|---|---:|---:|---:|---:|
+| Haiku 5.5, the 14 tasks known from tuning (66 runs each) | 71,500 | 72,800 | **30,200** | **−58%** (−77 to −24) |
+| Haiku 5.5, 5 new tasks (20 runs each) | 44,000 | 46,500 | 44,200 | 0% (−16 to +20), no difference |
+| Sonnet 5.6, the 14 tasks known from tuning (28 runs each) | 31,500 | 33,800 | 27,000 | −14% (−33 to +4), may be chance |
+| Sonnet 5.6, 5 new tasks (10 runs each) | 36,000 | 36,300 | 36,200 | 0% (−14 to +17), no difference |
+
+- **Cost on Haiku:** −47% on the 14 tasks (−64 to −14), +2% on the 5 new ones (−8 to +16).
+- **Time:** no real difference on either model.
+- **Right answers:** Haiku 86 of 86 in every column. Sonnet 38 of 38 with rtk, 37 alone, 36 with Wisply. Both mistakes
+  with Wisply were the same question, what a function returns for certain numbers: with the code beside the question
+  Sonnet guessed from the name. 7.5.0 lets it read the file itself, and then it was right in 24 of 24 such questions.
+- **The 5 new tasks:** repair failing tests, find a change in the git history, review a diff, read the warning of a
+  build, find the biggest file.
 
 ### Version 7.0 against 6.1
 
@@ -135,7 +163,7 @@ move a little from run to run, and `rtk log` gives another answer when asked twi
 |---|---|---|---|---|
 | Your real browser and logins | ✅ | ✅ | with its extension ([3]) | a profile copy or CDP ([2]) |
 | Desktop apps | ✅ Windows, macOS, Linux | – | – | – |
-| Tokens for a first look at a page | **~440** (measured) | ~15,850 (measured) | 15,000–30,000 on dense pages ([1]) | not published ([2]) |
+| Tokens for a first look at a page | **~470** (measured) | ~4,090 (screenshot + page text, measured) | 15,000–30,000 on dense pages ([1]) | not published ([2]) |
 | Repeated tasks | learned routines, one call | saved shortcuts | – | – |
 | Memory across sessions | ✅ local | – | – | – |
 | Headless mode | ✅ `wisply headless` (Chrome for Testing, no window) | – | ✅ | ✅ |

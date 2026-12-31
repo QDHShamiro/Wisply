@@ -18,7 +18,8 @@ use num::{commas, date_of, day_no, pyround, short, weekday};
 use wisply_core::ledger::{self, Ledger};
 
 const DAYS: i64 = 30;
-const PAGE: i64 = 15_850;
+/// Screenshot + page text of a GitHub repository, the middle of five (docs/numbers.md).
+const PAGE: i64 = 4_090;
 pub(in crate::daemon) const SCREENSHOT: i64 = 2_350;
 const VIDEO: i64 = 14_100;
 pub(in crate::daemon) const IMAGE: &[(&str, i64)] = &[("shot", 700), ("frames", 518)];

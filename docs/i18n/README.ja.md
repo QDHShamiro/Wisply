@@ -43,7 +43,7 @@ Wisply は AI アプリ（Claude Code、Codex、Cursor など 13 のアプリ）
 
 ## 計測結果
 
-ページを見る：スクリーンショットで約 15,850 トークン、Wisply で約 440（−97%）。14 分の動画：約 14,100 対 約 518（−96%）。
+ページを見る：スクリーンショットで約 4,090 トークン、Wisply で約 470（−88%）。14 分の動画：約 14,100 対 約 518（−96%）。
 どの数字も自分で計り直せます：`wisply bench`、`wisply bench --real`、`wisply bench stack`。表はすべて
 [英語の README](../../README.md#the-numbers) にあります。
 
