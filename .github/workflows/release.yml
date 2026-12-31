@@ -34,7 +34,7 @@ jobs:
             pack: linux-arm64
             client: wisply-linux-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 70
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain

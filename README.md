@@ -33,6 +33,10 @@
   <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.ja.md">日本語</a>
 </p>
 
+**New in 7.5, in 76 seconds (with sound):**
+
+https://github.com/user-attachments/assets/7b66afaa-9e01-41e2-954d-a7b8d12ed562
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.svg">
   <img src="docs/stack-light.svg" width="880" alt="Stop stacking plugins. A usual stack is six tools: a browser tool, a memory plugin, a code map, a log squeezer, a video tool and a research tool. With Wisply it is one install and one command for the same six jobs. Tokens to look at a page: 4,090 with screenshots, 470 with Wisply (−88%).">
