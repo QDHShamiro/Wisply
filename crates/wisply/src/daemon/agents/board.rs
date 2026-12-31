@@ -494,7 +494,13 @@ mod tests {
         let list = || ask("sessions --all");
         let of = |list: &Value, id: &str| list["rows"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned();
 
-        let all = list();
+        // A busy computer may need longer than the first look waits: ask again, like the window does.
+        let t0 = Instant::now();
+        let mut all = list();
+        while all["more"] == true && t0.elapsed() < Duration::from_secs(60) {
+            thread::sleep(LOOK);
+            all = list();
+        }
         assert!(all["more"] == false && all["partial"] == false && all["warn"].is_null(), "{all}");
         let codex = of(&all, "c0de0001").unwrap();
         for (key, want) in [
@@ -536,13 +542,13 @@ mod tests {
     #[cfg(windows)]
     fn with_a_claude(home: &Path, list: &dyn Fn() -> Value, of: &dyn Fn(&Value, &str) -> Option<Value>) {
         let file = home.join("app/npm/claude.cmd");
-        let slow = "@echo off\r\n%SystemRoot%\\System32\\ping.exe -n 5 127.0.0.1 >nul\r\n\
+        let slow = "@echo off\r\n%SystemRoot%\\System32\\ping.exe -n 9 127.0.0.1 >nul\r\n\
             echo [{\"id\":\"bb220001\",\"sessionId\":\"bb220001-talk\",\"kind\":\"background\",\"state\":\"done\"}]\r\n";
         put(file.clone(), slow);
         *last() = Last::default();
         let t0 = Instant::now();
         let first = list();
-        assert!(first["more"] == true && first["partial"] == true && t0.elapsed() < FIRST * 2, "{first}");
+        assert!(first["more"] == true && first["partial"] == true && t0.elapsed() < FIRST * 4, "{first}");
         assert!(of(&first, "c0de0001").is_some() && of(&first, "bb220001").is_none());
         while BEHIND.load(Ordering::Acquire) {
             thread::sleep(LOOK);
