@@ -79,6 +79,8 @@ const SKIP_DIRS: &[&str] = &[
 ];
 const OUTPUT_DIRS: &[&str] = &["target", "build", "out", "dist", "bin", "obj"];
 pub(crate) const MAX_BYTES: u64 = 600_000;
+/// So many files a folder without git gives a map; a project has some thousands.
+const MOST_LOOSE: usize = 20_000;
 const RETRY: Duration = Duration::from_secs(600);
 const DOWNLOAD_PAUSE: Duration = Duration::from_secs(1);
 /// So often a long reading saves what it has.
@@ -158,6 +160,10 @@ pub(crate) fn slug(root: &Path) -> String {
 impl Index {
     /// Opens the map of a project. A new one starts as a copy of the map of another worktree of the same repo.
     pub fn open(home: &Path, root: &Path) -> rusqlite::Result<Index> {
+        // A whole drive is no project: its map would take gigabytes.
+        if root.parent().is_none() {
+            return Err(rusqlite::Error::InvalidPath(root.to_path_buf()));
+        }
         let map = map_file(home, root);
         if !map.exists() {
             seed(home, root);
@@ -231,6 +237,7 @@ impl Index {
             _ => {
                 let mut found = Vec::new();
                 walk(&root, &root, &code, None, &mut found);
+                found.truncate(MOST_LOOSE);
                 found
             }
         };
@@ -341,9 +348,11 @@ impl Index {
             .db
             .query_row("select v from meta where k = 'grown'", [], |r| r.get(0))
             .map_or(0, |v: String| v.parse().unwrap_or(0));
-        let lex = match self.lex.take() {
-            Some((built, lex)) if built == at => lex,
-            _ => Lex::build(&self.db)?,
+        // The old words leave the memory before the new ones come.
+        let kept = self.lex.take().filter(|(built, _)| *built == at);
+        let lex = match kept {
+            Some((_, lex)) => lex,
+            None => Lex::build(&self.db)?,
         };
         Ok(&self.lex.insert((at, lex)).1)
     }

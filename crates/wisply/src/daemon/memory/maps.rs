@@ -27,6 +27,9 @@ const FEW_THREADS: usize = 2;
 /// So long the commits of a project are read at once; the rest comes after the next question.
 const LEARN: Duration = Duration::from_secs(60);
 
+/// A look at the files nobody waits for comes again only after so many times what the last one took.
+const REST: u32 = 20;
+
 static JOBS: LazyLock<Mutex<HashMap<PathBuf, Arc<Job>>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,6 +81,8 @@ impl State {
 #[derive(Default)]
 struct Job {
     at: Mutex<At>,
+    /// When the last reading ended, and how long it took.
+    last: Mutex<Option<(Instant, Duration)>>,
 }
 
 #[derive(Default)]
@@ -98,6 +103,10 @@ impl Job {
             *at = At { state: State { running: true, ..State::default() }, ..At::default() };
         }
         free
+    }
+
+    fn rests(&self) -> bool {
+        lock(&self.last).is_some_and(|(end, took)| end.elapsed() < took * REST)
     }
 
     fn empty(&self, yes: bool) {
@@ -174,7 +183,7 @@ fn yields(playing: bool, asked: bool, left: usize) -> bool {
 }
 
 fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
-    let ending = Ending(job);
+    let (ending, begun) = (Ending(job), Instant::now());
     job.empty(!wisply_code::mapped(home, root));
     let playing = !if asked { game::playing() } else { game::running() }.is_empty();
     if yields(playing, asked, 0) {
@@ -197,6 +206,7 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
     });
     match done {
         Ok(mut index) => {
+            *lock(&job.last) = Some((Instant::now(), begun.elapsed()));
             ending.done(index.left, String::new());
             // Nobody waits for the commits, and the next reading of the files goes first.
             let start = Instant::now();
@@ -210,6 +220,11 @@ fn read(home: &Path, root: &Path, job: &Job, usual: Pace, asked: bool) {
 
 fn job(root: &Path) -> Arc<Job> {
     Arc::clone(lock(&JOBS).entry(root.to_path_buf()).or_default())
+}
+
+/// Whether a big project was looked through just now: one with very many files would keep a core busy all the time.
+pub fn rests(root: &Path) -> bool {
+    job(root).rests()
 }
 
 /// A question about a project. It waits beside the queue, so that those about other projects go on.
@@ -257,6 +272,17 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn a_look_at_the_files_rests_by_what_the_last_one_took() {
+        let job = Job::default();
+        assert!(!job.rests(), "never read");
+        let ended = |took| *lock(&job.last) = Some((Instant::now(), took));
+        ended(Duration::from_secs(5));
+        assert!(job.rests());
+        ended(Duration::ZERO);
+        assert!(!job.rests());
+    }
 
     #[test]
     fn a_question_waits_for_a_reading_that_ends_soon_and_not_for_a_long_one() {

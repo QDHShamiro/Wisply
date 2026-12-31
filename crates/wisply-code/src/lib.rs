@@ -23,4 +23,4 @@ pub use places::{Place, Uses, is_code};
 pub use read::Pace;
 pub use refactor::{Ask, No, Rename, delete, insert, rename, replace, undo};
 pub use rusqlite::Error as DbError;
-pub use tidy::{Tidied, tidy};
+pub use tidy::{Tidied, drop_drives, tidy};

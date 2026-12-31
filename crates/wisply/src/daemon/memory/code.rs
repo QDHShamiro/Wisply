@@ -16,6 +16,8 @@ const RECHECK: Duration = Duration::from_secs(3);
 const USED_EVERY: Duration = Duration::from_secs(60);
 /// A map nobody asked for this long leaves the memory: the words of a big one take tens of megabytes.
 const KEEP_OPEN: Duration = Duration::from_secs(600);
+/// So many maps stay open at once; the one nobody asked for longest makes room.
+const MOST_OPEN: usize = 3;
 const ACTIVE_DAYS: f64 = 7.0;
 const IMPACT_LINES: usize = 60;
 const CODE_CHARS: usize = 6000;
@@ -86,7 +88,8 @@ fn active(home: &Path) -> Map<String, Value> {
     let now = wisply_memory::now();
     let all: Map<String, Value> =
         fs::read_to_string(roots_file(home)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    all.into_iter().filter(|(_, at)| at.as_f64().is_some_and(|t| now - t < ACTIVE_DAYS * 86400.0)).collect()
+    let lately = |at: &Value| at.as_f64().is_some_and(|t| now - t < ACTIVE_DAYS * 86400.0);
+    all.into_iter().filter(|(root, at)| lately(at) && !wisply_memory::too_wide(Path::new(root))).collect()
 }
 
 /// The projects whose map was used lately and that are still there, the last one first.
@@ -122,6 +125,10 @@ fn of_open<T>(
 ) -> Result<T, Fail> {
     if !open.contains_key(root) {
         let index = Index::open(home, root).map_err(|e| Fail::new(format!("cannot open the code map ({e})")))?;
+        while open.len() >= MOST_OPEN {
+            let Some(oldest) = open.iter().min_by_key(|(_, (asked, _))| *asked).map(|(p, _)| p.clone()) else { break };
+            open.remove(&oldest);
+        }
         open.insert(root.to_path_buf(), (Instant::now(), index));
     }
     let Some((asked, index)) = open.get_mut(root) else { return Err(Fail::new("the code map is not open")) };
@@ -146,7 +153,7 @@ pub(super) fn keep_fresh(home: &Path, root: &Path) {
     if !fresh.used {
         used(home, root);
     }
-    if fresh.checked {
+    if fresh.checked || maps::rests(root) {
         return;
     }
     if wisply_code::mapped(home, root) {
@@ -262,6 +269,9 @@ pub fn background(home: &Path) {
     }
     if let Ok(mut open) = OPEN.try_lock() {
         open.retain(|_, (asked, _)| asked.elapsed() < KEEP_OPEN);
+    }
+    if wisply_code::drop_drives(home) > 0 {
+        eprintln!("wisply: removed the code map of a whole drive");
     }
     let now = wisply_memory::now();
     let recent = active(home).into_iter().filter(|(_, at)| at.as_f64().is_some_and(|t| now - t < BG_RECENT_S));

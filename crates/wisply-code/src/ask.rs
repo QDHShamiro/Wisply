@@ -327,12 +327,18 @@ impl Index {
 
     /// The names that fit a question best, in at most `most` files.
     pub fn by_name(&mut self, text: &str, why: &str, most: usize) -> rusqlite::Result<String> {
-        let files = self.lex()?.search(text, most);
+        let lex = self.lex()?;
+        let (files, cut) = (lex.search(text, most), lex.cut());
         if files.is_empty() {
             return Ok(format!("{why}; no names contain those words either"));
         }
         let mut lines = vec![format!("{why}, per file the lines of its names:")];
         lines.extend(files.iter().map(|names| row(names)));
+        if cut {
+            lines.push(
+                "(this project is too big to search all of it by meaning: ask for an exact name, or grep)".into(),
+            );
+        }
         Ok(lines.join("\n"))
     }
 }

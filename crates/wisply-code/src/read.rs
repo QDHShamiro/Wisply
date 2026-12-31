@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
+use std::time::Duration;
 
 use super::comments;
 use super::docs::{PART, extract_text, is_text};
@@ -20,6 +21,8 @@ const MOST_THREADS: usize = 8;
 const CHUNK: usize = 16;
 /// So many read files may wait for the one thread that writes.
 const QUEUE: usize = 64;
+/// So far the threads read ahead of the file that is written next: one slow file must not pile up all others.
+const AHEAD: usize = 512;
 const BAG_LINES: i64 = 40;
 /// So many lines of a name go into its direction.
 const WAY_LINES: i64 = 60;
@@ -75,6 +78,17 @@ struct Job<'a> {
     todo: &'a [Todo],
     chunks: Vec<Range<usize>>,
     next: AtomicUsize,
+    /// The file that is written next.
+    written: AtomicUsize,
+}
+
+/// Lets every waiting thread go on when the writing ends, however it does.
+struct Free<'a>(&'a AtomicUsize);
+
+impl Drop for Free<'_> {
+    fn drop(&mut self) {
+        self.0.store(usize::MAX - AHEAD, Ordering::Relaxed);
+    }
 }
 
 fn dir(rel: &str) -> &str {
@@ -192,6 +206,9 @@ fn work(job: &Job, out: &SyncSender<(usize, Got)>) {
     let mut times = Times::new(job.root);
     while let Some(chunk) = job.chunks.get(job.next.fetch_add(1, Ordering::Relaxed)) {
         for i in chunk.clone() {
+            while i >= job.written.load(Ordering::Relaxed) + AHEAD {
+                thread::sleep(Duration::from_millis(2));
+            }
             if out.send((i, look(job.root, &job.todo[i], &mut times, &mut readers))).is_err() {
                 return;
             }
@@ -200,13 +217,19 @@ fn work(job: &Job, out: &SyncSender<(usize, Got)>) {
 }
 
 /// Hands every file over in the order of the list, no matter which thread was first.
-fn in_order<E>(rx: Receiver<(usize, Got)>, mut write: impl FnMut(usize, Got) -> Result<(), E>) -> Result<(), E> {
+fn in_order<E>(
+    rx: Receiver<(usize, Got)>,
+    written: &AtomicUsize,
+    mut write: impl FnMut(usize, Got) -> Result<(), E>,
+) -> Result<(), E> {
+    let _free = Free(written);
     let (mut early, mut next) = (BTreeMap::new(), 0);
     for (i, got) in rx {
         early.insert(i, got);
         while let Some(got) = early.remove(&next) {
             write(next, got)?;
             next += 1;
+            written.store(next, Ordering::Relaxed);
         }
     }
     Ok(())
@@ -218,7 +241,7 @@ pub fn read<E>(
     pace: Pace,
     write: impl FnMut(usize, Got) -> Result<(), E>,
 ) -> Result<(), E> {
-    let job = Job { root, todo, chunks: chunks(todo), next: AtomicUsize::new(0) };
+    let job = Job { root, todo, chunks: chunks(todo), next: AtomicUsize::new(0), written: AtomicUsize::new(0) };
     let (tx, rx) = sync_channel(QUEUE);
     thread::scope(|s| {
         for _ in 0..pace.threads.clamp(1, job.chunks.len().max(1)) {
@@ -229,7 +252,7 @@ pub fn read<E>(
             });
         }
         drop(tx);
-        in_order(rx, write)
+        in_order(rx, &job.written, write)
     })
 }
 
@@ -257,7 +280,7 @@ mod tests {
     fn every_file_is_handed_over_once_and_in_order() {
         let dir = std::env::temp_dir().join(format!("wisply-read-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let names: Vec<String> = (0..200).map(|n| format!("p{n:03}.md")).collect();
+        let names: Vec<String> = (0..AHEAD + 200).map(|n| format!("p{n:03}.md")).collect();
         for n in names.iter().filter(|n| *n != "p007.md") {
             fs::write(dir.join(n), format!("# {n}\n\ntext\n")).unwrap();
         }
@@ -271,7 +294,7 @@ mod tests {
         .unwrap();
         let stopped = read(&dir, &list, pace, |i, _| if i == 3 { Err(i) } else { Ok(()) });
         let _ = fs::remove_dir_all(&dir);
-        assert_eq!(seen, (0..200).map(|i| (i, i != 7)).collect::<Vec<_>>());
+        assert_eq!(seen, (0..AHEAD + 200).map(|i| (i, i != 7)).collect::<Vec<_>>());
         assert_eq!(stopped, Err(3), "a failed write ends the reading and no thread hangs");
     }
 }
