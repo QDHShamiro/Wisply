@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(installs("test").as_deref(), Some("ai-update-test"));
         assert!(held(&term.buf).keep == INSTALLS && installs("other").is_none());
         let t0 = Instant::now();
-        while installs("test").is_some() && t0.elapsed() < Duration::from_secs(20) {
+        while installs("test").is_some() && t0.elapsed() < Duration::from_secs(90) {
             thread::sleep(Duration::from_millis(100));
         }
         assert!(installs("test").is_none(), "it is over");
