@@ -63,6 +63,9 @@ const LAST_FILE: f32 = 0.5;
 const FLOOR: f32 = 0.1;
 /// So many of the best names are looked at for each file of an answer.
 const LOOK: usize = 50;
+/// So many names are held in memory, about 2 KB each. The biggest projects seen have 60,000; what is over it is still
+/// found by its exact name.
+const MOST_HELD: usize = 120_000;
 const MODULES: &[&str] = &["mod", "module", "namespace"];
 const CONSTS: &[&str] = &["const", "static", "constant", "variable", "key", "field"];
 const TEST_MODULES: &[&str] = &["test", "tests"];
@@ -250,12 +253,23 @@ fn split(text: &str) -> Vec<String> {
 
 impl Lex {
     pub fn build(db: &Connection) -> rusqlite::Result<Lex> {
+        Lex::build_most(db, MOST_HELD)
+    }
+
+    /// Of a bigger map the first names of the code, then the headings.
+    fn build_most(db: &Connection, most: usize) -> rusqlite::Result<Lex> {
+        let all: i64 = db.query_row("select count(*) from symbols", [], |r| r.get(0))?;
         let mut q = db.prepare("select path, coalesce(head, '') from files")?;
         let tops: HashMap<String, String> =
             q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-        let mut q = db.prepare(
-            "select id, path, name, low, kind, line, end_line, parent, sig, bag, doc, vec from symbols order by id",
-        )?;
+        let some = if all > most as i64 {
+            format!("where id in (select id from symbols order by kind = '{SECTION}', id limit {most})")
+        } else {
+            String::new()
+        };
+        let mut q = db.prepare(&format!(
+            "select id, path, name, low, kind, line, end_line, parent, sig, bag, doc, vec from symbols {some} order by id",
+        ))?;
         let mut rows = q.query([])?;
         let mut read: Vec<Read> = Vec::new();
         let (mut ways, mut called) = (Ways::default(), Ways::default());
@@ -339,6 +353,11 @@ impl Lex {
         let past = Past::load(db, |path| at.get(path).copied(), named)?;
         drop(known);
         Ok(Lex { docs, names, files: weighed(inside), file_count, vocab, past, ways, called })
+    }
+
+    /// Whether the map has more names than fit in here.
+    pub fn cut(&self) -> bool {
+        self.docs.len() >= MOST_HELD
     }
 
     /// The names that fit best, one list for each of at most `files` files, the best file first.
@@ -491,6 +510,22 @@ mod tests {
 
     fn names(lex: &Lex, question: &str) -> Vec<String> {
         lex.search(question, FILES).into_iter().flatten().map(|s| s.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_huge_map_gives_only_its_first_names_and_code_before_headings() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::index::SCHEMA).unwrap();
+        for (i, kind) in [SECTION, "function", SECTION, "function", "function"].iter().enumerate() {
+            let sql = "insert into symbols(path, name, low, kind, line, end_line) values ('a.rs', ?1, ?1, ?2, 1, 2)";
+            db.execute(sql, params![format!("name{i}"), kind]).unwrap();
+        }
+        let held = |most| -> Vec<String> {
+            Lex::build_most(&db, most).unwrap().docs.into_iter().map(|d| d.sym.name).collect()
+        };
+        assert_eq!(held(5).len(), 5);
+        assert_eq!(held(4), ["name0", "name1", "name3", "name4"]);
+        assert_eq!(held(2), ["name1", "name3"]);
     }
 
     #[test]

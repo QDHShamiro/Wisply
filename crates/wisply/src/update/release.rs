@@ -49,9 +49,17 @@ fn listed(sums: &str) -> Option<Release> {
     Some(Release { raw: json!({ "assets": assets }), version })
 }
 
+/// The checksum list comes with all the other files: a release without it is not ready to be offered.
+fn whole(raw: &Value) -> bool {
+    raw["assets"].as_array().is_some_and(|all| all.iter().any(|a| a["name"] == SUMS))
+}
+
 fn asked() -> Result<Release, String> {
     let raw = net::api(&format!("{REPO}/releases/latest"))?;
     let tag = raw["tag_name"].as_str().unwrap_or("");
+    if !whole(&raw) {
+        return Err(format!("the files of {tag} are still being built, try again later"));
+    }
     let version = parse(tag)
         .map(|(a, b, c)| format!("{a}.{b}.{c}"))
         .ok_or_else(|| format!("release tag '{tag}' is no version"))?;
@@ -122,6 +130,13 @@ pub fn stage(home: &Path, release: &Release) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_without_its_files_is_not_offered() {
+        assert!(whole(&json!({"assets": [{"name": "wisply.exe"}, {"name": SUMS}]})));
+        assert!(!whole(&json!({"assets": []})));
+        assert!(!whole(&json!({"tag_name": "v9.9.9"})));
+    }
 
     #[test]
     fn versions_compare_by_number_and_odd_tags_are_ignored() {

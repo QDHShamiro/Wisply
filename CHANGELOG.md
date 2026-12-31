@@ -7,7 +7,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.5.1] - 2026-12-31
+
 ### Fixed
+- Wisply took up to 7 GB of memory when a file like `package.json` or a `.git` folder lay directly on a drive: it took
+  all of `C:\` for one project and loaded a map of the whole drive. A drive, `C:\Users`, the home folder and the
+  folders of the system are no project any more, and the old map of a drive (5 GB in one case) is deleted by itself.
+- A code map has a limit in memory now: 120,000 names, and three open projects at once. In a bigger project an exact name
+  is still always found. A folder without git gives at most 20,000 files.
+- In a project with very many files Wisply looked for changes all the time and kept a core busy. The bigger the project,
+  the longer it now rests between two looks nobody waits for.
+- `wisply update` no longer offers a release whose files are still being built, and no longer calls it failed.
+- One file that takes long to read no longer lets all the others pile up in memory.
 - `wisply tokens` and the Tokens page claimed too much for an opened page: they counted 15,850 tokens without Wisply, from
   one old measurement. Five GitHub repositories measured again need about 4,090 (3,400 to 6,560), so that is what counts
   now. Your saved number gets smaller, also for past days. The README and its pictures show the new number.

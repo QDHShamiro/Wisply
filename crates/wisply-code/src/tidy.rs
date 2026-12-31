@@ -41,6 +41,11 @@ fn is_map(path: &Path) -> bool {
     hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The map of a whole drive has no name before its hash. Versions up to 7.5.0 made such maps, and they take gigabytes.
+fn of_drive(map: &Path) -> bool {
+    map.file_name().is_some_and(|n| n.to_string_lossy().starts_with('-'))
+}
+
 fn open(map: &Path) -> Option<Connection> {
     Connection::open_with_flags(map, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()
 }
@@ -60,6 +65,21 @@ pub(crate) fn mark(map: &Path) {
     }
 }
 
+fn remove(map: &Path) -> bool {
+    let gone = fs::remove_file(map).is_ok();
+    if gone {
+        let _ = fs::remove_file(beside(map, "-wal"));
+        let _ = fs::remove_file(beside(map, "-shm"));
+    }
+    gone
+}
+
+/// Removes the maps of whole drives. That is one look at a folder, so it needs no quiet moment.
+pub fn drop_drives(home: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(home.join("code")) else { return 0 };
+    entries.flatten().map(|e| e.path()).filter(|p| is_map(p) && of_drive(p) && remove(p)).count()
+}
+
 pub fn tidy(home: &Path) -> Tidied {
     let (mut done, mut logs) = (Tidied::default(), 0);
     let Ok(entries) = fs::read_dir(home.join("code")) else { return done };
@@ -71,9 +91,7 @@ pub fn tidy(home: &Path) -> Tidied {
         }
         let held = size(&map) + size(&log);
         if idle >= UNUSED || open(&map).is_some_and(|db| orphan(&db)) {
-            if fs::remove_file(&map).is_ok() {
-                let _ = fs::remove_file(&log);
-                let _ = fs::remove_file(beside(&map, "-shm"));
+            if remove(&map) {
                 done.maps += 1;
                 done.bytes += held;
             }
@@ -131,6 +149,18 @@ mod tests {
         assert_eq!((done.maps, done.bytes > 0), (2, true));
         assert_eq!([&used, &week, &old, &gone, &other].map(|p| p.exists()), [true, true, false, false, true]);
         assert_eq!(tidy(&dir.join("home")), Tidied::default());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_drive_gets_no_map_and_an_old_one_of_it_goes_at_once() {
+        let dir = base("drive");
+        let top = dir.ancestors().last().unwrap();
+        assert!(Index::open(&dir.join("home"), top).is_err());
+        let (old, app) = (dir.join("home/code/-f696dd19.db"), map_of(&dir, "app"));
+        fs::write(&old, "big").unwrap();
+        assert_eq!(drop_drives(&dir.join("home")), 1);
+        assert_eq!((old.exists(), app.exists()), (false, true));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -20,6 +20,7 @@ const BUILD_FILES: &[&str] = &[
     "CMakeLists.txt",
     "Makefile",
 ];
+const SYSTEM: &[&str] = &["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "LOCALAPPDATA", "APPDATA"];
 const MONOREPO_MIN: usize = 3;
 const CACHE_MAX: usize = 8192;
 const MIRROR: [&str; 2] = ["sftp", "server"];
@@ -76,11 +77,19 @@ fn scratch(p: &Path, home: &Path) -> bool {
     same(p, home) || under(p, &tmp) || SCRATCH.iter().any(|s| under(p, &home.join(s)))
 }
 
+/// A whole drive, the home folder, a folder of the system, or one above them. A stray `pom.xml` there makes it no
+/// project: its map would hold every file of the computer.
+pub fn too_wide(p: &Path) -> bool {
+    p.parent().is_none()
+        || under(&home(), p)
+        || SYSTEM.iter().filter_map(env::var_os).any(|d| !d.is_empty() && under(Path::new(&d), p))
+}
+
 pub fn root_of(p: &Path) -> Option<PathBuf> {
     let home = home();
-    let git = p.ancestors().take_while(|d| !same(d, &home)).find(|d| d.join(".git").exists());
+    let git = p.ancestors().take_while(|d| !same(d, &home)).find(|d| d.join(".git").exists() && !too_wide(d));
     let Some(root) = git else {
-        return p.ancestors().find(|d| !same(d, &home) && built(d)).map(Path::to_path_buf);
+        return p.ancestors().find(|d| !same(d, &home) && built(d) && !too_wide(d)).map(Path::to_path_buf);
     };
     if !same(p, root)
         && monorepo(root)
@@ -202,6 +211,17 @@ mod tests {
         assert_eq!(project_of(&s(&home().join("Downloads").join("x"))), "");
         assert_eq!(project_of(""), "");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_whole_drive_and_the_folder_of_all_users_are_no_project() {
+        let home = home();
+        assert!(home.ancestors().all(too_wide), "the home folder and everything above it");
+        assert!(!too_wide(&home.join("Shop")));
+        if cfg!(windows) {
+            assert!(["C:\\", "C:/", "Q:\\"].iter().all(|d| too_wide(Path::new(d))));
+            assert!(!too_wide(Path::new("Q:\\Games")));
+        }
     }
 
     #[test]
