@@ -19,14 +19,15 @@ export { wordsOf } from "./src/text";
 export { drafts } from "./src/views/session-drafts";
 export { pins } from "./src/views/session-pins";
 export { current } from "./src/views/session-data";
-export { lines } from "./src/views/session-work";`;
+export { lines } from "./src/views/session-work";
+export { ended } from "./src/views/session-mic";`;
 const { outputFiles } = await build({
   stdin: { contents, resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" },
   bundle: true,
   format: "esm",
   write: false,
 });
-globalThis.window ??= { addEventListener() {} };
+globalThis.window ??= { addEventListener() {}, clearTimeout() {} };
 Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Windows" } });
 globalThis.localStorage ??= { getItem: () => null, setItem() {} };
 class Node {
@@ -124,7 +125,7 @@ globalThis.document ??= {
   documentElement: { dataset: {} },
   querySelector: () => null,
 };
-const { accountChoices, accountOf, usedOf, drafts, pins, choices, composer, clock, current, did, doing, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, picturesIn, programs, question, withTicked, render, setSteps, setter, slash, split, start, stepsOn, next, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { accountChoices, accountOf, choices, clock, composer, current, did, doing, drafts, ended, find, fit, fits, group, join, lines, modelName, modelOf, nameOf, next, picturesIn, pins, programs, question, render, setSteps, setter, slash, split, start, stepsOn, usedOf, withTicked, wordsOf } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const files = ["C:/a b/x.png", "/tmp/y.txt"];
 assert.equal(join("  look  ", ["C:\\a b\\x.png"]), 'look\n@"C:/a b/x.png"');
@@ -394,7 +395,7 @@ const timers = new Map();
 const real = [globalThis.setTimeout, globalThis.clearTimeout];
 let polls = null;
 let ticket = 0;
-Object.assign(window, { setTimeout: (f) => (timers.set(++ticket, f), ticket), setInterval: (f) => ((polls = f), 0) });
+Object.assign(window, { setTimeout: (f) => (timers.set(++ticket, f), ticket), setInterval: (f) => ((polls = f), 0), clearTimeout: (id) => timers.delete(id) });
 globalThis.clearTimeout = (id) => timers.delete(id);
 globalThis.clearInterval = () => {};
 globalThis.document.createElementNS = globalThis.document.createElement;
@@ -410,6 +411,10 @@ const page = new Node();
 const opened = start(page);
 await board({ more: true, partial: true });
 const leave = await opened;
+// The setup card asks on its own; a daemon that does not know the word leaves it hidden.
+assert.equal(asks.length, 1);
+window.lt.done(asks.shift().id, 1, "");
+await settle();
 const says = () => page.querySelector("h1").textContent;
 assert.equal(says(), "Looking for sessions…");
 for (let i = 0; i < 5; i++) {
@@ -520,6 +525,28 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   box.area.fire("keyup", { key: " " });
   assert.deepEqual(verbs(), ["hear next", "hear stop"]);
   box.close();
+  asks.length = 0;
+
+  // Without its speech model the microphone offers the download itself, no terminal needed.
+  const bare = inputFor("");
+  const [mic, told] = [bare.el.querySelector(".ses-mic"), bare.el.querySelector(".ses-hear")];
+  const ready = (more) => ({ words: false, live: false, mb: 242, busy: false, percent: 0, error: "", ...more });
+  mic.click();
+  const start = asks.shift();
+  window.lt.done(start.id, 1, "err: speech is not set up on this PC yet");
+  await tick();
+  assert.equal(await say(ready()), "hear ready");
+  assert.match(told.textContent, /242 MB/);
+  told.querySelectorAll("button")[0].click();
+  assert.equal(await say(ready({ busy: true, percent: 40 })), "hear get");
+  assert.match(told.textContent, /40%/);
+  mic.click();
+  assert.deepEqual(verbs(), [], "no talk while it loads");
+  told.isConnected = true;
+  await wait(750);
+  assert.equal(await say(ready({ words: true, live: true })), "hear ready");
+  assert.match(told.textContent, /Ready/);
+  bare.close();
 }
 {
   const run = (...items) => {
@@ -612,5 +639,13 @@ assert.equal(did(["Bash", "note"], [true, false], [], [true, false]), "One step 
   assert.notEqual(list[2].hint, list[1].hint, "it says that nobody is signed in");
   assert.equal(usedOf({ ...plan("x", 1), parts: [] }), "Nothing used", "every window is over");
   assert.deepEqual([accountOf({}), accountOf({ account_id: "" }), accountOf({ account_id: "work" })], ["claude", "claude", "work"]);
+}
+{
+  const says = (note, text) => ended({ note, text });
+  assert.equal(says("", "Hallo"), "");
+  assert.match(says("", ""), /Nothing heard/);
+  assert.match(says("down", ""), /did not start/);
+  assert.match(says("game", ""), /game is in front/);
+  assert.match(says("down", "Hallo"), /quick version/);
 }
 console.log("session ok");

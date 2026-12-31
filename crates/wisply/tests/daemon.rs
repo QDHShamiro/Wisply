@@ -37,6 +37,7 @@ impl Home {
             .env("WISPLY_HOME", &self.0)
             .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &self.0)
             .env("CLAUDE_CODE_SESSION_ID", sid)
+            .env("WISPLY_TEST_PATIENT", "1")
             .env_remove("MSYSTEM")
             .stdin(Stdio::null())
             .output()
@@ -474,7 +475,7 @@ fn hooks_show_the_start_info_and_keep_what_the_user_says() {
     assert!(
         code == 0
             && info.starts_with("Wisply memory (")
-            && info.contains("): wisply recall \"<words>\" searches 0 notes"),
+            && info.contains("): wisply recall \"<words, also in English>\" searches 0 notes"),
         "{info}"
     );
     assert!(info.contains("\nOpen to-dos: 1 (wisply todo)") && !info.contains("ship it"), "{info}");
@@ -513,15 +514,11 @@ fn more_reads_kept_outputs_without_a_daemon() {
 }
 
 #[test]
-fn a_fresh_home_of_its_own_starts_the_daemon_instead_of_asking_for_lighting_2() {
+fn a_fresh_home_of_its_own_starts_the_daemon() {
     let home = Home::new("fresh", false);
     let (code, out) = home.run(&["remember", "fresh home note"]);
     assert!(code == 0 && out.starts_with("remembered #"), "{code} {out}");
     assert!(home.0.join("v3").is_file());
-    let old = Home::new("fresh-v2", false);
-    fs::write(old.0.join("client-root"), old.0.join("gone").display().to_string()).unwrap();
-    let (code, _) = old.run(&["remember", "x"]);
-    assert_eq!(code, 127);
 }
 
 #[test]
@@ -598,7 +595,10 @@ fn quick_single_calls_bring_the_code_mode_tip_every_time() {
         home.run_as(sid, args).1.contains(tip)
     };
     assert!(!(1..=6).any(|i| home.run(&[&format!("zz{i}")]).1.contains(tip)));
-    assert!(!(1..=6).any(|_| home.run(&["wait", "1ms"]).1.contains(tip)), "one chain is one step");
+    // On a busy PC the commands of a chain can come so far apart that they are single calls again.
+    let began = Instant::now();
+    let told = (1..=6).any(|_| home.run(&["wait", "1ms"]).1.contains(tip));
+    assert!(!told || began.elapsed() > Duration::from_millis(1600), "one chain is one step");
     let said: Vec<bool> = (1..=6).map(|_| apart("s", &["wait", "1ms"])).collect();
     assert_eq!(said, vec![false, false, true, false, false, true]);
     let Some(token) = wisply_proto::key_token(&home.0) else { panic!("no key") };

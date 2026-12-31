@@ -11,6 +11,7 @@ use super::groups::{group_names, set_vault_groups};
 use super::store::Store;
 use super::text::{oneline, scrub};
 
+const READ_BY: &str = "vecs_read_by";
 const BODY_CHARS: usize = 12_000;
 const TITLE_CHARS: usize = 200;
 const SKIP: &[&str] = &[".obsidian", ".obsidian-mcp", ".trash", "templates", ".git"];
@@ -271,14 +272,29 @@ impl Store {
         Ok(self.index_vault(vault, inbox)? + self.index_claude(claude)?)
     }
 
+    /// The model whose numbers the notes carry; `None` from the time before it was written down.
+    pub fn read_by(&self) -> rusqlite::Result<Option<String>> {
+        self.meta(READ_BY)
+    }
+
+    /// Another model reads the notes from now on. The numbers of two models do not compare, so with `anew` the ones
+    /// that are there go, and the background gives every note new ones.
+    pub fn set_read_by(&mut self, model: &str, anew: bool) -> rusqlite::Result<()> {
+        if anew {
+            self.db.execute("delete from vecs", [])?;
+        }
+        self.complete = None;
+        self.set_meta(READ_BY, model)
+    }
+
     pub fn unembedded(&mut self, limit: usize) -> rusqlite::Result<Vec<(i64, String)>> {
-        // The search below reads every note and vector, and this runs once a minute.
+        // The search below reads the numbers of all notes and vectors, and this runs once a minute.
         let state = (self.vec_changes()?, self.note_count()?);
         if self.complete == Some(state) {
             return Ok(Vec::new());
         }
         let mut stmt = self.db.prepare(
-            "select n.id, n.title, n.body from notes n left join vecs v on v.id = n.id where v.id is null \
+            "select n.id, n.title, n.body from notes n where n.id in (select id from notes except select id from vecs) \
              order by n.source = 'user' desc, n.updated desc limit ?1",
         )?;
         let rows = stmt.query_map([limit as i64], |r| {

@@ -1,94 +1,90 @@
-import { board, type Compare, type CompareRow, type CompareRun, type Smart, type SmartApp, type SmartWeek } from "../api";
+import { board, type Compare, type CompareRun, type Mistake, type Smart, type SmartApp, type SmartWeek } from "../api";
 import { h, mount } from "../dom";
 import { T } from "../text";
-import { line, niceDay } from "./chart";
-import { change, ends, lasting, open, short, tone, total } from "./smart-logic";
+import { card, niceDay, plot } from "./chart";
+import { alike, change, ends, lasting, perTask, short, type Sum, tone, total } from "./smart-logic";
 
 const COUNTING_MS = 3000;
 const RUNNING_MS = 2000;
 
-const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
-
-function part(label: string, first: number, now: number, show: (n: number) => string, less: boolean): HTMLElement {
-  const pct = change(first, now);
-  return h("div", { class: "stat" }, h("div", { class: "label" }, label), h("div", { class: "value" }, show(now)), h("div", { class: `note ${tone(pct, less)}` }, pct === null ? T.smart.wasNone : T.smart.was(show(first), signed(pct))));
-}
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
 const per100 = (n: number) => n.toFixed(n < 10 ? 1 : 0);
 
-function parts(first: SmartWeek, now: SmartWeek): HTMLElement {
-  return h(
-    "div",
-    { class: "stats" },
-    part(T.smart.errors, first.errors, now.errors, per100, true),
-    part(T.smart.again, first.again, now.again, per100, true),
-    part(T.smart.tokens, first.tokens, now.tokens, short, true),
-    first.looks || now.looks ? part(T.smart.looks, first.looks, now.looks, per100, false) : null,
-  );
+function part(label: string, help: string, first: number | null, now: number | null): HTMLElement {
+  const pct = change(first, now);
+  const note = first === null || now === null ? T.smart.notCounted : pct === null ? T.smart.wasNone : T.smart.was(per100(first), signed(pct));
+  return h("div", { class: "stat", title: help }, h("div", { class: "label" }, label), h("div", { class: "value" }, now === null ? "–" : per100(now)), h("div", { class: `note ${tone(pct, true)}` }, note));
 }
 
-function head(app: SmartApp, at: number): HTMLElement {
+function parts(first: SmartWeek, now: SmartWeek): HTMLElement {
+  return h("div", { class: "stats" }, part(T.smart.errors, T.smart.errorsHelp, first.errors, now.errors), part(T.smart.again, T.smart.againHelp, first.again, now.again), part(T.smart.stops, T.smart.stopsHelp, first.stops, now.stops));
+}
+
+/** What went wrong most often in the last seven days. */
+function mistakes(list: Mistake[]): HTMLElement | null {
+  if (!list.length) return null;
+  const row = (m: Mistake) => {
+    const pct = change(m.before, m.now);
+    const than = m.before ? T.smart.weekBefore(m.before) : T.smart.isNew;
+    return h("div", { class: "source mistake" }, h("div", {}, h("b", {}, m.text.replaceAll("?", "…")), m.help ? h("small", {}, T.smart.help(m.help)) : null), h("span", { class: "source-bar" }, h("span", { class: "s-miss", style: `width:${(100 * m.now) / list[0].now}%` })), h("span", { class: "source-n" }, `${m.now}×`, h("small", { class: tone(pct ?? 100, true) }, than)));
+  };
+  return h("section", { class: "panel mistakes" }, h("h2", {}, T.smart.often), list.some((m) => m.told) ? h("div", { class: "sub" }, T.smart.told) : null, list.map(row));
+}
+
+function head(app: SmartApp): HTMLElement[] {
   const [first, now] = ends(app);
   const before = app.weeks[app.weeks.length - 2];
-  const note = app.weeks.length < 2 ? T.smart.firstWeek : now.score > 100 ? T.smart.better(now.score - 100) : now.score < 100 ? T.smart.worse(100 - now.score) : T.smart.equal;
-  return h(
-    "section",
-    { class: "panel smart" },
-    h(
-      "div",
-      { class: "smart-head" },
-      h("div", { class: `smart-score ${now.score >= 100 ? "good" : "bad"}` }, String(now.score)),
-      h("div", {}, h("b", {}, note), h("div", { class: "sub" }, T.smart.since(niceDay(first.week)), open(now.week, at) ? ` · ${T.smart.running}` : "", before ? ` · ${T.smart.before(before.score)}` : "")),
-    ),
-    parts(first, now),
-  );
+  const note = first === now ? T.smart.firstWeek : now.score > 100 ? T.smart.better(now.score - 100) : now.score < 100 ? T.smart.worse(100 - now.score) : T.smart.equal;
+  const sub = [T.smart.since(niceDay(first.week)), now.running ? T.smart.running : "", before ? T.smart.before(before.score) : ""].filter(Boolean).join(" · ");
+  const say = (day: string, value: string) => T.smart.tip(day, value);
+  return card(T.smart.title, String(now.score), now.score >= 100 ? "good" : "bad", note, sub, "score", plot(app.weeks.map((w) => w.week), app.weeks.map((w) => w.score), say));
 }
 
-function others(apps: SmartApp[]): HTMLElement {
-  return h("div", { class: "footnote" }, apps.map((a) => T.smart.other(T.smart.apps[a.id] ?? a.id, ends(a)[1].score)).join(" · "));
-}
-
-function score(d: Smart): HTMLElement[] {
+/** What stands below the score: its parts, the other AIs and how it is counted. */
+function below(d: Smart): (HTMLElement | null)[] {
   const [main, ...rest] = d.apps;
-  if (!main) return [h("div", { class: "panel empty" }, d.counting ? T.smart.counting : T.smart.none)];
-  const weeks = main.weeks;
-  return [
-    head(main, d.now),
-    ...(weeks.length > 1 ? [line(T.smart.chart(T.smart.apps[main.id] ?? main.id), weeks.map((w) => w.week), weeks.map((w) => w.score), "score", T.smart.tip)] : []),
-    ...(rest.length ? [others(rest)] : []),
-    h("div", { class: "footnote" }, T.smart.how),
-  ];
+  if (!main) return [];
+  const others = rest.map((a) => T.smart.other(T.smart.apps[a.id] ?? a.id, ends(a)[1].score)).join(" · ");
+  return [h("h2", {}, T.smart.parts), parts(...ends(main)), h("div", { class: "footnote" }, T.smart.how), others ? h("div", { class: "footnote" }, others) : null, mistakes(d.often)];
 }
 
-function cell(r: CompareRow | undefined): HTMLElement {
-  return h("td", { class: r?.ok ? "good" : "bad" }, r ? `${r.ok ? "✓" : "✗"} ${short(r.tokens)} · ${lasting(r.ms)}` : "–");
+/** One number of both sides: how far they are apart, and both below. */
+function versusTile(label: string, value: string, look: string, a: string, b: string): HTMLElement {
+  return h("div", { class: "stat" }, h("div", { class: "label" }, label), h("div", { class: `value ${look}` }, value), h("div", { class: "note" }, T.smart.both(a, b)));
 }
 
-function result(run: CompareRun): HTMLElement {
-  const [a, b] = [total(run.with), total(run.without)];
-  const row = (label: string, x: number, y: number, show: (n: number) => string, less: boolean) => {
-    const pct = change(y, x);
-    return h("tr", { class: "sum" }, h("td", {}, label), h("td", {}, show(x)), h("td", {}, show(y)), h("td", { class: tone(pct, less) }, pct === null ? "–" : `${signed(pct)} %`));
-  };
-  const count = run.with.length;
-  const names = run.with.map((r) => h("tr", {}, h("td", {}, T.smart.tasks[r.task] ?? r.task), cell(r), cell(run.without.find((o) => o.task === r.task)), h("td", {})));
+function result(all: CompareRun[]): HTMLElement {
+  const runs = alike(all);
+  const [a, b] = [total(runs.flatMap((r) => r.with)), total(runs.flatMap((r) => r.without))];
+  const count = runs.flatMap((r) => r.with).length;
+  const [tokens, time] = [change(b.tokens, a.tokens), change(b.ms, a.ms)];
+  const percent = (pct: number | null) => (pct === null ? "–" : `${signed(pct)}%`);
+  const of = (n: number) => T.smart.of(n, count);
+  const cell = (s: Sum, times: number) => h("td", { class: s.solved === times ? "" : "bad" }, `${s.solved}/${times} · ${short(s.tokens / times)} · ${lasting(s.ms / times)}`);
+  const last = new Date(runs[runs.length - 1].at * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
   return h(
     "div",
     {},
+    h("p", { class: "verdict" }, T.smart.verdict(tokens ?? 0, time ?? 0, a.solved - b.solved)),
     h(
-      "table",
-      { class: "smart-table" },
-      h("tr", {}, h("th", {}, T.smart.ran(new Date(run.at * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }))), h("th", {}, T.smart.with), h("th", {}, T.smart.without), h("th", {}, "")),
-      row(T.smart.solved, a.solved, b.solved, (n) => `${n} / ${count}`, false),
-      row(T.smart.used, a.tokens, b.tokens, short, true),
-      row(T.smart.time, a.ms, b.ms, lasting, true),
+      "div",
+      { class: "stats" },
+      versusTile(T.smart.solved, of(a.solved), a.solved > b.solved ? "good" : a.solved < b.solved ? "bad" : "", of(a.solved), of(b.solved)),
+      versusTile(T.smart.used, percent(tokens), tone(tokens, true), short(a.tokens), short(b.tokens)),
+      versusTile(T.smart.time, percent(time), tone(time, true), lasting(a.ms), lasting(b.ms)),
     ),
-    h("details", {}, h("summary", {}, T.smart.each), h("table", { class: "smart-table" }, names)),
+    h("div", { class: "footnote" }, T.smart.ran(runs.length, last)),
+    h(
+      "details",
+      {},
+      h("summary", {}, T.smart.each),
+      h("table", { class: "smart-table" }, h("tr", {}, h("th", {}, T.smart.eachHead), h("th", {}, T.smart.with), h("th", {}, T.smart.without)), perTask(runs).map((t) => h("tr", {}, h("td", {}, T.smart.tasks[t.task] ?? t.task), cell(t.with, t.times), cell(t.without, t.times)))),
+    ),
   );
 }
 
 function compare(c: Compare, act: (word: string) => void, problem: string): HTMLElement {
-  const last = c.runs[c.runs.length - 1];
   const plan = c.plan ? T.smart.plan(Math.round(c.plan.pct), Math.round(c.plan.age / 60)) : T.smart.noPlan;
   const stopped = problem || c.why || (c.blocked ?? "");
   const button = c.running
@@ -98,17 +94,16 @@ function compare(c: Compare, act: (word: string) => void, problem: string): HTML
     "section",
     { class: "panel smart-compare" },
     h("h2", { class: "row" }, h("span", { class: "grow" }, T.smart.compare), button),
-    h("div", { class: "sub" }, T.smart.compareSub),
-    h("div", { class: "note" }, c.running ? T.smart.progress(c.done, c.total) : plan),
+    c.running ? h("div", { class: "note" }, T.smart.progress(c.done, c.total)) : null,
     c.running ? h("progress", { max: c.total, value: c.done }) : null,
     stopped && !c.running ? h("div", { class: "error" }, stopped) : null,
-    last ? result(last) : null,
+    c.runs.length ? result(c.runs) : h("div", { class: "empty" }, T.smart.never),
+    h("div", { class: "footnote" }, `${T.smart.compareSub} ${plan}`),
   );
 }
 
-/** The weekly score and the comparison; they ask again on their own while something is being counted. */
-export function smart(box: HTMLElement): () => void {
-  const [top, below] = [h("div", {}), h("div", {})];
+/** Fills the card of the weekly score, its parts and the comparison; they ask again on their own while something is being counted. */
+export function smart(top: HTMLElement, more: HTMLElement, versus: HTMLElement): () => void {
   let live = true;
   let counting = 0;
   const failed = (where: HTMLElement, e: unknown) => live && mount(where, h("div", { class: "error" }, (e as Error).message));
@@ -116,7 +111,8 @@ export function smart(box: HTMLElement): () => void {
     try {
       const d = await board<Smart>("smart");
       if (!live) return;
-      mount(top, ...score(d));
+      mount(top, ...(d.apps[0] ? head(d.apps[0]) : [h("h2", {}, T.smart.title), h("div", { class: "empty" }, d.counting ? T.smart.counting : T.smart.none)]));
+      mount(more, ...below(d));
       if (d.counting) counting = window.setTimeout(() => void week(), COUNTING_MS);
     } catch (e) {
       failed(top, e);
@@ -136,13 +132,12 @@ export function smart(box: HTMLElement): () => void {
         return board<Compare>("compare");
       });
       if (!live) return;
-      mount(below, compare(c, (word) => void runs(word), problem));
+      mount(versus, compare(c, (word) => void runs(word), problem));
       if (c.running) again();
     } catch (e) {
-      failed(below, e);
+      failed(versus, e);
     }
   };
-  mount(box, top, below);
   void week();
   void runs();
   return () => {

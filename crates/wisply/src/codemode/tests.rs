@@ -25,6 +25,11 @@ impl Host for Fake {
             }
             "sh" => Step::Now(true, r#"{"code":0,"stdout":"a\nb\n","stderr":""}"#.into()),
             "read" => Step::Now(true, "file text".into()),
+            "mcp" if payload.contains("asks") => Step::Now(false, "id is missing\nget_user({id: string})".into()),
+            "mcp" if payload.contains("given") => {
+                Step::Now(true, r#"{"data":{"id":7,"tags":["a"]},"text":"{\"id\": 7}","files":[]}"#.into())
+            }
+            "mcp" => Step::Now(true, format!(r#"{{"text":"asked {}"}}"#, payload.replace('"', "'"))),
             _ => Step::Now(false, format!("no {kind} here")),
         }
     }
@@ -68,6 +73,32 @@ fn the_last_expression_is_the_result() {
     );
     assert_eq!(value("({ out: $`ls`, n: sleep(5).then(() => 3) })"), r#"{"out":"a\nb","n":3}"#);
     assert_eq!(value("shell + ' ' + os + ' ' + cwd"), "bash test /work");
+}
+
+#[test]
+fn tools_of_servers_are_called_by_name() {
+    assert_eq!(value("await mcp()"), "asked {'words':''}");
+    assert_eq!(value("mcp('send mail')"), "asked {'words':'send mail'}");
+    assert_eq!(value("mcp.users()"), "asked {'server':'users','tool':''}");
+    assert_eq!(value("mcp.users"), "[function mcp.users() lists its tools]");
+    assert_eq!(value("mcp.users('get_user')"), "asked {'server':'users','tool':'get_user'}");
+    assert_eq!(
+        value("const u = await mcp.users.get_user({id: 7}); [u.id, `${u}`, JSON.parse(u).id]"),
+        "7\n{\"id\": 7}\n7"
+    );
+    assert_eq!(value("mcp.users.get_user({id: 7})"), r#"{"id":7,"tags":["a"]}"#);
+    assert_eq!(
+        value("const r = await mcp.users.asks().nothrow(); [r.ok, r.error.split('\\n')[0]]"),
+        "false\nid is missing"
+    );
+    let (_, seen) = run_for("await mcp['my-users'].x(1, [2], {a: await $`ls`})", Duration::from_secs(20));
+    assert_eq!(seen[1], r#"mcp {"server":"my-users","tool":"x","given":[1,[2],{"a":"a\nb"}]}"#);
+    let (ran, _) = run_for("\nawait mcp.users.asks({})", Duration::from_secs(20));
+    assert!(
+        matches!(ran.verdict, Verdict::Threw(Thrown { ref name, line: Some(2), .. }) if name == "McpError"),
+        "{:?}",
+        ran.verdict
+    );
 }
 
 #[test]
@@ -213,6 +244,28 @@ fn errors_show_the_line_and_what_already_ran() {
 }
 
 #[test]
+fn habits_from_node_and_pages_are_told_how_it_goes_here() {
+    let told = |code: &str| {
+        let (ran, _) = run_for(code, Duration::from_secs(20));
+        let (text, ok) = super::explain(&ran, code, 0, Duration::from_secs(20));
+        assert!(!ok, "{text}");
+        text
+    };
+    for (code, way) in [
+        ("const fs = require('fs');", "(no Node here: await read(path)"),
+        ("import fs from 'fs';", "(no Node here: await read(path)"),
+        ("const home = process.env.HOME;", "args.name"),
+        ("await fetch('https://example.com')", "curl -sL"),
+        ("document.title", "await page(() => ...)"),
+        ("const a = 1 + /c/w7/te;", "belongs in quotes"),
+    ] {
+        let text = told(code);
+        assert!(text.contains(way) && text.ends_with(" and run it again"), "{code}: {text}");
+    }
+    assert!(told("nothingHere + 1").ends_with("-> try: fix line 1 and run it again"));
+}
+
+#[test]
 fn real_shell_and_files_run_through_the_workers() {
     use super::host::{self, Setup};
     use super::{gate, shell};
@@ -229,6 +282,7 @@ fn real_shell_and_files_run_through_the_workers() {
         rules: gate::Rules::default(),
         deadline,
         args: std::collections::BTreeMap::from([("pr".to_string(), "101".to_string())]),
+        fleet: None,
     };
     let (tx, rx) = mpsc::channel();
     let (runner, shared) = host::start(setup, tx);

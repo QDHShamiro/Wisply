@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use wisply_core::{Call, Fail};
 
 use super::super::Daemon;
+use super::maps;
 use super::smart::epoch;
 use crate::codemode::shell;
 use crate::job::helper::{self, Seen};
@@ -36,13 +37,15 @@ const DRAIN: Duration = Duration::from_secs(5);
 const PLAN_MAX: f64 = 97.0;
 const NEEDS: f64 = 2.0;
 /// `wisply scout` would ask a helper of its own, whose tokens are not in this count.
-const WITH: &str = "The shell has the command wisply. Where something is done in code: wisply code \"<what it does>\" \
-                    before any grep or read. A long log or output: <command> 2>&1 | wisply squeeze keeps the lines that \
-                    matter. Several steps go in one shell call, joined by ;";
+const WITH: &str = "What the request names is looked up before you start and comes with it. When that is enough, \
+                    answer without a tool. When it shows every place to change, make the change and check it in one \
+                    shell command. Numbers from a data file: one script, never read the file. Other searches in code: \
+                    Grep for a name or word, wisply code \"<what it does>\" in the shell for a meaning. Long output: \
+                    <command> 2>&1 | wisply squeeze. Several steps go in one call.";
 const USAGE: &str = "board compare | board compare start | board compare stop";
 /// The user's own rules may name Wisply, and then the side without it would not be without it.
 const NO_RULES: [&str; 2] = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"];
-/// What an installed Wisply does by itself after a tool ran: it cuts long outputs and huge files.
+/// After these tools Wisply cuts long outputs and huge files.
 const CUTS: &str = "Bash|Grep|Glob|Read|Edit";
 const SIDES: [(&str, &str); 2] = [("with", "one"), ("without", "two")];
 
@@ -67,11 +70,26 @@ fn full(home: &Path, needs: f64) -> Option<String> {
         .then(|| format!("{used:.0} % of the plan is used, and it never goes over {PLAN_MAX:.0} %"))
 }
 
-/// The hook of the plugin that cuts long outputs, as settings for Claude Code.
+/// What an installed Wisply does by itself, as settings for Claude Code: it cuts long outputs, looks up what a
+/// request names, and does not let a change go out without its test. Its notes stay out, they know things the other
+/// side does not. Claude Code starts the program itself, a shell in between takes three times as long.
 fn hooks(client: &Path) -> String {
-    let line = format!("\"{}\" hook post", client.to_string_lossy().replace('\\', "/"));
-    let hook = json!({"type": "command", "command": line, "timeout": 5});
-    json!({"hooks": {"PostToolUse": [{"matcher": CUTS, "hooks": [hook]}]}}).to_string()
+    let client = client.to_string_lossy().replace('\\', "/");
+    let hook = |event: &str| json!({"type": "command", "command": client, "args": ["hook", event], "timeout": 5});
+    json!({"hooks": {
+        "PostToolUse": [{"matcher": CUTS, "hooks": [hook("post")]}],
+        "UserPromptSubmit": [{"hooks": [hook("places")]}],
+        "Stop": [{"hooks": [hook("post")]}],
+    }})
+    .to_string()
+}
+
+/// In a project somebody works in, the code map is there before the request.
+fn map(home: &Path, dir: &Path) {
+    let asked = maps::ask(home, dir, true);
+    while asked.ready().is_none() {
+        thread::sleep(POLL);
+    }
 }
 
 fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
@@ -95,7 +113,7 @@ fn command(exe: &Path, home: &Path, dir: &Path, with: bool) -> Command {
     cmd.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     cmd
 }
 
@@ -195,6 +213,7 @@ fn run(home: &Path, exe: &Path) -> Result<(), String> {
         let _ = fs::remove_dir_all(dir);
         tasks::lay_out(dir).map_err(|e| format!("could not write the sample project ({e})"))?;
     }
+    map(home, &dirs[0]);
     let [with, without] = thread::scope(|s| {
         let both = [(&dirs[0], true), (&dirs[1], false)].map(|(dir, with)| s.spawn(move || side(home, exe, dir, with)));
         both.map(|t| t.join().unwrap_or_default())
@@ -284,7 +303,10 @@ mod tests {
     #[test]
     fn only_the_side_with_wisply_gets_its_hook() {
         let set: Value = serde_json::from_str(&hooks(Path::new("C:\\a b\\wisply.exe"))).unwrap();
-        assert_eq!(set["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "\"C:/a b/wisply.exe\" hook post");
+        for (event, word) in [("PostToolUse", "post"), ("UserPromptSubmit", "places"), ("Stop", "post")] {
+            let hook = &set["hooks"][event][0]["hooks"][0];
+            assert_eq!((&hook["command"], &hook["args"]), (&json!("C:/a b/wisply.exe"), &json!(["hook", word])));
+        }
         let here = env::temp_dir();
         let without = command(Path::new("claude"), &here, &here, false);
         assert!(!without.get_args().any(|a| a == "--settings" || a == "--append-system-prompt"));

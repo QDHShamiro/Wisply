@@ -131,7 +131,7 @@ mod tests {
         assert_eq!((done.maps, done.bytes > 0), (2, true));
         assert_eq!([&used, &week, &old, &gone, &other].map(|p| p.exists()), [true, true, false, false, true]);
         assert_eq!(tidy(&dir.join("home")), Tidied::default());
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
         map_of(&dir, "app");
         assert_eq!(tidy(&dir.join("home")).maps, 0);
         assert!(map.exists());
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -165,6 +165,6 @@ mod tests {
         assert!(copy.exists() && size(&beside(&copy, "-wal")) == 0);
         let kept: i64 = open(&copy).unwrap().query_row("select length(t) from big", [], |r| r.get(0)).unwrap();
         assert_eq!(kept, 8_000_000);
-        fs::remove_dir_all(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

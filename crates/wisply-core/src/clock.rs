@@ -13,6 +13,12 @@ pub fn local_to_utc(local: i64) -> i64 {
     sys::to_utc(local).unwrap_or(local)
 }
 
+/// The date on the user's wall at a moment given in UTC. Summer and winter time are those of that date.
+pub fn local_day(utc: i64) -> String {
+    let [year, month, day, ..] = civil(2 * utc - local_to_utc(utc));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 fn civil(secs: i64) -> [i64; 6] {
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     let z = days + 719_468;
@@ -196,6 +202,16 @@ mod tests {
         let local = stamp_secs(&local_now()).unwrap();
         let utc = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
         assert!((local_to_utc(local) - utc).abs() <= 2, "{} vs {utc}", local_to_utc(local));
+    }
+
+    #[test]
+    fn the_local_day_turns_at_local_midnight() {
+        for day in ["2026-07-15", "2026-12-28"] {
+            let midnight = local_to_utc(stamp_secs(&format!("{day} 00:00:00")).unwrap());
+            assert_eq!(local_day(midnight), day);
+            assert_eq!(local_day(midnight + 86_399), day);
+            assert_ne!(local_day(midnight - 1), day);
+        }
     }
 
     #[test]

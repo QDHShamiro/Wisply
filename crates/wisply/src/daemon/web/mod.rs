@@ -8,6 +8,7 @@ mod html;
 pub mod keys;
 mod launch;
 mod login;
+mod purpose;
 mod read;
 mod reserve;
 mod shot;

@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::{claude_env, legacy_lock};
 
 const SETTINGS: [(&str, &str); 2] = [("model", "sonnet"), ("advisorModel", "opus")];
-const BEFORE: &str = "wisply-models.json";
+pub const BEFORE: &str = "wisply-models.json";
 const FORCE: &str = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE";
 const NO_ADVISOR: &str = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL";
 const MAIN_ENV: &str = "ANTHROPIC_MODEL";
@@ -44,6 +44,13 @@ fn files() -> [(&'static str, &'static str, String); 2] {
 
 fn folder(file: &Path) -> PathBuf {
     file.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The files `on` writes besides the settings.
+pub fn written(file: &Path) -> Vec<PathBuf> {
+    let dir = folder(file);
+    let agents = files().into_iter().map(|(folder, name, _)| dir.join(folder).join(name));
+    std::iter::once(dir.join(BEFORE)).chain(agents).collect()
 }
 
 fn text(v: Option<&Value>) -> &str {

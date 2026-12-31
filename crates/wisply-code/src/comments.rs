@@ -29,6 +29,18 @@ fn words(said: &[&str]) -> String {
 
 /// The words of the comment right above a line, which counts from 1.
 pub fn above(rows: &[&str], line: i64) -> String {
+    words(&right_above(rows, line))
+}
+
+/// The comment right above a line as it was written, or the first line of the text in quotes below it.
+pub fn beside(rows: &[&str], line: i64) -> String {
+    let said = right_above(rows, line).join(" ");
+    let below = || usize::try_from(line).ok().and_then(|next| rows.get(next)?.trim().strip_prefix(QUOTES));
+    let said = if said.trim().is_empty() { below().unwrap_or_default().replace(QUOTES, "") } else { said };
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn right_above<'a>(rows: &[&'a str], line: i64) -> Vec<&'a str> {
     let end = usize::try_from(line - 1).unwrap_or(0).min(rows.len());
     let mut said: Vec<&str> = Vec::new();
     for row in rows[..end].iter().rev().take(ABOVE) {
@@ -39,7 +51,7 @@ pub fn above(rows: &[&str], line: i64) -> String {
         }
     }
     said.reverse();
-    words(&said)
+    said
 }
 
 /// The words of the comment above a Python name and of the text in quotes its body begins with.
@@ -99,6 +111,16 @@ mod tests {
         assert_eq!(above(&["# Loads the kingdom", "def load():"], 2), "loads kingdom");
         assert_eq!(above(&["#include <a.h>", "int main() {"], 2), "");
         assert_eq!((above(&[], 1), above(&["fn a() {}"], 1), above(&["fn a() {}"], 9)), Default::default());
+    }
+
+    #[test]
+    fn what_stands_beside_a_name_is_kept_as_it_was_written() {
+        assert_eq!(
+            beside(&["/// Joins  the replies.", "/// Later wins.", "fn joined() {}"], 3),
+            "Joins the replies. Later wins."
+        );
+        assert_eq!(beside(&["def go():", "    \"\"\"Starts the server.\"\"\""], 1), "Starts the server.");
+        assert_eq!((beside(&["fn a() {}"], 1), beside(&[], 7)), Default::default());
     }
 
     #[test]

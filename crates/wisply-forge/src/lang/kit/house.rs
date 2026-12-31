@@ -162,8 +162,16 @@ impl RoomSpec {
             match steps(self, s, rise(house.covered)) {
                 Ok(list) => {
                     let _ = writeln!(src, "part {n}_stairs{} mat={}", i + 1, self.floor_mat);
+                    // over the stairwell of the flight below a step cannot reach down to the floor:
+                    // it keeps a slab under its tread, so the flight carries itself from its foot
+                    let meets = |r: &Rect, h: &Rect| {
+                        r[0] < h[1] - 1e-3 && r[1] > h[0] + 1e-3 && r[2] < h[3] - 1e-3 && r[3] > h[2] + 1e-3
+                    };
+                    let open = list.iter().any(|(r, _)| house.holes.iter().any(|h| meets(r, h)));
+                    let step = list.iter().map(|s| s.1).fold(f32::MAX, f32::min);
                     for (r, top) in list {
-                        slab_box(src, r, 0.0, top);
+                        let under = top - step - 0.12;
+                        slab_box(src, r, if open && under > 0.2 { under } else { 0.0 }, top);
                     }
                 }
                 Err(msg) => {
@@ -414,16 +422,21 @@ impl Interp<'_> {
 
     /// A part holding one ready mesh: written as a box line, then given its shape.
     pub(crate) fn mesh_part(&mut self, at: &Line, name: &str, mat: &str, mesh: impl Into<Arc<Raw>>) {
+        self.mesh_part_far(at, name, mat, mesh.into(), None);
+    }
+
+    /// [`Self::mesh_part`] with a lighter mesh of the same thing for far away.
+    pub(crate) fn mesh_part_far(&mut self, at: &Line, name: &str, mat: &str, mesh: Arc<Raw>, far: Option<Arc<Raw>>) {
         let before = self.scene.parts.len();
         self.run_at(at, &format!("part {name} mat={mat}\n  box 1 1 1\n"));
         if self.scene.parts.len() > before
             && let Some(b) = self.scene.parts.last_mut().and_then(|p| p.bodies.first_mut())
         {
-            b.prim = Prim::Mesh(MeshData(mesh.into()));
+            b.prim = Prim::Mesh(MeshData(mesh, far));
         }
     }
 
-    fn run_at(&mut self, at: &Line, src: &str) {
+    pub(super) fn run_at(&mut self, at: &Line, src: &str) {
         let mut lines = lines_of(&at.file, src);
         for x in lines.iter_mut() {
             x.no = at.no;

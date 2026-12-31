@@ -232,14 +232,21 @@ fn gears_do_not_cut_each_other() {
                 .map(|(x, y)| [x * c - y * s + mid[0], x * s + y * c + mid[1]])
                 .collect()
         };
-        let miss = |o: &[[f64; 2]]| -> f64 {
-            let one = |p: &[f64; 2]| own.iter().map(|q| (p[0] - q[0]).hypot(p[1] - q[1])).fold(f64::MAX, f64::min);
-            o.iter().step_by(17).map(one).fold(0.0, f64::max)
+        // the mesh leaves out points nobody can see, so each of its corners is one of the outline, not the other way round
+        let near = |p: &[f64; 2], of: &[[f64; 2]]| {
+            of.iter().map(|q| (p[0] - q[0]).hypot(p[1] - q[1])).fold(f64::MAX, f64::min)
         };
+        let miss = |o: &[[f64; 2]], step: usize| own.iter().step_by(step).map(|p| near(p, o)).fold(0.0, f64::max);
+        let few = own.len() / 12 + 1;
         let pitch = 360.0 / z as f64;
-        let best = (0..3600).map(|k| pitch * k as f64 / 3600.0).min_by(|a, b| miss(&at(*a)).total_cmp(&miss(&at(*b))));
-        let o = at(best.unwrap());
-        assert!(miss(&o) < 2e-5, "gear {i}: the mesh is not the outline ({} m)", miss(&o));
+        let best = (0..3600)
+            .map(|k| pitch * k as f64 / 3600.0)
+            .min_by(|a, b| miss(&at(*a), few).total_cmp(&miss(&at(*b), few)));
+        let mut o = at(best.unwrap());
+        assert!(miss(&o, 1) < 2e-5, "gear {i}: the mesh is not the outline ({} m)", miss(&o, 1));
+        // the outline the mesh really has, in order
+        o.retain(|p| near(p, &own) < 2e-5);
+        assert!(o.len() >= 6 * z as usize, "gear {i}: {} corners", o.len());
         o
     };
     let (oa, ob) = (outline(0, 20), outline(1, 40));
@@ -353,6 +360,22 @@ fn door_drawer_and_fan_move_without_a_false_warning() {
     }
     moves_like(&clean(DRAWER), "Motion", "drawer", |t| [0.0, 0.0, 0.3 * swing(t)]);
     turns_like(&clean(FAN), "Motion", "blades", 2, |t| 360.0 * 3.0 * t / 2.0);
+}
+
+#[test]
+fn a_joint_without_its_kind_is_read_from_what_it_says() {
+    let leg = |line: &str| build(&format!("part leg mat=oak\n  box 0.05 0.4 0.05 at 0 0.2 0\njoint leg {line}\n"));
+    let same = |with: &str, without: &str| {
+        let ((m, _), (n, said)) = (leg(with), leg(without));
+        let point = wisply_forge::math::v3(0.1, 0.2, 0.05);
+        for t in [0.2, 0.7, 1.3] {
+            let at = |m: &Model| Rig::of(m).unwrap().pose("Motion", t)[0].apply(point);
+            assert_eq!(at(&m), at(&n), "{without}");
+        }
+        said.join(" ")
+    };
+    assert!(same("hinge axis=x at=0,0.4,0 by=25*sin(360*t)", "axis=x at=0,0.4,0 by=25*sin(360*t)").contains("hinge"));
+    same("spin axis=y turns=2", "axis=y turns=2");
 }
 
 #[test]

@@ -9,14 +9,15 @@ pub fn to_print(p: V3) -> V3 {
 }
 
 pub fn write(model: &Model) -> Vec<u8> {
-    let tris = model.tri_count();
+    let nodes = || model.nodes.iter().enumerate().filter(|(_, n)| !super::game_only(&n.name));
+    let tris: usize = nodes().flat_map(|(i, _)| model.source_prims(i)).map(|p| p.mesh.tri_count()).sum();
     let mut out = Vec::with_capacity(84 + tris * 50);
     let mut head = [0u8; 80];
     let t = b"Wisply Forge STL (mm, Z up)";
     head[..t.len()].copy_from_slice(t);
     out.extend_from_slice(&head);
     out.extend_from_slice(&(tris as u32).to_le_bytes());
-    for (i, n) in model.nodes.iter().enumerate() {
+    for (i, n) in nodes() {
         for p in model.prims(i).iter() {
             for c in p.mesh.idx.chunks_exact(3) {
                 let q: Vec<V3> = c.iter().map(|&i| to_print(p.mesh.pos[i as usize] + n.pos)).collect();

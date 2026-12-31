@@ -20,20 +20,35 @@ Calls (all return promises; start at once, run up to 8 in parallel):
   await wisply`snap -f login`              any wisply command, result is its text
     also wisply("open", url) / wisply(["recall", words]); .nothrow() -> {ok, code, out}, also usable as its text
     or by name: wisply.open(url), wisply.click("Merge", {f: "merged", yes: true}), wisply.recall("build")
+  await mcp.server.tool({...})              a tool of the user's MCP servers; its data is an object, errors throw
+    mcp() lists the servers, mcp("send mail") finds tools, mcp.server() what one can do, mcp.server("tool") all details
+  await page(".price")   page("a", "href")   page("tr", (r) => r.innerText)
+    data out of the open page as a list: texts, one property, what a function makes of each; waits until they are there
+  await page((n) => window.scrollY + n, 5)  any code in the page with your values
+  await until("Thank you")   until(() => document.querySelector(".done"))
+    waits for a text or until there is an answer (15 s, own limit last), never sleep for that
+  await run.prStatus({pr: 101})             a saved script or skill, its result as it is; run("pr-status", {...})
   await read(path)   await write(path, text)   await edit(path, from, to, {all: true})
+    from: a part of a line is enough when it is there only once; one edit per place
+  await write`notes.md
+text as typed, no quotes, no \\n`          takes ${value}; only ` and ${ need a \\ before them
   await glob("src/**/*.rs")                 list of paths
   await sleep(ms)   setTimeout   console.log   shell   os   cwd
 
 Parallel: const [a, b] = await Promise.all([$`cargo test`, wisply`recall build`])
+open, click, fill and press wait for the page by themselves: no sleep after them.
 Loops, if/else, try/catch, JSON, Math, Date, regex: plain JavaScript (no require, no fetch).
 
 Safety: the same deny and ask rules as Claude Code, Codex, Gemini and Cursor, plus the four
 risk classes (delete outside the project, loosening AI rights, money/keys/upload, autostart).
+MCP tools: what only reads runs, the rest asks first (for good: wisply config codemode_allow server.tool).
+Mail addresses and phone numbers as [EMAIL_1] for the AI: wisply config codemode_private on
 A risky step stops the script before it runs, finished calls stay done; ask the user, then
 run the same code again with --yes. A denied step never runs. Off switch: wisply config codemode off
 
-Saved: a working script with 2+ calls becomes a routine on this PC (once per script, no secrets,
---yes is never kept): wisply run <name> k=v replays it, wisply routine show <name> shows the code.
+Saved: a working script becomes a routine on this PC (once per script, no secrets, --yes is never
+kept): wisply run <name> k=v replays it, run.<name>({k: v}) inside a script, wisply routine show <name>
+shows the code. Its name: --name, else the first line (// what it does), else the words of the request.
 A broken one is replaced by the next working script of the session. A --name script stays until removed.
 Before writing one: wisply routines -f <word>. Off: wisply config codemode_save off
 A task that repeats with other values: wisply learn "<task>" makes it a checked skill (one call, no tokens).

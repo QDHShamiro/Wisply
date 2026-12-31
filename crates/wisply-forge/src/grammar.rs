@@ -9,7 +9,8 @@ pub const CHAPTERS: &[(&str, &[&str], &str)] = &[
     ("human", &["people", "person", "man", "woman", "character", "mensch"], include_str!("../grammar/human.md")),
     ("creature", &["animal", "animals", "dragon", "horse", "dinosaur", "tier"], include_str!("../grammar/creature.md")),
     ("motion", &["film", "animation", "joint", "joints", "camera", "clip"], include_str!("../grammar/motion.md")),
-    ("rooms", &["room", "scatter", "wall", "house", "raum"], include_str!("../grammar/rooms.md")),
+    ("nature", &["water", "plants", "weather", "films", "natur"], include_str!("../grammar/nature.md")),
+    ("rooms", &["room", "scatter", "house", "street", "city", "raum"], include_str!("../grammar/rooms.md")),
     ("photo", &["photos", "picture", "foto"], include_str!("../grammar/photo.md")),
     ("export", &["exports", "lod", "collider", "viewer", "variants"], include_str!("../grammar/export.md")),
     ("prove", &["print", "strength", "load", "stand", "stress", "druck"], include_str!("../grammar/prove.md")),
@@ -50,14 +51,18 @@ mod tests {
     #[test]
     fn chapters_come_only_when_asked() {
         assert_eq!(text::<&str>(&[]).unwrap(), CORE);
-        assert!(CORE.contains("Chapters") && !CORE.contains("hair=short"));
+        assert!(CORE.contains("Chapters") && !CORE.contains("photo.png@"));
         for c in CHAPTERS {
             assert!(CORE.contains(&format!("`{}`", c.0)) || CORE.contains(&format!("grammar {}`", c.0)), "{}", c.0);
         }
         let two = text(&["human", "film", "person"]).unwrap();
-        assert!(two.contains("hair=short") && two.contains("joint door hinge") && !two.contains("## Shapes"));
-        assert_eq!(two.matches("hair=short").count(), 1, "a chapter is printed once");
+        assert!(two.contains("photo.png@") && two.contains("joint door hinge") && !two.contains("## Shapes"));
+        assert_eq!(two.matches("photo.png@").count(), 1, "a chapter is printed once");
         assert!(text(&["cooking"]).unwrap_err().contains("human creature motion"));
-        assert!(text(&["all"]).unwrap().len() < 13_000);
+        // every task pays for the core, so it stays short; a chapter is about one screen
+        assert!(CORE.len() < 7_700, "{}", CORE.len());
+        for c in CHAPTERS {
+            assert!(c.2.len() < 1_800, "{} {}", c.0, c.2.len());
+        }
     }
 }

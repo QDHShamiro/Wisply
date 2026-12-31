@@ -7,16 +7,38 @@
 
 use crate::math::{V3, v3};
 use crate::mesh::Mesh;
+use rayon::prelude::*;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+mod bake;
+mod cap;
 mod cloth;
 mod decimate;
+mod edges;
+mod express;
 pub mod face;
 mod hair;
+mod hairdo;
+mod hairtex;
+mod hang;
+mod head;
+mod knees;
+mod locks;
+mod marks;
+mod morph;
+mod neckwear;
+mod pose;
+mod reflow;
+mod sew;
+pub mod shape;
+mod shoulder;
+mod skinpaint;
+mod tailor;
 mod wear;
-use cloth::{bun, clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
+use cloth::{clip_mesh, cloth, drape, lathe, lens, loosen, strip, vertex_normals};
 pub use decimate::decimate_mesh;
+pub use morph::SkinExtra;
 pub use wear::SHOES;
 
 /// Game triangle budget of one person at `--lod` detail 1.
@@ -29,10 +51,37 @@ struct BoneDef {
     tail: Vec<u16>,
 }
 
+/// One target. A person uses about forty of the 790, so each is unpacked when it is first asked for.
 struct Target {
     name: String,
+    n: usize,
+    /// bytes unpacked, and where it lies in the file
+    raw: usize,
+    at: std::ops::Range<usize>,
+}
+
+/// The vertices a target moves and how far.
+#[derive(Default)]
+struct Moves {
     idx: Vec<u16>,
     d: Vec<[i16; 3]>,
+}
+
+fn moves(b: &[u8], n: usize) -> Result<Moves, String> {
+    let mut r = Rd { b, o: 0 };
+    let mut idx = Vec::with_capacity(n);
+    let mut last = -1i64;
+    for _ in 0..n {
+        last += r.var()? as i64 + 1;
+        idx.push(last as u16);
+    }
+    let mut d = vec![[0i16; 3]; n];
+    for k in 0..3 {
+        for x in d.iter_mut() {
+            x[k] = r.zz()? as i16;
+        }
+    }
+    Ok(Moves { idx, d })
 }
 
 /// The packed base: metres, Y up, front +Z, feet near y = -0.85.
@@ -45,6 +94,27 @@ pub struct Asset {
     /// per vertex: (bone, weight)
     vw: Vec<Vec<(u16, f32)>>,
     targets: Vec<Target>,
+    /// the file, for the targets not asked for yet, and those that were
+    file: Vec<u8>,
+    read: Vec<OnceLock<Moves>>,
+}
+
+impl Asset {
+    fn moves(&self, target: usize) -> &Moves {
+        self.read[target].get_or_init(|| {
+            let t = &self.targets[target];
+            unpack(&self.file[t.at.clone()], t.raw).and_then(|b| moves(&b, t.n)).unwrap_or_default()
+        })
+    }
+
+    fn named(&self, target: &str) -> Option<&Moves> {
+        self.targets.iter().position(|t| t.name == target).map(|i| self.moves(i))
+    }
+}
+
+/// The decoder of the PNG reader: several times faster than the one of the ZIP files.
+fn unpack(b: &[u8], raw: usize) -> Result<Vec<u8>, String> {
+    fdeflate::decompress_to_vec_bounded(b, raw).map_err(|_| "human.bin is damaged".into())
 }
 
 const G_BODY: u8 = 0;
@@ -106,13 +176,29 @@ impl Rd<'_> {
     }
 }
 
-fn load(bytes: &[u8]) -> Result<Asset, String> {
-    if bytes.len() < 8 || &bytes[..4] != b"FHUZ" {
+fn load(file: Vec<u8>) -> Result<Asset, String> {
+    if !file.starts_with(b"FHU2") {
         return Err("human.bin: wrong file".into());
     }
-    let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&bytes[8..]), &mut raw)
-        .map_err(|e| format!("human.bin: {e}"))?;
+    // the index: the mesh, then every target with its name, both packed behind it in this order
+    let mut r = Rd { b: &file, o: 4 };
+    let (base, mut end, count) = (r.u32()? as usize, r.u32()? as usize, r.u32()? as usize);
+    let mut targets = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        let (name, n, raw) = (r.name()?, r.u16()? as usize, r.u32()? as usize);
+        let from = end;
+        end += r.u32()? as usize;
+        targets.push(Target { name, n, raw, at: from..end });
+    }
+    let start = r.o;
+    if file.len() != start + end {
+        return Err("human.bin is truncated".into());
+    }
+    let packed = targets.first().map_or(end, |t| t.at.start);
+    for t in &mut targets {
+        t.at = start + t.at.start..start + t.at.end;
+    }
+    let raw = unpack(&file[start..start + packed], base)?;
     let mut r = Rd { b: &raw, o: 0 };
     if r.take(4)? != b"FHUM" || r.u32()? != 1 {
         return Err("human.bin: unknown version".into());
@@ -164,26 +250,8 @@ fn load(bytes: &[u8]) -> Result<Asset, String> {
             }
         }
     }
-    let ntg = r.u32()? as usize;
-    let mut targets = Vec::with_capacity(ntg);
-    for _ in 0..ntg {
-        let name = r.name()?;
-        let n = r.var()? as usize;
-        let mut idx = Vec::with_capacity(n);
-        let mut last = -1i64;
-        for _ in 0..n {
-            last += r.var()? as i64 + 1;
-            idx.push(last as u16);
-        }
-        let mut d = vec![[0i16; 3]; n];
-        for k in 0..3 {
-            for x in d.iter_mut() {
-                x[k] = r.zz()? as i16;
-            }
-        }
-        targets.push(Target { name, idx, d });
-    }
-    Ok(Asset { pos, uv, faces, bones, vw, targets })
+    let read = targets.iter().map(|_| OnceLock::new()).collect();
+    Ok(Asset { pos, uv, faces, bones, vw, targets, file, read })
 }
 
 fn asset_paths() -> Vec<PathBuf> {
@@ -212,7 +280,7 @@ pub fn asset() -> Result<&'static Asset, String> {
     A.get_or_init(|| {
         for p in asset_paths() {
             if let Ok(b) = std::fs::read(&p) {
-                return load(&b);
+                return load(b);
             }
         }
         Err("human.bin not found next to the exe (or set FORGE_HUMAN=path)".into())
@@ -238,6 +306,12 @@ pub struct HumanSpec {
     /// african, asian, caucasian mix (normalised)
     pub mix: [f32; 3],
     pub skin: [f32; 3],
+    /// `skin=` was written: a photo then does not choose the tone
+    pub skin_set: bool,
+    /// one of `pose::POSES`, empty for the T-pose
+    pub pose: String,
+    /// one of `express::MOODS`, empty for a resting face
+    pub mood: String,
     pub hair: String,
     pub hair_col: [f32; 3],
     pub top: String,
@@ -319,6 +393,9 @@ impl Default for HumanSpec {
             glasses: "none".into(),
             glasses_col: [0.06, 0.06, 0.07],
             inner_col: [0.92, 0.92, 0.9],
+            skin_set: false,
+            pose: String::new(),
+            mood: String::new(),
             tie: None,
             collar: None,
             cuffs: None,
@@ -431,6 +508,51 @@ fn morph_targets(a: &Asset, name: &str, val: f32) -> Vec<(usize, f32)> {
     out
 }
 
+/// The male base face is so smooth that it reads as a woman with short hair: a grown man gets
+/// a wider jaw, a squarer head and a heavier brow, an old one a stronger chin too. A face from a
+/// photo is left to the photo.
+fn mannish(s: &HumanSpec) -> Vec<(&'static str, f32)> {
+    let grown = s.male.clamp(0.0, 1.0) * crate::math::smoothstep(13.0, 19.0, s.age);
+    if grown <= 0.0 || s.face.is_some() {
+        return Vec::new();
+    }
+    let old = crate::math::smoothstep(50.0, 75.0, s.age);
+    [
+        ("chin-bones", 0.6),
+        ("chin-width", 0.4),
+        ("chin-height", 0.25),
+        ("head-square", 0.35),
+        ("eyebrows-trans", -0.45),
+        ("chin-prominent", 0.3 * old),
+    ]
+    .map(|(n, v)| (n, v * grown))
+    .to_vec()
+}
+
+/// The youngest body in the set is eleven years old, and scaled down it reads as a small grown-up:
+/// a younger child gets a bigger head on narrower shoulders, a short nose, full cheeks and a
+/// small chin.
+fn childish(s: &HumanSpec) -> Vec<(&'static str, f32)> {
+    let young = 1.0 - crate::math::smoothstep(9.0, 15.0, s.age);
+    if young <= 0.0 || s.face.is_some() {
+        return Vec::new();
+    }
+    [
+        ("head-scale-vert", 0.45),
+        ("head-scale-horiz", 0.4),
+        ("head-scale-depth", 0.35),
+        ("nose-scale-vert", -0.55),
+        ("nose-scale-depth", -0.3),
+        ("cheek-volume", 0.6),
+        ("chin-height", -0.45),
+        ("chin-width", -0.4),
+        ("mouth-scale-horiz", -0.2),
+        ("measure-shoulder-dist", -0.7),
+    ]
+    .map(|(n, v)| (n, v * young))
+    .to_vec()
+}
+
 /// Names a `morph` line can use (regional targets with their end cut off).
 pub fn morph_names() -> Vec<String> {
     let Ok(a) = asset() else { return Vec::new() };
@@ -465,6 +587,8 @@ pub struct Skin {
     pub bones: Vec<SkinBone>,
     pub ref_pos: Vec<V3>,
     pub ref_w: Vec<[(u16, f32); 4]>,
+    /// pose and face shapes of a person
+    pub extra: SkinExtra,
 }
 
 #[derive(Clone, Debug)]
@@ -489,30 +613,45 @@ impl Skin {
     pub fn weights_for(&self, pts: &[V3]) -> Vec<[(u16, f32); 4]> {
         let cell = 0.03f32;
         let key = |p: V3| ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32, (p.z / cell).floor() as i32);
-        let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<u32>> = std::collections::HashMap::new();
+        let mut grid: crate::math::FastMap<(i32, i32, i32), Vec<u32>> = Default::default();
         for (i, p) in self.ref_pos.iter().enumerate() {
             grid.entry(key(*p)).or_default().push(i as u32);
         }
         pts.iter()
             .map(|&p| {
                 let (cx, cy, cz) = key(p);
-                let mut best = (f32::MAX, 0usize);
-                for r in 1..8 {
-                    for dx in -r..=r {
-                        for dy in -r..=r {
-                            for dz in -r..=r {
-                                if let Some(l) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
-                                    for &i in l {
-                                        let d = (self.ref_pos[i as usize] - p).len();
-                                        if d < best.0 {
-                                            best = (d, i as usize);
-                                        }
-                                    }
-                                }
+                // nearest first; of equally near ones the first in the order of ring, cell and index
+                let mut best = (f32::MAX, 0usize, (0i32, 0, 0, 0));
+                for r in 1..8i32 {
+                    let mut look = |dx: i32, dy: i32, dz: i32| {
+                        // no point of a cell is nearer than its box
+                        let gap = |x: f32, c: i32| (c as f32 * cell - x).max(x - (c + 1) as f32 * cell).max(0.0);
+                        let off = v3(gap(p.x, cx + dx), gap(p.y, cy + dy), gap(p.z, cz + dz));
+                        if off.len() > best.0 + 1e-4 {
+                            return;
+                        }
+                        for &i in grid.get(&(cx + dx, cy + dy, cz + dz)).into_iter().flatten() {
+                            let d = (self.ref_pos[i as usize] - p).len();
+                            if d < best.0 || d == best.0 && (r, dx, dy, dz) < best.2 {
+                                best = (d, i as usize, (r, dx, dy, dz));
+                            }
+                        }
+                    };
+                    if r == 1 {
+                        // the own cell first: it soon leaves most of the others out
+                        look(0, 0, 0);
+                    }
+                    for (dx, dy) in (-r..=r).flat_map(|x| (-r..=r).map(move |y| (x, y))) {
+                        // the cells further in were looked at in the round before
+                        let rim = r == 1 || dx.abs() == r || dy.abs() == r;
+                        for dz in (-r..=r).step_by(if rim { 1 } else { 2 * r as usize }) {
+                            if (dx, dy, dz) != (0, 0, 0) {
+                                look(dx, dy, dz);
                             }
                         }
                     }
-                    if best.0 < (r - 1) as f32 * cell {
+                    // everything nearer than this lies in the cells seen so far
+                    if best.0 < r as f32 * cell * 0.999 {
                         break;
                     }
                 }
@@ -578,6 +717,8 @@ pub struct Person {
     pub pieces: Vec<Piece>,
     /// the texture of the `face` piece (size, RGBA8 sRGB)
     pub face_tex: Option<(usize, Vec<u8>)>,
+    /// baked textures, by the `what` of the piece that wears them
+    pub texs: Vec<(&'static str, crate::tex::Tex)>,
     pub skin: Skin,
     /// body height sole to crown after scaling (metres)
     pub height: f32,
@@ -628,27 +769,34 @@ pub fn build_at(
     budget: Option<usize>,
     warns: &mut Vec<String>,
 ) -> Result<Person, String> {
+    let mut clock = crate::math::Clock::new(&spec.name);
     let a = asset()?;
+    clock.mark("asset");
     let nv = a.pos.len();
     // 1. shape: macro targets, then morphs
     let tw = token_weights(spec);
     let mut acc = vec![[0f32; 3]; nv];
-    let mut add = |t: &Target, w: f32| {
+    let mut add = |target: usize, w: f32| {
         if w.abs() < 1e-4 {
             return;
         }
         let s = w * TARGET_SCALE;
-        for (k, &v) in t.idx.iter().enumerate() {
-            let d = t.d[k];
+        let m = a.moves(target);
+        for (&v, d) in m.idx.iter().zip(&m.d) {
             let x = &mut acc[v as usize];
             x[0] += d[0] as f32 * s;
             x[1] += d[1] as f32 * s;
             x[2] += d[2] as f32 * s;
         }
     };
-    for t in &a.targets {
+    for (i, t) in a.targets.iter().enumerate() {
         if let Some(w) = macro_weight(&t.name, &tw) {
-            add(t, w);
+            add(i, w);
+        }
+    }
+    for (name, val) in mannish(spec).into_iter().chain(childish(spec)) {
+        for (i, w) in morph_targets(a, name, val) {
+            add(i, w);
         }
     }
     for (name, val) in &spec.morphs {
@@ -659,15 +807,21 @@ pub fn build_at(
             warns.push(format!("morph '{name}' unknown, ignored (did you mean '{near}'?)"));
         }
         for (i, w) in ts {
-            add(&a.targets[i], w.clamp(-1.5, 1.5));
+            add(i, w.clamp(-1.5, 1.5));
         }
     }
     let mut pos: Vec<V3> = a.pos.iter().zip(&acc).map(|(p, d)| *p + v3(d[0], d[1], d[2])).collect();
+    clock.mark("shape");
     // 2. weights per vertex (helpers without weights take the nearest weighted vertex)
     let mut vw: Vec<Vec<(u16, f32)>> = a.vw.clone();
     {
         let weighted: Vec<usize> = (0..nv).filter(|&v| !vw[v].is_empty()).collect();
-        let r = Skin { bones: Vec::new(), ref_pos: weighted.iter().map(|&v| pos[v]).collect(), ref_w: Vec::new() };
+        let r = Skin {
+            bones: Vec::new(),
+            ref_pos: weighted.iter().map(|&v| pos[v]).collect(),
+            ref_w: Vec::new(),
+            extra: Default::default(),
+        };
         let missing: Vec<usize> = (0..nv).filter(|&v| vw[v].is_empty()).collect();
         if !missing.is_empty() && !weighted.is_empty() {
             let near = nearest_index(&r.ref_pos, &missing.iter().map(|&v| pos[v]).collect::<Vec<_>>());
@@ -681,6 +835,34 @@ pub fn build_at(
     let mut head: Vec<V3> = a.bones.iter().map(|b| mean(&pos, &b.head)).collect();
     let mut tail: Vec<V3> = a.bones.iter().map(|b| mean(&pos, &b.tail)).collect();
     let bi = |n: &str| a.bones.iter().position(|b| b.name == n);
+    let chains: Vec<([V3; 3], Vec<f32>, Vec<bool>)> = ["l", "r"]
+        .iter()
+        .filter_map(|sd| {
+            let [thigh, calf, foot, ball] = ["thigh", "calf", "foot", "ball"].map(|n| bi(&format!("{n}_{sd}")));
+            let chain = [thigh, calf, foot, ball];
+            let share: Vec<f32> = vw
+                .iter()
+                .map(|w| w.iter().filter(|x| chain.contains(&Some(x.0 as usize))).map(|x| x.1).sum::<f32>())
+                .collect();
+            // the clothes helpers stand off the leg and would falsify its middle
+            let mut body = vec![false; nv];
+            for (_, c) in a.faces.iter().filter(|f| f.0 == G_BODY) {
+                for x in c.iter().filter(|x| x.0 != 0xFFFF) {
+                    body[x.0 as usize] = true;
+                }
+            }
+            Some(([head[thigh?], head[calf?], tail[calf?]], share, body))
+        })
+        .collect();
+    let joints = knees::straighten(&mut pos, &chains);
+    head = a.bones.iter().map(|b| mean(&pos, &b.head)).collect();
+    tail = a.bones.iter().map(|b| mean(&pos, &b.tail)).collect();
+    for (sd, at) in ["l", "r"].iter().zip(joints) {
+        if let (Some((x, z)), Some(thigh), Some(calf)) = (at, bi(&format!("thigh_{sd}")), bi(&format!("calf_{sd}"))) {
+            (tail[thigh].x, head[calf].x) = (x, x);
+            (tail[thigh].z, head[calf].z) = (z, z);
+        }
+    }
     // 4. pose: rotate each arm (and optionally leg) chain rigidly about its root joint
     let mut chain_rot: Vec<Option<(M3, V3)>> = vec![None; nb];
     let descendants = |root: usize| -> Vec<usize> {
@@ -741,6 +923,7 @@ pub fn build_at(
             tail[b] = mat_apply(&m, tail[b] - c) + c;
         }
     }
+    clock.mark("pose");
     // 5. scale to the body height, feet on y = 0, centred on the pelvis
     let body_verts: Vec<usize> = {
         let mut used = vec![false; nv];
@@ -838,36 +1021,47 @@ pub fn build_at(
             || c == "head"
             || c.contains("eye")
             || c.contains("jaw");
-        // a jacket or coat reaches over the hips (not around the thighs)
-        let hem = if (top == "jacket" || top == "coat") && !c.contains("thigh") { waist - 0.11 } else { waist - 0.05 };
+        // a jacket or coat reaches over the hips
+        let hem = if top == "jacket" || top == "coat" { waist - 0.11 } else { waist - 0.05 };
+        // a ring of faces beyond each edge: `edges` cuts the garment back to a clean line
+        let hem = hem - 0.04;
         // an open jacket or coat shows a shirt up to a collar around the neck
         let open_neck = (top == "jacket" || top == "coat") && pos[v].y - neck.y < 0.03;
         // a high collar closes the neckline
         let high = spec.collar.is_some() && pos[v].y - neck.y < 0.03;
-        let torso = !limb && pos[v].y > hem && (!collar(v) || open_neck || high);
+        let round = !matches!(top, "tank" | "crop" | "dress");
+        let torso = !limb && pos[v].y > hem && (!collar(v) || open_neck || high || (round && pos[v].y - neck.y < 0.03));
+        let torso = torso && !(c == "thigh" && t > 0.4);
         match top {
             "tank" => torso || (!limb && pos[v].y > waist && strap(v)),
             // a crop top ends under the ribs and leaves the midriff bare
             "crop" => (torso && pos[v].y > waist + 0.09) || (!limb && pos[v].y > waist && strap(v)),
-            "longsleeve" | "shirt" | "jacket" | "coat" => torso || c == "upperarm" || (c == "lowerarm" && t < 0.93),
-            _ => torso || (c == "upperarm" && t < 0.5),
+            "longsleeve" | "shirt" | "jacket" | "coat" => torso || c == "upperarm" || c == "lowerarm",
+            _ => torso || (c == "upperarm" && t < 0.65),
         }
     };
     // a boot shaft reaches half up the calf (trousers are tucked in), a shoe covers the ankle
+    let skirted = matches!(bottom, "skirt" | "longskirt" | "gown" | "shorts");
     let shaft = if spec.shoes == "boot" { 0.5 } else { 0.9 };
     let in_bottom = |v: usize| -> bool {
         let (c, t) = (&class[v].0, class[v].1);
-        let hips = is(v, &["pelvis", "spine_01", "spine_02"]) && pos[v].y < waist + 0.03;
+        let hips = is(v, &["pelvis", "spine_01", "spine_02"]) && pos[v].y < waist + 0.06;
         match bottom {
-            "shorts" => hips || (c == "thigh" && t < 0.6),
+            "shorts" => hips || (c == "thigh" && t < 0.7),
             "skirt" | "longskirt" | "gown" => hips || (c == "thigh" && t < 0.25),
-            _ => hips || c == "thigh" || (c == "calf" && t < shaft),
+            // long trousers reach over the shoe: ending higher leaves a ring of bare ankle
+            _ => hips || c == "thigh" || (c == "calf" && t < 1.1),
         }
     };
     let in_shoe = |v: usize| -> bool {
         let (c, t) = (&class[v].0, class[v].1);
         c == "foot" || c == "ball" || (c == "calf" && t >= shaft)
     };
+    // landmarks of the face and hands, for textures, hair, teeth and face shapes
+    let joint0 = |n: &str| bi(n).map_or(V3::ZERO, |b| head[b]);
+    let built = marks::Built { a, pos: &pos, head: &head, tail: &tail, fwd, side, dorsal: head::dorsal(&joint0) };
+    let mut marks = built.marks();
+    clock.mark("regions");
     // 8. pieces
     let mut pieces: Vec<Piece> = Vec::new();
     let face_list = |g: u8| a.faces.iter().filter(move |(fg, _)| *fg == g).map(|(_, c)| c);
@@ -888,43 +1082,59 @@ pub fn build_at(
         used[i] = true;
     }
     let mut body: Vec<&[(u16, u16); 4]> = (0..bodyf.len()).filter(|&i| !used[i]).map(|i| bodyf[i]).collect();
-    // the face of a photo on the front of the head: its own piece with the photo texture
+    // skin goes on under the edges that get cut back, so no gap opens there
+    let short_sleeves = !matches!(top, "longsleeve" | "shirt" | "jacket" | "coat");
+    let under_edge = |v: usize| {
+        let (c, t) = (class[v].0.as_str(), class[v].1);
+        let d = pos[v] - neck;
+        // no further out: skin on the shoulder swings through the cloth when the arm comes down
+        (d.y > -0.09 && v3(d.x, 0.0, d.z).len() < neck_r + 0.008)
+            || (c == "lowerarm" && t > 0.85)
+            || (short_sleeves && c == "upperarm" && t > 0.35)
+            || (bottom == "shorts" && c == "thigh" && t > 0.5)
+            // boots under long trousers need none: the cloth covers the whole leg
+            || (c == "calf" && t > shaft - 0.06 && (skirted || shaft > 0.6))
+            || (top == "crop" && pos[v].y > waist && pos[v].y < waist + 0.14 && c.starts_with("spine"))
+    };
+    body.extend(
+        (0..bodyf.len())
+            .filter(|&i| used[i] && !si.contains(&i) && corners(bodyf[i]).iter().any(|x| under_edge(x.0 as usize)))
+            .map(|i| bodyf[i]),
+    );
+    // the head is its own piece (its own, sharper texture); a photo covers the face part of it
+    // the neck is painted with the head: one tone, one texture, no seam under the chin
+    let headish =
+        |v: usize| class[v].0 == "head" || class[v].0.contains("jaw") || (class[v].0 == "neck_01" && pos[v].y > neck.y);
+    type Faces<'a> = Vec<&'a [(u16, u16); 4]>;
+    let (mut head_f, body): (Faces, Faces) = std::mem::take(&mut body).into_iter().partition(|c| all(c, &headish));
     let mut face_tex = None;
-    let mut face_f: Vec<&[(u16, u16); 4]> = Vec::new();
-    let mut face_fr = None;
+    let mut face_f: Faces = Vec::new();
+    let mut shot = None;
+    let mut skin_col = spec.skin;
     if let Some((path, pts)) = &spec.face {
         match face::FacePhoto::load(&dir.join(path), *pts) {
             Ok(ph) => {
-                let ecs: Vec<V3> = [G_EYE_L, G_EYE_R]
-                    .iter()
-                    .map(|&g| {
-                        let vs: Vec<u16> = face_list(g).flat_map(&corners).map(|x| x.0).collect();
-                        mean(&pos, &vs)
-                    })
-                    .collect();
-                let up = v3(0.0, 1.0, 0.0);
-                let fr =
-                    face::Frame { c: eye_c, right: up.cross(fwd), up, fwd, ipd: (ecs[0] - ecs[1]).len().max(0.01) };
-                let on_face = |v: usize| (class[v].0 == "head" || class[v].0.contains("jaw")) && fr.inside(pos[v]);
-                (face_f, body) = body.into_iter().partition(|c| all(c, &on_face));
-                face_tex = Some((256, face::texture(&ph, spec.skin, 256)));
-                face_fr = Some(fr);
+                if !spec.skin_set {
+                    // the photo chooses the tone of the whole body, within what skin can be
+                    let c = skinpaint::photo_tone(&ph);
+                    let l = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]).max(0.02);
+                    skin_col = c.map(|x| (x * l.clamp(0.22, 0.85) / l).min(1.0));
+                }
+                let on_face = |v: usize| {
+                    let (x, y, z) = marks.plane(pos[v]);
+                    face::ell(x, y) < 1.0 && z > -0.03
+                };
+                (face_f, head_f) = head_f.into_iter().partition(|c| all(c, &on_face));
+                let tex = face::texture(&ph, skin_col, 256);
+                shot = Some(skinpaint::Shot { size: 256, px: tex.clone() });
+                face_tex = Some((256, tex));
             }
             Err(e) => warns.push(format!("face photo \"{path}\": {e} - face ignored")),
         }
     }
-    pieces.push(Piece {
-        pattern: None,
-        what: "skin",
-        color: spec.skin,
-        rough: 0.55,
-        double_sided: false,
-        mesh: make_mesh(a, &pos, &nrm, &body, 0.0),
-    });
-    if let Some(fr) = face_fr {
-        let mut m = make_mesh(a, &pos, &nrm, &face_f, 0.0);
-        m.uv = m.pos.iter().map(|&p| fr.uv(p)).collect();
-        pieces.push(Piece { pattern: None, what: "face", color: [1.0; 3], rough: 0.55, double_sided: false, mesh: m });
+    for (what, f) in [("skin", &body), ("head", &head_f), ("face", &face_f)] {
+        let mesh = make_mesh(a, &pos, &nrm, f, 0.0);
+        pieces.push(Piece { pattern: None, what, color: skin_col, rough: 0.55, double_sided: false, mesh });
     }
     let pick = |ix: &[usize]| -> Vec<&[(u16, u16); 4]> { ix.iter().map(|&i| bodyf[i]).collect() };
     let top_col = spec.top_col;
@@ -937,7 +1147,8 @@ pub fn build_at(
     };
     let (mut cp, _) = cloth(&pos, &tf, 12);
     let chest = bi("spine_03").map(|b| head[b]).unwrap_or(v3(0.0, 0.72 * spec.height, 0.0));
-    drape(&mut cp, &tf, chest, fwd, side);
+    let reach = bi("upperarm_l").map(|b| (head[b] - chest).dot(side).abs()).unwrap_or(0.1 * spec.height);
+    drape(&mut cp, &tf, chest, fwd, side, reach);
     let cn = vertex_normals(&cp, tf.iter().copied());
     // a jacket or coat is open in a V down the chest: the shirt (and a tie) show there
     if top == "jacket" || top == "coat" {
@@ -950,8 +1161,7 @@ pub fn build_at(
                 return 1.0;
             }
             if suit {
-                let w = 0.10 * ((d.y + 0.28) / 0.28).clamp(0.0, 1.0);
-                if d.y > -0.28 { d.dot(side).abs() - w } else { 1.0 }
+                if d.y > -0.28 { d.dot(side).abs() - neckwear::suit_opening(d.y) } else { 1.0 }
             } else {
                 // zipped up from the hem, open at the collar
                 d.dot(side).abs() - (0.012 + 0.07 * ((d.y + 0.16) / 0.16).clamp(0.0, 1.0))
@@ -966,45 +1176,16 @@ pub fn build_at(
             double_sided: true,
             mesh: jacket,
         });
-        if suit {
-            // lapels: a raised band along the V, a shade darker so the fold reads
-            let band = |q: V3| {
-                let d = q - neck;
-                if d.y < -0.25 { -1.0 } else { vline(q) * (0.035 - vline(q)) }
-            };
-            let (lapel, _) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, off_top + 0.006), &band);
-            let lc = [top_col[0] * 0.7, top_col[1] * 0.7, top_col[2] * 0.7];
-            pieces.push(Piece { pattern: None, what: "lapel", color: lc, rough: 0.7, double_sided: true, mesh: lapel });
-        }
-        let (_, shirt) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, 0.006), &vline);
-        let tline = |q: V3| {
-            let d = q - neck;
-            let w = if d.y > -0.05 { 0.016 + (d.y + 0.05) * 0.1 } else { 0.011 + 0.008 * ((-0.05 - d.y) / 0.25) };
-            d.dot(side).abs() - w
-        };
-        match spec.tie {
-            Some(tc) => {
-                let (shirt, _) = clip_mesh(&shirt, &tline);
-                pieces.push(Piece {
-                    pattern: None,
-                    what: "inner",
-                    color: spec.inner_col,
-                    rough: 0.8,
-                    double_sided: true,
-                    mesh: shirt,
-                });
-                let (_, tie) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, 0.009), &|q| vline(q).max(tline(q)));
-                pieces.push(Piece { pattern: None, what: "tie", color: tc, rough: 0.6, double_sided: true, mesh: tie });
-            }
-            None => pieces.push(Piece {
-                pattern: None,
-                what: "inner",
-                color: spec.inner_col,
-                rough: 0.8,
-                double_sided: true,
-                mesh: shirt,
-            }),
-        }
+        // the shirt goes on under the edge of the jacket, or skin shows between the two
+        let (_, shirt) = clip_mesh(&make_mesh(a, &cp, &cn, &tf, 0.006), &|q| vline(q) - 0.022);
+        pieces.push(Piece {
+            pattern: None,
+            what: "inner",
+            color: spec.inner_col,
+            rough: 0.8,
+            double_sided: true,
+            mesh: shirt,
+        });
     } else {
         pieces.push(Piece {
             pattern: None,
@@ -1015,8 +1196,9 @@ pub fn build_at(
             mesh: make_mesh(a, &cp, &cn, &tf, off_top),
         });
     }
+    clock.mark("p-top");
     let bf = pick(&bi_);
-    let bottom_col = if top == "dress" { top_col } else { spec.bottom_col };
+    let bottom_col = spec.bottom_col;
     let (mut cp, _) = cloth(&pos, &bf, 16);
     // trousers hang straight from the hips instead of hugging the legs
     let legs: Vec<(V3, V3)> = ["l", "r"]
@@ -1035,7 +1217,7 @@ pub fn build_at(
         bv.sort_unstable();
         bv.dedup();
         let mid = (legs[0].0 + legs[1].0) * 0.5;
-        loosen(&mut cp, &bv, &legs, mid, side, k0, k1);
+        loosen(&mut cp, &bf, &bv, &legs, mid, side, k0, k1);
     }
     let (cp, cn) = cloth(&cp, &bf, 3);
     pieces.push(Piece {
@@ -1046,6 +1228,7 @@ pub fn build_at(
         double_sided: true,
         mesh: make_mesh(a, &cp, &cn, &bf, 0.005),
     });
+    clock.mark("p-bottom");
     // long skirts and coat tails: surfaces of revolution around the trunk and legs
     let armish = |v: usize| {
         let c = &class[v].0;
@@ -1063,7 +1246,7 @@ pub fn build_at(
     let trunk: Vec<usize> = body_verts.iter().copied().filter(|&v| !armish(v)).collect();
     let long = match bottom {
         "gown" => Some(("gown", bottom_col, waist - 0.02, 0.015, 0.30, 2.2)),
-        "longskirt" => Some(("skirt", bottom_col, waist - 0.02, 0.09, 0.08, 1.2)),
+        "longskirt" => Some(("skirt", bottom_col, waist - 0.02, 0.09, 0.11, 1.2)),
         _ => None,
     };
     for (what, col, y0, y1, flare, pw) in long.into_iter().chain((top == "coat").then_some((
@@ -1074,7 +1257,13 @@ pub fn build_at(
         0.03,
         1.0,
     ))) {
-        let mut m = lathe(&pos, &trunk, y0, y1, flare, pw, fwd, side);
+        let shape = if what == "coat" { lathe } else { hang::skirt };
+        let mut m = shape(&pos, &trunk, y0, y1, flare, pw, fwd, side);
+        // a little more room, or hips and the shirt tucked under it poke through
+        for i in 0..m.pos.len() {
+            let out = v3(m.nrm[i].x, 0.0, m.nrm[i].z).norm();
+            m.pos[i] += out * 0.005;
+        }
         if what == "coat" {
             // buttoned over the hips, the tails part below in a widening gap
             let y_open = waist - 0.2;
@@ -1086,9 +1275,54 @@ pub fn build_at(
             })
             .0;
         }
+        if what != "coat" {
+            // tucked in: under the closed waist the shirt is unseen and would only break through
+            for p in pieces.iter_mut().filter(|p| p.what == "top") {
+                p.mesh = clip_mesh(&p.mesh, &|q: V3| q.y - (y0 - 0.004)).0;
+            }
+        }
         pieces.push(Piece { pattern: None, what, color: col, rough: 0.85, double_sided: true, mesh: m });
     }
-    // trims: a stand collar, sleeve cuffs, a belt
+    let bones = |names: [&str; 2]| -> Vec<(V3, V3)> {
+        names.iter().filter_map(|n| bi(n)).map(|b| (head[b], tail[b])).collect()
+    };
+    let lines = edges::Lines {
+        neck,
+        fwd,
+        neck_r,
+        round_neck: !matches!(top, "tank" | "crop" | "dress"),
+        closed: !matches!(top, "tank" | "crop" | "dress" | "jacket" | "coat"),
+        hem: match top {
+            "jacket" | "coat" => waist - 0.11,
+            "crop" => waist + 0.09,
+            "tank" => waist - 0.05,
+            "dress" => -1.0,
+            _ => waist - 0.05,
+        },
+        waist: waist + 0.025,
+        sleeve: match short_sleeves {
+            true => (bones(["upperarm_l", "upperarm_r"]), 0.5),
+            false => (bones(["lowerarm_l", "lowerarm_r"]), 0.93),
+        },
+        leg: match bottom {
+            "shorts" => (bones(["thigh_l", "thigh_r"]), 0.6),
+            "skirt" | "longskirt" | "gown" => (Vec::new(), 1.0),
+            _ => (bones(["calf_l", "calf_r"]), 0.99),
+        },
+    };
+    clock.mark("p-long");
+    // a casual jacket or coat closes up into a low collar, open in front
+    let rise = match top {
+        _ if spec.collar.is_some() => 0.03,
+        "jacket" | "coat" => 0.02,
+        _ => -0.012,
+    };
+    lines.cut(&mut pieces, rise);
+    // cloth is smoothed flat over the chest: the skin under it moves in so it cannot show through
+    for p in pieces.iter_mut().filter(|p| matches!(p.what, "skin" | "head")) {
+        lines.tuck(&mut p.mesh, rise);
+    }
+    // trims: sleeve cuffs, a belt
     let widen = |mut m: Mesh, by: f32| {
         let c = m.pos.iter().fold(V3::ZERO, |s, q| s + *q) / m.pos.len().max(1) as f32;
         for q in m.pos.iter_mut() {
@@ -1097,19 +1331,8 @@ pub fn build_at(
         }
         m
     };
-    if let Some(cc) = spec.collar {
-        let nv: Vec<usize> = body_verts.iter().copied().filter(|&v| class[v].0 == "neck_01").collect();
-        let m = lathe(&pos, &nv, neck.y + 0.055, neck.y - 0.01, 0.0, 1.0, fwd, side);
-        pieces.push(Piece {
-            pattern: None,
-            what: "collar",
-            color: cc,
-            rough: 0.7,
-            double_sided: true,
-            mesh: widen(m, -0.004),
-        });
-    }
-    if let Some(bc) = spec.belt {
+    // under a suit jacket the belt stands out through the cloth as two slabs
+    if let Some(bc) = spec.belt.filter(|_| spec.tie.is_none() || !matches!(top, "jacket" | "coat")) {
         let m = lathe(&pos, &trunk, waist + 0.025, waist - 0.015, 0.0, 1.0, fwd, side);
         pieces.push(Piece {
             pattern: None,
@@ -1124,12 +1347,14 @@ pub fn build_at(
         let arms: Vec<(V3, V3)> =
             ["lowerarm_l", "lowerarm_r"].iter().filter_map(|n| bi(n)).map(|b| (head[b], tail[b])).collect();
         // the last part of each forearm sleeve
+        // under a suit only a finger's breadth of the shirt looks out
+        let from = if spec.tie.is_some() && top == "jacket" { 0.93 } else { 0.8 };
         let zone = |q: V3| {
             arms.iter()
                 .map(|&(h, t)| {
                     let d = t - h;
                     let u = ((q - h).dot(d) / d.dot(d).max(1e-9)).clamp(0.0, 1.0);
-                    if (q - (h + d * u)).len() < 0.09 { u - 0.8 } else { -1.0 }
+                    if (q - (h + d * u)).len() < 0.09 { u - from } else { -1.0 }
                 })
                 .fold(-1.0f32, f32::max)
         };
@@ -1148,12 +1373,13 @@ pub fn build_at(
         pieces.push(Piece {
             pattern: None,
             what: "skirt",
-            color: bottom_col,
+            color: if top == "dress" { top_col } else { bottom_col },
             rough: 0.85,
             double_sided: true,
             mesh: make_mesh(a, &pos, &sn, &sk, 0.006),
         });
     }
+    clock.mark("p-trims");
     // shoes: one lofted shoe per foot over the points the shoe faces cover
     {
         let mut on = vec![false; nv];
@@ -1185,8 +1411,16 @@ pub fn build_at(
             if pts.len() < 8 {
                 continue;
             }
-            let calf: Vec<V3> = (0..nv).filter(|&v| mine(v) && leg(v)).map(|v| pos[v]).collect();
+            let mut calf: Vec<V3> = (0..nv).filter(|&v| mine(v) && leg(v)).map(|v| pos[v]).collect();
             if calf.len() > 8 {
+                // under long trousers the shaft lies closer, so it cannot come through the cloth
+                if !skirted {
+                    let mid = calf.iter().fold(V3::ZERO, |m, p| m + *p) / calf.len() as f32;
+                    for p in &mut calf {
+                        let out = v3(p.x - mid.x, 0.0, p.z - mid.z);
+                        *p = *p - out.norm() * out.len().min(0.008);
+                    }
+                }
                 up.append(&wear::shaft(&calf));
             }
             let shoe = wear::shoe(&pts, head[bb] - head[fb], kind);
@@ -1208,90 +1442,50 @@ pub fn build_at(
             });
         }
     }
-    // hair
+    clock.mark("p-shoes");
+    // hair: a cap with a natural hairline and clumps over it
     let rel = |v: usize| {
         let d = pos[v] - eye_c;
         (d.y, d.dot(fwd), d.dot(side))
     };
-    // the hairline arches up over the middle of the forehead (a flat line reads as a fringe)
-    let line = |x: f32| 0.05 + 0.028 * (1.0 - (x / 0.06).powi(2)).max(0.0);
     let headish = |v: usize| class[v].0 == "head" || class[v].0.contains("jaw") || class[v].0 == "neck_01";
+    let skull_pts: Vec<V3> = body_verts.iter().copied().filter(|&v| class[v].0 == "head").map(|v| pos[v]).collect();
+    let skull = locks::Skull::new(&skull_pts, marks.mid_eyes(), fwd, side);
+    let mut hair_tex = None;
     if spec.hair != "bald" {
-        // a cap cut from the scalp: above the brows at the front, lower at the sides and back
-        let scalp = |v: usize| {
-            let (y, z, x) = rel(v);
-            // the low back stays clear of the ears (it read as headphones)
-            let ear = x.abs() > 0.062 && y < 0.03 && z > -0.075;
-            class[v].0 == "head" && (y > line(x) || (y > 0.015 && z < 0.0) || (y > -0.04 && z < -0.035 && !ear))
+        let scalp_faces: Vec<&[(u16, u16); 4]> =
+            face_list(G_BODY).filter(|c| all(c, &|v| class[v].0 == "head" || class[v].0.contains("jaw"))).collect();
+        let scalp = hairdo::Scalp { a, pos: &pos, nrm: &nrm, faces: scalp_faces, sk: skull.clone() };
+        // hair that hangs rests on the neck, the back and the clothes on them
+        let near = |p: V3| {
+            let d = p - skull.centre;
+            (d.x * d.x + d.z * d.z).sqrt() < 0.19 && p.y < skull.centre.y + 0.2
         };
-        let cap: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &scalp)).collect();
-        let mut m = if spec.hair == "curly" {
-            // a soft volume covered with curls
-            let (cp, _) = cloth(&pos, &cap, 6);
-            let cn = vertex_normals(&cp, cap.iter().copied());
-            let mut shell = make_mesh(a, &cp, &cn, &cap, 0.024);
-            let c = hair::curls(&shell, 0.017);
-            shell.append(&c);
-            shell
-        } else if matches!(spec.hair.as_str(), "ponytail" | "braid") {
-            // pulled back tight
-            make_mesh(a, &pos, &nrm, &cap, 0.004)
-        } else if spec.hair == "short" {
-            // volume on top, close at the nape and over the ears
-            let mut hp = pos.clone();
-            for c in &cap {
-                for &(v, _) in c.iter().filter(|x| x.0 != 0xFFFF) {
-                    let v = v as usize;
-                    let t = 0.005 + 0.018 * ((rel(v).0 - 0.02) / 0.09).clamp(0.0, 1.0);
-                    hp[v] = pos[v] + nrm[v] * t;
-                }
-            }
-            let (hp, hn) = cloth(&hp, &cap, 3);
-            make_mesh(a, &hp, &hn, &cap, 0.0)
-        } else {
-            make_mesh(a, &pos, &nrm, &cap, 0.007)
+        let arm = |v: usize| {
+            let c = &class[v].0;
+            ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
         };
-        if matches!(spec.hair.as_str(), "long" | "shoulder" | "ponytail" | "braid") {
-            // hair that hangs rests on the head, the neck, the back and the clothes on them
-            let hv: Vec<usize> = body_verts.iter().copied().filter(|&v| class[v].0 == "head").collect();
-            let hc = hv.iter().fold(V3::ZERO, |s, &v| s + pos[v]) / hv.len().max(1) as f32;
-            let crown = hv.iter().map(|&v| pos[v].y).fold(eye_c.y, f32::max);
-            let hf = hair::HeadFrame { c: v3(hc.x, eye_c.y, hc.z), fwd, side, crown, neck: neck.y };
-            let near = |p: V3| {
-                let d = p - hf.c;
-                let h = d - v3(0.0, d.y, 0.0);
-                h.len() < 0.17 && p.y < crown + 0.01
-            };
-            let arm = |v: usize| {
-                let c = &class[v].0;
-                ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|k| c.contains(k))
-            };
-            let mut pts: Vec<V3> =
-                body_verts.iter().copied().filter(|&v| !arm(v) && near(pos[v])).map(|v| pos[v]).collect();
-            for p in pieces.iter().filter(|p| !matches!(p.what, "skin" | "face" | "eye" | "iris" | "pupil")) {
-                pts.extend(p.mesh.pos.iter().copied().filter(|&q| near(q)));
-            }
-            let rad = hair::Radial::new(&pts, &hf, neck.y - 0.5);
-            match spec.hair.as_str() {
-                "long" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.46)),
-                "shoulder" => m.append(&hair::curtain(&rad, &hf, neck.y - 0.07)),
-                h => m.append(&hair::tail(&rad, &hf, h == "braid")),
-            }
+        let mut pts: Vec<V3> =
+            body_verts.iter().copied().filter(|&v| !arm(v) && near(pos[v])).map(|v| pos[v]).collect();
+        for p in pieces.iter().filter(|p| !matches!(p.what, "skin" | "head" | "face")) {
+            pts.extend(p.mesh.pos.iter().copied().filter(|&q| near(q)));
         }
-        if spec.hair == "bun" {
-            m.append(&bun(&pos, &head, &bi, s, fwd));
-        }
+        // the hair is not decimated afterwards, so a game model builds it coarser from the start
+        let detail = budget.map_or(1.0, |b| 0.6 * (b as f32 / GAME_TRIS as f32).clamp(0.4, 1.0));
+        let (m, tex) = hairdo::build(&scalp, spec, &pts, neck.y, detail);
+        hair_tex = Some(tex);
         pieces.push(Piece {
             pattern: None,
             what: "hair",
             color: spec.hair_col,
-            rough: 0.7,
+            rough: 0.55,
             double_sided: true,
             mesh: m,
         });
     }
+    clock.mark("p-hair");
     // beard: cheeks below the cheekbones, moustache and chin; the lips stay free
-    if spec.beard != "none" {
+    if spec.beard != "none" && spec.beard != "stubble" {
         let low = if spec.beard == "full" { -0.165 } else { -0.13 };
         let zone = |v: usize| {
             let (y, z, x) = rel(v);
@@ -1299,9 +1493,8 @@ pub fn build_at(
         };
         let bf: Vec<&[(u16, u16); 4]> = face_list(G_BODY).filter(|c| all(c, &zone)).collect();
         let (off, it) = match spec.beard.as_str() {
-            "stubble" => (0.0015, 0),
-            "short" => (0.005, 2),
-            _ => (0.011, 5),
+            "short" => (0.0035, 2),
+            _ => (0.009, 5),
         };
         let (bp, _) = cloth(&pos, &bf, it);
         let bn = vertex_normals(&bp, bf.iter().copied());
@@ -1318,7 +1511,8 @@ pub fn build_at(
             };
             (top - y).min(y - low).min(lips).min(z + 0.045).min(0.085 - x.abs())
         };
-        let (beard, _) = clip_mesh(&make_mesh(a, &bp, &bn, &bf, off), &edge);
+        let (mut beard, _) = clip_mesh(&make_mesh(a, &bp, &bn, &bf, off), &edge);
+        locks::drop_uvs(&mut beard, eye_c.y, eye_c.y - 0.2);
         pieces.push(Piece {
             pattern: None,
             what: "beard",
@@ -1356,16 +1550,33 @@ pub fn build_at(
                 mean(&pos, &vs)
             })
             .collect();
-        let hole = if spec.glasses == "sun" { 0.0 } else { 0.8 };
+        let hole = if spec.glasses == "sun" { 0.0 } else { 0.88 };
         let mut m = Mesh::default();
-        let mid = (ecs[0] + ecs[1]) * 0.5 + fwd * 0.022 + up * 0.004;
+        // in front of the brow, which would cut the rings open
+        let mid = (ecs[0] + ecs[1]) * 0.5 + fwd * 0.031 + up * 0.004;
         for &c in &ecs {
-            let lc = c + fwd * 0.022;
+            let lc = c + fwd * 0.031;
             m.append(&lens(lc, 0.025, 0.019, hole, side, up, fwd));
             let out = if (c - mid).dot(side) > 0.0 { side } else { side * -1.0 };
-            m.append(&strip(lc + out * 0.025, c + out * 0.035 - fwd * 0.07, up, 0.004, out));
+            // a hinge beside the rim, then along the temple to the ear
+            let hinge = lc + out * 0.037 - fwd * 0.008;
+            m.append(&strip(lc + out * 0.0245, hinge, up, 0.0026, fwd));
+            m.append(&strip(hinge, c + out * 0.047 - fwd * 0.078 + up * 0.007, up, 0.0026, out));
         }
-        m.append(&strip(mid - side * 0.012, mid + side * 0.012, up, 0.004, fwd));
+        m.append(&strip(mid - side * 0.012, mid + side * 0.012, up, 0.0026, fwd));
+        // as far forward as the brow and cheeks need: 2 mm clear, or the rims dive into the skin
+        let mut push = 0.0f32;
+        for g in m.pos.iter().filter(|g| (**g - mid).dot(fwd) > -0.01) {
+            for q in &skull_pts {
+                let d = *q - *g;
+                if d.dot(side).abs() < 0.007 && d.y.abs() < 0.007 {
+                    push = push.max(d.dot(fwd) + 0.002);
+                }
+            }
+        }
+        for g in m.pos.iter_mut() {
+            *g += fwd * push.min(0.02);
+        }
         pieces.push(Piece {
             pattern: None,
             what: "glasses",
@@ -1375,6 +1586,7 @@ pub fn build_at(
             mesh: m,
         });
     }
+    clock.mark("p-beard");
     // worn on top: a necklace, a bow, a bag; they lie on the body and the clothes
     if spec.necklace.is_some() || spec.bow.is_some() || spec.bag.is_some() {
         let limb = |v: usize| {
@@ -1387,7 +1599,7 @@ pub fn build_at(
         for p in &pieces {
             match p.what {
                 "hair" => hair_pts.extend_from_slice(&p.mesh.pos),
-                "skin" | "face" | "eye" | "iris" | "pupil" | "glasses" | "beard" => {}
+                "skin" | "head" | "face" | "glasses" | "beard" => {}
                 _ => cloth_pts.extend_from_slice(&p.mesh.pos),
             }
         }
@@ -1421,8 +1633,10 @@ pub fn build_at(
                 let c = hip.lerp(neck, t);
                 v3(c.x, y, c.z)
             };
-            let f = wear::BagFrame { fwd, side, hip: hip.y, waist, chest: chest.y, neck };
-            let (body, strap) = wear::bag(&on_body, &f, &axis);
+            let f = wear::BagFrame { fwd, side, hip: hip.y, chest: chest.y, neck, cross: lines.neck_r + 0.03 };
+            // the strap lies on the shoulder: the head must not catch it
+            let below: Vec<V3> = cloth_pts.iter().copied().filter(|q| q.y < neck.y + 0.01).collect();
+            let (body, strap) = wear::bag(&wear::Surface { pts: &below }, &f, &axis);
             pieces.push(Piece { pattern: None, what: "bag", color: col, rough: 0.55, double_sided: false, mesh: body });
             pieces.push(Piece {
                 pattern: None,
@@ -1434,40 +1648,25 @@ pub fn build_at(
             });
         }
     }
-    // eyes: sclera, iris, pupil by the angle from the view direction
-    let mut eye = [Vec::new(), Vec::new(), Vec::new()];
-    for g in [G_EYE_L, G_EYE_R] {
-        let fl: Vec<&[(u16, u16); 4]> = face_list(g).collect();
-        let vs: Vec<u16> = fl.iter().flat_map(|c| corners(c)).map(|x| x.0).collect();
-        let c = mean(&pos, &vs);
-        for f in fl {
-            let cs = corners(f);
-            let m = cs.iter().fold(V3::ZERO, |s, x| s + pos[x.0 as usize]) / cs.len() as f32;
-            let k = (m - c).norm().dot(fwd);
-            eye[if k > 0.975 {
-                2
-            } else if k > 0.86 {
-                1
-            } else {
-                0
-            }]
-            .push(f);
-        }
-    }
-    let en = vertex_normals(&pos, a.faces.iter().filter(|(g, _)| *g == G_EYE_L || *g == G_EYE_R).map(|(_, c)| c));
-    for (k, (what, col)) in
-        [("eye", [0.92, 0.9, 0.86]), ("iris", spec.eyes_col), ("pupil", [0.02, 0.02, 0.02])].into_iter().enumerate()
-    {
-        pieces.push(Piece {
-            pattern: None,
-            what,
-            color: col,
-            rough: 0.15,
-            double_sided: false,
-            mesh: make_mesh(a, &pos, &en, &eye[k], 0.0),
-        });
+    clock.mark("p-worn");
+    // eyes (the front of the two balls, iris and glint are painted), lashes, teeth and tongue
+    let eye_f: Vec<&[(u16, u16); 4]> = [G_EYE_L, G_EYE_R].into_iter().flat_map(face_list).collect();
+    let en = vertex_normals(&pos, eye_f.iter().copied());
+    let eyes = marks::eye_uvs(&make_mesh(a, &pos, &en, &eye_f, 0.0), &marks);
+    pieces.push(Piece { pattern: None, what: "eye", color: [1.0; 3], rough: 0.08, double_sided: false, mesh: eyes });
+    let lash = spec.hair_col.map(|x| x * 0.3);
+    let lashes = marks::lashes(&marks, spec.male);
+    pieces.push(Piece { pattern: None, what: "lash", color: lash, rough: 0.6, double_sided: true, mesh: lashes });
+    let [upper, lower, tongue] = express::mouth_parts(&marks);
+    for (what, color, mesh) in [
+        ("teeth", [0.82, 0.79, 0.72], upper),
+        ("teeth_low", [0.8, 0.77, 0.7], lower),
+        ("tongue", [0.5, 0.22, 0.22], tongue),
+    ] {
+        pieces.push(Piece { pattern: None, what, color, rough: 0.35, double_sided: false, mesh });
     }
     pieces.retain(|p| !p.mesh.idx.is_empty());
+    clock.mark("pieces");
     // 9. skin reference: every built vertex keeps the weights of its source vertex
     let mut ref_pos = Vec::new();
     let mut ref_w = Vec::new();
@@ -1495,9 +1694,11 @@ pub fn build_at(
         })
         .collect();
     // eyes ride on the head bone
-    let mut skin = Skin { bones, ref_pos, ref_w };
+    let mut skin = Skin { bones, ref_pos, ref_w, extra: Default::default() };
     if let Some(hb) = skin.bones.iter().position(|b| b.name == "Head") {
-        for p in pieces.iter().filter(|p| matches!(p.what, "eye" | "iris" | "pupil" | "glasses")) {
+        for p in
+            pieces.iter().filter(|p| matches!(p.what, "eye" | "lash" | "teeth" | "teeth_low" | "tongue" | "glasses"))
+        {
             for q in &p.mesh.pos {
                 skin.ref_pos.push(*q);
                 skin.ref_w.push([(hb as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
@@ -1513,22 +1714,187 @@ pub fn build_at(
             }
         }
     }
+    // a tie needs a collar to go round: without a colour of its own it is the shirt's
+    let collar_col = spec.collar.or(match top {
+        "jacket" | "coat" => spec.tie.map(|_| spec.inner_col),
+        "shirt" => Some(top_col),
+        _ => None,
+    });
+    // a sweater ends in a ribbed band at the neck
+    let knitted = spec.top_pat == "knit" && lines.round_neck && lines.closed && collar_col.is_none();
+    clock.mark("skin reference");
     // 10. game budget
     if let Some(budget) = budget {
-        // small parts stay as they are; the big ones share what is left (a few passes, because
-        // the decimator stops early on thin parts)
-        for _ in 0..4 {
+        // a far level of detail: nobody sees lids and lips there, so they are reduced too
+        let far = budget < GAME_TRIS * 3 / 4;
+        // the rims of the cloth and its buttons come after the decimation
+        let budget = budget.saturating_sub(tailor::reserve(&pieces));
+        // the lips and lids are set aside: decimated, the face falls apart there first
+        let feature = |q: V3| {
+            !far && ((q - marks.mouth).len() < marks.lips.0 * 1.15
+                || marks.eye.iter().any(|e| {
+                    let d = q - *e;
+                    // and the lid up to the brow, which turns into streaks when cut coarse
+                    let lid = d.y > 0.0 && d.y < marks.eye_r * 2.0 && d.dot(side).abs() < marks.eye_r * 1.6;
+                    d.len() < marks.eye_r * 1.45 || (lid && d.dot(fwd) > -marks.eye_r)
+                }))
+        };
+        let mut aside = Vec::new();
+        for (i, p) in pieces.iter_mut().enumerate().filter(|(_, p)| matches!(p.what, "head" | "face")) {
+            let [rest, kept] = decimate::split(&p.mesh, &feature);
+            p.mesh = rest;
+            aside.push((i, kept));
+        }
+        // the cuffs and the neckline too: a thin sleeve end with three or four sides cuts into the
+        // wrist. The shoulders are cut down on their own, less than the rest: whole they starve the
+        // arms below them
+        for (i, p) in pieces.iter_mut().enumerate().filter(|(_, p)| !far && matches!(p.what, "top" | "inner" | "lapel"))
+        {
+            let [rest, mut kept] = decimate::split(&p.mesh, &|q| lines.near_cuff(q) || lines.near_neck(q));
+            // down to the armpit: one long triangle across it folds into a flap when the arm hangs
+            let [rest, shoulders] = decimate::split(&rest, &|q| lines.by_shoulder(q, 0.2));
+            kept.append(&decimate_mesh(&shoulders, shoulders.tri_count() * 3 / 5));
+            p.mesh = rest;
+            aside.push((i, kept));
+        }
+        // rims, buttons, the collar and the lapels are added afterwards
+        let suit = top == "jacket" && spec.tie.is_some();
+        let late = 60
+            + if suit { 600 } else { 0 }
+            + if collar_col.is_some() { 360 } else { 0 }
+            + if spec.tie.is_some() { 150 } else { 0 }
+            + if knitted { 180 } else { 0 };
+        let budget = budget.saturating_sub(aside.iter().map(|a| a.1.tri_count()).sum::<usize>() + late);
+        // small parts, the eyes and the hair stay as they are; the big ones share what is left,
+        // the head and the bare skin keeping more (a few passes: the decimator stops early on
+        // thin parts)
+        let fixed = |p: &Piece| {
+            let small = matches!(p.what, "eye" | "lash" | "teeth" | "teeth_low" | "tongue");
+            p.what == "hair"
+                || (matches!(p.what, "lapel" | "necklace" | "strap") && !far)
+                || p.mesh.tri_count() <= if far { 60 } else { 200 }
+                || (small && !far)
+        };
+        let weight = |what: &str| match what {
+            "head" | "face" => 1.5,
+            "skin" => 1.5,
+            // the folds of a skirt vanish first
+            "skirt" | "gown" => 1.4,
+            _ => 1.0,
+        };
+        for _ in 0..6 {
             let total: usize = pieces.iter().map(|p| p.mesh.tri_count()).sum();
             if total <= budget {
                 break;
             }
-            let small: usize = pieces.iter().map(|p| p.mesh.tri_count()).filter(|&n| n <= 200).sum();
-            let keep = (budget.saturating_sub(small) as f32 / (total - small).max(1) as f32).clamp(0.05, 1.0);
-            for p in pieces.iter_mut() {
+            let kept: usize = pieces.iter().filter(|p| fixed(p)).map(|p| p.mesh.tri_count()).sum();
+            let room = budget.saturating_sub(kept) as f32 * 0.96;
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            for _ in 0..20 {
+                let k = (lo + hi) * 0.5;
+                let sum: f32 = pieces
+                    .iter()
+                    .filter(|p| !fixed(p))
+                    .map(|p| p.mesh.tri_count() as f32 * (k * weight(p.what)).min(1.0))
+                    .sum();
+                if sum > room { hi = k } else { lo = k }
+            }
+            pieces.par_iter_mut().filter(|p| !fixed(p)).for_each(|p| {
                 let n = p.mesh.tri_count();
-                if n > 200 {
-                    p.mesh = decimate_mesh(&p.mesh, ((n as f32 * keep * 0.97) as usize).max(60));
-                }
+                let keep = (lo * weight(p.what)).clamp(0.04, 1.0);
+                p.mesh = decimate_mesh(&p.mesh, ((n as f32 * keep) as usize).max(60));
+            });
+        }
+        for (i, kept) in aside {
+            pieces[i].mesh.append(&kept);
+        }
+    }
+    lines.fit_cuffs(&mut pieces);
+    lines.even_edges(&mut pieces, rise);
+    if lines.closed {
+        let worn: Vec<Mesh> =
+            pieces.iter().filter(|p| matches!(p.what, "top" | "inner")).map(|p| p.mesh.clone()).collect();
+        let worn: Vec<&Mesh> = worn.iter().collect();
+        for p in pieces.iter_mut().filter(|p| matches!(p.what, "skin" | "head")) {
+            let near = |q: V3| (q - neck).y > -0.12 && v3(q.x - neck.x, 0.0, q.z - neck.z).len() < lines.neck_r + 0.05;
+            // straight in towards the neck: pulled downwards, skin would slide past the rim
+            wear::under(&mut p.mesh, &worn, near, |q| v3(neck.x, q.y.min(neck.y), neck.z));
+        }
+    }
+    if knitted && let Some(i) = pieces.iter().position(|p| p.what == "top") {
+        let band = lines.neckband(&pieces[i].mesh, rise).map(|mut mesh| {
+            let bare: Vec<&Mesh> =
+                pieces.iter().filter(|p| matches!(p.what, "skin" | "head")).map(|p| &p.mesh).collect();
+            wear::over(&mut mesh, &bare, |q| v3(neck.x, q.y.min(neck.y), neck.z));
+            Piece {
+                pattern: Some("fabric_wool"),
+                what: "neckband",
+                color: top_col.map(|x| x * 0.9),
+                rough: 0.85,
+                double_sided: true,
+                mesh,
+            }
+        });
+        pieces.extend(band);
+    }
+    if let Some(i) = pieces.iter().position(|p| p.what == "strap") {
+        let mut strap = std::mem::take(&mut pieces[i].mesh);
+        let worn: Vec<&Mesh> = pieces
+            .iter()
+            .filter(|p| matches!(p.what, "top" | "inner" | "pants" | "skirt" | "gown"))
+            .map(|p| &p.mesh)
+            .collect();
+        wear::over(&mut strap, &worn, |q| v3(neck.x, q.y.min(chest.y), neck.z));
+        pieces[i].mesh = strap;
+    }
+    edges::under_shoes(&mut pieces);
+    // what lies round the neck goes on the finished cloth: cut from the finer body a lapel sinks into
+    // the jacket and flaps off it, and the decimation tears a collar's edges
+    let suit = top == "jacket" && spec.tie.is_some();
+    let open = matches!(top, "jacket" | "coat");
+    let tie = spec.tie.filter(|_| open || collar_col.is_some());
+    if collar_col.is_some() || tie.is_some() {
+        // the neck itself, without the shoulder muscles
+        let close = 0.072 * spec.height / 1.7;
+        let ring: Vec<V3> = body_verts
+            .iter()
+            .map(|&v| pos[v])
+            .filter(|q| (q.y - neck.y).abs() < 0.08 && v3(q.x - neck.x, 0.0, q.z - neck.z).len() < close)
+            .collect();
+        if let Some(f) = neckwear::Frame::of(&ring, neck, fwd, side) {
+            let worn = |names: &[&str]| -> Vec<&Mesh> {
+                pieces.iter().filter(|p| names.contains(&p.what)).map(|p| &p.mesh).collect()
+            };
+            // the collar sits where the neckline under it is cut
+            let collar = collar_col.map(|color| {
+                let (mesh, knot) = if open {
+                    neckwear::collar(&f, &worn(&["head", "skin"]), &worn(&["inner"]), rise - 0.012)
+                } else {
+                    neckwear::collar(&f, &worn(&["head", "skin"]), &worn(&["top"]), rise)
+                };
+                (Piece { pattern: None, what: "collar", color, rough: 0.7, double_sided: true, mesh }, knot)
+            });
+            let lapels = suit.then(|| neckwear::lapels(&worn(&["top"]), &f, rise));
+            let tie = tie.map(|color| {
+                let mesh = if open {
+                    neckwear::blade(&worn(&["inner"]), &f, rise - 0.012, -0.3, false)
+                } else {
+                    // down to the belt
+                    neckwear::blade(&worn(&["top"]), &f, rise, waist - neck.y - 0.01, true)
+                };
+                Piece { pattern: None, what: "tie", color, rough: 0.6, double_sided: true, mesh }
+            });
+            let knot = collar.map(|(piece, knot)| {
+                pieces.push(piece);
+                knot
+            });
+            if let Some(mut tie) = tie {
+                knot.iter().for_each(|k| tie.mesh.append(k));
+                pieces.push(tie);
+            }
+            if let Some(mesh) = lapels {
+                let color = top_col.map(|x| x * 0.86);
+                pieces.push(Piece { pattern: None, what: "lapel", color, rough: 0.7, double_sided: true, mesh });
             }
         }
     }
@@ -1558,6 +1924,7 @@ pub fn build_at(
     let (top_p, bottom_p) = (preset(&spec.top_pat), preset(&spec.bottom_pat));
     for p in pieces.iter_mut() {
         p.pattern = match p.what {
+            "neckband" => continue,
             "top" | "coat" => top_p,
             "bottom" | "skirt" | "gown" => bottom_p,
             _ => None,
@@ -1566,12 +1933,87 @@ pub fn build_at(
             metric_uv(&mut p.mesh);
         }
     }
+    clock.mark("budget");
+    // 11. sewing: rims, buttons and a zip, then the baked cloth textures
+    let lift = v3(0.0, (-floor).max(0.0), 0.0);
+    let joint = |n: &str| bi(n).map(|b| head[b] + lift);
+    let cut = tailor::Cut {
+        top: &spec.top,
+        bottom,
+        tie: spec.tie.is_some(),
+        top_col,
+        body: tailor::body_of(&joint, fwd, waist + lift.y, height),
+    };
+    let mut texs = tailor::finish(&mut pieces, &cut, 1024);
+    clock.mark("cloth painted");
+    // 12. the head: skin, eye and hair textures, then face shapes, the mood and the pose
+    marks.shift(lift);
+    let beard = (spec.beard != "none").then_some((spec.beard_col, spec.beard.as_str()));
+    let mut skull = skull;
+    skull.centre += lift;
+    skull.eye += lift;
+    let flesh = skinpaint::Flesh {
+        marks: &marks,
+        base: skin_col,
+        male: spec.male,
+        age: spec.age,
+        hair: spec.hair_col,
+        beard,
+        shot,
+        scalp: (spec.hair != "bald").then_some(&skull),
+    };
+    texs.extend(head::paint(&mut pieces, &flesh, &skinpaint::Eyes { marks: &marks, iris: spec.eyes_col }));
+    if let Some(t) = hair_tex {
+        texs.push(("hair", t));
+    }
+    if spec.beard == "short" || spec.beard == "full" {
+        texs.push(("beard", locks::texture(spec.beard_col, 0.0)));
+    }
+    clock.mark("head painted");
+    // the lips part between the points of the upper and the lower lip
+    let lip = |name: &str| -> Vec<V3> {
+        let Some(m) = a.named(name) else { return Vec::new() };
+        m.idx.iter().map(|&i| pos[i as usize] + lift).collect()
+    };
+    let (upper, lower) = (lip("mouth-upperlip-volume-incr"), lip("mouth-lowerlip-volume-incr"));
+    let closed = {
+        let mut parts: Vec<(&'static str, &mut Mesh)> = pieces.iter_mut().map(|p| (p.what, &mut p.mesh)).collect();
+        express::close(&express::Head { marks: &marks, upper: &upper, lower: &lower }, &mut parts)
+    };
+    let face_of = express::Head { marks: &marks, upper: &closed.0, lower: &closed.1 };
+    let shapes: Vec<Option<Vec<Vec<V3>>>> = pieces.iter().map(|p| express::deltas(&face_of, p.what, &p.mesh)).collect();
+    let mut parts: Vec<(&'static str, &mut Mesh)> = pieces.iter_mut().map(|p| (p.what, &mut p.mesh)).collect();
+    express::apply(&face_of, &express::mood(&spec.mood), &mut parts);
+    clock.mark("face shapes");
+    // sitting and kneeling, the cloth lies on the thighs instead of hanging from the hips
+    if !matches!(spec.pose.as_str(), "sit" | "kneel") {
+        hang::weigh(&mut skin, &pieces, waist);
+    }
+    let turns = if spec.pose.is_empty() {
+        Vec::new()
+    } else {
+        skin.extra.pose = spec.pose.clone();
+        pose::apply(&spec.pose, &mut pieces, &mut skin, side, fwd)
+    };
+    shoulder::weld_normals(&mut pieces);
+    for (i, (p, d)) in pieces.iter().zip(&shapes).enumerate() {
+        let Some(d) = d else { continue };
+        for (k, &q) in p.mesh.pos.iter().enumerate() {
+            let turn = turns.get(i).and_then(|t| t.get(k));
+            let delta: [V3; 8] = std::array::from_fn(|s| turn.map_or(d[s][k], |&r| crate::anim::rotate(r, d[s][k])));
+            if delta.iter().any(|v| v.len() > 1e-5) {
+                skin.extra.at.push(q);
+                skin.extra.delta.push(delta);
+            }
+        }
+    }
     for p in &pieces {
         if p.mesh.pos.iter().any(|q| !q.x.is_finite() || !q.y.is_finite() || !q.z.is_finite()) {
             return Err(format!("human: {} has broken vertices", p.what));
         }
     }
-    Ok(Person { pieces, face_tex, skin, height })
+    clock.mark("posed");
+    Ok(Person { pieces, face_tex, texs, skin, height })
 }
 
 /// Parent-first order of a bone forest.
@@ -1615,14 +2057,14 @@ fn top4(w: &[(u16, f32)]) -> [(u16, f32); 4] {
 
 fn nearest_index(refs: &[V3], pts: &[V3]) -> Vec<usize> {
     let w: Vec<[(u16, f32); 4]> = (0..refs.len()).map(|i| [(i as u16, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]).collect();
-    let s = Skin { bones: Vec::new(), ref_pos: refs.to_vec(), ref_w: w };
+    let s = Skin { bones: Vec::new(), ref_pos: refs.to_vec(), ref_w: w, extra: Default::default() };
     // indices above u16 range are not needed here: the base has < 65536 vertices
     s.weights_for(pts).iter().map(|w| w[0].0 as usize).collect()
 }
 
 fn make_mesh(a: &Asset, pos: &[V3], nrm: &[V3], faces: &[&[(u16, u16); 4]], off: f32) -> Mesh {
     let mut m = Mesh::default();
-    let mut map: std::collections::HashMap<(u16, u16), u32> = std::collections::HashMap::new();
+    let mut map: crate::math::FastMap<(u16, u16), u32> = Default::default();
     let mut vid = |v: u16, t: u16, m: &mut Mesh| -> u32 {
         *map.entry((v, t)).or_insert_with(|| {
             let n = nrm[v as usize];
@@ -1677,7 +2119,7 @@ fn drop_islands(sel: &[usize], faces: &[&[(u16, u16); 4]], nv: usize, frac: f32)
         }
     }
     let root: Vec<usize> = sel.iter().map(|&i| find(&mut par, faces[i][0].0 as usize)).collect();
-    let mut count = std::collections::HashMap::new();
+    let mut count: crate::math::FastMap<usize, usize> = Default::default();
     for r in &root {
         *count.entry(*r).or_insert(0usize) += 1;
     }
@@ -1688,6 +2130,24 @@ fn drop_islands(sel: &[usize], faces: &[&[(u16, u16); 4]], nv: usize, frac: f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_takes_the_weights_of_the_nearest_reference_vertex() {
+        // points spread over a few cells, some twice: then the first of them counts
+        let at = |k: u32| {
+            let f = |s: u32| (crate::math::hash32(k * 3 + s) % 1000) as f32 * 0.0002;
+            v3(f(0), f(1), f(2))
+        };
+        let mut ref_pos: Vec<V3> = (0..300).map(at).collect();
+        ref_pos.extend_from_within(0..100);
+        let ref_w = (0..400u16).map(|i| [(i, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]).collect();
+        let s = Skin { bones: Vec::new(), ref_pos, ref_w, extra: Default::default() };
+        let pts: Vec<V3> = (1000..1500).map(at).chain((0..100).map(at)).chain([v3(0.31, 0.1, 0.1)]).collect();
+        for (p, w) in pts.iter().zip(s.weights_for(&pts)) {
+            let best = (0..300).min_by(|&a, &b| (s.ref_pos[a] - *p).len().total_cmp(&(s.ref_pos[b] - *p).len()));
+            assert_eq!(Some(w[0].0 as usize), best, "{p:?}");
+        }
+    }
 
     #[test]
     fn interp_weights() {

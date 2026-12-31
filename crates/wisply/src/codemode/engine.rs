@@ -10,6 +10,7 @@ use serde_json::Value as Json;
 
 const PRELUDE: &str = include_str!("prelude.js");
 const FILE: &str = "code.js";
+const SAVED: &str = "saved.js";
 const MEMORY: usize = 256 << 20;
 const STACK: usize = 8 << 20;
 const PRINT_MAX: usize = 400_000;
@@ -20,6 +21,8 @@ pub struct Done {
     pub id: i32,
     pub ok: bool,
     pub text: String,
+    /// The user decides before this call runs, so the script ends here. `text` says why.
+    pub halt: bool,
 }
 
 pub enum Step {
@@ -120,6 +123,21 @@ fn options(file: &str, promise: bool) -> EvalOptions {
     options
 }
 
+/// Runs a saved script inside the one that calls it, with values of its own. The result comes as `{value}`.
+fn evaluate<'js>(ctx: Ctx<'js>, code: String, args: String) -> rquickjs::Result<Promise<'js>> {
+    let args = format!("const args = Object.freeze({args});");
+    let first = ctx.eval_with_options::<Promise, _>(format!("{{ {args} {code}\n}}"), options(SAVED, true));
+    if first.is_ok() {
+        return first;
+    }
+    let thrown: Value = ctx.catch();
+    let why = thrown.as_exception().and_then(|e| e.message()).unwrap_or_default();
+    if !why.contains(NEEDS_FUNCTION) {
+        return Err(ctx.throw(thrown));
+    }
+    ctx.eval_with_options(format!("(async () => {{ {args} {code}\n}})()"), options(SAVED, true))
+}
+
 fn install<'js>(
     ctx: &Ctx<'js>,
     host: &Rc<dyn Host>,
@@ -143,7 +161,7 @@ fn install<'js>(
             st.started += 1;
             match host.start(id, &kind, &payload) {
                 Step::Going => {}
-                Step::Now(ok, text) => st.ready.push(Done { id, ok, text }),
+                Step::Now(ok, text) => st.ready.push(Done { id, ok, text, halt: false }),
                 Step::Halt(text) => {
                     st.started -= 1;
                     st.waiting -= 1;
@@ -163,7 +181,7 @@ fn install<'js>(
             }
         })?
     };
-    let api: Object = make.call((start, print, host.facts()))?;
+    let api: Object = make.call((start, print, host.facts(), Function::new(ctx.clone(), evaluate)?))?;
     Ok(Api {
         settle: api.get("settle")?,
         finish: api.get("finish")?,
@@ -302,6 +320,10 @@ impl<'js> Loop<'_, 'js> {
             let (ready, timers, waiting, sleeping, next) = self.due();
             if !ready.is_empty() || !timers.is_empty() {
                 for done in ready {
+                    if done.halt {
+                        self.state.borrow_mut().halt = Some(done.text);
+                        break;
+                    }
                     self.settle(done.id, done.ok, done.text, true);
                 }
                 for id in timers {

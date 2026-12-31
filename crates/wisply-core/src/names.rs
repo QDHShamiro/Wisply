@@ -110,6 +110,8 @@ pub const CLIENT: &[&str] = &[
     "call",
     "local",
     "job",
+    "scout",
+    "forge",
     "setup",
     "install",
     "uninstall",
@@ -229,7 +231,20 @@ mod tests {
 
     #[test]
     fn help_and_close_matches_know_the_commands_the_client_runs() {
-        for name in ["setup", "doctor", "lean", "pupil", "insight", "mcp", "statusline", "credits", "review", "lint"] {
+        for name in [
+            "setup",
+            "doctor",
+            "lean",
+            "pupil",
+            "insight",
+            "mcp",
+            "statusline",
+            "credits",
+            "review",
+            "lint",
+            "scout",
+            "forge",
+        ] {
             assert!(built_later(name) && known_name(name).is_some(), "{name}");
         }
         assert!(INTERNAL.iter().all(|name| built_later(name) && known_name(name).is_none()));
@@ -277,11 +292,11 @@ mod tests {
     fn the_known_names_are_the_2x_list_secure_and_the_window() {
         let want = "agents analyze archive back bench brain browser bug call channels check claude click clip close code codemode config console contact \
                     contacts cookies credits db demo desktop dialog dismiss do docs doctor done downloads drag example expect \
-                    ext-reload fallback fetch fill focus forget forward frames go graph grep group headless heard help hover \
+                    ext-reload fallback fetch fill focus forge forget forward frames go graph grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
                     mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record refactor reload remember remote \
-                    reply research review routine routines run safe scroll search secure select selftest setup shot skill slop snap squeeze \
+                    reply research review routine routines run safe scout scroll search secure select selftest setup shot skill slop snap squeeze \
                     status statusline stop storage tab table tabs test text think todo tokens tools type ui uninstall unread update upload version \
                     viewport voice wait watch who wiki windows";
         assert_eq!(known(), want.split(' ').collect::<Vec<_>>());

@@ -38,6 +38,8 @@ pub struct State {
     pub next_measure_at: u64,
     pub line: String,
     pub line_shown: bool,
+    /// Groups the user took back with `lean undo`: Wisply does not do them again by itself.
+    pub declined: Vec<String>,
 }
 
 pub fn dir(home: &Path) -> PathBuf {
@@ -81,6 +83,13 @@ impl State {
             next_measure_at: number(&v, "next_measure_at"),
             line: text(&v, "line"),
             line_shown: v.get("line_shown").and_then(Value::as_bool).unwrap_or(false),
+            declined: v
+                .get("declined")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|g| g.as_str().map(str::to_string))
+                .collect(),
         }
     }
 
@@ -100,6 +109,7 @@ impl State {
             "next_measure_at": self.next_measure_at,
             "line": self.line,
             "line_shown": self.line_shown,
+            "declined": self.declined,
         });
         let file = file(home);
         let pretty = serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?;

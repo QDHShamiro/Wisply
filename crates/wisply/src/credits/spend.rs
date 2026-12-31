@@ -10,23 +10,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_core::{entry_meta, stamp_of, stamp_secs};
+use wisply_core::{each_line, entry_meta, stamp_of, stamp_secs};
+
+use crate::daemon::price::{self, Rate, Tokens};
 
 /// A transcript names its credential near the top, so the rest of a subscription session is never read.
 const HEAD: u64 = 256 * 1024;
 /// what earlier counts found out about each transcript, so only new and grown ones are opened
 const SEEN: &str = "credits-seen.json";
-const MILLION: f64 = 1_000_000.0;
-const CACHE_WRITE: f64 = 1.25;
-const CACHE_READ: f64 = 0.1;
-/// $ per million tokens (input, output), measured on 2026-12-13 from the `total_cost_usd` of one real call per model
-/// (Fable rounded up from about 7.3 / 37). A model nobody priced here costs as much as the dearest one, so the budget
-/// ends early instead of late.
-const HAIKU: (f64, f64) = (0.1, 0.5);
-const SONNET: (f64, f64) = (2.0, 10.0);
-const OPUS: (f64, f64) = (4.0, 20.0);
-const FABLE: (f64, f64) = (8.0, 40.0);
-const UNKNOWN: (f64, f64) = (15.0, 75.0);
+/// A model without a known price costs as much as the dearest one, so the budget ends early instead of late.
+const UNKNOWN: Rate = Rate { input: 15.0, out: 75.0, read: 1.5 };
 const NOT_A_KEY: [&str; 3] = ["login", "unrecorded", ""];
 
 #[derive(Default, Debug, PartialEq)]
@@ -35,30 +28,17 @@ pub struct Spend {
     pub sessions: usize,
 }
 
-pub fn price(model: &str) -> (f64, f64) {
-    let model = model.to_lowercase();
-    if model.contains("haiku") {
-        HAIKU
-    } else if model.contains("sonnet") {
-        SONNET
-    } else if model.contains("opus") {
-        OPUS
-    } else if model.contains("fable") {
-        FABLE
-    } else {
-        UNKNOWN
-    }
-}
-
 /// Dollars for one answer's `usage` block.
 pub fn cost(model: &str, usage: &Value) -> f64 {
-    let (input, output) = price(model);
-    let n = |k: &str| usage[k].as_f64().unwrap_or(0.0);
-    (n("input_tokens") * input
-        + n("cache_creation_input_tokens") * input * CACHE_WRITE
-        + n("cache_read_input_tokens") * input * CACHE_READ
-        + n("output_tokens") * output)
-        / MILLION
+    let n = |v: &Value| v.as_i64().unwrap_or(0);
+    let tokens = Tokens {
+        input: n(&usage["input_tokens"]),
+        write: n(&usage["cache_creation_input_tokens"]),
+        hour: n(&usage["cache_creation"]["ephemeral_1h_input_tokens"]),
+        read: n(&usage["cache_read_input_tokens"]),
+        out: n(&usage["output_tokens"]),
+    };
+    price::of_request(model, tokens, UNKNOWN)
 }
 
 /// The credential a transcript's session ran on, from its first `api-request-route` line.
@@ -95,24 +75,25 @@ fn head_of(path: &Path) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
-/// The dollars of one transcript's answers from `from` (UTC `YYYY-MM-DDTHH:MM:SS`) on, each answer once.
-pub fn session(text: &str, from: &str) -> f64 {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut usd = 0.0;
-    for line in text.lines() {
-        if !line.contains(r#""type":"assistant""#) || !line.contains(r#""usage""#) {
-            continue;
-        }
-        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
-        let at: String = row["timestamp"].as_str().unwrap_or("").chars().take(19).collect();
-        let msg = &row["message"];
-        let Some(model) = msg["model"].as_str().filter(|m| !m.starts_with('<')) else { continue };
-        if at.as_str() < from || !seen.insert(msg["id"].as_str().unwrap_or(line).to_string()) {
-            continue;
-        }
-        usd += cost(model, &msg["usage"]);
+/// The dollars of one line if it is an answer from `from` (UTC `YYYY-MM-DDTHH:MM:SS`) on that was not counted yet.
+fn dollars(line: &str, from: &str, seen: &mut HashSet<String>) -> f64 {
+    if !line.contains(r#""type":"assistant""#) || !line.contains(r#""usage""#) {
+        return 0.0;
     }
-    usd
+    let Ok(row) = serde_json::from_str::<Value>(line) else { return 0.0 };
+    let at: String = row["timestamp"].as_str().unwrap_or("").chars().take(19).collect();
+    let msg = &row["message"];
+    let Some(model) = msg["model"].as_str().filter(|m| !m.starts_with('<')) else { return 0.0 };
+    if at.as_str() < from || !seen.insert(msg["id"].as_str().unwrap_or(line).to_string()) {
+        return 0.0;
+    }
+    cost(model, &msg["usage"])
+}
+
+#[cfg(test)]
+fn session(text: &str, from: &str) -> f64 {
+    let mut seen = HashSet::new();
+    text.lines().map(|l| dollars(l, from, &mut seen)).sum()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -129,6 +110,9 @@ struct Known {
 #[derive(Serialize, Deserialize, Default)]
 struct Seen {
     from: String,
+    /// the price table the dollars come from
+    #[serde(default)]
+    prices: u32,
     files: BTreeMap<String, Known>,
 }
 
@@ -147,8 +131,9 @@ fn look(path: &Path, len: u64, from: &str, before: Option<&Known>) -> Known {
     if !key {
         return plan;
     }
-    match fs::read(path) {
-        Ok(raw) => Known { key, usd: session(&String::from_utf8_lossy(&raw), from), ..plan },
+    let (mut seen, mut usd) = (HashSet::new(), 0.0);
+    match each_line(path, |l| usd += dollars(l, from, &mut seen)) {
+        Ok(()) => Known { key, usd, ..plan },
         // it could not be read right now: length 0 makes the next count try again
         Err(_) => Known { len: 0, key, usd: before.map_or(0.0, |k| k.usd), ..plan },
     }
@@ -161,14 +146,14 @@ pub fn since(home: &Path, claude: &Path, from: &str) -> Spend {
     let store = home.join(SEEN);
     let raw = fs::read_to_string(&store).unwrap_or_default();
     let mut old: Seen = serde_json::from_str(&raw).unwrap_or_default();
-    if old.from != from {
-        // the dollars belong to another start, which credential a session has stays true
+    if old.from != from || old.prices != price::TABLE {
+        // the dollars belong to another start or to old prices, which credential a session has stays true
         old.files.retain(|_, k| k.sure);
         old.files.values_mut().filter(|k| k.key).for_each(|k| k.len = 0);
     }
     let mut paths = Vec::new();
     files(&claude.join("projects"), &mut paths);
-    let mut seen = Seen { from: from.to_string(), files: BTreeMap::new() };
+    let mut seen = Seen { from: from.to_string(), prices: price::TABLE, files: BTreeMap::new() };
     for (path, (touched, len)) in paths {
         if (touched as i64) < from_secs {
             continue;
@@ -208,15 +193,17 @@ mod tests {
         let u = json!({"input_tokens": 1_000_000, "output_tokens": 1_000_000});
         assert!((cost("claude-opus-5-5", &u) - 24.0).abs() < 1e-9);
         assert!((cost("claude-sonnet-5-5", &u) - 12.0).abs() < 1e-9);
-        assert!((cost("claude-haiku-5-5", &u) - 0.6).abs() < 1e-9);
+        assert!((cost("claude-haiku-5-5", &u) - 3.0).abs() < 1e-9, "a prompt this long costs five times as much");
         assert!((cost("claude-fable-5-2", &u) - 48.0).abs() < 1e-9);
     }
 
     #[test]
     fn cache_tokens_are_priced_and_an_unknown_model_costs_the_most() {
-        let u = json!({"cache_creation_input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000});
-        assert!((cost("claude-opus-5-5", &u) - (4.0 * 1.25 + 4.0 * 0.1)).abs() < 1e-9);
-        assert_eq!(price("claude-future-9"), UNKNOWN);
+        let mut u = json!({"cache_creation_input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000});
+        assert!((cost("claude-opus-5-6", &u) - (5.0 + 0.2)).abs() < 1e-9);
+        assert!((cost("claude-future-9", &u) - (15.0 * 1.25 + 1.5)).abs() < 1e-9);
+        u["cache_creation"] = json!({"ephemeral_1h_input_tokens": 1_000_000});
+        assert!((cost("claude-opus-5-6", &u) - (8.0 + 0.2)).abs() < 1e-9, "an hour in the cache costs more");
     }
 
     #[test]
@@ -278,6 +265,26 @@ mod tests {
         assert!((count("2099-01-01T12:00:00").usd - 0.0).abs() < 1e-9, "no file was touched after that start");
         fs::remove_file(projects.join("key.jsonl")).unwrap();
         assert_eq!(count("2026-01-01T00:00:00").sessions, 0, "a deleted session leaves the count");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dollars_from_an_older_price_table_are_counted_again() {
+        let dir = std::env::temp_dir().join(format!("credits-prices-{}", std::process::id()));
+        let projects = dir.join("projects").join("p");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&projects).unwrap();
+        let line = answer("a", "2099-01-01T00:00:00.000Z", "claude-opus-5-6", 1_000_000, 0);
+        let text = format!("{{\"type\":\"api-request-route\",\"credential\":\"key\"}}\n{line}\n");
+        fs::write(projects.join("k.jsonl"), text).unwrap();
+        let count = || since(&dir, &dir, "2026-01-01T00:00:00").usd;
+        assert!((count() - 4.0).abs() < 1e-9);
+        let store = dir.join(SEEN);
+        let mut seen: Value = serde_json::from_str(&fs::read_to_string(&store).unwrap()).unwrap();
+        seen.as_object_mut().unwrap().remove("prices");
+        seen["files"].as_object_mut().unwrap().values_mut().for_each(|k| k["usd"] = json!(99.0));
+        fs::write(&store, seen.to_string()).unwrap();
+        assert!((count() - 4.0).abs() < 1e-9);
         let _ = fs::remove_dir_all(&dir);
     }
 

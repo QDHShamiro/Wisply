@@ -1,15 +1,16 @@
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use wisply_memory::VEC_DIM;
+use wisply_memory::{Store, VEC_DIM};
 
 use super::super::config;
 use super::super::local::{self, Kind};
 
+/// Only for a set server, mostly Qwen3-Embedding: Wisply's own model knows no instructions.
 const QUERY_PREFIX: &str = "Instruct: Given a question, find the notes that answer it\nQuery: ";
 const EMBED_CHARS: usize = 1200;
 const PROBE_LOCAL: Duration = Duration::from_millis(1500);
@@ -21,10 +22,16 @@ const RECHECK: Duration = Duration::from_secs(60);
 const BACKOFF: Duration = Duration::from_secs(30);
 const OWN_MODEL: &str = "embed";
 const OWN_WAIT: Duration = Duration::from_secs(4);
-/// One note at a time: the own server has two slots, so the index fills one and a question always finds the other.
-const OWN_BATCH: usize = 1;
+/// The own server has eight slots: the index fills half of them and a question always finds a free one.
+const OWN_BATCH: usize = 4;
 pub const OWN_HINT: &str = "wisply local get --only embed";
 const LOCAL_HOSTS: &[&str] = &["127.0.0.1", "localhost", "[::1]"];
+
+/// The model that read the notes before that was written down, and Wisply's own one until 7.2.
+pub const FIRST_READER: &str = "Qwen3-Embedding-0.6B-Q8_0.gguf";
+/// So long the server from the settings may be away before Wisply's own model reads all notes anew.
+const AWAY: f64 = 24.0 * 3600.0;
+const AWAY_SINCE: &str = "vecs_away_since";
 
 struct State {
     probed: Option<(Instant, String, bool)>,
@@ -152,14 +159,14 @@ fn reachable(base: &str) -> bool {
     }
 }
 
-fn own(home: &Path, wait: Duration) -> Option<String> {
-    if !local::get::installed(home, Kind::Embed) {
+fn own(home: &Path, kind: Kind, wait: Duration) -> Option<String> {
+    if !local::get::installed(home, kind) {
         return None;
     }
     let (send, recv) = std::sync::mpsc::channel();
     let owner = home.to_path_buf();
     let start = move || {
-        let _ = send.send(local::ensure(&owner, Kind::Embed).ok());
+        let _ = send.send(local::ensure(&owner, kind).ok());
     };
     std::thread::Builder::new().name("embed-start".into()).spawn(start).ok()?;
     recv.recv_timeout(wait).ok().flatten()
@@ -171,13 +178,88 @@ pub fn batch(home: &Path, most: usize) -> usize {
     if remote { most } else { OWN_BATCH.min(most) }
 }
 
+/// The name under which the notes remember who read them.
+fn name_of(model: &str, ours: bool) -> String {
+    if ours { local::get::model_file(Kind::Embed).to_string() } else { model.to_string() }
+}
+
+/// Makes sure the notes carry the numbers of the model that runs now: numbers of two models do not compare. Returns
+/// whether new ones may be added.
+pub fn settle(home: &Path, store: &mut Store) -> rusqlite::Result<bool> {
+    let set = api(home);
+    let (now, ours) = match &set {
+        Some((base, model)) if reachable(base) => (name_of(model, false), false),
+        _ if local::get::installed(home, Kind::Embed) => (name_of("", true), true),
+        _ => return Ok(false),
+    };
+    let done = settle_with(store, &now, ours, set.is_some(), wisply_memory::now())?;
+    knows(home, store.read_by()?);
+    Ok(done)
+}
+
+/// Who read the notes of which memory, so a question does not have to open the database for it.
+static READER: Mutex<Option<(PathBuf, Option<String>)>> = Mutex::new(None);
+
+fn knows(home: &Path, by: Option<String>) {
+    if let Ok(mut known) = READER.lock() {
+        *known = Some((home.to_path_buf(), by));
+    }
+}
+
+fn reader(home: &Path) -> Result<Option<String>, String> {
+    let known = READER.lock().ok().and_then(|k| k.clone()).filter(|(of, _)| of == home);
+    if let Some((_, by)) = known {
+        return Ok(by);
+    }
+    let by = Store::open(home).and_then(|s| s.read_by()).map_err(|e| format!("cannot open memory.db ({e})"))?;
+    knows(home, by.clone());
+    Ok(by)
+}
+
+/// Whether numbers of the model `by` compare with those of the notes. Without a name the first pass in the
+/// background has not run yet: then the notes are from a set server or from the first own model.
+fn compares(read_by: Option<&str>, by: &str) -> bool {
+    read_by.map_or(by == FIRST_READER || by != local::get::model_file(Kind::Embed), |was| was == by)
+}
+
+fn settle_with(store: &mut Store, now: &str, ours: bool, set: bool, at: f64) -> rusqlite::Result<bool> {
+    let was = match store.read_by()? {
+        Some(was) => was,
+        None if ours => FIRST_READER.to_string(),
+        None => now.to_string(),
+    };
+    let away = store.meta(AWAY_SINCE)?.filter(|t| !t.is_empty());
+    if was == now {
+        if away.is_some() {
+            store.set_meta(AWAY_SINCE, "")?;
+        }
+        if store.read_by()?.is_none() {
+            store.set_read_by(now, false)?;
+        }
+        return Ok(true);
+    }
+    // The server from the settings is only away: its numbers stay for a day, questions find words until then.
+    if ours && set {
+        let Some(since) = away.and_then(|t| t.parse::<f64>().ok()) else {
+            store.set_meta(AWAY_SINCE, &at.to_string())?;
+            return Ok(false);
+        };
+        if at - since < AWAY {
+            return Ok(false);
+        }
+    }
+    store.set_meta(AWAY_SINCE, "")?;
+    store.set_read_by(now, true)?;
+    Ok(true)
+}
+
 fn target(home: &Path, wait: Duration) -> Option<(String, String, bool)> {
     if let Some((base, model)) = api(home)
         && reachable(&base)
     {
         return Some((base, model, false));
     }
-    own(home, wait).map(|url| (url, OWN_MODEL.to_string(), true))
+    own(home, Kind::Embed, wait).map(|url| (url, OWN_MODEL.to_string(), true))
 }
 
 fn reason(err: &ureq::Error) -> String {
@@ -236,16 +318,36 @@ pub fn ready(home: &Path) -> bool {
     !down && target(home, OWN_WAIT).is_some()
 }
 
-/// Starts Wisply's own model in the background, without waiting, when it is set up and no set server answers, so the
+/// Starts Wisply's own model for names in the background, without waiting, when it is loaded, so the
 /// first Spark miss on a page finds it loaded instead of waiting out its load. Nothing starts while a game runs.
 pub fn warm(home: &Path) {
-    if api(home).is_none() && local::get::installed(home, Kind::Embed) {
-        let _ = own(home, Duration::ZERO);
-    }
+    let _ = own(home, Kind::Names, Duration::ZERO);
 }
 
-pub fn embed(home: &Path, texts: &[String], query: bool, budget: Duration) -> Result<Vec<Vec<f32>>, String> {
-    embed_with(home, texts, if query { QUERY_PREFIX } else { "" }, budget, OWN_WAIT)
+/// How near each text is to the question, from the model that runs, all in one scale.
+pub fn nearness(home: &Path, question: &str, texts: &[String], budget: Duration) -> Result<Vec<f32>, String> {
+    let (asked, by) = embed_by(home, &[question.to_string()], QUERY_PREFIX, budget, OWN_WAIT)?;
+    let (all, of) = embed_by(home, texts, "", budget, OWN_WAIT)?;
+    if by != of {
+        return Err("the model changed in between".into());
+    }
+    let lift = wisply_memory::lift(&by);
+    let near = |v: &Vec<f32>| asked[0].iter().zip(v).map(|(a, b)| a * b).sum::<f32>() + lift;
+    Ok(all.iter().map(near).collect())
+}
+
+/// The numbers of notes, and the model they are from.
+pub fn notes(home: &Path, texts: &[String], budget: Duration) -> Result<(Vec<Vec<f32>>, String), String> {
+    embed_by(home, texts, "", budget, OWN_WAIT)
+}
+
+/// The numbers of a question to the notes, only from the model that also read the notes.
+pub fn ask(home: &Path, text: &str, budget: Duration) -> Result<Vec<f32>, String> {
+    let (mut vecs, by) = embed_by(home, &[text.to_string()], QUERY_PREFIX, budget, OWN_WAIT)?;
+    if !compares(reader(home)?.as_deref(), &by) {
+        return Err("the notes are being read by another model".into());
+    }
+    vecs.pop().ok_or_else(|| "the model sent no embeddings".into())
 }
 
 /// The vector of one question for a caller that can do without it, after `wait` at the latest. A model that sleeps
@@ -254,21 +356,21 @@ pub fn query(home: &Path, text: &str, wait: Duration) -> Option<Vec<f32>> {
     let (send, recv) = std::sync::mpsc::channel();
     let (home, text) = (home.to_path_buf(), text.to_string());
     let ask = move || {
-        let _ = send.send(embed(&home, &[text], true, wait));
+        let _ = send.send(ask(&home, &text, wait));
     };
     std::thread::Builder::new().name("embed-query".into()).spawn(ask).ok()?;
-    recv.recv_timeout(wait).ok()?.ok()?.pop()
+    recv.recv_timeout(wait).ok()?.ok()
 }
 
-/// Embeds with its own instruction in front of every text, and waits at most `wait` for Wisply's own model to
-/// come up. A model that is still loading then keeps loading in the background, so the next call finds it ready.
-pub fn embed_with(
+/// Embeds with the instruction in front of every text for a set server, and waits at most `wait` for Wisply's own model
+/// to come up. A model that is still loading then keeps loading in the background, so the next call finds it ready.
+fn embed_by(
     home: &Path,
     texts: &[String],
     prefix: &str,
     budget: Duration,
     wait: Duration,
-) -> Result<Vec<Vec<f32>>, String> {
+) -> Result<(Vec<Vec<f32>>, String), String> {
     if let Some((until, why)) = STATE.lock().ok().and_then(|s| s.down.clone())
         && Instant::now() < until
     {
@@ -278,7 +380,9 @@ pub fn embed_with(
         let why = if api(home).is_some() { "the model is not reachable" } else { "the model is not running" };
         return Err(why.into());
     };
-    send(home, (&base, &model, ours), texts, prefix, budget)
+    let prefix = if ours { "" } else { prefix };
+    let by = ours.then_some(Kind::Embed);
+    Ok((send(home, (&base, &model, by), texts, prefix, budget)?, name_of(&model, ours)))
 }
 
 static FRONT: AtomicUsize = AtomicUsize::new(0);
@@ -301,16 +405,16 @@ pub fn held() -> bool {
     FRONT.load(Ordering::SeqCst) > 0
 }
 
-/// Embeds with Wisply's own model only, never with a model API from the config: for callers whose thresholds were
-/// measured on that model. Skips the probe of the config's API, which can take a second and a half on Windows.
-pub fn embed_own(home: &Path, texts: &[String], budget: Duration, wait: Duration) -> Result<Vec<Vec<f32>>, String> {
-    let base = own(home, wait).ok_or("Wisply's own model is not running")?;
-    send(home, (&base, OWN_MODEL, true), texts, "", budget)
+/// The names of buttons and links, always from Wisply's own model for them, never from a model API of the config: the
+/// limits for a click were measured on that model.
+pub fn names(home: &Path, texts: &[String], budget: Duration, wait: Duration) -> Result<Vec<Vec<f32>>, String> {
+    let base = own(home, Kind::Names, wait).ok_or("Wisply's own model is not running")?;
+    send(home, (&base, OWN_MODEL, Some(Kind::Names)), texts, "", budget)
 }
 
 fn send(
     home: &Path,
-    (base, model, ours): (&str, &str, bool),
+    (base, model, ours): (&str, &str, Option<Kind>),
     texts: &[String],
     prefix: &str,
     budget: Duration,
@@ -318,8 +422,8 @@ fn send(
     let items: Vec<String> =
         texts.iter().map(|t| format!("{prefix}{}", t.chars().take(EMBED_CHARS).collect::<String>())).collect();
     let body = json!({"model": model, "input": items}).to_string();
-    if ours {
-        local::flight(home, Kind::Embed, true);
+    if let Some(kind) = ours {
+        local::flight(home, kind, true);
     }
     let sent = AGENT
         .post(format!("{base}/v1/embeddings"))
@@ -329,16 +433,20 @@ fn send(
         .header("Content-Type", "application/json")
         .send(&body);
     let read = sent.and_then(|mut r| r.body_mut().read_to_string());
-    if ours {
-        local::flight(home, Kind::Embed, false);
+    if let Some(kind) = ours {
+        local::flight(home, kind, false);
     }
     let text = match read {
         Ok(text) => text,
         Err(e) => {
             let why = reason(&e);
             // The own model that runs late is busy, not gone: the next question may try again.
-            let busy = ours && matches!(e, ureq::Error::Timeout(_));
-            if !ours && local::get::installed(home, Kind::Embed) {
+            let busy = ours.is_some() && matches!(e, ureq::Error::Timeout(_));
+            // What is wrong with the model for names says nothing about the one that reads the notes.
+            if ours == Some(Kind::Names) {
+                return Err(why);
+            }
+            if ours.is_none() && local::get::installed(home, Kind::Embed) {
                 // Wisply's own model takes over at the next question, instead of words only for half a minute.
                 note_reached(base, false);
             } else if !busy && let Ok(mut s) = STATE.lock() {
@@ -361,6 +469,40 @@ fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_model_reads_all_notes_anew_but_not_when_the_set_server_is_only_away() {
+        let dir = std::env::temp_dir().join(format!("wisply-reader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Store::open(&dir).unwrap();
+        let new =
+            |t| wisply_memory::NewNote { project: "p", kind: "fact", title: t, body: "", source: "user", session: "" };
+        let id = s.add_note(&new("Bees dance")).unwrap().unwrap();
+        let mut v = vec![0.0; VEC_DIM];
+        v[0] = 1.0;
+        s.save_vecs(&[(id, v.clone())]).unwrap();
+        let left = |s: &mut Store| s.unembedded(9).unwrap().len();
+
+        assert!(settle_with(&mut s, FIRST_READER, true, false, 0.0).unwrap());
+        assert_eq!((s.read_by().unwrap().as_deref(), left(&mut s)), (Some(FIRST_READER), 0), "the first model stays");
+        assert!(settle_with(&mut s, "small.gguf", true, false, 0.0).unwrap());
+        assert_eq!((s.read_by().unwrap().as_deref(), left(&mut s)), (Some("small.gguf"), 1), "a new model reads anew");
+
+        assert!(settle_with(&mut s, "server", false, true, 0.0).unwrap());
+        s.save_vecs(&[(id, v)]).unwrap();
+        assert!(!settle_with(&mut s, "small.gguf", true, true, 100.0).unwrap(), "the server went away");
+        assert!(settle_with(&mut s, "server", false, true, 200.0).unwrap(), "and is back");
+        assert!(!settle_with(&mut s, "small.gguf", true, true, 300.0).unwrap());
+        assert!(!settle_with(&mut s, "small.gguf", true, true, 300.0 + AWAY - 1.0).unwrap());
+        assert_eq!((s.read_by().unwrap().as_deref(), left(&mut s)), (Some("server"), 0), "a day is not over");
+        assert!(settle_with(&mut s, "small.gguf", true, true, 300.0 + AWAY).unwrap());
+        assert_eq!((s.read_by().unwrap().as_deref(), left(&mut s)), (Some("small.gguf"), 1));
+
+        assert!(compares(None, FIRST_READER) && compares(None, "server") && compares(Some("a"), "a"));
+        assert!(!compares(Some("a"), "b"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn vectors_are_cut_and_normalized() {

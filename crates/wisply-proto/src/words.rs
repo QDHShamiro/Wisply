@@ -135,10 +135,7 @@ pub fn steps(text: &str, is_command: impl Fn(&str) -> bool) -> Vec<String> {
 /// A command without the program's own name in front: `wisply snap` means `snap` where only commands can stand.
 pub fn own(command: &str) -> &str {
     let command = command.trim_start();
-    ["wisply", "lighting"]
-        .iter()
-        .find_map(|name| command.strip_prefix(name).filter(|rest| rest.starts_with(SPACE)))
-        .map_or(command, str::trim_start)
+    command.strip_prefix("wisply").filter(|rest| rest.starts_with(SPACE)).map_or(command, str::trim_start)
 }
 
 #[cfg(test)]
@@ -212,7 +209,6 @@ mod tests {
     #[test]
     fn the_programs_own_name_in_front_is_dropped() {
         assert_eq!(own(" wisply  click X"), "click X");
-        assert_eq!(own("lighting snap"), "snap");
         assert_eq!((own("wisply"), own("wisplyx snap")), ("wisply", "wisplyx snap"));
     }
 }

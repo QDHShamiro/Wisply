@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::model::{READ, Units, WRITE_1H, WRITE_5M, measured, percent};
+use super::model::{Units, WRITE_1H, WRITE_5M, measured, percent, read_x};
 use super::scan::{OTHER, Session};
 use super::{pct, plan, short, state};
 use crate::daemon::doctor::ai::{Env, skill_dirs, skill_sizes as skills, text_tokens as tokens};
@@ -45,6 +45,12 @@ fn memory(label: String, path: PathBuf, scope: &str) -> Option<Finding> {
         line.push_str(&format!(", index lines over {LONG_LINE} characters: {long}"));
     }
     Some(Finding { ok, text: line, file: (!ok).then_some(path) })
+}
+
+/// The tokens of a rules file that costs too much in every session.
+pub fn too_long(path: &Path) -> Option<usize> {
+    let size = tokens(fs::read_to_string(path).ok()?.chars().count());
+    (size > MEMORY_TOKENS).then_some(size)
 }
 
 fn memories(env: &Env) -> Vec<Finding> {
@@ -90,7 +96,7 @@ fn carried(sessions: &[Session]) -> BTreeMap<&str, (u64, Units)> {
             for (name, chars) in &c.skills {
                 let slot = all.entry(name.as_str()).or_insert((0, [0.0; OTHER + 1]));
                 slot.0 += 1;
-                slot.1[c.family.min(OTHER)] += plan::tokens(*chars) as f64 * (write + READ * rest as f64);
+                slot.1[c.family.min(OTHER)] += plan::tokens(*chars) as f64 * (write + read_x(c.family) * rest as f64);
             }
         }
     }
@@ -262,7 +268,7 @@ pub mod tests {
                 (true, "project MEMORY.md files that are short enough: 1"),
                 (
                     false,
-                    "skill heavy: 5.8 % of the cost in 14 days, the 4.0k token body was sent again after 300 compactions: move reference parts into files it reads on demand"
+                    "skill heavy: 9.8 % of the cost in 14 days, the 4.0k token body was sent again after 300 compactions: move reference parts into files it reads on demand"
                 ),
                 (
                     false,

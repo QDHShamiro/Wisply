@@ -7,6 +7,7 @@ use wisply_memory::{Store, now, project_of};
 
 use super::super::config;
 use super::coach_read::{Step, steps};
+use super::smart::mistakes_line;
 use crate::daemon::doctor::ai::grade::clean_word;
 use crate::daemon::doctor::ai::sessions::{codex_files, modified};
 
@@ -123,11 +124,21 @@ fn keep(home: &Path, project: &str, last: f64, hints: &[String]) {
     let _ = fs::write(&path, json!({ "last": last, "hints": hints }).to_string());
 }
 
+pub fn on(home: &Path) -> bool {
+    config::on(&config::load(home), SWITCH)
+}
+
+/// What went wrong in the last session here, and what goes wrong most often everywhere.
 pub fn line(home: &Path, project: &str) -> Option<String> {
-    if project.is_empty() || !config::on(&config::load(home), SWITCH) {
+    if !on(home) {
         return None;
     }
-    let (_, hints) = saved(home, project)?;
+    let lines: Vec<String> = [last_session(home, project), mistakes_line(home)].into_iter().flatten().collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn last_session(home: &Path, project: &str) -> Option<String> {
+    let (_, hints) = saved(home, project).filter(|_| !project.is_empty())?;
     let mut out = HEAD.to_string();
     for (i, hint) in hints.iter().enumerate() {
         let sep = if i == 0 { " " } else { "; " };
@@ -172,7 +183,7 @@ fn codex(home: &Path, store: &Store, user: &Path, quiet: f64) {
 }
 
 pub fn tick(home: &Path, store: &Store) {
-    if !config::on(&config::load(home), SWITCH) {
+    if !on(home) {
         return;
     }
     let quiet = now() - QUIET_S;
@@ -250,6 +261,13 @@ mod tests {
         let whole = line(&home, "proj").unwrap_or_default();
         assert!(whole.ends_with(&"a".repeat(150)) && !whole.contains('b'), "{whole}");
         assert!(home.join(DIR).join("p_q_r.json").is_file());
+        let often = r#"[["File does not exist.", 69, 12], ["IndexError: list index out of range", 4, 0]]"#;
+        fs::write(home.join("smart-often.json"), often).unwrap();
+        let told = "Rules from your most frequent mistakes of the last 7 days: Read only paths you have seen in a \
+                    listing, otherwise run Glob first, and read what a command makes only after it succeeded (File \
+                    does not exist 69x).";
+        assert_eq!(line(&home, "").as_deref(), Some(told));
+        assert!(line(&home, "proj").is_some_and(|l| l.starts_with(HEAD) && l.ends_with(told)));
         let _ = fs::remove_dir_all(&home);
     }
 

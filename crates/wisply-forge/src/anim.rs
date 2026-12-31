@@ -118,6 +118,10 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
     if ["Hips", "LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg"].iter().any(|b| r.idx(b).is_none()) {
         return crate::creature::clips::clips(skin);
     }
+    // a person built in a still pose only breathes (and waves): a gait would undo the pose
+    if !skin.extra.pose.is_empty() {
+        return posed_clips(&r, &skin.extra.pose);
+    }
     let gaits = [
         Gait {
             name: "Idle",
@@ -127,7 +131,7 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee_min: 2.0,
             arm: 2.0,
             arm_hang: 83.0,
-            elbow: 8.0,
+            elbow: 14.0,
             curl: 25.0,
             lean: 0.0,
             twist: 0.0,
@@ -142,7 +146,7 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee_min: 4.0,
             arm: 20.0,
             arm_hang: 82.0,
-            elbow: 14.0,
+            elbow: 20.0,
             curl: 28.0,
             lean: 3.0,
             twist: 5.0,
@@ -157,7 +161,7 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
             knee_min: 18.0,
             arm: 38.0,
             arm_hang: 77.0,
-            elbow: 80.0,
+            elbow: 85.0,
             curl: 55.0,
             lean: 10.0,
             twist: 9.0,
@@ -166,6 +170,22 @@ pub fn human_clips(skin: &Skin) -> Vec<Clip> {
         },
     ];
     gaits.iter().map(|g| clip(&r, g)).collect()
+}
+
+/// Clips of a posed figure, as small turns on top of its bind pose.
+fn posed_clips(r: &Rig, pose: &str) -> Vec<Clip> {
+    let swing = |name: &'static str, dur: f32, bone: &str, axis: V3, degrees: f32| {
+        let n = 24;
+        let times = (0..=n).map(|i| dur * i as f32 / n as f32).collect();
+        let rot = (0..=n).map(|i| axis_angle(axis, degrees * (TAU * (i % n) as f32 / n as f32).sin())).collect();
+        let tracks = r.idx(bone).map(|_| Track { bone: bone.into(), rot, pos: None }).into_iter().collect();
+        Clip { name, times, tracks }
+    };
+    let mut out = vec![swing("Idle", 4.0, "Spine1", v3(1.0, 0.0, 0.0), 1.2)];
+    if pose == "wave" {
+        out.push(swing("Wave", 0.9, "RightForeArm", v3(0.0, 0.0, 1.0), 20.0));
+    }
+    out
 }
 
 fn clip(r: &Rig, g: &Gait) -> Clip {
@@ -235,11 +255,13 @@ fn clip(r: &Rig, g: &Gait) -> Clip {
         let (arm, elbow) = (g.arm, g.elbow);
         add(&format!("{side}Arm"), &|p| mul(axis_angle(FWD_LEG, -arm * phase(p).sin()), low), None);
         let bend_axis = d2.cross(v3(0.0, 0.0, 1.0));
+        // the elbow angle is the one wanted in the clip, so the bend of the rig pose is taken off
+        let bent = d.dot(d2).clamp(-1.0, 1.0).acos().to_degrees().copysign(d.cross(d2).dot(bend_axis));
         add(
             &format!("{side}ForeArm"),
             &|p| {
                 let k = elbow + if walking { elbow * 0.4 * (-phase(p).sin()).max(0.0) } else { 0.0 };
-                if bend_axis.len() > 1e-4 { axis_angle(bend_axis, k) } else { ID }
+                if bend_axis.len() > 1e-4 { axis_angle(bend_axis, k - bent) } else { ID }
             },
             None,
         );
@@ -290,7 +312,7 @@ mod tests {
             b("RightLeg", Some(13), v3(-0.1, 0.5, 0.0)),
             b("RightFoot", Some(14), v3(-0.1, 0.08, 0.0)),
         ];
-        Skin { bones, ref_pos: Vec::new(), ref_w: Vec::new() }
+        Skin { bones, ref_pos: Vec::new(), ref_w: Vec::new(), extra: Default::default() }
     }
 
     fn key(c: &Clip, bone: &str, i: usize) -> Quat {

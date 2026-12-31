@@ -186,18 +186,21 @@ pub struct Figure {
     pub pieces: Vec<Piece>,
     /// texture of the `face` (people) or `body` (creatures) piece
     pub tex: Option<Tex>,
+    /// baked textures of other pieces, by their `what`
+    pub texs: Vec<(String, Tex)>,
     pub skin: Skin,
 }
 
 impl Pack for Figure {
     fn put(&self, o: &mut Vec<u8>) {
-        let Figure { pieces, tex, skin } = self;
+        let Figure { pieces, tex, texs, skin } = self;
         pieces.put(o);
         tex.put(o);
+        texs.put(o);
         skin.put(o);
     }
     fn get(r: &mut Reader<'_>) -> Option<Self> {
-        Some(Figure { pieces: Pack::get(r)?, tex: Pack::get(r)?, skin: Pack::get(r)? })
+        Some(Figure { pieces: Pack::get(r)?, tex: Pack::get(r)?, texs: Pack::get(r)?, skin: Pack::get(r)? })
     }
 }
 
@@ -207,7 +210,10 @@ fn figure(
     make: impl FnOnce(&mut Vec<String>) -> Result<Figure, String>,
 ) -> Result<Figure, String> {
     let Some(id) = id else { return make(warns) };
-    let name = |f: &Figure| f.tex.iter().for_each(|t| t.name(id.clone()));
+    let name = |f: &Figure| {
+        f.tex.iter().for_each(|t| t.name(id.clone()));
+        f.texs.iter().for_each(|(what, t)| t.name(format!("{id}_{what}")));
+    };
     if let Some(f) = super::load::<Figure>(&id) {
         name(&f);
         return Ok(f);
@@ -217,7 +223,7 @@ fn figure(
     let f = make(warns)?;
     if warns.len() == before {
         name(&f);
-        if f.tex.as_ref().is_none_or(Tex::png_is_exact) {
+        if f.tex.iter().chain(f.texs.iter().map(|x| &x.1)).all(Tex::png_is_exact) {
             super::save(&id, t0, |o| f.put(o));
         }
     }
@@ -235,7 +241,8 @@ pub fn human(s: &HumanSpec, dir: &Path, budget: Option<usize>, warns: &mut Vec<S
         let p = crate::human::build_at(s, dir, budget, w)?;
         let rough = p.pieces.iter().find(|x| x.what == "face").map_or(0.5, |x| x.rough);
         let tex = p.face_tex.map(|(n, rgba)| Tex::flat(n, rgba, rough, 0.0));
-        Ok(Figure { pieces: p.pieces, tex, skin: p.skin })
+        let texs = p.texs.into_iter().map(|(w, t)| (w.to_string(), t)).collect();
+        Ok(Figure { pieces: p.pieces, tex, texs, skin: p.skin })
     })
 }
 
@@ -248,7 +255,7 @@ pub fn creature(s: &CreatureSpec, budget: Option<usize>, warns: &mut Vec<String>
         let c = crate::creature::build(s, budget, w)?;
         let rough = c.pieces.iter().find(|x| x.what == "body").map_or(0.5, |x| x.rough);
         let tex = c.tex.map(|(n, rgba)| Tex::flat(n, rgba, rough, 0.0).with_normals(c.nrm));
-        Ok(Figure { pieces: c.pieces, tex, skin: c.skin })
+        Ok(Figure { pieces: c.pieces, tex, texs: Vec::new(), skin: c.skin })
     })
 }
 
@@ -275,8 +282,20 @@ pub fn preview(
             }
         }
         for (i, m) in mats.iter().enumerate() {
-            let Material { key, spec: _, preset, base, metal, rough, emissive, tile, textured, double_sided, image: _ } =
-                m;
+            let Material {
+                key,
+                spec: _,
+                preset,
+                base,
+                metal,
+                rough,
+                emissive,
+                tile,
+                textured,
+                double_sided,
+                image: _,
+                occlusion: _,
+            } = m;
             k.dbg(&(key, preset.map(|p| p.name), base, metal, rough, emissive, tile, textured, double_sided));
             k.dbg(&texs.get(i).and_then(|t| t.as_ref()).map(|t| t.id()));
         }
@@ -307,8 +326,11 @@ pub fn lightmap(model: &mut Model, res: usize) -> Result<(), String> {
     let id = super::id("light", |k| {
         k.dbg(&(res, model.bounds, model.nodes.len()));
         for n in &model.nodes {
-            k.dbg(&(&n.name, n.pos, n.prims.len()));
+            k.dbg(&(&n.name, n.pos, n.prims.len(), n.skin.is_some()));
             n.prims.iter().for_each(|p| mesh(k, &p.mesh));
+            if n.skin.is_some() {
+                n.prims.iter().for_each(|p| k.dbg(&model.mats[p.mat].key));
+            }
         }
     });
     if let Some((meshes, uv2, (res, ao))) =

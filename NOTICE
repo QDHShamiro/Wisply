@@ -16,3 +16,13 @@ MIT License, see crates/wisply-code/src/model.LICENSE.txt.
 
 Wisply Forge uses boolmesh, unchanged (https://crates.io/crates/boolmesh, its source code is there),
 Mozilla Public License 2.0, see https://mozilla.org/MPL/2.0/.
+
+The list of what buttons are for in other languages (crates/wisply/src/daemon/web/world.txt.zst) was made from the
+translations of these free programs. MIT License: Gitea, Excalidraw, Uptime Kuma, Rocket.Chat, Strapi, Docusaurus, Devise
+(devise-i18n), Bagisto, Bluesky, Sylius, tarteaucitron.js, Starlight, Material for MkDocs, WeKan, Rails (rails-i18n),
+LibreChat, Element Plus, Vuetify, Ghost, Chatwoot. Apache License 2.0: Jitsi Meet, Keycloak, Zulip, Video.js, PDF.js,
+Apache Superset, Apache Airflow. BSD License: Django, Wagtail, Sphinx, Saleor Dashboard.
+
+The model "Wisply words 1" (it knows what buttons and links are for, loaded with the search by meaning) is
+bekko-embedding-v1-a25m (https://huggingface.co/hotchpotch/bekko-embedding-v1-a25m), trained further on the names of
+buttons in free programs, MIT License, see crates/wisply-memory/src/names.LICENSE.txt.

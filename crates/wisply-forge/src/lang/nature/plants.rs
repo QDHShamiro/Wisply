@@ -90,6 +90,18 @@ fn leaf(raw: &mut Raw, base: V3, dir: V3, face: V3, len: f32, wide: f32) {
     both(raw, left, base, mid);
 }
 
+/// A leaf too small for its fold to show: a diamond of two triangles, half the cost of `leaf`.
+fn flat_leaf(raw: &mut Raw, base: V3, dir: V3, face: V3, len: f32, wide: f32) {
+    let d = dir.norm();
+    let side = d.cross(face);
+    let side = if side.len() > 1e-4 { side.norm() } else { across(d) };
+    let left = base + d * (len * 0.45) - side * (wide * 0.5);
+    let right = base + d * (len * 0.45) + side * (wide * 0.5);
+    let tip = base + d * len;
+    both(raw, base, right, tip);
+    both(raw, base, tip, left);
+}
+
 /// A closed tube along `pts` with a radius at every point.
 fn tube(raw: &mut Raw, pts: &[V3], radii: &[f32], sides: usize) {
     let n = pts.len().min(radii.len());
@@ -126,15 +138,15 @@ fn greens(color: Option<[f32; 3]>) -> [[f32; 3]; 3] {
     [shade(0.72, 0.0), c, shade(1.22, 0.05)]
 }
 
-/// A curved blade of grass.
-fn blade(raw: &mut Raw, base: V3, lean: V3, height: f32, wide: f32) {
+/// A curved blade of grass in `rings` pieces.
+fn blade(raw: &mut Raw, base: V3, lean: V3, height: f32, wide: f32, rings: usize) {
     let side = across(lean) * (wide * 0.5);
     let at = |t: f32| base + v3(0.0, height * (t - 0.28 * t * t * t), 0.0) + lean * (height * 0.75 * t * t);
     let ring = |t: f32| (at(t) - side * (1.0 - t * t), at(t) + side * (1.0 - t * t));
-    for i in 0..3 {
-        let (a, b) = (ring(i as f32 / 3.0), ring((i + 1) as f32 / 3.0));
+    for i in 0..rings {
+        let (a, b) = (ring(i as f32 / rings as f32), ring((i + 1) as f32 / rings as f32));
         both(raw, a.0, a.1, b.1);
-        if i < 2 {
+        if i + 1 < rings {
             both(raw, a.0, b.1, b.0);
         }
     }
@@ -142,10 +154,14 @@ fn blade(raw: &mut Raw, base: V3, lean: V3, height: f32, wide: f32) {
 
 fn grass(p: &mut Plant, rng: &mut Rng, w: f32, d: f32, h: f32, color: [[f32; 3]; 3]) {
     const PER: usize = 11;
-    let mut step = (h * 0.34).max(0.03);
-    while ((w / step).ceil() * (d / step).ceil()) as usize * PER > MAX_LEAVES {
+    // a mown lawn is seen from a few metres: fewer, broader and simpler blades cover the same ground
+    let lawn = h < 0.15;
+    let (rings, most) = if lawn { (2, MAX_LEAVES / 3) } else { (3, MAX_LEAVES) };
+    let mut step = (h * 0.34).max(if lawn { 0.06 } else { 0.03 });
+    while ((w / step).ceil() * (d / step).ceil()) as usize * PER > most {
         step *= 1.1;
     }
+    let wide = if lawn { (step * 0.13).clamp(0.006, 0.016) } else { h * 0.045 };
     let (nx, nz) = ((w / step).ceil().max(1.0) as usize, (d / step).ceil().max(1.0) as usize);
     for j in 0..nz {
         for i in 0..nx {
@@ -158,9 +174,13 @@ fn grass(p: &mut Plant, rng: &mut Rng, w: f32, d: f32, h: f32, color: [[f32; 3];
             let tone = (rng.next() * 3.0) as usize % 3;
             for _ in 0..PER {
                 let out = v3(rng.signed(), 0.0, rng.signed()) * 0.8;
-                let base = cell + out * (step * 0.45);
+                // tufts in a meadow, an even cover on a lawn
+                let mut base = cell + out * (step * if lawn { 0.9 } else { 0.45 });
+                if lawn {
+                    base = v3(base.x.clamp(-0.5 * w, 0.5 * w), 0.0, base.z.clamp(-0.5 * d, 0.5 * d));
+                }
                 let high = tall * (0.6 + 0.4 * rng.next());
-                blade(p.raw("moss", color[tone]), base, out, high, (h * 0.045).max(0.004));
+                blade(p.raw("moss", color[tone]), base, out, high, wide.max(0.004), rings);
             }
         }
     }
@@ -173,7 +193,7 @@ fn bush(p: &mut Plant, rng: &mut Rng, r: f32, color: [[f32; 3]; 3]) {
         let mid = to * 0.5 + v3(0.0, r * 0.12 * (k % 3) as f32, 0.0);
         tube(p.raw("bark", [0.24, 0.18, 0.12]), &[V3::ZERO, mid, to], &[r * 0.04, r * 0.022, r * 0.008], 5);
     }
-    for _ in 0..1500 {
+    for _ in 0..850 {
         let dir = rng.unit();
         let far = r * (0.55 + 0.45 * rng.next().sqrt());
         let at = center + v3(dir.x * far, dir.y * far * 0.85, dir.z * far);
@@ -190,8 +210,8 @@ fn bush(p: &mut Plant, rng: &mut Rng, r: f32, color: [[f32; 3]; 3]) {
         };
         let face = (dir + v3(0.0, 0.7, 0.0) + rng.unit() * 0.5).norm();
         let along = (across(face) * rng.signed() + rng.unit() * 0.7 + dir * 0.5).norm();
-        let len = r * (0.11 + 0.07 * rng.next());
-        leaf(p.raw("leaf", color[tone]), at, along, face, len, len * 0.6);
+        let len = r * (0.143 + 0.091 * rng.next());
+        flat_leaf(p.raw("leaf", color[tone]), at, along, face, len, len * 0.6);
     }
 }
 
@@ -281,14 +301,16 @@ fn branch(
     tube(p.raw("bark", [0.26, 0.20, 0.15]), &[from, mid, to], &[radius, radius * 0.78, radius * 0.56], 6);
     if depth == 0 {
         let tone = (rng.next() * 3.0) as usize % 3;
-        for _ in 0..100 {
+        // many small leaves: few large ones read as cut paper from a few metres away
+        for _ in 0..115 {
             let off = rng.unit() * (h * 0.13 * rng.next().powf(0.4));
             let at = to + v3(off.x, off.y * 0.7, off.z);
-            let face = (off.norm() + v3(0.0, 0.9, 0.0) + rng.unit() * 0.6).norm();
-            let long = h * (0.028 + 0.015 * rng.next());
+            // faces mostly outwards and up, or neighbours flash light and dark like confetti
+            let face = (off.norm() + v3(0.0, 0.9, 0.0) + rng.unit() * 0.4).norm();
+            let long = h * (0.0242 + 0.0143 * rng.next());
             let shade = if off.y < -h * 0.03 { 0 } else { tone };
             let along = rng.unit();
-            leaf(p.raw("leaf", color[shade]), at, along, face, long, long * 0.62);
+            flat_leaf(p.raw("leaf", color[shade]), at, along, face, long, long * 0.62);
         }
         return;
     }
@@ -543,7 +565,7 @@ fn plant_part(l: &Line, name: &str, plant: Plant) -> Part {
         .into_iter()
         .map(|(mat, color, raw)| Body {
             op: Op::Add,
-            prim: Prim::Mesh(MeshData(Arc::new(raw))),
+            prim: Prim::Mesh(MeshData(Arc::new(raw), None)),
             copies: vec![Xf::IDENTITY],
             round: 0.0,
             bevel: 0.0,

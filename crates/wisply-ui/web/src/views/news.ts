@@ -2,6 +2,7 @@ import { board } from "../api";
 import { h, mount } from "../dom";
 import { heading } from "../guide";
 import { T } from "../text";
+import { newsTabs } from "./changelog";
 
 type Item = { source: string; url: string; title: string; text: string; at: number; found: number; de_title: string; de_text: string; important: boolean };
 type News = { on: boolean; items: Item[]; busy: boolean; got: number; seen: number; failed: string[] };
@@ -35,7 +36,7 @@ function entry(item: Item, fresh: boolean): HTMLElement {
 export async function news(view: HTMLElement): Promise<() => void> {
   const body = h("div", { class: "news" }, h("div", { class: "empty" }, T.news.loading));
   const state = h("p", { class: "news-state", role: "status" });
-  mount(view, h("div", { class: "page" }, heading("news"), state, body));
+  mount(view, h("div", { class: "page" }, heading("news"), newsTabs("makers"), state, body));
   let gone = false;
   let timer = 0;
   let open = false;

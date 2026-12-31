@@ -29,7 +29,8 @@ use wisply_proto::home;
 
 const FILE: &str = "credits.json";
 const LINE_CACHE: &str = "credits-line.json";
-const LINE_CACHE_S: i64 = 90;
+/// The line shows whole dollars, and a count goes through every chat file.
+const LINE_CACHE_S: i64 = 600;
 const AUTH_TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
 /// What one weekly plan limit is worth in API dollars (Max 20x, measured 25.11.2026: $565 was 44 % of a week).
 const DEFAULT_WEEK: f64 = 1300.0;
@@ -233,7 +234,7 @@ fn left(kind: &Kind, home: &Path, claude: &Path, at: i64) -> Option<f64> {
 }
 
 /// The credit that is left, for the status line: `credit Claude $187 Codex $18`. Nothing while no credit is in use.
-/// It answers at once with the last figures; older than a minute and a half, they are counted again beside it when
+/// It answers at once with the last figures; older than ten minutes, they are counted again beside it when
 /// `inside` the daemon. Every change of the settings drops them.
 pub fn summary(home: &Path, german: bool, inside: bool) -> Option<String> {
     static BUSY: AtomicBool = AtomicBool::new(false);

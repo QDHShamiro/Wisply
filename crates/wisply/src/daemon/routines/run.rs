@@ -286,6 +286,11 @@ fn values_for(r: &Value, c: &Call) -> Result<BTreeMap<String, String>, Fail> {
             params.insert(k.trim().to_string(), v.to_string());
         }
     }
+    complete(r, params)
+}
+
+/// All values a routine needs, or what is missing.
+pub fn complete(r: &Value, mut params: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, Fail> {
     if super::skills::is_skill(r) {
         super::skills::fill_missing(r, &mut params);
     }

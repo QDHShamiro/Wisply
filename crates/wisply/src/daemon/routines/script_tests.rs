@@ -34,6 +34,12 @@ fn scripts_hash_by_their_lines_and_fit_only_their_own_project() {
     let _ = fs::remove_dir_all(&away);
     assert_eq!(guess_name("await $`git status --short`"), "git-status-short");
     assert_eq!(guess_name("1 + 1"), "script");
+    assert_eq!(
+        told_name("\n// Open pull requests of this repo, newest first\nawait $`gh pr list`"),
+        "open-pull-requests-repo-newest"
+    );
+    assert_eq!(told_name("// PR status of the last build"), "pr-status-last-build");
+    assert_eq!(told_name("await $`x` // later"), "");
     let _ = fs::remove_dir_all(&here);
 }
 
@@ -136,14 +142,14 @@ fn a_named_or_repeated_script_becomes_a_new_version_and_a_named_one_stays() {
     save(&home, &make("pr-status", "await $`gh pr view 1`")).unwrap();
     save(&home, &make("christian-sofort-2", code)).unwrap();
     save(&home, &json!({"name": "mail-senden", "steps": [{"cmd": "click Send"}], "stats": {}})).unwrap();
-    assert_eq!(again(&home, "pr-status", true, code).as_deref(), Some("pr-status"));
-    assert_eq!(again(&home, "christian-sofort", false, code).as_deref(), Some("christian-sofort-2"));
-    assert_eq!(again(&home, "christian-sofort", false, "await $`cargo test`; await $`git push`"), None);
-    assert_eq!(again(&home, "christian", false, code), None);
+    assert_eq!(again(&load_all(&home), "pr-status", true, code).as_deref(), Some("pr-status"));
+    assert_eq!(again(&load_all(&home), "christian-sofort", false, code).as_deref(), Some("christian-sofort-2"));
+    assert_eq!(again(&load_all(&home), "christian-sofort", false, "await $`cargo test`; await $`git push`"), None);
+    assert_eq!(again(&load_all(&home), "christian", false, code), None);
     let other = "const a = await read(\"a.txt\");
 const b = await read(\"b.txt\");
 await write(\"ab.md\", a + b)";
-    assert_eq!(again(&home, "christian-sofort", false, other), None);
+    assert_eq!(again(&load_all(&home), "christian-sofort", false, other), None);
     assert!(
         !close(other, code)
             && close(
@@ -154,7 +160,7 @@ console.log(s.state)"
                 )
             )
     );
-    assert_eq!(again(&home, "mail-senden", true, code), None);
+    assert_eq!(again(&load_all(&home), "mail-senden", true, code), None);
     assert_eq!(given_name(&json!({"name": " PR Status/../x "})).as_deref(), Some("pr-status-x"));
     assert_eq!(given_name(&json!({"name": "Rechnung prüfen 2026"})).as_deref(), Some("rechnung-pruefen-2026"));
     assert_eq!(given_name(&json!({"name": "--"})), None);
@@ -169,5 +175,25 @@ console.log(s.state)"
     .unwrap();
     prune(&home);
     assert!(file(&home, "old-named").exists() && !file(&home, "old-auto").exists());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_script_gets_a_saved_one_by_the_name_it_writes_with_all_its_values() {
+    let home = scratch("piece");
+    let code = "const n = args.count || 5;\nreturn args.pr + n";
+    let r = json!({"name": "pr-2-status", "steps": [], "params": {"pr": "1", "count": "5"}, "script": {"code": code}});
+    save(&home, &r).unwrap();
+    save(&home, &json!({"name": "by-hand", "steps": [{"cmd": "click"}], "params": {}})).unwrap();
+    let given = |k: &str| BTreeMap::from([(k.to_string(), "7".to_string())]);
+    for name in ["pr-2-status", "pr2-status", "pr2Status"] {
+        let got = piece(&home, name, given("pr")).unwrap();
+        assert_eq!((&got["name"], &got["code"], &got["args"]), (&r["name"], &json!(code), &json!({"pr": "7"})));
+    }
+    assert_eq!(piece(&home, "pr-2-status", given("count")).unwrap_err().msg, "pr-2-status needs pr");
+    assert_eq!(piece(&home, "byHand", BTreeMap::new()).unwrap(), json!({"name": "by-hand"}));
+    assert!(piece(&home, "nothing", BTreeMap::new()).unwrap_err().msg.contains("no routine"));
+    assert_eq!(code_like(&home, "pr2Status").map(|(name, _)| name).as_deref(), Some("pr-2-status"));
+    assert_eq!(code_like(&home, "by-hand"), None);
     let _ = fs::remove_dir_all(&home);
 }

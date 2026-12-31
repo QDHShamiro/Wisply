@@ -9,7 +9,7 @@ Idea from Matt Pocock's grill-me (MIT). This one predicts what Wisply already kn
 
 ## Before the first question
 1. `wisply pyramid "<goal>"`: fitting notes, the answers the user gave before and their examples, in one call.
-2. `wisply recall "<words>"` for earlier decisions; from the project folder `wisply code "<what it does>"`, then read only the files it names.
+2. `wisply recall "<words, also in English>"` for earlier decisions; from the project folder `wisply code "<what it does>"`, then read only the files it names.
 3. Sketch the decision tree: every open choice, and which choice depends on which.
 4. Cross off each branch the code, a note or a known answer settles. Say it in one line ("Found X in Y, so I use X") instead of asking.
 

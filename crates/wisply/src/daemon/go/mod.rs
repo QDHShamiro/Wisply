@@ -41,6 +41,16 @@ pub fn start(home: PathBuf) {
     later::start(home);
 }
 
+/// If something said is still to be done at its time ("in ten minutes ...").
+pub fn planned(home: &Path) -> bool {
+    later::any(home)
+}
+
+#[cfg(test)]
+pub fn plan_for_test(home: &Path) {
+    later::add(home, 9e9, "in a while", "ping").unwrap();
+}
+
 pub fn hotkey() -> &'static str {
     #[cfg(windows)]
     return input::NAME;

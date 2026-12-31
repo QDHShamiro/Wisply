@@ -11,7 +11,7 @@ that have waited longer than a day by folder, with one `wisply agents stop <id>,
 session keeps its talk (`claude attach <id>`). A background session nobody wrote to for seven days ends by itself,
 an agent a day after its answer, one at a time and never during a game; a pinned one stays (`wisply config agents_end_days 14`, `0` keeps all).
 
-- Agents: inside a Claude session `wisply agents start <name> --model haiku --effort low --file task.md` starts a helper
+- Agents: inside a Claude session `wisply agents start <name> --model haiku --effort medium --file task.md` starts a helper
   with its own task, model and context. `{RESULT}` in the task becomes the path of its answer file.
   `wisply agents wait` comes back when all are done, with their answers, or as soon as one asks something;
   `screen`, `ask`, `yes` and `pick` answer it, `stop` ends it and `hide --done` clears the list. Three work at once

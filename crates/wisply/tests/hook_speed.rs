@@ -280,7 +280,7 @@ fn a_direct_hook_hands_over_to_the_client_of_wisply_home() {
 }
 
 #[test]
-fn the_shipped_hooks_stay_quiet_without_a_client() {
+fn without_a_client_the_shipped_hooks_only_offer_the_setup_once() {
     let Some(sh) = shell() else { return };
     let corner = Corner::new("none");
     let shipped: Value = serde_json::from_str(HOOKS).expect("json");
@@ -290,8 +290,18 @@ fn the_shipped_hooks_stay_quiet_without_a_client() {
     for (event, groups) in shipped["hooks"].as_object().expect("events") {
         for hook in groups.as_array().expect("groups").iter().flat_map(|g| g["hooks"].as_array().expect("hooks")) {
             let line = hook["command"].as_str().expect("line");
-            let mut cmd = corner.command(&sh, &["-c", line], NEW);
-            assert!(quiet(&cmd.env("WISPLY_BIN", corner.home()).output().expect("shell")), "{event}: {line}");
+            let run = |entry: &str| {
+                let mut cmd = corner.command(&sh, &["-c", line], NEW);
+                cmd.env("WISPLY_BIN", corner.home()).env("CLAUDE_CODE_ENTRYPOINT", entry).output().expect("shell")
+            };
+            assert!(quiet(&run("sdk-cli")), "nobody there to answer, {event}: {line}");
+            if event == "SessionStart" {
+                let first = run("cli");
+                let said = String::from_utf8_lossy(&first.stdout).into_owned();
+                assert!(first.status.success() && first.stderr.is_empty() && said.lines().count() == 1, "{said}");
+                assert!(said.contains("Set up Wisply now?") && said.contains("/commands/setup.md"), "{said}");
+            }
+            assert!(quiet(&run("cli")), "{event}: {line}");
         }
     }
     assert!(!kept.exists());

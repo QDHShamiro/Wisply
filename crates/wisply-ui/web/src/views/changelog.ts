@@ -4,6 +4,7 @@ import { heading } from "../guide";
 import { render } from "../md";
 import { T } from "../text";
 import { type Changelog, isNew, newerThan, type Release, releasesOf } from "./changelog-data";
+import { brief, partsOf, POINTS } from "./changelog-logic";
 
 const SEEN = "wisply.changelog";
 const C = T.changelog;
@@ -39,11 +40,43 @@ function state(d: Changelog): HTMLElement {
   return h("div", { class: "log-state" }, h("p", {}, h("b", {}, C.have(d.version)), " ", [came, ahead(d)].filter(Boolean).join(" ")));
 }
 
+/** News is about the AI makers and about Wisply, each on its own page. */
+export function newsTabs(on: "makers" | "wisply"): HTMLElement {
+  const tab = (name: "makers" | "wisply", href: string) => h("a", { href, class: name === on ? "on" : "", "aria-current": name === on ? "page" : undefined }, C.tabs[name]);
+  return h("nav", { class: "tabs parts", "aria-label": T.nav.news }, tab("makers", "#/news"), tab("wisply", "#/changelog"));
+}
+
+/** What changed in short lines, and the full text one click away. */
+function short(r: Release): HTMLElement[] {
+  const parts = partsOf(r.body);
+  const text = h("div", { class: "md" });
+  const full: HTMLDetailsElement = h(
+    "details",
+    {
+      ontoggle: () => {
+        if (full.open && !text.hasChildNodes()) text.innerHTML = render(r.body);
+      },
+    },
+    h("summary", {}, C.full(parts.reduce((n, p) => n + p.items.length, 0))),
+    text,
+  );
+  const point = (item: string) => h("li", {}, brief(item).map((b) => (b.code ? h("code", {}, b.text) : b.text)));
+  const rows = parts.map((p) =>
+    h(
+      "div",
+      { class: "ver-part", "data-kind": p.kind.toLowerCase() },
+      h("b", {}, C.kinds[p.kind] ?? p.kind),
+      h("ul", {}, p.items.slice(0, POINTS).map(point), p.items.length > POINTS ? h("li", { class: "faint" }, C.more(p.items.length - POINTS)) : null),
+    ),
+  );
+  return [...rows, full];
+}
+
 function entry(r: Release, d: Changelog, fresh: boolean): HTMLElement {
   const mine = r.version === d.version;
-  const body = h("div", { class: "md" });
+  const body = h("div", { class: "ver" });
   const fill = () => {
-    if (box.open && !body.hasChildNodes()) body.innerHTML = render(r.body);
+    if (box.open && !body.hasChildNodes()) mount(body, ...short(r));
   };
   const box: HTMLDetailsElement = h(
     "details",
@@ -58,11 +91,11 @@ function entry(r: Release, d: Changelog, fresh: boolean): HTMLElement {
 export async function changelog(view: HTMLElement): Promise<void> {
   const d = await board<Changelog>("changelog").catch(() => null);
   if (!d) {
-    mount(view, h("div", { class: "page" }, heading("changelog"), h("div", { class: "error" }, C.broken)));
+    mount(view, h("div", { class: "page" }, heading("changelog"), newsTabs("wisply"), h("div", { class: "error" }, C.broken)));
     return;
   }
   const fresh = isNew(d, seenVersion());
   localStorage.setItem(SEEN, d.version);
   window.dispatchEvent(new Event("changelog"));
-  mount(view, h("div", { class: "page" }, heading("changelog"), h("div", { class: "log" }, state(d), ...releasesOf(d.changes).map((r) => entry(r, d, fresh)))));
+  mount(view, h("div", { class: "page" }, heading("changelog"), newsTabs("wisply"), h("div", { class: "log" }, state(d), ...releasesOf(d.changes).map((r) => entry(r, d, fresh)))));
 }

@@ -35,7 +35,7 @@ pub fn start_mb(kind: Kind, file_bytes: u64) -> u64 {
     let buffer = match kind {
         Kind::Llm => LLM_BUFFER_MB,
         Kind::Asr => ASR_BUFFER_MB,
-        Kind::Embed | Kind::Rerank => EMBED_BUFFER_MB,
+        Kind::Embed | Kind::Rerank | Kind::Names => EMBED_BUFFER_MB,
     };
     file_bytes.div_ceil(MB) + buffer
 }
@@ -72,7 +72,7 @@ pub fn gaming(mode: &str, playing: &str) -> bool {
 }
 
 pub fn idle_of(kind: Kind, idle_s: u64) -> u64 {
-    if kind == Kind::Embed { idle_s * EMBED_IDLE_TIMES } else { idle_s }
+    if matches!(kind, Kind::Embed | Kind::Names) { idle_s * EMBED_IDLE_TIMES } else { idle_s }
 }
 
 pub fn due(running: &[Live], now: f64, idle_s: u64, paused: bool) -> Vec<Kind> {
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(due(&run, 200.0, 120, false), vec![Kind::Llm]);
         assert_eq!(due(&run, 1801.0, 120, false), vec![Kind::Llm, Kind::Embed]);
         assert_eq!(due(&run, 1.0, 120, true), vec![Kind::Llm, Kind::Embed]);
-        assert_eq!(start_mb(Kind::Embed, 639_150_592), 760);
+        assert_eq!(start_mb(Kind::Embed, 639_150_592), 760, "a file of the old size");
         let search = [live(Kind::Embed, 900, 0.0)];
         assert_eq!(budget(2000, &search, Kind::Rerank, 900), Budget::Fits);
         assert_eq!(budget(1500, &search, Kind::Rerank, 900), Budget::Refuse, "re-sorting never stops the search model");

@@ -52,7 +52,7 @@ static LISTING: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static NEXT_STEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?:[;\n]|&&|\|\|)\s*\S"));
-static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?(?:wisply|lighting)(?:\.exe)?\b")));
+static OWN: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:\S*[/\\])?wisply(?:\.exe)?\b")));
 /// Folded even when the agent asks for a part of it.
 static LOG_NAME: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?i){LOG}")));
 static SSH: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{SEGMENT}(?:timeout\s+\S+\s+)?ssh\s([^\n]*)")));
@@ -90,6 +90,12 @@ pub fn post() {
             let _ = out.flush();
             return;
         }
+        if let Some(no) = crate::rivals::hook(&root, event) {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(no.as_bytes());
+            let _ = out.flush();
+            return;
+        }
         let ours = crate::pyramid::event(&root, event);
         if let Some(out) = ours.as_ref().filter(|o| o.wins()) {
             let mut out_lock = io::stdout().lock();
@@ -106,7 +112,7 @@ pub fn post() {
             .or_else(|| crate::goalbrake::hint(&root, event))
             .or_else(|| crate::brief::ask(&root, event));
         let text = joined(text, ours.map(|o| o.render()));
-        let text = crate::webmark::stop(&root, event).or(text);
+        let text = crate::webmark::stop(&root, event).or_else(|| crate::testhint::stop(&root, event)).or(text);
         if let Some(text) = crate::waits::with(&root, event, text) {
             let mut out = io::stdout().lock();
             let _ = out.write_all(text.as_bytes());
@@ -117,6 +123,7 @@ pub fn post() {
     if let Ok(event) = &parsed {
         crate::pyramid::note(&root, event);
         crate::webmark::note(&root, event);
+        crate::testhint::note(&root, event);
     }
     if let Ok(event) = &parsed
         && crate::progress::note(&root, event)
@@ -127,7 +134,9 @@ pub fn post() {
     if editing && let Ok(event) = &parsed {
         crate::reads::forget(&paths.state, event);
     }
+    let test = || parsed.as_ref().ok().and_then(|event| crate::testhint::touched(&root, event));
     if editing && let Some(text) = wisply_think::after_edit(&root, &input) {
+        let text = with_line(Some(text).filter(|t| !t.is_empty()), test()).unwrap_or_default();
         let mut out = io::stdout().lock();
         let _ = out.write_all(text.as_bytes());
         let _ = out.flush();
@@ -136,9 +145,10 @@ pub fn post() {
     if paths.state.join("off").exists() {
         return;
     }
+    let test = test();
     let event = parsed.map_err(|e| format!("hook input is not JSON ({e})"));
     let (reply, kept, entry) = run_event(event, &paths, started, BUDGET);
-    if let Some(text) = reply {
+    if let Some(text) = with_line(reply, test) {
         let mut out = io::stdout().lock();
         let _ = out.write_all(text.as_bytes());
         let _ = out.flush();
@@ -149,6 +159,21 @@ pub fn post() {
     if kept {
         tidy(&paths);
     }
+}
+
+/// The answer after a tool with one more line for the AI.
+fn with_line(answer: Option<String>, line: Option<String>) -> Option<String> {
+    let Some(line) = line else { return answer };
+    let mut full = match answer.as_deref().map(serde_json::from_str::<Value>) {
+        Some(Ok(full)) if full.is_object() => full,
+        Some(_) => return answer,
+        None => json!({}),
+    };
+    let out = &mut full["hookSpecificOutput"];
+    let said = out["additionalContext"].as_str().map_or_else(|| line.clone(), |text| format!("{text}\n\n{line}"));
+    out["hookEventName"] = json!("PostToolUse");
+    out["additionalContext"] = json!(said);
+    Some(full.to_string())
 }
 
 /// Two hook texts in one answer: JSON keeps its shape and takes the other as more context.

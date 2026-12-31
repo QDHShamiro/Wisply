@@ -14,7 +14,7 @@ Start with one line naming the size; the user can override it with "quick" or "f
 | large | a new system, a rebuild, a new tool | all, the full interview, a written plan outside the repo |
 
 ## Steps
-1. **Understand, cheapest first.** `wisply pyramid "<goal>"` (notes, known answers, examples), `wisply recall "<words>"`, from the project folder `wisply code "<what it does>"`, then only the files it names. Language and build from Cargo.toml, package.json, pom.xml or pyproject.
+1. **Understand, cheapest first.** `wisply pyramid "<goal>"` (notes, known answers, examples), `wisply recall "<words, also in English>"`, from the project folder `wisply code "<what it does>"`, then only the files it names. Language and build from Cargo.toml, package.json, pom.xml or pyproject.
 2. **Research only what is missing.** A video link: `wisply watch <url> "question"`. A new or unknown API: `wisply research "question"`. Name the sources in one line.
 3. **Ways.** 2 to 3 real ones, judged in this order: speed and load (CPU, memory, I/O) → what comes out → look → effort and upkeep → fits the project. A clear winner is taken with one sentence why; a close call becomes a question with a short code sketch per way. Pick the fast way now: never "rewrite it in a faster language later".
 4. **Ask.** Follow the `grill-me` skill of this plugin, with these rules first:

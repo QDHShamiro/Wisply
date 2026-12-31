@@ -362,7 +362,7 @@ fn run_check(home: &Path, job: &mut Job, line: &str, flags: &Flags) -> Result<bo
 fn git(dir: &str, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }

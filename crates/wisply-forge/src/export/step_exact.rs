@@ -778,8 +778,22 @@ fn prisms(b: &Body, p: &Place, along: Option<P>) -> Option<(Frame, Vec<Prism>)> 
         }
         Prim::Ext { shape, h } => {
             let f = p.frame(0, 1);
-            if !fits(&f) || !crate::region::simple(shape, 72, false) {
+            if !fits(&f) {
                 return None;
+            }
+            if !crate::region::simple(shape, 72, false) {
+                let loops = crate::region::exact_loops(shape, b.seg.unwrap_or(72) as usize, false)?;
+                let at = |q: &[f32; 2]| [mm(q[0]) * s[0], mm(q[1]) * s[1]];
+                let ring = |l: &Vec<[f32; 2]>| lines(&l.iter().map(at).collect::<Vec<_>>());
+                let outer = |l: &&Vec<[f32; 2]>| crate::scene::signed_area(l) > 0.0;
+                let mut out: Vec<Prism> = loops.iter().filter(outer).map(|l| one(ring(l), mm(*h) * s[2])).collect();
+                for l in loops.iter().filter(|l| !outer(l)) {
+                    let owner = loops.iter().filter(outer).position(|o| point_in_poly(l[0], o));
+                    if let Some(o) = owner.and_then(|k| out.get_mut(k)) {
+                        o.holes.push(turned(ring(l), false));
+                    }
+                }
+                return Some((f, out));
             }
             let round = shape.items.iter().any(|i| matches!(i.item, Item2::Circle { .. } | Item2::Rounded { .. }));
             if round && b.seg.is_some_and(|n| n <= PRISM_SEG) {
@@ -851,6 +865,23 @@ fn profile(b: &Body) -> Option<Loop> {
     })
 }
 
+/// Arcs as short lines, for a profile that is squashed: an ellipse has no surface of its own here.
+/// The poles and the widest place stay where they are.
+fn flat_arcs(l: Loop) -> Loop {
+    let mut out = Loop::new();
+    for g in l {
+        match g {
+            Seg::Arc(c, r, a, d) => {
+                let n = (d.abs() / (PI / 32.0) - 1e-6).ceil().max(2.0) as usize;
+                let p: Vec<Q> = (0..=n).map(|i| on(c, r, a + d * i as f64 / n as f64)).collect();
+                out.extend(p.windows(2).map(|w| Seg::Line(w[0], w[1])));
+            }
+            g => out.push(g),
+        }
+    }
+    out
+}
+
 /// Does a copy of `cut` reach into this copy of `b`? (bounding boxes)
 fn touches(b: &Body, c: &Xf, cut: &Body, k: &Xf) -> bool {
     let (p, q) = (b.prim.local_bounds().transform(c), cut.prim.local_bounds().transform(k));
@@ -919,14 +950,20 @@ pub fn body(part: &Part, i: usize, unit: f32, shift: V3, mat: usize) -> Option<V
         }
         let l = profile(b)?;
         let torus = matches!(b.prim, Prim::Torus { .. });
-        let arcs = l.iter().any(|g| !matches!(g, Seg::Line(..)));
-        let (r, h) = if torus { (0, 2) } else { (0, 1) };
-        if !p.even(0, if torus { 1 } else { 2 }) || (arcs && !p.even(r, h)) {
+        // a torus stands in the XY plane: its axis is the local Z; a ball turns around any axis
+        let ball = matches!(b.prim, Prim::Sphere { .. });
+        let (f, r, h) = if torus || (ball && !p.even(0, 2) && p.even(0, 1)) {
+            (p.frame(0, 1), 0, 2)
+        } else if ball && !p.even(0, 2) && p.even(1, 2) {
+            (Frame { o: p.o, x: p.ax[1], y: cross(p.ax[0], p.ax[1]), z: p.ax[0] }, 1, 0)
+        } else {
+            (p.about_y(), 0, 1)
+        };
+        if !p.even(r, 3 - r - h) || (torus && !p.even(r, h)) {
             return None;
         }
-        // a torus stands in the XY plane: its axis is the local Z
-        let f = if torus { p.frame(0, 1) } else { p.about_y() };
         let k = [p.s[r], p.s[h]];
+        let l = if p.even(r, h) { l } else { flat_arcs(l) };
         let l: Loop = l
             .iter()
             .map(|g| match g {

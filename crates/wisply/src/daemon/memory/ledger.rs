@@ -193,10 +193,11 @@ fn earlier(path: &Path, at: u64) -> String {
     String::new()
 }
 
-/// A ledger from the end of the transcript alone, for a session nobody followed so far.
-pub(super) fn fresh(path: &Path) -> Option<(Ledger, Condensed)> {
+/// A ledger from the end of the transcript alone, for a session nobody followed so far. Looks further back only when the
+/// end is `worth` it.
+pub(super) fn fresh(path: &Path, worth: impl FnOnce(&Condensed) -> bool) -> Option<(Ledger, Condensed)> {
     let at = tail_offset(path).unwrap_or(0);
-    let tail = condense(path, at, Some(TAIL_CHARS)).ok()?;
+    let tail = condense(path, at, Some(TAIL_CHARS)).ok().filter(worth)?;
     let mut ledger = Ledger::default();
     ledger.asked(&typed_in(path, 0, at.min(HEAD_BYTES)).map(|found| found.0).unwrap_or_default());
     if !tail.text.lines().any(|line| line.starts_with(USER)) {
@@ -256,7 +257,7 @@ pub(super) fn advance(home: &Path, sid: &str, path: &Path, crons: Option<Vec<Str
             known.read_on(path, size);
             Some(known)
         }
-        None => fresh(path).map(|found| found.0),
+        None => fresh(path, |_| true).map(|found| found.0),
     };
     let Some(mut ledger) = read else { return Ledger::default() };
     if let Some(crons) = crons {

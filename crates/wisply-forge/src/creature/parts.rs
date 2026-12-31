@@ -154,7 +154,7 @@ pub fn eyes(s: &mut Sculpt, head: &Frame, u: f32, v: f32, r: f32, pupil: Pupil, 
         let c = at - gaze * (0.55 * r);
         s.shell("eyes", ellipsoid(c, fwd * r, up * r, gaze * r, 10, 8), Paint::Eye, Some(bone));
         let (pw, ph) = match pupil {
-            Pupil::Slit => (0.16, 0.66),
+            Pupil::Slit => (0.16, 0.7),
             Pupil::Round => (0.42, 0.42),
             Pupil::Bar => (0.66, 0.3),
         };
@@ -165,6 +165,7 @@ pub fn eyes(s: &mut Sculpt, head: &Frame, u: f32, v: f32, r: f32, pupil: Pupil, 
             let pts: Vec<V3> = (0..=5)
                 .map(|i| {
                     let a = (from + (to - from) * i as f32 / 5.0).to_radians();
+                    // a lid drawn lower has to stand further out, or the ball shows through it
                     let bulge = 0.32 + 0.3 * a.sin().abs();
                     c + fwd * (1.08 * r * a.cos()) + up * (0.98 * r * a.sin()) + gaze * (bulge * r)
                 })
@@ -174,6 +175,104 @@ pub fn eyes(s: &mut Sculpt, head: &Frame, u: f32, v: f32, r: f32, pupil: Pupil, 
             }
         }
     }
+}
+
+/// How the eyes of a hunter with fur sit: see [`almond_eyes`].
+pub struct Almond {
+    /// where the eye sits: 0 = on the side of the head, larger = further round to the front
+    ahead: f32,
+    /// sideways share of the gaze (0 = straight ahead)
+    side: f32,
+    /// how deep the ball lies under the skin, in eyeball radii
+    deep: f32,
+    /// half opening: towards the corners, up, down (tangents)
+    open: [f32; 3],
+    /// the outer corner stands higher by this angle
+    tilt: f32,
+    /// half width and half height of the pupil (tangents)
+    pupil: [f32; 2],
+}
+
+pub const DOG_EYE: Almond =
+    Almond { ahead: 0.55, side: 0.95, deep: 0.8, open: [1.05, 0.72, 0.6], tilt: 0.16, pupil: [0.4, 0.4] };
+pub const CAT_EYE: Almond =
+    Almond { ahead: 1.15, side: 0.58, deep: 0.66, open: [1.25, 0.95, 0.72], tilt: 0.2, pupil: [0.24, 0.62] };
+
+/// Eyes behind real lids: a smooth mound with a small opening in the skin, the ball behind it and
+/// a dark rim as its own ring over the edge. The skin mesh is too coarse to carry a lid itself.
+pub fn almond_eyes(s: &mut Sculpt, head: &Frame, [u, v]: [f32; 2], r: f32, pupil: Pupil, bone: usize, e: &Almond) {
+    for sx in [1.0f32, -1.0] {
+        let out = (v3(sx, 0.0, 0.0) + head.f * e.ahead).norm();
+        let Some(at) = s.hit(head.p(u, v, 0.0), out, head.len * 2.0) else { continue };
+        let c = at - out * (e.deep * r);
+        let gaze = v3(sx * e.side, 0.0, 1.0).norm();
+        // towards the nose, with the outer corner lifted
+        let nose = v3(-sx * gaze.z, 0.0, sx * gaze.x).norm();
+        let (sin, cos) = e.tilt.sin_cos();
+        let (nose, up) = (nose * cos - v3(0.0, 1.0, 0.0) * sin, v3(0.0, 1.0, 0.0) * cos + nose * sin);
+        s.l.add.push(Prim::oval(c, gaze, v3(1.22 * r, 1.12 * r, 1.12 * r), 0.55 * r, bone, Tag::Head).turned(up));
+        let [wide, high, low] = e.open;
+        let gap = v3(0.7 * wide * r, 0.41 * (high + low) * r, 0.8 * r);
+        let mid = c + gaze * r + up * (0.3 * (high - low) * r);
+        s.cut(Prim::oval(mid, gaze, gap, 0.08 * r, bone, Tag::Socket).turned(up));
+        s.shell("eyes", ellipsoid(c, nose * r, up * r, gaze * r, 12, 8), Paint::Eye, Some(bone));
+        // a place over the ball: `x` to the nose, `y` up (tangents), `far` from the centre in radii
+        let over = |x: f32, y: f32, far: f32| c + (gaze + nose * x + up * y).norm() * (far * r);
+        let [pw, ph] = if pupil == Pupil::Round { [e.pupil[1]; 2] } else { e.pupil };
+        s.shell("pupils", dome(&over, pw, ph), Paint::Pupil, Some(bone));
+        s.shell("lids", rim(&over, e.open), Paint::Rim, Some(bone));
+    }
+}
+
+/// A thin lens on the ball: an outline of half width `w` and half height `h`.
+fn dome(over: &dyn Fn(f32, f32, f32) -> V3, w: f32, h: f32) -> Mesh {
+    const N: u32 = 14;
+    let mut m = Mesh::default();
+    for (part, far) in [(1.0f32, 0.98f32), (0.94, 1.006), (0.5, 1.014)] {
+        for i in 0..N {
+            let a = i as f32 / N as f32 * 2.0 * PI;
+            m.pos.push(over(w * part * a.cos(), h * part * a.sin(), far));
+        }
+    }
+    m.pos.push(over(0.0, 0.0, 1.016));
+    m.pos.push(over(0.0, 0.0, 0.96));
+    for i in 0..N {
+        let j = (i + 1) % N;
+        for row in [0, N] {
+            m.idx.extend_from_slice(&[row + i, row + j, row + N + j, row + i, row + N + j, row + N + i]);
+        }
+        m.idx.extend_from_slice(&[2 * N + i, 2 * N + j, 3 * N, j, i, 3 * N + 1]);
+    }
+    orient(&mut m);
+    normals(&mut m);
+    m
+}
+
+/// The rim of both lids: a closed ring around an almond, rounded towards the ball and running out
+/// under the skin.
+fn rim(over: &dyn Fn(f32, f32, f32) -> V3, [wide, high, low]: [f32; 3]) -> Mesh {
+    const N: u32 = 18;
+    let rows = [(0.03f32, 0.97f32), (0.0, 1.08), (0.1, 1.145), (0.26, 1.135), (0.5, 1.0), (0.4, 0.93)];
+    let mut m = Mesh::default();
+    for (more, far) in rows {
+        for i in 0..N {
+            let (y, x) = (i as f32 / N as f32 * 2.0 * PI).sin_cos();
+            let h = if y > 0.0 { high } else { low };
+            // the edge: pointed at both corners
+            let (ex, ey) = (wide * x, h * y * y.abs().powf(0.35));
+            m.pos.push(over(ex + more * x, ey + more * y, far));
+        }
+    }
+    let k = rows.len() as u32;
+    for row in 0..k {
+        for i in 0..N {
+            let (j, a, b) = ((i + 1) % N, row * N, (row + 1) % k * N);
+            m.idx.extend_from_slice(&[a + i, a + j, b + j, a + i, b + j, b + i]);
+        }
+    }
+    orient(&mut m);
+    normals(&mut m);
+    m
 }
 
 /// A nostril where the ray from `from` along `dir` leaves the head: a low swelling with a

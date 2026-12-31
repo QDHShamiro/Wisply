@@ -93,8 +93,10 @@ pub enum Prim {
 }
 
 /// A read mesh; compared by identity (two `mesh` lines of the same file share nothing).
+/// The second mesh is the same thing with less detail, for far away (see [`crate::far`]). Buildings
+/// always have one, which may be the first mesh again.
 #[derive(Clone, Debug)]
-pub struct MeshData(pub Arc<crate::mesh::Raw>);
+pub struct MeshData(pub Arc<crate::mesh::Raw>, pub Option<Arc<crate::mesh::Raw>>);
 
 impl PartialEq for MeshData {
     fn eq(&self, o: &Self) -> bool {

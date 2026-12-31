@@ -65,6 +65,7 @@ const RIGHTS_PARTS: &[&str] = &[
     "sudoers",
     "chmod 777",
     "chmod -r 777",
+    "codemode_allow",
 ];
 const SECRET_WORDS: &[&str] = &["scp", "sftp", "ftp", "rsync", "ssh", "gh", "rclone", "gsutil", "aws", "az", "gcloud"];
 const SECRET_FLAGS: &[&str] = &[

@@ -4,6 +4,7 @@ pub use go::talk_lang;
 pub fn phone_ask(home: &std::path::Path, question: &str) {
     agents::note_ask(home, question);
 }
+mod aside;
 mod brain;
 mod channels;
 mod check;
@@ -187,6 +188,7 @@ pub struct Req {
     pub sid: String,
     pub cut: usize,
     pub used: Option<Vec<String>>,
+    step: bool,
     secret: Option<String>,
     cwd: String,
     id: String,
@@ -234,7 +236,7 @@ pub use media::{multipart, spoken, whisper_service};
 pub use memory::bench::run as memory_bench;
 #[cfg(windows)]
 pub use memory::chat::api_key;
-pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_project};
+pub use routines::{PRACTICE_ROUNDS, script_check, script_code, script_like, script_piece, script_project};
 pub(crate) use routines::{argv_of as step_argv, step_line, transient};
 pub use squeeze::{MAX_BYTES as SQUEEZE_MAX_BYTES, USAGE as SQUEEZE_USAGE};
 pub(crate) use system::help as help_for;
@@ -309,7 +311,9 @@ pub fn serve() -> ExitCode {
     crate::archive::start(d.home.clone(), || !game::running().is_empty());
     skillsync::start(d.home.clone());
     memory::smart::start(d.home.clone());
+    doctor::score::start(&d);
     start_update(&d);
+    aside::start(&d);
     let mut sessions = Some(sessions);
     let mut senders = Vec::with_capacity(LANES.len());
     for lane in LANES {
@@ -338,6 +342,12 @@ pub fn serve() -> ExitCode {
             Err(_) => thread::sleep(Duration::from_millis(20)),
         }
     }
+}
+
+fn leave() -> ! {
+    media::tools::end_helpers();
+    crate::scout::ready::end();
+    process::exit(0)
 }
 
 fn start_update(d: &Arc<Daemon>) {
@@ -412,6 +422,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
             sid: msg.sid,
             cut: 0,
             used: None,
+            step: msg.step,
             secret: msg.secret,
             cwd: msg.cwd,
             id: format!("{}.{}", d.pid, d.next_id.fetch_add(1, Ordering::Relaxed) + 1),
@@ -449,9 +460,7 @@ fn handle(d: &Daemon, link: Link, lanes: &[Sender<Work>]) {
     let _ = link.send(&bytes);
     drop(link);
     if res.stop {
-        media::tools::end_helpers();
-        crate::scout::ready::end();
-        process::exit(0);
+        leave();
     }
 }
 
@@ -473,6 +482,7 @@ fn decode(raw: &[u8]) -> Option<Msg> {
         cwd: text("cwd").unwrap_or_default(),
         sid: text("sid").unwrap_or_default(),
         secret: text("secret"),
+        step: false,
         argv,
     };
     Some(Msg::Cmd(msg, false))

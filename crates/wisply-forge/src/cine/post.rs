@@ -1,6 +1,6 @@
 //! What a camera adds: motion blur, depth of field, bloom and the film tone curve.
 
-use super::render::{Frame, Quality, disc, noise};
+use super::render::{Frame, Quality, noise, spin};
 use super::studio::curve;
 use crate::math::{V3, smoothstep, v3};
 use rayon::prelude::*;
@@ -109,10 +109,10 @@ pub fn depth_of_field(f: &mut Frame, focus: f32, blur: f32, q: &Quality) {
             if radius < 0.7 {
                 continue;
             }
-            let turn = noise(x, y);
+            let turned = spin(noise(x, y));
             let (mut sum, mut total) = (src[i] * 0.3, 0.3f32);
             for k in 0..q.dof {
-                let (a, b) = disc(k, q.dof, turn);
+                let (a, b) = turned.disc(k, q.dof);
                 let sx = (x as f32 + 0.5 + a * radius).clamp(0.0, w as f32 - 1.0) as usize;
                 let sy = (y as f32 + 0.5 + b * radius).clamp(0.0, h as f32 - 1.0) as usize;
                 let j = sy * w + sx;

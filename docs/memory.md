@@ -35,8 +35,9 @@ vault/
 - **`open obsidian://open?vault=V&file=Note`** starts Obsidian through Wisply when you want to look at a note yourself.
 - **Session coach.** Once a session has been quiet for 10 minutes, Wisply reads its transcript (Claude Code, Codex)
   and keeps up to 3 hints for that project: the same file read three times, the same error twice, code edited and never
-  built or tested, huge tool outputs. The next session of any AI in that project starts with them. `config coach off`
-  turns it off.
+  built or tested, huge tool outputs. The next session of any AI in that project starts with them. It is also told
+  what to do instead of up to three of the most frequent mistakes of the last 7 days in all projects. `config coach off`
+  turns both off.
 - **`todo tidy`** lists to-dos whose date has passed or that sat untouched for 14 days, grouped by project, so one
   answer per project settles the whole group. It never closes anything on its own: `todo tidy --done 3,7` or
   `--drop 4` does that, `todo undo 4` takes it back, and `--keep 5` marks a to-do as still wanted for 14 more days.
@@ -134,6 +135,18 @@ the working folder (project kind, files, test command), so the first calls are n
 (`wisply config short_answers off`). A helper it starts (a subagent) hears the scout line too, and the one about several
 steps in one call. `wisply tokens` counts the answers and estimates the round trips saved.
 
+What a request names is looked up before the AI starts, so that it often answers at once. A name from the code brings
+every line that holds it, a long log its telling lines, a table (CSV, TSV, a JSON list) its fields with their values, and
+a question about a short source file its text. A request that names nothing of that gets up to nine places from the code
+map that fit it (file, line, name). Everything comes once per session, and again only when it changed. The search has 0.4
+seconds and uses no AI. Names and places need a project: the folder the session runs in, or the one its last `wisply code`
+or `wisply scout` looked at. Values of fields named like a password or a mail address are left out. Requests about
+anything else get nothing (`wisply config code_hint off`).
+
+When your AI reads or changes a file, it hears once which test belongs to it: the one with its name, next to it or in a
+folder for tests. When it wants to finish and that test did not run since the last edit, it is sent back once, at most three times
+in a session. Wisply does not run the test itself, your permissions decide (`wisply config test_hint off`).
+
 Measured: in 14 days of real Claude Code sessions, look-up bursts were 38% of the spend, about 5.6 trips each. On 98
 questions about code (30 hard ones about Wisply, 24 about ripgrep, 44 that were never used to improve scout) a right
 place was in the answer 94 times: 29 of 30, 23 of 24 and 42 of 44. That took 6.6 s (median, nine of ten under 17 s) and
@@ -152,7 +165,8 @@ Projects, notes (editor with wikilinks and backlinks), to-dos, search, what each
 and code, and the **Blind** page where you pick between two versions in `wisply think`. Each note shows where it came
 from (session, AI, project, files, the model that learned it) and which sessions got it. **Headroom** shows the tokens
 saved by squeezing tool output per day, tool and action; **Live** shows what is being learned right now; **Learned**
-lists the skills with runs, time and tokens saved; **News** shows what Anthropic, OpenAI and Google brought out.
+lists the skills with runs, time and tokens saved; **News** shows what Anthropic, OpenAI and Google brought out,
+and in the tab "Wisply" what each version of Wisply brought.
 On Windows **Agents** also runs your sessions: [Agent board and phone](phone.md#sessions-in-the-window).
 
 The graph comes in six designs: Black hole, Galaxy, Plain, Blue hole, Ember and Aurora. Switch them right in the graph,
@@ -165,7 +179,13 @@ wisply graph new Lava from=Ember colors=#ff3b1f,#ffb347 background=#120503 glow=
 wisply graph use Galaxy
 ```
 
-The Intelligence page answers whether your AI works better with Wisply. It counts the errors, the repeated errors, the
-tokens per step and the looks into the memory in your own chats and makes one score per week: 100 is your first measured
-week, higher is better. "Start comparison" gives Claude Haiku eight small tasks, each once with and once without Wisply,
-and shows both results. The comparison uses a little of your Claude plan; the weekly score costs nothing.
+The Intelligence page answers whether your AI works better with Wisply. "Start comparison" gives Claude Haiku eight small
+tasks, each once with and once without Wisply. The computer checks the answers, and the page adds up all comparisons: tasks
+solved, tokens and time, also where Wisply is slower. It uses a little of your Claude plan.
+
+The weekly score costs nothing. It counts three things in your own chats: mistakes, repeated mistakes and how often you
+had to stop your AI. 100 is your first measured week, higher is better. A mistake counts as repeated when the same one
+came in the seven days before. A red result without an error in it, such as a search without a hit, is no mistake, and
+neither is a step that the app held back to ask you first. A new model or harder work moves the score too, so only the
+comparison shows what Wisply itself does. Below the score stand the most frequent mistakes of the last 7 days, and next
+to it how much Wisply knows.

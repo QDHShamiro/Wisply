@@ -14,9 +14,15 @@ use super::vecs::Vecs;
 
 pub const VEC_DIM: usize = 256;
 const RRF_K: f64 = 60.0;
-/// How much of its vector points a search gives up when a word hit already covers the whole question: rare exact words
+// The note closest in meaning gets points (`Scale`). Points by place in the list, as before, say nothing about how close
+// a note is: of 1,936 written questions 83.5 % instead of 78.0 % had the right note in the first three.
+/// The share of these points a search gives up when a word hit already covers the whole question: rare exact words
 /// (names, flags, ids) are what the person means, and a small model does not know them.
-const WORDS_FIRST: f64 = 0.8;
+const WORDS_FIRST: f64 = 0.4;
+/// A note less close than this gets none of them.
+const NEAR_FROM: f64 = 0.5;
+/// When even the closest note is less close than this, it does not get all the points.
+const NEAR_FULL: f64 = 0.7;
 const POOL: usize = 60;
 const PROJECT_BOOST: f64 = 1.3;
 const USER_BOOST: f64 = 1.2;
@@ -25,18 +31,22 @@ const FRESH_BOOST: f64 = 0.5;
 const DATE_BOOST: f64 = 3.0;
 /// Days after the named day that still count: a session is often saved a day or two after it ran.
 const DAY_SPAN: i64 = 2;
-/// Vector hits checked for a standing rule.
-const RULE_TOP: usize = 1;
 const HALF_LIFE_S: f64 = 45.0 * 86_400.0;
 const FOLD_POOL: usize = 3;
 pub(crate) const BUSY: Duration = Duration::from_secs(15);
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 const TITLE_CHARS: usize = 200;
 const WAL_KEEP: i64 = 8 << 20;
+/// Up to this size the file is mapped into memory instead of read page by page. Its own cache is so small beside it that
+/// the same pages were read over and over: 300 small questions took 165,619 reads and 0.9 s, mapped none and 0.2 s.
+const MAPPED: i64 = 256 << 20;
 pub(crate) const TASK_CHARS: usize = 300;
 const FILE_SOURCES: &[&str] = &["vault", "claude", "files"];
 const SCHEMA: &str = "
 create table if not exists vecs(id integer primary key, v blob);
+create index if not exists vecs_ids on vecs(id);
+create table if not exists vec_moves(id integer primary key, n integer);
+create index if not exists vec_moves_n on vec_moves(n);
 create table if not exists notes(id integer primary key, project text, kind text, title text, body text,
   files text default '', source text, session text default '', created real, updated real, hits integer default 0,
   origin text default '');
@@ -62,14 +72,21 @@ create table if not exists sessions(id text primary key, project text, cwd text,
   rejected text default '');
 create index if not exists sessions_project on sessions(project, last);
 create index if not exists sessions_last on sessions(last);
+create index if not exists sessions_open on sessions(last) where status = 'open';
 create table if not exists todos(id integer primary key, project text, list text default '', task text,
   status text default 'todo', note text default '', created real, updated real, origin text default '');
 create index if not exists todos_project on todos(project, status);
 create table if not exists meta(k text primary key, v text);
-create trigger if not exists vecs_ai after insert on vecs begin
-  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1; end;
-create trigger if not exists vecs_ad after delete on vecs begin
-  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1; end;
+drop trigger if exists vecs_ai;
+drop trigger if exists vecs_ad;
+create trigger if not exists vecs_put after insert on vecs begin
+  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1;
+  insert into vec_moves(id, n) select new.id, cast(v as integer) from meta where k = 'vec_changes'
+    on conflict(id) do update set n = excluded.n; end;
+create trigger if not exists vecs_gone after delete on vecs begin
+  insert into meta(k, v) values ('vec_changes', '1') on conflict(k) do update set v = v + 1;
+  insert into vec_moves(id, n) select old.id, cast(v as integer) from meta where k = 'vec_changes'
+    on conflict(id) do update set n = excluded.n; end;
 create table if not exists lessons(sig text primary key, cmd text, target text, kind text, fix text,
   ups integer default 1, downs integer default 0, created real, updated real);
 create table if not exists uses(note integer, session text, how text, n integer default 1, t real,
@@ -211,6 +228,7 @@ fn prepare(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "synchronous", "normal")?;
     // After a checkpoint the log file shrinks back to this size instead of keeping its largest size.
     db.pragma_update(None, "journal_size_limit", WAL_KEEP)?;
+    db.pragma_update(None, "mmap_size", MAPPED)?;
     db.execute_batch(SCHEMA)?;
     for sql in MIGRATE {
         match db.execute(sql, []) {
@@ -336,6 +354,22 @@ impl Store {
         tx.commit()
     }
 
+    /// Saves the numbers of notes that still say what was read and tells how many did. One that changed or went in the
+    /// meantime gets none: old numbers would stay with the new words until the next change.
+    pub fn save_read(&mut self, read: &[(i64, String)], vecs: &[Vec<f32>]) -> rusqlite::Result<usize> {
+        let tx = self.db.transaction()?;
+        let mut saved = 0;
+        for ((id, text), v) in read.iter().zip(vecs) {
+            saved += tx.execute(
+                "insert or replace into vecs(id, v) select id, ?2 from notes \
+                 where id = ?1 and coalesce(title, '') || char(10) || coalesce(body, '') = ?3",
+                params![id, halves(v), text],
+            )?;
+        }
+        tx.commit()?;
+        Ok(saved)
+    }
+
     /// Goes up with every change of a vector, also by another program on this database.
     pub(crate) fn vec_changes(&self) -> rusqlite::Result<i64> {
         Ok(self.meta("vec_changes")?.and_then(|n| n.parse().ok()).unwrap_or(0))
@@ -392,17 +426,6 @@ impl Store {
         Ok(ids.iter().filter_map(|id| notes.remove(id)).collect())
     }
 
-    fn ids_of_kind(&self, ids: &[i64], kind: &str) -> rusqlite::Result<HashSet<i64>> {
-        let mut out = HashSet::new();
-        let mut stmt = self.db.prepare_cached("select kind from notes where id = ?1")?;
-        for id in ids {
-            if stmt.query_row([id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().as_deref() == Some(kind) {
-                out.insert(*id);
-            }
-        }
-        Ok(out)
-    }
-
     fn notes_by_id(&self, ids: &[i64]) -> rusqlite::Result<HashMap<i64, Note>> {
         if ids.is_empty() {
             return Ok(HashMap::new());
@@ -421,17 +444,18 @@ impl Store {
     fn vector_hits(
         &mut self,
         q: &[f32],
-        min_sim: f32,
+        (min_sim, lift): (f32, f32),
         only: Option<&HashSet<i64>>,
     ) -> rusqlite::Result<Vec<(f32, i64)>> {
         let now = self.vec_changes()?;
         if self.vecs.read().unwrap_or_else(PoisonError::into_inner).at() != Some(now) {
             let mut vecs = self.vecs.write().unwrap_or_else(PoisonError::into_inner);
             if vecs.at() != Some(now) {
-                vecs.load(&self.db, now)?;
+                vecs.catch_up(&self.db, now)?;
             }
         }
         let mut all = self.vecs.read().unwrap_or_else(PoisonError::into_inner).nearest(q, POOL, only);
+        all.iter_mut().for_each(|(sim, _)| *sim += lift);
         all.retain(|(sim, _)| *sim >= min_sim);
         Ok(all)
     }
@@ -505,22 +529,23 @@ impl Store {
             }
         }
         if let Some(q) = vec.filter(|q| q.len() == VEC_DIM) {
-            let covered = cands.values().filter_map(|c| c.lex.as_ref().map(|h| h.cover)).fold(0.0, f64::max);
-            let share = 1.0 - WORDS_FIRST * covered;
-            let hits = self.vector_hits(q, min_sim, only)?;
-            // A standing rule that is the closest note by meaning keeps its full vector share: word hits from old
-            // logs that name the same server or tool must not bury the rule that says how to treat it.
-            let top: Vec<i64> = hits.iter().take(RULE_TOP).map(|h| h.1).collect();
-            let rules = self.ids_of_kind(&top, "rule")?;
-            // A word hit whose meaning is at noise level gets no vector points: its place in the pool says nothing.
-            for (rank, (sim, id)) in hits.into_iter().enumerate() {
-                let word_hit = cands.contains_key(&id);
-                let c = cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None });
-                let part = if rules.contains(&id) { 1.0 } else { share };
-                if !word_hit || super::rank::semantic(Some(sim)) > 0.0 || rules.contains(&id) {
-                    c.score += part / (RRF_K + rank as f64 + 1.0);
+            let scale = super::rank::scale(self.read_by()?.as_deref());
+            for (sim, id) in self.vector_hits(q, (min_sim, scale.lift), only)? {
+                cands.entry(id).or_insert(Cand { score: 0.0, sim: None, lex: None }).sim = Some(sim);
+            }
+            let far: HashSet<i64> = cands.iter().filter(|(_, c)| c.sim.is_none()).map(|(id, _)| *id).collect();
+            for (sim, id) in self.vecs.read().unwrap_or_else(PoisonError::into_inner).nearest(q, far.len(), Some(&far))
+            {
+                if let Some(c) = cands.get_mut(&id) {
+                    c.sim = Some(sim + scale.lift);
                 }
-                c.sim = Some(sim);
+            }
+            let covered = cands.values().filter_map(|c| c.lex.as_ref().map(|h| h.cover)).fold(0.0, f64::max);
+            let points = scale.points * (1.0 - WORDS_FIRST * covered);
+            let full = cands.values().filter_map(|c| c.sim).map(f64::from).fold(NEAR_FULL, f64::max);
+            for c in cands.values_mut() {
+                let near = c.sim.map_or(0.0, |s| ((f64::from(s) - NEAR_FROM) / (full - NEAR_FROM)).clamp(0.0, 1.0));
+                c.score += points * near / (RRF_K + 1.0);
             }
         }
         let days = super::rank::dates(query);
@@ -562,7 +587,10 @@ impl Store {
             };
             ranked.push((*id, s, c.sim, cover));
         }
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // Notes too far away have no points at all: then the closer one comes first, and the order is always the same.
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1).then(b.2.unwrap_or(0.0).total_cmp(&a.2.unwrap_or(0.0))).then(b.0.cmp(&a.0))
+        });
         ranked.truncate(limit * FOLD_POOL * 2);
         self.settle(&mut ranked, all)?;
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1));

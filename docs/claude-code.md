@@ -2,11 +2,12 @@
 
 [Back to the front page](../README.md)
 
-## Compact earlier, keep the thread
+## Compact at the right point, keep the thread
 
-Long sessions get expensive because every request re-reads the whole context. `wisply lean` shows from your own
-transcripts how many requests ran above 200k and 400k tokens and what an earlier compact would have saved
-(`wisply doctor ai claude` repeats it). To try one:
+Long sessions get expensive because every request re-reads the whole context. Compacting too often costs as well: after
+every summary Claude reads much of the code again. `wisply lean` replays your own transcripts with other windows, counts
+both and names the window that is cheaper, or one that costs the same and needs fewer summaries (`wisply doctor score`
+and `wisply doctor ai claude` repeat it). To try one:
 
 ```
 wisply config compact 250k      # same as: wisply setup --compact 250k
@@ -14,7 +15,10 @@ wisply config compact off       # back to Claude Code's own window
 ```
 
 This writes `autoCompactWindow` into `~/.claude/settings.json` (100k to 1M, nothing else is touched) and says if an
-environment variable or a per-model setting would override it. It is off until you set it.
+environment variable or a per-model setting would override it.
+
+If nothing sets a window, setup starts with 250k, and the daily check moves it once your own chats show a better one. A
+window you chose only changes after your yes. `wisply lean undo compact` takes it back, and then it stays that way.
 
 Whatever the window, Wisply keeps notes on each session without any model: after every answer a hook reads what is
 new in the transcript. Before each compact (`PreCompact`) they become a short handoff (goal, your later requests, your
@@ -37,7 +41,7 @@ all of it again, which costs many times a normal step. When you type into such a
 at API list prices (for a model without a known price: from 100k tokens on), Wisply holds that one message back once,
 says what it would cost and that `/clear` is cheaper. Send it again and it goes through. Scheduled tasks, `/loop`,
 background sessions, headless runs and bare commands are never held back. `wisply config coldcache off` turns it off.
-The status line shows the same number: `$0.08/step` while the cache is warm, `cold $1.58` once it expired.
+The status line shows the same number: `$0.03/step` while the cache is warm, `cold $1.26` once it expired.
 
 ### Waits that keep the cache
 
@@ -108,7 +112,8 @@ wisply lean report           # after a week: start load and cost per request, be
   `Explore`, `general-purpose` and your own helpers stay.
 - **memory**: Claude Code explains its own note files in every request, about 890 tokens, also when there is no note.
   While no project has one and Wisply's memory is on, `autoMemoryEnabled` goes off.
-- **effort**: shows the effort your sessions really ran with, per model, and caps Sonnet at medium.
+- **effort**: shows the effort your sessions really ran with, per model. When a setting is above what our test of 8 coding
+  tasks needed, it proposes low for Opus and medium for Sonnet; a Haiku below medium goes up to medium.
 - **compact**: replays your sessions with other compact windows and only proposes one that is cheaper.
 - **cache**: writing into the one-hour cache costs 2 times the input price, into the five-minute cache 1.25 times; a
   longer pause then writes the context again. It replays your own pauses and proposes `promptCacheTtl: 5m` only when

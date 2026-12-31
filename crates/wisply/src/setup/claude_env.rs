@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-const KEYS: [(&str, &str); 2] = [("WISPLY_BIN", "WISPLY_CLIENT"), ("LIGHTING_BIN", "LIGHTING_CLIENT")];
+const KEYS: [(&str, &str); 1] = [("WISPLY_BIN", "WISPLY_CLIENT")];
 /// Python on Windows prints in the old code page when its output goes to a program: the first emoji or arrow ends the
 /// script. A value the user has set stays.
 const PYTHON: (&str, &str) = ("PYTHONIOENCODING", "utf-8");

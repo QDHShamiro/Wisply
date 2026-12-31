@@ -4,4 +4,4 @@
 {"id": "pump", "class": "stale", "project": "garden", "query": "pump controller port", "good": [5], "old": [4]}
 {"id": "seeds", "class": "time", "project": "garden", "query": "when were the seeds ordered", "good": [6]}
 {"id": "tower", "class": "none", "project": "garden", "query": "how tall is the lighthouse"}
-{"id": "bees", "class": "fact", "cross": true, "split": "hold", "project": "garden", "query": "Wo steht der Bienenstock", "good": [7]}
+{"id": "bees", "class": "fact", "cross": true, "split": "hold", "project": "garden", "query": "Wo wohnen die Bienen", "good": [7]}

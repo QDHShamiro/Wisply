@@ -30,6 +30,8 @@ struct Wave {
 /// across the stream for a river.
 pub struct Waves {
     waves: Vec<Wave>,
+    /// length of the longest wave
+    len: f32,
     /// waves only for the light, too small for the mesh
     ripples: Vec<Wave>,
     period: f32,
@@ -65,10 +67,10 @@ impl Waves {
             .enumerate()
             .map(|(i, s)| make(i as u32, w.len * s, w.wave * s / sum, if river { 1.4 } else { 2.2 }))
             .collect();
-        let ripples = [0.13f32, 0.091, 0.067, 0.043]
+        let ripples = [0.17f32, 0.13, 0.101, 0.079, 0.061, 0.047, 0.036]
             .iter()
             .enumerate()
-            .map(|(i, s)| make(20 + i as u32, w.len * s, w.wave * s * 0.45, TAU))
+            .map(|(i, s)| make(20 + i as u32, w.len * s, w.wave * s * 0.34, TAU))
             .collect();
         let mut path = Vec::new();
         let mut at = 0.0;
@@ -78,7 +80,7 @@ impl Waves {
             }
             path.push((*p, at));
         }
-        Waves { waves, ripples, period, path, offset: V3::ZERO }
+        Waves { waves, ripples, len: w.len, period, path, offset: V3::ZERO }
     }
 
     /// The nearest place of the stream: metres along, metres across, direction.
@@ -130,8 +132,12 @@ impl Waves {
         };
         let (mut h, mut du, mut dv) = Self::sum(&self.waves, u, v, turn);
         if fine {
-            let r = Self::sum(&self.ripples, u, v, turn);
-            (h, du, dv) = (h + r.0, du + r.1, dv + r.2);
+            // straight ripples across each other look woven: they are bent, and gusts leave calm patches
+            let soft = |cell: f32, seed: u32| foam_noise(x, z, 0.0, self.len * cell, seed);
+            let (bu, bv) = ((soft(0.45, 71) - 0.5) * self.len * 0.4, (soft(0.45, 72) - 0.5) * self.len * 0.4);
+            let gust = 0.25 + 1.5 * smoothstep(0.25, 0.8, soft(2.6, 73));
+            let r = Self::sum(&self.ripples, u + bu, v + bv, turn);
+            (h, du, dv) = (h + r.0 * gust, du + r.1 * gust, dv + r.2 * gust);
         }
         match frame {
             Some((tx, tz)) => (h, du * tx - dv * tz, du * tz + dv * tx),
@@ -182,24 +188,7 @@ pub fn pool_mesh(w: &Water) -> (Vec<V3>, Vec<[u32; 3]>) {
 
 /// The points of a river, smoothed.
 pub fn smooth_path(points: &[V3]) -> Vec<V3> {
-    let n = points.len();
-    if n < 2 {
-        return points.to_vec();
-    }
-    let mut out = Vec::new();
-    for i in 0..n - 1 {
-        let p = |k: isize| points[k.clamp(0, n as isize - 1) as usize];
-        let i = i as isize;
-        let (a, b, c, d) = (p(i - 1), p(i), p(i + 1), p(i + 2));
-        for k in 0..6 {
-            let t = k as f32 / 6.0;
-            let (t2, t3) = (t * t, t * t * t);
-            let q = b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * t2 + (b * 3.0 - a - c * 3.0 + d) * t3;
-            out.push(q * 0.5);
-        }
-    }
-    out.push(points[n - 1]);
-    out
+    if points.len() < 2 { points.to_vec() } else { super::motion::through(points, false, 6) }
 }
 
 /// The surface of a river at second 0; `w.path` is already smooth.
@@ -296,6 +285,8 @@ pub struct Pass<'a> {
     pub water: &'a [Water],
     pub falls: &'a [Fall],
     pub waves: &'a [Waves],
+    /// height of the flat bed of each water
+    pub beds: &'a [Option<f32>],
     pub t: f32,
     pub total: f32,
 }
@@ -483,7 +474,9 @@ fn surface_colour(
     let mut foam = 0.0f32;
     let fleck = foam_noise(at.x, at.z, phase, (water.foam * 1.6).max(0.08), water.seed);
     // in a shallow pool the bed is everywhere near the surface and must not count as a shore
-    let on_bed = w.ground.is_some_and(|floor| at.y - vertical < floor + 0.004);
+    // (far away the seen depth is off by more than a centimetre: the lower third of the water counts as bed)
+    let bed = p.beds.get(wi).copied().flatten().map_or(f32::MIN, |b| b + ((at.y - b) * 0.35).max(0.012));
+    let on_bed = at.y - vertical < w.ground.map_or(f32::MIN, |floor| floor + 0.004).max(bed);
     let shore = water.foam * 1.6;
     if water.foam > 0.0 && vertical < shore && !on_bed {
         let edge = 1.0 - smoothstep(shore * 0.15, shore, vertical);

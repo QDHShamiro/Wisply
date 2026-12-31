@@ -3,6 +3,7 @@
 //! result stays in linear light with depth and motion for the effects that follow.
 
 use super::geo::{Geo, Kind, Pose};
+use super::indoor;
 use super::raster::{Buffer, Cam, NONE, Tri2, project};
 use super::studio::Rig;
 use super::water::mirrored;
@@ -41,9 +42,11 @@ pub struct World<'a> {
     /// height of the floor drawn where the scene brings none
     pub ground: Option<f32>,
     pub quality: Quality,
+    pub indoor: indoor::Indoor<'a>,
 }
 
 /// A picture in linear light.
+#[derive(Clone)]
 pub struct Frame {
     pub w: usize,
     pub h: usize,
@@ -60,14 +63,45 @@ pub fn noise(x: usize, y: usize) -> f32 {
     (52.982_918 * v.fract()).fract()
 }
 
-/// Point `i` of `n` spread evenly over a disc of radius 1, turned by `turn` (0..1).
-pub fn disc(i: usize, n: usize, turn: f32) -> (f32, f32) {
-    let r = ((i as f32 + 0.5) / n as f32).sqrt();
-    let a = i as f32 * 2.399_963 + turn * std::f32::consts::TAU;
-    (r * a.cos(), r * a.sin())
+/// Points spread evenly over a disc of radius 1, turned by `turn` (0..1). The angles of the
+/// spiral are worked out once, so a turned disc costs one sine and cosine, not one per point.
+#[derive(Clone, Copy)]
+pub struct Spin {
+    s: f32,
+    c: f32,
+    spiral: &'static [(f32, f32)],
+}
+
+const SPIRAL: usize = 64;
+
+pub fn spin(turn: f32) -> Spin {
+    static TABLE: std::sync::LazyLock<[(f32, f32); SPIRAL]> =
+        std::sync::LazyLock::new(|| std::array::from_fn(|i| (i as f32 * 2.399_963).sin_cos()));
+    let (s, c) = (turn * std::f32::consts::TAU).sin_cos();
+    Spin { s, c, spiral: &*TABLE }
+}
+
+impl Spin {
+    /// Point `i` of `n` (at most `SPIRAL`).
+    pub fn disc(&self, i: usize, n: usize) -> (f32, f32) {
+        let r = ((i as f32 + 0.5) / n as f32).sqrt();
+        let (s, c) = self.spiral[i % SPIRAL];
+        (r * (c * self.c - s * self.s), r * (s * self.c + c * self.s))
+    }
 }
 
 // ---------------------------------------------------------------- shadows
+
+/// Is this point of a screen triangle there, or cut out of its material?
+fn solid_at(w: &World, t: &Tri2, x: f32, y: f32) -> bool {
+    let m = &w.mats[w.geo.mat[t.src as usize] as usize];
+    if !m.cutout() {
+        return true;
+    }
+    let b = t.source(x, y);
+    let uv = w.geo.tri[t.src as usize].map(|i| w.geo.uv[i as usize]);
+    !m.hole([0, 1].map(|c| b[0] * uv[0][c] + b[1] * uv[1][c] + b[2] * uv[2][c]))
+}
 
 /// Depth seen from the sun.
 pub struct Shadow {
@@ -125,14 +159,24 @@ impl Shadow {
                 Tri2 { x: c.map(|c| c.x), y: c.map(|c| c.y), iz: c.map(|c| c.z), src: i as u32, bc: [[0.0; 2]; 3] }
             })
             .collect();
-        let map = Buffer::fill(&tris, n, n);
+        // a shadow map is seen without perspective: the screen weights are the weights
+        let map = Buffer::fill_cut(&tris, n, n, |t, x, y| {
+            let m = &w.mats[w.geo.mat[t.src as usize] as usize];
+            if !m.cutout() {
+                return true;
+            }
+            let Some(wt) = t.weights(x, y) else { return true };
+            let uv = w.geo.tri[t.src as usize].map(|i| w.geo.uv[i as usize]);
+            !m.hole([0, 1].map(|c| wt[0] * uv[0][c] + wt[1] * uv[1][c] + wt[2] * uv[2][c]))
+        });
         Shadow { right, up, sun, u0, v0, scale, map, pcf: w.quality.pcf, top: None }
     }
 
     /// What the two shadowing lights see of a point.
     pub fn both(&self, p: V3, n: V3, turn: f32) -> [f32; 2] {
-        let key = self.lit(p, n, turn);
-        [key, self.top.as_ref().map_or(key, |t| t.lit(p, n, turn))]
+        let turned = spin(turn);
+        let key = self.lit_by(p, n, turned);
+        [key, self.top.as_ref().map_or(key, |t| t.lit_by(p, n, turned))]
     }
 
     fn texel(&self, x: f32, y: f32) -> f32 {
@@ -149,6 +193,10 @@ impl Shadow {
     }
 
     pub fn lit(&self, p: V3, n: V3, turn: f32) -> f32 {
+        self.lit_by(p, n, spin(turn))
+    }
+
+    fn lit_by(&self, p: V3, n: V3, turned: Spin) -> f32 {
         let texel = 1.0 / self.scale;
         let n = if n.dot(self.sun) < 0.0 { n * -1.0 } else { n };
         let q = p + n * (texel * 1.5);
@@ -161,7 +209,7 @@ impl Shadow {
         let search = (0.12 * self.scale).clamp(2.0, 14.0);
         let (mut sum, mut hits) = (0.0, 0);
         for i in 0..8 {
-            let (a, b) = disc(i, 8, turn);
+            let (a, b) = turned.disc(i, 8);
             let h = self.texel(x + a * search, y + b * search);
             if h > d {
                 sum += h;
@@ -175,7 +223,7 @@ impl Shadow {
         let soft = (gap * 0.012 * self.scale).clamp(0.9, 18.0);
         let free = (0..self.pcf)
             .filter(|&i| {
-                let (a, b) = disc(i, self.pcf, turn);
+                let (a, b) = turned.disc(i, self.pcf);
                 self.texel(x + a * soft, y + b * soft) <= d
             })
             .count();
@@ -187,10 +235,17 @@ impl Shadow {
 
 /// A point of a scene triangle.
 pub struct Hit {
+    /// weights of the three corners
+    pub w: [f32; 3],
     pub p: V3,
     pub n: V3,
     pub uv: [f32; 2],
     pub tan: [f32; 4],
+}
+
+fn point(geo: &Geo, pose: &Pose, src: u32, w: [f32; 3]) -> V3 {
+    let t = geo.tri[src as usize].map(|i| i as usize);
+    pose.pos[t[0]] * w[0] + pose.pos[t[1]] * w[1] + pose.pos[t[2]] * w[2]
 }
 
 pub fn hit(geo: &Geo, pose: &Pose, src: u32, w: [f32; 3]) -> Hit {
@@ -200,7 +255,7 @@ pub fn hit(geo: &Geo, pose: &Pose, src: u32, w: [f32; 3]) -> Hit {
     let uv = [0, 1].map(|c| geo.uv[t[0]][c] * w[0] + geo.uv[t[1]][c] * w[1] + geo.uv[t[2]][c] * w[2]);
     let mut tan = [0, 1, 2, 3].map(|c| geo.tan[t[0]][c] * w[0] + geo.tan[t[1]][c] * w[1] + geo.tan[t[2]][c] * w[2]);
     tan[3] = if tan[3] < 0.0 { -1.0 } else { 1.0 };
-    Hit { p: mix(&pose.pos), n: if n.len() > 1e-9 { n.norm() } else { v3(0.0, 1.0, 0.0) }, uv, tan }
+    Hit { w, p: mix(&pose.pos), n: if n.len() > 1e-9 { n.norm() } else { v3(0.0, 1.0, 0.0) }, uv, tan }
 }
 
 /// Colour of a surface point seen from `eye`. `lod`: mip level of its texture.
@@ -226,12 +281,33 @@ pub fn light(w: &World, src: u32, h: &Hit, eye: V3, sh: [f32; 2], ao: f32, lod: 
         return (c, s.alpha);
     }
     let [sh, _] = sh;
-    let lt = Light { key: 3.0, expo: 1.0, env: Some(w.env) };
+    // light filters through a crown: a leaf inside it is never wholly in the dark
+    let (lit, sh, ao) = if leafy { (sh, sh.max(0.25), 0.4 + 0.6 * ao) } else { (sh, sh, ao) };
+    // not on glass: a lit pane reads as milk
+    let room = m.preset.is_none_or(|p| p.kind != crate::material::Kind::Glass);
+    let room = if room { w.indoor.at(h.p, h.n, eye, Some((src, h.w))) } else { None };
+    // in a room the walls also keep the sky's light out of corners and from under things
+    let ao = room.map_or(ao, |r| ao * r.open);
+    let lt = Light { key: 3.0, expo: 1.0, env: Some(w.env), sky: false };
     let mut c = shade(&s, h.p, v, w.sun, sh, ao, lt);
+    let n = if h.n.dot(v) < 0.0 { h.n * -1.0 } else { h.n };
+    if !s.baked && w.env.rig.is_none() && w.sun_col.max_elem() > 0.0 {
+        // the sides away from the sun are as open as in the stills: more sky, and the light
+        // the sunlit ground throws back, most of it from below and the side
+        let up = v3(0.0, 1.0, 0.0);
+        let ground = (w.sun_col * w.sun.y.max(0.0) + w.env.ambient(up)) * 0.25;
+        let fill = w.env.ambient(n) + ground * (0.6 - 0.4 * n.y);
+        // below one: nothing here knows that a street shuts out part of the sky
+        c += (s.albedo * (1.0 - s.metal)).mul(fill) * (s.ao * ao * 0.7);
+    }
     if (m.double_sided || leafy) && m.base[3] >= 0.999 {
-        // leaves and blades let the sun through
-        let n = if h.n.dot(v) < 0.0 { h.n * -1.0 } else { h.n };
-        c += s.albedo.mul(w.sun_col) * ((-n.dot(w.sun)).max(0.0) * sh * 0.55);
+        // leaves and blades let the sun through; a leaf against the light turns yellow-green,
+        // but not one that something else keeps the sun from, like ivy before a wall
+        let through = if leafy { v3(1.15, 1.3, 0.4) } else { V3::splat(0.55) };
+        c += s.albedo.mul(through).mul(w.sun_col) * ((-n.dot(w.sun)).max(0.0) * lit);
+    }
+    if let Some(room) = room {
+        c += (s.albedo * (1.0 - s.metal)).mul(room.arriving) * s.ao.max(0.25);
     }
     (c, s.alpha)
 }
@@ -295,18 +371,24 @@ struct Front {
     z: f32,
 }
 
-/// Mip level: texels of the texture per sample of the picture.
-fn lod(w: &World, t: &Tri2, src: u32, ss: usize) -> f32 {
-    let mi = w.geo.mat[src as usize] as usize;
-    let Some(Some(_)) = w.texs.get(mi) else { return 0.0 };
-    let size = w.mats[mi].image.as_ref().map_or(512.0, |i| i.size as f32);
-    let uv = w.geo.tri[src as usize].map(|i| w.geo.uv[i as usize]);
-    let at =
-        |k: usize| [0, 1].map(|c| uv[0][c] + t.bc[k][0] * (uv[1][c] - uv[0][c]) + t.bc[k][1] * (uv[2][c] - uv[0][c]));
-    let (a, b, c) = (at(0), at(1), at(2));
-    let texels = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * size * size;
-    let px = ((t.x[1] - t.x[0]) * (t.y[2] - t.y[0]) - (t.y[1] - t.y[0]) * (t.x[2] - t.x[0])).abs();
-    (0.5 * (texels / (px / (ss * ss) as f32).max(1e-6)).log2()).clamp(0.0, 12.0)
+/// Mip level at one sample: how far the texture moves from this pixel to the next ones. Per triangle it
+/// would be one level for a whole street, washed out in front and glittering far away.
+fn lod(w: &World, t: &Tri2, at: (f32, f32), ss: usize, turn: f32) -> f32 {
+    let mi = w.geo.mat[t.src as usize] as usize;
+    let Some(Some(tex)) = w.texs.get(mi) else { return 0.0 };
+    let uv = w.geo.tri[t.src as usize].map(|i| w.geo.uv[i as usize]);
+    let look = |x: f32, y: f32| {
+        let b = t.source(x, y);
+        [0, 1].map(|c| b[0] * uv[0][c] + b[1] * uv[1][c] + b[2] * uv[2][c])
+    };
+    let (here, step) = (look(at.0, at.1), ss as f32);
+    let size = tex.size() as f32;
+    let far = |q: [f32; 2]| (q[0] - here[0]).hypot(q[1] - here[1]) * size;
+    let (a, b) = (far(look(at.0 + step, at.1)), far(look(at.0, at.1 + step)));
+    // seen flat, a pixel covers a long thin strip: half its length keeps it calm and still sharp
+    let texels = a.min(b).max(a.max(b) * 0.5);
+    // the noise hides the line where one level ends and the next begins
+    (texels.max(1e-6).log2() + (turn - 0.5) * 0.8).clamp(0.0, 12.0)
 }
 
 /// Darkening of creases and contacts from the front depths.
@@ -316,23 +398,50 @@ fn occlusion(q: Quality, cam: &Cam, f: &[Front], width: usize, height: usize) ->
         cam.eye + r * (z / r.dot(cam.fwd))
     };
     const REACH: f32 = 0.6;
+    const TURNS: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
     let taps = q.ao;
     let mut raw = vec![1.0f32; width * height];
     if taps == 0 {
         return raw;
     }
+    // where every pixel is in space, worked out once for all who look at it
+    let place: Vec<V3> = (0..width * height)
+        .into_par_iter()
+        .map(|i| if f[i].z.is_finite() { rays(i % width, i / width, f[i].z) } else { V3::ZERO })
+        .collect();
+    // two samples close enough in depth to belong to the same surface
+    let near = |a: f32, z: f32| (a - z).abs() < 0.03 * z + 0.05;
+    // the finer qualities ask every second pixel of a surface only: the smoothing below fills
+    // the others from their neighbours. A thin thing without such neighbours asks for itself.
+    let skip = |x: usize, y: usize, z: f32| {
+        let is = |xx: usize, yy: usize| usize::from(near(f[yy * width + xx].z, z));
+        q.ss > 1
+            && (x + y) % 2 == 1
+            && x > 0
+            && y > 0
+            && x + 1 < width
+            && y + 1 < height
+            && is(x - 1, y) + is(x + 1, y) + is(x, y - 1) + is(x, y + 1) >= 2
+    };
     raw.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
         for (x, out) in row.iter_mut().enumerate() {
             let c = f[y * width + x];
             if !c.z.is_finite() {
                 continue;
             }
-            let p = rays(x, y, c.z);
+            if skip(x, y, c.z) {
+                *out = f32::NAN;
+                continue;
+            }
+            let p = place[y * width + x];
             let radius = (REACH / (c.z * cam.th) * height as f32 * 0.5).clamp(3.0, height as f32 * 0.08);
-            let turn = noise(x, y);
+            // the smoothing takes in 4 by 4 pixels: those have to look in evenly spread directions,
+            // all of them and also every second one, or waves run over the walls
+            let k = TURNS[y % 4][x % 4];
+            let turned = spin((k % 8) as f32 / 8.0 + (k / 8) as f32 / 16.0);
             let mut occ = 0.0;
             for i in 0..taps {
-                let (a, b) = disc(i, taps, turn);
+                let (a, b) = turned.disc(i, taps);
                 let (sx, sy) = (x as f32 + a * radius, y as f32 + b * radius);
                 if sx < 0.0 || sy < 0.0 || sx >= width as f32 || sy >= height as f32 {
                     continue;
@@ -342,7 +451,7 @@ fn occlusion(q: Quality, cam: &Cam, f: &[Front], width: usize, height: usize) ->
                 if !q.z.is_finite() {
                     continue;
                 }
-                let d = rays(sx, sy, q.z) - p;
+                let d = place[sy * width + sx] - p;
                 let l = d.len();
                 if l > 1e-5 && l < REACH * 2.0 {
                     occ += (d.dot(c.n) / l - 0.1).max(0.0) * (1.0 - l / (REACH * 2.0));
@@ -362,8 +471,9 @@ fn occlusion(q: Quality, cam: &Cam, f: &[Front], width: usize, height: usize) ->
             let (mut s, mut n) = (0.0, 0.0);
             for yy in y.saturating_sub(2)..(y + 2).min(height) {
                 for xx in x.saturating_sub(2)..(x + 2).min(width) {
-                    if (f[yy * width + xx].z - z).abs() < 0.03 * z + 0.05 {
-                        s += raw[yy * width + xx];
+                    let v = raw[yy * width + xx];
+                    if near(f[yy * width + xx].z, z) && !v.is_nan() {
+                        s += v;
                         n += 1.0;
                     }
                 }
@@ -401,7 +511,9 @@ struct Gloss {
 }
 
 impl Gloss {
-    fn new(f: Frame, cam: &Cam, floor: f32) -> Gloss {
+    fn new(f: Frame, cam: &Cam, floor: f32, reach: f32) -> Gloss {
+        // higher than this the floor is equally blurred, so the sky does not count as more
+        let cap = reach / 2.2;
         let (w, h) = (f.w, f.h);
         let m = mirrored(cam, floor);
         let px: Vec<(V3, f32)> = (0..w * h)
@@ -410,15 +522,15 @@ impl Gloss {
                 let z = f.z[i];
                 let height = if z.is_finite() {
                     let rd = m.ray((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, w as f32, h as f32);
-                    (m.eye.y + rd.y * z / rd.dot(m.fwd) - floor).max(0.0)
+                    (m.eye.y + rd.y * z / rd.dot(m.fwd) - floor).clamp(0.0, cap)
                 } else {
-                    1e3
+                    cap
                 };
                 (f.rgb[i], height)
             })
             .collect();
         let mut levels = vec![(w, h, px)];
-        while levels.len() < 6 {
+        while levels.len() < 5 {
             let (lw, lh, px) = &levels[levels.len() - 1];
             if *lw <= 4 || *lh <= 4 {
                 break;
@@ -451,23 +563,27 @@ impl Gloss {
         let (tx, ty) = (x - x0 as f32, y - y0 as f32);
         let p = |x: usize, y: usize| px[y * w + x];
         let c = p(x0, y0).0.lerp(p(x1, y0).0, tx).lerp(p(x0, y1).0.lerp(p(x1, y1).0, tx), ty);
-        (c, p(x0, y0).1.min(p(x1, y1).1))
+        let up = |x: usize, y: usize| p(x, y).1;
+        let near = |y: usize| up(x0, y) + (up(x1, y) - up(x0, y)) * tx;
+        (c, near(y0) + (near(y1) - near(y0)) * ty)
     }
 
     /// The reflection at picture place (`u`, `v`), blurrier the higher the thing above the floor.
     fn look(&self, u: f32, v: f32, reach: f32, turn: f32) -> V3 {
-        let top = self.levels.len() - 1;
+        // levels are counted from half the picture size; the first kept one is level 1
+        let top = self.levels.len();
         // the lowest thing nearby decides how sharp the floor is here
-        let near = self.at(top.min(3), u, v).1.min(self.at(0, u, v).1);
+        let near = self.at((top - 1).min(2), u, v).1.min(self.at(0, u, v).1);
         let spread = (near / reach * 2.2).clamp(0.0, 1.0);
         // between two levels, or the steps show as square blocks in the floor
         let level = (spread * top as f32 * 0.8 + 1.0).min(top as f32);
+        let turned = spin(turn);
         let ring = |level: usize| {
-            let step = (1usize << level) as f32 * 0.8;
+            let step = (1usize << level) as f32 * 0.4;
             let mut c = V3::ZERO;
             for i in 0..8 {
-                let (a, b) = disc(i, 8, turn);
-                c += self.at(level, u + a * step / self.w as f32, v + b * step / self.h as f32).0;
+                let (a, b) = turned.disc(i, 8);
+                c += self.at(level - 1, u + a * step / self.w as f32, v + b * step / self.h as f32).0;
             }
             c * 0.125
         };
@@ -546,14 +662,16 @@ pub fn solid(
     width: usize,
     height: usize,
 ) -> Frame {
-    // the polished floor of the studio shows the scene a second time, at half size
+    // the polished floor of the studio shows the scene a second time: it is never sharper than
+    // a quarter of the size, seen at two samples a side
     let gloss = match (&w.env.rig, w.ground) {
         (Some(_), Some(floor)) if cam.eye.y > floor => {
             let m = mirrored(cam, floor);
             let mut q = w.quality;
-            (q.ss, q.ao) = (1, 0);
-            let (gw, gh) = ((width / 2).max(8), (height / 2).max(8));
-            Some(Gloss::new(solid_above(w, q, &m, pose, sh, floor, gw, gh), cam, floor))
+            (q.ss, q.ao) = (2, 0);
+            let (gw, gh) = ((width / 4).max(8), (height / 4).max(8));
+            let seen = solid_above(w, q, &m, pose, sh, floor, gw, gh);
+            Some(Gloss::new(seen, cam, floor, (w.bounds.max.y - floor).max(0.2)))
         }
         _ => None,
     };
@@ -588,13 +706,15 @@ fn render(
     above: Option<f32>,
     gloss: Option<&Gloss>,
 ) -> Frame {
+    let lap = lapper(if above.is_some() { "mirror" } else { "main" });
     let ss = q.ss;
     let (sw, sh_) = (width * ss, height * ss);
     let view: Vec<V3> = pose.pos.par_iter().map(|p| cam.view(*p)).collect();
     let tris = screen_tris(w.geo, cam, &view, sw as f32, sh_ as f32, |i, k| {
         k == Kind::Solid && above.is_none_or(|l| w.geo.tri[i].iter().any(|&v| pose.pos[v as usize].y >= l))
     });
-    let buf = Buffer::fill(&tris, sw, sh_);
+    let buf = Buffer::fill_cut(&tris, sw, sh_, |t, x, y| solid_at(w, t, x, y));
+    lap("raster");
     // the sample of every pixel nearest to its middle that shows something
     let mut order: Vec<(usize, usize)> = (0..ss * ss).map(|i| (i % ss, i / ss)).collect();
     let mid = |p: &(usize, usize)| (2 * p.0 + 1).abs_diff(ss).pow(2) + (2 * p.1 + 1).abs_diff(ss).pow(2);
@@ -617,7 +737,7 @@ fn render(
                     let h = hit(w.geo, pose, t.src, bary);
                     let v = (cam.eye - h.p).norm();
                     row[x] = Front { n: if h.n.dot(v) < 0.0 { h.n * -1.0 } else { h.n }, z: 1.0 / iz };
-                    (h.p, hit(w.geo, before.1, t.src, bary).p)
+                    (h.p, point(w.geo, before.1, t.src, bary))
                 }
                 None => {
                     // the floor takes part in the depth so that occlusion and effects see it
@@ -641,7 +761,9 @@ fn render(
             }
         }
     });
+    lap("front");
     let ao = occlusion(q, cam, &front, width, height);
+    lap("ao");
     let mut rgb = vec![V3::ZERO; width * height];
     let mut depth = vec![f32::INFINITY; width * height];
     rgb.par_chunks_mut(width).zip(depth.par_chunks_mut(width)).enumerate().for_each(|(y, (row, zrow))| {
@@ -672,9 +794,10 @@ fn render(
             let mut z = front[k].z;
             for &(_, sx, sy, id, count) in &groups[..n] {
                 let t = &tris[id as usize];
-                let h = hit(w.geo, pose, t.src, t.source(sx as f32 + 0.5, sy as f32 + 0.5));
+                let at = (sx as f32 + 0.5, sy as f32 + 0.5);
+                let h = hit(w.geo, pose, t.src, t.source(at.0, at.1));
                 let shade_at = sh.both(h.p, h.n, turn);
-                c += light(w, t.src, &h, cam.eye, shade_at, ao[k], lod(w, t, t.src, ss)).0 * count as f32;
+                c += light(w, t.src, &h, cam.eye, shade_at, ao[k], lod(w, t, at, ss, turn)).0 * count as f32;
             }
             if empty > 0 {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -688,7 +811,19 @@ fn render(
             zrow[x] = z;
         }
     });
+    lap("shade");
     Frame { w: width, h: height, rgb, z: depth, vel }
+}
+
+/// Times of the passes on stderr when `FORGE_PROF` is set.
+pub(super) fn lapper(of: &'static str) -> impl Fn(&str) {
+    let on = std::env::var_os("FORGE_PROF").is_some();
+    let clock = std::cell::Cell::new(std::time::Instant::now());
+    move |what| {
+        if on {
+            eprintln!("    {of}.{what} {:?}", clock.replace(std::time::Instant::now()).elapsed());
+        }
+    }
 }
 
 /// Blend glass over the solid picture, far panes first.

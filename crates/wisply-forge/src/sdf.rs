@@ -11,7 +11,72 @@ use std::collections::BinaryHeap;
 /// 2D region: polygons with + / - and their winding.
 #[derive(Clone, Debug)]
 pub(crate) struct Region {
-    polys: Vec<(Op, Vec<[f32; 2]>, [f32; 4])>,
+    polys: Vec<(Op, Outline, [f32; 4])>,
+}
+
+/// A closed polygon; with [`Near`] a question about it looks at a few edges, not at all of them.
+#[derive(Clone, Debug)]
+struct Outline {
+    pts: Vec<[f32; 2]>,
+    near: Option<std::sync::Arc<Near>>,
+}
+
+/// Cells over an outline: which edges can be the nearest one from a cell, and per row of cells
+/// which edges a ray to the side can cross. Gives exactly the numbers of [`poly_dist`].
+#[derive(Debug)]
+struct Near {
+    lo: [f32; 2],
+    per: [f32; 2],
+    cells: Vec<Vec<[[f32; 2]; 2]>>,
+    rows: Vec<Vec<[[f32; 2]; 2]>>,
+}
+
+impl Near {
+    const N: usize = 32;
+
+    fn new(v: &[[f32; 2]], b: [f32; 4]) -> Near {
+        let n = Near::N;
+        let grow = (b[2] - b[0]).max(b[3] - b[1]) * 0.12;
+        let lo = [b[0] - grow, b[1] - grow];
+        let step = [(b[2] - b[0] + 2.0 * grow) / n as f32, (b[3] - b[1] + 2.0 * grow) / n as f32];
+        let edges: Vec<[[f32; 2]; 2]> = (0..v.len()).map(|i| [v[(i + v.len() - 1) % v.len()], v[i]]).collect();
+        // rounding must never lose an edge: everything is taken a little larger than it is
+        let slack = (step[0] + step[1]) * 0.01;
+        let rows = (0..n).map(|y| {
+            let (y0, y1) = (lo[1] + y as f32 * step[1] - slack, lo[1] + (y + 1) as f32 * step[1] + slack);
+            edges.iter().copied().filter(|[a, b]| a[1].min(b[1]) <= y1 && a[1].max(b[1]) >= y0).collect()
+        });
+        let half = step[0].hypot(step[1]) * 0.5 + slack;
+        let mut far = vec![0.0f32; edges.len()];
+        let cells = (0..n * n).map(|i| {
+            let c = [lo[0] + ((i % n) as f32 + 0.5) * step[0], lo[1] + ((i / n) as f32 + 0.5) * step[1]];
+            let mut best = f32::MAX;
+            for (f, e) in far.iter_mut().zip(&edges) {
+                *f = edge_dist2(e[0], e[1], c).sqrt();
+                best = best.min(*f);
+            }
+            edges.iter().zip(&far).filter(|(_, f)| **f <= best + 2.0 * half).map(|(e, _)| *e).collect()
+        });
+        Near { lo, per: [1.0 / step[0], 1.0 / step[1]], cells: cells.collect(), rows: rows.collect() }
+    }
+
+    fn dist(&self, p: [f32; 2]) -> Option<f32> {
+        let at = [(p[0] - self.lo[0]) * self.per[0], (p[1] - self.lo[1]) * self.per[1]];
+        let n = Near::N as f32;
+        if !(at[0] >= 0.0 && at[0] < n && at[1] >= 0.0 && at[1] < n) {
+            return None;
+        }
+        let (x, y) = (at[0] as usize, at[1] as usize);
+        let d = self.cells[y * Near::N + x].iter().fold(f32::MAX, |d, e| d.min(edge_dist2(e[0], e[1], p))).sqrt();
+        let inside = self.rows[y].iter().filter(|e| crosses(e[0], e[1], p)).count() % 2 == 1;
+        Some(if inside { -d } else { d })
+    }
+}
+
+impl Outline {
+    fn dist(&self, p: [f32; 2]) -> f32 {
+        self.near.as_ref().and_then(|n| n.dist(p)).unwrap_or_else(|| poly_dist(&self.pts, p))
+    }
 }
 
 impl Region {
@@ -25,10 +90,18 @@ impl Region {
                 for q in &p {
                     b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
                 }
-                (it.op, p, b)
+                (it.op, Outline { pts: p, near: None }, b)
             })
             .collect();
         Region { polys }
+    }
+    /// Prepare for many questions.
+    pub(crate) fn index(&mut self) {
+        for (_, o, b) in &mut self.polys {
+            if o.pts.len() >= 24 && b[2] > b[0] && b[3] > b[1] {
+                o.near = Some(Near::new(&o.pts, *b).into());
+            }
+        }
     }
     pub(crate) fn dist(&self, p: [f32; 2]) -> f32 {
         let mut d = f32::MAX;
@@ -42,7 +115,7 @@ impl Region {
                 Op::Sub if bd > 0.0 && -bd <= d => continue,
                 _ => {}
             }
-            let e = poly_dist(poly, p);
+            let e = poly.dist(p);
             d = match op {
                 Op::Add => {
                     if d == f32::MAX {
@@ -59,24 +132,32 @@ impl Region {
     }
 }
 
+/// Squared distance from `p` to the edge from `a` to `b`.
+#[inline(always)]
+fn edge_dist2(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let w = [p[0] - a[0], p[1] - a[1]];
+    let ee = e[0] * e[0] + e[1] * e[1];
+    let t = if ee > 0.0 { ((w[0] * e[0] + w[1] * e[1]) / ee).clamp(0.0, 1.0) } else { 0.0 };
+    let q = [w[0] - e[0] * t, w[1] - e[1] * t];
+    q[0] * q[0] + q[1] * q[1]
+}
+
+/// Does the ray from `p` along +x cross the edge?
+#[inline(always)]
+fn crosses(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> bool {
+    (b[1] > p[1]) != (a[1] > p[1]) && p[0] < (a[0] - b[0]) * (p[1] - b[1]) / (a[1] - b[1]) + b[0]
+}
+
 /// Signed distance to a simple polygon (negative inside).
 fn poly_dist(v: &[[f32; 2]], p: [f32; 2]) -> f32 {
-    let n = v.len();
     let mut d = f32::MAX;
     let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (a, b) = (v[j], v[i]);
-        let e = [b[0] - a[0], b[1] - a[1]];
-        let w = [p[0] - a[0], p[1] - a[1]];
-        let ee = e[0] * e[0] + e[1] * e[1];
-        let t = if ee > 0.0 { ((w[0] * e[0] + w[1] * e[1]) / ee).clamp(0.0, 1.0) } else { 0.0 };
-        let q = [w[0] - e[0] * t, w[1] - e[1] * t];
-        d = d.min(q[0] * q[0] + q[1] * q[1]);
-        if (b[1] > p[1]) != (a[1] > p[1]) && p[0] < (a[0] - b[0]) * (p[1] - b[1]) / (a[1] - b[1]) + b[0] {
-            inside = !inside;
-        }
-        j = i;
+    let mut a = v[v.len() - 1];
+    for &b in v {
+        d = d.min(edge_dist2(a, b, p));
+        inside ^= crosses(a, b, p);
+        a = b;
     }
     let d = d.sqrt();
     if inside { -d } else { d }
@@ -250,6 +331,15 @@ impl Field {
         Field { leaves, k: part.blend, bounds: bounds.grow(part.blend * 0.5) }
     }
 
+    /// Prepare outlines with many edges for many questions; the answers stay the same.
+    fn index(&mut self) {
+        for l in &mut self.leaves {
+            if let Shp::Ext(reg, ..) | Shp::Lathe(reg, _) = &mut l.shp {
+                reg.index();
+            }
+        }
+    }
+
     pub fn dist(&self, p: V3) -> f32 {
         let mut d = f32::MAX;
         for (i, l) in self.leaves.iter().enumerate() {
@@ -396,7 +486,8 @@ pub fn mesh_part(part: &Part) -> (Raw, Field) {
 /// Like `mesh_part`; `unit` is the longest side of the whole model. A small part in a big model
 /// may then be decimated to the model's tolerance instead of its own (fewer triangles, same look).
 pub fn mesh_part_in(part: &Part, unit: f32) -> (Raw, Field) {
-    let field = Field::from_part(part);
+    let mut field = Field::from_part(part);
+    field.index();
     let size = field.bounds.size();
     let feat = part_features(part);
     let h = cell_size(size, feat, part.detail);
@@ -1032,8 +1123,20 @@ pub fn decimate_locked(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
     decimate_core(raw, eps, locked)
 }
 
+/// Like [`decimate_locked`], but until only `target` triangles are left, in one go. Returns, for every
+/// output vertex, its index in the input.
+pub fn decimate_to(raw: &mut Raw, target: usize, locked: &[bool]) -> Vec<u32> {
+    collapse(raw, 0.05, locked, target, 5e-4)
+}
+
 /// Returns, for every output vertex, its index in the input.
 fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
+    collapse(raw, eps, locked, 0, 0.02)
+}
+
+/// Collapses edges, the cheapest first, while the surface moves by less than `eps` and more than `stop`
+/// triangles are left. `short`: how much the length of an edge counts besides its error.
+fn collapse(raw: &mut Raw, eps: f32, locked: &[bool], stop: usize, short: f64) -> Vec<u32> {
     let nv = raw.pos.len();
     if raw.tri.len() < 8 {
         return (0..nv as u32).collect();
@@ -1109,7 +1212,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
     let order = |e: f64, pos: &[V3], a: u32, b: u32| -> u32 {
         let l = (pos[a as usize] - pos[b as usize]).dot(pos[a as usize] - pos[b as usize]) as f64;
         // non-negative f32 bits sort like the numbers
-        ((e + l * 0.02) as f32).max(0.0).to_bits()
+        ((e + l * short) as f32).max(0.0).to_bits()
     };
     for t in &tris {
         for e in 0..3 {
@@ -1125,7 +1228,11 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
     }
     let mut seen = vec![0u32; nv];
     let mut tick = 0u32;
+    let mut left = tris.len();
     while let Some(c) = heap.pop() {
+        if left <= stop {
+            break;
+        }
         let (a, b) = (c.a, c.b);
         if stamp[a as usize] != c.sa || stamp[b as usize] != c.sb {
             continue;
@@ -1209,6 +1316,7 @@ fn decimate_core(raw: &mut Raw, eps: f32, locked: &[bool]) -> Vec<u32> {
         for &t in &shared {
             alive[t as usize] = false;
         }
+        left -= 2;
         let (au, bu) = (a as usize, b as usize);
         let mut n = 0;
         for i in 0..vn[au] as usize {
@@ -1320,6 +1428,29 @@ mod tests {
             line: 1,
             file: f,
         }
+    }
+
+    #[test]
+    fn the_index_of_an_outline_gives_the_same_distances() {
+        // a gear-like star, off its origin
+        let v: Vec<[f32; 2]> = (0..180)
+            .map(|i| {
+                let (a, r) = (i as f32 / 180.0 * std::f32::consts::TAU, if i % 6 < 3 { 0.018 } else { 0.0157 });
+                [0.04 + r * a.cos(), r * a.sin()]
+            })
+            .collect();
+        let near = Near::new(&v, [0.022, -0.018, 0.058, 0.018]);
+        let mut hit = 0;
+        for i in 0..40_000 {
+            let p = [0.016 + (i % 200) as f32 * 0.00024, -0.024 + (i / 200) as f32 * 0.00024];
+            if let Some(d) = near.dist(p) {
+                hit += 1;
+                assert_eq!(d.to_bits(), poly_dist(&v, p).to_bits(), "{p:?}");
+            }
+        }
+        assert!(hit > 25_000, "{hit}");
+        let few: usize = near.cells.iter().map(Vec::len).sum::<usize>() / near.cells.len();
+        assert!(few < 40, "{few} edges per cell");
     }
 
     #[test]

@@ -5,7 +5,8 @@
 
 use super::super::house::without;
 use super::geo::{Face, Kit};
-use super::{GLASS, PLINTH, Spec, Style, WALL};
+use super::{PLINTH, Spec, Style, WALL};
+use crate::math::v3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
@@ -35,9 +36,15 @@ fn balcony_bay(s: &Spec, bays: usize, bay: usize, floor: usize) -> bool {
     if !s.balcony || floor == 0 {
         return false;
     }
+    let mid = bay % 2 == bays / 2 % 2;
     match s.style {
-        Style::Town => bay % 2 == bays / 2 % 2,
-        _ => floor == 1 && bay == bays / 2,
+        Style::Town => match s.balconies % 3 {
+            0 => mid,
+            1 => !mid,
+            _ => floor == 1,
+        },
+        // always over the door, where nothing is in the way
+        _ => floor == 1 + s.balconies as usize % (s.floors - 1).max(1) && bay == bays / 2,
     }
 }
 
@@ -47,7 +54,7 @@ pub(super) fn plan(s: &Spec) -> Vec<Hole> {
     for side in 0..4 {
         let len = if side < 2 { s.w } else { s.d };
         let usable = len - 1.0;
-        let bays = ((usable / 2.1).floor() as usize).clamp(1, 24);
+        let bays = ((usable / s.bay).floor() as usize).clamp(1, 24);
         let pitch = usable / bays as f32;
         if pitch < 0.9 {
             continue;
@@ -71,9 +78,9 @@ pub(super) fn plan(s: &Spec) -> Vec<Hole> {
                     kind: Kind::Window,
                     u,
                     w: ww,
-                    y0: base + 0.9,
+                    y0: base + s.sill,
                     y1: top,
-                    shutters: s.style == Style::House && pitch >= 2.0 * ww + 0.3 - 1e-4,
+                    shutters: s.shutters && pitch >= 2.0 * ww + 0.3 - 1e-4,
                 };
                 match (side, floor) {
                     (0, 0) if bay == door_bay => {
@@ -169,12 +176,36 @@ pub(super) fn mouldings(k: &mut Kit, s: &Spec) {
         let f = s.face(side);
         let len = f.len();
         let n = (len / 0.2).floor().max(1.0) as usize;
-        for i in 0..n {
-            let u = -len / 2.0 + (i as f32 + 0.5) * len / n as f32;
-            f.cube(k, "trim", &s.trim, (u - 0.04, u + 0.04), (e - 0.279, e - 0.2), (-0.01, 0.075));
+        k.near(|k| {
+            for i in 0..n {
+                let u = -len / 2.0 + (i as f32 + 0.5) * len / n as f32;
+                f.cube(k, "trim", &s.trim, (u - 0.04, u + 0.04), (e - 0.279, e - 0.2), (-0.01, 0.075));
+            }
+        });
+    }
+    k.near(|k| quoins(k, s));
+    if s.inside {
+        k.far(|k| quoins(k, s));
+    } else {
+        k.far(|k| quoin_blocks(k, s));
+    }
+}
+
+/// The corner stones as one block round each corner; it reaches through the wall.
+fn quoin_blocks(k: &mut Kit, s: &Spec) {
+    if s.style == Style::Shop {
+        return;
+    }
+    let (w, d) = (s.w / 2.0, s.d / 2.0);
+    let rows = ((s.eaves() - 0.36 - PLINTH) / 0.32).floor() as usize;
+    for row in 0..rows {
+        let y = (PLINTH + row as f32 * 0.32 + 0.012, PLINTH + (row + 1) as f32 * 0.32 - 0.012);
+        let (a, b) = if row % 2 == 0 { (0.42, 0.26) } else { (0.26, 0.42) };
+        for (x, z) in [(-1.0f32, 1.0f32), (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let from = v3(x * (w + 0.024), y.0, z * (d + 0.024));
+            k.cube("quoins", &s.trim, from, v3(x * (w - a), y.1, z * (d - b)));
         }
     }
-    quoins(k, s);
 }
 
 fn quoins(k: &mut Kit, s: &Spec) {
@@ -225,11 +256,15 @@ fn behind(k: &mut Kit, s: &Spec, h: &Hole) {
     let folds = |k: &mut Kit, from: f32, to: f32, low: f32| {
         let n = ((to - from) / 0.05).round().max(1.0) as usize;
         let step = (to - from) / n as f32;
-        for i in 0..n {
-            let a = from + i as f32 * step;
-            let back = if i % 2 == 0 { 0.0 } else { 0.025 };
-            f.cube(k, part, mat, (a, a + step), (low, top), (-0.235 - back + 0.02, -0.215 - back + 0.02));
-        }
+        k.near(|k| {
+            for i in 0..n {
+                let a = from + i as f32 * step;
+                // one sheet in zigzag: each fold starts where the last one ends, or light shows between
+                let (from, to) = if i % 2 == 0 { (-0.215, -0.24) } else { (-0.24, -0.215) };
+                f.pleat(k, part, mat, (a, a + step), (low, top), (from, to));
+            }
+        });
+        k.far(|k| f.cube(k, part, mat, (from, to), (low, top), (-0.235, -0.215)));
     };
     match (k.rand(key, 4) * 6.0) as u32 {
         // drawn to both sides
@@ -243,10 +278,14 @@ fn behind(k: &mut Kit, s: &Spec, h: &Hole) {
         3 => {
             let low = h.y1 - (h.y1 - h.y0) * (0.35 + 0.65 * k.rand(key, 6));
             let n = ((top - low) / 0.07).floor().max(0.0) as usize;
-            for i in 0..n {
-                let y = top - (i + 1) as f32 * 0.07;
-                f.cube(k, "blinds", "#d8d6cf", (u0 + 0.065, u1 - 0.065), (y, y + 0.045), (-0.205, -0.188));
-            }
+            k.near(|k| {
+                for i in 0..n {
+                    let y = top - (i + 1) as f32 * 0.07;
+                    f.cube(k, "blinds", "#d8d6cf", (u0 + 0.065, u1 - 0.065), (y, y + 0.045), (-0.205, -0.188));
+                }
+            });
+            let y = (top - n as f32 * 0.07, top);
+            k.far(|k| f.cube(k, "blinds", "#d8d6cf", (u0 + 0.065, u1 - 0.065), y, (-0.205, -0.188)));
         }
         4 => {
             let low = h.y1 - (h.y1 - h.y0) * (0.25 + 0.4 * k.rand(key, 6));
@@ -309,7 +348,11 @@ fn grime(k: &mut Kit, s: &Spec, h: &Hole) {
             q(u + top, y, v),
             q(u - top, y, v),
         ];
-        k.block("grime", &s.grime, c);
+        if i < 2 {
+            k.block("grime", &s.grime, c);
+        } else {
+            k.near(|k| k.block("grime", &s.grime, c));
+        }
     }
 }
 
@@ -358,14 +401,21 @@ fn flower_box(k: &mut Kit, s: &Spec, h: &Hole) {
         1 => ("flowers_pink", "#d9698f rough=0.7"),
         _ => ("flowers_yellow", "#e2b83a rough=0.7"),
     };
+    k.far(|k| f.cube(k, "leaves", "#3f6b2c rough=0.8", (u0 + 0.02, u1 - 0.02), (y - 0.01, y + 0.045), (0.075, 0.235)));
     for i in 0..n * 3 {
         let t = i as u32;
         let u = u0 + 0.05 + (u1 - u0 - 0.1) * k.rand(key + t, 10);
         let v = 0.09 + 0.14 * k.rand(key + t, 11);
         let up = 0.01 + 0.09 * k.rand(key + t, 12);
-        k.blob("leaves", "#3f6b2c rough=0.8", f.p(u, y + up * 0.6, v), 0.03 + 0.025 * k.rand(key + t, 13));
+        let r = 0.03 + 0.025 * k.rand(key + t, 13);
+        k.near(|k| k.blob("leaves", "#3f6b2c rough=0.8", f.p(u, y + up * 0.6, v), r));
         if i % 2 == 0 {
-            k.blob(flower.0, flower.1, f.p(u + 0.02, y + up + 0.025, v + 0.01), 0.018);
+            let c = f.p(u + 0.02, y + up + 0.025, v + 0.01);
+            k.near(|k| k.blob(flower.0, flower.1, c, 0.018));
+            if i % 6 == 0 {
+                let r = v3(0.024, 0.024, 0.024);
+                k.far(|k| k.cube(flower.0, flower.1, c - r, c + r));
+            }
         }
     }
 }
@@ -390,7 +440,7 @@ fn sashes(k: &mut Kit, s: &Spec, h: &Hole) {
     } else {
         f.cube(k, fr, &s.frame, (u0 + 0.065, u1 - 0.065), (t - 0.02, t + 0.02), (-0.163, -0.117));
     }
-    f.cube(k, "glass", GLASS, (u0 + 0.05, u1 - 0.05), (h.y0 + 0.05, h.y1 - 0.05), (-0.146, -0.138));
+    f.cube(k, "glass", s.glass(), (u0 + 0.05, u1 - 0.05), (h.y0 + 0.05, h.y1 - 0.05), (-0.146, -0.138));
 }
 
 fn window(k: &mut Kit, s: &Spec, h: &Hole) {
@@ -400,7 +450,13 @@ fn window(k: &mut Kit, s: &Spec, h: &Hole) {
     grime(k, s, h);
     let key = (h.side * 1000 + h.floor * 40 + h.bay) as u32;
     if h.shutters {
-        shutters(k, s, h);
+        k.near(|k| shutters(k, s, h));
+        k.far(|k| {
+            let (f, w) = (s.face(h.side), h.w / 2.0);
+            for a in [h.u - 2.0 * w - 0.1, h.u + w + 0.1] {
+                f.cube(k, "shutters", &s.door, (a, a + w), (h.y0 + 0.02, h.y1 - 0.01), (0.012, 0.046));
+            }
+        });
     }
     if h.side == 0 && k.rand(key, 8) < if h.floor == 0 { 0.3 } else { 0.5 } {
         flower_box(k, s, h);
@@ -470,8 +526,11 @@ fn entrance(k: &mut Kit, s: &Spec, h: &Hole) {
     f.cube(k, "frames", &s.frame, (u0 + 0.07, u1 - 0.07), (h.y1 - 0.07, h.y1), (-0.215, -0.12));
     f.cube(k, "frames", &s.frame, (u0 + 0.07, u1 - 0.07), (leaf_top, leaf_top + 0.07), (-0.215, -0.115));
     f.cube(k, "frames", &s.frame, (h.u - 0.018, h.u + 0.018), (leaf_top + 0.07, h.y1 - 0.07), (-0.19, -0.14));
-    f.cube(k, "glass", GLASS, (u0 + 0.06, u1 - 0.06), (leaf_top + 0.06, h.y1 - 0.06), (-0.17, -0.162));
-    f.cube(k, "lit", "#ffc474 emit=1.5", (u0, u1), (leaf_top + 0.02, h.y1), (-WALL + 0.001, -WALL + 0.012));
+    f.cube(k, "glass", s.glass(), (u0 + 0.06, u1 - 0.06), (leaf_top + 0.06, h.y1 - 0.06), (-0.17, -0.162));
+    // with a hall behind it the fanlight shows what is outside, like any window
+    if !s.inside {
+        f.cube(k, "lit", "#ffc474 emit=1.5", (u0, u1), (leaf_top + 0.02, h.y1), (-WALL + 0.001, -WALL + 0.012));
+    }
     f.cube(k, "door", &s.door, (u0 + 0.072, u1 - 0.072), (h.y0 + 0.012, leaf_top - 0.004), (-0.21, -0.155));
     let half = (h.w - 0.144) / 2.0;
     for side in [-1.0f32, 1.0] {
@@ -553,14 +612,20 @@ fn balcony(k: &mut Kit, s: &Spec, h: &Hole) {
     let n = ((2.0 * half - 0.13) / 0.11).floor().max(1.0) as usize;
     for i in 1..n {
         let u = a + 0.065 + (2.0 * half - 0.13) * i as f32 / n as f32;
-        f.rod(k, "rail", "iron", [u, y + 0.109, 0.96], [u, y + rail + 0.001, 0.96], 0.011, 6);
-        k.blob("rail", "iron", f.p(u, y + 0.48, 0.96), 0.022);
+        k.near(|k| {
+            f.rod(k, "rail", "iron", [u, y + 0.109, 0.96], [u, y + rail + 0.001, 0.96], 0.011, 6);
+            k.blob("rail", "iron", f.p(u, y + 0.48, 0.96), 0.022);
+        });
+        k.far(|k| f.cube(k, "rail", "iron", (u - 0.01, u + 0.01), (y + 0.109, y + rail + 0.001), (0.95, 0.97)));
     }
     for u in [a + 0.04, b - 0.04] {
         f.cube(k, "rail", "iron", (u - 0.015, u + 0.015), (y + 0.08, y + 0.11), (0.066, 0.935));
         for i in 1..8 {
             let v = 0.065 + 0.87 * i as f32 / 8.0;
-            f.rod(k, "rail", "iron", [u, y + 0.109, v], [u, y + rail + 0.001, v], 0.011, 6);
+            k.near(|k| f.rod(k, "rail", "iron", [u, y + 0.109, v], [u, y + rail + 0.001, v], 0.011, 6));
+            k.far(|k| {
+                f.cube(k, "rail", "iron", (u - 0.01, u + 0.01), (y + 0.109, y + rail + 0.001), (v - 0.01, v + 0.01));
+            });
         }
     }
     // a pot with a shrub
@@ -634,16 +699,24 @@ fn shop(k: &mut Kit, s: &Spec, h: &Hole) {
     f.cube(k, "frames", &s.door, (u0 + 0.08, u1 - 0.08), (h.y1 - 0.08, h.y1), (-0.17, -0.07));
     f.cube(k, "frames", &s.door, (u0 + 0.08, u1 - 0.08), (h.y0, h.y0 + 0.1), (-0.17, -0.06));
     f.cube(k, "frames", &s.door, (u0 + 0.08, u1 - 0.08), (h.y1 - 0.48, h.y1 - 0.43), (-0.15, -0.09));
-    f.cube(k, "shop_glass", "glass(#585c5e)", (u0 + 0.07, u1 - 0.07), (h.y0 + 0.09, h.y1 - 0.07), (-0.125, -0.117));
+    f.cube(
+        k,
+        "shop_glass",
+        if s.inside { s.glass() } else { "glass(#585c5e)" },
+        (u0 + 0.07, u1 - 0.07),
+        (h.y0 + 0.09, h.y1 - 0.07),
+        (-0.125, -0.117),
+    );
     surround(k, s, h, 0.07, false);
     // striped awning with a scalloped front
     let n = (h.w / 0.2).round().max(1.0) as usize;
     let step = h.w / n as f32;
     let y = h.y1 + 0.22;
+    let stripe = ["#9b2f2a rough=0.9", "#2f5c44 rough=0.9", "#2e4a70 rough=0.9", "#a9762c rough=0.9"];
+    let stripe = stripe[s.seed as usize % stripe.len()];
     for i in 0..n {
         let a = u0 + i as f32 * step;
-        let (part, mat) =
-            if i % 2 == 0 { ("awning_a", "#9b2f2a rough=0.9") } else { ("awning_b", "#ece5d6 rough=0.9") };
+        let (part, mat) = if i % 2 == 0 { ("awning_a", stripe) } else { ("awning_b", "#ece5d6 rough=0.9") };
         let q = [[y - 0.02, -0.01], [y - 0.38, 0.95], [y - 0.355, 0.955], [y + 0.01, -0.01]];
         f.wedge(k, part, mat, (a, a + step), q);
         f.cube(k, part, mat, (a, a + step), (y - 0.5, y - 0.381), (0.94, 0.952));

@@ -22,6 +22,7 @@ pub struct Shape {
     pub mane: bool,
     /// two legs only, the wings are the arms
     pub wyvern: bool,
+    pub breed: super::breeds::Breed,
 }
 
 /// Which colour a shell gets (the palette comes from the kit and the line).
@@ -33,6 +34,8 @@ pub enum Paint {
     Claw,
     Horn,
     Mane,
+    /// the bare rim of an eyelid on a furred face
+    Rim,
     /// spikes, plates: the pattern colour
     Mark,
     /// wing membrane: darker skin
@@ -76,6 +79,8 @@ pub struct Sculpt {
     pub spine: Vec<(V3, f32, usize)>,
     /// the head's frame and bone, for horns and the mane
     pub head: Option<(Frame, usize)>,
+    /// where the bare tail ends, for a tuft
+    pub tail_end: Option<V3>,
     /// extra weight holders for parts that are not volumes (wings): (a, b, radius, bone)
     pub holders: Vec<(V3, V3, f32, usize)>,
 }

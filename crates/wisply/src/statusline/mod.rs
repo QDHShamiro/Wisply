@@ -300,6 +300,16 @@ fn switch_on(home: &Path, force: bool) -> Result<String, String> {
     Ok(line)
 }
 
+/// Setup asked the user: on takes the place of another status line (its copy comes back with off).
+pub fn choose(home: &Path, exe: &Path, on: bool) -> Result<String, String> {
+    if !on {
+        return switch_off(home);
+    }
+    install::turn_on(&settings(), home, exe, true)?;
+    save_enabled(home, true)?;
+    Ok("status line on below the chat (off: wisply statusline off)".into())
+}
+
 fn switch_off(home: &Path) -> Result<String, String> {
     let file = settings();
     save_enabled(home, false)?;

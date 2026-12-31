@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use wisply_code::Index;
+use wisply_code::{Index, Place, Uses};
 use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
@@ -111,7 +111,15 @@ fn used(home: &Path, root: &Path) {
 }
 
 fn with_index<T>(home: &Path, root: &Path, f: impl FnOnce(&mut Index) -> Result<T, String>) -> Result<T, Fail> {
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    of_open(&mut OPEN.lock().unwrap_or_else(PoisonError::into_inner), home, root, f)
+}
+
+fn of_open<T>(
+    open: &mut Open,
+    home: &Path,
+    root: &Path,
+    f: impl FnOnce(&mut Index) -> Result<T, String>,
+) -> Result<T, Fail> {
     if !open.contains_key(root) {
         let index = Index::open(home, root).map_err(|e| Fail::new(format!("cannot open the code map ({e})")))?;
         open.insert(root.to_path_buf(), (Instant::now(), index));
@@ -119,6 +127,33 @@ fn with_index<T>(home: &Path, root: &Path, f: impl FnOnce(&mut Index) -> Result<
     let Some((asked, index)) = open.get_mut(root) else { return Err(Fail::new("the code map is not open")) };
     *asked = Instant::now();
     f(index).map_err(|e| Fail::new(format!("code map: {e}")))
+}
+
+/// The places a text is about, from the map as it is.
+pub(super) fn places(home: &Path, root: &Path, text: &str, most: usize) -> Result<Vec<Place>, Fail> {
+    with_index(home, root, |index| index.places(text, most).map_err(|e| e.to_string()))
+}
+
+/// The function each use of a name stands in. A map that is busy is not waited for.
+pub(super) fn uses(home: &Path, root: &Path, name: &str) -> Uses {
+    let Ok(mut open) = OPEN.try_lock() else { return Uses::new() };
+    of_open(&mut open, home, root, |index| index.uses(name).map_err(|e| e.to_string())).unwrap_or_default()
+}
+
+/// Keeps the map of a project somebody works in up to date, or begins it; nobody waits for it.
+pub(super) fn keep_fresh(home: &Path, root: &Path) {
+    let fresh = throttle(root);
+    if !fresh.used {
+        used(home, root);
+    }
+    if fresh.checked {
+        return;
+    }
+    if wisply_code::mapped(home, root) {
+        maps::ask(home, root, true);
+    } else {
+        maps::later(home, vec![root.to_path_buf()]);
+    }
 }
 
 fn meaning(index: &mut Index, text: &str, files: usize) -> Result<String, String> {
@@ -188,6 +223,7 @@ fn pick(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<(PathBuf, String), Fail> {
 /// Answers at once, or beside the queue when the map is still read: one project that takes long holds no other up.
 pub fn code(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<Out, Fail> {
     let (root, told) = pick(d, ctx, c)?;
+    ctx.project = Some(root.clone());
     crate::scout::ready::warm(&d.home);
     let fresh = throttle(&root);
     if !fresh.used {

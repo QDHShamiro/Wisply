@@ -46,7 +46,7 @@ Wisply 是给你的 AI 应用（Claude Code、Codex、Cursor 等 13 个应用）
 
 ## 快速开始
 
-把本页链接发给你的 AI，说一句“帮我装好”，它会运行适合你系统的那一行。你也可以自己运行：
+把本页链接发给你的 AI，说一句“帮我装好”，它会先问你几个点一下就能回答的问题（名字、语言、哪些事可以自己做），其余的全部自动完成。你也可以自己运行适合你系统的那一行：
 
 **Windows，像普通应用一样安装：**下载 [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe) 并打开。完成后窗口会自动打开；以后按 Windows 键输入 *Wisply* 即可。它会自动更新。文件没有付费签名，Windows 可能会询问一次：点“更多信息”，再点“仍要运行”。
 
@@ -75,6 +75,8 @@ curl -fsSLo wisply "https://github.com/QDHShamiro/Wisply/releases/latest/downloa
 /plugin install wisply@wisply
 /wisply:setup
 ```
+
+这个命令会先用可点击的窗口询问你的使用习惯，然后自动完成全部设置。
 
 其他应用：[Install](../../README.md#install)。
 

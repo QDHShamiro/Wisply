@@ -18,6 +18,7 @@ pub struct Fake {
     pub killed: Vec<u32>,
     pub plan: String,
     pub fast: Option<String>,
+    pub plan_looks: usize,
     pub calls: Vec<String>,
 }
 
@@ -86,6 +87,7 @@ impl Platform for Fake {
     }
 
     fn power_plan(&mut self) -> Option<String> {
+        self.plan_looks += 1;
         Some(self.plan.clone())
     }
 

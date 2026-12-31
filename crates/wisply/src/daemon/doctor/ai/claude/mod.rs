@@ -80,6 +80,18 @@ pub fn front_files() -> Vec<PathBuf> {
     files::front_files(&Env::detect())
 }
 
+/// Only how it is set up: the program, the settings, skills and agents.
+pub fn setup_rows() -> Vec<Row> {
+    let env = Env::detect();
+    let mut rows = install::rows(&env);
+    rows.extend(files::rows(&env));
+    rows
+}
+
+pub fn version() -> Option<String> {
+    install::version(&install::find_on_path()?)
+}
+
 pub fn installed() -> bool {
     let env = Env::detect();
     env.claude.is_dir() || install::find_on_path().is_some()

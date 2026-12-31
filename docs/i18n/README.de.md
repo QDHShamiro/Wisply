@@ -28,7 +28,8 @@ Recherche im Web.
 | Recherche | ein Recherche-Tool | `wisply research` |
 
 Dazu kommen: Fragen von Claude am Handy beantworten und den PC von dort steuern, Datenbanken lesen, Webseiten nach
-jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text.
+jeder Änderung selbst testen, Code im ganzen Projekt sicher umbenennen und 3D-Modelle aus ein paar Zeilen Text
+([mehr dazu, Englisch](../forge.md)).
 Alles auf einen Blick (Englisch): [docs/features.md](../features.md).
 
 ## Das Fenster
@@ -50,8 +51,9 @@ Tabellen stehen in der [englischen README](../../README.md#the-numbers).
 
 ## Schnellstart
 
-Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie führt die Zeile für dein System aus. Du kannst
-das auch selbst tun:
+Gib deiner KI den Link zu dieser Seite und sag *„richte das ein“*. Sie stellt dir ein paar Fragen zum Anklicken (dein
+Name, deine Sprache, was sie allein darf) und macht den ganzen Rest. Du kannst die Zeile für dein System auch selbst
+ausführen:
 
 **Windows, als normale App:** [Wisply-Setup.exe](https://github.com/QDHShamiro/Wisply/releases/latest/download/Wisply-Setup.exe)
 herunterladen und öffnen. Danach geht das Fenster auf; später Windows-Taste drücken und *Wisply* tippen. Updates kommen
@@ -83,6 +85,8 @@ Oder als Plugin in Claude Code:
 /plugin install wisply@wisply
 /wisply:setup
 ```
+
+Der Befehl fragt dich zuerst in Fenstern zum Anklicken, wie du arbeiten willst, und richtet dann alles selbst ein.
 
 Andere Apps: [Install](../../README.md#install).
 

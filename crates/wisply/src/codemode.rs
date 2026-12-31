@@ -2,8 +2,11 @@ mod engine;
 pub(crate) mod files;
 mod gate;
 mod host;
+pub use host::NESTED as IN_SCRIPT;
 mod learned;
+mod private;
 mod saved;
+mod servers;
 pub(crate) mod shell;
 
 use std::collections::BTreeMap;
@@ -18,11 +21,12 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use wisply_core::{Log, OUT_CHARS, Row};
+use wisply_core::{Log, OUT_CHARS, Part, Row};
 
 use engine::{Ran, Verdict};
-use gate::Gate;
 use host::{Setup, Shared};
+use private::Private;
+use servers::Fleet;
 
 pub const HELP: &str = include_str!("codemode/help.txt");
 const LIMIT: Duration = Duration::from_secs(600);
@@ -30,10 +34,10 @@ const CODE_MAX: u64 = 1 << 20;
 const STACK: usize = 16 << 20;
 const SETTLE: Duration = Duration::from_secs(2);
 const LINE_MAX: usize = 120;
-const CALL_ERRORS: [&str; 2] = ["ShellError", "WisplyError"];
+const CALL_ERRORS: [&str; 3] = ["ShellError", "WisplyError", "McpError"];
 const AGAIN: &str = "ask the user, then run the same code again with --yes (\"yes\": true over MCP)";
 const OFF: &str = "err: code mode is turned off on this computer -> try: single wisply commands, or the user turns it on with: wisply config codemode on";
-const NESTED: &str = "err: code mode cannot start inside code mode -> try: put those steps into the outer script";
+const NESTED: &str = "err: code mode cannot start inside code mode -> try: put those steps into the outer script, a saved script runs with await run.<name>({k: v})";
 
 #[derive(Debug, PartialEq, Eq, Default)]
 struct Ask {
@@ -183,6 +187,30 @@ fn halted(text: &str, finished: usize) -> String {
     format!("err: code mode stopped: {reason}. {} -> try: {hint}", progress(finished))
 }
 
+const NO_NODE: &str =
+    "no Node here: await read(path), await write(path, text), await glob(\"*.txt\"), programs with $`...`";
+
+/// What a script writes out of habit from Node or from a page, and how the same goes here.
+fn instead(t: &engine::Thrown, code: &str) -> Option<&'static str> {
+    let head = t.message.lines().next().unwrap_or_default();
+    if t.name == "SyntaxError" {
+        if head.contains("regular expression flags") {
+            return Some("only d g i m s u v y may follow /.../, and a path like /c/dir belongs in quotes");
+        }
+        let line = t.line.and_then(|n| code.lines().nth(n.checked_sub(1)?));
+        return line.is_some_and(|l| l.trim_start().starts_with("import ")).then_some(NO_NODE);
+    }
+    match head.strip_suffix(" is not defined")? {
+        "require" | "module" | "exports" | "fs" | "path" | "Bun" | "Deno" => Some(NO_NODE),
+        "process" => Some("values come as args.name with --arg name=x, the folder is cwd, the system is os"),
+        "fetch" | "XMLHttpRequest" => {
+            Some("await $`curl -sL ${url}` loads an address, await wisply.read(url) a page as text")
+        }
+        "document" | "window" | "location" => Some("code for the open page goes in await page(() => ...)"),
+        _ => None,
+    }
+}
+
 fn threw(t: &engine::Thrown, code: &str, finished: usize) -> String {
     let (head, rest) = t.message.split_once('\n').unwrap_or((&t.message, ""));
     let place = t.line.map(|n| format!(" at line {n}")).unwrap_or_default();
@@ -194,7 +222,10 @@ fn threw(t: &engine::Thrown, code: &str, finished: usize) -> String {
         out.push('\n');
         out.push_str(rest.trim_end());
     }
-    let fix = t.line.map_or("fix the code".to_string(), |n| format!("fix line {n}"));
+    let mut fix = t.line.map_or("fix the code".to_string(), |n| format!("fix line {n}"));
+    if let Some(way) = instead(t, code) {
+        fix.push_str(&format!(" ({way})"));
+    }
     let finished = if CALL_ERRORS.contains(&t.name.as_str()) { finished.saturating_sub(1) } else { finished };
     let done = match finished {
         0 => String::new(),
@@ -227,7 +258,7 @@ fn explain(ran: &Ran, code: &str, finished: usize, limit: Duration) -> (String, 
             (text, false)
         }
         Verdict::Stuck => (
-            "err: the code waits for something that never comes (a promise nobody resolves) -> try: await only $, wisply, read, write, edit, glob and sleep".into(),
+            "err: the code waits for something that never comes (a promise nobody resolves) -> try: await only $, wisply, page, run, mcp, read, write, edit, glob and sleep".into(),
             false,
         ),
         Verdict::Broken(why) => (format!("err: {why} -> try: run the same code again"), false),
@@ -262,11 +293,23 @@ fn settle(shared: &Shared, verdict: &Verdict, deadline: Instant) {
     }
 }
 
-fn execute(home: &Path, ask: &Ask, cwd: PathBuf, rules: gate::Rules, shell: shell::Shell) -> (Ran, Arc<Shared>) {
+fn execute(env: &learned::Env, ask: &Ask, whole: &str, fleet: Option<Arc<Fleet>>) -> (Ran, Arc<Shared>) {
     let deadline = Instant::now() + ask.limit;
     let sid = env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let args = ask.args.clone();
-    let setup = Setup { home: home.to_path_buf(), cwd, sid, yes: ask.yes, shell, rules, deadline, args };
+    if let Some(fleet) = &fleet {
+        fleet.warm(whole, deadline);
+    }
+    let setup = Setup {
+        home: env.home.to_path_buf(),
+        cwd: env.cwd.to_path_buf(),
+        sid,
+        yes: ask.yes,
+        shell: env.shell.clone(),
+        rules: env.rules.clone(),
+        deadline,
+        args: ask.args.clone(),
+        fleet: fleet.clone(),
+    };
     let (done_tx, done_rx) = mpsc::channel();
     let (runner, shared) = host::start(setup, done_tx);
     let code = ask.code.clone();
@@ -283,21 +326,22 @@ fn execute(home: &Path, ask: &Ask, cwd: PathBuf, rules: gate::Rules, shell: shel
         finished: 0,
     });
     settle(&shared, &ran.verdict, deadline);
+    if let Some(fleet) = fleet {
+        fleet.close();
+    }
     (ran, shared)
 }
 
-fn scan_first(ask: &Ask, cwd: &Path, rules: &gate::Rules, bash: bool) -> Option<String> {
-    let (reason, hint) = match gate::scan(rules, ask.yes, &ask.code, cwd, bash) {
-        Gate::Pass => return None,
-        Gate::Ask { what, risk: Some(risk), mark } => {
-            (format!("{what} {} ('{mark}'), so the user decides", risk.what()), AGAIN)
-        }
-        Gate::Ask { what, risk: None, mark } => (format!("{what} needs the user's ok first ({mark})"), AGAIN),
-        Gate::Block { what, rule, from } => {
-            (format!("{what} is forbidden by the user's rule {rule} in {from}"), "leave that step out, the rule stays")
-        }
-    };
-    Some(halted(&format!("{reason}\0{hint}"), 0))
+fn scan_first(
+    ask: &Ask,
+    whole: &str,
+    cwd: &Path,
+    rules: &gate::Rules,
+    bash: bool,
+    fleet: Option<&Fleet>,
+) -> Option<String> {
+    let steps = gate::scan(rules, ask.yes, whole, cwd, bash).stop();
+    steps.or_else(|| fleet?.scan(whole).stop()).map(|text| halted(&text, 0))
 }
 
 fn for_routine(text: String, ask: &Ask) -> String {
@@ -325,29 +369,44 @@ fn emit(home: &Path, text: &str, seen: usize, code: i32, started: Instant) -> Ex
         id: "",
         queued_ms: 0,
         stages: &[],
+        part: Part::Script,
     };
     Log::new(home).write(&row);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-fn keep(home: &Path, ask: &Ask, cwd: &Path, ok: bool, out: &str) {
+/// The AI can read this back later, so `shown` takes out of it what it may not see.
+fn keep(home: &Path, ask: &Ask, cwd: &Path, ok: bool, out: &str, mut shown: impl FnMut(&str) -> String) {
     if !crate::archive::on(home) {
         return;
     }
     let sid = env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let args = serde_json::to_string(&ask.args).unwrap_or_default();
+    let args = shown(&serde_json::to_string(&ask.args).unwrap_or_default());
+    let (code, out) = (shown(&ask.code), shown(out));
     let run = wisply_archive::Run {
         sid: &sid,
         cwd: &cwd.to_string_lossy(),
         routine: ask.routine.as_deref().unwrap_or(""),
         ok,
         args: &args,
-        code: &ask.code,
-        out,
+        code: &code,
+        out: &out,
     };
     if let Err(e) = wisply_archive::note(home, &run) {
         eprintln!("! this run was not kept: {e}");
     }
+}
+
+/// Puts the real values into the code and its arguments. True when there was one, so the script is not saved.
+fn fill(private: &Private, ask: &mut Ask) -> bool {
+    let mut any = false;
+    for text in std::iter::once(&mut ask.code).chain(ask.args.values_mut()) {
+        if let Some(real) = private.fill(text) {
+            *text = real;
+            any = true;
+        }
+    }
+    any
 }
 
 pub fn run(home: &Path, args: &[String]) -> ExitCode {
@@ -367,25 +426,33 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if !crate::daemon::config_on(&crate::daemon::load_config(home), "codemode") {
+    let config = crate::daemon::load_config(home);
+    if !crate::daemon::config_on(&config, "codemode") {
         println!("{OFF}");
         return ExitCode::from(1);
     }
+    let hides = crate::daemon::config_on(&config, "codemode_private");
+    let mut private = hides.then(|| Private::of(home, &env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default()));
     if let Some(name) = &ask.routine {
         match saved::code_of(home, name) {
             Ok(code) => ask.code = code,
             Err(why) => return emit(home, &format!("err: {why}"), 0, 1, started),
         }
     }
+    if let Some(why) = crate::rivals::refusal(home, &ask.code) {
+        return emit(home, &format!("err: {why}"), 0, 1, started);
+    }
+    let filled = private.as_ref().is_some_and(|private| fill(private, &mut ask));
     let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let rules = gate::load(&cwd);
     let shell = shell::find();
     let plan = learned::plan(home, &ask);
     let done = learned::go(&learned::Env { home, cwd: &cwd, rules: &rules, shell: &shell }, &ask, &plan);
     let mut text = for_routine(done.text, &ask);
-    keep(home, &ask, &cwd, done.ok && !done.halted, &text);
+    let mut shown = |text: &str| private.as_mut().map_or_else(|| text.to_string(), |private| private.hide(text));
+    keep(home, &ask, &cwd, done.ok && !done.halted, &text, &mut shown);
     if done.halted {
-        return emit(home, &text, done.seen, 1, started);
+        return emit(home, &shown(&text), done.seen, 1, started);
     }
     let report = saved::Report {
         code: &ask.code,
@@ -395,7 +462,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
         calls: done.calls,
         ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         ok: done.ok,
-        secret: done.secret,
+        secret: done.secret || filled,
         error: (!done.ok).then(|| text.lines().next().unwrap_or("")),
         checked: done.checked,
         rounds: done.rounds,
@@ -406,7 +473,7 @@ pub fn run(home: &Path, args: &[String]) -> ExitCode {
     if let Some(note) = note {
         text.push_str(&format!("\n{note}"));
     }
-    emit(home, &text, done.seen, if done.ok { 0 } else { 1 }, started)
+    emit(home, &shown(&text), done.seen, if done.ok { 0 } else { 1 }, started)
 }
 
 #[cfg(test)]

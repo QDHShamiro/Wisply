@@ -100,7 +100,7 @@ fn state(d: &Daemon, ctx: &Ctx) -> String {
 
 fn research(d: &Daemon, ctx: &Ctx, c: &Call, goal: &str) -> Result<String, Fail> {
     let here = project(ctx, c);
-    let vec = embed::embed(&d.home, &[goal.to_string()], true, QUERY_BUDGET).ok().and_then(|mut v| v.pop());
+    let vec = embed::ask(&d.home, goal, QUERY_BUDGET).ok();
     let (notes, said, liked) = with_store(d, |s| {
         let answers = s.kind_ids(DECISION, SOURCE)?;
         let examples = s.kind_ids(EXAMPLE, SOURCE)?;
@@ -227,11 +227,7 @@ pub fn example(d: &Daemon, ctx: &Ctx, c: &Call) -> Result<String, Fail> {
 
 fn list(d: &Daemon, ctx: &Ctx, c: &Call, words: &str) -> Result<String, Fail> {
     let here = project(ctx, c);
-    let vec = if words.is_empty() {
-        None
-    } else {
-        embed::embed(&d.home, &[words.to_string()], true, QUERY_BUDGET).ok().and_then(|mut v| v.pop())
-    };
+    let vec = if words.is_empty() { None } else { embed::ask(&d.home, words, QUERY_BUDGET).ok() };
     let notes = with_store(d, |s| {
         if words.is_empty() {
             return s.of_kind(EXAMPLE, SOURCE, &here, LISTED);

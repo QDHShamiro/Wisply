@@ -6,7 +6,7 @@ description: Finds and keeps knowledge across sessions with `wisply recall`, `re
 # Memory
 
 ## Find, cheapest first
-1. `wisply recall "3-5 words"`: one line per note with its id. Words in both languages if notes may be in either. `--max 3` fewer, `--all` other projects too, `group:<name>` one group.
+1. `wisply recall "3-6 words + the same in English"`: one line per note with its id. Both languages in one search find clearly more. `--max 3` fewer, `--all` other projects too, `group:<name>` one group.
 2. `wisply recall <id>`: one whole note, only for the hit you need.
 3. Nothing found: say so, never guess.
 

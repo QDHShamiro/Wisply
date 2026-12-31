@@ -2,6 +2,7 @@ import { every, go, h, icon, mount } from "../dom";
 import { about, areaOf, hrefOf, PAGES } from "../guide";
 import { T } from "../text";
 import { agentsGet, sessionsOn, type Session, type Sessions } from "./session-data";
+import { setup } from "./setup";
 
 const POLL_MS = 5000;
 /** The page does not wait longer than this for the list. */
@@ -25,6 +26,7 @@ export async function start(view: HTMLElement): Promise<() => void> {
     h("summary", {}, T.guide.start.moved),
     h("dl", {}, T.guide.start.moves.flatMap(([was, now, href, name]) => [h("dt", {}, was), h("dd", {}, `${now} `, href ? h("a", { href }, name) : null)])),
   );
+  const card = h("section", { class: "panel start-setup", hidden: true });
   let left = false;
   let kept = "";
   let asking = false;
@@ -53,12 +55,14 @@ export async function start(view: HTMLElement): Promise<() => void> {
   await Promise.race([draw(), new Promise((r) => setTimeout(r, WAIT_MS))]);
   if (!kept) say.textContent = T.guide.start.loading;
   const top = h("div", { class: "row head" }, h("div", { class: "grow" }, say, h("p", { class: "muted" }, T.guide.start.about)), sessionsOn() ? h("button", { type: "button", class: "primary", onclick: () => go("#/agents/new") }, T.sessions.newSession) : null);
-  mount(view, h("div", { class: `page start${entered ? "" : " enter"}` }, top, needs, h("section", {}, h("h2", {}, T.guide.start.pages), h("div", { class: "start-pages" }, pages)), moved));
+  mount(view, h("div", { class: `page start${entered ? "" : " enter"}` }, top, needs, card, h("section", {}, h("h2", {}, T.guide.start.pages), h("div", { class: "start-pages" }, pages)), moved));
   entered = true;
+  const still = setup(card);
   const stop = every(() => void draw(), POLL_MS);
   return () => {
     left = true;
     clearTimeout(soon);
     stop();
+    still();
   };
 }

@@ -149,7 +149,7 @@
    Compiling serde v2.22.2
    Compiling syn v1.29.8
 warning: unused variable: `x`
-  --> crates/lighting/src/hook.rs:42:9
+  --> crates/wisply/src/hook.rs:42:9
    |
 42 |     let x = 5;
    |         ^ help: if this is intentional, prefix it with an underscore: `_x`

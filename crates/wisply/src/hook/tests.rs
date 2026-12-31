@@ -117,7 +117,7 @@ fn exact_reads_listings_and_own_commands_stay_whole() {
     ] {
         assert_eq!(untouchable(cmd).map(|u| u.0), Some("exact"), "{cmd}");
     }
-    for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Lighting/bin/lighting.exe\" recall x", "lighting snap"] {
+    for cmd in ["wisply snap", "rtk wisply text -f x", "\"E:/Wisply/bin/wisply.exe\" recall x", "wisply snap"] {
         assert_eq!(untouchable(cmd).map(|u| u.0), Some("own"), "{cmd}");
     }
     for cmd in [
@@ -301,4 +301,19 @@ fn two_hook_texts_become_one_answer() {
     assert_eq!(joined(None, Some("b".into())).as_deref(), Some("b"));
     assert_eq!(joined(Some("a".into()), None).as_deref(), Some("a"));
     assert_eq!(joined(None, None), None);
+}
+
+#[test]
+fn a_line_for_the_ai_joins_whatever_the_hook_answers() {
+    let of = |answer: Option<Value>| -> Value {
+        serde_json::from_str(&with_line(answer.map(|a| a.to_string()), Some("b".into())).unwrap()).unwrap()
+    };
+    assert_eq!(of(None)["hookSpecificOutput"], json!({"hookEventName": "PostToolUse", "additionalContext": "b"}));
+    let cut = json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": "short"}});
+    let both = of(Some(cut));
+    assert_eq!(both["hookSpecificOutput"]["updatedToolOutput"], "short", "what the hook changed stays");
+    assert_eq!(both["hookSpecificOutput"]["additionalContext"], "b");
+    let said = json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "a"}});
+    assert_eq!(of(Some(said))["hookSpecificOutput"]["additionalContext"], "a\n\nb");
+    assert_eq!(with_line(Some("x".into()), None).as_deref(), Some("x"));
 }

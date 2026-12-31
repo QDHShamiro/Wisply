@@ -20,12 +20,8 @@ pub fn default_home() -> PathBuf {
     user_dir().join(".wisply")
 }
 
-pub fn old_home() -> PathBuf {
-    user_dir().join(".lighting")
-}
-
 fn raw_var() -> Option<PathBuf> {
-    ["WISPLY_HOME", "LIGHTING_HOME"].iter().filter_map(env::var_os).find(|h| !h.is_empty()).map(PathBuf::from)
+    env::var_os("WISPLY_HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
 fn full(path: PathBuf) -> PathBuf {
@@ -34,6 +30,14 @@ fn full(path: PathBuf) -> PathBuf {
 
 pub fn home_var() -> Option<PathBuf> {
     raw_var().map(full)
+}
+
+/// Third word of `hook start` when a program runs Claude Code: there is no user to ask.
+pub const BY_PROGRAM: &str = "by-program";
+
+/// Whether a program runs this Claude Code (`claude -p`, the SDK) and not a user in a window.
+pub fn by_program() -> bool {
+    env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e.starts_with("sdk"))
 }
 
 pub fn pin_home() {

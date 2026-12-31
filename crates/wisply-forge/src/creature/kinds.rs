@@ -41,6 +41,9 @@ fn coat(cover: Cover, base: &str, belly: &str, pattern: &str, mark: &str, points
         size: 1.0,
         cover,
         muzzle: None,
+        back: 0.0,
+        neck_z: 0.0,
+        tail_z: 0.0,
     }
 }
 
@@ -104,10 +107,10 @@ pub(super) fn kit(kind: &str) -> Kit {
         "dog" => kit_of(
             1.3,
             super::mammal::build_dog,
-            coat(Fur, "#a8743a", "#dcc193", "plain", "#4a3018", "#1c1310", "#2a2420"),
+            coat(Fur, "#a0713f", "#cfb184", "saddle", "#1f1712", "#1c1310", "#2a2420"),
         ),
         "cat" => Kit {
-            eye: hex("#93a526"),
+            eye: hex("#737846"),
             horn: hex("#d8cbb8"),
             ..kit_of(
                 0.7,

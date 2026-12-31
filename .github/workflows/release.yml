@@ -123,6 +123,8 @@ jobs:
           d="wisply-$v-${{ matrix.pack }}"
           mkdir -p "pack/$d/skills" dist
           cp -R out/. "pack/$d/"
+          # The 3D engine builds people from this file, setup puts it next to the programs.
+          cp crates/wisply-forge/assets/human.bin "pack/$d/"
           cp -R extension "pack/$d/extension"
           cp -R skills/. "pack/$d/skills/"
           cp LICENSE NOTICE README.md "pack/$d/"

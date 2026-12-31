@@ -13,6 +13,26 @@ const EXPLODE: &str = "explode by=0.8 secs=4 (axis=y: one above the other)";
 const MAX_JOINTS: usize = 2000;
 const MAX_CAMS: usize = 500;
 
+/// The words for a kind of joint.
+const KINDS: &[&str] = &[
+    "hinge",
+    "turn",
+    "swing",
+    "rotate",
+    "revolute",
+    "slide",
+    "slider",
+    "move",
+    "linear",
+    "prismatic",
+    "spin",
+    "wheel",
+    "rotor",
+    "motor",
+    "continuous",
+    "link",
+    "rod",
+];
 const JOINT_KEYS: &[&str] = &[
     "axis", "at", "pin", "end", "from", "to", "turns", "by", "with", "ratio", "lift", "lobes", "clip", "secs", "type",
 ];
@@ -180,9 +200,49 @@ impl Interp<'_> {
         self.scene.parts.iter().rev().find(same).map_or(name.to_string(), |p| p.name.clone())
     }
 
+    /// The part a joint names, and the rest of its row when the line stands behind the `for` that made it.
+    fn row(&self, name: &str) -> (String, Vec<String>) {
+        let last = self.latest(name);
+        let name = name.trim_matches('"');
+        let numbered = |n: &str| match n.strip_prefix(name) {
+            Some("") => true,
+            Some(r) => r.strip_prefix('_').is_some_and(|k| !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit())),
+            None => false,
+        };
+        let parts = &self.scene.parts;
+        let Some(p) = parts.iter().find(|p| p.name == last).filter(|_| self.flow.vars.is_empty()) else {
+            return (last, Vec::new());
+        };
+        let made = parts[self.flow.from.min(parts.len())..].iter();
+        let mut row =
+            made.filter(|q| q.line == p.line && q.file == p.file && numbered(&q.name)).map(|q| q.name.clone());
+        match row.next() {
+            Some(first) => (first, row.collect()),
+            None => (last, Vec::new()),
+        }
+    }
+
     pub(super) fn joint_stmt(&mut self, l: &Line) -> Res<()> {
         let mut a = self.args(l, 1, JOINT_KEYS, JOINT)?;
         let t0 = l.toks[0].clone();
+        // inside a part the part itself is meant
+        let open = self.cur.and_then(|i| self.scene.parts.get(i)).map(|p| p.name.clone());
+        let kind = |t: &Tok| KINDS.contains(&t.s.to_ascii_lowercase().as_str());
+        // `joint hinge door`: the kind came first
+        let value = ["x", "y", "z", "left", "right", "top", "bottom", "back", "front"];
+        let name_like = |t: &Tok| t.s.starts_with(|c: char| c.is_alphabetic()) && !value.contains(&t.s.as_str());
+        let no_part = |n: &str| self.scene.parts.iter().all(|p| p.name != n);
+        if a.pos.len() > 1 && kind(&a.pos[0]) && !kind(&a.pos[1]) && name_like(&a.pos[1]) && no_part(&a.pos[0].s) {
+            a.pos.swap(0, 1);
+        }
+        let own = a.pos.first().is_none_or(|t| kind(t) && !self.scene.parts.iter().any(|p| p.name == t.s));
+        if let (true, Some(name)) = (own, open) {
+            if a.pos.is_empty() && a.opts.is_empty() {
+                self.warn_fix(l, format!("a joint that says nothing, '{name}' stays fixed"), JOINT);
+                return Ok(());
+            }
+            a.pos.insert(0, Tok { s: name, col: t0.col });
+        }
         if a.pos.is_empty() {
             return Err(self.err(l, &t0, "joint needs a part", JOINT));
         }
@@ -207,9 +267,39 @@ impl Interp<'_> {
                     return Err(self.err(l, t, format!("joint: unknown kind '{w}'"), hint));
                 }
             },
+            // `turns=` can only spin, an axis with an angle or a formula reads as a hinge
+            None if a.opts.contains_key("turns") => Word::Spin,
+            None if ["axis", "by", "to"].iter().any(|k| a.opts.contains_key(*k)) => {
+                // said once, it holds for all of them
+                let text = "a joint without a kind turns as a hinge (or write slide)";
+                if self.diags.iter().all(|d| d.msg != text) {
+                    self.warn(l, text);
+                }
+                Word::Hinge
+            }
             None => return Err(self.err(l, &t0, "joint needs hinge, slide, spin or link", JOINT)),
         };
-        let mut names = a.pos[1..].iter().map(|t| self.latest(&t.s)).collect::<Vec<_>>().into_iter();
+        // `joint door hinge 90`, `joint fan spin y 3`, `joint lid hinge back`: values without their key
+        if word != Word::Link {
+            let mut k = 1;
+            while let Some(t) = a.pos.get(k).cloned() {
+                let v = t.s.to_ascii_lowercase();
+                let side = ["left", "right", "top", "bottom", "back", "front"];
+                let key = if matches!(v.trim_start_matches(['-', '+']), "x" | "y" | "z") {
+                    "axis"
+                } else if v.split(',').all(|w| side.contains(&w)) {
+                    "at"
+                } else if v.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.') {
+                    if word == Word::Spin { "turns" } else { "to" }
+                } else {
+                    k += 1;
+                    continue;
+                };
+                a.pos.remove(k);
+                a.opts.entry(key).or_insert((v, t.col));
+            }
+        }
+        let mut names = a.pos.iter().skip(1).map(|t| self.latest(&t.s)).collect::<Vec<_>>().into_iter();
         let (with, to_part) = if word == Word::Link {
             let (Some(x), Some(y)) = (names.next(), names.next()) else {
                 return Err(self.err(l, &t0, "link needs the two parts it hangs on", LINK));
@@ -285,8 +375,9 @@ impl Interp<'_> {
         let from = self.arg(l, &a, "from")?.unwrap_or(0.0);
         let to = self.arg(l, &a, "to")?;
         let lobes = self.arg(l, &a, "lobes")?.unwrap_or(1.0).round().clamp(1.0, 100.0);
+        let (name, row) = self.row(&part.s);
         self.joints.push(motion::Line {
-            part: self.latest(&part.s),
+            part: name,
             word,
             axis,
             at,
@@ -308,6 +399,8 @@ impl Interp<'_> {
             line: l.no,
             col: part.col,
             file: l.file.clone(),
+            row,
+            copy: None,
         });
         Ok(())
     }
@@ -327,8 +420,8 @@ impl Interp<'_> {
             }
             a.opts.entry("t").or_insert((t.s, t.col));
         }
-        if !self.scene.motion.moves.is_empty() {
-            return Err(self.err(l, &t0, "a film has either places or moves", moves::WORDS.join(" ")));
+        if self.scene.motion.moves.len() > self.scene.nature.shots.last().map_or(0, |s| s.move_from) {
+            return Err(self.err(l, &t0, "a film or shot has either places or moves", moves::WORDS.join(" ")));
         }
         if self.scene.motion.cams.len() >= MAX_CAMS {
             return Err(self.err(l, &t0, format!("more than {MAX_CAMS} camera lines"), "use fewer, smoother moves"));
@@ -356,8 +449,8 @@ impl Interp<'_> {
     /// `camera orbit|push|pull|rise|sink|pan|hold [turn= up= zoom= look= from= fov= secs=]`
     fn camera_move(&mut self, l: &Line, a: &Args, usual: [f32; 3]) -> Res<()> {
         let t0 = l.toks[0].clone();
-        if !self.scene.motion.cams.is_empty() {
-            return Err(self.err(l, &t0, "a film has either places or moves", CAMERA));
+        if self.scene.motion.cams.len() > self.scene.nature.shots.last().map_or(0, |s| s.cam_from) {
+            return Err(self.err(l, &t0, "a film or shot has either places or moves", CAMERA));
         }
         if self.scene.motion.moves.len() >= 64 {
             return Err(self.err(l, &t0, "more than 64 camera moves", "use fewer, longer ones"));
@@ -528,6 +621,6 @@ impl Interp<'_> {
             })
             .collect();
         let raw = gear::twisted(&loops, w, gear::twist(&g));
-        Ok((Prim::Mesh(MeshData(Arc::new(raw))), i))
+        Ok((Prim::Mesh(MeshData(Arc::new(raw), None)), i))
     }
 }

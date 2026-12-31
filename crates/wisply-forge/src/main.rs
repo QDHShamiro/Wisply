@@ -5,6 +5,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
+/// What `help` says before the options: enough for an AI that has nothing but this program.
+const START: &str = "wisply-forge (or `wisply forge`): 3D models, animations and films from short text. First model:
+  1. wisply-forge grammar                  the language on one page (`grammar human`, `motion` ...: one chapter)
+  2. write x.forge
+  3. wisply-forge build x.forge -o x.glb --png x.png
+  4. open x.png and look, then send only the changed blocks on stdin: wisply-forge patch x.forge -o x.glb
+";
+
 const USAGE: &str =
     "usage: wisply-forge build file.forge [-o out.glb|fbx|obj|stl|3mf|step|html ...] [--png out.png] [--check] [--json]
                           [--lod N] [--collider [hull|box]] [--variants N] [--fit out.png] [--quality game|photo] [--bake [res]]
@@ -34,7 +42,7 @@ const USAGE: &str =
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
-        eprintln!("{USAGE}");
+        eprintln!("{START}\n{USAGE}");
         return ExitCode::from(2);
     };
     match cmd.as_str() {
@@ -87,7 +95,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "-h" | "--help" | "help" => {
-            println!("{USAGE}");
+            println!("{START}\n{USAGE}");
             ExitCode::SUCCESS
         }
         "-V" | "--version" | "version" => {
@@ -326,6 +334,10 @@ fn run_build(cmd: &str, args: &[String]) -> ExitCode {
                 }
             }
             "--check" => check = true,
+            "-h" | "--help" => {
+                println!("{START}\n{USAGE}");
+                return ExitCode::SUCCESS;
+            }
             "--json" => json = true,
             _ if a.starts_with('-') => {
                 eprintln!("unknown option '{a}'\n{USAGE}");

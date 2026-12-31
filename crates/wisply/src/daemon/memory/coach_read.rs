@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
@@ -10,6 +12,8 @@ const EDITS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const SHELLS: [&str; 2] = ["Bash", "PowerShell"];
 const READERS: [&str; 9] = ["cat", "sed", "head", "tail", "less", "nl", "type", "get-content", "bat"];
 const SEPARATORS: [&str; 4] = ["&&", "||", "|", ";"];
+/// A session that goes on for days grows past a gigabyte, and each of its pauses is looked at: its last hours tell enough.
+const RECENT: u64 = 8_000_000;
 const PATCH_FILES: [&str; 2] = ["*** Update File: ", "*** Add File: "];
 
 #[derive(Debug, PartialEq)]
@@ -134,10 +138,19 @@ fn codex_line(v: &Value, out: &mut Vec<Step>, cwd: &mut String) {
     }
 }
 
+/// The end of a transcript of Claude Code. The row it begins in is cut off, so it does not parse and is left out.
+fn recent(path: &Path, most: u64) -> Option<Box<dyn Read>> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(most))).ok()?;
+    Some(Box::new(file))
+}
+
 pub fn steps(path: &Path, codex: bool) -> (Vec<Step>, String) {
     let mut out = Vec::new();
     let mut cwd = String::new();
-    let Some(reader) = open(path) else { return (out, cwd) };
+    // The first row of a Codex session names its folder.
+    let Some(reader) = (if codex { open(path) } else { recent(path, RECENT) }) else { return (out, cwd) };
     rows(reader, |line| {
         let wanted = if codex {
             line.contains("call") || line.contains("session_meta")
@@ -212,6 +225,33 @@ mod tests {
                 Step::Out(None, 2),
             ]
         );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_long_session_is_read_from_its_end_on() {
+        let path = file(
+            "recent",
+            &[
+                tool("Bash", json!({"command": "old"})),
+                tool("Bash", json!({"command": "cut"})),
+                tool("Bash", json!({"command": "new"})),
+            ],
+        );
+        let size = fs::metadata(&path).unwrap().len();
+        let row = size / 3;
+        let runs = |most: u64| {
+            let mut out = Vec::new();
+            rows(recent(&path, most).unwrap(), |line| {
+                if let Ok(v) = serde_json::from_str::<Value>(line) {
+                    claude_line(&v, &mut out);
+                }
+            });
+            out
+        };
+        assert_eq!(runs(row + row / 2), [Step::Run("new".into())]);
+        assert_eq!(runs(size * 2).len(), 3);
+        assert_eq!(steps(&path, false).0.len(), 3);
         let _ = fs::remove_file(path);
     }
 

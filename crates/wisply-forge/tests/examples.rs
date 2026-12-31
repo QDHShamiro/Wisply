@@ -79,6 +79,22 @@ fn twenty_examples_watertight_and_round_trip() {
     }
 }
 
+/// Detail levels and colliders are for games: in a printed file they lay on top of the part.
+#[test]
+fn printed_files_hold_every_part_once() {
+    let src = "model t\npart a mat=red\n  cyl 0.1 0.2\npart b mat=red\n  sphere 0.1 at 0.5 0 0\n";
+    let files = |lod: u32| {
+        let opts = pipeline::BuildOpts { lod, ..pipeline::BuildOpts::default() };
+        let (b, d) = wisply_forge::extras::build_seeded("t.forge", src, &opts, 0);
+        let m = b.unwrap_or_else(|| panic!("{d:?}")).model;
+        (m.nodes.len(), stl::write(&m), threemf::write(&m))
+    };
+    let (one, three) = (files(1), files(3));
+    assert_eq!((one.0, three.0), (2, 6));
+    assert!(one.1 == three.1, "the STL holds more than the part itself");
+    assert_eq!(threemf::read(&one.2).unwrap(), threemf::read(&three.2).unwrap());
+}
+
 #[test]
 fn builds_are_deterministic() {
     for (name, src) in examples().iter().filter(|(n, _)| ["head", "pizza", "chair"].contains(&n.as_str())) {
@@ -151,7 +167,7 @@ fn own_textures_are_found_from_any_folder() {
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout).to_string();
-        assert!(out.starts_with("ok tile") && !out.contains("cannot read"), "{file}: {out}");
+        assert!(out.starts_with("ok tris=") && !out.contains("cannot read"), "{file}: {out}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -171,7 +187,7 @@ fn cli_lod_collider_variants() {
     let s = src.to_str().unwrap();
     let glb = dir.join("stool.glb");
     let out = run(&["build", s, "-o", glb.to_str().unwrap(), "--lod", "3", "--collider", "hull"]);
-    assert!(out.starts_with("ok stool"), "{out}");
+    assert!(out.starts_with("ok tris="), "{out}");
     assert!(out.contains("lod tris=") && out.contains("collider hull parts=2"), "{out}");
     let info = run(&["info", glb.to_str().unwrap()]);
     assert!(info.contains("nodes=8"), "{info}");
@@ -326,7 +342,7 @@ fn doctor_finds_five_broken_files_and_fix_leaves_none() {
 #[test]
 fn room_openings_are_exact_and_scatter_spreads_copies() {
     let src = "room kitchen 6 4 2.8 thick=0.15 wall=plaster floormat=tiles_white trim=0.1\n\
-               door n 0.9 2.1 at=1.2\nwindow e 1.2 1.0 sill=0.9\nopening w 2 2.4 at=-0.5\n";
+               door n 0.9 2.1 at=1.2\nopening e 1.2 1.0 sill=0.9\nopening w 2 2.4 at=-0.5\n";
     let m = model("room", src);
     let names: Vec<&str> = m.nodes.iter().map(|n| n.name.as_str()).collect();
     for want in
@@ -351,6 +367,15 @@ fn room_openings_are_exact_and_scatter_spreads_copies() {
     let win = pts("kitchen_wall_e");
     assert!(!win.iter().any(|p| p.2 > -0.599 && p.2 < 0.599 && p.1 > 0.901 && p.1 < 1.899), "geometry in the window");
     assert!(win.iter().any(|p| (p.1 - 0.9).abs() < 1e-3) && win.iter().any(|p| (p.1 - 1.9).abs() < 1e-3), "sill/top");
+    // a window comes with frame and glass, unless the file builds its own
+    let parts = |extra: &str| -> Vec<String> {
+        let m = model("room", &format!("room shop 3 3 2.5\nwindow e 1.2 1.0 sill=0.9\n{extra}"));
+        m.nodes.iter().map(|n| n.name.clone()).collect()
+    };
+    let ready = parts("");
+    assert!(ready.contains(&"shop_windows".to_string()) && ready.contains(&"shop_glass".to_string()), "{ready:?}");
+    let own = parts("part window_glass mat=glass\n  box 0.01 1 1.2 at 1.55 1.4 0\n");
+    assert!(!own.contains(&"shop_windows".to_string()), "{own:?}");
     // bad openings are refused with a hint
     let r = wisply_forge::build("t.forge", "room 3 3 2.5\ndoor s 4 2\n", &wisply_forge::BuildOpts::default());
     assert!(!r.ok && r.diags.join(" ").contains("past the wall"), "{:?}", r.diags);
@@ -424,7 +449,7 @@ fn game_person_has_lods_one_rig_and_clips() {
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.starts_with("ok hiker") && out.contains("lod tris="), "{out}");
+    assert!(out.starts_with("ok tris=") && out.contains("lod tris="), "{out}");
     let lods: Vec<usize> = out
         .split("lod tris=")
         .nth(1)
@@ -479,7 +504,7 @@ fn game_person_has_lods_one_rig_and_clips() {
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.starts_with("ok hiker") && !out.contains("lod tris="), "{out}");
+    assert!(out.starts_with("ok tris=") && !out.contains("lod tris="), "{out}");
     let b = std::fs::read(&glb).unwrap();
     assert!(!String::from_utf8_lossy(&b).contains("occlusionTexture"));
     let _ = std::fs::remove_dir_all(&dir);

@@ -55,11 +55,7 @@ fn meant(home: &Path, question: &str, texts: &[String]) -> Option<Vec<f32>> {
     if !embed::ready(home) {
         return None;
     }
-    let asked = embed::embed(home, &[question.to_string()], true, MODEL_WAIT).ok()?.pop()?;
-    let all = embed::embed(home, texts, false, MODEL_WAIT).ok().filter(|all| all.len() == texts.len())?;
-    let len = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt().max(f32::EPSILON);
-    let near = |v: &Vec<f32>| asked.iter().zip(v).map(|(a, b)| a * b).sum::<f32>() / (len(&asked) * len(v));
-    Some(all.iter().map(near).collect())
+    embed::nearness(home, question, texts, MODEL_WAIT).ok()
 }
 
 fn best_first(scores: &[f32]) -> Vec<usize> {

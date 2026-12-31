@@ -47,7 +47,7 @@ mod tasks;
 #[cfg(windows)]
 mod term;
 mod transcript;
-mod usage;
+pub(super) mod usage;
 mod watch;
 mod web;
 mod work;
@@ -62,6 +62,7 @@ use wisply_core::{Call, Fail};
 use super::{Daemon, Out};
 
 pub use direct::works;
+pub use net::tailscale_here;
 pub use permit::run as permit;
 pub use plan::parse_date as day_of;
 pub use secret::scrub;

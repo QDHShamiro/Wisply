@@ -16,6 +16,8 @@ const LIFT: f32 = f32::from_bits(253 << 23);
 const TOP: f32 = 32_767.0;
 /// Room for new notes, so a few of them do not move the whole block.
 const SPARE: usize = 64;
+/// So many changes are looked up one by one; after more of them all vectors are read again.
+const FEW: i64 = 512;
 
 type Row = [i16; VEC_DIM];
 
@@ -40,6 +42,10 @@ fn fixed(half: [u8; 2]) -> i16 {
     (if bits & 0x8000 == 0 { size } else { -size }) as i16
 }
 
+fn row_of(raw: &[u8]) -> Option<Row> {
+    raw.as_chunks::<2>().0.split_first_chunk::<VEC_DIM>().map(|(halves, _)| halves.map(fixed))
+}
+
 fn dot(a: &Row, b: &Row) -> f32 {
     let sum: i32 = a.iter().zip(b).map(|(x, y)| i32::from(*x) * i32::from(*y)).sum();
     sum as f32 / (ONE * ONE)
@@ -50,11 +56,43 @@ impl Vecs {
         self.at
     }
 
-    pub(crate) fn load(&mut self, db: &Connection, at: i64) -> rusqlite::Result<()> {
-        self.at = None;
+    /// Brings the copy to the state `at`: a changed note costs its own vector, not the 20 MB of all of them.
+    pub(crate) fn catch_up(&mut self, db: &Connection, at: i64) -> rusqlite::Result<()> {
+        match self.at.take() {
+            Some(from) if (0..=FEW).contains(&(at - from)) => self.follow(db, from)?,
+            _ => self.load(db)?,
+        }
+        self.at = Some(at);
+        Ok(())
+    }
+
+    fn follow(&mut self, db: &Connection, from: i64) -> rusqlite::Result<()> {
+        let mut stmt =
+            db.prepare_cached("select m.id, v.v from vec_moves m left join vecs v on v.id = m.id where m.n > ?1")?;
+        let mut moved = stmt.query([from])?;
+        while let Some(r) = moved.next()? {
+            let id: i64 = r.get(0)?;
+            let row = r.get_ref(1)?.as_blob_or_null()?.and_then(row_of);
+            match (self.ids.iter().position(|known| *known == id), row) {
+                (Some(i), Some(row)) => self.rows[i] = row,
+                (Some(i), None) => {
+                    self.ids.swap_remove(i);
+                    self.rows.swap_remove(i);
+                }
+                (None, Some(row)) => {
+                    self.ids.push(id);
+                    self.rows.push(row);
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn load(&mut self, db: &Connection) -> rusqlite::Result<()> {
         self.ids.clear();
         self.rows.clear();
-        // A note has one vector at most, and counting the vectors would read all of them.
+        // A note has one vector at most.
         let count = db.query_row("select count(*) from notes", [], |r| r.get::<_, i64>(0))? as usize;
         let room = count + count / SPARE + SPARE;
         if self.rows.capacity() < count || self.rows.capacity() > room * 2 {
@@ -63,12 +101,10 @@ impl Vecs {
         let mut stmt = db.prepare_cached("select id, v from vecs")?;
         let mut found = stmt.query([])?;
         while let Some(r) = found.next()? {
-            let raw = r.get_ref(1)?.as_blob_or_null()?.unwrap_or_default();
-            let Some((halves, _)) = raw.as_chunks::<2>().0.split_first_chunk::<VEC_DIM>() else { continue };
+            let Some(row) = r.get_ref(1)?.as_blob_or_null()?.and_then(row_of) else { continue };
             self.ids.push(r.get(0)?);
-            self.rows.push(halves.map(fixed));
+            self.rows.push(row);
         }
-        self.at = Some(at);
         Ok(())
     }
 
@@ -171,6 +207,39 @@ mod tests {
     }
 
     #[test]
+    fn following_the_changes_gives_the_same_as_reading_all() {
+        let dir = std::env::temp_dir().join(format!("ltm-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Store::open(&dir).unwrap();
+        let axis = |i: usize| -> Vec<f32> { (0..VEC_DIM).map(|n| f32::from(u8::from(n == i))).collect() };
+        let titles: Vec<String> = (0..6).map(|i| format!("note {i}")).collect();
+        let new = |title| NewNote { project: "p", kind: "fact", title, body: "", source: "user", session: "" };
+        let ids: Vec<i64> = titles.iter().map(|t| s.add_note(&new(t)).unwrap().unwrap()).collect();
+        s.save_vecs(&ids[..4].iter().map(|id| (*id, axis(*id as usize))).collect::<Vec<_>>()).unwrap();
+        let mut followed = Vecs::default();
+        followed.catch_up(&s.db, s.vec_changes().unwrap()).unwrap();
+        let from = followed.at().unwrap();
+        s.save_vecs(&[(ids[0], axis(40)), (ids[4], axis(41))]).unwrap();
+        s.save_vecs(&[(ids[0], axis(42))]).unwrap();
+        s.forget(ids[1]).unwrap().unwrap();
+        s.db.execute("update notes set body = 'other words' where id = ?1", [ids[2]]).unwrap();
+        let now = s.vec_changes().unwrap();
+        assert!(now > from && now - from <= FEW);
+        followed.follow(&s.db, from).unwrap();
+        let mut whole = Vecs::default();
+        whole.load(&s.db).unwrap();
+        let sorted = |v: &Vecs| {
+            let mut all: Vec<(i64, Row)> = v.ids.iter().copied().zip(v.rows.iter().copied()).collect();
+            all.sort_unstable_by_key(|(id, _)| *id);
+            all
+        };
+        assert_eq!(sorted(&followed), sorted(&whole));
+        assert_eq!(sorted(&whole).iter().map(|(id, _)| *id).collect::<Vec<_>>(), [ids[0], ids[3], ids[4]]);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn notes_without_a_vector_are_looked_for_only_after_a_change() {
         let dir = std::env::temp_dir().join(format!("ltm-unembedded-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -187,6 +256,32 @@ mod tests {
         assert!(ids(&mut s).is_empty());
         other.db.execute("update notes set body = 'other words' where id = ?1", [one]).unwrap();
         assert_eq!(ids(&mut s), [one]);
+        drop((s, other));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_that_changes_while_it_is_read_gets_no_old_vector() {
+        let dir = std::env::temp_dir().join(format!("ltm-same-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut s, mut other) = (Store::open(&dir).unwrap(), Store::open(&dir).unwrap());
+        let mut add = |title, body| {
+            let new = NewNote { project: "p", kind: "fact", title, body, source: "user", session: "" };
+            other.add_note(&new).unwrap().unwrap()
+        };
+        let (same, changed, gone) = (add("same", "words\nin two lines"), add("changed", "old words"), add("gone", ""));
+        let read = s.unembedded(9).unwrap();
+        assert_eq!(read.len(), 3);
+        other.db.execute("update notes set body = 'new words' where id = ?1", [changed]).unwrap();
+        other.db.execute("delete from notes where id = ?1", [gone]).unwrap();
+        assert_eq!(s.save_read(&read, &vec![vec![0.1; VEC_DIM]; 3]).unwrap(), 1);
+        let have: Vec<i64> =
+            s.db.prepare("select id from vecs").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(have, [same]);
+        let left = s.unembedded(9).unwrap();
+        assert_eq!(left, [(changed, "changed\nnew words".to_string())]);
+        assert_eq!(s.save_read(&left, &[vec![0.1; VEC_DIM]]).unwrap(), 1);
+        assert!(s.unembedded(9).unwrap().is_empty());
         drop((s, other));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -254,8 +254,8 @@ pub fn looks_heavy(text: &str) -> bool {
 /// would have been one more main-session request that reads its whole context from the cache, and the
 /// tool output the helper read would have been written into the main context once.
 pub fn saved(turns: u32, context: u64, model: &str, kept_out: u64, helper_usd: f64) -> f64 {
-    let rate = price::input_rate(model).unwrap_or(3.0);
-    f64::from(turns) * price::warm(context, rate) + price::recache(kept_out, rate, false) - helper_usd
+    let rate = price::rate(model).unwrap_or(price::FALLBACK);
+    f64::from(turns) * rate.warm(context) + rate.recache(kept_out, false) - helper_usd
 }
 
 pub fn kept_out(input: u64, written: u64, output: u64) -> u64 {

@@ -24,9 +24,9 @@
 | **Long output** | `more <hr-id> --grep "word"` · `grep <pattern> [folder]` · `peek <file|folder> ...` · `secure` |
 | **Anti-AI** | `slop` (project, 0-100) · `slop page.html` · `slop --text "draft" --as mail` · `slop example.com` · `slop rules em-dash` · skill `wisply:anti-ai-slop` |
 | **Own tools** | `kit add <name> "what it does" [--rust x.rs] -- <program> [args]` · `kit run <name>` · `skill find <words>` · `skill new` |
-| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
+| **Your numbers** | `tokens` · `bench` · `bench stack` (every job by hand, with Wisply and with rtk or graphify when they are installed) · `status` · `doctor --fix` · `doctor score` (is everything set up right, 0-100, and one command per open thing) · `doctor ai` (Claude Code, Codex, Gemini ...; for Claude Code also the findings of `lean`, unused plugins, old hooks; a weekly report with failed tool calls, repeated errors and tokens per session) · `doctor ai --fix` / `--undo` (quotes broken skill frontmatter, keeps a backup) · `config compact 250k` · `lean` (what your Claude Code sessions carry without using it; `lean apply <group>`, `lean undo`, `lean report`) |
 | **Agents** | `agents` · `remote` (your sessions on the phone) · `mobile pair` · `notify event done "title"` |
-| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
+| **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge patch x.forge --with new.forge` · `forge prove x.forge --load "seat 90kg"` · `forge find <words>` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
 | **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
@@ -71,8 +71,8 @@
 | | |
 |---|---|
 | Use | `routines [-f word]` · `run <name> param=value` · `routine show <name>` |
-| Teach | learned by itself on repeat · working code mode scripts · `routine save <name> [param=value]` · `record start <name>` … `record stop [param=value]` |
-| Tidy | `routine rm\|rename <name>` · `routine forget` · `config learn off` · `config codemode_save off` · `config coach off` (no session coach line) |
+| Teach | learned by itself on repeat · working code mode scripts (in the next script: `run.<name>({k: v})`) · `routine save <name> [param=value]` · `record start <name>` … `record stop [param=value]` |
+| Tidy | `routine rm\|rename <name>` · `routine forget` · `config learn off` · `config codemode_save off` · `config codemode_allow server.tool` (a tool of an MCP server without asking) · `config codemode_private on` · `config coach off` (no session coach line) · `config no_playwright on` (browser work only with Wisply) |
 
 **Memory** (one file on your computer, `~/.wisply/memory`)
 

@@ -1,7 +1,7 @@
 //! Where the tokens of the last days went, helpers included. Shares of the API price; only sums leave the transcripts.
 use std::collections::BTreeMap;
 
-use super::model::{self, OUT, READ, Units, WRITE_1H, WRITE_5M};
+use super::model::{self, OUT, Units, WRITE_1H, WRITE_5M, long_x, read_x};
 use super::scan::{Compaction, DAY, EFFORTS, FAMILIES, NO_EFFORT, OTHER, Req, Session, WINDOW_DAYS};
 use super::{block, pct, short};
 
@@ -13,7 +13,7 @@ const CHARS: f64 = 4.0;
 const MODELS_SHOWN: usize = 6;
 const SKILLS_SHOWN: usize = 4;
 const TINY: f64 = 0.05;
-const MAX_WORTH: f64 = 10.0;
+const HIGH_WORTH: f64 = 10.0;
 const WHO: [&str; 3] = ["your chats", "scripts (claude -p)", "helpers"];
 const CHATS: usize = 0;
 const SCRIPTS: usize = 1;
@@ -107,13 +107,13 @@ impl Spent {
         let think = r.think.min(r.out);
         let parts = [
             r.w5 as f64 * WRITE_5M + r.w1h as f64 * WRITE_1H,
-            r.read as f64 * READ,
+            r.read as f64 * read_x(r.family),
             think as f64 * OUT,
             (r.out - think) as f64 * OUT,
             r.inp as f64,
         ];
         for (kind, part) in self.kinds.iter_mut().zip(parts) {
-            kind[family] += part;
+            kind[family] += part * long_x(r.family, r.ctx as f64);
         }
     }
 
@@ -124,14 +124,14 @@ impl Spent {
             return;
         }
         let at = usize::from(who == HELPERS);
-        self.late[at].add(r, again as f64 * (price - READ));
+        self.late[at].add(r, again as f64 * (price - read_x(r.family)) * long_x(r.family, r.ctx as f64));
         self.again[at] += again;
     }
 
     fn carried(&mut self, r: &Req, c: &Compaction) {
         let family = r.family.min(OTHER);
         let price = match (r.compacted, r.w1h > 0) {
-            (false, _) => READ,
+            (false, _) => read_x(r.family),
             (true, true) => WRITE_1H,
             (true, false) => WRITE_5M,
         };
@@ -178,17 +178,23 @@ impl Spent {
             .collect()
     }
 
-    /// `max` writes the most per request: worth a word only when it takes a real part of the bill.
+    /// Opus and Sonnet solved every task of our test at medium already (the ladder in `tune`). What they do above high is
+    /// worth a word only when it takes a real part of the bill.
     fn effort_hint(&self) -> Option<String> {
-        let mut max = Units::default();
+        let mut high = Units::default();
         for ((family, effort), p) in &self.models {
-            if EFFORTS.get(*effort) == Some(&"max") {
-                max[*family] += p.units[*family];
+            let tested = matches!(FAMILIES.get(*family), Some(&"opus" | &"sonnet"));
+            if tested && matches!(EFFORTS.get(*effort), Some(&"xhigh" | &"max")) {
+                high[*family] += p.units[*family];
             }
         }
-        let share = self.share(&max);
-        (share >= MAX_WORTH)
-            .then(|| format!("effort max takes {} of it: /effort high or xhigh is enough for routine work", pct(share)))
+        let share = self.share(&high);
+        (share >= HIGH_WORTH).then(|| {
+            let share = pct(share);
+            format!(
+                "opus and sonnet on xhigh or max take {share} of it: medium is enough for most tasks (/effort medium)"
+            )
+        })
     }
 
     fn sum_rows(&self) -> Vec<String> {
@@ -274,11 +280,11 @@ mod tests {
         let sum = Spent::of(&[session()], NOW - 2 * DAY);
         assert_eq!((sum.all.n, sum.who[CHATS].n, sum.who[HELPERS].n), (6, 1, 5));
         assert_eq!((sum.late[1].n, sum.again[1], sum.late[0].n), (1, 51_000, 0));
-        assert!((sum.late[1].units[0] - 51_000.0 * (WRITE_5M - READ)).abs() < 1e-6);
-        let summary = 8_000.0 * (OUT + WRITE_5M + READ);
+        assert!((sum.late[1].units[0] - 51_000.0 * (WRITE_5M - read_x(0))).abs() < 1e-6);
+        let summary = 8_000.0 * (OUT + WRITE_5M + read_x(0));
         assert!((sum.summaries.units[0] - summary).abs() < 1e-6);
         assert_eq!((sum.summaries.n, sum.after), (1, 2));
-        assert!((sum.skills[0] - 1_000.0 * (WRITE_5M + READ)).abs() < 1e-6);
+        assert!((sum.skills[0] - 1_000.0 * (WRITE_5M + read_x(0))).abs() < 1e-6);
         let parts: f64 = sum.kinds.iter().map(|k| k[0]).sum();
         assert!((parts - sum.all.units[0]).abs() < 1e-6);
     }
@@ -291,6 +297,20 @@ mod tests {
         }
         assert!(text.contains("git-flow") && text.contains("not cut by Wisply: 3k") && !text.contains("scripts"));
         assert_eq!(lines(&[session()], 14, NOW + 20 * DAY, "").len(), 1);
+    }
+
+    #[test]
+    fn a_high_effort_is_named_only_for_models_that_do_not_need_it() {
+        let hint = |family: usize, effort: usize| {
+            let reqs = vec![Req { family, effort, ..req(NOW - DAY, 11_000, 10_000, 0) }];
+            Spent::of(&[Session { reqs, ..Session::default() }], NOW - 2 * DAY).effort_hint()
+        };
+        for (family, effort) in [(0, 3), (0, 4), (1, 3)] {
+            assert!(hint(family, effort).is_some_and(|h| h.contains("/effort medium")), "{family} {effort}");
+        }
+        for (family, effort) in [(0, 2), (1, 1), (2, 4), (3, 4), (0, NO_EFFORT)] {
+            assert_eq!(hint(family, effort), None, "{family} {effort}");
+        }
     }
 
     #[test]

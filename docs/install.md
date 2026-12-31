@@ -45,16 +45,37 @@ itself (Windows; on macOS and Linux it prints the three clicks) and puts `wisply
 Git), sets `WISPLY_BIN` (on Windows also `PYTHONIOENCODING`) in `~/.claude/settings.json`, allows
 `Bash(wisply *)`, `Bash(rtk wisply *)` and the Wisply MCP tool there and adds a short `## Wisply` block to
 `~/.claude/CLAUDE.md` and an existing `~/.codex/AGENTS.md` (only if no line there names Wisply yet). It adds the MCP server to every other AI app it finds on the PC, fetches yt-dlp
-and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`) and ends with the self-test.
+and ffmpeg (`doctor --fix`), repairs broken skill frontmatter (`doctor ai --fix`), says how well everything is set up from 0 to 100 (`doctor score`)
+and ends with the self-test.
 
 Besides that it
 - leaves skills, connectors and tools nobody used for 14 days out of every request (`wisply lean` shows them, `wisply
   lean undo` brings them back),
+- sets when Claude Code sums up a long chat (250k tokens, later what fits your own chats) if you did not choose that
+  yourself; `wisply lean undo compact` takes it back,
 - loads the model for the search by meaning in the background, never during a game, and goes on where it stopped
   (`--no-search` leaves it out, `wisply local status` shows how far it is). It needs 6 GB of memory,
+- looks at the whole setup again once a day while nobody is at the computer: Wisply itself, your AI apps, their settings
+  and skills, slow hooks, tokens, model and effort, the disk. What is safe and can be undone it repairs at once, for the
+  rest it asks on the page Start or in `wisply doctor score` (`wisply config setup_check off` turns it off),
 - prints a link that pairs a phone if this computer has Tailscale (`--no-phone` leaves it out),
 - names other tools that do the same as Wisply and cost tokens in every request. It switches none of them off by
   itself: `wisply setup --off <names>` does.
+
+`setup --questions` prints what an AI should ask you first, as JSON: up to four windows with up to four questions, made
+for this computer, without what you answered before (`--questions all` prints every one). It changes nothing.
+`setup --answers "name=Max" "language=German" "rights=auto"` then does the setup the way you want it:
+
+| Answer | What it sets |
+|---|---|
+| `name`, `language`, `style`, `level`, `work`, `ask_first`, `check` | the part `## About me` in `CLAUDE.md` and `AGENTS.md`; your own lines stay |
+| `rights=ask`, `edits`, `auto` | how freely Claude Code works when a session starts. Working without any check is not on offer |
+| `models=split`, `keep` | Sonnet writes, Opus advises, Haiku searches, or the models you have |
+| `saving=all`, `unused`, `off` | how much `wisply lean` takes out of every request |
+| `statusline`, `phone`, `search`, `update`, `doubles` | the status line, phone link, search by meaning, updates, and other tools that do the same |
+
+A wrong answer stops it before anything changes. The answers are kept in `~/.wisply/setup/answers.json`, so a later run
+only changes what you answer anew. In Claude Code, `/wisply:setup` does both steps.
 
 Every file it changes outside `~/.wisply` is copied first. `wisply setup --undo` puts them back, also takes back the
 model and the access for phones, and keeps what you changed in those files since. `setup --manual` only copies

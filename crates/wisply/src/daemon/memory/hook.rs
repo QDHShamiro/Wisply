@@ -109,6 +109,10 @@ fn at_event(d: &Daemon, event: &str, data: &Value, sid: &str, cwd: &str, here: &
 const RESUME_KEPT: usize = 8;
 
 pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
+    if c.pos.first().is_some_and(|e| e == "places") {
+        let data = c.pos.get(1).and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(Value::Null);
+        return Ok(super::places::alone(d, ctx, &data));
+    }
     if !config::on(&config::load(&d.home), "memory") {
         return Ok(String::new());
     }
@@ -169,6 +173,9 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     });
     let rules = (!resumed).then(|| start_rules(d).join("\n")).filter(|rules| !rules.is_empty());
     let tests = (!resumed).then(|| crate::webtest::start_line(&d.home, Path::new(&cwd))).flatten();
+    // A program that drives Claude has nobody to ask, the offer waits for a session with a user.
+    let alone = c.pos.get(2).is_some_and(|by| by == wisply_proto::BY_PROGRAM);
+    let offer = (!resumed && !alone).then(|| crate::setup::offer::take(&d.home)).flatten().map(str::to_string);
     let parts: Vec<String> = [
         cleared,
         Some(text),
@@ -179,6 +186,7 @@ pub fn hook(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
         crate::archive::start_line(&d.home),
         rules,
         crate::update::notice(&d.home),
+        offer,
     ]
     .into_iter()
     .flatten()
@@ -222,7 +230,7 @@ fn compact_text(s: &mut Store, here: &str, goal: &str, sid: &str) -> DbResult<St
 fn compact_lines(s: &mut Store, here: &str, goal: &str, short: bool, ids: &mut Vec<i64>) -> DbResult<Vec<String>> {
     let rules = s.titles(here, true, START_RULES)?;
     let mut lines = vec![format!(
-        "Wisply after the summary ({}): wisply recall \"<words>\" searches your notes{}, wisply todo tracks work.",
+        "Wisply after the summary ({}): wisply recall \"<words, also in English>\" searches your notes{}, wisply todo tracks work.",
         if here.is_empty() { "no project" } else { here },
         if short && !rules.is_empty() { " and project rules" } else { "" }
     )];
@@ -307,7 +315,7 @@ pub(super) fn todo_lines(s: &Store, here: &str, short: bool) -> DbResult<Vec<Str
 
 fn header(s: &Store, here: &str, rules_unlisted: bool) -> DbResult<String> {
     Ok(format!(
-        "Wisply memory ({}): wisply recall \"<words>\" searches {} notes{}, wisply remember \"<fact>\" keeps one, \
+        "Wisply memory ({}): wisply recall \"<words, also in English>\" searches {} notes{}, wisply remember \"<fact>\" keeps one, \
          wisply todo tracks work.",
         if here.is_empty() { "no project" } else { here },
         s.note_count()?,
@@ -429,6 +437,8 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if let Some(stop) = super::cold::check(&d.home, &data, &prompt, now() as u64) {
         return Ok(stop);
     }
+    let cwd = Some(data_text(&data, "cwd")).filter(|c| !c.is_empty()).unwrap_or(ctx.cwd.as_str()).to_string();
+    let places = super::places::begin(d, ctx, &cwd, &prompt);
     let mut lines = Vec::new();
     if let Some(version) = crate::update::waiting(&d.home)
         && !ctx.sid.is_empty()
@@ -466,6 +476,7 @@ pub fn suggest(d: &Daemon, ctx: &mut Ctx, c: &Call) -> Result<String, Fail> {
     if !weekly.is_empty() {
         lines.push(weekly);
     }
+    lines.extend(places.and_then(|search| search.end(ctx, &cwd)));
     Ok(lines.join("\n"))
 }
 

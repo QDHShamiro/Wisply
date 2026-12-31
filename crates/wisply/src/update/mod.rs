@@ -1,7 +1,10 @@
 mod apply;
 mod auto;
 mod plugins;
-pub use plugins::{add as add_plugin, codex_dir, drop_added as drop_plugin, files as plugin_files, path_git};
+pub use plugins::{
+    add as add_plugin, codex_dir, codex_markets, drop_added as drop_plugin, files as plugin_files,
+    missing as plugin_missing, path_git,
+};
 mod release;
 mod restart;
 mod state;

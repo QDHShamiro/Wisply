@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 const STYLES = ["app.css", "glass.css", "agents.css"];
-const DESK = ["list.css", "look.css", "sessions.css", "motion.css", "overlay.css"];
+const DESK = ["list.css", "look.css", "tokens.css", "sessions.css", "motion.css", "overlay.css"];
 if (process.argv[2] === "clean") {
   for (const f of readdirSync("dist")) if (f.endsWith(".js")) rmSync(`dist/${f}`);
   rmSync("dist/phone", { recursive: true, force: true });

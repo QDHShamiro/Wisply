@@ -208,6 +208,12 @@ pub fn files() -> [PathBuf; 2] {
     [dir.join(INSTALLED), dir.join(MARKETS)]
 }
 
+/// Whether Claude Code is here without the Wisply plugin. None: no Claude Code.
+pub fn missing() -> Option<bool> {
+    let [plugins, _] = files().map(|file| read_json(&file));
+    claude_exe().is_file().then(|| keys(&plugins).is_empty())
+}
+
 /// Adds the Claude Code plugin where Claude Code is there without one. None: nothing to do.
 pub fn add(home: &Path) -> Option<Result<String, String>> {
     let exe = claude_exe();

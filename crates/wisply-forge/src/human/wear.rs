@@ -6,8 +6,9 @@
 //! projects a point outward along a direction onto the outermost point there.
 
 use super::hair::{normals, orient, smooth};
-use crate::math::{V3, v3};
+use crate::math::{V3, clamp01, lerp, v3};
 use crate::mesh::Mesh;
+use rayon::prelude::*;
 use std::f32::consts::PI;
 
 pub const SHOES: &[&str] = &["shoe", "sneaker", "dress", "boot", "flat"];
@@ -314,6 +315,18 @@ pub fn shaft(pts: &[V3]) -> Mesh {
     m
 }
 
+/// A box with round edges from its centre and three half axes.
+fn pillow(c: V3, a: V3, b: V3, e: V3) -> Mesh {
+    let mut m = ball(16, 8, V3::ZERO, v3(1.0, 0.0, 0.0), UP, v3(0.0, 0.0, 1.0));
+    // pushing the ball out towards its corners; the axes must not turn it inside out
+    let turn = if a.cross(b).dot(e) >= 0.0 { a } else { a * -1.0 };
+    let out = |x: f32| x.abs().powf(0.35).copysign(x);
+    for p in &mut m.pos {
+        *p = c + turn * out(p.x) + b * out(p.y) + e * out(p.z);
+    }
+    m
+}
+
 /// A small box: centre and the three half axes.
 fn lace_bar(m: &mut Mesh, c: V3, a: V3, b: V3, e: V3) {
     let o = m.pos.len() as u32;
@@ -397,6 +410,89 @@ fn tube(path: &[(V3, V3, V3)], ring: usize, closed: bool) -> Mesh {
     m
 }
 
+/// Lift a strap onto the finished cloth: cut down, the cloth bulges through what was laid on the
+/// finer one. `inside` gives a point inside the body at the height of the point it is given.
+pub fn over(strap: &mut Mesh, cloth: &[&Mesh], inside: impl Fn(V3) -> V3) {
+    const GAP: f32 = 0.003;
+    let tris: Vec<[V3; 3]> =
+        cloth.iter().flat_map(|m| m.idx.chunks_exact(3).map(|t| [0, 1, 2].map(|k| m.pos[t[k] as usize]))).collect();
+    let need: Vec<(V3, f32)> = strap
+        .pos
+        .iter()
+        .map(|&q| {
+            let from = inside(q);
+            let reach = (q - from).len();
+            let d = (q - from).norm();
+            let mut lift = 0.0f32;
+            for t in tris.iter().filter(|t| t.iter().any(|v| (*v - q).len() < 0.08)) {
+                if let Some(at) = hit(from, d, t)
+                    && at < reach + 0.03
+                {
+                    lift = lift.max(at + GAP - reach);
+                }
+                // a corner of the cloth beside the point of the strap
+                for &v in t {
+                    let h = (v - q).dot(d);
+                    if h < 0.008 && (v - q - d * h).len() < 0.016 {
+                        lift = lift.max(h + GAP);
+                    }
+                }
+            }
+            (d, lift.max(0.0))
+        })
+        .collect();
+    // the band goes up as a whole and without a step
+    let before = strap.pos.clone();
+    for (i, q) in strap.pos.iter_mut().enumerate() {
+        let lift = before
+            .iter()
+            .zip(&need)
+            .map(|(p, n)| n.1 * smooth(0.06, 0.025, (*p - before[i]).len()))
+            .fold(0.0f32, f32::max);
+        *q += need[i].0 * lift;
+    }
+    normals(strap);
+}
+
+/// Pull bare skin that stands out of the cloth back under it. The rim of a neck hole is drawn
+/// into one smooth curve after the skin was cut, and the cloth there has fewer corners than the skin.
+pub fn under(skin: &mut Mesh, cloth: &[&Mesh], near: impl Fn(V3) -> bool + Sync, inside: impl Fn(V3) -> V3 + Sync) {
+    const GAP: f32 = 0.004;
+    let tris: Vec<[V3; 3]> =
+        cloth.iter().flat_map(|m| m.idx.chunks_exact(3).map(|t| [0, 1, 2].map(|k| m.pos[t[k] as usize]))).collect();
+    skin.pos.par_iter_mut().filter(|q| near(**q)).for_each(|q| {
+        let from = inside(*q);
+        let reach = (*q - from).len();
+        let d = (*q - from).norm();
+        let mut to = reach;
+        for t in tris.iter().filter(|t| t.iter().any(|v| (*v - *q).dot(*v - *q) < 0.06 * 0.06)) {
+            // only cloth a little way under the point: further in it belongs to another limb
+            if let Some(at) = hit(from, d, t)
+                && at > reach - 0.02
+            {
+                to = to.min(at - GAP);
+            }
+        }
+        *q = from + d * to;
+    });
+}
+
+/// Where the ray from `o` along `d` meets the triangle.
+fn hit(o: V3, d: V3, t: &[V3; 3]) -> Option<f32> {
+    let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-10 {
+        return None;
+    }
+    let s = o - t[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(e1);
+    let v = d.dot(q) / det;
+    let at = e2.dot(q) / det;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && at > 0.0).then_some(at)
+}
+
 /// Frame of a path point: the tangent and two axes across it, the first one along the surface.
 fn across(path: &[V3], k: usize, out: V3) -> (V3, V3) {
     let t = (path[(k + 1).min(path.len() - 1)] - path[k.saturating_sub(1)]).norm();
@@ -408,7 +504,8 @@ fn across(path: &[V3], k: usize, out: V3) -> (V3, V3) {
 /// A chain around the neck that dips on the chest; `long` reaches to the middle of the chest.
 pub fn necklace(surf: &Surface, neck: V3, fwd: V3, side: V3, long: bool) -> Mesh {
     let drop = if long { 0.2 } else { 0.075 };
-    let steps = 96;
+    // coarse enough to leave out of the decimation, which would turn it into straight rods
+    let steps = 56;
     let mut path = Vec::new();
     let mut outs = Vec::new();
     for k in 0..steps {
@@ -423,7 +520,7 @@ pub fn necklace(surf: &Surface, neck: V3, fwd: V3, side: V3, long: bool) -> Mesh
         outs.push(dir);
     }
     // a chain hangs: no kinks from the projection
-    for _ in 0..3 {
+    for _ in 0..6 {
         let c = path.clone();
         for k in 0..steps {
             let a = c[(k + steps - 1) % steps];
@@ -438,7 +535,7 @@ pub fn necklace(surf: &Surface, neck: V3, fwd: V3, side: V3, long: bool) -> Mesh
             (path[k], s * rad, n * rad)
         })
         .collect();
-    let mut m = tube(&rings, 6, true);
+    let mut m = tube(&rings, 4, true);
     // a small pendant at the front
     let front = path[steps / 2];
     m.append(&ellipsoid(front - UP * 0.012 + fwd * 0.004, side * 0.009, UP * 0.011, fwd * 0.004));
@@ -447,7 +544,10 @@ pub fn necklace(surf: &Surface, neck: V3, fwd: V3, side: V3, long: bool) -> Mesh
 
 /// An ellipsoid from its three half axes.
 pub fn ellipsoid(c: V3, a: V3, b: V3, e: V3) -> Mesh {
-    let (nu, nv) = (10usize, 6usize);
+    ball(10, 6, c, a, b, e)
+}
+
+fn ball(nu: usize, nv: usize, c: V3, a: V3, b: V3, e: V3) -> Mesh {
     let mut m = Mesh::default();
     for i in 0..=nv {
         let v = PI * i as f32 / nv as f32;
@@ -500,88 +600,158 @@ pub fn bow(c: V3, out: V3, side: V3, k: f32) -> Mesh {
     m
 }
 
+/// The line of a strap under tension, from one end of the bag over the other shoulder to the other
+/// end, with the direction away from the body at each point. A pulled band runs straight from one
+/// high spot to the next: it is the hull of the body, cut by the plane that crosses the shoulder from
+/// front to back and meets the bag. `mid` is the middle of the upper edge of the bag, `t` runs along
+/// it, `half` is half of it.
+fn band(surf: &Surface, f: &BagFrame, mid: V3, t: V3, half: f32) -> (Vec<V3>, Vec<V3>) {
+    // coarse enough to leave out of the decimation
+    const STEPS: usize = 42;
+    let beside = f.neck - f.side * f.cross;
+    let low = v3(beside.x, f.chest, beside.z);
+    let top = surf.project(low, UP, 0.0);
+    let shoulder = if top.y > low.y { top } else { beside };
+    // the bag sits askew on the hip: along its edge the plane would run out over the upper arm, straight
+    // ahead it would leave the bag level round the belly
+    let ahead = if t.dot(f.fwd) < 0.0 { f.fwd * -1.0 } else { f.fwd };
+    let u = (ahead * 0.55 + t * 0.45).norm();
+    let up = shoulder - mid;
+    let up = (up - u * up.dot(u)).norm();
+    let through = u.cross(up);
+    // half the edge as seen in the plane, and how far its front end lies off that
+    let (edge, half) = (t * half, half * t.dot(u));
+    let off = edge - u * half;
+    let apart = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    let flat = |q: V3| ((q - mid).dot(u), (q - mid).dot(up));
+    let mut cut: Vec<(f32, f32)> = surf
+        .pts
+        .iter()
+        .filter(|&&q| (q - mid).dot(through).abs() < 0.015)
+        .map(|&q| flat(q))
+        .filter(|&(x, y)| y > 0.01 && x.abs() < 0.45)
+        .collect();
+    cut.extend([flat(shoulder), (half, 0.0), (-half, 0.0)]);
+    cut.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    // the hull, counterclockwise: first along the lower side, then back along the upper one
+    let mut hull: Vec<(f32, f32)> = Vec::new();
+    for turn in 0..2 {
+        let keep = hull.len() + 1;
+        for i in 0..cut.len() {
+            let q = if turn == 0 { cut[i] } else { cut[cut.len() - 1 - i] };
+            while hull.len() > keep {
+                let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                if (b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0) > 0.0 {
+                    break;
+                }
+                hull.pop();
+            }
+            hull.push(q);
+        }
+        hull.pop();
+    }
+    // nothing lies under the edge of the bag, so both of its ends are corners of the hull
+    let first = hull.iter().position(|&q| q == (half, 0.0)).unwrap_or(0);
+    hull.rotate_left(first);
+    let ends = hull.iter().position(|&q| q == (-half, 0.0)).unwrap_or(hull.len() - 1);
+    hull.truncate(ends + 1);
+    let mut run = vec![0.0f32];
+    for p in hull.windows(2) {
+        run.push(run[run.len() - 1] + apart(p[0], p[1]));
+    }
+    let long = run[run.len() - 1];
+    // from the ends of the bag it runs straight to the first spot it touches
+    let mut askew = vec![0.0f32; STEPS];
+    let mut line: Vec<(f32, f32)> = (0..STEPS)
+        .map(|i| {
+            let s = long * i as f32 / (STEPS - 1) as f32;
+            let k = run.partition_point(|&r| r <= s).clamp(1, hull.len() - 1);
+            let g = clamp01((s - run[k - 1]) / (run[k] - run[k - 1]).max(1e-6));
+            askew[i] = if k == 1 { 1.0 - g } else { 0.0 } - if k == hull.len() - 1 { g } else { 0.0 };
+            (lerp(hull[k - 1].0, hull[k].0, g), lerp(hull[k - 1].1, hull[k].1, g))
+        })
+        .collect();
+    let away = |l: &[(f32, f32)], i: usize| {
+        let (a, b) = (l[i.saturating_sub(1)], l[(i + 1).min(l.len() - 1)]);
+        let d = apart(a, b).max(1e-6);
+        ((b.1 - a.1) / d, (a.0 - b.0) / d)
+    };
+    // the corners rounded, but never into the cloth
+    let tight = line.clone();
+    for _ in 0..4 {
+        let (l, a) = (line.clone(), askew.clone());
+        for i in 1..STEPS - 1 {
+            askew[i] = (a[i - 1] + a[i + 1]) * 0.25 + a[i] * 0.5;
+            let q = ((l[i - 1].0 + l[i + 1].0) * 0.25 + l[i].0 * 0.5, (l[i - 1].1 + l[i + 1].1) * 0.25 + l[i].1 * 0.5);
+            let o = away(&l, i);
+            let under = ((tight[i].0 - q.0) * o.0 + (tight[i].1 - q.1) * o.1).max(0.0);
+            line[i] = (q.0 + o.0 * under, q.1 + o.1 * under);
+        }
+    }
+    (0..STEPS)
+        .map(|i| {
+            let o = away(&line, i);
+            let out = u * o.0 + up * o.1;
+            // the ends sit in the bag
+            let gap = if i == 0 || i == STEPS - 1 { 0.0 } else { 0.004 };
+            (mid + u * line[i].0 + up * line[i].1 + off * askew[i] + out * gap, out)
+        })
+        .unzip()
+}
+
 /// A crossbody bag on the `side` hip with its strap over the other shoulder.
 /// `axis(y)` is the middle of the torso at height `y`.
 pub struct BagFrame {
     pub fwd: V3,
     pub side: V3,
     pub hip: f32,
-    pub waist: f32,
     pub chest: f32,
     pub neck: V3,
+    /// how far beside the middle of the neck the strap crosses the shoulder: inside the neckline it
+    /// would run under the skin
+    pub cross: f32,
 }
 
 pub fn bag(surf: &Surface, f: &BagFrame, axis: &dyn Fn(f32) -> V3) -> (Mesh, Mesh) {
-    let (w, h, dep) = (0.2f32, 0.15f32, 0.055f32);
-    let n = (f.side * 0.9 + f.fwd * 0.3).norm();
-    let yb = f.hip - 0.01;
-    let surf_p = surf.project(axis(yb), n, 0.002);
-    let c = surf_p + n * (dep * 0.5);
+    // a child carries a smaller bag on a narrower strap
+    let k = (f.neck.y / 1.45).clamp(0.7, 1.0);
+    let (w, h, dep) = (0.15 * k, 0.115 * k, 0.044 * k);
+    // a little behind the hip, where a hanging hand does not go into it; further back it would hang
+    // off the seat
+    let n = (f.side * 0.92 - f.fwd * 0.39).norm();
     let t = UP.cross(n).norm();
-    let mut body = Mesh::default();
-    lace_bar(&mut body, c, t * (w * 0.5), UP * (h * 0.5), n * (dep * 0.5));
-    // the flap over the front half
-    lace_bar(&mut body, c + n * (dep * 0.5 + 0.003) + UP * (h * 0.2), t * (w * 0.49), UP * (h * 0.3), n * 0.003);
+    let from = axis(f.hip - 0.01);
+    // it rests on the outermost cloth behind all of it: one line of sight can miss a wide skirt
+    let rest = surf
+        .pts
+        .iter()
+        .map(|&q| q - from)
+        .filter(|q| q.y.abs() < h * 0.5 && q.dot(t).abs() < w * 0.5)
+        .map(|q| q.dot(n))
+        .filter(|&d| d < 0.35)
+        .fold(0.08 * k, f32::max);
+    let c = from + n * (rest + 0.002 + dep * 0.5);
+    let mut body = pillow(c, t * (w * 0.5), UP * (h * 0.5), n * (dep * 0.5));
+    // the flap over the upper half, standing a little proud
+    let lid = c + n * (dep * 0.5) + UP * (h * 0.22);
+    body.append(&pillow(lid, t * (w * 0.51), UP * (h * 0.3), n * 0.006));
     normals(&mut body);
-    // the strap: from one end of the bag up across the chest, over the other shoulder, down the back
-    let other = -f.side;
-    let ends = [c + t * (w * 0.47) + UP * (h * 0.5), c - t * (w * 0.47) + UP * (h * 0.5)];
-    let (front_end, back_end) =
-        if ends[0].dot(f.fwd) > ends[1].dot(f.fwd) { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
-    let shoulder = f.neck + other * 0.1;
-    let way: Vec<(V3, f32)> = vec![
-        (front_end, -1.0),
-        (axis(f.waist) + (f.fwd + f.side * 0.45).norm() * 0.2, f.waist),
-        (axis(f.chest) + (f.fwd + other * 0.3).norm() * 0.2, f.chest),
-        (v3(shoulder.x, f.neck.y + 0.08, shoulder.z), f.neck.y + 0.08),
-        (axis(f.chest) + (-f.fwd + other * 0.3).norm() * 0.2, f.chest),
-        (axis(f.waist) + (-f.fwd + f.side * 0.45).norm() * 0.2, f.waist),
-        (back_end, -1.0),
-    ];
-    let mut path = Vec::new();
-    let mut outs = Vec::new();
-    let per = 14;
-    for i in 0..way.len() - 1 {
-        for j in 0..per {
-            let s = j as f32 / per as f32;
-            let p0 = way[i.saturating_sub(1)].0;
-            let (p1, p2) = (way[i].0, way[i + 1].0);
-            let p3 = way[(i + 2).min(way.len() - 1)].0;
-            // Catmull-Rom
-            let q = (p1 * 2.0
-                + (p2 - p0) * s
-                + (p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * (s * s)
-                + (p1 * 3.0 - p0 - p2 * 3.0 + p3) * (s * s * s))
-                * 0.5;
-            path.push(q);
-        }
-    }
-    path.push(back_end);
-    let last = path.len() - 1;
-    for (k, p) in path.iter_mut().enumerate() {
-        let ax = axis(p.y);
-        let hz = v3(p.x - ax.x, 0.0, p.z - ax.z);
-        let hz = if hz.len() > 1e-6 { hz.norm() } else { f.fwd };
-        let wv = smooth(f.chest, f.neck.y + 0.02, p.y);
-        let o = (hz * (1.0 - wv) + UP * wv).norm();
-        if k > 1 && k + 2 < last {
-            *p = surf.project(*p - o * 0.25, o, 0.004);
-        }
-        outs.push(o);
-    }
-    for _ in 0..3 {
-        let c = path.clone();
-        for k in 1..last {
-            path[k] = (c[k - 1] + c[k + 1]) * 0.25 + c[k] * 0.5;
-        }
-    }
+    let (path, outs) = band(surf, f, c + UP * (h * 0.5), t, w * 0.47);
+    let half = 0.013 * k;
     let rings: Vec<(V3, V3, V3)> = (0..path.len())
         .map(|k| {
             let (s, nn) = across(&path, k, outs[k]);
-            (path[k], s * 0.016, nn * 0.0025)
+            (path[k], s * half, nn * 0.002)
         })
         .collect();
-    (body, tube(&rings, 8, false))
+    let mut strap = tube(&rings, 6, false);
+    // the buckle that holds the flap down
+    let at = c + n * (dep * 0.5 + 0.006) - UP * (h * 0.08);
+    let mut buckle = Mesh::default();
+    lace_bar(&mut buckle, at, t * 0.011, UP * 0.008, n * 0.003);
+    normals(&mut buckle);
+    strap.append(&buckle);
+    (body, strap)
 }
 
 #[cfg(test)]
@@ -658,6 +828,40 @@ mod tests {
         assert!(front < back - 0.04, "front {front} back {back}");
         // nothing inside the neck
         assert!(m.pos.iter().all(|p| p.y < 1.39 || (p.x * p.x + p.z * p.z).sqrt() > 0.058));
+    }
+
+    #[test]
+    fn a_strap_runs_tight_round_the_body_from_end_to_end() {
+        // an oval trunk with a round top, 0.34 wide and 0.22 deep
+        let mut pts = Vec::new();
+        for i in 0..90 {
+            let y = 0.85 + i as f32 * 0.007;
+            let s = ((1.478 - y) / 0.12).clamp(0.0, 1.0);
+            let s = (1.0 - (1.0 - s).powi(2)).sqrt();
+            for a in 0..96 {
+                let t = 2.0 * PI * a as f32 / 96.0;
+                pts.push(v3(0.17 * s * t.cos(), y, 0.11 * s * t.sin()));
+            }
+        }
+        let (fwd, side) = (v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0));
+        let f = BagFrame { fwd, side, hip: 0.9, chest: 1.3, neck: v3(0.0, 1.45, 0.0), cross: 0.11 };
+        let n = (side * 0.8 - fwd * 0.6).norm();
+        let t = UP.cross(n).norm();
+        let mid = v3(0.0, 0.95, 0.0) + n * 0.19;
+        let (path, outs) = band(&Surface { pts: &pts }, &f, mid, t, 0.07);
+        let ends = [path[0], path[path.len() - 1]];
+        assert!((ends[0] - (mid + t * 0.07)).len() < 1e-4 && (ends[1] - (mid - t * 0.07)).len() < 1e-4, "{ends:?}");
+        for (p, o) in path.iter().zip(&outs) {
+            let oval = (p.x / 0.17).powi(2) + (p.z / 0.11).powi(2);
+            assert!(p.y > 1.36 || oval > 0.97, "in the body at {p:?}");
+            assert!((o.len() - 1.0).abs() < 1e-3);
+        }
+        // over the far shoulder, and nowhere a sharp corner
+        assert!(path.iter().any(|p| p.y > 1.4 && p.x < -0.05), "not over the shoulder");
+        for w in path.windows(3).skip(1).take(path.len() - 4) {
+            let turn = (w[1] - w[0]).norm().dot((w[2] - w[1]).norm());
+            assert!(turn > 0.6, "corner at {:?}", w[1]);
+        }
     }
 
     #[test]

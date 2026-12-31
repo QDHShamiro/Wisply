@@ -277,6 +277,10 @@ fn german(name: &str) -> &str {
         "stone" => "Stein",
         "granite" => "Granit",
         "sandstone" => "Sandstein",
+        "soil" => "Erde",
+        "gravel" => "Kies",
+        "sand" => "Sand",
+        "snow" => "Schnee",
         "plaster" => "Putz",
         "plastic" => "Kunststoff",
         "rubber" => "Gummi",
@@ -324,6 +328,7 @@ fn german(name: &str) -> &str {
         "leaf" => "Blätter",
         "moss" => "Moos",
         "grass" => "Gras",
+        "turf" => "Wiese",
         "bark" => "Rinde",
         "bone" => "Knochen",
         "paper_old" => "Papier, vergilbt",
@@ -518,13 +523,13 @@ fn drawings(tris: &[draw::Tri], n: usize, scene: &Scene, model: &Model) -> (Stri
 const CSS: &str = include_str!("guide/guide.css");
 
 /// Write the guide of `model` to `out`.
-pub fn write(file: &str, model: &Model, texs: &[Option<Tex>], out: &Path, r: &mut BuildResult) {
+pub fn write(model: &Model, texs: &[Option<Tex>], out: &Path, r: &mut BuildResult) {
     let Some(scene) = model.cad.as_deref() else { return };
-    match std::fs::write(out, page(scene, model, texs)) {
+    match crate::write_file(out, page(scene, model, texs).as_ref()) {
         Ok(()) => r.written.push(out.to_string_lossy().replace('\\', "/")),
         Err(e) => {
             r.ok = false;
-            r.diags.push(format!("{file}:1:1: error: cannot write {}: {e} | hint: check the folder", out.display()));
+            r.diags.push(crate::cannot_write(out, &e));
         }
     }
 }
@@ -538,7 +543,7 @@ fn page(scene: &Scene, model: &Model, texs: &[Option<Tex>]) -> String {
             Some(k) => steps[k].nodes = vec![i],
             None => {
                 let mut b = crate::math::Aabb::EMPTY;
-                n.prims.iter().for_each(|p| b = b.union(&p.mesh.bounds()));
+                small.corners(i).for_each(|p| b.add(p));
                 rows.push(Piece {
                     name: n.name.clone(),
                     form: Form::Other,
@@ -555,7 +560,7 @@ fn page(scene: &Scene, model: &Model, texs: &[Option<Tex>]) -> String {
     let low = |s: &Step| {
         let at = |i: &usize| {
             let n = &small.nodes[*i];
-            n.prims.iter().map(|p| p.mesh.bounds().min.y + n.pos.y).fold(f32::MAX, f32::min)
+            small.corners(*i).map(|p| p.y + n.pos.y).fold(f32::MAX, f32::min)
         };
         (s.nodes.iter().map(at).fold(f32::MAX, f32::min) * 200.0).round() as i64
     };

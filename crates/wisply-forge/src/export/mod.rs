@@ -4,6 +4,7 @@ pub mod fbx;
 pub mod glb;
 pub mod html;
 pub mod json;
+mod lights;
 pub mod obj;
 pub mod step;
 mod step_exact;
@@ -32,7 +33,7 @@ pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<Option<
         "obj" => {
             let files = tex_files(model, texs, path)?;
             let (obj, mtl) = obj::write(model, &files, &stem(path));
-            std::fs::write(path.with_extension("mtl"), mtl).map_err(|e| e.to_string())?;
+            crate::write_file(&path.with_extension("mtl"), mtl.as_ref()).map_err(|e| e.to_string())?;
             obj
         }
         "html" => html::write(model, texs),
@@ -45,8 +46,19 @@ pub fn write(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<Option<
         }
         _ => return Err(format!("unknown format '.{ext}'")),
     };
-    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    crate::write_file(path, &bytes).map_err(|e| e.to_string())?;
     Ok(warn)
+}
+
+/// Coarser LOD copies and colliders are for games: in a file to print or cut they would lie inside the part.
+pub fn game_only(name: &str) -> bool {
+    let coarse = |k: &str| k != "0" && k.parse::<u32>().is_ok();
+    name.starts_with("UCX_") || name.rsplit_once("_LOD").is_some_and(|(_, k)| coarse(k))
+}
+
+/// The name of a part in a file to print or cut.
+pub fn plain_name(name: &str) -> &str {
+    name.strip_suffix("_LOD0").unwrap_or(name)
 }
 
 pub fn stem(p: &Path) -> String {
@@ -75,7 +87,7 @@ pub fn tex_files(model: &Model, texs: &[Option<Tex>], path: &Path) -> Result<Vec
         let png = t.png();
         let w = |suffix: &str, data: &[u8]| -> Result<String, String> {
             let name = format!("{st}_{}_{suffix}.png", m.key);
-            std::fs::write(dir.join(&name), data).map_err(|e| e.to_string())?;
+            crate::write_file(&dir.join(&name), data).map_err(|e| e.to_string())?;
             Ok(name)
         };
         out.push(TexFiles {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
 
-use super::price;
+use super::price::{self, Tokens};
 
 const TEXT_KEEP: usize = 600;
 /// A streamed answer repeats its message id line after line, never after other messages came in between.
@@ -62,6 +62,8 @@ struct Usage {
     id: String,
     input: i64,
     write: i64,
+    /// The part of `write` that is kept for an hour.
+    hour: i64,
     read: i64,
     out: i64,
     model: String,
@@ -73,7 +75,8 @@ impl Usage {
     }
 
     fn cost(&self) -> f64 {
-        price::cost(&self.model, self.input, self.write, self.read, self.out)
+        let &Usage { input, write, hour, read, out, .. } = self;
+        price::of_request(&self.model, Tokens { input, write, hour, read, out }, price::FALLBACK)
     }
 }
 
@@ -218,6 +221,7 @@ impl Parser {
         let slot = &mut self.recent[at];
         slot.input = slot.input.max(n("input_tokens"));
         slot.write = slot.write.max(n("cache_creation_input_tokens"));
+        slot.hour = slot.hour.max(u["cache_creation"]["ephemeral_1h_input_tokens"].as_i64().unwrap_or(0));
         slot.read = slot.read.max(n("cache_read_input_tokens"));
         slot.out = slot.out.max(n("output_tokens"));
         self.context = slot.input + slot.write + slot.read;
@@ -287,18 +291,20 @@ impl Parser {
 
     fn json(&self) -> Value {
         let recent: Vec<Value> =
-            self.recent.iter().map(|u| json!([u.id, u.input, u.write, u.read, u.out, u.model])).collect();
+            self.recent.iter().map(|u| json!([u.id, u.input, u.write, u.read, u.out, u.model, u.hour])).collect();
         json!({
             "at": self.offset, "recent": recent, "tokens": self.tokens, "cost": self.cost, "text": self.last_text,
             "limit": self.limit, "ended": self.ended_ms, "model": self.model, "effort": self.effort,
             "context": self.context, "goal": self.goal, "halted": self.halted, "ultra": self.ultra,
+            "prices": price::TABLE,
         })
     }
 
     fn from_json(v: &Value) -> Option<Parser> {
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         let n = |v: &Value| v.as_i64().unwrap_or(0);
-        let offset = v["at"].as_u64()?;
+        // Counted with other prices: read the talk again.
+        let offset = v["at"].as_u64().filter(|_| v["prices"] == price::TABLE)?;
         let recent = v["recent"].as_array()?.iter().map(|u| Usage {
             id: text(&u[0]),
             input: n(&u[1]),
@@ -306,6 +312,7 @@ impl Parser {
             read: n(&u[3]),
             out: n(&u[4]),
             model: text(&u[5]),
+            hour: n(&u[6]),
         });
         Some(Parser {
             recent: recent.collect(),
@@ -602,7 +609,7 @@ mod tests {
         let mut p = Parser::from_json(&p.json()).unwrap();
         p.feed(&answer(20, 50));
         assert_eq!((p.stats().tokens, p.recent.len()), (21 * 160, RECENT));
-        let one = price::cost("claude-sonnet-5-5", 10, 100, 1000, 50);
+        let one = price::cost("claude-sonnet-5-5", Tokens { input: 10, write: 100, hour: 0, read: 1000, out: 50 });
         assert!((p.stats().cost - 21.0 * one).abs() < 1e-9);
     }
 

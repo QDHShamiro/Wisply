@@ -97,7 +97,7 @@ impl Solid {
             let mut ids: FastMap<(i64, i64, i64), u32> = FastMap::default();
             let mut up: Vec<u32> = Vec::new();
             let mut own: Vec<([u32; 3], [P3; 3], u32)> = Vec::new();
-            for pr in &n.prims {
+            for pr in model.prims(ni).iter() {
                 let m = &pr.mesh;
                 for c in m.idx.chunks_exact(3) {
                     let at: [V3; 3] = std::array::from_fn(|k| m.pos[c[k] as usize] + n.pos);

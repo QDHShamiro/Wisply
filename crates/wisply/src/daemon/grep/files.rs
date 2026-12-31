@@ -98,7 +98,7 @@ fn listed(root: &Path) -> Option<Vec<String>> {
     let mut cmd = wisply_core::git();
     cmd.args(["-c", "core.quotePath=false", "-C"]).arg(root).args(["ls-files", "-z", "-co", "--exclude-standard", "."]);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let out = cmd.output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     out.status.success().then(|| text.split('\0').filter(|n| !n.is_empty()).map(String::from).collect())
@@ -165,7 +165,10 @@ pub fn near(root: &Path, max: usize) -> Vec<String> {
     let mut found = git_files(root).unwrap_or_else(|| {
         let (mut all, mut dirs) = (Vec::new(), VecDeque::from([root.to_path_buf()]));
         while let Some(dir) = dirs.pop_front().filter(|_| all.len() < max) {
-            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            // Linux lists a folder in no order at all.
+            let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
                 let name = e.file_name().to_string_lossy().into_owned();
                 match e.file_type() {
                     Ok(t) if t.is_dir() && !name.starts_with('.') && !SKIP.contains(&name.as_str()) => {

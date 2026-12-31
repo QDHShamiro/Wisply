@@ -1,33 +1,48 @@
-//! What the user's own chats show per week: tool calls, errors, errors that came again, tokens and looks into the
-//! memory. Chats of scripts are left out. Each app keeps its own weeks, because they count differently.
+//! What the user's own chats show per week: tool calls, mistakes, mistakes that came again, what the user asked for and
+//! how often they had to stop the AI. Chats of scripts are left out. Each app keeps its own weeks, because they count differently.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
+use wisply_core::{local_day, stamp_secs};
 use wisply_memory::rows;
 
 use crate::daemon::doctor::ai::grade::{Tally, signature};
 use crate::daemon::doctor::ai::sessions;
 
+use super::mistake::mistake;
+
 const FILE: &str = "smart-weeks.json";
-const VERSION: u64 = 1;
+/// Counted with other rules: no measure any more, but its chats may be gone, so it is not thrown away.
+const OLD_FILE: &str = "smart-weeks.old.json";
+/// The mistakes made most often. A file of its own, because every session reads it when it starts.
+const OFTEN_FILE: &str = "smart-often.json";
+/// 3: only real mistakes count, one is known for a week, days are the user's, and stops by the user count.
+const VERSION: u64 = 3;
 const CLAUDE: &str = "claude";
 /// The first rows of a chat tell whether a script started it.
 const HEAD: u64 = 256 * 1024;
 const SCRIPTS: [&str; 3] = ["\"entrypoint\":\"sdk-", "\"originator\":\"codex_exec\"", "\"source\":\"exec\""];
 const TIME_KEY: &str = "\"timestamp\":\"";
-const REQUEST_KEY: &str = "\"requestId\":\"";
 const TOOL_USE: &str = "\"type\":\"tool_use\"";
 const IS_ERROR: &str = "\"is_error\":true";
-const USAGE_KEY: &str = "\"usage\":{";
-const USAGE_PARTS: [&str; 4] =
-    ["\"input_tokens\":", "\"cache_creation_input_tokens\":", "\"cache_read_input_tokens\":", "\"output_tokens\":"];
-const LOOKS: [&str; 2] = ["wisply recall", "\"command\":\"recall "];
-const DAY_S: u64 = 86_400;
+const TOOL_RESULT: &str = "\"type\":\"tool_result\"";
+/// What Claude Code writes down when the user stops an answer or a step.
+const STOPPED: &str = "[Request interrupted by user";
+/// Texts in the place of the user that a program wrote.
+const BY_PROGRAM: [&str; 4] = ["<", "Caveat:", "This session is being continued", "Another Claude session sent"];
+/// An error is known when the same one came in the days before. A fixed span, so that a week that just began and a
+/// quiet one are measured like a full one.
+const KNOWN_DAYS: i64 = 7;
+/// How often a mistake has to come in seven days to be told, and how many are.
+const OFTEN_MIN: u64 = 3;
+const OFTEN_MAX: usize = 8;
+/// A text needs so many readable words to tell something.
+const OFTEN_WORDS: usize = 3;
 
 /// One week of one app, over all its chats.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -35,20 +50,22 @@ pub struct Week {
     pub sessions: u64,
     pub calls: u64,
     pub errors: u64,
-    /// Errors that had come before in the same week.
+    /// Mistakes that had come in the seven days before.
     pub again: u64,
-    pub tokens: u64,
-    pub looks: u64,
+    /// What the user asked for.
+    pub asked: u64,
+    /// How often the user stopped the AI.
+    pub stops: u64,
 }
 
 impl Week {
     fn json(&self) -> Value {
-        json!([self.sessions, self.calls, self.errors, self.again, self.tokens, self.looks])
+        json!([self.sessions, self.calls, self.errors, self.again, self.asked, self.stops])
     }
 
     fn from(v: &Value) -> Option<Week> {
         let n = |i: usize| v.get(i)?.as_u64();
-        Some(Week { sessions: n(0)?, calls: n(1)?, errors: n(2)?, again: n(3)?, tokens: n(4)?, looks: n(5)? })
+        Some(Week { sessions: n(0)?, calls: n(1)?, errors: n(2)?, again: n(3)?, asked: n(4)?, stops: n(5)? })
     }
 }
 
@@ -57,13 +74,24 @@ impl Week {
 struct Part {
     calls: u64,
     errors: u64,
-    tokens: u64,
-    looks: u64,
-    fails: BTreeMap<String, u64>,
+    asked: u64,
+    stops: u64,
+    /// error -> day -> how often
+    fails: BTreeMap<String, BTreeMap<i64, u64>>,
 }
 
 type Parts = BTreeMap<String, Part>;
 pub type Weeks = BTreeMap<String, BTreeMap<String, Week>>;
+/// The number of an error -> its first words
+type Texts = BTreeMap<String, String>;
+
+/// A mistake and how often it came in the last seven days and in the seven before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Often {
+    pub text: String,
+    pub now: u64,
+    pub before: u64,
+}
 
 /// The Monday of the week a day of the calendar is in, as `2026-12-21`.
 pub fn monday(days: i64) -> String {
@@ -88,24 +116,41 @@ fn day_number(date: &str) -> Option<i64> {
     Some(y.div_euclid(400) * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
 }
 
-fn week_of(row: &str) -> Option<String> {
-    let at = row.find(TIME_KEY)? + TIME_KEY.len();
-    day_number(row.get(at..at + 10)?).map(monday)
+/// The week a moment is in, on the user's clock.
+pub fn week_at(utc: i64) -> String {
+    day_number(&local_day(utc)).map(monday).unwrap_or_default()
 }
 
-/// FNV-1a: the same error has the same number on every start, and its text is not stored.
+/// The day of a row on the user's clock.
+fn day_of(row: &str) -> Option<i64> {
+    let at = row.find(TIME_KEY)? + TIME_KEY.len();
+    day_number(&local_day(stamp_secs(row.get(at..at + 19)?)?))
+}
+
+/// FNV-1a: the same error has the same number on every start.
 fn number_of(text: &str) -> String {
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
 
-fn usage(row: &str) -> u64 {
-    let Some(at) = row.find(USAGE_KEY) else { return 0 };
-    let digits = |from: &str| from.bytes().take_while(u8::is_ascii_digit).fold(0, |n, b| n * 10 + u64::from(b - b'0'));
-    USAGE_PARTS.iter().filter_map(|key| row[at..].find(key).map(|i| digits(&row[at + i + key.len()..]))).sum()
+/// Counts what the user wrote themselves: a wish, or that they stopped the AI.
+fn said(row: &str, part: &mut Part) {
+    let Ok(entry) = serde_json::from_str::<Value>(row) else { return };
+    let kind = entry["origin"]["kind"].as_str().unwrap_or("human");
+    if entry["isMeta"] == true || entry["isCompactSummary"] == true || kind != "human" {
+        return;
+    }
+    let content = &entry["message"]["content"];
+    let blocks = content.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str());
+    let Some(text) = content.as_str().into_iter().chain(blocks).map(str::trim).find(|t| !t.is_empty()) else { return };
+    if text.starts_with(STOPPED) {
+        part.stops += 1;
+    } else if !BY_PROGRAM.iter().any(|p| text.starts_with(p)) {
+        part.asked += 1;
+    }
 }
 
-fn failed(row: &str, part: &mut Part) {
+fn failed(row: &str, day: i64, part: &mut Part, texts: &mut Texts) {
     let Ok(entry) = serde_json::from_str::<Value>(row) else { return };
     if entry["toolDenialKind"].as_str().is_some_and(|k| !k.is_empty()) {
         return;
@@ -116,10 +161,13 @@ fn failed(row: &str, part: &mut Part) {
             Value::Array(all) => all.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
             _ => String::new(),
         };
+        let Some(line) = mistake(&text) else { continue };
         part.errors += 1;
-        let sig = signature(&text);
+        let sig = signature(&line);
         if !sig.is_empty() {
-            *part.fails.entry(number_of(&sig)).or_default() += 1;
+            let number = number_of(&sig);
+            *part.fails.entry(number.clone()).or_default().entry(day).or_default() += 1;
+            texts.insert(number, sig);
         }
     }
 }
@@ -132,54 +180,50 @@ fn by_script(path: &Path) -> bool {
     SCRIPTS.iter().any(|s| head.contains(s))
 }
 
-fn claude(path: &Path) -> Parts {
+fn claude(path: &Path, texts: &mut Texts) -> Parts {
     let mut parts = Parts::new();
     let Ok(file) = File::open(path) else { return parts };
-    let mut requests: HashMap<String, u64> = HashMap::new();
     rows(file, |row| {
         let answer = row.contains("\"type\":\"assistant\"");
-        let error = !answer && row.contains(IS_ERROR) && row.contains("\"type\":\"user\"");
-        if !answer && !error {
+        let user = !answer && row.contains("\"type\":\"user\"");
+        let result = user && row.contains(TOOL_RESULT);
+        if !answer && !user || result && !row.contains(IS_ERROR) {
             return;
         }
-        let Some(week) = week_of(row) else { return };
-        let part = parts.entry(week).or_default();
-        if error {
-            return failed(row, part);
-        }
-        let calls = row.matches(TOOL_USE).count() as u64;
-        part.calls += calls;
-        part.looks += u64::from(calls > 0 && LOOKS.iter().any(|l| row.contains(l)));
-        // A reply stands in several rows; its tokens count once.
-        if let Some(at) = row.find(REQUEST_KEY) {
-            let id = row[at + REQUEST_KEY.len()..].split('"').next().unwrap_or("");
-            let (seen, now) = (requests.entry(id.to_string()).or_default(), usage(row));
-            part.tokens += now.saturating_sub(*seen);
-            *seen = now.max(*seen);
+        let Some(day) = day_of(row) else { return };
+        let part = parts.entry(monday(day)).or_default();
+        if result {
+            failed(row, day, part, texts);
+        } else if user {
+            said(row, part);
+        } else {
+            part.calls += row.matches(TOOL_USE).count() as u64;
         }
     });
     parts
 }
 
-fn whole(tally: &Tally, week: String) -> Parts {
+fn whole(tally: &Tally, day: i64) -> Parts {
     let part = Part {
         calls: tally.calls as u64,
         errors: tally.errors as u64,
-        tokens: tally.tokens,
-        looks: 0,
-        fails: tally.fails.iter().map(|(sig, n)| (number_of(sig), *n as u64)).collect(),
+        fails: tally.fails.iter().map(|(sig, n)| (number_of(sig), BTreeMap::from([(day, *n as u64)]))).collect(),
+        ..Part::default()
     };
-    if tally.sessions == 0 { Parts::new() } else { Parts::from([(week, part)]) }
+    if tally.sessions == 0 { Parts::new() } else { Parts::from([(monday(day), part)]) }
 }
 
 fn part_json(p: &Part) -> Value {
-    json!([p.calls, p.errors, p.tokens, p.looks, p.fails])
+    json!([p.calls, p.errors, p.asked, p.stops, p.fails])
 }
 
 fn part_from(v: &Value) -> Option<Part> {
     let n = |i: usize| v.get(i)?.as_u64();
-    let fails = v.get(4)?.as_object()?.iter().filter_map(|(k, n)| Some((k.clone(), n.as_u64()?))).collect();
-    Some(Part { calls: n(0)?, errors: n(1)?, tokens: n(2)?, looks: n(3)?, fails })
+    let days = |v: &Value| -> Option<BTreeMap<i64, u64>> {
+        v.as_object()?.iter().map(|(day, n)| Some((day.parse().ok()?, n.as_u64()?))).collect()
+    };
+    let fails = v.get(4)?.as_object()?.iter().filter_map(|(k, d)| Some((k.clone(), days(d)?))).collect();
+    Some(Part { calls: n(0)?, errors: n(1)?, asked: n(2)?, stops: n(3)?, fails })
 }
 
 fn parts_from(v: &Value) -> Option<Parts> {
@@ -201,7 +245,11 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
 
 fn stored(home: &Path) -> Value {
     let text = fs::read_to_string(home.join(FILE)).unwrap_or_default();
-    serde_json::from_str::<Value>(&text).ok().filter(|v| v["version"] == VERSION).unwrap_or(Value::Null)
+    let v = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    if v["version"] == VERSION {
+        return v;
+    }
+    Value::Null
 }
 
 fn weeks_of(v: &Value) -> Weeks {
@@ -219,23 +267,74 @@ pub fn load(home: &Path) -> (Weeks, u64) {
     (weeks_of(&v), v["at"].as_u64().unwrap_or(0))
 }
 
+/// How often an error came that was known from the days before, per week. `days`: day -> how often.
+fn known_again(days: &BTreeMap<i64, u64>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let mut last: Option<i64> = None;
+    for (day, n) in days {
+        let new = last.is_none_or(|before| day - before > KNOWN_DAYS);
+        *out.entry(monday(*day)).or_default() += n - u64::from(new);
+        last = Some(*day);
+    }
+    out
+}
+
+/// The part of an error text that a reader understands: without a half sentence at its end.
+fn readable(sig: &str) -> Option<String> {
+    let whole = sig.split_whitespace().take(OFTEN_WORDS).count() == OFTEN_WORDS;
+    let plain = sig.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count() >= OFTEN_WORDS;
+    let end =
+        sig.match_indices(". ").map(|(at, _)| at + 1).find(|at| sig[..*at].split_whitespace().count() >= OFTEN_WORDS);
+    (whole && plain).then(|| sig[..end.unwrap_or(sig.len())].trim_end_matches([' ', '?', '(']).to_string())
+}
+
+/// The mistakes that came most often in the seven days up to `today`.
+fn often<'a>(chats: impl Iterator<Item = &'a Parts>, texts: &Texts, today: i64) -> Vec<Often> {
+    let mut count = BTreeMap::<&String, [u64; 2]>::new();
+    for (number, days) in chats.flat_map(BTreeMap::values).flat_map(|p| &p.fails) {
+        for (day, n) in days {
+            let age = usize::try_from((today - day).max(0) / KNOWN_DAYS).unwrap_or(usize::MAX);
+            if let Some(slot) = count.entry(number).or_default().get_mut(age) {
+                *slot += n;
+            }
+        }
+    }
+    let mut all: Vec<Often> = count
+        .into_iter()
+        .filter(|(_, [now, _])| *now >= OFTEN_MIN)
+        .filter_map(|(number, [now, before])| Some(Often { text: readable(texts.get(number)?)?, now, before }))
+        .collect();
+    all.sort_by(|a, b| b.now.cmp(&a.now).then_with(|| a.text.cmp(&b.text)));
+    all.truncate(OFTEN_MAX);
+    all
+}
+
+/// What `often` found when it was counted last.
+pub fn told_often(home: &Path) -> Vec<Often> {
+    let text = fs::read_to_string(home.join(OFTEN_FILE)).unwrap_or_default();
+    let rows: Vec<(String, u64, u64)> = serde_json::from_str(&text).unwrap_or_default();
+    rows.into_iter().map(|(text, now, before)| Often { text, now, before }).collect()
+}
+
 /// Puts the parts of one app's chats together.
 fn sum<'a>(chats: impl Iterator<Item = &'a Parts>) -> BTreeMap<String, Week> {
-    let (mut out, mut fails) = (BTreeMap::<String, Week>::new(), BTreeMap::<&String, BTreeMap<&String, u64>>::new());
+    let (mut out, mut fails) = (BTreeMap::<String, Week>::new(), BTreeMap::<&String, BTreeMap<i64, u64>>::new());
     for (day, p) in chats.flatten() {
         let w = out.entry(day.clone()).or_default();
         w.sessions += 1;
         w.calls += p.calls;
         w.errors += p.errors;
-        w.tokens += p.tokens;
-        w.looks += p.looks;
-        for (sig, n) in &p.fails {
-            *fails.entry(day).or_default().entry(sig).or_default() += n;
+        w.asked += p.asked;
+        w.stops += p.stops;
+        for (sig, days) in &p.fails {
+            for (day, n) in days {
+                *fails.entry(sig).or_default().entry(*day).or_default() += n;
+            }
         }
     }
-    for (day, sigs) in fails {
-        if let Some(w) = out.get_mut(day) {
-            w.again = sigs.values().map(|n| n - 1).sum();
+    for (week, n) in fails.values().flat_map(known_again) {
+        if let Some(w) = out.get_mut(&week) {
+            w.again += n;
         }
     }
     out
@@ -244,7 +343,11 @@ fn sum<'a>(chats: impl Iterator<Item = &'a Parts>) -> BTreeMap<String, Week> {
 /// Counts what is new and stores the weeks. A week never shrinks: Claude Code deletes old chats, their week stays.
 pub fn refresh(home: &Path, user: &Path, now: u64) {
     let old = stored(home);
+    if old.is_null() && home.join(FILE).is_file() {
+        let _ = fs::copy(home.join(FILE), home.join(OLD_FILE));
+    }
     let mut weeks = weeks_of(&old);
+    let mut texts: Texts = serde_json::from_value(old["texts"].clone()).unwrap_or_default();
     let mut chats: BTreeMap<&str, Vec<Parts>> = BTreeMap::new();
     let mut files = serde_json::Map::new();
     let claude_ones = claude_files(user).into_iter().map(|p| (CLAUDE, p));
@@ -257,9 +360,9 @@ pub fn refresh(home: &Path, user: &Path, now: u64) {
             if by_script(&path) {
                 Parts::new()
             } else if app == CLAUDE {
-                claude(&path)
+                claude(&path, &mut texts)
             } else {
-                whole(&sessions::tally(app, &path), monday((secs / DAY_S) as i64))
+                whole(&sessions::tally(app, &path), day_number(&local_day(secs as i64)).unwrap_or(0))
             }
         });
         let kept: serde_json::Map<String, Value> = parts.iter().map(|(w, p)| (w.clone(), part_json(p))).collect();
@@ -278,9 +381,20 @@ pub fn refresh(home: &Path, user: &Path, now: u64) {
         .iter()
         .map(|(app, w)| (app.clone(), w.iter().map(|(d, w)| (d.clone(), w.json())).collect::<Value>()))
         .collect();
+    let today = day_number(&local_day(now as i64)).unwrap_or(0);
+    let all_parts = || chats.values().flatten();
+    // Only what can still be told: the text of an older error is not kept.
+    let young = |p: &'_ Part| {
+        let fresh = p.fails.iter().filter(|(_, days)| days.keys().any(|day| today - day < 2 * KNOWN_DAYS));
+        fresh.map(|(number, _)| number.clone()).collect::<Vec<_>>()
+    };
+    let keep: BTreeSet<String> = all_parts().flat_map(BTreeMap::values).flat_map(young).collect();
+    texts.retain(|number, _| keep.contains(number));
+    let often: Vec<_> = often(all_parts(), &texts, today).into_iter().map(|o| (o.text, o.now, o.before)).collect();
+    let _ = wisply_core::save(home.join(OFTEN_FILE), json!(often).to_string());
     let _ = wisply_core::save(
         home.join(FILE),
-        json!({"version": VERSION, "at": now, "weeks": all, "files": files}).to_string(),
+        json!({"version": VERSION, "at": now, "weeks": all, "files": files, "texts": texts}).to_string(),
     );
 }
 
@@ -298,10 +412,60 @@ mod tests {
         assert_eq!(day_number("nothing at all"), None);
     }
 
-    fn answer(day: &str, id: &str, command: &str) -> String {
+    #[test]
+    fn an_error_is_known_for_seven_days_whatever_week_it_is() {
+        let day = |date| day_number(date).unwrap();
+        // Sunday, then Monday of the next week, twice the same day, and once more much later.
+        let days = BTreeMap::from([(day("2026-12-20"), 1), (day("2026-12-21"), 2), (day("2027-01-05"), 3)]);
+        let want = [("2026-12-14", 0), ("2026-12-21", 2), ("2027-01-04", 2)];
+        assert_eq!(known_again(&days), want.map(|(week, n)| (week.to_string(), n)).into());
+    }
+
+    #[test]
+    fn weeks_counted_with_other_rules_are_put_aside() {
+        let base = std::env::temp_dir().join(format!("wisply-smart-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (home, chats) = (base.join("home"), base.join(".claude/projects/p"));
+        fs::create_dir_all(&chats).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let old = r#"{"version": 1, "at": 5, "weeks": {"claude": {"2026-12-14": [4, 500, 9, 8, 7000, 1]}}}"#;
+        fs::write(home.join(FILE), old).unwrap();
+        fs::write(chats.join("own.jsonl"), answer("2026-12-22")).unwrap();
+        assert!(load(&home).0.is_empty());
+        refresh(&home, &base, 50);
+        let want = BTreeMap::from([("2026-12-21".to_string(), Week { sessions: 1, calls: 1, ..Week::default() })]);
+        assert_eq!(load(&home).0["claude"], want);
+        assert_eq!(fs::read_to_string(home.join(OLD_FILE)).unwrap(), old);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_most_frequent_mistakes_are_told_in_words() {
+        let today = day_number("2026-12-28").unwrap();
+        let sigs =
+            ["File does not exist. Note: your", "? ? # total", "TypeError: ? object is not", "once is not often"];
+        let texts: Texts = sigs.iter().map(|s| (number_of(s), (*s).to_string())).collect();
+        let fails = |days: [&[(i64, u64)]; 4]| {
+            let ages = |d: &[(i64, u64)]| d.iter().map(|(age, n)| (today - age, *n)).collect();
+            sigs.iter().zip(days).map(|(s, d)| (number_of(s), ages(d))).collect()
+        };
+        let one =
+            Part { fails: fails([&[(0, 2), (6, 1), (7, 5)], &[(0, 90)], &[(1, 4)], &[(2, 1)]]), ..Part::default() };
+        let two = Part { fails: fails([&[(3, 2), (20, 9)], &[], &[], &[]]), ..Part::default() };
+        let chats = [Parts::from([("2026-12-28".to_string(), one)]), Parts::from([("2026-12-21".to_string(), two)])];
+        let told = |text: &str, now, before| Often { text: text.into(), now, before };
+        let want = [told("File does not exist.", 5, 5), told("TypeError: ? object is not", 4, 0)];
+        assert_eq!(often(chats.iter(), &texts, today), want);
+    }
+
+    fn answer(day: &str) -> String {
         format!(
-            r#"{{"type":"assistant","entrypoint":"cli","requestId":"{id}","timestamp":"{day}T10:00:00Z","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"{command}"}}}}],"usage":{{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5}}}}}}"#
+            r#"{{"type":"assistant","entrypoint":"cli","timestamp":"{day}T10:00:00Z","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"ls"}}}}]}}}}"#
         )
+    }
+
+    fn user(day: &str, more: &str, content: &str) -> String {
+        format!(r#"{{"type":"user"{more},"timestamp":"{day}T10:02:00Z","message":{{"content":{content}}}}}"#)
     }
 
     fn error(day: &str, text: &str) -> String {
@@ -318,18 +482,25 @@ mod tests {
         fs::create_dir_all(&chats).unwrap();
         fs::create_dir_all(&home).unwrap();
         let own = [
-            answer("2026-12-18", "a", "ls"),
+            user("2026-12-18", "", r#""build it""#),
+            answer("2026-12-18"),
             error("2026-12-18", "no tab t1"),
             error("2026-12-18", "no tab t2"),
-            answer("2026-12-22", "b", "wisply recall port"),
-            answer("2026-12-22", "b", "ls"),
+            error("2026-12-18", "Exit code 1\\nonly a list"),
+            user("2026-12-22", "", r#"[{"type":"text","text":"[Request interrupted by user for tool use]"}]"#),
+            user("2026-12-22", "", r#"[{"type":"image"},{"type":"text","text":"like this"}]"#),
+            user("2026-12-22", r#","isMeta":true"#, r#""a rule""#),
+            user("2026-12-22", r#","origin":{"kind":"task-notification"}"#, r#""done""#),
+            user("2026-12-22", "", r#""<command-name>/clear</command-name>""#),
+            user("2026-12-22", "", r#"[{"type":"tool_result","content":"fine"}]"#),
+            answer("2026-12-22"),
+            answer("2026-12-22"),
         ];
         fs::write(chats.join("own.jsonl"), own.join("\n")).unwrap();
-        fs::write(chats.join("script.jsonl"), answer("2026-12-22", "c", "ls").replace("\"cli\"", "\"sdk-cli\""))
-            .unwrap();
+        fs::write(chats.join("script.jsonl"), answer("2026-12-22").replace("\"cli\"", "\"sdk-cli\"")).unwrap();
         refresh(&home, &base, 50);
-        let before = Week { sessions: 1, calls: 1, errors: 2, again: 1, tokens: 105, looks: 0 };
-        let now = Week { sessions: 1, calls: 2, errors: 0, again: 0, tokens: 105, looks: 1 };
+        let before = Week { sessions: 1, calls: 1, errors: 2, again: 1, asked: 1, ..Week::default() };
+        let now = Week { sessions: 1, calls: 2, asked: 1, stops: 1, ..Week::default() };
         let want = BTreeMap::from([("2026-12-14".to_string(), before), ("2026-12-21".to_string(), now)]);
         let (weeks, at) = load(&home);
         assert_eq!((&weeks["claude"], at), (&want, 50));

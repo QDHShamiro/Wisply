@@ -1,9 +1,11 @@
-//! Spark: a click, hover or type whose words match no control on the page asks Wisply's search model which
-//! control means the same ("herunterladen" -> link "Download"). Spark acts only when one control clearly means it
-//! and neither the words nor the control send, delete, pay or post; otherwise the miss names the three closest by
-//! meaning. A click never waits for the model longer than two seconds.
+//! Spark: a click, hover or type whose words match no control on the page looks for the control that is there for the
+//! same thing. Wisply's small model says how close each name is by meaning ("herunterladen" -> link "Download"), the
+//! list of purposes (`purpose.rs`) what it is there for, and a learned choice (`choice.rs`) weighs both. Without the
+//! model the list alone decides. Spark acts only when one control clearly means it and neither the words nor the
+//! control send, delete, pay or post; otherwise the miss names the few that come closest. A click never waits for
+//! the model longer than two seconds.
 //!
-//! Spark learns: when the caller then picks one of the three by its ref, or Spark's own pick works, the words and
+//! Spark learns: when the caller then picks one of those by its ref, or Spark's own pick works, the words and
 //! the control are kept per site (`spark-learned.tsv` in Wisply's home). The next miss with the same words on that
 //! site acts on the control at once, without the model. The same rules hold: nothing that sends, deletes, pays or
 //! posts is learned or acted on.
@@ -21,26 +23,35 @@ use super::super::Daemon;
 use super::super::config::RISK_WORDS;
 use super::super::ctx::Ctx;
 use super::super::memory::embed;
-use super::{call, obj, text_of};
+use super::{call, obj, purpose, text_of};
+
+mod choice;
 
 const BUDGET: Duration = Duration::from_millis(2000);
 // The page's controls are embedded in the background with these limits and kept, so a miss that runs out of time
 // (a cold model, a long page) makes the next miss on the page quick.
 const FILL_WAIT: Duration = Duration::from_secs(10);
 const FILL_BUDGET: Duration = Duration::from_secs(20);
-// Measured on own cases (wording -> control on 15 public pages), the same with a nonsense word, and the same with
-// the meant control taken off the page: Spark acts when the closest control leads the second by GAP, scores FLOOR
-// and stands LIFT above the mean of the NEAR closest. Against the first 32 controls of the page it acted on 62 of
-// 135, against 8 options on 71 of 140, all of them right and on no nonsense word; without the meant control it
-// acted on 1 of 135 pages and 4 of 140 sets. The closest three held the meant one in 130 of 135 pages.
-const GAP: f32 = 0.06;
-const FLOOR: f32 = 0.60;
-const LIFT: f32 = 0.20;
-const NEAR: usize = 8;
-const MOST: usize = 32;
+// Spark acts when the choice gives one control at least this share. On 115 pages that neither the training nor any limit
+// has used, 2,668 wordings in English and German, each against the first 96 controls: 684 right, 1 wrong, and 10 clicks
+// where the meant control had been taken off the page. A fixed lead and score for the closest name, together with the
+// list of purposes, made 540, 5 and 12 there, the list alone 421, 5 and 8.
+const TRUST: f32 = 0.921;
+// The purposes alone already name the one control: then the model, which may still be loading, gets only this long.
+const QUICK: Duration = Duration::from_millis(300);
+const MOST: usize = 96;
+// The controls a miss names: those within SPAN of the best score, FEW to OFFER. A shared purpose lifts the score by
+// SAME, one among other words by AMONG. On the 67 pages the meant control is among them for 97 of 100 wordings, with 10
+// names on average. On 100 other wordings for unknown pages Haiku picked as well from a longer list as from the whole
+// page (94 right both times).
+const OFFER: usize = 24;
+const FEW: usize = 3;
+const SPAN: f32 = 0.3;
+const SAME: f32 = 0.5;
+const AMONG: f32 = 0.1;
+// A name in the offer is cut here; the ref is what counts.
+const CLIP: usize = 40;
 const KEPT: usize = 4000;
-const PREFIX: &str =
-    "Instruct: Given the words a user says for a link or button, find the one with the same meaning\nQuery: ";
 // Spark never guesses on anything that sends, deletes, pays or posts: there it only names the closest controls.
 const CAREFUL: &[&str] = &[
     "send",
@@ -84,6 +95,8 @@ const CAREFUL: &[&str] = &[
     "hochlad",
 ];
 const INPUTS: &[&str] = &["textbox", "searchbox", "combobox", "spinbutton", "textarea"];
+// A click means one of these only when it asks for the search: "newsletter" is the link, not the field for the address.
+const FIELDS: &[&str] = &["textbox", "spinbutton", "textarea"];
 
 static CONTROL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?m)^\s*((?:f\d+\.)?e\d+) ([a-z][\w-]*) "((?:[^"\\]|\\.)*)""#).expect("control"));
@@ -91,7 +104,7 @@ static SEEN: LazyLock<Mutex<HashMap<String, Vec<f32>>>> = LazyLock::new(|| Mutex
 static FILLING: Mutex<bool> = Mutex::new(false);
 static LEARNED: LazyLock<Mutex<Option<Learned>>> = LazyLock::new(|| Mutex::new(None));
 static OFFERED: LazyLock<Mutex<HashMap<String, Offer>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-// A pick of one of the closest three counts as the answer this long after the miss.
+// A pick of one of the controls Spark named counts as the answer this long after the miss.
 const PICK_WINDOW: Duration = Duration::from_secs(180);
 // Learned words kept in all; the oldest go first.
 const LEARN_MOST: usize = 2000;
@@ -112,6 +125,15 @@ impl Control {
 
     fn line(&self) -> String {
         format!("{} {}", self.at, self.label())
+    }
+
+    // For the list of a miss: most controls are links, so only the others say what they are.
+    fn short(&self) -> String {
+        let role = if self.role == "link" { String::new() } else { format!(" {}", self.role) };
+        match self.name.char_indices().nth(CLIP) {
+            Some((cut, _)) => format!("{}{role} \"{}…\"", self.at, self.name[..cut].trim_end()),
+            None => format!("{}{role} \"{}\"", self.at, self.name),
+        }
     }
 }
 
@@ -150,15 +172,69 @@ fn ranked<'a>(said: &[f32], list: &'a [Control], vecs: &HashMap<String, Vec<f32>
     out
 }
 
-// Acts on the closest control only when it clearly means the words and is safe to guess.
-fn sure(said: &str, top: &[(f32, &Control)]) -> bool {
-    let [(best, c), (next, _), ..] = top else { return false };
-    let near = &top[..top.len().min(NEAR)];
-    let mean = near.iter().map(|(s, _)| s).sum::<f32>() / near.len() as f32;
-    best - next >= GAP && *best >= FLOOR && best - mean >= LIFT && !careful(said) && !careful(&c.name)
+// The words and the purposes they name: as a whole, and anywhere in them.
+struct Wish<'a> {
+    said: &'a str,
+    same: purpose::Purposes,
+    among: purpose::Purposes,
 }
 
-// The closest three Spark named for a miss, waiting for the caller to pick one by its ref.
+impl<'a> Wish<'a> {
+    fn new(said: &'a str) -> Wish<'a> {
+        Wish { said, same: purpose::exact(said), among: purpose::inside(said) }
+    }
+
+    // The controls that are there for exactly what was asked.
+    fn hits<'c>(&self, cmd: &str, list: &'c [Control]) -> Vec<&'c Control> {
+        if self.same.is_empty() {
+            return Vec::new();
+        }
+        let there = |c: &&Control| purpose::share(&self.same, &purpose::exact(&c.name)) && !self.only_field(cmd, c);
+        list.iter().filter(there).collect()
+    }
+
+    // A field to write in, though a click asked for something else than the search.
+    fn only_field(&self, cmd: &str, c: &Control) -> bool {
+        cmd == "click" && FIELDS.contains(&c.role.as_str()) && !purpose::share(&self.same, &purpose::exact("search"))
+    }
+
+    // The one control for it, when there is no other or all of them carry the same name.
+    fn only<'c>(&self, hits: &[&'c Control]) -> Option<&'c Control> {
+        let first = *hits.first()?;
+        let name = purpose::norm(&first.name);
+        (hits.iter().all(|c| purpose::norm(&c.name) == name) && self.harmless(first)).then_some(first)
+    }
+
+    // The control the learned choice trusts, when it is safe to guess.
+    fn trusted<'c>(&self, cmd: &str, top: &[(f32, &'c Control)]) -> Option<&'c Control> {
+        let names: Vec<&str> = top.iter().map(|(_, c)| c.name.as_str()).collect();
+        let scores: Vec<f32> = top.iter().map(|(s, _)| *s).collect();
+        let (pick, share) = choice::best(self.said, &names, &scores)?;
+        let c = top[pick].1;
+        (share >= TRUST && self.harmless(c) && !self.only_field(cmd, c)).then_some(c)
+    }
+
+    fn harmless(&self, c: &Control) -> bool {
+        !careful(self.said) && !careful(&c.name)
+    }
+
+    fn offer<'c>(&self, top: &[(f32, &'c Control)]) -> Vec<&'c Control> {
+        let mut scored: Vec<(f32, &Control)> = top
+            .iter()
+            .map(|&(s, c)| {
+                let same = purpose::share(&self.same, &purpose::exact(&c.name));
+                let among = purpose::share(&self.among, &purpose::inside(&c.name));
+                (s + if same { SAME } else { 0.0 } + if among { AMONG } else { 0.0 }, c)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let best = scored.first().map_or(0.0, |(s, _)| *s);
+        let near = scored.iter().enumerate().take(OFFER).take_while(|(i, (s, _))| *i < FEW || best - s <= SPAN);
+        near.map(|(_, (_, c))| *c).collect()
+    }
+}
+
+// The controls Spark named for a miss, waiting for the caller to pick one by its ref.
 struct Offer {
     cmd: String,
     site: String,
@@ -294,7 +370,8 @@ fn vectors(d: &Daemon, said: &str, list: &[Control], end: Instant) -> Option<Vec
         return None;
     }
     let mut known: HashMap<String, Vec<f32>> = HashMap::new();
-    let mut fresh: Vec<String> = Vec::new();
+    // The name alone: with the role in front the right control was the closest less often.
+    let mut fresh: Vec<(String, String)> = Vec::new();
     {
         let seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
         for c in list {
@@ -302,24 +379,24 @@ fn vectors(d: &Daemon, said: &str, list: &[Control], end: Instant) -> Option<Vec
                 Some(v) => {
                     known.insert(c.label(), v.clone());
                 }
-                None => fresh.push(c.label()),
+                None => fresh.push((c.label(), c.name.clone())),
             }
         }
     }
     let home = d.home.clone();
-    let mut texts = vec![format!("{PREFIX}{said}")];
-    texts.extend(fresh.iter().cloned());
+    let mut texts = vec![said.to_string()];
+    texts.extend(fresh.iter().map(|(_, name)| name.clone()));
     let (tx, rx) = mpsc::channel();
     let fill = move || {
         let front = embed::front();
-        let got = embed::embed_own(&home, &texts, FILL_BUDGET, FILL_WAIT);
+        let got = embed::names(&home, &texts, FILL_BUDGET, FILL_WAIT);
         drop(front);
         if let Ok(vecs) = &got {
             let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
             if seen.len() + fresh.len() > KEPT {
                 seen.clear();
             }
-            seen.extend(fresh.into_iter().zip(vecs.iter().skip(1).cloned()));
+            seen.extend(fresh.into_iter().map(|(label, _)| label).zip(vecs.iter().skip(1).cloned()));
         }
         done();
         let _ = tx.send(got);
@@ -384,34 +461,45 @@ pub fn retry(
         let note = format!("spark: \"{said}\" = {} (learned from an earlier pick on this site)", c.line());
         return act(ctx, args, c, note, again);
     }
-    if list.len() < 2 {
-        return Err(fail);
-    }
-    let Some((query, vecs)) = vectors(d, &said, &list, t0 + BUDGET) else { return Err(fail) };
-    let top = ranked(&query, &list, &vecs);
-    if top.len() < 2 {
-        return Err(fail);
-    }
-    if !sure(&said, &top) {
-        let closest: Vec<String> = top.iter().take(3).map(|(_, c)| c.line()).collect();
-        let refs = top.iter().take(3).map(|(_, c)| (c.at.clone(), c.label())).collect();
-        let offer = Offer { cmd: cmd.to_string(), site, said: said.clone(), refs, at: Instant::now() };
-        OFFERED.lock().unwrap_or_else(PoisonError::into_inner).insert(ctx.sid.clone(), offer);
-        let hint = if careful(&said) || careful(&top[0].1.name) {
-            "the ref of the right one (Spark does not guess where something is sent, deleted, paid or posted)"
-        } else {
-            "the ref of the right one"
-        };
-        return Err(Fail::hint(
-            format!("nothing matches \"{said}\", closest by meaning: {}", closest.join(" | ")),
-            hint,
-        ));
-    }
-    let picked = top[0].1;
+    let wish = Wish::new(&said);
+    let listed = wish.only(&wish.hits(cmd, &list));
+    let wait = if listed.is_some() { QUICK } else { BUDGET };
+    let known = if list.len() < 2 { None } else { vectors(d, &said, &list, t0 + wait) };
+    let picked = match known {
+        Some((query, vecs)) => {
+            let top = ranked(&query, &list, &vecs);
+            match wish.trusted(cmd, &top) {
+                Some(c) => c,
+                None => return Err(name_closest(ctx, cmd, site, &wish, &wish.offer(&top))),
+            }
+        }
+        None => match listed {
+            Some(c) => c,
+            None => return Err(fail),
+        },
+    };
     let note = format!("spark: \"{said}\" = {} (no such words on the page, picked by meaning)", picked.line());
     let out = act(ctx, args, picked, note, again)?;
     learn(&d.home, &site, &said, &picked.label());
     Ok(out)
+}
+
+// The miss with the controls that come closest, remembered so that the caller's pick is learned.
+fn name_closest(ctx: &Ctx, cmd: &str, site: String, wish: &Wish, near: &[&Control]) -> Fail {
+    let said = wish.said;
+    let lines: Vec<String> = near.iter().map(|c| c.short()).collect();
+    let refs = near.iter().map(|c| (c.at.clone(), c.label())).collect();
+    let offer = Offer { cmd: cmd.to_string(), site, said: said.to_string(), refs, at: Instant::now() };
+    OFFERED.lock().unwrap_or_else(PoisonError::into_inner).insert(ctx.sid.clone(), offer);
+    let hint = if near.first().is_some_and(|c| wish.harmless(c)) {
+        "its ref; clearly none of them: wisply snap"
+    } else {
+        "its ref (Spark does not guess where something is sent, deleted, paid or posted)"
+    };
+    Fail::hint(
+        format!("nothing matches \"{said}\". Which one leads there, under another name? {}", lines.join(" | ")),
+        hint,
+    )
 }
 
 // Runs the command on the control's ref and puts Spark's note under the first line of the result.
@@ -452,19 +540,71 @@ mod tests {
         assert_eq!(inputs.iter().map(|c| c.at.as_str()).collect::<Vec<_>>(), ["e9"]);
     }
 
+    fn page(names: &[&str]) -> Vec<Control> {
+        let of = |(i, n): (usize, &&str)| Control { at: format!("e{i}"), role: "link".into(), name: n.to_string() };
+        names.iter().enumerate().map(of).collect()
+    }
+
+    #[test]
+    fn the_purpose_finds_the_control_without_a_model() {
+        let list = page(&["Home", "Privacy Policy", "Sign up", "Sign in", "Delete account", "Docs", "docs"]);
+        let pick = |said: &str| {
+            let w = Wish::new(said);
+            w.only(&w.hits("click", &list)).map(|c| c.at.clone())
+        };
+        assert_eq!(pick("Datenschutz").as_deref(), Some("e1"));
+        assert_eq!(pick("einloggen").as_deref(), Some("e3"), "never the way to a new account");
+        assert_eq!(pick("Dokumentation").as_deref(), Some("e5"), "the same name twice is one thing");
+        assert_eq!(pick("konto löschen"), None, "deleting is no guess");
+        assert_eq!(pick("the purple gnarf"), None);
+    }
+
     #[test]
     fn spark_acts_only_on_a_clear_and_harmless_winner() {
-        let c = |at: &str, name: &str| Control { at: at.into(), role: "button".into(), name: name.into() };
-        let (a, b, x, y) = (c("e1", "Download"), c("e2", "Senden"), c("e3", "Home"), c("e4", "Help"));
-        assert!(sure("herunterladen", &[(0.85, &a), (0.55, &x), (0.45, &y), (0.40, &b)]));
-        assert!(sure("herunterladen", &[(0.80, &a), (0.73, &x), (0.45, &y), (0.40, &b)]), "a lead of 0.07 is enough");
-        assert!(!sure("herunterladen", &[(0.85, &a), (0.80, &x), (0.45, &y), (0.40, &b)]), "too close to call");
-        assert!(!sure("qqqzzz", &[(0.58, &a), (0.30, &x), (0.25, &y), (0.20, &b)]), "too weak for any control");
-        assert!(!sure("hallo", &[(0.70, &a), (0.61, &x), (0.60, &y), (0.58, &b)]), "no control stands out");
-        assert!(!sure("abschicken", &[(0.85, &b), (0.50, &a), (0.40, &x), (0.40, &y)]), "a send button is no guess");
-        assert!(!sure("nachricht senden", &[(0.85, &a), (0.50, &b), (0.40, &x)]), "send words are never guessed");
-        assert!(!sure("konto schließen", &[(0.85, &x), (0.50, &a), (0.40, &y)]), "the shared risk words count too");
-        assert!(!sure("x", &[(0.9, &a)]));
+        let list = page(&["Download", "Home", "Help", "Send message", "Delete account", "Sign up"]);
+        let pick = |said: &str, scores: [f32; 6]| {
+            let mut top: Vec<(f32, &Control)> = scores.into_iter().zip(&list).collect();
+            top.sort_by(|a, b| b.0.total_cmp(&a.0));
+            Wish::new(said).trusted("click", &top).map(|c| c.name.clone())
+        };
+        assert_eq!(pick("herunterladen", [0.9, 0.2, 0.2, 0.2, 0.1, 0.1]).as_deref(), Some("Download"));
+        assert_eq!(pick("qqqzzz", [0.3, 0.28, 0.25, 0.2, 0.2, 0.2]), None, "nothing is close");
+        assert_eq!(pick("gnarf", [0.85, 0.55, 0.45, 0.4, 0.1, 0.1]).as_deref(), Some("Download"), "far ahead of all");
+        assert_eq!(pick("gnarf", [0.85, 0.8, 0.45, 0.4, 0.1, 0.1]), None, "two are close");
+        assert_eq!(pick("nachricht senden", [0.2, 0.2, 0.2, 0.95, 0.1, 0.1]), None, "a send button is no guess");
+        assert_eq!(pick("konto löschen", [0.2, 0.2, 0.2, 0.1, 0.95, 0.1]), None, "deleting is no guess");
+        assert_eq!(pick("einloggen", [0.2, 0.2, 0.2, 0.1, 0.1, 0.6]), None, "never the way to a new account");
+    }
+
+    #[test]
+    fn of_two_with_the_same_purpose_the_list_takes_none() {
+        let list = page(&["Documentation", "Manual", "Home"]);
+        let w = Wish::new("Handbuch");
+        let hits = w.hits("click", &list);
+        assert_eq!((hits.len(), w.only(&hits)), (2, None));
+    }
+
+    #[test]
+    fn a_miss_names_the_near_ones_and_what_is_there_for_it_first() {
+        let names: Vec<String> = (0..30).map(|i| format!("Thing {i}")).chain(["Imprint".to_string()]).collect();
+        let list = page(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let flat: Vec<(f32, &Control)> = list.iter().map(|c| (0.4, c)).collect();
+        let near = Wish::new("Impressum").offer(&flat);
+        assert_eq!(near[0].name, "Imprint");
+        assert_eq!(near.len(), FEW, "the rest is far behind");
+        assert_eq!(Wish::new("gnarf").offer(&flat).len(), OFFER);
+        let long = Control { at: "e1".into(), role: "link".into(), name: "ä".repeat(90) };
+        assert_eq!(long.short().chars().filter(|c| *c == 'ä').count(), CLIP);
+        assert_eq!(list[30].short(), "e30 \"Imprint\"");
+        assert_eq!(Control { at: "e2".into(), role: "button".into(), name: "Go".into() }.short(), "e2 button \"Go\"");
+    }
+
+    #[test]
+    fn a_click_takes_a_field_only_for_the_search() {
+        let field = |name: &str| [Control { at: "e1".into(), role: "textbox".into(), name: name.into() }];
+        assert_eq!(Wish::new("Suche").hits("click", &field("Search")).len(), 1);
+        assert!(Wish::new("Newsletter").hits("click", &field("Newsletter")).is_empty());
+        assert_eq!(Wish::new("Newsletter").hits("type", &field("Newsletter")).len(), 1);
     }
 
     #[test]

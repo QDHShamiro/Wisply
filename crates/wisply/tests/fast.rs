@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -116,5 +117,51 @@ fn a_stop_during_the_end_of_the_daemon_says_it_is_not_running() {
     let (code, out, err) = run(&PathBuf::from(FULL), &home, &["stop"]);
     ending.join().unwrap();
     assert_eq!((code, out.as_str()), (0, "wisply daemon not running"), "{err}");
+    clear(&dir);
+}
+
+/// What `wisply mcp --plugin` answers to these lines, and what it says when it gives up.
+fn talk(thin: &Path, home: &Path, lines: &[&str]) -> (Vec<String>, String) {
+    let mut child = Command::new(thin)
+        .args(["mcp", "--plugin"])
+        .env("WISPLY_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all((lines.join("\n") + "\n").as_bytes()).unwrap();
+    drop(pipe);
+    let done = child.wait_with_output().unwrap();
+    let text = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
+    (text(&done.stdout).lines().map(str::to_string).collect(), text(&done.stderr))
+}
+
+#[test]
+fn a_chat_starts_the_big_program_only_for_its_first_tool_call() {
+    let dir = dir("mcp");
+    let (thin, full) = (exe(&dir, "wisply"), exe(&dir, "wisply-full"));
+    fs::copy(THIN, &thin).unwrap();
+    fs::write(&full, "not a program").unwrap();
+    let home = dir.join("home");
+    let hello = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    ];
+    let (said, err) = talk(&thin, &home, &hello);
+    assert_eq!((said.len(), err.as_str()), (2, ""), "{said:?}");
+    assert!(said[1].contains("\"wisply\"") && said[1].contains("\"forge\""), "{}", said[1]);
+    let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"forge","arguments":{}}}"#;
+    let ping = r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#;
+    let all = [hello[0], hello[2], call, ping];
+    let (said, err) = talk(&thin, &home, &all);
+    assert!(said.len() == 2 && err.contains("cannot start"), "{said:?} {err}");
+    fs::copy(FULL, &full).unwrap();
+    let (said, err) = talk(&thin, &home, &all);
+    assert_eq!(said.len(), 4, "{said:?} {err}");
+    assert!(said[2].contains("err: give code") && said[2].contains("\"id\":3"), "{}", said[2]);
+    assert!(said[3].contains("\"id\":4"), "{}", said[3]);
     clear(&dir);
 }

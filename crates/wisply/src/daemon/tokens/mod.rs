@@ -15,7 +15,7 @@ use wisply_core::{Call, Fail, local_now};
 
 use super::{Daemon, Out, brain, media, routines};
 use num::{commas, date_of, day_no, pyround, short, weekday};
-use wisply_core::ledger;
+use wisply_core::ledger::{self, Ledger};
 
 const DAYS: i64 = 30;
 const PAGE: i64 = 15_850;
@@ -71,6 +71,7 @@ const SKIP: &[&str] = &[
     "autoload",
 ];
 const OTHER: &str = "other";
+const SCRIPT: &str = "codemode";
 
 fn group_of(cmd: &str) -> &'static str {
     GROUPS.iter().find(|(_, cmds)| cmds.contains(&cmd)).map_or(OTHER, |(name, _)| name)
@@ -89,25 +90,25 @@ fn int(v: Option<&Value>) -> i64 {
 }
 
 /// Every logged day: the ledger (days whose log rows were rotated away) plus both log files.
-fn read_days(home: &Path, since: &str) -> (BTreeMap<String, ledger::Day>, Vec<String>) {
+fn read_days(home: &Path, since: &str) -> Ledger {
     ledger::fold_pending(home);
-    let ledger::Ledger { mut days, est } = ledger::load(home);
+    let mut all = ledger::load(home);
     for name in ["log.old.jsonl", "log.jsonl"] {
         if let Ok(raw) = fs::read(home.join(name)) {
-            ledger::fold_text(&mut days, &String::from_utf8_lossy(&raw));
+            ledger::fold_text(&mut all, &String::from_utf8_lossy(&raw));
         }
     }
-    days.retain(|d, _| d.as_str() >= since);
-    (days, est)
+    all.days.retain(|d, _| d.as_str() >= since);
+    all
 }
 
 #[cfg(test)]
-fn days_of(rows: &[Value]) -> BTreeMap<String, ledger::Day> {
-    let mut days = BTreeMap::new();
+fn days_of(rows: &[Value]) -> Ledger {
+    let mut all = Ledger::default();
     for r in rows {
-        ledger::add_row(&mut days, r);
+        ledger::add_row(&mut all.days, r);
     }
-    days
+    all
 }
 
 #[derive(Default)]
@@ -117,21 +118,27 @@ struct Sum {
     days: BTreeMap<String, [i64; 2]>,
     trim: i64,
     trim_from: Option<String>,
+    /// What scripts read and kept to themselves.
+    kept: i64,
+    /// Runs that were steps of a script.
+    steps: i64,
     runs: i64,
     first: Option<String>,
     est: Vec<String>,
+    /// The days whose numbers are only about right.
+    about: Vec<String>,
 }
 
-fn summarize(days: &BTreeMap<String, ledger::Day>, est: &[String]) -> Sum {
+fn summarize(all: &Ledger) -> Sum {
     let mut s =
         Sum { groups: GROUPS.iter().map(|(n, _)| *n).chain([OTHER]).map(|n| (n, [0; 3])).collect(), ..Sum::default() };
-    for (day, cmds) in days {
-        for (cmd, &[ok, fail, n_ok, n_fail, cut]) in cmds {
+    for (day, cmds) in &all.days {
+        for (cmd, &[ok, fail, n_ok, n_fail, cut, steps]) in cmds {
             if SKIP.contains(&cmd.as_str()) || ok + fail == 0 {
                 continue;
             }
             let image = IMAGE.iter().find(|(c, _)| c == cmd).map_or(0, |(_, n)| *n);
-            let used_ok = n_ok.div_euclid(4) + image * ok;
+            let used_ok = n_ok.div_euclid(4) + image * (ok - steps);
             let used_fail = n_fail.div_euclid(4);
             let used = used_ok + used_fail;
             let alt = without(cmd).map_or(used_ok, |b| (b * ok).max(used_ok)) + used_fail;
@@ -144,14 +151,18 @@ fn summarize(days: &BTreeMap<String, ledger::Day>, est: &[String]) -> Sum {
             let d = s.days.entry(day.clone()).or_default();
             *d = [d[0] + used, d[1] + alt - used];
             s.runs += ok + fail;
+            s.steps += steps;
             s.first.get_or_insert_with(|| day.clone());
-            if cut > 0 {
+            if cmd == SCRIPT {
+                s.kept += cut.div_euclid(4);
+            } else if cut > 0 {
                 s.trim += cut.div_euclid(4);
                 s.trim_from.get_or_insert_with(|| day.clone());
             }
         }
     }
-    s.est = est.iter().filter(|d| s.days.contains_key(*d)).cloned().collect();
+    s.est = all.est.iter().filter(|d| s.days.contains_key(*d)).cloned().collect();
+    s.about = s.days.keys().filter(|d| all.about(d)).cloned().collect();
     s
 }
 
@@ -171,6 +182,9 @@ fn gap(s: &Sum, since: &str) -> Option<String> {
     }
     if let (Some(a), Some(b)) = (s.est.first(), s.est.last()) {
         parts.push(format!("{a} to {b} rebuilt from Claude chats (estimate)"));
+    }
+    if let Some(last) = s.about.iter().rfind(|d| !s.est.contains(d)) {
+        parts.push(format!("about right up to {last}: until then the log did not say what only a script read"));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
 }
@@ -299,6 +313,13 @@ fn report(home: &Path, s: &Sum, title: &str, by: By, since: &str, cmds: bool) ->
         out.push(format!("most saved: {} (every command: wisply tokens --cmds)", shown.join(", ")));
     }
     out.extend(extras(home));
+    if s.kept > 0 {
+        out.push(format!(
+            "scripts: {} steps ran inside code mode, ~{} tokens they read never reached your agent",
+            commas(s.steps),
+            short(s.kept as f64)
+        ));
+    }
     if s.trim > 0 {
         out.push(format!(
             "exact: Wisply cut ~{} tokens from its own answers since {} (long answers to a file, app deltas, brain filter, code outlines, squeeze, grep)",
@@ -307,7 +328,10 @@ fn report(home: &Path, s: &Sum, title: &str, by: By, since: &str, cmds: bool) ->
         ));
     }
     out.push(String::new());
-    out.push("used = what your agent read from Wisply (characters / 4, images as measured).".into());
+    out.push(
+        "used = what your agent read from Wisply (characters / 4, images as measured), not what its scripts read."
+            .into(),
+    );
     out.push(format!(
         "without Wisply = the same steps by a screenshot agent, measured (README, The numbers): ~{} tokens",
         commas(PAGE)
@@ -365,6 +389,7 @@ fn data(home: &Path, s: &Sum, title: &str, by: By, since: &str) -> Value {
     let (used, without) = s.groups.iter().fold((0, 0), |(u, a), (_, g)| (u + g[1], a + g[2]));
     let series: Vec<Value> =
         buckets(&s.days, by).into_iter().map(|(k, u, v)| json!({"date": date_of(k), "used": u, "saved": v})).collect();
+    let best = s.days.iter().max_by_key(|(_, [_, saved])| *saved).filter(|(_, [_, saved])| *saved > 0);
     let top: Vec<Value> = ranked(s).iter().take(TOP).map(|(v, c)| json!({"cmd": c, "saved": v})).collect();
     let mut cmds: Vec<(&String, &[i64; 3])> = s.cmds.iter().collect();
     cmds.sort_by_key(|(c, v)| (-(v[2] - v[1]), -v[1], (*c).clone()));
@@ -393,6 +418,9 @@ fn data(home: &Path, s: &Sum, title: &str, by: By, since: &str) -> Value {
         "cmds": cmds,
         "first": s.first,
         "gap": gap(s, since),
+        "about": s.about.last(),
+        "best": best.map(|(day, [_, saved])| json!({"date": day, "saved": saved, "about": s.about.contains(day)})),
+        "scripts": (s.steps > 0).then(|| json!({"steps": s.steps, "kept": s.kept})),
         "routines": (runs > 0).then(|| json!({"runs": runs, "saved": saved})),
         "brain": (pruned > 0).then(|| json!({"snaps": pruned, "saved": int(st.get("chars")).div_euclid(4)})),
         "trimmed": (s.trim > 0).then(|| json!({"tokens": s.trim, "since": s.trim_from})),
@@ -404,8 +432,7 @@ fn data(home: &Path, s: &Sum, title: &str, by: By, since: &str) -> Value {
 
 pub fn board(d: &Daemon, word: &str, group: &str) -> Result<Value, Fail> {
     let (since, title, by) = span(&word.to_lowercase(), &group.to_lowercase())?;
-    let (days, est) = read_days(&d.home, &since);
-    Ok(data(&d.home, &summarize(&days, &est), &title, by, &since))
+    Ok(data(&d.home, &summarize(&read_days(&d.home, &since)), &title, by, &since))
 }
 
 /// What each saver brought, beside the queue: it reads the chats of the span, and the first time that takes long.
@@ -431,8 +458,7 @@ pub fn run(d: &Daemon, c: &Call) -> Result<String, Fail> {
     }
     let group = c.pos.get(1).map(|w| w.to_lowercase()).unwrap_or_default();
     let (since, title, by) = span(&word, &group)?;
-    let (days, est) = read_days(&d.home, &since);
-    Ok(report(&d.home, &summarize(&days, &est), &title, by, &since, cmds))
+    Ok(report(&d.home, &summarize(&read_days(&d.home, &since)), &title, by, &since, cmds))
 }
 
 #[cfg(test)]
@@ -451,7 +477,7 @@ mod tests {
             json!({"t": "2026-10-29 10:00:00", "cmd": "status", "ok": true, "n": 400}),
             json!({"t": "2026-10-30 10:00:00", "cmd": "snap", "ok": true, "n": 40, "x": 1}),
         ];
-        let s = summarize(&days_of(&rows), &[]);
+        let s = summarize(&days_of(&rows));
         assert_eq!(s.runs, 5);
         assert_eq!(s.groups[0], ("look at pages and apps", [2, 1000 + 702, PAGE + SCREENSHOT]));
         assert_eq!(s.groups[1], ("clicks and typing", [2, 10 + 20, SCREENSHOT + 20]));
@@ -470,7 +496,7 @@ mod tests {
             json!({"t": "2026-10-29 10:00:00", "cmd": "recall", "ok": true, "n": 400}),
         ];
         let home = std::env::temp_dir().join(format!("wisply-tokens-{}", std::process::id()));
-        let v = data(&home, &summarize(&days_of(&rows), &[]), "t", By::Day, "");
+        let v = data(&home, &summarize(&days_of(&rows)), "t", By::Day, "");
         assert_eq!(
             (v["runs"].as_i64(), v["used"].as_i64(), v["saved"].as_i64()),
             (Some(2), Some(1100), Some(PAGE - 1000))
@@ -495,6 +521,21 @@ mod tests {
     }
 
     #[test]
+    fn what_only_a_script_read_is_not_used() {
+        let rows = [
+            json!({"t": "2026-12-28 10:00:00", "cmd": "open", "ok": true, "n": 4000, "in": 1}),
+            json!({"t": "2026-12-28 10:00:01", "cmd": "shot", "ok": true, "n": 8, "in": 1}),
+            json!({"t": "2026-12-28 10:00:02", "cmd": "js", "ok": true, "n": 40_000, "in": 1}),
+            json!({"t": "2026-12-28 10:00:03", "cmd": "codemode", "ok": true, "n": 400, "c": 44_000, "in": 0}),
+        ];
+        let s = summarize(&days_of(&rows));
+        assert_eq!(s.groups[0], ("look at pages and apps", [2, 0, PAGE + SCREENSHOT]));
+        assert_eq!(s.groups[3], ("page text and data", [1, 0, 0]), "nothing is claimed for text only a script read");
+        assert_eq!(s.groups[5], (OTHER, [1, 100, 100]));
+        assert_eq!((s.runs, s.steps, s.kept, s.trim), (4, 3, 11_000, 0));
+    }
+
+    #[test]
     fn window_calls_are_not_model_tokens() {
         let rows = [
             json!({"t": "2026-10-31 01:05:02", "cmd": "board", "ok": true, "n": 42240, "sid": wisply_proto::WINDOW_SID}),
@@ -502,7 +543,7 @@ mod tests {
             json!({"t": "2026-10-31 01:05:04", "cmd": "todo", "ok": true, "n": 400, "sid": "a-session"}),
             json!({"t": "2026-10-31 01:05:05", "cmd": "board", "ok": true, "n": 20_375_279, "sid": "a-session"}),
         ];
-        let s = summarize(&days_of(&rows), &[]);
+        let s = summarize(&days_of(&rows));
         assert_eq!(s.runs, 1);
         assert_eq!(s.groups[4], ("memory and code", [1, 100, 100]));
         assert_eq!(s.groups[5], (OTHER, [0, 0, 0]));

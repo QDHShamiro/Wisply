@@ -35,7 +35,7 @@ pub fn from_args(args: &Value) -> Option<Code> {
 
 pub fn from_line(line: &str) -> Option<Code> {
     let mut rest = line.trim();
-    if let Some(after) = word(rest, "wisply").or_else(|| word(rest, "lighting")) {
+    if let Some(after) = word(rest, "wisply") {
         rest = after;
     }
     rest = word(rest, "codemode")?;

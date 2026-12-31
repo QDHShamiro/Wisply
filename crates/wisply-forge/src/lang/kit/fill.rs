@@ -34,10 +34,28 @@ pub(super) fn grid(pos: &[crate::lang::Tok]) -> Result<Grid, crate::lang::Tok> {
     Ok(g)
 }
 
+/// Does the file build windows of its own? Then the `window` of a room is only the hole for them.
+pub(in crate::lang) fn own_windows(lines: &[crate::lang::Line]) -> bool {
+    let word = |s: &str, w: &str| s.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphabetic()).any(|x| x == w);
+    let any = |s: &str, list: &[&str]| list.iter().any(|w| word(s, w));
+    lines.iter().any(|l| {
+        let head = l.toks[0].s.to_ascii_lowercase();
+        let rest = l.toks[1..].iter().filter(|t| head == "use" || !t.s.starts_with('"'));
+        match head.as_str() {
+            "window" => false,
+            "part" => {
+                l.toks.get(1).is_some_and(|t| any(&t.s, &["window", "windows", "glass", "pane", "panes", "glazing"]))
+            }
+            _ => rest.chain([&l.toks[0]]).any(|t| any(&t.s, &["window", "windows", "pane", "panes", "glazing"])),
+        }
+    })
+}
+
 /// Frames, glass and leaves of the filled openings of one room, as part bodies.
 #[derive(Default)]
 pub(super) struct Fills {
-    frames: std::collections::BTreeMap<String, String>,
+    /// of doors, and of windows
+    frames: [std::collections::BTreeMap<String, String>; 2],
     glass: String,
     leaves: std::collections::BTreeMap<String, String>,
     knobs: String,
@@ -60,7 +78,7 @@ impl Fills {
         let fw = (o.w.min(o.h) * 0.12).min(0.06);
         let fd = (t * 0.6).min(0.08) / 2.0;
         let door = o.door;
-        let frames = self.frames.entry(fill.0.clone()).or_default();
+        let frames = self.frames[usize::from(!door)].entry(fill.0.clone()).or_default();
         put(frames, (u0, u0 + fw), (y0, y1), (-fd, fd));
         put(frames, (u1 - fw, u1), (y0, y1), (-fd, fd));
         put(frames, (u0 + fw, u1 - fw), (y1 - fw, y1), (-fd, fd));
@@ -91,8 +109,10 @@ impl Fills {
                 let _ = write!(src, "part {name}_{part} mat={mat}\n{bodies}");
             }
         };
-        for (i, (mat, bodies)) in self.frames.iter().enumerate() {
-            put(if i == 0 { "frames".into() } else { format!("frames{}", i + 1) }, mat, bodies);
+        for (frames, part) in self.frames.iter().zip(["frames", "windows"]) {
+            for (i, (mat, bodies)) in frames.iter().enumerate() {
+                put(if i == 0 { part.into() } else { format!("{part}{}", i + 1) }, mat, bodies);
+            }
         }
         put("glass".into(), "glass", &self.glass);
         for (i, (mat, bodies)) in self.leaves.iter().enumerate() {

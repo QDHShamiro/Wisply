@@ -38,7 +38,7 @@ chats   unread [w5]   inbox <w5|\"@Name\"> [--from name] [--timeout 10m]   reply
 video   watch <link|file|e40> [more links] [\"question\"] [--from 1:00 --to 2:00] [--at 0:10,0:20] [--slow] [--region hotbar|10,80,40,20] [--text] [--full] [--count n] [--fps n] [--frames]
         watch <link> <mine.mp4> --compare [--from 7:19,0:00] [--to 7:30] (the same moments of both under each other)
         listen <link|file|e40> [\"question\"] [--from --to] [--live] [--lang de] [--local]   shot --ask \"question\"
-memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id>   remember \"fact\" [--kind k] [--group a,b] [--pin] [--replace #id] [--also]   forget <id>
+memory  recall \"words\" [--all] [--max n] | recall group:<name> [\"words\"] | recall <id> [<id>...]   remember \"fact\" [--kind k] [--group a,b] [--pin] [--replace #id] [--also]   forget <id>
         pins [add|drop <id>] [--suggest] (up to 10 pinned rules per project, shown at session start)
         group | group <name> [<ids> | --match \"words\"] [--drop] (a note can be in several groups, its project folder counts as one; a misspelled name takes the closest group, no hit inside searches everywhere)
         todo [--all] | todo add \"task\" [--list name] [--doing] | todo done|doing|drop|open <id> [note] | todo note <id> \"text\"
@@ -70,7 +70,7 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         peek <file|folder> ... [--head 10] [--outline] (size, lines and read advice for many files in one call, before reading them)
         progress [<percent> | <done>/<total>] [\"what you are doing\"] | progress show [--color] [--ascii] | progress clear (how far the task is, shown in the status line; plan tools are noted by themselves)
         call ask \"<question>\" [--choices ja,nein] [--wait 300] (rings the user free via ntfy, blocks until the answer, prints it) | call notice \"<text>\" | call away on|off | call briefing | call setup | call hook-config (a free way for any AI to call the user, help: call help)
-        local [status] | local get [--only llm|asr|embed|talk] | local stop | local rm [--yes] (small models on this PC: call understands free answers, voice listens without the cloud, embed lets recall search by meaning, talk hears spoken orders at once; about 1.4 GB, runs only while needed)
+        local [status] | local get [--only llm|asr|embed|talk] | local stop | local rm [--yes] (small models on this PC: call understands free answers, voice listens without the cloud, embed lets recall search by meaning, talk hears spoken orders at once; about 0.9 GB, runs only while needed)
         kit | kit add <name> \"what it does\" [--file script | --rust file.rs|cargo-folder] [--replace] -- <program> [args with {1} {all} {file} {exe}] | kit run <name> [args] | kit show|rm <name> (tools of your own, kept for this user: every session and every AI runs them)
         skill | skill find <words> [--web] | skill new <name> \"what it does, use when ...\" --file text.md | skill add <folder> | skill get <owner/repo/path> | skill check <folder or name> | skill rm <name> (finds, builds, checks and installs skills for every AI on this PC)
         skill sync [--dry] (the skills Wisply keeps and the ones used 2+ times in 30 days get their newest copy in every AI, a backup first; runs every 10 min, config skill_sync off stops it)
@@ -81,8 +81,9 @@ system  status   channels   stop   abort   config [key value]   log [n] | log st
         think <step> (finds, fixes and proves improvements without AI; wisply think help lists the steps)
         headless [start|stop|status|install] (a browser without a window for servers and CI; install fetches Chrome for Testing)
         update [--check|--plugins|--rollback] (installs the newest release and the Claude/Codex plugin by itself in the background; config update auto|notify|off)
-        setup [--manual|--undo|--off [names]] [--no-search] [--no-phone] [--register] [browser]   install <app>   uninstall [--purge] (setup: first run on a PC, does it all: daemon, browser extension, MCP entry, Claude Code allow rules + the Wisply block in CLAUDE.md (and AGENTS.md), every AI app it finds, tools, doctor fixes, self-test; --undo takes the last setup back, --off lists or switches off other tools that do the same as Wisply, --manual only copies and registers; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
+        setup [--manual|--undo|--off [names]] [--no-search] [--no-phone] [--register] [browser] | setup --questions [all] | setup --answers \"name=Max\" \"language=German\" ...   install <app>   uninstall [--purge] (setup: first run on a PC, does it all: daemon, browser extension, MCP entry, Claude Code allow rules + the Wisply block in CLAUDE.md (and AGENTS.md), every AI app it finds, tools, doctor fixes, self-test; --questions prints as JSON what to ask the user first and changes nothing, --answers does the setup with what they said; --undo takes the last setup back, --off lists or switches off other tools that do the same as Wisply, --manual only copies and registers; install adds Wisply to an AI app: claude-desktop, codex, cursor, gemini, vscode, windsurf, cline, roo, lmstudio, antigravity; the user runs install and uninstall in a terminal; setup --models on|off, same as config models, splits Claude Code into Sonnet to code, Opus to advise and Haiku to search)
         doctor [--fix] | doctor ai [<app>] [--fix|--undo] (checks the install, tools and AI apps; --fix repairs what it can)
+        doctor score [--fix | yes <key|all> | no <key> | ask <key> | undo <key>] (is everything set up right, 0-100, with what to do for the rest; --fix repairs what is safe, yes what needs the user's yes, no leaves it for good; runs once a day while nobody is there, config setup_check off stops it)
         lean | lean apply <skills|connectors|tools|helpers|memory|effort|compact|cache|texts|all> | lean undo [group] | lean report | lean check (makes Claude Code cheaper from your last 14 days: idle skills and connectors, effort, compact window, long texts; it asks nothing and changes nothing until apply, and undo puts every key back)
         bench | bench --real | bench stack [--alone] [--md] [--net] (tokens and ms of the page commands; stack measures every job by hand, with wisply and with rtk or graphify when installed, and checks which facts each answer keeps)   selftest
         pupil hear <file> [--only speech|sound] | pupil watch|info|captions <YouTube link> | pupil chat|ask|status|stop (local models for video, sound and chat, nothing leaves the PC; wisply pupil lists every part)
@@ -139,7 +140,7 @@ fn second_command(call: &Call) -> Result<(), Fail> {
     if !matches!(call.name.as_str(), "fill" | "type" | "click" | "select") {
         return Ok(());
     }
-    let starts = |w: &str| wisply_core::is_command(w) || matches!(w, "wisply" | "lighting");
+    let starts = |w: &str| wisply_core::is_command(w) || w == "wisply";
     match call.pos.windows(2).find(|w| (w[0].ends_with(';') || w[0] == "&&") && starts(&w[1])) {
         Some(w) => Err(Fail::hint(
             format!("this is more than one command ('{}' starts the next one); nothing was done", w[1]),

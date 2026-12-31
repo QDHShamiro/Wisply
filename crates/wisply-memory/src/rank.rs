@@ -3,13 +3,13 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::expand::{parts, variants};
+use super::expand::{parts, variants, wide};
 use super::store::{Hit, Note};
 use super::text::{oneline, similar, stop_word};
 
 const MIN_TERM: usize = 2;
 const BODY_WEIGHT: f64 = 0.6;
-const COVER_FLOOR: f64 = 0.3;
+const COVER_FLOOR: f64 = 0.1;
 const FOLD_SIM: f64 = 0.6;
 /// From here a similarity alone counts as covering the question.
 pub(crate) const SEMANTIC_SURE: f32 = 0.9;
@@ -17,6 +17,12 @@ pub(crate) const SEMANTIC_SURE: f32 = 0.9;
 /// with Qwen3-Embedding the 20th closest note sits at 0.61 and the right one at 0.71 (medians), so 0.35 to 0.55 lifted
 /// nearly every hit. 0.7 to 0.9 was best on the tune questions and held on the hold-out ones.
 const SEMANTIC_NOISE: f32 = 0.7;
+/// The file of Wisply's own search model, also the name under which the notes remember it.
+pub const OWN_READER: &str = "bekko-embedding-v1-a25m-Q8_0.gguf";
+/// Chosen on 111 real and 1,936 written questions: with it the right note was in the first three for 106 and 87.2 %,
+/// with Qwen3-Embedding and its limits for 106 and 84.1 %.
+const OWN_LIFT: f32 = 0.1;
+const OWN_POINTS: f64 = 3.0;
 const EXTRA_STOP: &[&str] = &[
     "fuer",
     "sein",
@@ -122,7 +128,7 @@ pub fn groups(terms: &[String]) -> Vec<Group> {
         .iter()
         .map(|t| {
             let mut group = vec![t.clone()];
-            group.extend(variants(t).into_iter().map(String::from));
+            group.extend(variants(t).into_iter().chain(wide(t)).map(String::from));
             for p in parts(t) {
                 group.extend(variants(&p).into_iter().map(String::from));
                 group.push(p);
@@ -130,6 +136,28 @@ pub fn groups(terms: &[String]) -> Vec<Group> {
             group
         })
         .collect()
+}
+
+/// How the numbers of a model are read. The limits here and in the hints are in the scale of Qwen3-Embedding, which
+/// also a set server mostly runs; the numbers of Wisply's own small model lie lower for the same pair of texts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Scale {
+    pub lift: f32,
+    /// Points for the note closest in meaning; one that has every word gets 1.
+    pub points: f64,
+}
+
+pub(crate) fn scale(reader: Option<&str>) -> Scale {
+    if reader == Some(OWN_READER) {
+        Scale { lift: OWN_LIFT, points: OWN_POINTS }
+    } else {
+        Scale { lift: 0.0, points: 1.5 }
+    }
+}
+
+/// What has to be added to a similarity of this model before it is held against a limit.
+pub fn lift(reader: &str) -> f32 {
+    scale(Some(reader)).lift
 }
 
 /// How much a similarity alone covers the question: 0 at the noise level, 1 from `SEMANTIC_SURE` up.
@@ -489,8 +517,8 @@ mod tests {
     #[test]
     fn near_twins_fold_into_the_better_hit() {
         let hits = vec![
-            hit(1, "Headroom integration for Lighting", 0.9),
-            hit(2, "Lighting: headroom integration", 0.8),
+            hit(1, "Headroom integration for Wisply", 0.9),
+            hit(2, "Wisply: headroom integration", 0.8),
             hit(3, "Statusline cache", 0.7),
             hit(4, "Statusline cache", 0.6),
         ];
@@ -500,10 +528,10 @@ mod tests {
 
     #[test]
     fn versions_and_days_are_read_whole() {
-        assert_eq!(versions("Lighting v2.0.0 and 1.21.11, not ab1.2 or 3"), ["2.0.0", "1.21.11"]);
+        assert_eq!(versions("Wisply v2.0.0 and 1.21.11, not ab1.2 or 3"), ["2.0.0", "1.21.11"]);
         assert_eq!(dates("was wurde am 03.11. gemacht, und 2026-10-28?"), [(11, 3), (10, 28)]);
         assert!(dates("version 1.21.11 und 0.8").is_empty(), "a version is no day");
-        let t = terms("wann wurde Lighting 2.0.0 am 03.11. veröffentlicht");
+        let t = terms("wann wurde Wisply 2.0.0 am 03.11. veröffentlicht");
         assert!(t.contains(&"2.0.0".to_string()) && !t.iter().any(|w| w == "03.11"), "{t:?}");
     }
 }

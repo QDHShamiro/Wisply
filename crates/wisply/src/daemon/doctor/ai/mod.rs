@@ -5,7 +5,8 @@ pub(crate) mod grade;
 pub(crate) mod sessions;
 
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub(in crate::daemon) use self::claude::{Env, skill_dirs, skill_sizes, text_tokens};
@@ -29,6 +30,40 @@ impl Ctx {
 
 pub fn ids() -> Vec<&'static str> {
     std::iter::once(CLAUDE).chain(generic::CLIS.iter().map(|c| c.id)).collect()
+}
+
+/// Every AI tool on this computer with the state of its settings, skills and agents.
+pub(super) fn setup_rows() -> Vec<(&'static str, Vec<Row>)> {
+    let ctx = Ctx::detect();
+    ids()
+        .into_iter()
+        .filter_map(|id| match id {
+            CLAUDE => claude::installed().then(|| (id, claude::setup_rows())),
+            _ => generic::detected(&ctx, id).then(|| (id, generic::setup_rows(&ctx, id))),
+        })
+        .collect()
+}
+
+/// The skill and agent files with a broken head that can be repaired without a guess.
+pub(super) fn repairable() -> Vec<PathBuf> {
+    let ctx = Ctx::detect();
+    let mut files = if claude::installed() { claude::front_files() } else { Vec::new() };
+    files.extend(
+        generic::CLIS.iter().filter(|c| generic::detected(&ctx, c.id)).flat_map(|c| generic::skill_files(&ctx, c.id)),
+    );
+    files.sort();
+    files.dedup();
+    files.retain(|file| fs::read_to_string(file).is_ok_and(|text| claude::frontmatter::repair(&text).is_some()));
+    files
+}
+
+pub(super) fn repair_files(home: &Path, files: &[PathBuf]) -> Vec<Row> {
+    fix::fix_files(home, files)
+}
+
+/// The version of Claude Code. None: it is not here or does not answer.
+pub(super) fn claude_version() -> Option<String> {
+    claude::version()
 }
 
 pub fn handles(word: &str) -> bool {

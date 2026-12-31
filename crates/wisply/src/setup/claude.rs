@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use super::claude_env;
+use super::{about, claude_env};
 use crate::daemon::config;
 
 /// What Claude Code needs to run Wisply without a prompt: the CLI, the CLI behind rtk and the plugin's MCP tool.
@@ -14,7 +14,7 @@ pub const RULES: [&str; 3] = ["Bash(wisply *)", "Bash(rtk wisply *)", "mcp__plug
 pub const BLOCK: [&str; 6] = [
     "## Wisply",
     "- Browser/PC: the wisply skill (`wisply` command); Claude in Chrome only as a fallback.",
-    "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words>\"`; save learnings with `wisply remember`.",
+    "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words, also in English>\"`; save learnings with `wisply remember`.",
     "- Several steps: one `wisply codemode` script, not many single calls. First `wisply routines -f <word>`;",
     "  a fitting one runs with `wisply run <name> k=v`. A new one gets `--name <what-it-does>`, values `--arg k=v`.",
     "- Read a file before editing it. No polling in short loops; wait for the notification.",
@@ -24,6 +24,7 @@ pub const BLOCK: [&str; 6] = [
 const STEPS: std::ops::Range<usize> = 3..5;
 
 /// The one line older setups wrote; the block takes its place.
+const OLD_RECALL: &str = "- Task builds on earlier decisions, fixes or habits: `wisply recall \"<words>\"`; save learnings with `wisply remember`.";
 const OLD_LINE: &str = "- **Browser/PC:** use the wisply skill (`wisply` command) for all browser and desktop UI work; Claude in Chrome only as a fallback.";
 
 /// The user CLAUDE.md next to the settings file (honors CLAUDE_CONFIG_DIR).
@@ -55,6 +56,19 @@ pub fn allow(file: &Path) -> Result<Vec<&'static str>, String> {
     Ok(added)
 }
 
+/// Sets how freely Claude Code works when a session starts. True when that is new.
+pub fn start_mode(file: &Path, mode: &str) -> Result<bool, String> {
+    let mut map = claude_env::load(file)?;
+    let perms = object(&mut map, "permissions")
+        .ok_or_else(|| format!("{}: permissions has an unknown form, left alone", file.display()))?;
+    if perms.get("defaultMode").and_then(Value::as_str) == Some(mode) {
+        return Ok(false);
+    }
+    perms.insert("defaultMode".into(), mode.into());
+    claude_env::save(file, map)?;
+    Ok(true)
+}
+
 /// Takes the RULES out of `permissions.allow` again (uninstall). True when one was there.
 pub fn disallow(file: &Path) -> Result<bool, String> {
     if !file.is_file() {
@@ -73,7 +87,7 @@ pub fn disallow(file: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-fn read(file: &Path) -> Result<String, String> {
+pub fn read(file: &Path) -> Result<String, String> {
     match fs::read_to_string(file) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -86,13 +100,17 @@ fn write(file: &Path, lines: &[&str], eol: &str) -> Result<(), String> {
     if !out.is_empty() {
         out.push_str(eol);
     }
+    save(file, &out)
+}
+
+pub fn save(file: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    wisply_core::save(file, out).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    wisply_core::save(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
-fn eol(text: &str) -> &'static str {
+pub fn eol(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
@@ -110,8 +128,10 @@ fn block(short: bool) -> Vec<&'static str> {
     BLOCK.iter().enumerate().filter(|(i, _)| !short || !STEPS.contains(i)).map(|(_, l)| *l).collect()
 }
 
+/// Where the block stands, also with the line about recall as setup wrote it before.
 fn find(lines: &[&str], block: &[&str]) -> Option<usize> {
-    lines.windows(block.len()).position(|w| w.iter().map(|l| l.trim_end()).eq(block.iter().copied()))
+    let same = |l: &str, b: &str| l.trim_end() == b || (b == BLOCK[2] && l.trim_end() == OLD_RECALL);
+    lines.windows(block.len()).position(|w| w.iter().zip(block).all(|(l, b)| same(l, b)))
 }
 
 /// Puts the block at the end of the file, in place of the old one-line rule. A block setup wrote before is changed
@@ -120,12 +140,17 @@ pub fn add_block(file: &Path, short: bool) -> Result<bool, String> {
     let text = read(file)?;
     let (wanted, other) = (block(short), block(!short));
     let mut lines: Vec<&str> = text.lines().collect();
-    if let Some(at) = find(&lines, &other) {
-        lines.splice(at..at + other.len(), wanted);
+    for old in [&other, &wanted] {
+        let Some(at) = find(&lines, old) else { continue };
+        if lines[at..at + old.len()].iter().map(|l| l.trim_end()).eq(wanted.iter().copied()) {
+            return Ok(false);
+        }
+        lines.splice(at..at + old.len(), wanted.iter().copied());
         write(file, &lines, eol(&text))?;
         return Ok(true);
     }
-    if text.lines().any(|l| l.trim_end() != OLD_LINE && l.to_lowercase().contains("wisply")) {
+    let theirs = |l: &str| l.trim_end() != OLD_LINE && !about::marker(l) && l.to_lowercase().contains("wisply");
+    if text.lines().any(theirs) {
         return Ok(false);
     }
     let mut lines: Vec<&str> = text.lines().filter(|l| l.trim_end() != OLD_LINE).collect();
@@ -202,6 +227,20 @@ mod tests {
     }
 
     #[test]
+    fn the_start_mode_is_set_next_to_the_other_rights() {
+        let dir = temp("mode");
+        let file = dir.join("settings.json");
+        fs::write(&file, r#"{"model":"x","permissions":{"deny":["Read(.env)"]}}"#).unwrap();
+        assert!(start_mode(&file, "auto").unwrap() && !start_mode(&file, "auto").unwrap());
+        let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!((&v["permissions"]["defaultMode"], &v["model"]), (&"auto".into(), &"x".into()));
+        assert_eq!(v["permissions"]["deny"][0], "Read(.env)");
+        fs::write(&file, r#"{"permissions":7}"#).unwrap();
+        assert!(start_mode(&file, "auto").unwrap_err().contains("left alone"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_block_goes_in_once_and_never_next_to_own_wisply_rules() {
         let dir = temp("block");
         let file = dir.join("CLAUDE.md");
@@ -259,6 +298,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), around(&short));
         assert!(add_block(&file, false).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), around(&full));
+        let before = |b: &str| around(b).replace(BLOCK[2], OLD_RECALL);
+        fs::write(&file, before(&full)).unwrap();
+        assert!(add_block(&file, false).unwrap() && !add_block(&file, false).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), around(&full), "the line about recall is brought up to date");
+        fs::write(&file, before(&full)).unwrap();
+        assert!(remove_block(&file).unwrap(), "and an old block can still be taken out");
         fs::write(&file, around(&short)).unwrap();
         assert!(remove_block(&file).unwrap() && !remove_block(&file).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "# Me\r\n- own wisply rule\r\n");

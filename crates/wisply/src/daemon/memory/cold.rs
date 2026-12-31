@@ -132,9 +132,9 @@ fn ago(secs: u64) -> String {
 /// What to say, or nothing when sending costs too little extra to hold a message back.
 fn worth(last: &Last, pause: u64) -> Option<String> {
     let size = (last.tokens + 500) / 1_000;
-    let cost = match price::input_rate(&last.model) {
+    let cost = match price::rate(&last.model) {
         Some(rate) => {
-            let (cold, warm) = (price::recache(last.tokens, rate, last.hour), price::warm(last.tokens, rate));
+            let (cold, warm) = (rate.recache(last.tokens, last.hour), rate.warm(last.tokens));
             if cold - warm < WORTH {
                 return None;
             }

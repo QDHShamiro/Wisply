@@ -158,7 +158,7 @@ fn a_skill_is_saved_practiced_with_its_check_approved_and_then_runs_in_one_call(
     fs::write(&check, "return args.result.includes('hello ' + args.who)").unwrap();
     let (run, check) = (run.display().to_string(), check.display().to_string());
     let (_, out) = home.run(&["codemode", "--file", &run, "--arg", "who=Mum"]);
-    assert!(out.contains("hello Mum\nsaved as routine ping"), "{out}");
+    assert!(out.contains("hello Mum\nsaved -> again: wisply run ping who=Mum"), "{out}");
     let (c, out) =
         home.run(&["learn", "save", "greet", "say hello to someone", "--file", &run, "--check", &check, "who=Mum"]);
     assert_eq!(c, 0, "{out}");
@@ -217,7 +217,11 @@ fn a_skill_that_fits_better_hides_a_weaker_saved_script() {
     home.run(&["suggest", &json!({"prompt": "Zaehle die Zeilen der Datei vom Monat 2026-10"}).to_string()]);
     let (_, out) =
         home.run(&["codemode", "await wisply`ping`;\nawait wisply`ping`;\nreturn 'zeilen datei ' + \"2026-10\""]);
-    let name = out.split("saved as routine ").nth(1).and_then(|s| s.split_whitespace().next()).expect("a saved name");
+    let name = out
+        .split("saved -> again: wisply run ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .expect("a saved name");
     let ask = json!({"prompt": "Zaehle die Zeilen der Datei vom Monat 2026-09"}).to_string();
     let (_, offered) = home.run(&["suggest", &ask]);
     assert!(!offered.contains("saved the script"), "saved by itself and never run again: {offered}");
@@ -238,9 +242,9 @@ fn a_code_mode_script_is_saved_once_replayed_with_values_and_replaced_after_it_b
     let code = "await wisply`ping`;\nif (args.word === 'boom') throw new Error('boom');\nawait wisply`ping`;\nreturn 'word ' + args.word";
     let (c, out) = home.run(&["codemode", code, "--arg", "word=alpha"]);
     assert_eq!(c, 0, "{out}");
-    assert!(out.contains("word alpha\nsaved as routine ping -> next time: wisply run ping word=alpha"), "{out}");
+    assert!(out.contains("word alpha\nsaved -> again: wisply run ping word=alpha"), "{out}");
     let (_, out) = home.run(&["codemode", code, "--arg", "word=alpha"]);
-    assert!(out.contains("this script is saved as routine ping"), "{out}");
+    assert!(out.contains("saved before -> again: wisply run ping word=alpha"), "{out}");
     let (c, out) = home.run(&["run", "ping", "word=beta"]);
     assert_eq!(c, 0, "{out}");
     assert!(out.contains("word beta"), "{out}");
@@ -255,14 +259,14 @@ fn a_code_mode_script_is_saved_once_replayed_with_values_and_replaced_after_it_b
     let fixed = "await wisply`ping`;\nawait wisply`ping`;\nreturn 'fixed ' + args.word";
     let (c, out) = home.run(&["codemode", fixed, "--arg", "word=gamma"]);
     assert_eq!(c, 0, "{out}");
-    assert!(out.contains("fixed routine ping (now v2) -> next time: wisply run ping word=gamma"), "{out}");
+    assert!(out.contains("fixed routine ping (now v2) -> again: wisply run ping word=gamma"), "{out}");
     let (_, out) = home.run(&["run", "ping", "word=delta"]);
     assert!(out.contains("fixed delta"), "{out}");
     let ask = json!({"prompt": "Rechne die Summe der Spalte betrag fuer Monat 2026-10"}).to_string();
     home.run(&["suggest", &ask]);
     let monthly = "await wisply`ping`;\nawait wisply`ping`;\nreturn 'summe spalte betrag ' + \"2026-10\"";
     let (_, out) = home.run(&["codemode", monthly]);
-    let line = "saved as routine summe-spalte-betrag -> next time: wisply run summe-spalte-betrag month=2026-10";
+    let line = "saved -> again: wisply run summe-spalte-betrag month=2026-10";
     assert!(out.contains(line), "{out}");
     let (_, out) = home.run(&["run", "summe-spalte-betrag", "month=2026-11"]);
     assert!(out.contains("summe spalte betrag 2026-11"), "{out}");
@@ -280,8 +284,14 @@ fn a_code_mode_script_is_saved_once_replayed_with_values_and_replaced_after_it_b
     assert!(!home.run(&["routines"]).1.contains("summe-spalte-betrag-2"));
     let single = "await wisply`ping`;\nreturn 1";
     let (_, out) = home.run(&["codemode", single]);
-    assert!(!out.contains("routine"), "{out}");
+    assert!(out.contains("saved -> again: wisply run "), "{out}");
+    let outer = "const a = await run.ping({word: 'epsilon'});\nconst b = await wisply`run ping word=zeta`;\nconst c = await run.ping().catch((e) => e.message);\nreturn [a, b, c.split(' ->')[0]].join('; ')";
+    let (c, out) = home.run(&["codemode", outer]);
+    assert_eq!(c, 0, "{out}");
+    assert!(out.contains("fixed epsilon; fixed zeta; ping needs word"), "{out}");
+    let (c, out) = home.run(&["codemode", "await run.ping({word: 'eta'})"]);
+    assert_eq!((c, out.as_str()), (0, "fixed eta"), "a script that only runs a saved one is not saved again");
     assert_eq!(home.run(&["config", "codemode_save", "off"]).0, 0);
     let (_, out) = home.run(&["codemode", "await wisply`ping`;\nawait wisply`ping`;\nreturn 2"]);
-    assert!(!out.contains("saved as routine"), "{out}");
+    assert!(!out.contains("saved"), "{out}");
 }

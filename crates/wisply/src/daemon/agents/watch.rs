@@ -34,6 +34,8 @@ const BOARD_STALE_S: i64 = 120;
 const BOARD_AGAIN_S: i64 = 60;
 /// A full look even when no file changed, for a session whose program died without writing it down.
 const FULL: Duration = Duration::from_secs(180);
+/// The same while no session works and none waits for its limit to end: starting Claude Code would bring nothing new.
+const CALM: Duration = Duration::from_secs(900);
 const RESUME_TEXT: &str = "weiter";
 
 #[derive(Debug, PartialEq)]
@@ -195,7 +197,8 @@ impl Gate {
     /// After a change the next look is a full one too: the transcript can be written later than the state.
     fn due(&mut self, mark: Option<u64>, now: Instant) -> bool {
         let changed = mark.is_none() || mark != self.mark;
-        let old = self.full.is_none_or(|t| now.duration_since(t) >= FULL);
+        let busy = self.rows.iter().any(|r| matches!(r.status, Status::Running | Status::Limit));
+        let old = self.full.is_none_or(|t| now.duration_since(t) >= if busy { FULL } else { CALM });
         let due = changed || old || self.settle;
         self.settle = changed;
         self.mark = mark;
@@ -523,7 +526,7 @@ mod tests {
 
     #[test]
     fn the_list_is_asked_for_on_a_change_once_after_it_and_every_few_minutes() {
-        let (mut g, t) = (Gate::default(), Instant::now());
+        let (mut g, t) = (Gate { rows: vec![row("a", Status::Running)], ..Gate::default() }, Instant::now());
         let mut due = |mark, s| {
             let due = g.due(mark, t + Duration::from_secs(s));
             if due {
@@ -538,6 +541,10 @@ mod tests {
                 .collect();
         assert_eq!(looks, [true, true, false, false, true, true, false, false, true, false]);
         assert!(due(None, 285) && due(None, 300), "without the files every look is a full one");
+        let mut calm = Gate { rows: vec![row("a", Status::Done), row("b", Status::Waiting)], ..Gate::default() };
+        (calm.mark, calm.full) = (Some(1), Some(t));
+        let looks = [255, 885, 900].map(|s| calm.due(Some(1), t + Duration::from_secs(s)));
+        assert_eq!(looks, [false, false, true], "nothing works, so nothing can die");
     }
 
     #[test]

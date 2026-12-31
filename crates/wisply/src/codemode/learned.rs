@@ -1,8 +1,10 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::engine::Verdict;
-use super::{Ask, execute, explain, gate, scan_first, shell};
+use super::servers::{self, Fleet, find};
+use super::{Ask, execute, explain, gate, saved, scan_first, shell};
 
 pub struct Plan {
     check: Option<String>,
@@ -36,12 +38,22 @@ pub fn plan(home: &Path, ask: &Ask) -> Plan {
     Plan { check, dry, rounds }
 }
 
+/// The MCP servers, for a script that has to do with them: to find them takes reading the settings of four programs.
+fn fleet(env: &Env, ask: &Ask, whole: &str) -> Option<Arc<Fleet>> {
+    let config = whole.contains("mcp").then(|| crate::daemon::load_config(env.home))?;
+    let allow = servers::allowed(config.get("codemode_allow").and_then(|v| v.as_str()).unwrap_or(""));
+    let places = find::Places::real(env.cwd);
+    Some(Arc::new(Fleet::new(env.home, &places, env.rules.clone(), allow, ask.yes)))
+}
+
 fn once(env: &Env, ask: &Ask) -> Done {
     let bash = env.shell.kind != shell::Kind::Power;
-    if let Some(stop) = scan_first(ask, env.cwd, env.rules, bash) {
+    let whole = saved::whole(env.home, &ask.code);
+    let fleet = fleet(env, ask, &whole);
+    if let Some(stop) = scan_first(ask, &whole, env.cwd, env.rules, bash, fleet.as_deref()) {
         return Done { text: stop, halted: true, ..Done::default() };
     }
-    let (ran, shared) = execute(env.home, ask, env.cwd.to_path_buf(), env.rules.clone(), env.shell.clone());
+    let (ran, shared) = execute(env, ask, &whole, fleet);
     let finished = shared.finished.load(Ordering::SeqCst);
     let worked = finished.saturating_sub(shared.failed.load(Ordering::SeqCst));
     let (text, ok) = explain(&ran, &ask.code, worked, ask.limit);

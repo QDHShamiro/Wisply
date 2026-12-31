@@ -89,6 +89,54 @@ pub fn found() -> Vec<&'static str> {
     NAMES.iter().copied().filter(|n| present(n)).collect()
 }
 
+/// How an AI app stands to Wisply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    In,
+    /// Its entry starts a program that is gone.
+    Dead,
+    Out,
+    /// Its settings cannot be read, so nobody can say.
+    Unread,
+}
+
+fn servers_key(name: &str) -> &'static str {
+    match name {
+        "vscode" => "servers",
+        "zed" => "context_servers",
+        _ => "mcpServers",
+    }
+}
+
+fn link_of(name: &str, text: &str) -> Link {
+    if text.trim().is_empty() {
+        return Link::Out;
+    }
+    let command = if name == "codex" {
+        let Ok(all) = text.parse::<toml::Table>() else { return Link::Unread };
+        let entry = all.get("mcp_servers").and_then(|s| s.get("wisply"));
+        entry.map(|e| e.get("command").and_then(toml::Value::as_str).unwrap_or("").to_string())
+    } else {
+        let Ok(all) = serde_json::from_str::<Value>(text) else { return Link::Unread };
+        let entry = all.get(servers_key(name)).and_then(|s| s.get("wisply"));
+        entry.map(|e| e.get("command").and_then(Value::as_str).unwrap_or("").to_string())
+    };
+    match command {
+        None => Link::Out,
+        Some(exe) if Path::new(&exe).is_absolute() && !Path::new(&exe).is_file() => Link::Dead,
+        Some(_) => Link::In,
+    }
+}
+
+pub fn link(name: &str) -> Link {
+    let text = config_file(name).and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
+    match link_of(name, &text) {
+        // The Wisply plugin for Codex brings the tools as well.
+        Link::Out if name == "codex" && !crate::update::codex_markets(&text).is_empty() => Link::In,
+        link => link,
+    }
+}
+
 /// Every file `install` writes for an app, so setup can copy them first.
 pub fn files(name: &str) -> Vec<PathBuf> {
     let mut list: Vec<PathBuf> = config_file(name).into_iter().collect();
@@ -96,11 +144,6 @@ pub fn files(name: &str) -> Vec<PathBuf> {
         list.push(wisply_proto::user_dir().join(".gemini").join("antigravity").join("mcp_config.json"));
     }
     list
-}
-
-/// An entry from the time Wisply was called Lighting: same program, so the app would load the tools twice.
-fn old_lighting(entry: &Value) -> bool {
-    entry.get("command").and_then(Value::as_str).is_some_and(|c| c.to_lowercase().contains("lighting"))
 }
 
 fn entry(exe: &Path) -> Map<String, Value> {
@@ -127,11 +170,6 @@ pub fn merge_json(path: &Path, key: &str, value: Map<String, Value>) -> io::Resu
         data[key] = json!({});
     }
     data[key]["wisply"] = Value::Object(value);
-    if let Some(servers) = data[key].as_object_mut()
-        && servers.get("lighting").is_some_and(old_lighting)
-    {
-        servers.remove("lighting");
-    }
     let eol = eol_of(path);
     let text = serde_json::to_string_pretty(&data).map_err(io::Error::other)?.replace('\n', eol);
     if let Some(dir) = path.parent() {
@@ -163,15 +201,7 @@ pub fn merge_toml(path: &Path, exe: &Path) -> io::Result<()> {
             h == format!("[mcp_servers.{name}]") || h.starts_with(&format!("[mcp_servers.{name}."))
         })
     };
-    let lighting = blocks.iter().any(|b| {
-        b.first().is_some_and(|h| h.trim_end() == "[mcp_servers.lighting]")
-            && b[1..].iter().any(|l| l.trim_start().starts_with("command") && l.to_lowercase().contains("lighting"))
-    });
-    let kept: Vec<&str> = blocks
-        .iter()
-        .filter(|b| !table(b, "wisply") && !(lighting && table(b, "lighting")))
-        .flat_map(|b| b.iter().copied())
-        .collect();
+    let kept: Vec<&str> = blocks.iter().filter(|b| !table(b, "wisply")).flat_map(|b| b.iter().copied()).collect();
     let rest = kept.join("\n").trim_end().to_string();
     let block = format!("[mcp_servers.wisply]\ncommand = \"{exe}\"\nargs = [\"mcp\"]\n");
     let out = if rest.is_empty() { block } else { format!("{rest}\n\n{block}") };
@@ -250,6 +280,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_is_in_out_or_starts_a_program_that_is_gone() {
+        let here = std::env::current_exe().unwrap().display().to_string();
+        let entry = |key: &str, exe: &str| json!({key: {"wisply": {"command": exe}}}).to_string();
+        let gone = if cfg!(windows) { r"C:\gone\wisply.exe" } else { "/gone/wisply" };
+        assert_eq!(link_of("cursor", &entry("mcpServers", &here)), Link::In);
+        assert_eq!(link_of("cursor", &entry("mcpServers", "wisply")), Link::In);
+        assert_eq!(link_of("vscode", &entry("servers", gone)), Link::Dead);
+        assert_eq!(link_of("zed", &entry("mcpServers", &here)), Link::Out);
+        assert_eq!((link_of("cursor", ""), link_of("cursor", "{oops")), (Link::Out, Link::Unread));
+        let toml = |exe: &str| format!("[mcp_servers.wisply]\ncommand = '{exe}'\n");
+        assert_eq!(link_of("codex", &toml(&here)), Link::In);
+        assert_eq!(link_of("codex", &toml(gone)), Link::Dead);
+        assert_eq!(link_of("codex", "model = 'x'\n"), Link::Out);
+    }
+
+    #[test]
     fn mcp_entries_merge_into_existing_files_and_keep_line_endings() {
         let dir = std::env::temp_dir().join(format!("lt-agents-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -278,22 +324,6 @@ mod tests {
                 && !text.contains("\"old\"")
                 && text.contains(r#"command = "C:\\x\\wisply.exe""#)
         );
-        let old = "[mcp_servers.lighting]\ncommand = 'C:/u/.lighting/bin/lighting.exe'\nargs = [\"mcp\"]\n\n\
-                   [mcp_servers.lighting.env]\nA = '1'\n\n[mcp_servers.node]\ncommand = 'node'\n";
-        fs::write(&toml, old).unwrap();
-        merge_toml(&toml, exe).unwrap();
-        let text = fs::read_to_string(&toml).unwrap();
-        assert!(!text.contains("lighting") && text.contains("[mcp_servers.node]\ncommand = 'node'"), "{text}");
-        assert!(text.contains("[mcp_servers.wisply]"), "{text}");
-        let named = "[mcp_servers.lighting]\ncommand = 'other.exe'\n";
-        fs::write(&toml, named).unwrap();
-        merge_toml(&toml, exe).unwrap();
-        assert!(fs::read_to_string(&toml).unwrap().contains("command = 'other.exe'"));
-        fs::write(&json_file, r#"{"mcpServers":{"lighting":{"command":"C:/u/.lighting/bin/lighting.exe"},"x":{}}}"#)
-            .unwrap();
-        merge_json(&json_file, "mcpServers", entry(exe)).unwrap();
-        let v: Value = serde_json::from_str(&fs::read_to_string(&json_file).unwrap()).unwrap();
-        assert!(v["mcpServers"]["lighting"].is_null() && v["mcpServers"]["x"].is_object());
         assert!(!found().contains(&"bionic") && found().iter().all(|n| NAMES.contains(n)));
         assert!(config_file("nope").is_none() && NAMES.iter().all(|n| config_file(n).is_some()));
         let _ = fs::remove_dir_all(&dir);

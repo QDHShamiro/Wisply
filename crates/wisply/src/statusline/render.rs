@@ -148,15 +148,15 @@ fn gone_cold(cache: &Value, now: u64) -> bool {
 
 /// The context part of the next request at API list prices; a model without a price shows nothing.
 fn price_part(input: &Value, now: u64) -> Option<String> {
-    let rate = price::input_rate(text(input, &["model", "id"])?)?;
+    let rate = price::rate(text(input, &["model", "id"])?)?;
     let tokens = context_tokens(input).filter(|t| *t > 0)?;
     let cache = input.get("prompt_cache").unwrap_or(&Value::Null);
     if !gone_cold(cache, now) {
-        return Some(paint(GREY, &format!("{}/step", money(price::warm(tokens, rate)))));
+        return Some(paint(GREY, &format!("{}/step", money(rate.warm(tokens)))));
     }
     let again = cache.get("recache_tokens_if_cold").and_then(Value::as_u64).filter(|t| *t > 0).unwrap_or(tokens);
     let hour = text(cache, &["ttl"]) == Some("1h");
-    Some(paint(RED, &format!("cold {}", money(price::recache(again, rate, hour)))))
+    Some(paint(RED, &format!("cold {}", money(rate.recache(again, hour)))))
 }
 
 fn resets(limit: &Value, now: u64, weekly: bool, tight: bool) -> Option<String> {
@@ -391,13 +391,13 @@ mod tests {
     fn the_price_of_the_next_step_follows_the_cache() {
         let opus = "claude-opus-5-5";
         let warm = json!({"warm": true, "caching_observed": true, "ttl": "1h", "expires_at": NOW + 60});
-        assert_eq!(priced(opus, warm), "$0.08/step");
-        assert_eq!(priced(opus, Value::Null), "$0.08/step");
-        assert_eq!(priced(opus, json!({"ttl": "1h", "expires_at": NOW - 1})), "cold $1.58");
+        assert_eq!(priced(opus, warm), "$0.03/step");
+        assert_eq!(priced(opus, Value::Null), "$0.03/step");
+        assert_eq!(priced(opus, json!({"ttl": "1h", "expires_at": NOW - 1})), "cold $1.26");
         let flagged = json!({"warm": false, "caching_observed": true, "ttl": "5m", "recache_tokens_if_cold": 200_000});
-        assert_eq!(priced(opus, flagged), "cold $1.25");
-        assert_eq!(priced(opus, json!({"warm": false, "caching_observed": false})), "$0.08/step");
-        assert_eq!(priced("claude-fable-5-2", Value::Null), "");
+        assert_eq!(priced(opus, flagged), "cold $1.00");
+        assert_eq!(priced(opus, json!({"warm": false, "caching_observed": false})), "$0.03/step");
+        assert_eq!(priced("claude-next", Value::Null), "");
         let small = json!({"model": {"id": opus}, "context_window": {"current_usage": {"input_tokens": 900}}});
         assert_eq!(plain(&line(&small, None, NOW, &Config::defaults())), "900 tokens \u{b7} <$0.01/step");
     }

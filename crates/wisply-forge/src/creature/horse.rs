@@ -25,15 +25,15 @@ pub(super) fn build(s: &mut Sculpt, sh: &Shape) {
     let tr = |y: f32, z: f32, hw: f32, hh: f32| -> Ring { ring(up(y), z, hw * w, hh * w.sqrt()) };
     let rear = tr(1.3, -0.1, 0.22, 0.22);
     let flank = tr(1.25, 0.18, 0.26, 0.27);
-    let belly = tr(1.17, 0.55, 0.295, 0.32);
+    let belly = tr(1.18, 0.55, 0.295, 0.335);
     let girth = tr(1.2, 0.9, 0.245, 0.36);
     let front = tr(1.22, 1.08, 0.19, 0.27);
     s.span(rear, flank, 0.1, hips, Tag::Torso);
     s.span(flank, belly, 0.1, spine, Tag::Torso);
     s.span(belly, girth, 0.1, chest, Tag::Torso);
     s.span(girth, front, 0.08, chest, Tag::Torso);
-    s.oval(p(0.0, 1.47, 0.0), v3(0.0, -0.12, 1.0), v3(0.19 * w, 0.085, 0.27), 0.08, hips, Tag::Torso);
-    s.oval(p(0.0, 1.5, 0.86), v3(0.0, -0.3, 1.0), v3(0.06, 0.085, 0.23), 0.09, chest, Tag::Torso);
+    s.oval(p(0.0, 1.452, 0.0), v3(0.0, -0.12, 1.0), v3(0.19 * w, 0.085, 0.3), 0.14, hips, Tag::Torso);
+    s.oval(p(0.0, 1.475, 0.86), v3(0.0, -0.3, 1.0), v3(0.065, 0.085, 0.26), 0.15, chest, Tag::Torso);
     s.limb(p(0.0, 1.4, 0.15), 0.07, p(0.0, 1.4, 0.75), 0.065, 0.09, spine, Tag::Torso);
     s.oval(p(0.0, 1.03, 1.1), v3(0.0, 0.0, 1.0), v3(0.17 * w, 0.17, 0.14), 0.08, chest, Tag::Torso);
 
@@ -117,7 +117,7 @@ fn hind_leg(s: &mut Sculpt, sh: &Shape, side: &str, hips: usize, q: &dyn Fn(f32,
     let foot = s.bone(&format!("{side}Foot"), Some(shin), hock);
     let toes = s.bone(&format!("{side}Toes"), Some(foot), fetlock);
     // gluteals over the croup, hamstrings down the back, quadriceps in front
-    s.muscle(q(0.13 * w, 1.55, 0.06), q(0.22 * w, 1.1, -0.14), 0.13 * w, 0.2, 0.055, thigh, Tag::Leg);
+    s.muscle(q(0.13 * w, 1.43, 0.06), q(0.22 * w, 1.1, -0.14), 0.13 * w, 0.19, 0.1, thigh, Tag::Leg);
     s.muscle(q(0.11 * w, 1.47, -0.24), q(0.17, 0.78, -0.16), 0.105 * w, 0.15, 0.04, thigh, Tag::Leg);
     s.muscle(q(0.17 * w, 1.38, 0.1), q(0.21 * w, 0.92, 0.17), 0.095 * w, 0.13, 0.045, thigh, Tag::Leg);
     s.limb(hip, 0.14 * w, stifle, 0.095, 0.08, thigh, Tag::Leg);
@@ -145,8 +145,8 @@ fn front_leg(s: &mut Sculpt, sh: &Shape, side: &str, chest: usize, q: &dyn Fn(f3
     let hand = s.bone(&format!("{side}Hand"), Some(fore), knee);
     let fingers = s.bone(&format!("{side}Fingers"), Some(hand), fetlock);
     // shoulder blade with its muscle, point of shoulder, triceps
-    s.muscle(q(0.13 * w, 1.5, 0.86), q(0.18 * w, 1.1, 1.14), 0.085 * w, 0.14, 0.045, upper, Tag::Leg);
-    s.limb(q(0.16 * w, 1.47, 0.9), 0.022, q(0.21 * w, 1.14, 1.13), 0.03, 0.04, upper, Tag::Leg);
+    s.muscle(q(0.13 * w, 1.46, 0.87), q(0.18 * w, 1.1, 1.14), 0.085 * w, 0.14, 0.085, upper, Tag::Leg);
+    s.limb(q(0.16 * w, 1.42, 0.91), 0.022, q(0.21 * w, 1.14, 1.13), 0.03, 0.07, upper, Tag::Leg);
     s.oval(shoulder, elbow - shoulder, v3(0.085, 0.085, 0.095), 0.04, upper, Tag::Leg);
     s.muscle(q(0.16 * w, 1.24, 0.9), elbow, 0.09 * w, 0.14, 0.035, upper, Tag::Leg);
     s.limb(shoulder, 0.1 * w, elbow, 0.09, 0.05, upper, Tag::Leg);
@@ -242,7 +242,7 @@ fn head_of(s: &mut Sculpt, sh: &Shape, h: Frame, head: usize) {
 /// Locks falling from the crest of the neck to one side, and a forelock between the ears.
 fn mane(s: &mut Sculpt, poll: V3, mid: V3, base: V3) {
     let mut m = Mesh::default();
-    let count = 52;
+    let count = 62;
     let up = v3(0.0, 1.0, 0.0);
     let side = v3(1.0, 0.0, 0.0);
     for i in 0..count {
@@ -250,7 +250,11 @@ fn mane(s: &mut Sculpt, poll: V3, mid: V3, base: V3) {
         // along the neck axis, from just behind the poll to the withers
         let c = if t < 0.45 { poll.lerp(mid, t / 0.45) } else { mid.lerp(base, (t - 0.45) / 0.55) };
         let c = c + v3(0.0, -0.02, 0.0);
-        let fall = 0.19 + 0.08 * jitter(i, 1) + 0.05 * (std::f32::consts::PI * t).sin();
+        // every seventh lock hangs loose: longer, thinner and off the neck
+        let loose = if i % 7 == 3 { 1.0 } else { 0.0 };
+        // very uneven ends, running out short towards the withers: even locks end in steps
+        let run_out = 1.0 - 0.6 * ((t - 0.7) / 0.3).max(0.0);
+        let fall = (0.11 + 0.24 * jitter(i, 1) + 0.05 * (std::f32::consts::PI * t).sin() + 0.1 * loose) * run_out;
         let lean = v3(0.0, 0.0, -0.05 - 0.03 * jitter(i, 2));
         // points around the neck from the top ridge down the left side
         let mut path = Vec::new();
@@ -264,9 +268,10 @@ fn mane(s: &mut Sculpt, poll: V3, mid: V3, base: V3) {
             path.push(q);
         }
         let Some(end) = last else { continue };
-        path.push(end + v3(0.015 + 0.012 * jitter(i, 3), -fall * 0.5, -0.03));
-        path.push(end + v3(0.02 + 0.02 * jitter(i, 4), -fall, -0.06 + 0.03 * jitter(i, 5)));
-        m.append(&lock(&path, 0.021 + 0.007 * jitter(i, 6), v3(0.0, 0.0, 1.0)));
+        path.push(end + v3(0.015 + 0.012 * jitter(i, 3) + 0.03 * loose, -fall * 0.5, -0.03 + 0.025 * jitter(i, 14)));
+        path.push(end + v3(0.02 + 0.02 * jitter(i, 4) + 0.06 * loose, -fall, -0.06 + 0.05 * jitter(i, 5)));
+        let width = (0.02 + 0.008 * jitter(i, 6)) * (1.0 - 0.6 * loose);
+        m.append(&lock(&path, width, v3(0.0, 0.0, 1.0)));
     }
     s.shell("mane", m, Paint::Mane, None);
     let Some((h, head)) = s.head else { return };

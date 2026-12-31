@@ -118,6 +118,21 @@ const GUESS: &[(&str, &str)] = &[
     ("media", "snap --media (videos and pictures of the page) or watch <link|file>"),
     ("vault", "login list (the saved sign-ins)"),
     ("tresor", "login list (the saved sign-ins)"),
+    ("plan", "tokens limits (how full the plan is)"),
+    ("use", "tab <t3> (work in that tab) or browser use <name> (which browser Wisply takes)"),
+    ("sessions", "agents (every Claude session: running, waiting, done)"),
+    ("servers", "codemode \"mcp()\" (the MCP servers and what they can do)"),
+    ("lessons", "recall \"words\" (notes and what was learned)"),
+    ("errors", "log (the last commands and what failed) or console (errors of the page)"),
+    ("debug", "log (the last commands and what failed) or console (errors of the page)"),
+    ("trace", "log (the last commands and what failed) or console (errors of the page)"),
+    ("health", "doctor (checks the whole setup)"),
+    ("app", "windows (the open apps), focus app:Name or launch <app>"),
+    ("ps", "windows (the open apps) or pc (what slows this PC down)"),
+    ("move", "hover <target> (the mouse goes there) or drag <from> <to>"),
+    ("send", "reply <w5|\"@Name\"> \"text\" (answers in a chat)"),
+    ("file", "read <file> (a PDF, an Office file or a page as text)"),
+    ("emulate", "viewport 390x844 (the page as a phone shows it)"),
 ];
 
 pub fn normal(name: &str) -> String {
@@ -193,6 +208,19 @@ mod tests {
     }
 
     #[test]
+    fn every_hint_starts_with_a_real_command_and_no_word_is_listed_twice() {
+        let mut words: Vec<&str> = SAME.iter().chain(GUESS).map(|(word, _)| *word).collect();
+        let all = words.len();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), all);
+        for (word, hint) in GUESS {
+            let first = hint.split([' ', ',']).next().unwrap_or_default();
+            assert!(crate::names::built_later(first), "{word}: {hint}");
+        }
+    }
+
+    #[test]
     fn unclear_words_get_a_hint_not_a_run() {
         assert!(guess("exec").is_some_and(|h| h.starts_with("codemode --file")));
         assert!(guess("browser-new-tab").is_some_and(|h| h.starts_with("open <url> -n")));
@@ -201,6 +229,8 @@ mod tests {
         assert!(guess("links").is_some_and(|h| h.starts_with("text --links")));
         assert!(guess("browsers").is_some_and(|h| h.starts_with("browser list")));
         assert!(guess("Game").is_some_and(|h| h.starts_with("pc game")));
+        assert!(guess("sessions").is_some_and(|h| h.starts_with("agents ")));
+        assert!(guess("use").is_some_and(|h| h.starts_with("tab <t3>")));
         assert_eq!(guess("hear"), None);
         assert_eq!(guess("snap"), None);
     }

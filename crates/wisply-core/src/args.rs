@@ -105,7 +105,7 @@ const ALIAS: &[(&str, &str)] = &[
 ];
 pub(crate) const SAME: &[(&str, &str)] = &[("batch", "do"), ("video", "watch"), ("sound", "listen")];
 /// Words agents type to see how full the plan is: they run `tokens limits`.
-pub(crate) const PLAN: &[&str] = &["usage", "limits", "limit", "quota"];
+pub(crate) const PLAN: &[&str] = &["usage", "limits", "limit", "quota", "plan-usage", "plan_usage", "budget"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flag {
@@ -188,6 +188,14 @@ pub fn parse(argv: &[String]) -> Call {
         }
         i += 1;
     }
+    // `click "text=Save"`, as other browser tools write it.
+    if ["click", "hover"].contains(&call.name.as_str())
+        && let Some(label) = call.pos.first_mut()
+        && let Some(own) = label.strip_prefix("text=").map(|t| t.trim_matches(['"', '\'']).to_string())
+        && !own.is_empty()
+    {
+        *label = own;
+    }
     if call.name == "find" && !call.pos.is_empty() && !call.flags.contains_key("f") {
         let words = std::mem::take(&mut call.pos).join(" ");
         call.name = "snap".into();
@@ -232,7 +240,7 @@ mod tests {
         assert_eq!(call.flags.get("max"), Some(&Flag::On));
         assert!(call.on("all") && !call.on("none"));
         assert_eq!(parse(&argv(&["video", "--", "--x=1"])).name, "watch");
-        for word in ["usage", "Limits", "quota"] {
+        for word in ["usage", "Limits", "quota", "plan-usage", "budget"] {
             let call = parse(&argv(&[word, "--json"]));
             assert_eq!((call.name.as_str(), call.pos[0].as_str()), ("tokens", "limits"), "{word}");
             assert!(crate::names::is_command(&word.to_lowercase()), "{word}");
@@ -240,6 +248,9 @@ mod tests {
         let found = parse(&argv(&["find", "Save", "draft"]));
         assert_eq!((found.name.as_str(), found.pos.len(), found.flags.get("f")), ("snap", 0, Some(&val("Save draft"))));
         assert_eq!(parse(&argv(&["find"])).name, "find");
+        assert_eq!(parse(&argv(&["click", "text=Save all"])).pos, ["Save all"]);
+        assert_eq!(parse(&argv(&["click", "text=\"Save\"", "--yes"])).pos, ["Save"]);
+        assert_eq!(parse(&argv(&["fill", "text=Save"])).pos, ["text=Save"]);
         let call = parse(&argv(&["log", "--", "--=v", "-f"]));
         assert_eq!(call.pos, ["--"]);
         assert_eq!(call.flags.get(""), Some(&val("v")));

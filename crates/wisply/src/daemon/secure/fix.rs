@@ -27,7 +27,7 @@ const TOOLS: &str = "Read,Edit,Write,Glob,Grep";
 fn git(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(args).stdin(Stdio::null());
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     cmd
 }
 
@@ -120,7 +120,7 @@ fn run_ai(mut cmd: Command, root: &Path, home: &Path) -> Result<String, Fail> {
     let log = home.join(LOG);
     let sink = |_: ()| File::create(&log).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     cmd.current_dir(root).stdin(Stdio::null()).stdout(sink(())).stderr(sink(()));
-    crate::v2::hide(&mut cmd);
+    crate::hidden::hide(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| Fail::new(format!("cannot start the AI: {e}")))?;
     let t0 = Instant::now();
     loop {

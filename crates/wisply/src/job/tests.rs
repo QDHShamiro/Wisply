@@ -188,9 +188,9 @@ fn heavy_commands_are_builds_and_test_runs() {
 #[test]
 fn savings_count_warm_turns_and_kept_out_tokens_minus_the_helper() {
     let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
-    assert!(close(answer::saved(10, 100_000, "sonnet", 0, 0.0), 0.3));
-    assert!(close(answer::saved(10, 100_000, "sonnet", 10_000, 0.05), 0.2875));
-    assert!(close(answer::saved(10, 100_000, "claude-opus-5-5", 0, 0.0), 0.5));
+    assert!(close(answer::saved(10, 100_000, "sonnet", 0, 0.0), 0.1));
+    assert!(close(answer::saved(10, 100_000, "sonnet", 10_000, 0.05), 0.075));
+    assert!(close(answer::saved(10, 100_000, "claude-opus-5-5", 0, 0.0), 0.2));
     assert_eq!((answer::kept_out(1000, 2000, 3000), answer::kept_out(1, 1, 1)), (2000, 0));
 }
 

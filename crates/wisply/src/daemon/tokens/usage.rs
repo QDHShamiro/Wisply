@@ -1,4 +1,5 @@
-//! Models, advisor calls and your own turn time from Claude Code transcripts, cached per file.
+//! Models, advisor calls and your own turn time from Claude Code transcripts, cached per file. A chat that was copied
+//! (gone on in another session, or kept for remote control) has the same answers again: each one counts once.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -9,13 +10,13 @@ use std::thread;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use wisply_core::{entry_meta, stamp_of, stamp_secs};
+use wisply_core::{entry_meta, local_day, stamp_of, stamp_secs};
 
 use super::super::game;
 
 const CACHE: &str = "savers-usage.json";
 /// Raise when `File` or what it counts changes, so old cache entries are read again.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 const TURN_MAX: usize = 120;
 /// An answer stands in several lines that follow each other: so many of the last ones are known by their id.
 const LAST_IDS: usize = 8;
@@ -25,9 +26,9 @@ const BUFFER: usize = 256 * 1024;
 /// Two that ask at once: the second one takes what the first one read.
 static READING: Mutex<()> = Mutex::new(());
 
-/// [requests, input, cache write, cache read, output]
-pub type Count = [i64; 5];
-/// day -> model -> counts
+/// [requests, input, cache write, cache read, output, the part of the cache write that is kept for an hour]
+pub type Count = [i64; 6];
+/// day on the user's clock -> model -> counts
 pub type Models = BTreeMap<String, BTreeMap<String, Count>>;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -37,6 +38,8 @@ struct File {
     /// Up to here it is counted: a chat only grows, so the next reading goes on from here.
     read: u64,
     ids: VecDeque<String>,
+    /// The answers counted here, by a number that stands for their id.
+    own: Vec<u64>,
     /// When the last tool result came, while the answer to it is still open.
     asked: Option<f64>,
     main: Models,
@@ -64,6 +67,14 @@ impl Usage {
     }
 }
 
+/// The answers that some file has counted already.
+type Seen = Mutex<HashSet<u64>>;
+
+/// FNV-1a: the same id has the same number on every start.
+fn number_of(id: &str) -> u64 {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
 fn add(into: &mut Models, day: &str, model: &str, c: Count) {
     let slot = into.entry(day.to_string()).or_default().entry(model.to_string()).or_default();
     for (a, b) in slot.iter_mut().zip(c) {
@@ -73,7 +84,8 @@ fn add(into: &mut Models, day: &str, model: &str, c: Count) {
 
 fn counts(u: &Value) -> Count {
     let n = |k: &str| u[k].as_i64().unwrap_or(0);
-    [1, n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens")]
+    let hour = u["cache_creation"]["ephemeral_1h_input_tokens"].as_i64().unwrap_or(0);
+    [1, n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens"), hour]
 }
 
 fn stamp(line: &str) -> Option<f64> {
@@ -83,7 +95,7 @@ fn stamp(line: &str) -> Option<f64> {
 }
 
 impl File {
-    fn line(&mut self, line: &str) {
+    fn line(&mut self, line: &str, seen: &Seen) {
         if line.contains(r#""type":"tool_result""#) {
             self.asked = stamp(line);
             return;
@@ -93,11 +105,9 @@ impl File {
         }
         let Ok(row) = serde_json::from_str::<Value>(line) else { return };
         let msg = &row["message"];
-        let (Some(model), Some(day)) = (msg["model"].as_str(), row["timestamp"].as_str().and_then(|t| t.get(..10)))
-        else {
-            return;
-        };
-        if model.starts_with('<') || !self.is_new(msg["id"].as_str()) {
+        let at = row["timestamp"].as_str().and_then(|t| t.get(..19)).and_then(stamp_secs);
+        let (Some(model), Some(day)) = (msg["model"].as_str(), at.map(local_day)) else { return };
+        if model.starts_with('<') || !self.is_new(msg["id"].as_str(), seen) {
             return;
         }
         if let (Some(from), Some(to)) = (self.asked.take(), stamp(line)) {
@@ -106,15 +116,15 @@ impl File {
                 *self.turns.entry(s as usize).or_default() += 1;
             }
         }
-        add(&mut self.main, day, model, counts(&msg["usage"]));
+        add(&mut self.main, &day, model, counts(&msg["usage"]));
         for step in msg["usage"]["iterations"].as_array().into_iter().flatten() {
             if step["type"] == "advisor_message" {
-                add(&mut self.advisor, day, step["model"].as_str().unwrap_or("advisor"), counts(step));
+                add(&mut self.advisor, &day, step["model"].as_str().unwrap_or("advisor"), counts(step));
             }
         }
     }
 
-    fn is_new(&mut self, id: Option<&str>) -> bool {
+    fn is_new(&mut self, id: Option<&str>, seen: &Seen) -> bool {
         let Some(id) = id else { return true };
         if self.ids.iter().any(|known| known == id) {
             return false;
@@ -123,14 +133,17 @@ impl File {
             self.ids.pop_front();
         }
         self.ids.push_back(id.to_string());
+        let number = number_of(id);
+        if !seen.lock().unwrap_or_else(PoisonError::into_inner).insert(number) {
+            self.asked = None;
+            return false;
+        }
+        self.own.push(number);
         true
     }
 
     /// Counts the lines that came since the last reading. One that is still being written waits for the next.
-    fn read_on(&mut self, path: &Path, size: u64, mtime: u64) -> io::Result<()> {
-        if size < self.read {
-            *self = File::default();
-        }
+    fn read_on(&mut self, path: &Path, size: u64, mtime: u64, seen: &Seen) -> io::Result<()> {
         let mut file = BufReader::with_capacity(BUFFER, fs::File::open(path)?);
         file.seek(SeekFrom::Start(self.read))?;
         let mut raw = Vec::new();
@@ -140,7 +153,7 @@ impl File {
             if raw.last() != Some(&b'\n') {
                 break;
             }
-            self.line(&String::from_utf8_lossy(&raw));
+            self.line(&String::from_utf8_lossy(&raw), seen);
             self.read += n as u64;
         }
         (self.size, self.mtime) = (size, mtime);
@@ -157,14 +170,14 @@ struct Todo {
 }
 
 /// Reads all of them in some threads. One that could not be read to its end keeps its old size, so it comes again.
-fn read_all(todo: Vec<Todo>, threads: usize) -> Vec<(String, File)> {
+fn read_all(todo: Vec<Todo>, threads: usize, seen: &Seen) -> Vec<(String, File)> {
     let todo = Mutex::new(todo.into_iter());
     let work = || {
         let mut done = Vec::new();
         loop {
             let next = todo.lock().unwrap_or_else(PoisonError::into_inner).next();
             let Some(mut one) = next else { return done };
-            let _ = one.file.read_on(&one.path, one.size, one.mtime);
+            let _ = one.file.read_on(&one.path, one.size, one.mtime, seen);
             done.push((one.key, one.file));
         }
     };
@@ -211,13 +224,15 @@ pub fn load(home: &Path, claude: &Path, since: &str) -> Usage {
         }
         let key = path.to_string_lossy().into_owned();
         if cache.get(&key).is_none_or(|f| f.size != size || f.mtime != mtime) {
-            let file = cache.remove(&key).unwrap_or_default();
+            // A file that got shorter is another one.
+            let file = cache.remove(&key).filter(|f| f.read <= size).unwrap_or_default();
             todo.push(Todo { path, key: key.clone(), size, mtime, file });
         }
         wanted.push(key);
     }
     let changed = gone || !todo.is_empty();
-    cache.extend(read_all(todo, if game::playing().is_empty() { THREADS } else { 1 }));
+    let known = cache.values().chain(todo.iter().map(|t| &t.file)).flat_map(|f| f.own.iter().copied()).collect();
+    cache.extend(read_all(todo, if game::playing().is_empty() { THREADS } else { 1 }, &Mutex::new(known)));
     let mut out = Usage::default();
     for f in wanted.iter().filter_map(|key| cache.get(key)) {
         for (into, from_file) in [(&mut out.main, &f.main), (&mut out.advisor, &f.advisor)] {
@@ -243,16 +258,35 @@ mod tests {
 
     #[test]
     fn models_advisor_and_turn_time_come_out_of_a_transcript() {
-        let answer = r#"{"type":"assistant","timestamp":"2026-12-03T10:00:09.000Z","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":10,"cache_read_input_tokens":100,"output_tokens":7,"iterations":[{"type":"advisor_message","model":"claude-opus-5-5","input_tokens":50,"output_tokens":5},{"type":"message","input_tokens":2}]}}}"#;
+        let answer = r#"{"type":"assistant","timestamp":"2026-12-03T10:00:09.000Z","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":8},"cache_read_input_tokens":100,"output_tokens":7,"iterations":[{"type":"advisor_message","model":"claude-opus-5-5","input_tokens":50,"output_tokens":5},{"type":"message","input_tokens":2}]}}}"#;
         let asked = r#"{"type":"user","timestamp":"2026-12-03T10:00:05.000Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
         let mut f = File::default();
-        [asked, answer, answer].iter().for_each(|line| f.line(line));
-        assert_eq!(f.main["2026-12-03"]["claude-sonnet-5-5"], [1, 2, 10, 100, 7]);
-        assert_eq!(f.advisor["2026-12-03"]["claude-opus-5-5"], [1, 50, 0, 0, 5]);
+        let seen = Seen::default();
+        [asked, answer, answer].iter().for_each(|line| f.line(line, &seen));
+        assert_eq!(f.main["2026-12-03"]["claude-sonnet-5-5"], [1, 2, 10, 100, 7, 8]);
+        assert_eq!(f.advisor["2026-12-03"]["claude-opus-5-5"], [1, 50, 0, 0, 5, 0]);
         assert_eq!(f.turns.get(&4), Some(&1));
         let u = Usage { turns: f.turns, ..Usage::default() };
         assert_eq!(u.turn_seconds(), Some(4));
         assert_eq!(Usage::default().turn_seconds(), None);
+    }
+
+    #[test]
+    fn an_answer_belongs_to_the_day_on_the_users_clock() {
+        let midnight = wisply_core::local_to_utc(stamp_secs("2026-12-04 00:00:00").unwrap());
+        let mut f = File::default();
+        for (id, at) in [("a", midnight - 1), ("b", midnight + 1)] {
+            let [day, rest] = [at.div_euclid(86_400), at.rem_euclid(86_400)];
+            let line = format!(
+                r#"{{"type":"assistant","timestamp":"{}T{:02}:{:02}:{:02}.000Z","message":{{"id":"{id}","model":"m","usage":{{"output_tokens":1}}}}}}"#,
+                super::super::date_of(day),
+                rest / 3600,
+                rest / 60 % 60,
+                rest % 60
+            );
+            f.line(&line, &Seen::default());
+        }
+        assert_eq!(f.main.keys().map(String::as_str).collect::<Vec<_>>(), ["2026-12-03", "2026-12-04"]);
     }
 
     #[test]
@@ -273,12 +307,19 @@ mod tests {
             load(&home, &base.join("claude"), "").main.get("2026-12-03").map(|m| m["claude-sonnet-5-5"])
         };
         let first = line("m1");
-        assert_eq!(sum(first.clone()), Some([1, 1, 0, 0, 2]));
+        assert_eq!(sum(first.clone()), Some([1, 1, 0, 0, 2, 0]));
         // The same answer goes on in the next line, and the one after it is not written to its end yet.
         let grown = format!("{first}{first}{}", line("m2"));
-        assert_eq!(sum(format!("{grown}{}", &line("m3")[..60])), Some([2, 2, 0, 0, 4]));
-        assert_eq!(sum(format!("{grown}{}", line("m3"))), Some([3, 3, 0, 0, 6]));
-        assert_eq!(sum(line("m9")), Some([1, 1, 0, 0, 2]), "a shorter file is another one");
+        assert_eq!(sum(format!("{grown}{}", &line("m3")[..60])), Some([2, 2, 0, 0, 4, 0]));
+        assert_eq!(sum(format!("{grown}{}", line("m3"))), Some([3, 3, 0, 0, 6, 0]));
+        assert_eq!(sum(line("m9")), Some([1, 1, 0, 0, 2, 0]), "a shorter file is another one");
+        // A copy of the chat that went on: only its new answer is one more.
+        fs::create_dir_all(dir.join("a/remote-control")).unwrap();
+        let copy = dir.join("a/remote-control/a.jsonl");
+        fs::write(&copy, format!("{}{}", line("m9"), line("m10"))).unwrap();
+        assert_eq!(sum(line("m9")), Some([2, 2, 0, 0, 4, 0]));
+        assert_eq!(sum(format!("{}{}", line("m9"), line("m11"))), Some([3, 3, 0, 0, 6, 0]));
+        fs::remove_file(&copy).unwrap();
         fs::remove_file(&chat).unwrap();
         assert!(load(&home, &base.join("claude"), "").main.is_empty());
         let _ = fs::remove_dir_all(&base);

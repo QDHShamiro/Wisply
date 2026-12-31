@@ -4,7 +4,7 @@ use super::Nature;
 use super::motion::NodeMove;
 use super::water::Waves;
 use crate::math::{Aabb, V3, hash32, v3};
-use crate::pipeline::Model;
+use crate::pipeline::{Model, Prim3};
 use rayon::prelude::*;
 use std::f32::consts::TAU;
 use std::ops::Range;
@@ -44,7 +44,8 @@ pub struct Pose {
 pub const MAX_TRIS: usize = 6_000_000;
 
 impl Geo {
-    pub fn new(model: &Model, n: &Nature) -> Geo {
+    /// `moved`: the nodes whose skin is moved by its bones.
+    pub fn new(model: &Model, n: &Nature, moved: &[usize]) -> Geo {
         let mut g = Geo {
             pos: Vec::new(),
             nrm: Vec::new(),
@@ -58,12 +59,13 @@ impl Geo {
             kind: Vec::new(),
         };
         let furry: Vec<Vec<usize>> = n.furs.iter().map(|f| super::motion::nodes_of(model, &f.target)).collect();
-        let riders: Vec<usize> = n.rides.iter().flat_map(|r| super::motion::nodes_of(model, &r.rider)).collect();
-        for node in &model.nodes {
+        for (i, node) in model.nodes.iter().enumerate() {
+            // a copy has no meshes of its own: without this a film shows only the first of them
+            let prims = model.prims(i);
             let start = g.pos.len();
             let water = n.water.iter().position(|w| w.node == node.name);
             let fall = n.falls.iter().position(|w| w.node == node.name);
-            for p in &node.prims {
+            for p in prims.iter() {
                 let base = g.pos.len() as u32;
                 let m = &p.mesh;
                 g.pos.extend(m.pos.iter().map(|v| *v + node.pos));
@@ -89,7 +91,7 @@ impl Geo {
             }
             for (k, f) in n.furs.iter().enumerate() {
                 if furry[k].contains(&g.nodes.len()) {
-                    g.coat(f, node, hash32(f.seed ^ hash32(g.nodes.len() as u32)));
+                    g.coat(f, &prims, node.pos, hash32(f.seed ^ hash32(g.nodes.len() as u32)));
                 }
             }
             g.nodes.push(start..g.pos.len());
@@ -100,9 +102,8 @@ impl Geo {
             .par_iter()
             .enumerate()
             .map(|(i, node)| {
-                let winged = node.skin.as_ref().is_some_and(|s| s.bones.iter().any(|b| b.name.ends_with("Wing1")));
                 match &node.skin {
-                    Some(s) if winged || riders.contains(&i) => {
+                    Some(s) if moved.contains(&i) => {
                         // strands move with the skin they are next to
                         let pts: Vec<V3> = g.pos[g.nodes[i].clone()].iter().map(|p| *p - node.pos).collect();
                         s.weights_for(&pts)
@@ -115,13 +116,13 @@ impl Geo {
     }
 
     /// Fur on the solid triangles of one node, which was just added.
-    fn coat(&mut self, f: &super::Fur, node: &crate::pipeline::Node, seed: u32) {
-        for p in &node.prims {
+    fn coat(&mut self, f: &super::Fur, prims: &[Prim3], at: V3, seed: u32) {
+        for p in prims {
             let m = &p.mesh;
             let root = |i: u32| {
                 let i = i as usize;
                 super::fur::Root {
-                    p: m.pos[i] + node.pos,
+                    p: m.pos[i] + at,
                     n: m.nrm.get(i).copied().unwrap_or(v3(0.0, 1.0, 0.0)),
                     uv: m.uv.get(i).copied().unwrap_or([0.0; 2]),
                 }
@@ -167,6 +168,49 @@ impl Geo {
         b
     }
 
+    /// Height of the flat bed close under each water (a flooded street), if it has one.
+    pub fn beds(&self, waters: usize) -> Vec<Option<f32>> {
+        const N: usize = 12;
+        let of = |k: usize| self.kind.iter().zip(&self.tri).filter(move |x| *x.0 == Kind::Water(k as u16));
+        (0..waters)
+            .map(|k| {
+                let mut room = Aabb::EMPTY;
+                of(k).for_each(|(_, t)| t.iter().for_each(|&i| room.add(self.pos[i as usize])));
+                if room.is_empty() {
+                    return None;
+                }
+                let (size, top) = (room.size(), room.max.y);
+                let mut high = vec![f32::NEG_INFINITY; N * N];
+                for (t, _) in self.tri.iter().zip(&self.kind).filter(|x| *x.1 == Kind::Solid) {
+                    let [a, b, c] = t.map(|i| self.pos[i as usize]);
+                    let low = |f: fn(V3) -> f32| f(a).min(f(b)).min(f(c));
+                    let most = |f: fn(V3) -> f32| f(a).max(f(b)).max(f(c));
+                    let apart = low(|p| p.x) > room.max.x || most(|p| p.x) < room.min.x;
+                    if apart || low(|p| p.z) > room.max.z || most(|p| p.z) < room.min.z || most(|p| p.y) > top {
+                        continue;
+                    }
+                    let area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+                    if area.abs() < 1e-9 {
+                        continue;
+                    }
+                    for (i, h) in high.iter_mut().enumerate() {
+                        let x = room.min.x + size.x * ((i % N) as f32 + 0.5) / N as f32;
+                        let z = room.min.z + size.z * ((i / N) as f32 + 0.5) / N as f32;
+                        let u = ((x - a.x) * (c.z - a.z) - (z - a.z) * (c.x - a.x)) / area;
+                        let v = ((b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x)) / area;
+                        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                            *h = h.max(a.y + (b.y - a.y) * u + (c.y - a.y) * v);
+                        }
+                    }
+                }
+                // the height most of the places share
+                let near = |y: f32| high.iter().filter(|h| (**h - y).abs() < 0.01).count();
+                let bed = high.iter().copied().filter(|h| h.is_finite()).max_by_key(|&y| near(y))?;
+                (near(bed) * 5 >= N * N * 2).then_some(bed)
+            })
+            .collect()
+    }
+
     /// Corners at second `t` of a film of `total` seconds.
     pub fn pose(&self, moves: &[NodeMove], waves: &[Waves], t: f32, total: f32) -> Pose {
         let mut pos = self.pos.clone();
@@ -189,15 +233,7 @@ impl Geo {
                 }
             }
             if let Some(bones) = &m.bones {
-                for ((p, n), w) in pos.iter_mut().zip(nrm.iter_mut()).zip(&self.weights[i]) {
-                    let (mut q, mut qn) = (V3::ZERO, V3::ZERO);
-                    for &(b, k) in w.iter().filter(|w| w.1 > 0.0) {
-                        let x = bones.get(b as usize).copied().unwrap_or(crate::motion::Rigid::STILL);
-                        q += x.apply(*p) * k;
-                        qn += crate::anim::rotate(x.q, *n) * k;
-                    }
-                    (*p, *n) = (q, qn.norm());
-                }
+                super::gait::bend(bones, &self.weights[i], pos, nrm);
             }
             if let Some(s) = m.sway {
                 // one gust every few seconds, a whole number of them in the film

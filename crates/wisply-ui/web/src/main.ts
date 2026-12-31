@@ -24,7 +24,8 @@ import { search } from "./views/search";
 import { sessionsOn } from "./views/session-data";
 import { help } from "./views/session-keys";
 import { sessions } from "./views/sessions";
-import { learned, settings, tokens } from "./views/side";
+import { learned, settings } from "./views/side";
+import { tokens } from "./views/tokens";
 import { speed } from "./views/speed";
 import { start } from "./views/start";
 
@@ -325,6 +326,7 @@ window.addEventListener("changelog", () => drawVersion(last?.wisply));
 
 function drawSide(data: Side | null): void {
   last = data;
+  window.dispatchEvent(new CustomEvent("side", { detail: data }));
   for (const [name, el] of badges) {
     const n = badgeOf(name, data);
     el.textContent = String(n);

@@ -89,7 +89,7 @@ fn the_start_lines_stay_short_and_the_help_has_the_details() {
             && startrules::CODEMODE.contains("wisply help codemode")
     );
     assert!(
-        startrules::SCOUT.contains("wisply scout \"<question in English>\" before any grep or read"),
+        startrules::SCOUT.contains("else wisply scout \"<question in English>\". Grep or read first only exact names"),
         "{}",
         startrules::SCOUT
     );
