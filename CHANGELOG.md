@@ -9,6 +9,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [7.5.2] - 2027-01-01
 
+https://github.com/user-attachments/assets/68ab55c8-057d-4b38-9bcb-abdb2133fcba
+
 ### Fixed
 - A browser window with hundreds of saved tab groups took over 7 seconds to read (`wisply snap w3`) and then showed no
   controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
@@ -37,8 +39,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   5.0.0. Each closed version shows in one line what it is about. The version number in the side bar opens the page.
 - `wisply update 7.5.0` installs that version, also an older one. It is downloaded from GitHub and checked like every
   update.
-- The film about 7.5 stands in the changelog, on GitHub and in the window under Changelog. It loads from GitHub only
-  when you press play.
+- The films about 7.5 and 7.5.2 stand in the changelog, on GitHub and in the window under Changelog. They load from
+  GitHub only when you press play.
 
 ### Changed
 - With more than one Claude account signed in, a session at its limit now goes on with another one by itself. Before,

@@ -34,9 +34,9 @@
   <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.ja.md">日本語</a>
 </p>
 
-**New in 7.5, in 76 seconds (with sound):**
+**New in 7.5.2, in 67 seconds (with sound): more than one Claude account, and your phone in the terminal**
 
-https://github.com/user-attachments/assets/7b66afaa-9e01-41e2-954d-a7b8d12ed562
+https://github.com/user-attachments/assets/68ab55c8-057d-4b38-9bcb-abdb2133fcba
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/stack-dark.svg">

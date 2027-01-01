@@ -406,6 +406,11 @@ fn by_word(word: &str) -> Result<Ai, Fail> {
     ))
 }
 
+/// The account a Claude in a terminal has if nothing else is said.
+pub fn usual() -> String {
+    by_word(&ais::chosen()).map_or_else(|_| CLAUDE.to_string(), |ai| ai.id)
+}
+
 /// With which account a Claude in a terminal starts: the one that is asked for, else the usual one, or another one if that
 /// has nothing left.
 pub fn choose(home: &Path, cfg: &Map<String, Value>, want: &str, guard: &Guard) -> Result<Choice, Fail> {

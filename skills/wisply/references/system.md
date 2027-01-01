@@ -43,9 +43,8 @@
 - Broken or offline: `wisply doctor --fix`. `wisply selftest` checks browser, desktop, chat and sessions.
 
 ## A new Claude Code session (only when the user asks)
-- Plain `claude` in a terminal: Wisply waits beside it once there is a second Claude account or a paired phone (other account at the limit, writing from the phone; `wisply config agents_claude off`).
-- `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), then pastes the task. `--bg`: in the background.
-- Typed in a terminal it starts there and at the limit goes on with another account (`--account <id>`, `wisply config agents_switch auto|ask|off`).
+- Plain `claude` in a terminal goes on with another account at the limit, and the phone can write to it (`claude --account <id>`, `wisply config agents_switch auto|ask|off`, `agents_claude off`).
+- `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), pastes the task. `--bg`: in the background.
 - `wisply rc` opens this PC's Remote Control session (home folder, `rc_name`; at sign-in: `rc_start on`). For this chat: `/remote-control`.
-- `--dir E:/project` picks the folder (else: this one), `--name "Shop fix"` its name, `--model opus|sonnet|haiku|<id>` and `--effort low|medium|high|xhigh|max` set both, `--no-remote`: no Remote Control.
+- `--dir E:/project` picks the folder, `--name "Shop fix"` its name; also `--model opus|sonnet|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--no-remote`.
 - If Claude asks whether to trust the folder, the user answers there.

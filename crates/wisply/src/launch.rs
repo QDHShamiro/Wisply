@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,8 @@ const WORDS_EVERY: u32 = 2;
 const LEAVES: Duration = Duration::from_secs(3);
 /// A Claude that ends this soon after a change did not take the talk.
 const TOO_SOON: Duration = Duration::from_secs(3);
+/// How long Claude waits for the daemon to say the account. It usually takes a few milliseconds.
+const SAYS: Duration = Duration::from_millis(700);
 /// Keeps Claude from asking whose talk this is: the user has chosen the account.
 pub const SAME_USER: (&str, &str) = ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1");
 const MAIN: &str = "claude";
@@ -275,19 +278,32 @@ fn wait(home: &Path, child: &mut Child, seated: bool) -> io::Result<Over> {
     }
 }
 
-/// Which account the daemon says. Without a daemon it is the main login, unless the user asked for another one.
+/// What `f` says, if it says it in time. It goes on by itself otherwise.
+fn soon<T: Send + 'static>(most: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (say, hear) = mpsc::channel();
+    thread::spawn(move || say.send(f()));
+    hear.recv_timeout(most).ok()
+}
+
+/// Which account the daemon says. Without a daemon, or while it is busy, it is the usual one, unless the user asked for
+/// another one: Claude never starts later because of Wisply.
 fn choose(home: &Path, want: &str) -> Result<Choice, String> {
-    let main = Choice { id: MAIN.into(), ..Choice::default() };
-    let said = client::ask(home, &["agents", "seat", want]);
+    let said = if want.is_empty() {
+        let home = home.to_path_buf();
+        soon(SAYS, move || client::ask(&home, &["agents", "seat", ""])).unwrap_or_else(|| Err("busy".into()))
+    } else {
+        client::ask(home, &["agents", "seat", want])
+    };
+    let usual = || Choice { id: seat::usual(), ..Choice::default() };
     match said {
         Ok((0, out)) => match serde_json::from_str::<Choice>(&out) {
             Ok(choice) if !choice.id.is_empty() => Ok(choice),
-            _ if want.is_empty() => Ok(main),
+            _ if want.is_empty() => Ok(usual()),
             _ => Err("err: this needs the new daemon -> try: wisply stop, then again".into()),
         },
         Ok((_, out)) if !want.is_empty() => Err(out),
         Err(why) if !want.is_empty() => Err(format!("err: {why}")),
-        _ => Ok(main),
+        _ => Ok(usual()),
     }
 }
 
@@ -440,6 +456,17 @@ mod tests {
 
     fn to(mode: &str, go_on: bool) -> Order {
         Order { sid: "s1".into(), effort: "high".into(), mode: mode.into(), go_on, ..Order::default() }
+    }
+
+    #[test]
+    fn a_busy_daemon_does_not_hold_claude_up() {
+        let t0 = Instant::now();
+        let slow = soon(Duration::from_millis(30), || {
+            thread::sleep(Duration::from_secs(20));
+            1
+        });
+        assert!(slow.is_none() && t0.elapsed() < Duration::from_secs(10));
+        assert_eq!(soon(Duration::from_secs(10), || 2), Some(2));
     }
 
     #[test]
