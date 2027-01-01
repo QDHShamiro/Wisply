@@ -328,11 +328,18 @@ where
 }
 
 fn msys_root() -> Option<String> {
-    env::var_os("MSYSTEM")?;
-    let exe = env::var("EXEPATH").ok()?.replace('\\', "/");
-    let root = exe.trim_end_matches('/');
-    let root = root.strip_suffix("/usr/bin").or_else(|| root.strip_suffix("/bin")).unwrap_or(root);
-    Some(root.to_string())
+    let var = |name: &str| env::var(name).ok();
+    git_root(var("MSYSTEM").and_then(|_| var("EXEPATH")), var("SHLVL").and_then(|_| var("PATH")))
+}
+
+/// Where Git Bash lives. Started by an AI app it sets no `EXEPATH`; then its `/usr/bin` in the PATH tells.
+fn git_root(exe: Option<String>, path: Option<String>) -> Option<String> {
+    let plain = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_string();
+    if let Some(root) = exe.map(|e| plain(&e)).filter(|e| !e.is_empty()) {
+        let short = root.strip_suffix("/usr/bin").or_else(|| root.strip_suffix("/bin"));
+        return Some(short.unwrap_or(&root).to_string());
+    }
+    path?.split(';').map(plain).find_map(|p| p.strip_suffix("/usr/bin").filter(|r| r.contains(':')).map(String::from))
 }
 
 fn strip_root(value: &str, prefix: &str) -> Option<String> {
@@ -408,6 +415,12 @@ mod tests {
     #[test]
     fn undoes_git_bash_path_rewrites() {
         let root = "C:/Program Files/Git";
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(git_root(some(r"C:\Program Files\Git\bin"), None).as_deref(), Some(root));
+        let path = r"C:\Users\x\bin;C:\Program Files\Git\usr\local\bin;C:\Program Files\Git\usr\bin;C:\Windows";
+        assert_eq!(git_root(None, some(path)).as_deref(), Some(root), "an AI app starts bash without EXEPATH");
+        assert_eq!(git_root(None, some("/usr/bin;C:/Windows")), None);
+        assert_eq!(git_root(None, None), None);
         assert_eq!(unmangle("C:/Program Files/Git/QDHShamiro", root), "/QDHShamiro");
         assert_eq!(unmangle("c:/program files/git", root), "/");
         assert_eq!(unmangle("a=C:/Program Files/Git/b", root), "a=/b");

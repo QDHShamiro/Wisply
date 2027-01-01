@@ -5,7 +5,7 @@ if (process.argv[2] === "clean") {
   for (const f of readdirSync("dist")) if (f.endsWith(".js")) rmSync(`dist/${f}`);
   rmSync("dist/phone", { recursive: true, force: true });
 } else {
-  for (const f of ["index.html", "overlay.html", ...STYLES, ...DESK, "icon.svg"]) copyFileSync(`static/${f}`, `dist/${f}`);
+  for (const f of ["index.html", "overlay.html", ...STYLES, ...DESK, "icon.svg", ...readdirSync("static").filter((f) => f.startsWith("film-"))]) copyFileSync(`static/${f}`, `dist/${f}`);
   copyFileSync("node_modules/@xterm/xterm/css/xterm.css", "dist/xterm.css");
   mkdirSync("dist/phone", { recursive: true });
   copyFileSync("static/phone.html", "dist/phone/phone.html");

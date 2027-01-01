@@ -190,6 +190,15 @@ pub fn squeeze(text: &str) -> Option<Squeezed> {
     {
         return finish(&lines, kept, false);
     }
+    if chars >= SHORT_CHARS
+        && let Some(folded) = blocks::fold(&lines)
+    {
+        let log = Log::folded(&folded);
+        let out = if folded.len() <= MIN_LINES { log.tidy() } else { log.squeeze(false) };
+        if let Some(s) = finish(&lines, out, false) {
+            return Some(s);
+        }
+    }
     if lines.len() <= MIN_LINES && chars <= MIN_CHARS {
         if chars < SHORT_CHARS && lines.iter().all(|l| text::len(l) <= short::WIDE_CHARS) {
             return None;
@@ -249,6 +258,18 @@ mod tests {
         assert!(squeeze(&format!("{}\n", "word ".repeat(40)).repeat(5)).is_none());
         assert!(squeeze("git status\non branch main\nnothing to commit").is_none());
         assert!(squeeze(&"ok\n".repeat(61)).is_some());
+    }
+
+    #[test]
+    fn an_error_that_repeats_is_shown_once_by_squeeze_too() {
+        let one = |port: u32| {
+            format!(
+                "----\nException from ('127.0.0.1', {port})\nTraceback:\n  File \"server.py\", line 697, in go\n    self.handle()\nConnectionResetError: [WinError 10054] closed\n"
+            )
+        };
+        let s = squeeze(&(59200..59240).map(one).collect::<String>()).unwrap();
+        assert_eq!(s.body.matches("ConnectionResetError").count(), 1, "{}", s.body);
+        assert!(s.body.contains("39 more times") && s.body.contains("59239"), "{}", s.body);
     }
 
     #[test]

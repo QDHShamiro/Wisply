@@ -904,6 +904,8 @@ export const T = {
     tabs: { makers: "AI makers", wisply: "Wisply" },
     kinds: { Added: "New", Changed: "Better", Performance: "Faster", Fixed: "Fixed", Removed: "Gone", Security: "Safer", Deprecated: "On its way out" } as Record<string, string>,
     more: (n: number) => `and ${n} more`,
+    film: (v: string) => `Play the film about ${v}`,
+    filmBroken: "The film could not be loaded. It comes from GitHub and needs the internet.",
     full: (n: number) => (n === 1 ? "Full text" : `Full text, all ${n} points`),
   },
   news: {

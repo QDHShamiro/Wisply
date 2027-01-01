@@ -13,7 +13,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
     ScrollAmount, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, TreeScope,
-    TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree, UIA_AcceleratorKeyPropertyId,
+    TreeScope_Children, TreeScope_Descendants, TreeScope_Element, TreeScope_Subtree, UIA_AcceleratorKeyPropertyId,
     UIA_AccessKeyPropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
     UIA_ControlTypePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapsePatternId,
     UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
@@ -29,6 +29,15 @@ use windows::core::{BSTR, Interface};
 
 use super::win::{Rect, h};
 
+const GROUP_BAR: &str = "SavedTabGroupBar";
+const BOOKMARKS: &str = "BookmarkBarView";
+/// The panes on the way to the bar of saved tab groups, by the end of their class: Brave puts its own name in front.
+/// A minimized window has no size, so there the place on the screen does not tell which pane holds the page.
+const FRAME: [&str; 6] =
+    ["BrowserRootView", "NonClientView", "FrameViewWin", "BrowserView", "TopContainerView", BOOKMARKS];
+const BUBBLE: &str = "Chrome_WidgetWin_1";
+/// So many panes may lie around the page of a browser.
+const DEEPEST: usize = 24;
 const BUDGET_MS: u128 = 1500;
 const CONNECT_MS: u32 = 2000;
 const TRANSACTION_MS: u32 = 3000;
@@ -82,6 +91,8 @@ struct Api {
     texty: IUIAutomationCondition,
     scrolls: IUIAutomationCondition,
     rects: IUIAutomationCacheRequest,
+    every: IUIAutomationCondition,
+    panes: IUIAutomationCacheRequest,
 }
 
 thread_local! {
@@ -152,6 +163,11 @@ fn open() -> windows::core::Result<Api> {
         }
         let rects = uia.CreateCacheRequest()?;
         rects.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let every = uia.RawViewCondition()?;
+        let panes = uia.CreateCacheRequest()?;
+        panes.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        panes.AddProperty(UIA_ClassNamePropertyId)?;
+        panes.SetTreeFilter(&every)?;
         let types = |with_text: bool| -> windows::core::Result<IUIAutomationCondition> {
             let mut ors = Vec::new();
             for t in ROLES.iter().map(|(t, _)| *t).chain(with_text.then_some(TEXT)) {
@@ -168,7 +184,7 @@ fn open() -> windows::core::Result<Api> {
             &uia.CreatePropertyCondition(UIA_IsScrollPatternAvailablePropertyId, &bool_var(true))?,
             &uia.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, &bool_var(true))?,
         )?;
-        Ok(Api { uia, cache, plain, texty, scrolls, rects })
+        Ok(Api { uia, cache, plain, texty, scrolls, rects, every, panes })
     }
 }
 
@@ -193,21 +209,69 @@ fn find(
     Ok((0..n).filter_map(|i| unsafe { arr.GetElement(i) }.ok().map(El)).collect())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Skip,
+    Into,
+    Whole,
+}
+
+/// What to do with a pane of a browser window. A hidden bookmark bar has no size but keeps its hundreds of groups.
+fn step(class: &str, r: Rect, page: Rect, deep: usize) -> Step {
+    let hidden = r.2 <= r.0 || r.3 <= r.1;
+    // A bubble like "Restore pages?" lies on the page, but is a window of its own.
+    if deep == 0 && class == BUBBLE {
+        Step::Whole
+    } else if class == GROUP_BAR || (hidden && class.ends_with(BOOKMARKS)) || (!hidden && within(r, page)) {
+        Step::Skip
+    } else if deep < DEEPEST && (within(page, r) || FRAME.iter().any(|f| class.ends_with(f))) {
+        Step::Into
+    } else {
+        Step::Whole
+    }
+}
+
+/// What a browser window shows around its page. Neither the page nor the bar of saved tab groups is walked: with
+/// hundreds of groups that bar alone ran into the time limit, so that not even the address bar was found. The panes
+/// come from the raw view: the control view leaves out a hidden bar, but Windows then searches all that is in it.
+fn around(
+    api: &Api,
+    el: &IUIAutomationElement,
+    cond: &IUIAutomationCondition,
+    page: Rect,
+    deep: usize,
+) -> windows::core::Result<Vec<El>> {
+    let mut out = Vec::new();
+    for kid in find(el, TreeScope_Children, &api.every, &api.panes)? {
+        match step(&kid.class(), kid.rect(), page, deep) {
+            Step::Skip => {}
+            Step::Into => {
+                out.extend(find(&kid.0, TreeScope_Element, cond, &api.cache)?);
+                out.extend(around(api, &kid.0, cond, page, deep + 1).unwrap_or_default());
+            }
+            Step::Whole => out.extend(find(&kid.0, TreeScope_Subtree, cond, &api.cache).unwrap_or_default()),
+        }
+    }
+    Ok(out)
+}
+
+fn within(a: Rect, b: Rect) -> bool {
+    a.0 >= b.0 && a.1 >= b.1 && a.2 <= b.2 && a.3 <= b.3
+}
+
 pub fn collect(hwnd: isize, with_text: bool, skip: Option<Rect>) -> Vec<El> {
     let t0 = Instant::now();
     with(|api| {
         let root = unsafe { api.uia.ElementFromHandle(h(hwnd))? };
         let cond = if with_text { &api.texty } else { &api.plain };
-        let arr = unsafe { root.FindAllBuildCache(TreeScope_Descendants, cond, &api.cache)? };
-        let n = unsafe { arr.Length()? };
+        let found = match skip {
+            Some(page) => around(api, &root, cond, page, 0)?,
+            None => find(&root, TreeScope_Descendants, cond, &api.cache)?,
+        };
         let mut items = Vec::new();
-        for i in 0..n {
-            let Ok(el) = (unsafe { arr.GetElement(i) }).map(El) else { continue };
+        for el in found {
             let (l, t, r, b) = el.rect();
             if r - l < 2 || b - t < 2 {
-                continue;
-            }
-            if skip.is_some_and(|(sl, st, sr, sb)| l >= sl && t >= st && r <= sr && b <= sb) {
                 continue;
             }
             items.push(el);
@@ -482,5 +546,25 @@ impl El {
 
     pub fn focus(&self) -> bool {
         unsafe { self.0.SetFocus() }.is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Step, step};
+
+    #[test]
+    fn the_bar_of_saved_tab_groups_is_never_walked() {
+        let page = (0, 90, 1900, 840);
+        let of = |class: &str, r| step(class, r, page, 3);
+        assert_eq!(of("SavedTabGroupBar", (6, 60, 1400, 88)), Step::Skip);
+        assert_eq!(of("BraveBookmarkBarView", (0, 0, 0, 0)), Step::Skip, "hidden, but still full of groups");
+        assert_eq!(of("BraveBookmarkBarView", (0, 60, 1900, 90)), Step::Into);
+        assert_eq!(of("TopContainerView", (0, 40, 1900, 90)), Step::Into);
+        assert_eq!(of("BraveBrowserView", (0, 0, 0, 0)), Step::Into, "a minimized window");
+        assert_eq!(of("BraveToolbarView", (0, 40, 1900, 80)), Step::Whole);
+        assert_eq!(of("BraveMultiContentsView", (0, 90, 1900, 840)), Step::Skip, "the page itself");
+        assert_eq!(of("BraveMultiContentsView", (0, 88, 1900, 840)), Step::Into);
+        assert_eq!(step("Chrome_WidgetWin_1", (900, 100, 1200, 300), page, 0), Step::Whole, "a bubble on the page");
     }
 }

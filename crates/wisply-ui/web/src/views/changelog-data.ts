@@ -1,7 +1,10 @@
 import type { Version } from "../api";
 
-export type Release = { version: string; date: string; body: string };
+export type Release = { version: string; date: string; body: string; film: string };
 export type Changelog = Version & { mode: string; managed: boolean; ready: boolean; checked: number | null; last: { from: string; to: string; at: number; ok: boolean; why: string } | null; changes: string };
+
+/** The address of a film on a line of its own: GitHub shows a player there, and so does the window. */
+const FILM = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/m;
 
 /** The versions of CHANGELOG.md, newest first. What is not released yet stays out. */
 export function releasesOf(changes: string): Release[] {
@@ -12,7 +15,9 @@ export function releasesOf(changes: string): Release[] {
     .flatMap((part) => {
       const [, version, date] = /^\[([^\]]+)\](?: - (\S+))?/.exec(part) ?? [];
       if (!version || !/^\d/.test(version)) return [];
-      return [{ version, date: /^\d{4}-/.test(date ?? "") ? date : "", body: part.slice(part.indexOf("\n") + 1).trim() }];
+      const text = part.slice(part.indexOf("\n") + 1);
+      const film = FILM.exec(text)?.[0] ?? "";
+      return [{ version, date: /^\d{4}-/.test(date ?? "") ? date : "", body: text.replace(FILM, "").trim(), film }];
     });
 }
 

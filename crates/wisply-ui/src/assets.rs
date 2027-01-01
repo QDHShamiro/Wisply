@@ -1,5 +1,6 @@
 pub const CSP: &str = "default-src 'self' wisply: http://wisply.localhost; script-src 'self' wisply: http://wisply.localhost; \
                        style-src 'self' 'unsafe-inline' wisply: http://wisply.localhost; img-src 'self' data: wisply: http://wisply.localhost; \
+                       media-src https://github.com https://github-production-user-asset-6210df.s3.amazonaws.com; \
                        connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 const FILES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
@@ -20,6 +21,7 @@ mod tests {
         assert_eq!((status, kind), (200, "text/html; charset=utf-8"));
         assert!(String::from_utf8_lossy(body).contains("app.js"));
         assert_eq!(super::serve("/app.js").0, 200);
+        assert_eq!(super::serve("/film-7.5.0.jpg").1, "image/jpeg");
         assert_eq!(super::serve("/../secret").0, 404);
         assert!(super::FILES.iter().filter(|(p, ..)| p.ends_with(".js")).count() > 1);
     }

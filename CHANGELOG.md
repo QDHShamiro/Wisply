@@ -7,6 +7,24 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Fixed
+- A browser window with hundreds of saved tab groups took over 7 seconds to read (`wisply snap w3`) and then showed no
+  controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
+  window went from 10.6 to 0.2 seconds and shows its 24 controls. A bubble like "Restore pages?" is shown too.
+- After a click or typing in an app, a control that only got a new number was listed as new each time.
+- Git Bash turned a text like `/spawn` into `C:/Program Files/Git/spawn`, and Wisply typed that when an AI app had
+  started the shell. It is put right there now too.
+
+### Added
+- The film about 7.5 stands in the changelog, on GitHub and in the window under Changelog. It loads from GitHub only
+  when you press play.
+
+### Changed
+- Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
+  no longer waits the full 0.6 seconds after a click that changes nothing.
+- `wisply squeeze` shows an error that comes again and again once, with how often and with which numbers. Up to three
+  lines of such a block may change each time.
+
 ## [7.5.1] - 2026-12-31
 
 ### Fixed
@@ -24,6 +42,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   now. Your saved number gets smaller, also for past days. The README and its pictures show the new number.
 
 ## [7.5.0] - 2026-12-31
+
+https://github.com/user-attachments/assets/7b66afaa-9e01-41e2-954d-a7b8d12ed562
 
 ### Added
 

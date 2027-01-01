@@ -8,6 +8,7 @@ fn kind(name: &str) -> Option<&'static str> {
         "js" => Some("text/javascript; charset=utf-8"),
         "css" => Some("text/css; charset=utf-8"),
         "svg" => Some("image/svg+xml"),
+        "jpg" => Some("image/jpeg"),
         _ => None,
     }
 }

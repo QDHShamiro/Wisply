@@ -9,7 +9,7 @@ use wisply_core::{Call, Fail, OUT_CHARS};
 
 use super::super::brain;
 use super::super::ctx::now;
-use super::super::web::{SNAP_LINES, keys};
+use super::super::web::{SNAP_LINES, keys, ref_kind};
 use super::super::words::{best_only, loose, terms, tiers};
 use super::uia::{self, El};
 use super::view::{changes, fold, short};
@@ -17,7 +17,11 @@ use super::win::{self, Rect};
 use super::{Desk, Res};
 
 const DIFF_LINES: usize = 5;
+/// The first looks after an action come sooner: most windows have changed by then.
+const LOOKS_MS: [u64; 3] = [40, 60, 80];
 const FRESH_S: f64 = 1.5;
+/// A window that took this long ran into the time limit; asking again only doubles it.
+const STUCK: Duration = Duration::from_secs(2);
 const SLOW: Duration = Duration::from_millis(500);
 const NAMELESS: &[&str] = &["listitem", "dataitem", "treeitem", "tab", "button", "link", "menuitem"];
 const ROLE_RANK: &[(&str, u8)] = &[
@@ -62,6 +66,22 @@ impl Look {
     }
 }
 
+/// The lines of a window without their refs, and how often each is there. Some apps give a control a new id at every
+/// look; the same control with another ref is no news.
+type Bodies = HashMap<String, usize>;
+
+fn body(line: &str) -> &str {
+    line.split_once(' ').filter(|(r, _)| ref_kind(r).is_some()).map_or(line, |(_, rest)| rest)
+}
+
+fn bodies<'a>(lines: impl IntoIterator<Item = &'a String>) -> Bodies {
+    let mut out = Bodies::new();
+    for l in lines {
+        *out.entry(body(l).to_string()).or_default() += 1;
+    }
+    out
+}
+
 fn from_name(name: &str) -> Option<(String, String)> {
     let m = HINT.captures(name)?;
     Some((m[1].to_string(), HINT.replace(name, "").into_owned()))
@@ -88,9 +108,14 @@ impl Desk<'_> {
             )
             .into());
         }
-        let skip = if Desk::is_browser(hwnd) && !look.web { uia::page_rect(hwnd) } else { None };
+        let skip = if Desk::is_browser(hwnd) && !look.web {
+            win::page_area(hwnd).or_else(|| uia::page_rect(hwnd))
+        } else {
+            None
+        };
+        let t0 = Instant::now();
         let mut items = uia::collect(hwnd, look.text, skip);
-        if items.len() < 3 && Desk::is_chromium(hwnd) {
+        if items.len() < 3 && Desk::is_chromium(hwnd) && t0.elapsed() < STUCK {
             thread::sleep(Duration::from_millis(400));
             items = uia::collect(hwnd, look.text, skip);
         }
@@ -218,11 +243,14 @@ impl Desk<'_> {
         quiet: Option<f64>,
     ) -> String {
         let Some(before) = before else { return String::new() };
+        let before = bodies(&before);
         let t0 = Instant::now();
-        let (mut last, mut seen, mut lines): (Option<HashSet<String>>, HashSet<String>, Vec<String>) =
-            (None, before.clone(), Vec::new());
-        while t0.elapsed().as_secs_f64() < wait {
-            thread::sleep(Duration::from_millis(100));
+        let (mut last, mut seen, mut lines): (Option<Bodies>, Bodies, Vec<String>) = (None, before.clone(), Vec::new());
+        for step in LOOKS_MS.into_iter().chain(std::iter::repeat(100)) {
+            if t0.elapsed().as_secs_f64() >= wait {
+                break;
+            }
+            thread::sleep(Duration::from_millis(step));
             if !win::alive(hwnd) {
                 return " (window closed)".into();
             }
@@ -231,7 +259,7 @@ impl Desk<'_> {
             }
             let Some(now_lines) = self.full_lines(hwnd) else { return String::new() };
             lines.clone_from(now_lines);
-            seen = lines.iter().cloned().collect();
+            seen = bodies(&lines);
             if seen != before {
                 if last.as_ref() == Some(&seen) {
                     break;
@@ -244,8 +272,18 @@ impl Desk<'_> {
         if seen == before {
             return String::new();
         }
-        let added: Vec<&String> = lines.iter().filter(|l| !before.contains(*l)).collect();
-        let gone = before.difference(&seen).count();
+        let mut left = before.clone();
+        let added: Vec<&String> = lines
+            .iter()
+            .filter(|l| match left.get_mut(body(l)) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .collect();
+        let gone: usize = left.values().sum();
         if added.is_empty() {
             return format!(" (-{gone} gone)");
         }
@@ -354,12 +392,28 @@ pub fn snap(x: &mut Desk, c: &Call) -> Res<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::has_area;
+    use super::{bodies, body, has_area};
 
     #[test]
     fn an_element_scrolled_out_of_view_has_no_area() {
         assert!(!has_area((0, 0, 0, 0)));
         assert!(!has_area((40, 10, 40, 30)));
         assert!(has_area((40, 10, 41, 30)));
+    }
+
+    #[test]
+    fn a_control_that_only_got_another_ref_is_no_news() {
+        let of = |l: &[&str]| bodies(&l.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            of(&["d8 menuitem \"System\"", "d2 button \"Go\""]),
+            of(&["d2 button \"Go\"", "d12 menuitem \"System\""])
+        );
+        assert_ne!(of(&["d3 checkbox \"A\" [ ]"]), of(&["d3 checkbox \"A\" [x]"]));
+        assert_ne!(
+            of(&["d3 button \"X\""]),
+            of(&["d3 button \"X\"", "d4 button \"X\""]),
+            "one more of the same is news"
+        );
+        assert_eq!(body("  d text"), "  d text");
     }
 }

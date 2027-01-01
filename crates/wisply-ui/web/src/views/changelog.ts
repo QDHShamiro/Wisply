@@ -46,6 +46,21 @@ export function newsTabs(on: "makers" | "wisply"): HTMLElement {
   return h("nav", { class: "tabs parts", "aria-label": T.nav.news }, tab("makers", "#/news"), tab("wisply", "#/changelog"));
 }
 
+/** The film about a version. Nothing is loaded before someone presses play, and without internet a line says so. */
+function film(r: Release): HTMLElement {
+  const box = h("div", { class: "film" });
+  const play = h("button", {
+    type: "button",
+    onclick: () => {
+      const video = h("video", { src: r.film, controls: true, autoplay: true, playsinline: true });
+      video.onerror = () => mount(box, play, h("p", { class: "faint" }, C.filmBroken));
+      mount(box, video);
+    },
+  }, h("img", { src: `film-${r.version}.jpg`, alt: "" }), h("span", {}, C.film(r.version)));
+  mount(box, play);
+  return box;
+}
+
 /** What changed in short lines, and the full text one click away. */
 function short(r: Release): HTMLElement[] {
   const parts = partsOf(r.body);
@@ -69,7 +84,7 @@ function short(r: Release): HTMLElement[] {
       h("ul", {}, p.items.slice(0, POINTS).map(point), p.items.length > POINTS ? h("li", { class: "faint" }, C.more(p.items.length - POINTS)) : null),
     ),
   );
-  return [...rows, full];
+  return [...(r.film ? [film(r)] : []), ...rows, full];
 }
 
 function entry(r: Release, d: Changelog, fresh: boolean): HTMLElement {
