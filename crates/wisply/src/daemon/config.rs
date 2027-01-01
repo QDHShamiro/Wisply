@@ -96,7 +96,7 @@ fn defaults() -> Map<String, Value> {
         ("news", json!(true)),
         ("agents_rotate", json!(false)),
         ("agents_rotate_tokens", json!(100_000)),
-        ("agents_switch", json!("ask")),
+        ("agents_switch", json!("auto")),
         ("fallback", json!(false)),
         ("fallback_port", json!(9947)),
         ("fallback_small_chain", json!("groq,openrouter,nvidia,local")),
@@ -409,7 +409,7 @@ agents_notify = true
 agents_resume = true
 agents_rotate = false
 agents_rotate_tokens = 100000
-agents_switch = \"ask\"
+agents_switch = \"auto\"
 agents_work = \"\"
 archive = true
 archive_dir = \"\"

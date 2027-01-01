@@ -83,6 +83,9 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
   });
   const name = h("input", { type: "text", maxlength: "60", placeholder: T.sessions.namePlaceholder, "aria-label": T.sessions.name });
   const start = h("button", { type: "submit", class: "primary" }, under ? T.sessions.startAgent : T.sessions.startNew);
+  /** Set by the button that leads to a terminal, until the form is through. */
+  let outside = false;
+  const outsideButton = h("button", { type: "button", hidden: true, title: T.sessions.startTermHelp, onclick: () => ((outside = true), form.requestSubmit()) }, T.sessions.startTerm);
   const line = (label: string, help: string | HTMLElement, el: HTMLElement) => h("div", { class: "ses-field" }, h("div", {}, h("b", {}, label), typeof help === "string" ? h("small", {}, help) : help), el);
   const kinds = (["model", "effort", "mode"] as Kind[]).map((kind) => ({ kind, el: h("div", {}), help: h("small", {}) }));
   const lines = kinds.map(({ kind, el, help }) => line(T.sessions[kind], help, el));
@@ -109,6 +112,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
       ultracode = "off";
       drawUltra();
     }
+    outsideButton.hidden = !!under || !!far() || !all?.ais.find((a) => a.id === ai())?.can.window;
     nameHelp.textContent = words().nameHelp;
     text.say(under ? T.sessions.taskAgent : words().taskNew);
     // Before the first answer of this AI the choices of the one before must not stand here.
@@ -151,6 +155,8 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
       class: "ses-new",
       onsubmit: async (e: Event) => {
         e.preventDefault();
+        const there = outside;
+        outside = false;
         if (start.disabled || text.talks()) return;
         error.textContent = "";
         await text.settled();
@@ -168,6 +174,11 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
         start.textContent = T.sessions.starting;
         const args = [`--dir=${dir}`, `--ai=${under || !all ? "" : ai()}`, ...Object.entries(now).map(([k, v]) => `--${k}=${v}`), `--ultracode=${ultracode}`, `--name=${name.value.trim()}`, `--under=${under?.id ?? ""}`];
         try {
+          if (there) {
+            await agentsDo(["window", ...args], first);
+            drafts.set(place, { text: "", files: [] });
+            return onClose();
+          }
           const { id } = JSON.parse(await agentsDo(["open", ...args], first)) as { id: string };
           drafts.set(place, { text: "", files: [] });
           onDone(id, first);
@@ -186,7 +197,7 @@ export function starter(rows: Session[], under: Session | null, onDone: (id: str
     ...lines,
     ultraLine,
     line(T.sessions.name, nameHelp, name),
-    h("div", { class: "ses-go" }, error, h("div", { class: "row" }, start, h("button", { type: "button", onclick: () => onClose() }, T.sessions.cancel))),
+    h("div", { class: "ses-go" }, error, h("div", { class: "row" }, start, outsideButton, h("button", { type: "button", onclick: () => onClose() }, T.sessions.cancel))),
   );
   text.set(drafts.get(place));
   dropOn(form, text.add);

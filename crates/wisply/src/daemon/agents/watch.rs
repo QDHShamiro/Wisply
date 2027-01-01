@@ -19,6 +19,7 @@ use super::live;
 use super::model::{Row, Status};
 use super::quiet;
 use super::rotate;
+use super::seat::{self, RESUME_TEXT};
 use super::source::Source;
 use super::switch;
 use super::transcript::claude_home;
@@ -36,7 +37,6 @@ const BOARD_AGAIN_S: i64 = 60;
 const FULL: Duration = Duration::from_secs(180);
 /// The same while no session works and none waits for its limit to end: starting Claude Code would bring nothing new.
 const CALM: Duration = Duration::from_secs(900);
-const RESUME_TEXT: &str = "weiter";
 
 #[derive(Debug, PartialEq)]
 pub struct Note {
@@ -191,6 +191,8 @@ pub struct Gate {
     ended: HashSet<String>,
     /// Done since the last look: the next message may already be on its way, so they are told after one more.
     held: Vec<Note>,
+    /// The limit each session in a terminal was told about.
+    told: BTreeMap<String, i64>,
 }
 
 impl Gate {
@@ -345,6 +347,7 @@ fn near(home: &Path) {
 
 pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
     let cfg = config::load(home);
+    seats(home, &cfg, guard, &mut gate.told);
     // An old list would tell the guard that a session went away or stays at its limit.
     if !gate.look(|| board::snapshot(true).ok().filter(|_| board::trouble().is_none())) {
         return;
@@ -414,6 +417,18 @@ pub fn tick(home: &Path, guard: &mut Guard, gate: &mut Gate) {
         }
     }
     end_quiet(home, &cfg, gate, at);
+}
+
+/// Claude in a terminal says itself what it does, so this needs no list of Claude Code.
+fn seats(home: &Path, cfg: &Map<String, Value>, guard: &mut Guard, told: &mut BTreeMap<String, i64>) {
+    let (full, toast) = (guard.full.clone(), flag(cfg, "agents_notify"));
+    for n in seat::watch(home, switch::mode(cfg), pc::facts(home).playing, guard, told) {
+        log_line(home, &format!("terminal {}: {}, {}", n.sid, n.title, n.body));
+        emit(home, n.kind, None, &n.title, &n.body, toast);
+    }
+    if guard.full != full {
+        guard.save(home);
+    }
 }
 
 /// The message about a limit asks right away if the session should go on with another account.

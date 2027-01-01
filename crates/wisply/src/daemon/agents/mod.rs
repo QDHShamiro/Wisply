@@ -36,6 +36,7 @@ mod remote;
 mod rotate;
 #[cfg(windows)]
 mod screen;
+pub(crate) mod seat;
 mod secret;
 mod server;
 #[cfg_attr(not(windows), allow(dead_code))]

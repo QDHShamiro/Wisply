@@ -18,12 +18,14 @@ an agent a day after its answer, one at a time and never during a game; a pinned
   (`--max` for more), and an agent starts no agents.
 - Limit guard: when a session stops with "usage limit reached" or "hit your limit", Wisply reads the reset time,
   waits two minutes past it and continues each of those background sessions exactly once with
-  `claude --bg --resume <session> "weiter"`. It never starts sessions that did not run, waits while the game mode is
+  `claude --bg --resume <session> "continue"`. It never starts sessions that did not run, waits while the game mode is
   on and writes every step to `~/.wisply/agents/guard.log`. `wisply config agents_resume off` turns the resuming off,
   `wisply config agents off` the whole board.
 - With more than one Claude account, a session at its limit can go on with another one and keeps its talk:
-  `wisply agents set <session> --account <id>`, or "Account" below the chat. `wisply config agents_switch ask` (default)
-  offers it, `auto` does it by itself, `off` waits. The API credit is only used when you choose it.
+  `wisply agents set <session> --account <id>`, or "Account" below the chat. By itself it takes the signed-in account
+  with the most room (`wisply config agents_switch auto`, the default); `ask` only offers it, `off` waits for the reset.
+  The API credit is only used when you choose it. Claude Code in a terminal does the same when you start it with
+  `wisply claude`, see [Claude in a terminal](claude-code.md#claude-in-a-terminal).
 - Events: `done`, `waiting`, `limit`, `resumed` (and `ci_red`, `ci_green`, `disk` from other tools through
   `wisply notify event <kind> "title" [text]`) become a Windows notification that never takes focus
   (`wisply config agents_notify off`) and appear on the phone feed.

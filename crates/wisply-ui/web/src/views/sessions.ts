@@ -621,11 +621,14 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     let bubble: ReturnType<typeof log.sending> | null = null;
     try {
       await inLine(() => agentsDo(["set", id, `--account=${to.id}`]));
-      warmed = 0;
-      if (alive) bubble = log.sending(T.sessions.accounts.goes, true);
-      handed = Date.now();
-      await inLine(() => agentsDo(["say", id], T.sessions.accounts.goes));
-      bubble?.sent(() => works(s));
+      // Claude in a terminal starts again there and goes on by itself.
+      if (s.background) {
+        warmed = 0;
+        if (alive) bubble = log.sending(T.sessions.accounts.goes, true);
+        handed = Date.now();
+        await inLine(() => agentsDo(["say", id], T.sessions.accounts.goes));
+        bubble?.sent(() => works(s));
+      }
     } catch (e) {
       bubble?.gone();
       say(e);
@@ -638,7 +641,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   const drawLimit = () => {
     const to = s.offer;
-    limit.hidden = !to || !!far() || !canWrite() || works(s) || !!term || diff;
+    limit.hidden = !to || !!far() || (s.background && !canWrite()) || works(s) || !!term || diff;
     if (!to || limit.hidden) return limit.replaceChildren();
     const A = T.sessions.accounts;
     const go = h("button", { type: "button", class: "primary", onclick: () => void goOn(to) }, A.goOn(to.name)) as HTMLButtonElement;
@@ -844,6 +847,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     agent: () => tools.form(s),
     fork: () => void fork(),
     rename,
+    window: () => void tools.act(["window", id]),
     steps,
     fewer: steps,
     stop: () => void stopAll(),
@@ -853,7 +857,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   const more = () => {
     const rests = s.status !== "running" && !waitsForYou(s);
-    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), !far() && "help"].filter((d): d is string => !!d);
+    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", canWrite() && !far() && !term && !works(s) && !s.waits && s.can?.window && "window", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), !far() && "help"].filter((d): d is string => !!d);
     const list = able.map((value) => ({ value, label: W.actions[value][0], hint: W.actions[value][1] }));
     const box = pick(list, T.sessions.more, (v) => {
       paint();

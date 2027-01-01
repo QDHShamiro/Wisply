@@ -11,6 +11,7 @@ mod filelock;
 mod forge;
 mod goalbrake;
 mod headless;
+mod here;
 mod hidden;
 mod hook;
 mod hookform;
@@ -19,7 +20,6 @@ mod job;
 mod junk;
 mod kept;
 mod kit;
-#[cfg(windows)]
 mod launch;
 mod line;
 mod lint;
@@ -92,8 +92,8 @@ fn main() -> ExitCode {
         "voice-session" | "voice-watch" => return voice::main(&args),
         #[cfg(windows)]
         "testapp" => testapp::main(&args),
-        #[cfg(windows)]
         "claude-start" => return launch::main(&args),
+        "claude" if here::claude(&args) => return launch::claude(&wisply_proto::home(), &args),
         _ => return client::run(&args),
     }
     ExitCode::SUCCESS

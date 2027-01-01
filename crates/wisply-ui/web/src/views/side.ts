@@ -13,7 +13,7 @@ type Field = { key: string; kind: "bool" | "text" | "pick" | "path"; options?: s
 
 const FIELDS: Field[] = [
   { key: "agents_notify", kind: "bool" },
-  { key: "agents_switch", kind: "pick", options: ["ask", "auto", "off"] },
+  { key: "agents_switch", kind: "pick", options: ["auto", "ask", "off"] },
   { key: "news", kind: "bool" },
   { key: "gemini", kind: "bool" },
   { key: "gemini_model", kind: "text" },

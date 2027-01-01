@@ -57,7 +57,7 @@
 | Start | `launch spotify` · `launch "spotify:search:SOS"` · `launch calc` · `close w4` · `close "app:Rechner"` |
 | Look | `windows` · `snap app:spotify` · `snap w2` · `read w2` (OCR) · `shot w2` (even when covered) · `shot screen --seconds 10` |
 | Act | `click d5` · `click "Save"` · `click o3` (OCR text) · `type "Search" text` · `type focused text` · `press ctrl+s` · `clip get\|set` |
-| Claude | `claude "task" --yes` (new terminal tab with Claude and Remote Control) · `--dir E:/proj` · `--no-remote` |
+| Claude | `claude [flags of Claude Code]` (right in this terminal, goes on with another account at the limit) · `claude --account work` · `claude "task" --yes --tab` (new terminal tab with Claude and Remote Control) · `--dir E:/proj` · `--no-remote` |
 
 **Android phone** (USB debugging on, then `wisply phone setup`)
 

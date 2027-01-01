@@ -19,6 +19,8 @@ mod goalbrake;
 #[allow(dead_code)] // wisply-full uses the rest
 #[path = "mcp/hello.rs"]
 mod hello;
+#[path = "here.rs"]
+mod here;
 #[path = "hook.rs"]
 mod hook;
 #[path = "hookform.rs"]
@@ -157,6 +159,10 @@ fn main() -> ExitCode {
         if raw == ["hook", "start"] {
             settle_hooks(&root);
         }
+    }
+    if here::claude(&raw) {
+        here::hold();
+        return full(&raw, None, None);
     }
     let local = runs_in_full(first, &raw);
     if first == "hook" && raw.get(1).is_some_and(|a| a == "post") {

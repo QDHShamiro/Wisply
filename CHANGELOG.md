@@ -16,10 +16,21 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   started the shell. It is put right there now too.
 
 ### Added
+- Claude Code in a terminal can use more than one account. Start it with `wisply claude`: when the account is at its
+  limit, Claude starts again in the same terminal with the signed-in account that has the most room, and the talk goes on.
+  `wisply claude --account work` picks one yourself.
+- The window opens Claude Code in Windows Terminal: "Start in a terminal" below a new session, "Open in a terminal" in
+  the menu of a session that runs already.
+- After "Add account" the login starts at once, in the window.
 - The film about 7.5 stands in the changelog, on GitHub and in the window under Changelog. It loads from GitHub only
   when you press play.
 
 ### Changed
+- With more than one Claude account signed in, a session at its limit now goes on with another one by itself. Before,
+  Wisply asked first: `wisply config agents_switch ask` brings that back, `off` waits for the reset.
+- `wisply claude` in a terminal starts Claude Code right there and gives it all your flags. For a tab of its own add
+  `--tab`. An AI that calls it still gets the tab.
+- A session that goes on after its limit is told `continue`. Before it was the German word for it.
 - Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
   no longer waits the full 0.6 seconds after a click that changes nothing.
 - `wisply squeeze` shows an error that comes again and again once, with how often and with which numbers. Up to three

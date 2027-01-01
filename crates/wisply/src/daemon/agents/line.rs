@@ -30,6 +30,7 @@ use super::direct::{self, uuid};
 use crate::codemode::shell::kill_tree;
 use crate::credits::purse;
 use crate::daemon::claude::{alone, claude_exe, clean};
+use crate::launch::SAME_USER;
 
 const FLAGS: &[&str] = &[
     "-p",
@@ -621,6 +622,9 @@ impl Line {
         let grows = OpenOptions::new().append(true).open(&log).map_err(failed)?;
         let mut cmd = Command::new(claude_exe());
         clean(&mut cmd).args(FLAGS).args(&args.flags).envs(ai.env).env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+        if k.moved {
+            cmd.env(SAME_USER.0, SAME_USER.1);
+        }
         let paid = ai.id == ais::CREDITS;
         if paid {
             let (key, left) = purse::open(&wisply_proto::home()).map_err(Fail::new)?;

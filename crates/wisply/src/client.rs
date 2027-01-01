@@ -26,10 +26,7 @@ fn explained(home: &Path, reply: Reply) -> (i32, String) {
 }
 
 pub fn run(raw: &[String]) -> ExitCode {
-    let args: Vec<String> = match msys_root() {
-        Some(root) => raw.iter().map(|a| unmangle(a, &root)).collect(),
-        None => raw.to_vec(),
-    };
+    let args = plain(raw);
     let home = wisply_proto::home();
     let first = args.first().map(String::as_str).unwrap_or("");
     if let Some(code) = without_daemon(&home, first, &args) {
@@ -340,6 +337,14 @@ fn git_root(exe: Option<String>, path: Option<String>) -> Option<String> {
         return Some(short.unwrap_or(&root).to_string());
     }
     path?.split(';').map(plain).find_map(|p| p.strip_suffix("/usr/bin").filter(|r| r.contains(':')).map(String::from))
+}
+
+/// The words as they were typed, before Git Bash took some of them for paths.
+pub fn plain(raw: &[String]) -> Vec<String> {
+    match msys_root() {
+        Some(root) => raw.iter().map(|a| unmangle(a, &root)).collect(),
+        None => raw.to_vec(),
+    }
 }
 
 fn strip_root(value: &str, prefix: &str) -> Option<String> {
