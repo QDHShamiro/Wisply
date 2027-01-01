@@ -44,7 +44,7 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
   no longer waits the full 0.6 seconds after a click that changes nothing.
 - Small changes take less time and fewer tokens: with the places it looks up, Wisply no longer asks the AI for an extra
-  check, and when a request names a file it sends three places instead of nine. Your tests are still asked for.
+  check. Your tests are still asked for.
 - `wisply squeeze` shows an error that comes again and again once, with how often and with which numbers. Up to three
   lines of such a block may change each time.
 

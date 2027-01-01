@@ -20,8 +20,6 @@ const SWITCH: &str = "code_hint";
 /// The request does not wait longer than this. A map that takes longer is open for the next one.
 const BUDGET: Duration = Duration::from_millis(400);
 const MOST: usize = 9;
-/// The AI reads a file that the request names anyway, and every place costs in each round after that.
-const BESIDE: usize = 3;
 const ASKED_CHARS: usize = 1200;
 const CODE_CHARS: usize = 110;
 const SAID_CHARS: usize = 140;
@@ -62,7 +60,6 @@ pub(super) fn begin(d: &Daemon, ctx: &Ctx, cwd: &str, prompt: &str) -> Option<Se
     let start: String = prompt.chars().take(ASKED_CHARS).collect();
     let asked = Asked::of(&start, Path::new(cwd), root.as_deref());
     let mapped = mapped.filter(|_| !asked.worked_out);
-    let most = if asked.names_file() { BESIDE } else { MOST };
     if mapped.is_none() && asked.nothing() {
         return None;
     }
@@ -77,7 +74,7 @@ pub(super) fn begin(d: &Daemon, ctx: &Ctx, cwd: &str, prompt: &str) -> Option<Se
             let _ = sent.send(Found::Named(text));
         });
         if let Some(root) = mapped.filter(|_| !told) {
-            let places = code::places(&home, &root, &text, most).unwrap_or_default();
+            let places = code::places(&home, &root, &text, MOST).unwrap_or_default();
             let _ = sent.send(Found::Places(places, root));
         }
     };
