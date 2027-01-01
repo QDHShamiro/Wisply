@@ -1,5 +1,5 @@
 //! The same few lines again and again: a server that writes one long error per request, a loop that prints its steps.
-//! The first round stays, all others become one line. When one line of the round has other numbers each time, that
+//! The first round stays, all others become one line. When a few lines of the round have other numbers each time, that
 //! line names them, so nothing is lost.
 
 use std::borrow::Cow;
@@ -10,6 +10,9 @@ const LONGEST: usize = 80;
 const ROUNDS: usize = 3;
 /// Fewer lines than this are not worth a note.
 const SAVED: usize = 8;
+/// At most this many lines of a round may change, and only one in `STEADY`: more are results, not repeats.
+const CHANGING: usize = 3;
+const STEADY: usize = 3;
 
 /// The line with every number as one `#`, and its numbers.
 fn split(line: &str) -> (String, Vec<&str>) {
@@ -25,34 +28,34 @@ fn split(line: &str) -> (String, Vec<&str>) {
     (form, numbers)
 }
 
-/// How often the `long` lines from `at` on follow each other, and the one line of the round whose numbers change.
-fn rounds(lines: &[&str], forms: &[u64], at: usize, long: usize) -> (usize, Option<usize>) {
-    let (mut count, mut changes) = (1, None);
+/// How often the `long` lines from `at` on follow each other, and the lines of the round whose numbers change.
+fn rounds(lines: &[&str], forms: &[u64], at: usize, long: usize) -> (usize, Vec<usize>) {
+    let most = (long / STEADY).clamp(1, CHANGING);
+    let (mut count, mut changes) = (1, Vec::new());
     while forms.get(at + count * long..at + (count + 1) * long).is_some_and(|next| *next == forms[at..at + long]) {
-        let other = (0..long).filter(|i| lines[at + i] != lines[at + count * long + i]);
-        let mut seen = changes;
-        for i in other {
-            if seen.is_some_and(|s| s != i) {
-                return (count, changes);
-            }
-            seen = Some(i);
+        let new = |i: &usize| !changes.contains(i) && lines[at + i] != lines[at + count * long + i];
+        let new: Vec<usize> = (0..long).filter(new).take(most + 1).collect();
+        if changes.len() + new.len() > most {
+            break;
         }
-        changes = seen;
+        changes.extend(new);
         count += 1;
     }
+    changes.sort_unstable();
     (count, changes)
 }
 
-fn note(lines: &[&str], at: usize, long: usize, count: usize, changes: Option<usize>) -> String {
+fn note(lines: &[&str], at: usize, long: usize, count: usize, changes: &[usize]) -> String {
     let mut text = format!("... these {long} lines {} more times", count - 1);
-    let Some(line) = changes else { return text };
-    let first = split(lines[at + line]).1;
-    text.push_str(&format!(", in line {} the numbers", line + 1));
-    for round in 1..count {
-        let now = split(lines[at + round * long + line]).1;
-        let new: Vec<&str> = now.iter().zip(&first).filter(|(a, b)| a != b).map(|(a, _)| *a).collect();
-        text.push_str(if round > 1 { ", " } else { " " });
-        text.push_str(&if new.is_empty() { "the same".to_string() } else { new.join(" ") });
+    for line in changes {
+        let first = split(lines[at + line]).1;
+        text.push_str(&format!(", in line {} the numbers", line + 1));
+        for round in 1..count {
+            let now = split(lines[at + round * long + line]).1;
+            let new: Vec<&str> = now.iter().zip(&first).filter(|(a, b)| a != b).map(|(a, _)| *a).collect();
+            text.push_str(if round > 1 { ", " } else { " " });
+            text.push_str(&if new.is_empty() { "the same".to_string() } else { new.join(" ") });
+        }
     }
     text
 }
@@ -76,7 +79,7 @@ pub(crate) fn fold<'a>(lines: &[&'a str]) -> Option<Vec<(usize, Cow<'a, str>)>> 
             continue;
         };
         out.extend((at..at + long).map(|i| (i + 1, Cow::Borrowed(lines[i]))));
-        out.push((at + long + 1, Cow::Owned(note(lines, at, long, count, changes))));
+        out.push((at + long + 1, Cow::Owned(note(lines, at, long, count, &changes))));
         at += count * long;
         found = true;
     }
@@ -149,6 +152,17 @@ mod tests {
         let json = format!("[\n{}]", "{\n\"a\": 1\n},\n".repeat(9));
         assert_eq!(folded(&json), None);
         assert_eq!(folded(&"same\n".repeat(40)), None, "one line again and again is counted elsewhere");
+    }
+
+    #[test]
+    fn a_few_changing_lines_name_their_numbers_each() {
+        let one = |i: u32| format!("12:00:{i} request\nfrom port {}\nTraceback\n  in go\n  in handle\nclosed\n", i * 7);
+        let out = folded(&(10..15).map(one).collect::<String>()).unwrap();
+        assert_eq!(out.len(), 7, "{out:#?}");
+        let says = "... these 6 lines 4 more times, in line 1 the numbers 11, 12, 13, 14, in line 2 the numbers 77, 84, 91, 98";
+        assert_eq!(out[6], says);
+        let many = |i: u32| format!("a {i}\nb {i}\nc {i}\nd {i}\nsame\nsame too\n");
+        assert_eq!(folded(&(0..9).map(many).collect::<String>()), None, "four of six lines are results");
     }
 
     #[test]

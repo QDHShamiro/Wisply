@@ -8,14 +8,19 @@ const m = await import("data:text/javascript," + encodeURIComponent(code));
 
 const log = "# Changelog\n\nWords.\n\n## [Unreleased]\n\n- soon\n\n## [2.1.0] - 2026-12-01\n\n### Added\n\n- `a`\n\n## [2.0.0] - unreleased\n\n- b\n";
 assert.deepEqual(m.releasesOf(log), [
-  { version: "2.1.0", date: "2026-12-01", body: "### Added\n\n- `a`" },
-  { version: "2.0.0", date: "", body: "- b" },
+  { version: "2.1.0", date: "2026-12-01", body: "### Added\n\n- `a`", film: "" },
+  { version: "2.0.0", date: "", body: "- b", film: "" },
 ]);
+const film = "https://github.com/user-attachments/assets/1a-2b";
+const [shown] = m.releasesOf(log.replace("### Added", `${film}\n\n### Added`));
+assert.deepEqual([shown.film, shown.body], [film, "### Added\n\n- `a`"]);
+assert.equal(m.releasesOf(log.replace("- `a`", `- see ${film}`))[0].film, "", "an address inside a point stays text");
 assert.deepEqual(m.releasesOf(log.replaceAll("\n", "\r\n")), m.releasesOf(log));
 assert.deepEqual(m.releasesOf(""), []);
 const all = m.releasesOf(read("../../../../CHANGELOG.md"));
 assert.equal(all.length, read("../../../../CHANGELOG.md").match(/^## \[\d/gm).length);
 assert.ok(all.every((r) => r.body), "every version says what changed");
+for (const r of all.filter((x) => x.film)) assert.ok(read(`../static/film-${r.version}.jpg`), `${r.version} has a picture for its film`);
 
 const now = { version: "2.1.0", next: null, from: "2.0.0" };
 assert.ok(m.isNew(now, null) && m.isNew(now, "2.0.0") && !m.isNew(now, "2.1.0"));

@@ -16,6 +16,8 @@ use super::{Desk, Halt, Res, TERMINALS, windowish};
 
 const TYPE_SETTLE_S: f64 = 0.3;
 const KEY_QUIET_S: f64 = 0.25;
+/// A click that has changed nothing by then changes nothing; a dialog needs this long to open.
+const CLICK_QUIET_S: f64 = 0.4;
 const FIELD_ROLES: &[&str] = &["edit", "combobox", "document", "spinner"];
 const BROWSER_TABS: &str = "wisply tabs, then wisply tab t3 (Wisply moves its own tab, the visible tab stays)";
 
@@ -272,7 +274,7 @@ pub fn click(x: &mut Desk, c: &Call) -> Res<String> {
         let (px, py) = spot?;
         let (b, n) = button(c);
         focus::click(bg, px, py, b, n, hwnd)?;
-        let after = x.after_action(hwnd, before, 0.6, None);
+        let after = x.after_action(hwnd, before, 0.6, Some(CLICK_QUIET_S));
         return Ok(format!("ok {name} (mouse click, cursor restored){after}{}", x.new_windows(&known)));
     }
     let prev = if bg { win::foreground() } else { 0 };
@@ -281,13 +283,13 @@ pub fn click(x: &mut Desk, c: &Call) -> Res<String> {
             thread::sleep(Duration::from_millis(150));
         }
         let back = focus::put_back(prev, hwnd);
-        let after = x.after_action(hwnd, before, 0.6, None);
+        let after = x.after_action(hwnd, before, 0.6, Some(CLICK_QUIET_S));
         let back = back.or_else(|| focus::put_back(prev, hwnd)).map_or(String::new(), |b| format!("\n{b}"));
         return Ok(format!("ok {name} ({how} in background){after}{back}{}", x.new_windows(&known)));
     }
     let (px, py) = spot?;
     focus::click(bg, px, py, Button::Left, 1, hwnd)?;
-    let after = x.after_action(hwnd, before, 0.6, None);
+    let after = x.after_action(hwnd, before, 0.6, Some(CLICK_QUIET_S));
     Ok(format!("ok {name} (mouse click, cursor restored){after}{}", x.new_windows(&known)))
 }
 
@@ -326,7 +328,8 @@ pub fn type_in(x: &mut Desk, c: &Call) -> Res<String> {
     let before = x.before_action(hwnd);
     let wait = if c.on("enter") || c.on("tab") { 0.6 } else { TYPE_SETTLE_S };
     let done = x.put_text(hwnd, &el, &label, &text, c)?;
-    Ok(done + &x.after_action(hwnd, before, wait, None))
+    let quiet = (!c.on("enter") && !c.on("tab")).then_some(KEY_QUIET_S);
+    Ok(done + &x.after_action(hwnd, before, wait, quiet))
 }
 
 fn only_keys(combos: &[&String]) -> Result<(), Fail> {

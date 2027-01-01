@@ -18,17 +18,18 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GW_OWNER, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_BOTTOM, IsIconic, IsWindow,
-    IsWindowVisible, PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WM_CLOSE,
+    BringWindowToTop, EnumChildWindows, EnumWindows, GW_OWNER, GetClassNameW, GetForegroundWindow, GetSystemMetrics,
+    GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_BOTTOM, IsIconic,
+    IsWindow, IsWindowVisible, PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WM_CLOSE,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
 
 use super::input;
 
 const CF_UNICODETEXT: u32 = 13;
+const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
 const BM_CLICK: u32 = 0x00F5;
 const EM_SETSEL: u32 = 0x00B1;
 const SHELL: &[&str] = &["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
@@ -156,6 +157,22 @@ pub fn all() -> Vec<isize> {
     let mut list: Vec<isize> = Vec::new();
     let _ = unsafe { EnumWindows(Some(gather), LPARAM((&raw mut list) as isize)) };
     list
+}
+
+/// Where a Chromium browser shows its page. Windows knows it at once, without asking the browser.
+pub fn page_area(hwnd: isize) -> Option<Rect> {
+    unsafe extern "system" fn gather(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(lp.0 as *mut Vec<Rect>) };
+        let hwnd = hwnd.0 as isize;
+        if class_of(hwnd) == PAGE_CLASS && unsafe { IsWindowVisible(h(hwnd)) }.as_bool() {
+            list.push(rect(hwnd));
+        }
+        true.into()
+    }
+    let mut list: Vec<Rect> = Vec::new();
+    let _ = unsafe { EnumChildWindows(Some(h(hwnd)), Some(gather), LPARAM((&raw mut list) as isize)) };
+    let area = |r: &Rect| i64::from(r.2 - r.0) * i64::from(r.3 - r.1);
+    list.into_iter().filter(|r| area(r) > 0).max_by_key(area)
 }
 
 /// Also counts a window that is minimized or on another desktop.
