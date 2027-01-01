@@ -64,7 +64,8 @@ fn go(home: &Path, version: &str, root: &Path) {
 }
 
 fn tick(home: &Path, gate: &Gate, first: bool) {
-    let mode = state::mode(home);
+    // A version chosen by hand is not replaced, only what is new is looked up.
+    let mode = Some(state::mode(home)).filter(|m| m != "auto" || !state::held(home)).unwrap_or_else(|| "notify".into());
     if mode == "off" || (gate.game)() || apply::busy(home) {
         return;
     }

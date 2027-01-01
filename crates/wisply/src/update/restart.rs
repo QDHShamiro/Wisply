@@ -102,9 +102,9 @@ fn installed_meanwhile(home: &Path) -> Option<String> {
     (last["ok"] == serde_json::json!(true) && super::release::newer(state::VERSION, to)).then(|| to.to_string())
 }
 
-/// The newer version Wisply knows of, if it is not installed yet and updates are not off.
+/// The newer version Wisply knows of, if it is not installed yet, updates are not off and nobody chose this one by hand.
 pub fn waiting(home: &Path) -> Option<String> {
-    if state::mode(home) == "off" || !super::auto::managed(home) {
+    if state::mode(home) == "off" || state::held(home) || !super::auto::managed(home) {
         return None;
     }
     let s = state::load(home);

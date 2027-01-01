@@ -13,6 +13,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FILE: &str = "update.json";
 const DAY: u64 = 86_400;
 const CHANGES: &str = include_str!("../../../../CHANGELOG.md");
+/// So often an update is tried by itself.
+const GIVE_UP: u64 = 3;
 const NEWS: usize = 3;
 const NEWS_CHARS: usize = 110;
 
@@ -59,6 +61,7 @@ pub fn finished(home: &Path, from: &str, to: &str, ok: bool, why: &str) {
     drop_key(&mut state, "staged");
     if ok {
         drop_key(&mut state, "failed");
+        keep_held(&mut state, to);
     } else {
         let count = state["failed"]["count"].as_u64().filter(|_| state["failed"]["version"] == json!(to));
         state["failed"] = json!({"version": to, "count": count.unwrap_or(0) + 1});
@@ -67,7 +70,45 @@ pub fn finished(home: &Path, from: &str, to: &str, ok: bool, why: &str) {
 }
 
 pub fn gave_up(state: &Value, version: &str) -> bool {
-    state["failed"]["version"] == json!(version) && state["failed"]["count"].as_u64().unwrap_or(0) >= 3
+    state["failed"]["version"] == json!(version) && state["failed"]["count"].as_u64().unwrap_or(0) >= GIVE_UP
+}
+
+/// Someone chose this version by hand: it stays until `wisply update`.
+pub fn hold(home: &Path, version: &str) {
+    let mut state = load(home);
+    state["held"] = json!(version);
+    save(home, &state);
+}
+
+pub fn let_go(home: &Path) {
+    let mut state = load(home);
+    drop_key(&mut state, "held");
+    save(home, &state);
+}
+
+pub fn held(home: &Path) -> bool {
+    load(home)["held"] == json!(VERSION)
+}
+
+/// Versions before 7.5.2 know nothing of `held` and would update themselves within the hour. All of them leave a version
+/// alone that failed too often.
+fn keep_held(state: &mut Value, to: &str) {
+    let latest = state["latest"].as_str().filter(|v| newer(to, v)).map(str::to_string);
+    if let Some(latest) = latest.filter(|_| state["held"] == json!(to)) {
+        state["failed"] = json!({"version": latest, "count": GIVE_UP});
+    }
+}
+
+/// After the way back: the version that was left does not come again by itself.
+pub fn went_back(home: &Path, to: &str) {
+    let mut state = load(home);
+    state["held"] = json!(to);
+    if state["latest"].as_str().is_none_or(|v| newer(v, VERSION)) {
+        state["latest"] = json!(VERSION);
+    }
+    drop_key(&mut state, "staged");
+    keep_held(&mut state, to);
+    save(home, &state);
 }
 
 pub fn staged(home: &Path, version: &str, root: &Path) {
@@ -126,6 +167,9 @@ fn result_line(state: &mut Value) -> Option<String> {
             "Wisply update {from} -> {to} failed ({why}); the old version still runs. wisply update tries again"
         ));
     }
+    if newer(to, from) {
+        return Some(format!("Wisply went back from {from} to {to}; wisply update gets the newest version"));
+    }
     let new = if to == VERSION { news(CHANGES, VERSION) } else { Vec::new() };
     let new = if new.is_empty() { String::new() } else { format!(". New: {}", new.join(" | ")) };
     Some(format!("Wisply updated {from} -> {to} by itself (wisply update --rollback undoes it){new}"))
@@ -170,6 +214,9 @@ pub fn board(home: &Path) -> Value {
     out["mode"] = json!(mode(home));
     out["managed"] = json!(managed(home));
     out["ready"] = json!(state["staged"]["version"].as_str().is_some_and(|v| newer(VERSION, v)));
+    out["held"] = json!(held(home));
+    out["latest"] = json!(state["latest"].as_str().filter(|v| newer(VERSION, v)));
+    out["back"] = json!(super::apply::kept(home));
     out["checked"] = state["checked"].clone();
     out["last"] = state["last"].clone();
     out["changes"] = json!(CHANGES);
@@ -199,6 +246,9 @@ pub fn update_line(state: &Value, mode: &str, managed: bool, at: u64) -> String 
 }
 
 fn waiting(state: &Value, mode: &str, at: u64) -> String {
+    if state["held"] == json!(VERSION) {
+        return format!("{VERSION} was chosen by hand and stays, wisply update gets the newest");
+    }
     let staged = state["staged"]["version"].as_str().filter(|v| newer(VERSION, v));
     let latest = state["latest"].as_str().filter(|v| newer(VERSION, v));
     match (staged, latest) {
@@ -265,6 +315,51 @@ mod tests {
         assert!(notice(&h).unwrap().contains("failed (selftest)"));
         finished(&h, "3.0.1", "3.3.0", false, "x");
         assert_eq!(load(&h)["failed"]["count"], json!(1));
+        fs::remove_dir_all(&h).unwrap();
+    }
+
+    #[test]
+    fn a_version_chosen_by_hand_stays_until_someone_updates() {
+        let h = home("held");
+        set(&h, "latest", json!("99.0.0"));
+        assert!(!held(&h) && board(&h)["latest"] == json!("99.0.0"));
+        hold(&h, VERSION);
+        finished(&h, "99.0.0", VERSION, true, "");
+        assert!(held(&h) && gave_up(&load(&h), "99.0.0"), "older versions only know the second one");
+        assert_eq!(
+            notice(&h).unwrap(),
+            format!("Wisply went back from 99.0.0 to {VERSION}; wisply update gets the newest version")
+        );
+        assert!(update_line(&load(&h), "auto", true, 1).contains("was chosen by hand and stays"));
+        assert!(board(&h)["held"] == json!(true) && super::super::waiting(&h).is_none());
+        let_go(&h);
+        assert!(!held(&h));
+        fs::remove_dir_all(&h).unwrap();
+    }
+
+    #[test]
+    fn the_version_someone_left_does_not_come_back_by_itself() {
+        let h = home("back");
+        staged(&h, "99.0.0", &h);
+        went_back(&h, "0.0.1");
+        let s = load(&h);
+        assert!(s["held"] == json!("0.0.1") && s["staged"].is_null() && gave_up(&s, VERSION), "{s}");
+        set(&h, "latest", json!("99.0.0"));
+        went_back(&h, "0.0.1");
+        assert!(gave_up(&load(&h), "99.0.0"));
+        fs::remove_dir_all(&h).unwrap();
+    }
+
+    #[test]
+    fn the_way_back_is_offered_only_with_its_programs() {
+        let h = home("kept");
+        finished(&h, "0.0.1", VERSION, true, "");
+        assert_eq!(board(&h)["back"], Value::Null);
+        fs::create_dir_all(h.join("bin")).unwrap();
+        fs::write(h.join("bin").join("wisply.old"), "").unwrap();
+        assert_eq!(board(&h)["back"], json!("0.0.1"));
+        finished(&h, "0.0.1", "99.0.0", true, "");
+        assert_eq!(board(&h)["back"], Value::Null);
         fs::remove_dir_all(&h).unwrap();
     }
 

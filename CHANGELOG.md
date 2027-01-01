@@ -12,6 +12,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
   window went from 10.6 to 0.2 seconds and shows its 24 controls. A bubble like "Restore pages?" is shown too.
 - After a click or typing in an app, a control that only got a new number was listed as new each time.
+- After `wisply update --rollback` the version you had left came back by itself within an hour. Now a version you chose
+  stays until `wisply update`.
 - Git Bash turned a text like `/spawn` into `C:/Program Files/Git/spawn`, and Wisply typed that when an AI app had
   started the shell. It is put right there now too.
 
@@ -22,6 +24,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - The window opens Claude Code in Windows Terminal: "Start in a terminal" below a new session, "Open in a terminal" in
   the menu of a session that runs already.
 - After "Add account" the login starts at once, in the window.
+- The Changelog page of the window changes the version: update, go back to the one before, or install any version since
+  5.0.0. Each closed version shows in one line what it is about. The version number in the side bar opens the page.
+- `wisply update 7.5.0` installs that version, also an older one. It is downloaded from GitHub and checked like every
+  update.
 - The film about 7.5 stands in the changelog, on GitHub and in the window under Changelog. It loads from GitHub only
   when you press play.
 
