@@ -37,11 +37,10 @@ const DRAIN: Duration = Duration::from_secs(5);
 const PLAN_MAX: f64 = 97.0;
 const NEEDS: f64 = 2.0;
 /// `wisply scout` would ask a helper of its own, whose tokens are not in this count.
-const WITH: &str = "What the request names is looked up before you start and comes with it. When that is enough, \
-                    answer without a tool. When it shows every place to change, make the change and check it in one \
-                    shell command. Numbers from a data file: one script, never read the file. Other searches in code: \
-                    Grep for a name or word, wisply code \"<what it does>\" in the shell for a meaning. Long output: \
-                    <command> 2>&1 | wisply squeeze. Several steps go in one call.";
+const WITH: &str = "What the request names is looked up and comes with it. When that is enough, answer without a tool; \
+                    when it shows every place to change, change them all in one shell command. Numbers from a data \
+                    file: one script, never read the file. Code: Grep for a name or word, wisply code \"<what it \
+                    does>\" in the shell for a meaning. Long output: <command> 2>&1 | wisply squeeze.";
 const USAGE: &str = "board compare | board compare start | board compare stop";
 /// The user's own rules may name Wisply, and then the side without it would not be without it.
 const NO_RULES: [&str; 2] = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"];
@@ -219,7 +218,8 @@ fn run(home: &Path, exe: &Path) -> Result<(), String> {
         both.map(|t| t.join().unwrap_or_default())
     });
     if with.len() == TASKS.len() && without.len() == TASKS.len() {
-        keep(home, json!({"at": epoch(), "model": MODEL, "with": with, "without": without}));
+        let version = env!("CARGO_PKG_VERSION");
+        keep(home, json!({"at": epoch(), "version": version, "model": MODEL, "with": with, "without": without}));
     }
     let _ = fs::remove_dir_all(&base);
     Ok(())

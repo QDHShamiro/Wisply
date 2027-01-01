@@ -136,11 +136,13 @@ the working folder (project kind, files, test command), so the first calls are n
 steps in one call. `wisply tokens` counts the answers and estimates the round trips saved.
 
 What a request names is looked up before the AI starts, so that it often answers at once. A name from the code brings
-every line that holds it, a long log its telling lines, a table (CSV, TSV, a JSON list) its fields with their values, and
-a question about a short source file its text. A request that names nothing of that gets up to nine places from the code
-map that fit it (file, line, name). Everything comes once per session, and again only when it changed. The search has 0.4
-seconds and uses no AI. Names and places need a project: the folder the session runs in, or the one its last `wisply code`
-or `wisply scout` looked at. Values of fields named like a password or a mail address are left out. Requests about
+every line that holds it, a long log its telling lines, a table (CSV, TSV, a JSON list) its fields with their values,
+and a question about a short source file its text. A request that names nothing of that gets up to nine places from the
+code map that fit it (file, line, name), three when it names a source file. A question for one function ("Which
+function ...?") gets the names of all functions in the files that fit best, each with its line, because its words are
+seldom those of the code. Everything comes once per session, and again only when it changed. The search has 0.4 seconds
+and uses no AI. Names and places need a project: the folder the session runs in, or the one its last `wisply code` or
+`wisply scout` looked at. Values of fields named like a password or a mail address are left out. Requests about
 anything else get nothing (`wisply config code_hint off`).
 
 When your AI reads or changes a file, it hears once which test belongs to it: the one with its name, next to it or in a

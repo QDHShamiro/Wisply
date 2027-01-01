@@ -14,6 +14,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
   window went from 10.6 to 0.2 seconds and shows its 24 controls. A bubble like "Restore pages?" is shown too.
 - After a click or typing in an app, a control that only got a new number was listed as new each time.
+- The comparison with and without Wisply in the window added up runs of old versions and the newest one. Now it only adds up
+  runs of the same version and says which one it was.
 - After `wisply update --rollback` the version you had left came back by itself within an hour. Now a version you chose
   stays until `wisply update`.
 - Git Bash turned a text like `/spawn` into `C:/Program Files/Git/spawn`, and Wisply typed that when an AI app had
@@ -41,6 +43,10 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 - A session that goes on after its limit is told `continue`. Before it was the German word for it.
 - Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
   no longer waits the full 0.6 seconds after a click that changes nothing.
+- Small changes are done sooner: with the places it looks up, Wisply no longer asks the AI for an extra check, and when a
+  request names a source file it sends three places instead of nine. Your own tests are still asked for as before.
+- A question for one function ("Which function ...?") gets the names of all functions in the files that fit best, each
+  with its line, so that the AI need not search.
 - `wisply squeeze` shows an error that comes again and again once, with how often and with which numbers. Up to three
   lines of such a block may change each time.
 

@@ -1235,7 +1235,7 @@ export const T = {
     },
     of: (n: number, all: number) => `${n} of ${all}`,
     both: (a: string, b: string) => `with ${a} · without ${b}`,
-    ran: (runs: number, day: string) => `${runs === 1 ? "From 1 comparison" : `Sum of ${runs} comparisons`}, last one ${day}`,
+    ran: (runs: number, day: string, version?: string) => `${runs === 1 ? "From 1 comparison" : `Sum of ${runs} comparisons`} with ${version ? `Wisply ${version}` : "an older Wisply"}, last one ${day}`,
     with: "With Wisply",
     without: "Without",
     solved: "Solved",

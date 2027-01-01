@@ -74,7 +74,7 @@ function result(all: CompareRun[]): HTMLElement {
       versusTile(T.smart.used, percent(tokens), tone(tokens, true), short(a.tokens), short(b.tokens)),
       versusTile(T.smart.time, percent(time), tone(time, true), lasting(a.ms), lasting(b.ms)),
     ),
-    h("div", { class: "footnote" }, T.smart.ran(runs.length, last)),
+    h("div", { class: "footnote" }, T.smart.ran(runs.length, last, runs[runs.length - 1].version)),
     h(
       "details",
       {},

@@ -166,7 +166,7 @@ fn is_test_module(sym: &Sym) -> bool {
         && (TEST_MODULES.contains(&low.as_str()) || low.ends_with("_test") || low.ends_with("_tests"))
 }
 
-fn is_test(sym: &Sym) -> bool {
+pub(super) fn is_test(sym: &Sym) -> bool {
     is_test_path(&sym.path)
         || sym.parent.to_lowercase().contains("test")
         || sym.name.starts_with("test_")

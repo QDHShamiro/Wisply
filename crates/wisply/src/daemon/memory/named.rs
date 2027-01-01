@@ -115,6 +115,10 @@ impl Asked {
     pub(super) fn nothing(&self) -> bool {
         self.files.is_empty() && self.names.is_empty()
     }
+
+    pub(super) fn names_file(&self) -> bool {
+        !self.files.is_empty()
+    }
 }
 
 /// Tells everything that can be looked up until then, one thing after the other. What is not complete is left out.
