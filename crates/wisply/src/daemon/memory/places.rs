@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use wisply_code::{Names, Place, one_function};
+use wisply_code::Place;
 use wisply_memory::{now, oneline, scrub};
 
 use super::super::Daemon;
@@ -20,9 +20,8 @@ const SWITCH: &str = "code_hint";
 /// The request does not wait longer than this. A map that takes longer is open for the next one.
 const BUDGET: Duration = Duration::from_millis(400);
 const MOST: usize = 9;
-/// A request that names a file is read from there; more places than these only cost.
+/// The AI reads a file that the request names anyway, and every place costs in each round after that.
 const BESIDE: usize = 3;
-const NAMES: usize = 100;
 const ASKED_CHARS: usize = 1200;
 const CODE_CHARS: usize = 110;
 const SAID_CHARS: usize = 140;
@@ -30,8 +29,6 @@ const TOLD: &str = "c:";
 const HEAD: &str = "Looked up by Wisply for this request, current. If it answers it, answer straight away without a \
                     tool. If it shows every place to change, change them all in one shell command.";
 const PLACES: &str = "Places in the code that fit, from the Wisply code map (some may be off the point):";
-const FUNCTIONS: &str = "Every function with its line in the files that fit best. If one name clearly fits, that is \
-                         the answer; if none does, search.";
 /// So much of the time is left for the last thing found to get here.
 const MARGIN: Duration = Duration::from_millis(60);
 const WAITING: usize = 8;
@@ -39,7 +36,6 @@ const WAITING: usize = 8;
 enum Found {
     Named(String),
     Places(Vec<Place>, PathBuf),
-    Names(Vec<Names>, PathBuf),
 }
 
 /// A search that runs beside the other hints, so that all of them take no longer than the slowest.
@@ -81,11 +77,8 @@ pub(super) fn begin(d: &Daemon, ctx: &Ctx, cwd: &str, prompt: &str) -> Option<Se
             let _ = sent.send(Found::Named(text));
         });
         if let Some(root) = mapped.filter(|_| !told) {
-            let names = one_function(&text).and_then(|said| code::names(&home, &root, said, NAMES).ok());
-            let _ = sent.send(match names.filter(|names| !names.is_empty()) {
-                Some(names) => Found::Names(names, root),
-                None => Found::Places(code::places(&home, &root, &text, most).unwrap_or_default(), root),
-            });
+            let places = code::places(&home, &root, &text, most).unwrap_or_default();
+            let _ = sent.send(Found::Places(places, root));
         }
     };
     thread::Builder::new().name("places".into()).spawn(work).ok()?;
@@ -102,22 +95,12 @@ fn line(place: &Place) -> String {
     format!("{}:{} {code}{said}", place.path, place.line)
 }
 
-fn from(root: &Path, cwd: &str) -> String {
-    if Path::new(cwd) == root { String::new() } else { format!("(paths from {})\n", root.display()) }
-}
-
-/// The files with their functions.
-fn names(found: &[Names], root: &Path, cwd: &str) -> String {
-    let all = |file: &Names| file.names.iter().map(|(name, line)| format!("{name} {line}")).collect::<Vec<_>>();
-    let lines: Vec<String> = found.iter().map(|file| format!("{}: {}", file.path, all(file).join(", "))).collect();
-    format!("{FUNCTIONS}\n{}{}", from(root, cwd), lines.join("\n"))
-}
-
 /// The places the session was not told yet.
 fn places(found: Vec<Place>, root: &Path, ctx: &mut Ctx, cwd: &str) -> Option<String> {
     let fresh = |p: &Place| ctx.told.insert(format!("{TOLD}{}:{}", p.path, p.name), now()).is_none();
     let lines: Vec<String> = found.into_iter().filter(fresh).map(|p| line(&p)).collect();
-    (!lines.is_empty()).then(|| format!("{PLACES}\n{}{}", from(root, cwd), lines.join("\n")))
+    let from = if Path::new(cwd) == root { String::new() } else { format!("(paths from {})\n", root.display()) };
+    (!lines.is_empty()).then(|| format!("{PLACES}\n{from}{}", lines.join("\n")))
 }
 
 impl Search {
@@ -127,7 +110,6 @@ impl Search {
         while let Ok(found) = self.found.recv_timeout(self.until.saturating_duration_since(Instant::now())) {
             parts.extend(match found {
                 Found::Places(found, root) => places(found, &root, ctx, cwd),
-                Found::Names(found, root) => Some(names(&found, &root, cwd)),
                 Found::Named(text) => {
                     let key = format!("{TOLD}{:016x}", crate::hook::fnv(&[&text]));
                     ctx.told.insert(key, now()).is_none().then_some(text)
@@ -174,15 +156,6 @@ mod tests {
         assert_eq!(lines, ["src/a.rs:4 fn load() {", "src/a.rs:4 fn save() {  // Writes the note."]);
         let again = some(vec![place("save", "Writes the note.")]).end(&mut ctx, "/p");
         assert_eq!(again, None, "the session knows it already");
-    }
-
-    #[test]
-    fn the_functions_of_a_file_stand_in_one_line() {
-        let mut ctx = Ctx::scratch("names", "");
-        let file = Names { path: "src/a.rs".into(), names: vec![("save".into(), 4), ("load".into(), 9)] };
-        let told = |ctx: &mut Ctx, cwd: &str| search(vec![Found::Names(vec![file.clone()], "/p".into())]).end(ctx, cwd);
-        assert_eq!(told(&mut ctx, "/p"), Some(format!("{HEAD}\n\n{FUNCTIONS}\nsrc/a.rs: save 4, load 9")));
-        assert!(told(&mut ctx, "/p/src").is_some_and(|t| t.contains("(paths from /p)\nsrc/a.rs: ")));
     }
 
     #[test]

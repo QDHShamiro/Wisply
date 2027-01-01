@@ -460,6 +460,7 @@ mod tests {
         );
         assert_eq!(asked.files, [dir.join("lib/my cart.py"), dir.join("to_do.md")]);
         assert_eq!(asked.names, ["to_cents", "loadUser", "gone_file"]);
+        assert!(asked.names_file() && !Asked::of("gone_file.py is gone", &dir, None).names_file());
         assert!(Asked::of("Danke, mach weiter. Schau auf example.com nach.", &dir, None).nothing());
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use wisply_code::{Index, Names, Place, Uses};
+use wisply_code::{Index, Place, Uses};
 use wisply_core::{Call, Fail};
 
 use super::super::ctx::Ctx;
@@ -139,11 +139,6 @@ fn of_open<T>(
 /// The places a text is about, from the map as it is.
 pub(super) fn places(home: &Path, root: &Path, text: &str, most: usize) -> Result<Vec<Place>, Fail> {
     with_index(home, root, |index| index.places(text, most).map_err(|e| e.to_string()))
-}
-
-/// The functions of the files that fit a question for one function.
-pub(super) fn names(home: &Path, root: &Path, said: &str, most: usize) -> Result<Vec<Names>, Fail> {
-    with_index(home, root, |index| index.names(said, most).map_err(|e| e.to_string()))
 }
 
 /// The function each use of a name stands in. A map that is busy is not waited for.

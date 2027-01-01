@@ -19,7 +19,7 @@ mod words;
 pub use ask::Sym;
 pub use extract::{Def, Ref};
 pub use index::{Index, files, lang_of, listing, mapped};
-pub use places::{Names, Place, Uses, is_code, one_function};
+pub use places::{Place, Uses, is_code};
 pub use read::Pace;
 pub use refactor::{Ask, No, Rename, delete, insert, rename, replace, undo};
 pub use rusqlite::Error as DbError;

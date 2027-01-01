@@ -2,13 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use super::ask::{SECTION, Sym};
 use super::comments;
-use super::find::{Lex, SAID, is_test};
+use super::find::{Lex, SAID};
 use super::index::{Index, Times, lang_of};
 use super::words::{query_terms, synonyms};
 
@@ -27,29 +24,6 @@ const HEAD: usize = 4;
 const USES: i64 = 60;
 /// A request asks where something is done, and texts, pages and settings do nothing.
 const NO_CODE: &[&str] = &["markdown", "toml", "yaml", "css", "html"];
-
-/// A question for one function. "Which functions" and "where" ask for more or for something else.
-static ONE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\W*(?:in\s+)?(?:which|what|welche[rs]?)\s+(?:\w+\s+)?(?:function|method|funktion|methode)\b")
-        .expect("one function")
-});
-/// Every type has these, so none of them is an answer.
-const DULL: &str = "fmt from new drop source clone default eq hash next deref deref_mut main as_ref cmp partial_cmp \
-                    constructor tostring __init__ __repr__ __str__";
-
-/// The functions of one file in their order, each with its line.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Names {
-    pub path: String,
-    pub names: Vec<(String, i64)>,
-}
-
-/// What a question for one function says about it.
-pub fn one_function(text: &str) -> Option<&str> {
-    let asked = ONE.find(text)?;
-    let rest = &text[asked.end()..];
-    Some(rest.split_once('?').map_or(rest, |(said, _)| said).trim()).filter(|said| !said.is_empty())
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
@@ -122,42 +96,6 @@ impl Index {
             if times.of(&path).is_some_and(|(now, _)| now == read) {
                 out.insert((path, row.get(1)?), row.get(2)?);
             }
-        }
-        Ok(out)
-    }
-
-    /// The functions of the files that fit a question for one function, about `most` names, the best file first. The
-    /// words of a question are seldom those of the code: the best nine places held the function in 4 of 18 questions
-    /// about foreign code, these names in 16.
-    pub fn names(&mut self, said: &str, most: usize) -> rusqlite::Result<Vec<Names>> {
-        let found: Vec<String> = self
-            .lex()?
-            .search(said, FILES)
-            .iter()
-            .filter_map(|names| names.iter().find(|s| is_code(&s.path) && !is_test(s)).map(|s| s.path.clone()))
-            .collect();
-        let mut q = self.db.prepare_cached(
-            "select s.name, s.low, s.line, s.parent, f.mtime from symbols s join files f on f.path = s.path
-             where s.path = ?1 and s.kind in ('function', 'method') order by s.line",
-        )?;
-        let mut times = Times::new(&self.root);
-        let (mut out, mut told) = (Vec::new(), 0);
-        for path in found {
-            let Some((now, _)) = times.of(&path) else { continue };
-            let mut names = Vec::new();
-            let mut rows = q.query([&path])?;
-            while let Some(row) = rows.next()? {
-                let (low, parent, read): (String, String, f64) = (row.get(1)?, row.get(3)?, row.get(4)?);
-                if read == now && DULL.split(' ').all(|dull| dull != low) && !parent.to_lowercase().contains("test") {
-                    names.push((row.get(0)?, row.get(2)?));
-                }
-            }
-            let room = if told == 0 { 2 * most } else { most - told.min(most) };
-            if names.is_empty() || names.len() > room {
-                continue;
-            }
-            told += names.len();
-            out.push(Names { path, names });
         }
         Ok(out)
     }
@@ -243,43 +181,6 @@ mod tests {
         for text in ["thanks, go on", "Write a mail to my teacher that I am ill", "open the door", ""] {
             assert_eq!(index.places(text, 9).unwrap(), [], "{text}");
         }
-    }
-
-    #[test]
-    fn a_question_for_one_function_says_what_it_does() {
-        for (text, said) in [
-            ("Which function removes the colour codes? Answer with its name.", Some("removes the colour codes")),
-            ("In which Rust method is the wait set", Some("is the wait set")),
-            ("Welche Funktion liest die Datei?", Some("liest die Datei")),
-            ("In welcher Methode wird gespeichert?", Some("wird gespeichert")),
-            ("Which functions call parse?", None),
-            ("Welche Funktionen hat die App?", None),
-            ("Which function?", None),
-            ("Fix the function that reads the file", None),
-        ] {
-            assert_eq!(one_function(text), said, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_question_for_one_function_gets_the_names_of_the_files_that_fit() {
-        let mut index = project("names", SOURCE, &[("strip_ansi", 3), ("open", 5), ("new", 5)]);
-        let (now, _) = Times::new(&index.root).of("src/text.rs").unwrap();
-        let read = |index: &Index, at: f64| {
-            let file = "insert or replace into files(path, mtime, lang, lines) values ('src/text.rs', ?1, 'rust', 5)";
-            index.db.execute(file, [at]).unwrap();
-        };
-        read(&index, now);
-        let list = vec![("strip_ansi".to_string(), 3), ("open".to_string(), 5)];
-        let all = [Names { path: "src/text.rs".into(), names: list }];
-        assert_eq!(
-            index.names("takes the colour codes away", 1).unwrap(),
-            all,
-            "the first file may have twice as many"
-        );
-        assert_eq!(index.names("takes the colour codes away", 0).unwrap(), [], "a huge file is left out");
-        read(&index, now - 1.0);
-        assert_eq!(index.names("takes the colour codes away", 9).unwrap(), [], "the lines may have moved");
     }
 
     #[test]
