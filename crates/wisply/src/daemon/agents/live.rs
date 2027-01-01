@@ -986,6 +986,20 @@ fn act(ask: &Ask) -> Result<String, Fail> {
         }
         _ => {}
     }
+    if verb == "set"
+        && let Some(to) = c.val("account")
+        && let Some(done) = seat::change(ask.home, who, to)
+    {
+        return done.map(|()| json!({"account": to}).to_string());
+    }
+    #[cfg(windows)]
+    // Only the user types there, from the window or the phone: another session is no reason to write in their name.
+    if ask.sid == wisply_proto::WINDOW_SID && matches!(verb, "say" | "break") {
+        let text = said(ask, &c);
+        if let Some(done) = seat::say(ask.home, who, (verb == "say").then_some(text.as_str())) {
+            return done.map(|()| if verb == "say" { "sent" } else { "stopping" }.into());
+        }
+    }
     if book::has(who)
         && let Some(done) = act_direct(ask, &c, verb, who)
     {
@@ -1003,6 +1017,7 @@ fn act(ask: &Ask) -> Result<String, Fail> {
         );
         let rows: Vec<Row> = all.into_iter().map(|s| s.row).filter(|r| r.status == Status::Limit).collect();
         switch::mark(ask.home, &config::load(ask.home), &rows, &mut v["rows"], now());
+        seat::reach(ask.home, &mut v["rows"]);
         (v["more"], v["partial"]) = (json!(held.more), json!(held.partial));
         if let Some(why) = trouble() {
             v["warn"] = json!(why);
@@ -1011,12 +1026,6 @@ fn act(ask: &Ask) -> Result<String, Fail> {
     }
     if who.is_empty() {
         return Err(Fail::hint("which session?", "wisply agents"));
-    }
-    if verb == "set"
-        && let Some(to) = c.val("account")
-        && let Some(done) = seat::change(ask.home, who, to)
-    {
-        return done.map(|()| json!({"account": to}).to_string());
     }
     let held = held_list().list;
     if verb == "question"

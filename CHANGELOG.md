@@ -18,13 +18,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   runs of the same version and says which one it was.
 - After `wisply update --rollback` the version you had left came back by itself within an hour. Now a version you chose
   stays until `wisply update`.
+- On a slow computer the first page in Wisply's own browser could come back empty (`about:blank`), because the empty page
+  of the new tab was taken for it. Wisply waits for the real one now.
 - Git Bash turned a text like `/spawn` into `C:/Program Files/Git/spawn`, and Wisply typed that when an AI app had
   started the shell. It is put right there now too.
 
 ### Added
-- Claude Code in a terminal can use more than one account. Start it with `wisply claude`: when the account is at its
-  limit, Claude starts again in the same terminal with the signed-in account that has the most room, and the talk goes on.
-  `wisply claude --account work` picks one yourself.
+- Claude Code in a terminal can use more than one account. Just type `claude` as always: when the account is at its limit,
+  Claude starts again in the same terminal with the signed-in account that has the most room, and the talk goes on.
+  `claude --account work` picks one yourself. Wisply sets that up once you have a second Claude account or a paired phone,
+  for terminals you open from then on. `wisply config agents_claude off` takes it away.
+- Wisply Remote reaches into the terminal: a session you started there with `claude` can be written to and stopped from the
+  phone and from the window (Windows). Before, you could only read along. `wisply remote` shows the code for the phone.
 - The window opens Claude Code in Windows Terminal: "Start in a terminal" below a new session, "Open in a terminal" in
   the menu of a session that runs already.
 - After "Add account" the login starts at once, in the window.
@@ -40,6 +45,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
   Wisply asked first: `wisply config agents_switch ask` brings that back, `off` waits for the reset.
 - `wisply claude` in a terminal starts Claude Code right there and gives it all your flags. For a tab of its own add
   `--tab`. An AI that calls it still gets the tab.
+- A request that names a file gets only what that file uses from other ones. Claude reads the file anyway, so the other
+  places cost time: 32 small fixes with Haiku took 5.5 seconds and 27,200 tokens each, 6.1 and 29,700 without Wisply.
 - A session that goes on after its limit is told `continue`. Before it was the German word for it.
 - Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
   no longer waits the full 0.6 seconds after a click that changes nothing.

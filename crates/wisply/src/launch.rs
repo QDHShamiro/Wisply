@@ -14,11 +14,13 @@ use serde_json::Value;
 use crate::codemode::shell::kill_tree;
 use crate::daemon::agents::seat::{self, Choice, Order, RESUME_TEXT};
 use crate::daemon::claude::{claude_exe, clean};
-use crate::{client, credits, here};
+use crate::{client, credits, here, typein};
 
 const LOOK: Duration = Duration::from_millis(50);
 /// An order is looked for only every so many looks.
 const ORDER_EVERY: u32 = 6;
+/// And for words to type every so many.
+const WORDS_EVERY: u32 = 2;
 /// How long Claude may take to end by itself.
 #[cfg(unix)]
 const LEAVES: Duration = Duration::from_secs(3);
@@ -30,33 +32,6 @@ const MAIN: &str = "claude";
 /// What Claude turned on in the terminal: colors, the other screen, mouse, focus, pasting, keys, a frame it had begun.
 const RESET: &str = "\x1b[?2026l\x1b[0m\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[>4m\x1b[?25h\r\n";
 
-/// Commands of Claude Code that are no talk.
-const TOOLS: &[&str] = &[
-    "agents",
-    "attach",
-    "auth",
-    "auto-mode",
-    "config",
-    "doctor",
-    "install",
-    "kill",
-    "logs",
-    "mcp",
-    "migrate-installer",
-    "plugin",
-    "plugins",
-    "project",
-    "remote-control",
-    "respawn",
-    "rm",
-    "setup-token",
-    "stop",
-    "ultrareview",
-    "update",
-    "upgrade",
-];
-/// Flags that ask for an answer and no talk.
-const ONCE: &[&str] = &["-p", "--print", "-v", "--version"];
 /// What a start takes back from before.
 const OLD_TALK: &[&str] = &["-c", "--continue", "-r", "--resume", "--from-pr"];
 /// Flags that stay after a change, by what comes behind them.
@@ -125,8 +100,9 @@ struct Start {
     moved: bool,
 }
 
-/// Takes the flags that are for Wisply out of `wisply claude …`.
-fn own(args: &[String]) -> Start {
+/// Takes the flags that are for Wisply out of `wisply claude …`. Behind plain `claude` that is only the account, all
+/// others are for Claude Code.
+fn own(args: &[String], plain: bool) -> Start {
     let (mut start, mut args) = (Start::default(), args.iter().cloned());
     while let Some(a) = args.next() {
         let (key, value) = a.split_once('=').map_or((a.as_str(), None), |(k, v)| (k, Some(v.to_string())));
@@ -137,18 +113,12 @@ fn own(args: &[String]) -> Start {
                 break;
             }
             "--account" => start.account = value.or_else(|| args.next()).unwrap_or_default(),
-            "--dir" => start.dir = value.or_else(|| args.next()).filter(|d| !d.is_empty()).map(PathBuf::from),
-            "--yes" | "--no-remote" => {}
+            "--dir" if !plain => start.dir = value.or_else(|| args.next()).filter(|d| !d.is_empty()).map(PathBuf::from),
+            "--yes" | "--no-remote" if !plain => {}
             _ => start.args.push(a),
         }
     }
     start
-}
-
-/// If Claude talks with the user there, and not only answers once or manages something.
-fn talks(args: &[String]) -> bool {
-    !args.first().is_some_and(|a| TOOLS.contains(&a.as_str()))
-        && !args.iter().take_while(|a| *a != "--").any(|a| ONCE.contains(&a.as_str()))
 }
 
 /// If a talk from before goes on.
@@ -290,6 +260,12 @@ fn wait(home: &Path, child: &mut Child, seated: bool) -> io::Result<Over> {
         }
         looks = looks.wrapping_add(1);
         if seated
+            && looks.is_multiple_of(WORDS_EVERY)
+            && let Some(words) = seat::words(home, child.id())
+        {
+            seat::heard(home, typein::keys(&words.text, words.enter).is_ok());
+        }
+        if seated
             && looks.is_multiple_of(ORDER_EVERY)
             && let Some(order) = seat::order(home, child.id())
         {
@@ -325,7 +301,7 @@ fn code(n: i32) -> ExitCode {
 
 fn run(home: &Path, start: Start) -> ExitCode {
     let Start { exe, mut args, mut dir, account: want, credits, mut moved } = start;
-    let seated = talks(&args);
+    let seated = here::talks(&args);
     // What manages Claude Code is for the main login, unless the user names another one.
     let chosen = if seated || !want.is_empty() {
         choose(home, &want)
@@ -420,10 +396,10 @@ fn run(home: &Path, start: Start) -> ExitCode {
     }
 }
 
-/// `wisply claude …` in a terminal.
-pub fn claude(home: &Path, raw: &[String]) -> ExitCode {
+/// `wisply claude …` in a terminal, or `claude …` itself (`plain.rs`). That one never uses the credits of the API.
+pub fn claude(home: &Path, raw: &[String], plain: bool) -> ExitCode {
     let args: Vec<String> = client::plain(raw);
-    let mut start = Start { exe: claude_exe(), credits: true, ..own(&args[1..]) };
+    let mut start = Start { exe: claude_exe(), credits: !plain, ..own(&args[1..], plain) };
     start.moved = !start.account.is_empty() && resumes(&start.args);
     if let Some(dir) = start.dir.as_deref().filter(|d| !d.is_dir()) {
         eprintln!("err: no folder {}", dir.display());
@@ -468,18 +444,15 @@ mod tests {
 
     #[test]
     fn the_flags_of_wisply_do_not_reach_claude() {
-        let start = own(&words("--account work -c --dir=C:/x --yes --no-remote --model opus"));
+        let own = |line: &str| own(&words(line), false);
+        let start = own("--account work -c --dir=C:/x --yes --no-remote --model opus");
         assert_eq!((start.account.as_str(), start.dir), ("work", Some(PathBuf::from("C:/x"))));
         assert_eq!(start.args, words("-c --model opus"));
-        assert_eq!(own(&words("hi -- --account x")).args, words("hi -- --account x"));
-        assert_eq!(own(&words("--account=work")).account, "work");
+        assert_eq!(own("hi -- --account x").args, words("hi -- --account x"));
+        assert_eq!(own("--account=work").account, "work");
+        let plain = super::own(&words("--account work --dir x --yes"), true);
+        assert_eq!((plain.account.as_str(), plain.args), ("work", words("--dir x --yes")));
         assert!(resumes(&words("--resume=x")) && resumes(&words("hi -c")) && !resumes(&words("hi")));
-    }
-
-    #[test]
-    fn only_a_talk_changes_its_account() {
-        assert!(talks(&[]) && talks(&words("-c")) && talks(&words("fix it")) && talks(&words("x -- -p")));
-        assert!(!talks(&words("mcp list")) && !talks(&words("hi -p")) && !talks(&words("auth login")));
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod merge;
 pub(crate) mod models;
 pub(crate) mod offer;
 pub(crate) mod place;
+pub(crate) mod plain;
 mod questions;
 #[cfg(windows)]
 mod reg;
@@ -729,6 +730,12 @@ fn uninstall(home: &Path, purge: bool, global: bool) -> Result<(), String> {
             Ok(_) => {}
             Err(e) => println!("{e}"),
         }
+    }
+    let typed = plain::there(home);
+    match plain::take_away(home) {
+        Ok(()) if typed => println!("plain claude starts Claude Code directly again, in a new terminal"),
+        Ok(()) => {}
+        Err(e) => println!("plain claude still comes by {}: {e}", home.display()),
     }
     if !purge {
         println!(

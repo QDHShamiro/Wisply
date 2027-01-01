@@ -379,7 +379,7 @@ fn begin(
     Ok(term)
 }
 
-fn typed(text: &str) -> Result<String, Fail> {
+pub fn typed(text: &str) -> Result<String, Fail> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let text: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
     match text.trim() {
@@ -393,7 +393,7 @@ fn typed(text: &str) -> Result<String, Fail> {
 
 /// The text as keys: every line for itself, long ones in parts. Claude marks several lines or a long text pasted at
 /// once as the words of someone else.
-fn keyed(text: &str) -> String {
+pub fn keyed(text: &str) -> String {
     let part = |p: &[char]| format!("\x1b[200~{}\x1b[201~", p.iter().collect::<String>());
     let line = |l: &str| l.chars().collect::<Vec<_>>().chunks(PASTE_MAX).map(part).collect::<String>();
     text.split('\n').map(line).collect::<Vec<_>>().join("\n")

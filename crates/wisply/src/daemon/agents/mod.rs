@@ -23,6 +23,7 @@ mod menu;
 mod model;
 mod net;
 mod permit;
+mod plain;
 mod plan;
 pub(crate) mod price;
 mod prompt;

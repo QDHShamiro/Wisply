@@ -1,6 +1,8 @@
 //! What a request is about, looked up and given with it, so that the AI need not search first: what it names, or else
 //! the places in the code that fit it.
 
+use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread;
@@ -13,6 +15,7 @@ use wisply_memory::{now, oneline, scrub};
 use super::super::Daemon;
 use super::super::config;
 use super::super::ctx::Ctx;
+use super::super::grep::files::{posix, rel};
 use super::code;
 use super::named::{self, Asked};
 
@@ -27,13 +30,20 @@ const TOLD: &str = "c:";
 const HEAD: &str = "Looked up by Wisply for this request, current. If it answers it, answer straight away without a \
                     tool. If it shows every place to change, change them all in one shell command.";
 const PLACES: &str = "Places in the code that fit, from the Wisply code map (some may be off the point):";
+const USES: &str = "Looked up by Wisply, current. Used in";
 /// So much of the time is left for the last thing found to get here.
 const MARGIN: Duration = Duration::from_millis(60);
 const WAITING: usize = 8;
+/// So many names from elsewhere are told for a file that the request names.
+const USED: usize = 3;
+/// A bigger file is not read for its names.
+const USING_MOST: u64 = 400_000;
 
 enum Found {
     Named(String),
     Places(Vec<Place>, PathBuf),
+    /// What these files use from other ones.
+    Used(Vec<Place>, PathBuf, String),
 }
 
 /// A search that runs beside the other hints, so that all of them take no longer than the slowest.
@@ -75,11 +85,28 @@ pub(super) fn begin(d: &Daemon, ctx: &Ctx, cwd: &str, prompt: &str) -> Option<Se
         });
         if let Some(root) = mapped.filter(|_| !told) {
             let places = code::places(&home, &root, &text, MOST).unwrap_or_default();
-            let _ = sent.send(Found::Places(places, root));
+            let _ = sent.send(match asked.files() {
+                [] => Found::Places(places, root),
+                files => used(places, files, root),
+            });
         }
     };
     thread::Builder::new().name("places".into()).spawn(work).ok()?;
     Some(Search { found, until })
+}
+
+/// The AI reads a file it is told to change, so more about that one costs time and brings nothing. In 32 small fixes each,
+/// Haiku took 5.5 seconds and 27,200 tokens with only this, 6.1 and 29,700 without Wisply.
+fn used(mut places: Vec<Place>, files: &[PathBuf], root: PathBuf) -> Found {
+    let shown: Vec<String> = files.iter().map(|f| rel(f, &root).unwrap_or_else(|| posix(f))).collect();
+    let small = |f: &&PathBuf| fs::metadata(f).is_ok_and(|m| m.len() <= USING_MOST);
+    let texts: Vec<String> =
+        files.iter().filter(small).filter_map(|f| Some(wisply_squeeze::decode(&fs::read(f).ok()?))).collect();
+    let words: HashSet<&str> = texts.iter().flat_map(|t| t.split(|c: char| !c.is_alphanumeric() && c != '_')).collect();
+    let name = |p: &Place| p.name.rsplit(['.', ':']).next().is_some_and(|name| words.contains(name));
+    places.retain(|p| !shown.contains(&p.path) && name(p));
+    places.truncate(USED);
+    Found::Used(places, root, shown.join(", "))
 }
 
 fn line(place: &Place) -> String {
@@ -92,12 +119,12 @@ fn line(place: &Place) -> String {
     format!("{}:{} {code}{said}", place.path, place.line)
 }
 
-/// The places the session was not told yet.
-fn places(found: Vec<Place>, root: &Path, ctx: &mut Ctx, cwd: &str) -> Option<String> {
+/// The places the session was not told yet, below this line.
+fn places(head: &str, found: Vec<Place>, root: &Path, ctx: &mut Ctx, cwd: &str) -> Option<String> {
     let fresh = |p: &Place| ctx.told.insert(format!("{TOLD}{}:{}", p.path, p.name), now()).is_none();
     let lines: Vec<String> = found.into_iter().filter(fresh).map(|p| line(&p)).collect();
     let from = if Path::new(cwd) == root { String::new() } else { format!("(paths from {})\n", root.display()) };
-    (!lines.is_empty()).then(|| format!("{PLACES}\n{from}{}", lines.join("\n")))
+    (!lines.is_empty()).then(|| format!("{head}\n{from}{}", lines.join("\n")))
 }
 
 impl Search {
@@ -106,7 +133,10 @@ impl Search {
         let mut parts = Vec::new();
         while let Ok(found) = self.found.recv_timeout(self.until.saturating_duration_since(Instant::now())) {
             parts.extend(match found {
-                Found::Places(found, root) => places(found, &root, ctx, cwd),
+                Found::Places(found, root) => places(PLACES, found, &root, ctx, cwd),
+                Found::Used(found, root, files) => {
+                    return places(&format!("{USES} {files}:"), found, &root, ctx, cwd);
+                }
                 Found::Named(text) => {
                     let key = format!("{TOLD}{:016x}", crate::hook::fnv(&[&text]));
                     ctx.told.insert(key, now()).is_none().then_some(text)
@@ -153,6 +183,22 @@ mod tests {
         assert_eq!(lines, ["src/a.rs:4 fn load() {", "src/a.rs:4 fn save() {  // Writes the note."]);
         let again = some(vec![place("save", "Writes the note.")]).end(&mut ctx, "/p");
         assert_eq!(again, None, "the session knows it already");
+    }
+
+    #[test]
+    fn a_named_file_comes_with_what_it_uses_from_others_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("wisply-used-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/b.rs"), "fn report() { save(total) }").unwrap();
+        let mut ctx = Ctx::scratch("used", "");
+        let cwd = root.display().to_string();
+        let mut told =
+            |found: Vec<Place>| search(vec![used(found, &[root.join("src/b.rs")], root.clone())]).end(&mut ctx, &cwd);
+        let own = Place { path: "src/b.rs".into(), ..place("report", "") };
+        let got = told(vec![own.clone(), place("load", ""), place("Store.save", "")]);
+        assert_eq!(got, Some(format!("{USES} src/b.rs:\nsrc/a.rs:4 fn Store.save() {{")));
+        assert_eq!(told(vec![own, place("load", "")]), None, "the AI reads the file itself");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

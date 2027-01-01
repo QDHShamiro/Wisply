@@ -135,53 +135,26 @@ pub fn relaunch(args: &[String]) -> ExitCode {
 
 #[cfg(windows)]
 pub mod sys {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crate::proctree::list;
+    use crate::proctree::{Proc, list};
+    use crate::typein;
 
-    type Handle = *mut c_void;
-
-    const READ_WRITE: u32 = 0xC000_0000;
-    const SHARE_RW: u32 = 3;
-    const OPEN_EXISTING: u32 = 3;
-    const KEY_EVENT: u16 = 1;
-    const ENTER: u16 = 0x0D;
     const LET_GO: Duration = Duration::from_millis(1200);
     const SHELLS: [&str; 5] = ["powershell.exe", "pwsh.exe", "cmd.exe", "bash.exe", "wsl.exe"];
-
-    #[repr(C)]
-    struct Key {
-        kind: u16,
-        pad: u16,
-        down: i32,
-        repeat: u16,
-        vk: u16,
-        scan: u16,
-        ch: u16,
-        state: u32,
-    }
+    const CLAUDE: &str = "claude.exe";
+    /// What may stand between Claude and the shell: Wisply waits beside it (`launch.rs`), maybe under its name (`plain.rs`).
+    const BESIDE: [&str; 3] = [CLAUDE, "wisply-full.exe", "wisply.exe"];
+    const UP_MAX: usize = 12;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn AttachConsole(pid: u32) -> i32;
         fn FreeConsole() -> i32;
-        fn CreateFileW(
-            name: *const u16,
-            access: u32,
-            share: u32,
-            sec: *const c_void,
-            create: u32,
-            flags: u32,
-            template: Handle,
-        ) -> Handle;
-        fn WriteConsoleInputW(console: Handle, records: *const Key, count: u32, written: *mut u32) -> i32;
-        fn CloseHandle(handle: Handle) -> i32;
     }
 
     pub struct Target {
@@ -189,19 +162,19 @@ pub mod sys {
         pub shell: u32,
     }
 
-    /// Claude (the first `claude.exe` above this process) and the shell that started it.
     pub fn find() -> Option<Target> {
-        let procs = list();
-        let mut at = procs.iter().find(|p| p.pid == std::process::id())?;
-        for _ in 0..12 {
-            let up = procs.iter().find(|p| p.pid == at.parent && p.pid != at.pid)?;
-            if up.file == "claude.exe" {
-                let shell = procs.iter().find(|p| p.pid == up.parent && SHELLS.contains(&p.file.as_str()))?;
-                return Some(Target { claude: up.pid, shell: shell.pid });
-            }
-            at = up;
-        }
-        None
+        above(&list(), std::process::id())
+    }
+
+    /// Claude (the first `claude.exe` above this process), with what waits beside it, and the shell that started it.
+    fn above(procs: &[Proc], me: u32) -> Option<Target> {
+        let up = |p: &Proc| procs.iter().find(|u| u.pid == p.parent && u.pid != p.pid);
+        let me = procs.iter().find(|p| p.pid == me)?;
+        let claude = std::iter::successors(up(me), |p| up(p)).take(UP_MAX).find(|p| p.file == CLAUDE)?;
+        let line = std::iter::successors(Some(claude), |p| up(p)).take(UP_MAX);
+        let top = line.take_while(|p| BESIDE.contains(&p.file.as_str())).last()?;
+        let shell = up(top).filter(|p| SHELLS.contains(&p.file.as_str()))?;
+        Some(Target { claude: top.pid, shell: shell.pid })
     }
 
     pub fn launch(home: &Path, target: &Target, session: &str, cwd: &str) -> bool {
@@ -226,45 +199,16 @@ pub mod sys {
     }
 
     fn typed(shell: u32, line: &str) -> bool {
-        unsafe {
-            FreeConsole();
-            if AttachConsole(shell) == 0 {
-                return false;
-            }
-            let name: Vec<u16> = std::ffi::OsStr::new("CONIN$").encode_wide().chain([0]).collect();
-            let input = CreateFileW(
-                name.as_ptr(),
-                READ_WRITE,
-                SHARE_RW,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                0,
-                std::ptr::null_mut(),
-            );
-            let ok = input as isize != -1 && !input.is_null() && {
-                let mut keys: Vec<Key> = Vec::new();
-                for ch in line.encode_utf16().chain([u16::from(b'\r')]) {
-                    let vk = if ch == u16::from(b'\r') { ENTER } else { 0 };
-                    for down in [1, 0] {
-                        keys.push(Key { kind: KEY_EVENT, pad: 0, down, repeat: 1, vk, scan: 0, ch, state: 0 });
-                    }
-                }
-                let mut written = 0u32;
-                WriteConsoleInputW(input, keys.as_ptr(), keys.len() as u32, &raw mut written) != 0
-                    && written as usize == keys.len()
-            };
-            if input as isize != -1 && !input.is_null() {
-                CloseHandle(input);
-            }
-            FreeConsole();
-            ok
-        }
+        unsafe { FreeConsole() };
+        let ok = unsafe { AttachConsole(shell) } != 0 && typein::keys(line, true).is_ok();
+        unsafe { FreeConsole() };
+        ok
     }
 
     fn came_back(shell: u32, old: u32) -> bool {
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until {
-            if list().iter().any(|p| p.file == "claude.exe" && p.parent == shell && p.pid != old) {
+            if list().iter().any(|p| p.file == CLAUDE && p.parent == shell && p.pid != old) {
                 return true;
             }
             thread::sleep(Duration::from_millis(300));
@@ -286,6 +230,29 @@ pub mod sys {
         }
         let dir = if Path::new(cwd).is_dir() { cwd } else { "." };
         let _ = Command::new("cmd").raw_arg(format!("/c start \"Claude\" /D \"{dir}\" cmd /k {line}")).spawn();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_restart_ends_all_between_the_shell_and_claude() {
+            let of = |names: &[&str]| {
+                let procs: Vec<Proc> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(n, file)| Proc { pid: n as u32 + 1, parent: n as u32, file: (*file).to_string() })
+                    .collect();
+                above(&procs, names.len() as u32).map(|t| (t.claude, t.shell))
+            };
+            let tail = ["bash.exe", "wisply.exe", "wisply-full.exe"];
+            let line = |front: &[&str]| of(&[front, &tail].concat());
+            assert_eq!(line(&["explorer.exe", "pwsh.exe", "claude.exe"]), Some((3, 2)));
+            assert_eq!(line(&["cmd.exe", "claude.exe", "wisply-full.exe", "claude.exe"]), Some((2, 1)));
+            assert_eq!(line(&["cmd.exe", "wisply.exe", "wisply-full.exe", "claude.exe"]), Some((2, 1)));
+            assert_eq!(line(&["code.exe", "claude.exe"]), None);
+        }
     }
 }
 

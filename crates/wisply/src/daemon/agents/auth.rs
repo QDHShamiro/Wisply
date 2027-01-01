@@ -89,6 +89,12 @@ pub fn clean_name(name: &str) -> String {
     if kept.is_empty() { "phone".to_string() } else { kept.to_string() }
 }
 
+/// If a phone is paired with this PC.
+pub fn paired(home: &std::path::Path) -> bool {
+    let text = fs::read_to_string(home.join("agents").join(FILE)).unwrap_or_default();
+    serde_json::from_str::<Vec<Value>>(&text).is_ok_and(|list| !list.is_empty())
+}
+
 impl Auth {
     pub fn new(home: &std::path::Path) -> Auth {
         let file = home.join("agents").join(FILE);

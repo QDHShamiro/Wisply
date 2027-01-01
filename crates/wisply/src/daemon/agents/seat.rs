@@ -6,6 +6,12 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::sync::{Mutex, PoisonError};
+#[cfg(windows)]
+use std::thread;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -15,11 +21,15 @@ use wisply_core::{Fail, local_parts};
 use super::ais::{self, Ai};
 use super::board::{now, row_of, safe_id};
 use super::book;
+#[cfg(windows)]
+use super::chat;
 use super::direct::{self, Holder};
 use super::limit::{Guard, reset_utc};
 use super::model::Row;
 use super::setup::known_level;
 use super::switch;
+#[cfg(windows)]
+use super::term::{keyed, typed};
 use super::transcript::{Stats, path_of, stats_of};
 use crate::daemon::local::sys;
 
@@ -27,6 +37,19 @@ use crate::daemon::local::sys;
 pub const RESUME_TEXT: &str = "continue";
 const DIR: &str = "seats";
 const CLAUDE: &str = "claude";
+/// What is to be typed there, and that it did not work.
+const SAY: &str = "say";
+const NO: &str = "no";
+#[cfg(windows)]
+const ESCAPE: &str = "\x1b";
+/// How long the process beside Claude may take to type.
+#[cfg(windows)]
+const TYPES: Duration = Duration::from_secs(4);
+/// And Claude to begin with it.
+#[cfg(windows)]
+const TAKES: Duration = Duration::from_secs(6);
+#[cfg(windows)]
+const LOOK: Duration = Duration::from_millis(40);
 /// Enough of a talk to find the mode it was in.
 const TAIL: u64 = 512 * 1024;
 const MODE_LINE: &str = r#""type":"permission-mode""#;
@@ -60,6 +83,16 @@ pub struct Order {
     pub mode: String,
     /// The limit stopped it in the middle of its work.
     pub go_on: bool,
+}
+
+/// What is to be typed into the terminal, for the Claude that sits there now.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Words {
+    pub child: u32,
+    pub text: String,
+    /// With Enter behind it.
+    pub enter: bool,
 }
 
 /// What a Claude in a terminal starts with.
@@ -96,8 +129,9 @@ pub fn sit(home: &Path, child: u32, account: &str) {
 
 pub fn leave(home: &Path) {
     let pid = std::process::id();
-    let _ = fs::remove_file(file(home, pid, "json"));
-    let _ = fs::remove_file(file(home, pid, "go"));
+    for end in ["json", "go", SAY, NO] {
+        let _ = fs::remove_file(file(home, pid, end));
+    }
 }
 
 /// The order for this process, once.
@@ -108,6 +142,25 @@ pub fn order(home: &Path, child: u32) -> Option<Order> {
     serde_json::from_str::<Order>(&text).ok().filter(|o| o.child == child && safe_id(&o.sid))
 }
 
+/// The words to type, if some lie here.
+pub fn words(home: &Path, child: u32) -> Option<Words> {
+    let file = file(home, std::process::id(), SAY);
+    let words = serde_json::from_str::<Words>(&fs::read_to_string(&file).ok()?).ok().filter(|w| w.child == child);
+    if words.is_none() {
+        let _ = fs::remove_file(&file);
+    }
+    words
+}
+
+/// Says that they stand in the terminal now, or that it did not take them.
+pub fn heard(home: &Path, done: bool) {
+    let pid = std::process::id();
+    if !done {
+        let _ = fs::write(file(home, pid, NO), "");
+    }
+    let _ = fs::remove_file(file(home, pid, SAY));
+}
+
 /// Who sits in a terminal right now. What a crash left behind is taken away.
 fn all(home: &Path) -> Vec<Seat> {
     let files = fs::read_dir(place(home)).into_iter().flatten().flatten().map(|f| f.path());
@@ -116,7 +169,9 @@ fn all(home: &Path) -> Vec<Seat> {
         let there = sys::alive(seat.pid) && sys::started(seat.pid).is_none_or(|at| seat.born == 0 || at == seat.born);
         if !there {
             let _ = fs::remove_file(&path);
-            let _ = fs::remove_file(path.with_extension("go"));
+            for end in ["go", SAY, NO] {
+                let _ = fs::remove_file(path.with_extension(end));
+            }
         }
         there.then_some(seat)
     };
@@ -132,6 +187,80 @@ fn taken(home: &Path) -> Vec<(Seat, Holder)> {
     let mut held = direct::holders();
     let mut of = |seat: Seat| held.iter().position(|h| h.pid == seat.child).map(|i| (seat, held.swap_remove(i)));
     seats.into_iter().filter_map(&mut of).collect()
+}
+
+/// The session in a terminal with Wisply beside it, by its id or its name.
+fn of(home: &Path, who: &str) -> Option<(Seat, Holder)> {
+    let sid = book::known(who).map_or_else(|| who.to_string(), |k| k.sid);
+    taken(home).into_iter().find(|(_, h)| h.sid == sid || (!h.name.is_empty() && h.name == who))
+}
+
+/// Writes down which sessions of the list run in a terminal that the phone and the window can write into.
+pub fn reach(home: &Path, rows: &mut Value) {
+    if !cfg!(windows) {
+        return;
+    }
+    let sids: Vec<String> = taken(home).into_iter().map(|(_, h)| h.sid).collect();
+    let rows = rows.as_array_mut().into_iter().flatten();
+    for row in rows.filter(|r| r["background"] == false && sids.iter().any(|s| r["sid"] == s.as_str())) {
+        row["reach"] = json!(true);
+    }
+}
+
+/// Types this into the terminal of a session, as if the user did, or Escape when it is nothing. `None` when Wisply does
+/// not wait beside that one.
+#[cfg(windows)]
+pub fn say(home: &Path, who: &str, text: Option<&str>) -> Option<Result<(), Fail>> {
+    /// One after the other: two texts at once would mix.
+    static TURN: Mutex<()> = Mutex::new(());
+    let (seat, h) = of(home, who)?;
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(type_in(home, &seat, &h, text))
+}
+
+#[cfg(windows)]
+fn type_in(home: &Path, seat: &Seat, h: &Holder, text: Option<&str>) -> Result<(), Fail> {
+    if text.is_some() && !h.waits.is_empty() {
+        return Err(Fail::new(format!("Claude waits for an answer first ({})", h.waits)));
+    }
+    if text.is_some_and(direct::needs_screen) {
+        return Err(Fail::new("that opens a screen of Claude Code: write it in the terminal"));
+    }
+    let keys = text.map_or_else(|| Ok(ESCAPE.to_string()), |t| typed(t).map(|t| keyed(&t)))?;
+    let (say, no) = (file(home, seat.pid, SAY), file(home, seat.pid, NO));
+    let talk = path_of(&h.sid);
+    let from = talk.as_ref().and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+    let _ = fs::remove_file(&no);
+    let words = Words { child: seat.child, text: keys, enter: text.is_some() };
+    wisply_core::save(&say, json!(words).to_string())
+        .map_err(|e| Fail::new(format!("the terminal cannot be told ({e})")))?;
+    if !within(TYPES, || !say.exists()) || no.exists() {
+        let _ = fs::remove_file(&say);
+        let _ = fs::remove_file(&no);
+        return Err(Fail::new("the terminal took no text: write there"));
+    }
+    // A command of Claude Code leaves no trace, and what comes while it works waits for its turn.
+    let Some(text) = text.filter(|t| !h.busy && !t.trim_start().starts_with(['/', '!'])) else { return Ok(()) };
+    let works = || direct::holders().iter().any(|now| now.pid == seat.child && (now.busy || !now.waits.is_empty()));
+    let took = || talk.as_ref().is_some_and(|f| chat::took(f, from, text)) || works();
+    if within(TAKES, took) {
+        return Ok(());
+    }
+    Err(Fail::new("the text stands in the terminal, but Claude did not start: look there"))
+}
+
+#[cfg(windows)]
+fn within(most: Duration, done: impl Fn() -> bool) -> bool {
+    let t0 = Instant::now();
+    loop {
+        if done() {
+            return true;
+        }
+        if t0.elapsed() >= most {
+            return false;
+        }
+        thread::sleep(LOOK);
+    }
 }
 
 /// If this talk is open in a terminal that can change its account.
@@ -202,7 +331,7 @@ fn send(home: &Path, seat: &Seat, h: &Holder, to: &Ai, go_on: bool) -> Result<()
 
 /// Another account for a session in a terminal, as the user picked it. Nothing when this is no such session.
 pub fn change(home: &Path, who: &str, to: &str) -> Option<Result<(), Fail>> {
-    let (seat, h) = taken(home).into_iter().find(|(_, h)| h.sid == who || (!h.name.is_empty() && h.name == who))?;
+    let (seat, h) = of(home, who)?;
     let run = || {
         let ai = ais::get(to)?;
         if ai.of != CLAUDE || ai.id == ais::CREDITS {

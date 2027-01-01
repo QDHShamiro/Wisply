@@ -17,6 +17,7 @@ use super::events::{emit, show};
 use super::limit::{Change, Guard};
 use super::live;
 use super::model::{Row, Status};
+use super::plain;
 use super::quiet;
 use super::rotate;
 use super::seat::{self, RESUME_TEXT};
@@ -497,7 +498,9 @@ pub fn start(home: PathBuf) {
         let mut guard = Guard::load(&home);
         let mut gate = Gate::default();
         loop {
-            if !flag(&config::load(&home), "agents") {
+            let cfg = config::load(&home);
+            plain::keep(&home, &cfg);
+            if !flag(&cfg, "agents") {
                 thread::sleep(OFF_POLL);
                 continue;
             }

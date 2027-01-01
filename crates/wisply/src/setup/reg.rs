@@ -186,17 +186,37 @@ pub fn path_has(path: &str, dir: &Path) -> bool {
     path.split(';').any(|p| p.trim_end_matches('\\').to_lowercase() == want)
 }
 
+/// The PATH with this folder first, or without it.
+fn led(path: &str, dir: &Path, lead: bool) -> String {
+    let first = lead.then(|| dir.display().to_string());
+    let others = path.split(';').filter(|p| !p.is_empty() && !path_has(p, dir)).map(String::from);
+    first.into_iter().chain(others).collect::<Vec<_>>().join(";")
+}
+
+/// Puts this folder first on the PATH of the user. The one of the whole PC still comes before it.
+pub fn lead_path(dir: &Path) -> io::Result<()> {
+    change_path(|cur| Some(led(cur, dir, true))).map(|_| ())
+}
+
+pub fn leave_path(dir: &Path) -> io::Result<()> {
+    change_path(|cur| path_has(cur, dir).then(|| led(cur, dir, false))).map(|_| ())
+}
+
 pub fn add_to_path(exe: &Path) -> io::Result<Option<PathBuf>> {
     let Some(dir) = exe.parent() else { return Ok(None) };
+    let add = |cur: &str| {
+        let parts = cur.split(';').filter(|p| !p.is_empty()).map(String::from);
+        (!path_has(cur, dir)).then(|| parts.chain([dir.display().to_string()]).collect::<Vec<_>>().join(";"))
+    };
+    Ok(change_path(add)?.then(|| dir.to_path_buf()))
+}
+
+/// Writes the PATH of the user anew and tells the running programs, if `to` makes another one out of it.
+fn change_path(to: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
     let key = create("Environment")?;
     let (cur, kind) = get(&key, w!("Path"))?.unwrap_or((String::new(), REG_EXPAND_SZ));
-    if path_has(&cur, dir) {
-        return Ok(None);
-    }
-    let mut parts: Vec<&str> = cur.split(';').filter(|p| !p.is_empty()).collect();
-    let add = dir.display().to_string();
-    parts.push(&add);
-    set(&key, w!("Path"), kind, &parts.join(";"))?;
+    let Some(path) = to(&cur).filter(|path| *path != cur) else { return Ok(false) };
+    set(&key, w!("Path"), kind, &path)?;
     let env = w!("Environment");
     unsafe {
         SendMessageTimeoutW(
@@ -209,7 +229,7 @@ pub fn add_to_path(exe: &Path) -> io::Result<Option<PathBuf>> {
             None,
         )
     };
-    Ok(Some(dir.to_path_buf()))
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -222,6 +242,10 @@ mod tests {
         assert!(path_has(r"C:\Windows;c:\users\X\.wisply\bin\;D:\y", dir));
         assert!(!path_has(r"C:\Windows;C:\Users\x\.wisply\bin2", dir));
         assert_eq!(wide("A"), vec![65, 0, 0, 0]);
+        let (before, lead) = (r"%X%\npm;C:\y", r"C:\Users\x\.wisply\bin;%X%\npm;C:\y");
+        assert_eq!(led(before, dir, true), lead);
+        assert_eq!(led(&format!(r"{before};c:\users\x\.wisply\bin\"), dir, true), lead, "only once, and first");
+        assert_eq!((led(lead, dir, true), led(lead, dir, false)), (lead.to_string(), before.to_string()));
     }
 
     #[test]

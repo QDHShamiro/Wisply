@@ -20,6 +20,8 @@ export type Session = {
   parent: string;
   hidden: boolean;
   background: boolean;
+  /** It runs in a terminal of the user, and Wisply types there what is written here. */
+  reach?: boolean;
   since: number;
   last_line: string;
   tokens: number;
@@ -127,7 +129,7 @@ const AGENT_RECENT_S = 3600;
 export const current = (s: Session, now: number): boolean => s.status === "running" || s.status === "waiting" || s.waits !== "" || now - s.since < (s.agent ? AGENT_RECENT_S : RECENT_S);
 
 /** An agent that Claude started itself, as a row below its session. */
-export const asRow = (a: Helper, of: Session): Session => ({ ...of, ...a, name: a.name || a.kind, helper: true, helpers: [], agent: true, parent: of.id, waits: "", hidden: false, background: false, last_line: "", tokens: 0, context: 0, cost_est: 0, ultracode: false, can: { term: false, window: false, fork: false, ultra: false, under: false } });
+export const asRow = (a: Helper, of: Session): Session => ({ ...of, ...a, name: a.name || a.kind, helper: true, helpers: [], agent: true, parent: of.id, waits: "", hidden: false, background: false, reach: false, last_line: "", tokens: 0, context: 0, cost_est: 0, ultracode: false, can: { term: false, window: false, fork: false, ultra: false, under: false } });
 
 export async function agentsDo(argv: string[], body?: string): Promise<string> {
   const r = await call(["agents", ...argv], body);

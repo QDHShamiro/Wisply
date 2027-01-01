@@ -38,6 +38,8 @@ mod more;
 mod peek;
 #[path = "permit.rs"]
 mod permit;
+#[path = "plain.rs"]
+mod plain;
 #[path = "prewarn.rs"]
 mod prewarn;
 #[path = "progress.rs"]
@@ -138,12 +140,19 @@ fn answer_here(raw: &[String]) -> Option<&'static str> {
 }
 
 fn main() -> ExitCode {
+    let typed = plain::me();
     let raw: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-    if let Some(text) = answer_here(&raw) {
+    if typed.is_none()
+        && let Some(text) = answer_here(&raw)
+    {
         println!("{text}");
         return ExitCode::SUCCESS;
     }
     wisply_proto::pin_home();
+    here::leave_path(typed.as_deref());
+    if let Some(me) = typed {
+        return plain::run(beside(&me));
+    }
     let first = raw.first().map(String::as_str).unwrap_or("");
     if let Some(root) = env::var_os("CLAUDE_PLUGIN_ROOT").map(PathBuf::from) {
         if raw.is_empty() {
@@ -243,6 +252,12 @@ fn settle_hooks(root: &Path) {
     {
         hookform::direct(&hookform::claude_dir(), root, &bin.join(name));
     }
+}
+
+/// The full program for a `claude` in its own folder: in `bin` next to it, or in the one of the home.
+fn beside(me: &Path) -> Option<PathBuf> {
+    let near = me.parent().and_then(Path::parent).map(Path::to_path_buf);
+    near.into_iter().chain([wisply_proto::home()]).map(|home| home.join("bin").join(FULL)).find(|p| p.is_file())
 }
 
 fn full_path() -> Result<PathBuf, String> {

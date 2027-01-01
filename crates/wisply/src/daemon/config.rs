@@ -89,6 +89,7 @@ fn defaults() -> Map<String, Value> {
         ("agents", json!(true)),
         ("archive", json!(true)),
         ("archive_dir", json!("")),
+        ("agents_claude", json!(true)),
         ("agents_direct", json!(true)),
         ("agents_resume", json!(true)),
         ("agents_notify", json!(true)),
@@ -402,6 +403,7 @@ mod tests {
             !changed
                 && all.starts_with(
                     "agents = true
+agents_claude = true
 agents_direct = true
 agents_end_days = 7
 agents_lock = \"\"
@@ -426,7 +428,7 @@ browser = \"auto\""
         assert_eq!(text(&load(&h), "browser"), "auto");
         let fail = |a: &[&str]| command(&h, &args(a)).unwrap_err().text();
         assert!(fail(&["nope"]).starts_with(
-            "err: unknown config key 'nope' -> try: one of: agents, agents_direct, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_switch, agents_work, archive, archive_dir"
+            "err: unknown config key 'nope' -> try: one of: agents, agents_claude, agents_direct, agents_end_days, agents_lock, agents_notify, agents_resume, agents_rotate, agents_rotate_tokens, agents_switch, agents_work, archive, archive_dir"
         ));
         assert_eq!(
             fail(&["focus", "sometimes"]),

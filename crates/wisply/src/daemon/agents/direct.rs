@@ -153,7 +153,7 @@ pub struct Holder {
     pub busy: bool,
     /// It rests, but a command it started still runs.
     pub behind: bool,
-    waits: String,
+    pub waits: String,
     watched: bool,
 }
 

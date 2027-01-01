@@ -688,6 +688,7 @@ export const T = {
     reopen: "Show again",
     hideHelp: "Takes it out of the list. Nothing is deleted.",
     elsewhere: "This session runs in a terminal window of its own. You can read along here and answer there.",
+    typedThere: "This session runs in a terminal. What you write here is typed there.",
     programs: {
       title: "AI programs",
       open: "AI programs",
@@ -979,6 +980,7 @@ export const T = {
     fitted: (light: boolean) => `Shown ${light ? "darker" : "lighter"} here so text stays readable.`,
     labels: {
       agents_notify: "Message when a session is done or asks",
+      agents_claude: "Wisply stands by when you type claude",
       agents_switch: "When a Claude account is at its limit",
       news: "News about AI",
       gemini: "Use Gemini for video, images and learning",
@@ -997,7 +999,8 @@ export const T = {
       vault_inbox: "Vault inbox folder",
     } as Record<string, string>,
     help: {
-      agents_switch: "Also in a terminal, if you start Claude with: wisply claude. Takes the signed-in account with the most room, never the API credits.",
+      agents_claude: "In a new terminal, once you have a second Claude account or a paired phone. Then Claude goes on with another account there too, and the phone can write into it. Off: claude starts without Wisply.",
+      agents_switch: "Also in a terminal. Takes the signed-in account with the most room, never the API credits.",
       setup_check: "While you are away. Safe things are repaired at once, for the rest Wisply asks on the page Start.",
       agents_notify: "Comes from Windows, also with this window closed. A click opens the session. Quiet while you look at it or play.",
       news: "Reads the news pages of Anthropic, OpenAI and Google while this window is open. Gemini puts them into German.",

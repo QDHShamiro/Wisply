@@ -43,6 +43,7 @@
 - Broken or offline: `wisply doctor --fix`. `wisply selftest` checks browser, desktop, chat and sessions.
 
 ## A new Claude Code session (only when the user asks)
+- Plain `claude` in a terminal: Wisply waits beside it once there is a second Claude account or a paired phone (other account at the limit, writing from the phone; `wisply config agents_claude off`).
 - `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), then pastes the task. `--bg`: in the background.
 - Typed in a terminal it starts there and at the limit goes on with another account (`--account <id>`, `wisply config agents_switch auto|ask|off`).
 - `wisply rc` opens this PC's Remote Control session (home folder, `rc_name`; at sign-in: `rc_start on`). For this chat: `/remote-control`.

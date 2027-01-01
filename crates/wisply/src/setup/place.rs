@@ -240,6 +240,14 @@ pub fn clear(path: &Path) -> bool {
     (1..=ASIDE).map(|n| aside(path, n)).any(|spot| !spot.exists() && fs::rename(path, &spot).is_ok())
 }
 
+/// Removes a program that `replace` put there, and what that left beside it. One that still runs goes the next time.
+pub fn drop_program(path: &Path) {
+    let old = path.with_extension("old");
+    sweep(&old);
+    let _ = fs::remove_file(&old);
+    clear(path);
+}
+
 pub fn host_json(home: &Path) -> PathBuf {
     home.join(format!("{HOST_NAME}.json"))
 }
@@ -318,7 +326,7 @@ pub fn unregister() {
 }
 
 #[cfg(windows)]
-pub use super::reg::{add_to_path, register, unregister};
+pub use super::reg::{add_to_path, lead_path, leave_path, register, unregister};
 
 #[cfg(not(windows))]
 pub fn add_to_path(exe: &Path) -> io::Result<Option<PathBuf>> {
@@ -336,9 +344,88 @@ pub fn add_to_path(exe: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(link))
 }
 
+/// Behind the line that puts a folder first on the PATH in the start file of a shell.
+#[cfg(not(windows))]
+const MARK: &str = "# Wisply: plain claude, `wisply config agents_claude off` takes this away";
+
+/// The start files that a shell of this user reads, and whether one may be made.
+#[cfg(not(windows))]
+fn shell_files(home: &Path) -> Vec<(PathBuf, bool)> {
+    let zsh = std::env::var("SHELL").is_ok_and(|s| s.ends_with("/zsh"));
+    let fish = home.join(".config").join("fish");
+    let own = (fish.join("conf.d").join("wisply.fish"), fish.is_dir());
+    vec![(home.join(".zshrc"), zsh), (home.join(".bashrc"), false), (home.join(".bash_profile"), false), own]
+}
+
+#[cfg(not(windows))]
+fn lead_in(home: &Path, dir: &Path) -> io::Result<()> {
+    use std::io::Write;
+    let quoted = format!("'{}'", dir.display().to_string().replace('\'', r"'\''"));
+    for (file, make) in shell_files(home) {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        if text.contains(MARK) || !(make || file.is_file()) {
+            continue;
+        }
+        let line = match file.extension() {
+            Some(_) => format!("set -gx PATH {quoted} $PATH {MARK}\n"),
+            None => format!("export PATH={quoted}:\"$PATH\" {MARK}\n"),
+        };
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let gap = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+        fs::OpenOptions::new().create(true).append(true).open(&file)?.write_all(format!("{gap}{line}").as_bytes())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn leave_in(home: &Path) -> io::Result<()> {
+    for (file, _) in shell_files(home) {
+        let Ok(text) = fs::read_to_string(&file) else { continue };
+        if text.contains(MARK) {
+            // Written in place: such a file is often a link into a folder with all settings of the user.
+            let kept: String = text.split_inclusive('\n').filter(|l| !l.contains(MARK)).collect();
+            fs::write(&file, kept)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts this folder first on the PATH in new terminals.
+#[cfg(not(windows))]
+pub fn lead_path(dir: &Path) -> io::Result<()> {
+    lead_in(&std::env::home_dir().ok_or(io::ErrorKind::NotFound)?, dir)
+}
+
+#[cfg(not(windows))]
+pub fn leave_path(_: &Path) -> io::Result<()> {
+    leave_in(&std::env::home_dir().ok_or(io::ErrorKind::NotFound)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_shells_get_one_line_and_lose_only_that_one() {
+        let home = std::env::temp_dir().join(format!("wisply-shells-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join(".config/fish")).unwrap();
+        fs::write(home.join(".bashrc"), "alias x=y").unwrap();
+        let dir = Path::new("/home/it's/.wisply/claude");
+        lead_in(&home, dir).unwrap();
+        lead_in(&home, dir).unwrap();
+        let read = |name: &str| fs::read_to_string(home.join(name)).unwrap();
+        let line = format!("export PATH='/home/it'\\''s/.wisply/claude':\"$PATH\" {MARK}\n");
+        assert_eq!(read(".bashrc"), format!("alias x=y\n{line}"));
+        assert!(read(".config/fish/conf.d/wisply.fish").starts_with("set -gx PATH '/home/it"));
+        assert!(!home.join(".bash_profile").exists(), "a new one would hide .profile");
+        leave_in(&home).unwrap();
+        assert_eq!((read(".bashrc").as_str(), read(".config/fish/conf.d/wisply.fish").as_str()), ("alias x=y\n", ""));
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn the_extension_id_comes_from_the_manifest_key_like_chrome() {

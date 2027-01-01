@@ -23,6 +23,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#the-window">The window</a> ·
+  <a href="#wisply-remote">Remote</a> ·
   <a href="#the-numbers">Numbers</a> ·
   <a href="#read-more">Read more</a> ·
   <a href="#safety">Safety</a>
@@ -141,7 +142,7 @@ Windsurf, Antigravity) get Wisply from the same line. By hand, or as a plugin fr
 | **Long output** | Logs, searches and JSON reach the model as the lines that matter. The full text stays on disk. |
 | **Video and research** | Watches a video with its speech and scenes, and answers a question from several web pages with links. |
 | **Your AI sessions** | On Windows [one window](#the-window) for your sessions with Claude, Codex and other AI programs, as a chat. |
-| **From the couch** | Your phone shows Claude's questions, takes a spoken task, sends files and controls the PC. |
+| **From the couch** | [Wisply Remote](#wisply-remote): your AI sessions live on the phone, with Claude's questions, spoken tasks, files and the screen of the PC. |
 | **3D models** | A few lines of text become a finished model for a game engine or a 3D printer, from a mug to a furnished house, with moving parts and short films. More: [docs/forge.md](docs/forge.md). |
 | **While you play** | Slows other programs down while a game runs, and lets them go again after it. |
 
@@ -168,6 +169,27 @@ new AI models. On Windows it also runs your AI sessions:
   question.
 
 More: [sessions in the window](docs/phone.md#sessions-in-the-window), [notes and graph](docs/memory.md).
+
+## Wisply Remote
+
+Your AI sessions on the phone. They go on running on your PC, and both show the same.
+
+```
+wisply remote
+```
+
+Scan the code it shows with the camera of the phone. The first time that pairs the phone, then your session opens in the
+browser. There is no app to install and no account.
+
+- **Read along and write**, also while the AI works. Stop it, send a picture, or say the task instead of typing it.
+- **Answer** questions and permissions, with the exact command or change in front of you.
+- **Start** a new session in one of your projects, with the model, effort and mode you want.
+- **Plain `claude` in a terminal** is in the list too. On Windows you can write into it from the phone.
+- **The PC itself**: screen, files, volume, lock.
+
+The phone needs a way to the PC: Tailscale on both, or your own relay. Only a phone you paired gets in, the code works
+once for 10 minutes, and `wisply mobile revoke <name>` takes a phone out again. More:
+[Remote](docs/phone.md#remote), [Claude in a terminal](docs/claude-code.md#claude-in-a-terminal).
 
 ## What it replaces
 

@@ -160,7 +160,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::{list, runs_under, starter};
+pub use sys::{Proc, list, runs_under, starter};
 
 #[cfg(target_os = "linux")]
 pub fn starter() -> String {
