@@ -33,7 +33,8 @@ jobs:
         # The Mac is an Intel one: GitHub had no Apple chip for hours, and Intel builds the release too.
         os: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["windows-latest", "macos-26-intel", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    # The Intel Mac needs 42 minutes with a warm cache and over 50 after a change of Cargo.lock.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
