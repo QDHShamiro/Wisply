@@ -7,6 +7,8 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.5.2] - 2027-01-01
+
 ### Fixed
 - A browser window with hundreds of saved tab groups took over 7 seconds to read (`wisply snap w3`) and then showed no
   controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
