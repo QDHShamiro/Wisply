@@ -21,7 +21,7 @@ use super::model::Row;
 use super::setup::{self, Want};
 use super::source::hash_of;
 use super::transcript::{claude_home, path_of};
-use super::{ais, menu};
+use super::{ais, menu, seat};
 use crate::call::text::random_hex;
 use crate::codemode::shell::kill_tree;
 use crate::credits::purse;
@@ -44,7 +44,8 @@ const STOP_WAIT: Duration = Duration::from_millis(1500);
 const STOP_LOOK: Duration = Duration::from_millis(25);
 #[cfg_attr(not(windows), allow(dead_code))]
 const IN_TERMINAL: &str = "Claude still works: the terminal opens once it is done or stopped";
-const IN_WINDOW: &str = "this session is open in a terminal window: write there, or close it";
+const NO_CREDITS: &str = "The credits do not pay for Claude Code in a terminal, only for the chat here.";
+pub const IN_WINDOW: &str = "this session is open in a terminal window: write there, or close it";
 
 static LINES: LazyLock<Mutex<HashMap<String, Arc<Line>>>> = LazyLock::new(Mutex::default);
 
@@ -142,16 +143,21 @@ fn line(id: &str) -> Arc<Line> {
 }
 
 /// A running Claude process with a talk open, as Claude Code writes it down.
-struct Holder {
-    sid: String,
-    pid: u32,
+#[derive(Default)]
+pub struct Holder {
+    pub sid: String,
+    pub pid: u32,
+    pub name: String,
+    pub dir: String,
     background: bool,
-    busy: bool,
-    waits: String,
+    pub busy: bool,
+    /// It rests, but a command it started still runs.
+    pub behind: bool,
+    pub waits: String,
     watched: bool,
 }
 
-fn holders() -> Vec<Holder> {
+pub fn holders() -> Vec<Holder> {
     let files = fs::read_dir(claude_home().join("sessions")).into_iter().flatten().flatten();
     let read = files.filter_map(|f| serde_json::from_str::<Value>(&fs::read_to_string(f.path()).ok()?).ok());
     read.filter_map(|v| {
@@ -165,7 +171,10 @@ fn holders() -> Vec<Holder> {
             sid: v["sessionId"].as_str()?.to_string(),
             pid,
             background: v["kind"] == "bg",
+            name: v["name"].as_str().unwrap_or("").to_string(),
+            dir: v["cwd"].as_str().unwrap_or("").to_string(),
             busy: v["status"] == "busy",
+            behind: v["status"] == "shell",
             waits: v["waitingFor"].as_str().unwrap_or("").to_string(),
             watched: v["unwatched"] != true,
         })
@@ -214,6 +223,20 @@ fn flags(k: &Known, talked: bool) -> Vec<String> {
     }
     flags.extend(k.more.iter().map(String::as_str));
     flags.into_iter().map(String::from).collect()
+}
+
+/// The flags of a new session in a terminal.
+pub fn start_flags(want: &Want, name: &str) -> Vec<String> {
+    let new = Known {
+        sid: uuid(),
+        name: label(name, NAME_MAX),
+        model: want.model.to_string(),
+        effort: want.effort.to_string(),
+        mode: want.mode.to_string(),
+        ultra: want.ultra == "on",
+        ..Known::default()
+    };
+    flags(&new, false)
 }
 
 /// Waits until nothing else has the talk open, then says how to start the process for it. A background session that
@@ -288,6 +311,7 @@ pub fn fork(row: &Row) -> String {
     add(Known {
         sid: uuid(),
         account: known(&row.id).map(|k| k.account).unwrap_or_default(),
+        moved: known(&row.id).is_some_and(|k| k.moved),
         more: known(&row.id).map_or_else(|| setup::other_flags(&row.id), |k| k.more),
         from: row.sid.clone(),
         name: label(&name, NAME_MAX),
@@ -574,7 +598,7 @@ pub fn account(id: &str, to: &str) -> Result<(), Fail> {
     }
     ai.ready()?;
     hand_over(id, &k, "Claude still works: change the account once it is done or stopped")?;
-    change(id, |k| k.account = ai.account().to_string());
+    change(id, |k| (k.account, k.moved) = (ai.account().to_string(), true));
     Ok(())
 }
 
@@ -607,7 +631,7 @@ fn hand_over(id: &str, k: &Known, busy: &str) -> Result<(), Fail> {
 pub fn to_terminal(id: &str) -> Option<Result<(Vec<String>, ais::Ai), Fail>> {
     let k = known(id).filter(|k| k.ai.is_empty() && !k.account.is_empty())?;
     if k.account == ais::CREDITS {
-        return Some(Err(Fail::new("The credits do not pay for Claude Code in a terminal, only for the chat here.")));
+        return Some(Err(Fail::new(NO_CREDITS)));
     }
     let ready = || {
         let ai = ais::of_session(&k)?;
@@ -616,6 +640,21 @@ pub fn to_terminal(id: &str) -> Option<Result<(Vec<String>, ais::Ai), Fail>> {
         Ok((flags(&k, talked(&k.sid)), ai))
     };
     Some(ready())
+}
+
+/// Gives a resting session to a terminal window of the user: the flags Claude starts with there, and its account.
+pub fn to_window(id: &str) -> Result<(Vec<String>, String, Known), Fail> {
+    let k = get(id)?;
+    only_claude(&k.ai)?;
+    if k.account == ais::CREDITS {
+        return Err(Fail::new(NO_CREDITS));
+    }
+    if in_window(&k) {
+        return Err(Fail::new(IN_WINDOW));
+    }
+    let ai = ais::of_session(&k)?;
+    hand_over(id, &k, IN_TERMINAL)?;
+    Ok((flags(&k, talked(&k.sid)), ai.id, k))
 }
 
 /// Moves a resting session to a background one of Claude Code, which has a terminal: its id there.
@@ -653,6 +692,7 @@ pub fn to_background(id: &str) -> Result<String, Fail> {
 pub fn merge(list: Value) -> Value {
     let known = book(|b| b.clone());
     let Value::Array(mut rows) = list else { return list };
+    seat::mark(&wisply_proto::home(), &mut rows);
     if known.is_empty() {
         return Value::Array(rows);
     }
@@ -756,8 +796,7 @@ mod tests {
             (v["state"].as_str(), v["kind"].as_str(), v["startedAt"].as_i64()),
             (Some("done"), Some("background"), Some(5000))
         );
-        let window =
-            Holder { sid: "s1".into(), pid: 9, background: false, busy: true, waits: String::new(), watched: false };
+        let window = Holder { sid: "s1".into(), pid: 9, busy: true, ..Holder::default() };
         let v = row("a1", &k, None, Some(&window));
         assert!(v["kind"] == "interactive" && v["state"] == "working");
     }

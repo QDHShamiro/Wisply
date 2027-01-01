@@ -498,6 +498,7 @@ fn row(ai: &Ai, fresh: bool, dirs: &[PathBuf], set: &Set) -> Value {
         "can": {
             "install": !ai.install.is_empty(), "login": !ai.login.is_empty(), "update": !ai.update.is_empty(),
             "account": !ai.own && account::env(&ai.of, Path::new("")).is_some(),
+            "window": cfg!(windows) && ai.speaks == Speaks::Claude && ai.id != CREDITS,
         },
         "where": ai.site,
         "credit": if ai.id == CREDITS { purse::json(&wisply_proto::home()) } else { Value::Null },
@@ -783,7 +784,10 @@ mod tests {
         let v = well(&["add", "Mine", "--name=My AI", &format!("--exe={exe}"), "--args=acp \"two words\""]);
         let mine = of(&v, "mine").unwrap();
         assert!(mine["own"] == true && mine["state"] == "unknown" && mine["name"] == "My AI", "{mine}");
-        assert_eq!(mine["can"], json!({"install": false, "login": false, "update": false, "account": false}));
+        assert_eq!(
+            mine["can"],
+            json!({"install": false, "login": false, "update": false, "account": false, "window": false})
+        );
         assert_eq!(
             (get("mine").unwrap().args, name("mine")),
             (words("acp two_words").iter().map(|w| w.replace('_', " ")).collect(), "My AI".into())

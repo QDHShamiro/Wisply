@@ -29,7 +29,7 @@
 | **3D** | `forge build x.forge -o x.fbx --png x.png` · `forge patch x.forge --with new.forge` · `forge prove x.forge --load "seat 90kg"` · `forge find <words>` · `forge check` · `forge info` · `forge mats` · `forge grammar` · skill `wisply:forge` · MCP tool `forge` |
 | **Jobs** | `job "<task>" --check "<command>"` · `--edit dir` · `--bg` · `job wait j7` · `job list` · `job stats` |
 | **Headless** | `headless start` · `headless stop` · `headless status` · `headless install` |
-| **Updates** | `update` · `update --check` · `update --rollback` · `config update auto\|notify\|off` |
+| **Updates** | `update` · `update --check` · `update 7.5.0` (that version) · `update --rollback` · `config update auto\|notify\|off` |
 | **Improve** | `think start "name" src/` · `think scan` · `think fix` · `think report` |
 | **API credit** | `credits` (what is left, plan percent) · `credits key [claude\|openai\|gemini\|groq\|openrouter] --clipboard` · `credits budget openai 20` · `credits on [provider]` · `credits off [provider]` · `credits spent 12.50` · `credits price openai 2 10` |
 | **Status line** | `statusline on` · `statusline off` · `statusline set tokens off` · `statusline preview` · `progress 3/8 "what you are doing"` · `progress show` · `progress stats` · `statusline set german on` |
@@ -57,7 +57,7 @@
 | Start | `launch spotify` · `launch "spotify:search:SOS"` · `launch calc` · `close w4` · `close "app:Rechner"` |
 | Look | `windows` · `snap app:spotify` · `snap w2` · `read w2` (OCR) · `shot w2` (even when covered) · `shot screen --seconds 10` |
 | Act | `click d5` · `click "Save"` · `click o3` (OCR text) · `type "Search" text` · `type focused text` · `press ctrl+s` · `clip get\|set` |
-| Claude | `claude "task" --yes` (new terminal tab with Claude and Remote Control) · `--dir E:/proj` · `--no-remote` |
+| Claude | `claude [flags of Claude Code]` (right in this terminal, goes on with another account at the limit) · `claude --account work` · `claude "task" --yes --tab` (new terminal tab with Claude and Remote Control) · `--dir E:/proj` · `--no-remote` |
 
 **Android phone** (USB debugging on, then `wisply phone setup`)
 

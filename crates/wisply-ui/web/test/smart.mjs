@@ -26,9 +26,12 @@ const week = (day) => ({ week: day, score: 100 });
 assert.deepEqual(m.ends({ weeks: [week("2026-12-07"), week("2026-12-14"), week("2026-12-21")] }).map((w) => w.week), ["2026-12-07", "2026-12-21"]);
 assert.deepEqual(m.ends({ weeks: [week("2026-12-07")] }).map((w) => w.week), ["2026-12-07", "2026-12-07"]);
 
-const run = (at, tasks, ok) => ({ at, model: "haiku", with: tasks.map((task) => ({ ...row(ok, 10, 2), task })), without: tasks.map((task) => ({ ...row(true, 20, 1), task })) });
+const run = (at, tasks, ok, version = "7.5.2") => ({ at, version, model: "haiku", with: tasks.map((task) => ({ ...row(ok, 10, 2), task })), without: tasks.map((task) => ({ ...row(true, 20, 1), task })) });
 const runs = [run(1, ["log"], true), run(2, ["log", "bug"], true), run(3, ["log", "bug"], false)];
 assert.deepEqual(m.alike(runs).map((r) => r.at), [2, 3]);
+assert.deepEqual(m.alike([run(1, ["log"], true, "7.5.1"), run(2, ["log"], true), run(3, ["log"], true)]).map((r) => r.at), [2, 3]);
+const untold = [run(1, ["log"], true), run(2, ["log"], true)].map(({ version, ...rest }) => rest);
+assert.deepEqual(m.alike(untold).map((r) => r.at), [2]);
 assert.deepEqual(m.alike([]), []);
 assert.deepEqual(m.perTask(m.alike(runs)), ["log", "bug"].map((task) => ({ task, times: 2, with: { solved: 1, tokens: 20, ms: 4 }, without: { solved: 2, tokens: 40, ms: 2 } })));
 assert.deepEqual(m.perTask([]), []);

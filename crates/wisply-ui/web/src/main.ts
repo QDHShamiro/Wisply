@@ -52,7 +52,7 @@ const links = (): [string, string, string][] => PAGES.filter((n) => entryOf(n) =
 const nav = h("nav", { id: "nav" });
 const marker = h("i", { class: "nav-mark", "aria-hidden": "true", hidden: true });
 const badges = new Map<string, HTMLElement>();
-const version = h("span", { class: "nav-version" });
+const version = h("button", { type: "button", class: "nav-version", title: T.changelog.all, onclick: () => (location.hash = "#/changelog") });
 const renew = h("div", { class: "nav-renew", hidden: true });
 let last: Side | null = null;
 function drawNav(): void {

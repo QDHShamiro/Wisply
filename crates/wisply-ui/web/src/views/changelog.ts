@@ -3,7 +3,7 @@ import { h, mount } from "../dom";
 import { heading } from "../guide";
 import { render } from "../md";
 import { T } from "../text";
-import { type Changelog, isNew, newerThan, type Release, releasesOf } from "./changelog-data";
+import { canGet, type Changelog, isNew, later, moved, newerThan, type Release, releasesOf } from "./changelog-data";
 import { brief, partsOf, POINTS } from "./changelog-logic";
 
 const SEEN = "wisply.changelog";
@@ -26,7 +26,58 @@ export function reopen(label: string): HTMLButtonElement {
   return button;
 }
 
+const ASK_MS = 2000;
+/** An update that is not through by then has failed. */
+const GIVE_UP_MS = 240_000;
+/** Only one change at a time, whatever is pressed. */
+let changing = false;
+
+/** Changes the version and waits until the new daemon answers. Says what went wrong, or nothing. */
+async function change(argv: string[], to: string, say: (text: string) => void): Promise<string> {
+  const since = Math.floor(Date.now() / 1000);
+  say(C.loading(to));
+  const r = await call(argv);
+  if (r.code !== 0) return r.out.replace(/^err: /, "");
+  say(C.installing(to));
+  for (const end = Date.now() + GIVE_UP_MS; Date.now() < end; await new Promise((ok) => window.setTimeout(ok, ASK_MS))) {
+    const d = await board<Changelog>("changelog").catch(() => null);
+    const now = moved(d, to, since);
+    if (now === "done") return "";
+    if (now === "failed") return C.failed(to, d?.last?.why ?? "");
+  }
+  return C.silent(to);
+}
+
+/** A button that changes the version. Before an older one it asks once more. */
+function mover(label: string, argv: string[], to: string, older: boolean, strong = false): HTMLElement {
+  const box = h("div", { class: "ver-move" });
+  const line = h("p", { class: "faint", role: "status" });
+  const go = async () => {
+    if (changing) return;
+    changing = true;
+    mount(box, line);
+    const wrong = await change(argv, to, (text) => (line.textContent = text)).catch((e: Error) => e.message);
+    changing = false;
+    if (!wrong) return void window.dispatchEvent(new Event("version"));
+    mount(box, start, h("p", { class: "error" }, wrong));
+  };
+  const ask = () => mount(box, h("p", {}, C.sure(to)), h("button", { type: "button", class: "primary", onclick: () => void go() }, C.yes(to)), h("button", { type: "button", onclick: () => mount(box, start) }, C.no));
+  const start = h("button", { type: "button", class: strong ? "primary" : "", onclick: () => (older ? ask() : void go()) }, label);
+  mount(box, start);
+  return box;
+}
+
+function movers(d: Changelog): HTMLElement[] {
+  if (!window.wisply) return [];
+  const next = d.latest ?? d.next;
+  return [
+    ...(next ? [mover(C.update(next), ["update"], next, false, true)] : []),
+    ...(d.back ? [mover(C.back(d.back), ["update", "--rollback"], d.back, true)] : []),
+  ];
+}
+
 function ahead(d: Changelog): string {
+  if (d.held) return C.held;
   if (d.last && !d.last.ok && d.next === d.last.to) return C.failed(d.last.to, d.last.why);
   if (d.next) return d.mode === "notify" ? C.byHand(d.next) : d.ready ? C.ready(d.next) : C.found(d.next);
   if (d.mode === "off") return C.off;
@@ -36,8 +87,8 @@ function ahead(d: Changelog): string {
 function state(d: Changelog): HTMLElement {
   const now = newerThan(window.wisply, d.version);
   if (now) return h("div", { class: "log-state" }, h("p", {}, C.old(now, window.wisply ?? "")), reopen(C.reopen));
-  const came = d.from && d.last ? C.came(d.from, dayOf(new Date(d.last.at * 1000))) : "";
-  return h("div", { class: "log-state" }, h("p", {}, h("b", {}, C.have(d.version)), " ", [came, ahead(d)].filter(Boolean).join(" ")));
+  const came = d.from && d.last ? (later(d.from, d.version) ? C.went : C.came)(d.from, dayOf(new Date(d.last.at * 1000))) : "";
+  return h("div", { class: "log-state" }, h("p", {}, h("b", {}, C.have(d.version)), " ", [came, ahead(d)].filter(Boolean).join(" ")), ...movers(d));
 }
 
 /** News is about the AI makers and about Wisply, each on its own page. */
@@ -87,16 +138,21 @@ function short(r: Release): HTMLElement[] {
   return [...(r.film ? [film(r)] : []), ...rows, full];
 }
 
+/** What a closed version is about, in one line. */
+const gist = (r: Release) => brief(partsOf(r.body)[0]?.items[0] ?? "").map((b) => b.text).join("");
+
 function entry(r: Release, d: Changelog, fresh: boolean): HTMLElement {
   const mine = r.version === d.version;
   const body = h("div", { class: "ver" });
   const fill = () => {
-    if (box.open && !body.hasChildNodes()) mount(body, ...short(r));
+    if (!box.open || body.hasChildNodes()) return;
+    const get = canGet(r, d, window.wisply) ? mover(C.get(r.version), ["update", r.version], r.version, later(d.version, r.version)) : null;
+    mount(body, ...short(r), ...(get ? [get] : []));
   };
   const box: HTMLDetailsElement = h(
     "details",
     { open: mine, ontoggle: fill },
-    h("summary", {}, h("h2", {}, r.version), mine ? h("em", {}, fresh ? C.fresh : C.yours) : null, h("time", { datetime: r.date || undefined }, r.date ? dayOf(new Date(`${r.date}T12:00`)) : "")),
+    h("summary", {}, h("h2", {}, r.version), mine ? h("em", {}, fresh ? C.fresh : C.yours) : null, h("span", { class: "ver-gist" }, gist(r)), r.film ? h("em", { class: "ver-film" }, C.hasFilm) : null, h("time", { datetime: r.date || undefined }, r.date ? dayOf(new Date(`${r.date}T12:00`)) : "")),
     body,
   );
   fill();
@@ -104,6 +160,7 @@ function entry(r: Release, d: Changelog, fresh: boolean): HTMLElement {
 }
 
 export async function changelog(view: HTMLElement): Promise<void> {
+  window.addEventListener("version", () => view.querySelector(".log") && void changelog(view), { once: true });
   const d = await board<Changelog>("changelog").catch(() => null);
   if (!d) {
     mount(view, h("div", { class: "page" }, heading("changelog"), newsTabs("wisply"), h("div", { class: "error" }, C.broken)));

@@ -23,6 +23,7 @@ mod menu;
 mod model;
 mod net;
 mod permit;
+mod plain;
 mod plan;
 pub(crate) mod price;
 mod prompt;
@@ -36,6 +37,7 @@ mod remote;
 mod rotate;
 #[cfg(windows)]
 mod screen;
+pub(crate) mod seat;
 mod secret;
 mod server;
 #[cfg_attr(not(windows), allow(dead_code))]

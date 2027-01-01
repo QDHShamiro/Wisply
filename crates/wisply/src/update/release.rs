@@ -10,6 +10,8 @@ use crate::setup::place::exe_name;
 
 pub const REPO: &str = "QDHShamiro/Wisply";
 const SUMS: &str = "SHA256SUMS.txt";
+/// Older ones have no archive with every program, and none that gets back by itself.
+const OLDEST: (u64, u64, u64) = (5, 0, 0);
 
 pub struct Release {
     pub version: String,
@@ -34,6 +36,23 @@ pub fn latest() -> Result<Release, String> {
         let list = net::text(&format!("https://github.com/{REPO}/releases/latest/download/{SUMS}"));
         list.ok().and_then(|sums| listed(&sums)).ok_or(why)
     })
+}
+
+/// One version by its number, older ones too.
+pub fn named(version: &str) -> Result<Release, String> {
+    let found = parse(version).ok_or_else(|| format!("'{version}' is no version"))?;
+    let (a, b, c) = found;
+    if found < OLDEST {
+        return Err(format!(
+            "wisply {a}.{b}.{c} is too old to switch to, the oldest is {}.{}.{}",
+            OLDEST.0, OLDEST.1, OLDEST.2
+        ));
+    }
+    let list = net::text(&format!("https://github.com/{REPO}/releases/download/v{a}.{b}.{c}/{SUMS}"));
+    let sums = list.map_err(|why| format!("no download of wisply {a}.{b}.{c} ({why})"))?;
+    listed(&sums)
+        .filter(|r| parse(&r.version) == Some(found))
+        .ok_or_else(|| format!("the release {a}.{b}.{c} has no files for this"))
 }
 
 fn listed(sums: &str) -> Option<Release> {
@@ -147,6 +166,12 @@ mod tests {
         for odd in ["v3.1", "v3.1.0-rc1", "nightly", "3.1.0.1", "3.x.0"] {
             assert_eq!(parse(odd), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn only_a_version_that_can_come_back_is_fetched() {
+        assert!(named("nightly").err().unwrap().contains("is no version"));
+        assert!(named("v4.7.0").err().unwrap().contains("too old to switch to, the oldest is 5.0.0"));
     }
 
     #[test]

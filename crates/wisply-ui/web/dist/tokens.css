@@ -39,6 +39,9 @@
 .twin-plot .plot { height: 150px; }
 
 .ver { padding-bottom: 14px; }
+.ver-move { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ver-move p { flex: 1 1 100%; margin: 0; font-size: 13.5px; line-height: 1.5; }
+.ver > .ver-move { margin-top: 12px; }
 .film { max-width: 640px; margin: 2px 0 14px; }
 .film :is(button, video) { display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #000; }
 .film button { position: relative; cursor: pointer; }

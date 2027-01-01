@@ -8,14 +8,19 @@ use serde_json::{Map, Value, json};
 use super::ais::{self, Ai};
 use super::limit::Guard;
 use super::model::{Row, Status};
+use super::seat;
 use super::usage;
 
 /// `ask` offers it, `auto` goes on by itself, `off` waits for the reset.
 pub const MODES: [&str; 3] = ["ask", "auto", "off"];
 const KEY: &str = "agents_switch";
+/// What it is as long as the user has said nothing.
+const AUTO: &str = MODES[1];
 const CLAUDE: &str = "claude";
 /// An account this full is not worth the change.
 const FULL: f64 = 95.0;
+/// Nothing is left of such an account.
+const GONE: f64 = 100.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
@@ -33,6 +38,9 @@ impl Offer {
 
 pub fn mode(cfg: &Map<String, Value>) -> &'static str {
     let set = cfg.get(KEY).and_then(Value::as_str).unwrap_or("");
+    if set.is_empty() {
+        return AUTO;
+    }
     MODES.into_iter().find(|m| *m == set).unwrap_or(MODES[0])
 }
 
@@ -49,14 +57,21 @@ fn used(plan: &Value, model: &str) -> Option<f64> {
 }
 
 /// The account with the most room out of `ready`: never the one it has, one at its limit, or the paid credits.
-fn best(row: &Row, ready: &[Ai], plans: &Value, full: &BTreeMap<String, i64>, now: i64) -> Option<Offer> {
+fn best(
+    account: &str,
+    model: &str,
+    ready: &[Ai],
+    plans: &Value,
+    full: &BTreeMap<String, i64>,
+    now: i64,
+) -> Option<Offer> {
     let fits = |ai: &&Ai| {
         let at_limit = full.get(ai.account()).is_some_and(|until| *until > now);
-        ai.of == CLAUDE && ai.id != ais::CREDITS && ai.account() != row.account && !at_limit
+        ai.of == CLAUDE && ai.id != ais::CREDITS && ai.account() != account && !at_limit
     };
     let offer = |ai: &Ai| {
         let plan = plans.as_array().into_iter().flatten().find(|p| p["ai"] == ai.id.as_str());
-        Offer { id: ai.id.clone(), name: ai.name.clone(), used: plan.and_then(|p| used(p, &row.model)) }
+        Offer { id: ai.id.clone(), name: ai.name.clone(), used: plan.and_then(|p| used(p, model)) }
     };
     let room = ready.iter().filter(fits).map(offer).filter(|o| o.used.is_none_or(|u| u < FULL));
     // One nobody knows about comes last.
@@ -66,7 +81,6 @@ fn best(row: &Row, ready: &[Ai], plans: &Value, full: &BTreeMap<String, i64>, no
 /// If a session stopped at the limit of the account it still has. After a change the old message stays until the next one.
 fn stands(row: &Row, full: &BTreeMap<String, i64>, now: i64) -> bool {
     row.status == Status::Limit
-        && row.background
         && row.ai.is_empty()
         && row.account != ais::CREDITS
         && full.get(&row.account).is_some_and(|until| *until > now)
@@ -74,14 +88,27 @@ fn stands(row: &Row, full: &BTreeMap<String, i64>, now: i64) -> bool {
 
 /// Where this session could go on now.
 pub fn offer(home: &Path, row: &Row, guard: &Guard, now: i64) -> Option<Offer> {
-    if !stands(row, &guard.full, now) {
+    if !stands(row, &guard.full, now) || !(row.background || seat::sits(home, &row.sid)) {
         return None;
     }
+    room(home, &row.account, &row.model, guard, now)
+}
+
+fn room(home: &Path, account: &str, model: &str, guard: &Guard, now: i64) -> Option<Offer> {
     let claude = |ai: &Ai| ai.of == CLAUDE && ai.id != ais::CREDITS;
     let ready: Vec<Ai> =
         ais::all().into_iter().filter(|ai| claude(ai) && ais::state(ai, false)["state"] == "ready").collect();
     let ids: Vec<&str> = ready.iter().map(|ai| ai.id.as_str()).collect();
-    best(row, &ready, &usage::plans(home, &ids.join(","), false), &guard.full, now)
+    best(account, model, &ready, &usage::plans(home, &ids.join(","), false), &guard.full, now)
+}
+
+/// The account for a new session when nothing is left of this one. One nobody knows about is no better.
+pub fn instead(home: &Path, account: &str, guard: &Guard, now: i64) -> Option<Offer> {
+    let id = if account.is_empty() { CLAUDE } else { account };
+    let plan = |plans: &Value| plans.as_array().into_iter().flatten().find(|p| p["ai"] == id).and_then(|p| used(p, ""));
+    let empty = guard.full.get(account).is_some_and(|until| *until > now)
+        || plan(&usage::plans(home, id, false)).is_some_and(|u| u >= GONE);
+    if empty { room(home, account, "", guard, now).filter(|o| o.used.is_some()) } else { None }
 }
 
 /// Puts the offers into the list for the window.
@@ -136,7 +163,7 @@ mod tests {
             ai("codex", "codex"),
         ];
         let full = full.iter().map(|(id, at)| ((*id).to_string(), *at)).collect();
-        best(row, &ready, plans, &full, 100).map(|o| o.id)
+        best(&row.account, &row.model, &ready, plans, &full, 100).map(|o| o.id)
     }
 
     #[test]
@@ -173,8 +200,9 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_word_asks() {
+    fn it_changes_by_itself_and_an_unknown_word_asks() {
         let cfg = |v: &str| Map::from_iter([(KEY.to_string(), json!(v))]);
-        assert_eq!((mode(&Map::new()), mode(&cfg("auto")), mode(&cfg("x"))), ("ask", "auto", "ask"));
+        assert_eq!((mode(&Map::new()), mode(&cfg("auto")), mode(&cfg("x"))), ("auto", "auto", "ask"));
+        assert_eq!((mode(&cfg("")), mode(&cfg("off"))), ("auto", "off"));
     }
 }

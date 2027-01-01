@@ -39,11 +39,12 @@
 ## Trouble
 - A hint says an update is ready: ask the user once; on yes `wisply update --restart <session id from the hint>` as the last step.
 - `err: no browser with the Wisply extension is connected`: `wisply setup` (it opens the extensions page and loads the extension by itself).
-- Something hangs: `wisply stop`; the next call starts it again.
+- Something hangs: `wisply stop`; the next call starts it.
 - Broken or offline: `wisply doctor --fix`. `wisply selftest` checks browser, desktop, chat and sessions.
 
 ## A new Claude Code session (only when the user asks)
-- `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), waits until it is ready, pastes the task. `--bg` runs it in the background.
+- Plain `claude` in a terminal goes on with another account at the limit, and the phone can write to it (`claude --account <id>`, `wisply config agents_switch auto|ask|off`, `agents_claude off`).
+- `wisply claude "the task" --yes` opens a Windows Terminal tab with Claude Code and Remote Control (phone or claude.ai/code), pastes the task. `--bg`: in the background.
 - `wisply rc` opens this PC's Remote Control session (home folder, `rc_name`; at sign-in: `rc_start on`). For this chat: `/remote-control`.
-- `--dir E:/project` picks the folder (default: the current one), `--name "Shop fix"` the tab and Remote Control name, `--model opus|sonnet|haiku|<id>` and `--effort low|medium|high|xhigh|max` set model and effort, `--no-remote` leaves Remote Control off.
-- If Claude asks whether to trust the folder, Wisply stops and says so: the user answers there.
+- `--dir E:/project` picks the folder, `--name "Shop fix"` its name; also `--model opus|sonnet|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--no-remote`.
+- If Claude asks whether to trust the folder, the user answers there.

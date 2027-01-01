@@ -11,6 +11,7 @@ mod filelock;
 mod forge;
 mod goalbrake;
 mod headless;
+mod here;
 mod hidden;
 mod hook;
 mod hookform;
@@ -19,7 +20,6 @@ mod job;
 mod junk;
 mod kept;
 mod kit;
-#[cfg(windows)]
 mod launch;
 mod line;
 mod lint;
@@ -50,6 +50,7 @@ mod statusline;
 #[cfg(windows)]
 mod testapp;
 mod testhint;
+mod typein;
 mod update;
 #[cfg(windows)]
 mod voice;
@@ -64,8 +65,13 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     spawn::seal_output();
     wisply_proto::pin_home();
+    here::leave_path(None);
     update::path_git();
     let args: Vec<String> = env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if env::var_os(here::TYPED).is_some() {
+        unsafe { env::remove_var(here::TYPED) };
+        return launch::claude(&wisply_proto::home(), &args, true);
+    }
     if env::current_exe().is_ok_and(|exe| setup::double_clicked(&exe, &args)) {
         return setup::from_double_click(&wisply_proto::home());
     }
@@ -92,8 +98,8 @@ fn main() -> ExitCode {
         "voice-session" | "voice-watch" => return voice::main(&args),
         #[cfg(windows)]
         "testapp" => testapp::main(&args),
-        #[cfg(windows)]
         "claude-start" => return launch::main(&args),
+        "claude" if here::claude(&args) => return launch::claude(&wisply_proto::home(), &args, false),
         _ => return client::run(&args),
     }
     ExitCode::SUCCESS

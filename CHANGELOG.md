@@ -7,21 +7,53 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+## [7.5.2] - 2027-01-01
+
+https://github.com/user-attachments/assets/68ab55c8-057d-4b38-9bcb-abdb2133fcba
+
 ### Fixed
 - A browser window with hundreds of saved tab groups took over 7 seconds to read (`wisply snap w3`) and then showed no
   controls, also while the bookmark bar was hidden. Wisply now leaves out the bar of saved groups and the page: one Brave
   window went from 10.6 to 0.2 seconds and shows its 24 controls. A bubble like "Restore pages?" is shown too.
 - After a click or typing in an app, a control that only got a new number was listed as new each time.
+- The comparison with and without Wisply in the window added up runs of old versions and the newest one. Now it only adds up
+  runs of the same version and says which one it was.
+- After `wisply update --rollback` the version you had left came back by itself within an hour. Now a version you chose
+  stays until `wisply update`.
+- On a slow computer the first page in Wisply's own browser could come back empty (`about:blank`), because the empty page
+  of the new tab was taken for it. Wisply waits for the real one now.
 - Git Bash turned a text like `/spawn` into `C:/Program Files/Git/spawn`, and Wisply typed that when an AI app had
   started the shell. It is put right there now too.
 
 ### Added
-- The film about 7.5 stands in the changelog, on GitHub and in the window under Changelog. It loads from GitHub only
-  when you press play.
+- Claude Code in a terminal can use more than one account. Just type `claude` as always: when the account is at its limit,
+  Claude starts again in the same terminal with the signed-in account that has the most room, and the talk goes on.
+  `claude --account work` picks one yourself. Wisply sets that up once you have a second Claude account or a paired phone,
+  for terminals you open from then on. `wisply config agents_claude off` takes it away.
+- Wisply Remote reaches into the terminal: a session you started there with `claude` can be written to and stopped from the
+  phone and from the window (Windows). Before, you could only read along. `wisply remote` shows the code for the phone.
+- The window opens Claude Code in Windows Terminal: "Start in a terminal" below a new session, "Open in a terminal" in
+  the menu of a session that runs already.
+- After "Add account" the login starts at once, in the window.
+- The Changelog page of the window changes the version: update, go back to the one before, or install any version since
+  5.0.0. Each closed version shows in one line what it is about. The version number in the side bar opens the page.
+- `wisply update 7.5.0` installs that version, also an older one. It is downloaded from GitHub and checked like every
+  update.
+- The films about 7.5 and 7.5.2 stand in the changelog, on GitHub and in the window under Changelog. They load from
+  GitHub only when you press play.
 
 ### Changed
+- With more than one Claude account signed in, a session at its limit now goes on with another one by itself. Before,
+  Wisply asked first: `wisply config agents_switch ask` brings that back, `off` waits for the reset.
+- `wisply claude` in a terminal starts Claude Code right there and gives it all your flags. For a tab of its own add
+  `--tab`. An AI that calls it still gets the tab.
+- A request that names a file gets only what that file uses from other ones. Claude reads the file anyway, so the other
+  places cost time: 32 small fixes with Haiku took 5.5 seconds and 27,200 tokens each, 6.1 and 29,700 without Wisply.
+- A session that goes on after its limit is told `continue`. Before it was the German word for it.
 - Clicks, typing and keys in desktop apps answer sooner: Wisply looks for the change after 40 ms instead of 100 ms, and
   no longer waits the full 0.6 seconds after a click that changes nothing.
+- Small changes take less time and fewer tokens: with the places it looks up, Wisply no longer asks the AI for an extra
+  check. Your tests are still asked for.
 - `wisply squeeze` shows an error that comes again and again once, with how often and with which numbers. Up to three
   lines of such a block may change each time.
 

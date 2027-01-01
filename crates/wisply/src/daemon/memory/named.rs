@@ -112,6 +112,10 @@ impl Asked {
         asked
     }
 
+    pub(super) fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
     pub(super) fn nothing(&self) -> bool {
         self.files.is_empty() && self.names.is_empty()
     }

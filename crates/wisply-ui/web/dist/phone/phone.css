@@ -1149,7 +1149,8 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
   }
 }
 
-.nav-version { float: right; color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+:root[data-theme] .nav-version { float: right; min-height: 0; padding: 0 4px; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--faint); font: inherit; font-weight: 400; font-variant-numeric: tabular-nums; cursor: pointer; }
+:root[data-theme] .nav-version:is(:hover, :focus-visible) { color: var(--text); text-decoration: underline; }
 .nav-renew { padding: 6px 8px 2px; }
 .nav-renew button { width: 100%; }
 .log { max-width: 76ch; }
@@ -1163,7 +1164,9 @@ button.ghost:hover { background: var(--raise); color: var(--text); }
 :root[data-theme] .log summary:hover h2, :root[data-theme] .log details[open] h2 { color: var(--text); }
 :root[data-theme] .log details[open] summary h2 { font-size: 19px; font-weight: 600; }
 .log summary em { padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--text); font-size: 12.5px; font-style: normal; }
-.log summary time { margin-left: auto; color: var(--faint); font-size: 12.5px; }
+.log summary .ver-gist { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--faint); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.log details[open] .ver-gist { visibility: hidden; }
+.log summary time { margin-left: auto; white-space: nowrap; color: var(--faint); font-size: 12.5px; }
 .log .md { padding-bottom: 20px; font-size: 14.5px; line-height: 1.6; }
 :root[data-theme] .log .md h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .log .md ul { margin: 0; padding-left: 18px; }

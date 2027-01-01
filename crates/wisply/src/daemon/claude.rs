@@ -350,12 +350,13 @@ fn background(d: &Daemon, c: &Call, s: &Start) -> Result<Out, Fail> {
 
 /// The start file `wisply claude-start` reads in the new tab: what to run.
 #[cfg(windows)]
-fn start_file(d: &Daemon, args: &[String]) -> Result<PathBuf, Fail> {
-    let out_dir = d.home.join("out");
+fn start_file(home: &Path, args: &[String], account: &str, moved: bool) -> Result<PathBuf, Fail> {
+    let out_dir = home.join("out");
     let _ = fs::create_dir_all(&out_dir);
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos());
     let start = out_dir.join(format!("claude-start-{}-{nanos}.json", std::process::id()));
-    let spec = serde_json::json!({"exe": claude_exe().display().to_string(), "args": args, "credits": true});
+    let exe = claude_exe().display().to_string();
+    let spec = serde_json::json!({"exe": exe, "args": args, "credits": true, "account": account, "moved": moved});
     fs::write(&start, spec.to_string()).map_err(|e| Fail::new(format!("could not write {}: {e}", start.display())))?;
     Ok(start)
 }
@@ -386,6 +387,48 @@ fn ready(head: String, name: String) -> Out {
     }))
 }
 
+/// What a terminal window of the user runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) struct Tab<'a> {
+    pub dir: &'a Path,
+    pub name: &'a str,
+    pub args: &'a [String],
+    /// The id of the account. Nothing where the command has its own.
+    pub account: &'a str,
+    /// The talk began with another account.
+    pub moved: bool,
+}
+
+/// A tab of Windows Terminal that runs the start file, or a window of its own where that is not installed.
+#[cfg(windows)]
+pub(super) fn window(home: &Path, tab: &Tab) -> Result<(), Fail> {
+    use std::os::windows::process::CommandExt;
+    const OWN_WINDOW: u32 = 0x0000_0010;
+    let Tab { dir, name, args, account, moved } = *tab;
+    if !dir.is_dir() {
+        return Err(Fail::new(format!("no folder {}", dir.display())));
+    }
+    let title = session_name(Some(name).filter(|n| !n.is_empty()), dir);
+    let start = start_file(home, args, account, moved)?;
+    let me = env::current_exe().map_err(|e| Fail::new(e.to_string()))?;
+    let run = [me.as_os_str(), "claude-start".as_ref(), start.as_os_str()];
+    let tab = which("wt").map(|wt| {
+        let mut cmd = Command::new(wt);
+        cmd.args(["-w", "0", "new-tab", "--title", &title, "--suppressApplicationTitle", "-d"]).arg(dir).args(run);
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd
+    });
+    let mut cmd = tab.unwrap_or_else(|| {
+        let mut cmd = Command::new(run[0]);
+        cmd.args(&run[1..]).current_dir(dir).creation_flags(OWN_WINDOW);
+        cmd
+    });
+    clean(&mut cmd).spawn().map(drop).map_err(|e| {
+        let _ = fs::remove_file(&start);
+        Fail::new(format!("could not open a terminal: {e}"))
+    })
+}
+
 #[cfg(windows)]
 fn terminal(d: &Daemon, c: &Call, mut s: Start) -> Result<Out, Fail> {
     let wt =
@@ -397,7 +440,7 @@ fn terminal(d: &Daemon, c: &Call, mut s: Start) -> Result<Out, Fail> {
     if !s.prompt.is_empty() {
         claude_args.push(s.prompt.clone());
     }
-    let start = start_file(d, &claude_args)?;
+    let start = start_file(&d.home, &claude_args, "", false)?;
     let me = env::current_exe().map_err(|e| Fail::new(e.to_string()))?;
     let args = [
         "-w".into(),

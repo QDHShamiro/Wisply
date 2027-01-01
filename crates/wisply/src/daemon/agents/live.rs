@@ -22,6 +22,7 @@ use super::line;
 use super::menu;
 use super::model::{Row, Status};
 use super::prompt;
+use super::seat;
 use super::setup::{self, Want};
 use super::switch;
 #[cfg(windows)]
@@ -29,7 +30,7 @@ use super::term;
 use super::transcript;
 use super::usage;
 use super::work;
-use crate::daemon::claude::{claude_out, log_tail};
+use crate::daemon::claude::{Tab, claude_out, log_tail};
 use crate::daemon::config;
 #[cfg(windows)]
 use crate::daemon::go::dictate;
@@ -39,7 +40,7 @@ use crate::daemon::local::speech;
 const VERBS: &[&str] = &[
     "sessions", "read", "question", "pick", "break", "back", "open", "term", "keys", "size", "close", "say", "stop",
     "start", "wait", "screen", "yes", "ask", "hide", "reopen", "set", "setup", "commands", "files", "keep", "picture",
-    "tasks", "changes", "fork", "warm", "cool", "ai", "hear",
+    "tasks", "changes", "fork", "warm", "cool", "ai", "hear", "seat", "window",
 ];
 /// The window asks these again and again; they must not make the daemon look busy.
 const POLLED: &[&str] = &["sessions", "read", "term", "warm", "cool", "hear"];
@@ -158,7 +159,9 @@ impl Session {
         v["hidden"] = json!(self.own.hidden && !self.busy());
         // What only Claude Code has.
         let claude = self.row.ai.is_empty();
-        v["can"] = json!({"term": claude && self.row.account != ais::CREDITS, "fork": claude, "ultra": claude, "under": claude});
+        let term = claude && self.row.account != ais::CREDITS;
+        v["can"] =
+            json!({"term": term, "window": term && cfg!(windows), "fork": claude, "ultra": claude, "under": claude});
         v
     }
 }
@@ -402,6 +405,15 @@ fn set(s: &Session, c: &Call) -> Result<String, Fail> {
     }
 }
 
+/// What is not said comes from the settings of the AI.
+fn fill<'a>(want: &mut Want<'a>, set: &'a ais::Set) {
+    for (slot, usual) in [(&mut want.model, &set.model), (&mut want.effort, &set.effort), (&mut want.mode, &set.mode)] {
+        if slot.is_empty() {
+            *slot = usual;
+        }
+    }
+}
+
 /// A new session from the window; `--under=<id>` makes it an agent of that one. Without `--ai` it is the AI for new
 /// sessions, and what is not said comes from its settings.
 fn open(ask: &Ask, c: &Call) -> Result<String, Fail> {
@@ -417,11 +429,7 @@ fn open(ask: &Ask, c: &Call) -> Result<String, Fail> {
     let (set, account) = (ais::set_of(&ai.id), ai.account());
     let ai = if ai.speaks == ais::Speaks::Claude { "" } else { &ai.of };
     let (name, mut want) = (c.val("name").unwrap_or(""), wanted(c, ai)?);
-    for (slot, usual) in [(&mut want.model, &set.model), (&mut want.effort, &set.effort), (&mut want.mode, &set.mode)] {
-        if slot.is_empty() {
-            *slot = usual;
-        }
-    }
+    fill(&mut want, &set);
     if !ai.is_empty() {
         if under.is_some() {
             direct::only_claude(ai)?;
@@ -750,6 +758,52 @@ fn press_answer(s: &Session, _: &[usize], _: &str) -> Result<(), Fail> {
     press(s, &[])
 }
 
+/// A session in a terminal window of its own, or without an id a new one there.
+fn window(ask: &Ask, c: &Call, id: &str) -> Result<String, Fail> {
+    let open = |tab: Tab| window_with(ask.home, &tab).map(|()| "opened".to_string());
+    if id.is_empty() {
+        let dir = folder(ask, c)?;
+        let ai = ais::get(c.val("ai").filter(|a| !a.is_empty()).unwrap_or(&ais::chosen()))?;
+        let (set, name) = (ais::set_of(&ai.id), c.val("name").unwrap_or(""));
+        let mut want = wanted(c, "")?;
+        fill(&mut want, &set);
+        if ai.speaks != ais::Speaks::Claude || ai.id == ais::CREDITS {
+            return Err(Fail::new(format!("{} does not run in a terminal of Wisply", ai.name)));
+        }
+        let (mut args, text) = (direct::start_flags(&want, name), ask.body.unwrap_or("").trim());
+        if text.chars().count() > PROMPT_MAX {
+            return Err(Fail::new(format!("too long: {PROMPT_MAX} letters at most, put the rest in a file")));
+        }
+        if !text.is_empty() {
+            args.push(prompt_arg(text));
+        }
+        return open(Tab { dir: &dir, name, args: &args, account: &ai.id, moved: false });
+    }
+    if book::has(id) {
+        let (args, account, k) = direct::to_window(id)?;
+        return open(Tab { dir: Path::new(&k.dir), name: &k.name, args: &args, account: &account, moved: k.moved });
+    }
+    let all = sessions(&Crew::new())?;
+    let s = find(&all, id, "")?;
+    if !s.row.background {
+        return Err(Fail::new(direct::IN_WINDOW));
+    }
+    #[cfg(windows)]
+    term::close(&s.row.id);
+    let args = ["attach".to_string(), s.row.id.clone()];
+    open(Tab { dir: Path::new(&s.row.dir), name: &s.row.name, args: &args, account: "", moved: false })
+}
+
+#[cfg(windows)]
+fn window_with(home: &Path, tab: &Tab) -> Result<(), Fail> {
+    crate::daemon::claude::window(home, tab)
+}
+
+#[cfg(not(windows))]
+fn window_with(_: &Path, _: &Tab) -> Result<(), Fail> {
+    Err(Fail::hint("Wisply opens no terminal window on this system", "type there: wisply claude --resume"))
+}
+
 /// Says no to what Claude asks and waits until the session takes a message again.
 fn refuse(s: &Session) -> Result<(), Fail> {
     #[cfg(windows)]
@@ -915,6 +969,8 @@ fn act(ask: &Ask) -> Result<String, Fail> {
             return Ok("ok".into());
         }
         "ai" => return ais::run(&c),
+        "seat" => return seat::run(ask.home, who),
+        "window" => return window(ask, &c, who),
         "keep" => return keep::save(ask.home, who, ask.body.unwrap_or("")),
         "tasks" => return Ok(work::tasks(who).to_string()),
         "changes" => {
@@ -929,6 +985,20 @@ fn act(ask: &Ask) -> Result<String, Fail> {
             return found.ok_or_else(|| Fail::new("this picture is gone"));
         }
         _ => {}
+    }
+    if verb == "set"
+        && let Some(to) = c.val("account")
+        && let Some(done) = seat::change(ask.home, who, to)
+    {
+        return done.map(|()| json!({"account": to}).to_string());
+    }
+    #[cfg(windows)]
+    // Only the user types there, from the window or the phone: another session is no reason to write in their name.
+    if ask.sid == wisply_proto::WINDOW_SID && matches!(verb, "say" | "break") {
+        let text = said(ask, &c);
+        if let Some(done) = seat::say(ask.home, who, (verb == "say").then_some(text.as_str())) {
+            return done.map(|()| if verb == "say" { "sent" } else { "stopping" }.into());
+        }
     }
     if book::has(who)
         && let Some(done) = act_direct(ask, &c, verb, who)
@@ -947,6 +1017,7 @@ fn act(ask: &Ask) -> Result<String, Fail> {
         );
         let rows: Vec<Row> = all.into_iter().map(|s| s.row).filter(|r| r.status == Status::Limit).collect();
         switch::mark(ask.home, &config::load(ask.home), &rows, &mut v["rows"], now());
+        seat::reach(ask.home, &mut v["rows"]);
         (v["more"], v["partial"]) = (json!(held.more), json!(held.partial));
         if let Some(why) = trouble() {
             v["warn"] = json!(why);

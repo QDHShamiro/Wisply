@@ -126,6 +126,8 @@ once nothing has talked to Wisply for 5 minutes. An update that has waited 6 hou
 - The window shows your version next to System and every version under Changelog. An open window still is the old one after
   an update and offers "Reopen", the overlay starts again by itself.
 - `wisply update` checks and installs now, `wisply update --check` only looks, `wisply update --plugins` updates the
-  plugins, `wisply update --rollback` goes back.
+  plugins, `wisply update --rollback` goes back and
+  `wisply update 7.5.0` installs that version. Both stay until `wisply update`. The window has buttons for it under
+  Changelog.
 - `wisply config update notify` only tells you (once a day, in the start info), `config update off` turns it off.
 - Builds you run from a source checkout are never touched.

@@ -18,7 +18,7 @@ export type Ai = {
   /** Added by the user. */
   own: boolean;
   set: Now;
-  can: Record<Deed | "account", boolean>;
+  can: Record<Deed | "account" | "window", boolean>;
   where: string;
   /** Only for the credits: the end of the key, and dollars. */
   credit?: Credit | null;
@@ -65,7 +65,7 @@ export function watchAis(show: (a: Ais) => void, onError: (e: Error) => void, fr
   };
 }
 
-type Row = { el: HTMLDetailsElement; draw: (a: Ai, usual: boolean) => void; close: () => void };
+type Row = { el: HTMLDetailsElement; draw: (a: Ai, usual: boolean) => void; login: () => void; close: () => void };
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 export const creditLeft = (c: Credit) => (!c.key ? W.credit.noKey : !c.budget ? W.credit.noLimit : c.ready ? W.credit.left(usd(Math.max(0, c.budget - c.used))) : W.credit.empty);
@@ -282,6 +282,7 @@ function program(first: Ai, dir: string, tell: (...argv: string[]) => Promise<vo
   return {
     el,
     draw,
+    login: () => void (ai.can.login && ai.state !== "ready" && run("login")),
     close() {
       alive = false;
       clearTimeout(armed);
@@ -389,13 +390,14 @@ export function programs(open: string, dir: string): { el: HTMLElement; close: (
     show(await askAis(...argv));
     look(false);
   };
-  /** Its page opens at once: the next step is to sign in. */
+  /** Its page opens at once and the program asks for the login there. */
   const addAccount = async (of: string, name: string) => {
     const had = new Set(rows.keys());
     const got = await askAis("account", of, `--name=${name}`);
-    wanted = got.ais.find((a) => a.account && !had.has(a.id))?.id ?? "";
+    const id = (wanted = got.ais.find((a) => a.account && !had.has(a.id))?.id ?? "");
     show(got);
     look(false);
+    rows.get(id)?.login();
   };
   if (known) show(known);
   look(false);

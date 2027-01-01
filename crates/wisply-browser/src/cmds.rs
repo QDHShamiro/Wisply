@@ -65,6 +65,7 @@ const NO_TAB_YET: &str = "no tab yet -> try: wisply open <url>  (or wisply tabs 
 const USE_BRAVE: &str = "-> try: wisply browser use brave";
 const GROUP: &str = "Wisply";
 const HINT_MS: u64 = 2000;
+const BLANK: &str = "about:blank";
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -365,6 +366,7 @@ fn open_in(b: &Browser, a: &Value, requested: Option<&str>, made: &mut Option<u3
     let mut at = t0;
     let existing = if on(a, "new") { None } else { tab_of(b, requested) };
     let created = existing.is_none();
+    let mut slow = false;
     let tab = match existing {
         Some(t) => {
             b.rouse(&t, false)?;
@@ -375,6 +377,7 @@ fn open_in(b: &Browser, a: &Value, requested: Option<&str>, made: &mut Option<u3
             let t = b.new_tab(group)?;
             *made = Some(t.id);
             first_load(&t);
+            slow = !t.loaded_once();
             b.focus(&t);
             t
         }
@@ -394,7 +397,17 @@ fn open_in(b: &Browser, a: &Value, requested: Option<&str>, made: &mut Option<u3
     if !b.send(Ev::Load { tab: tab.id, url: url.clone() }) {
         return Err("the browser is closing".into());
     }
-    let st = watch.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    let mut st = watch.wait(3000, LOAD_MS, Some(LOADING_WAIT_MS));
+    if slow {
+        // What came may be only the empty page that the new tab began with.
+        let page = tab.watch();
+        if tab.url() == BLANK && url != BLANK && tab.dialog_line().is_none() {
+            let real = page.wait(LOAD_MS, LOAD_MS, Some(LOADING_WAIT_MS));
+            if real.started || real.dcl {
+                st = real;
+            }
+        }
+    }
     if uncached && !b.use_cdp && tab.dialog_line().is_none() {
         let again = tab.watch();
         b.send(Ev::Hist { tab: tab.id, kind: Hist::Fresh });

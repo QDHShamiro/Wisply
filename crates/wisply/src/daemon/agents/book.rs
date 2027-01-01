@@ -39,6 +39,8 @@ pub struct Known {
     pub ai: String,
     /// With which login, "" for the main one.
     pub account: String,
+    /// It began with another login than the one it has now.
+    pub moved: bool,
     /// The id of the talk at the other program.
     pub talk: String,
     /// When its last process began, to know it again behind its number.

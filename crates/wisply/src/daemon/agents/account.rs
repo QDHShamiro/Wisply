@@ -21,7 +21,17 @@ const SHARED: &[&str] =
 /// Without these no talk is found: they have to be there, also before the first one.
 const NEEDED: &[&str] = &["projects", "sessions"];
 /// What the first start would ask again, and the tools the user added.
-const KNOWN: &[&str] = &["hasCompletedOnboarding", "lastOnboardingVersion", "theme", "mcpServers"];
+const KNOWN: &[&str] =
+    &["hasCompletedOnboarding", "lastOnboardingVersion", "theme", "mcpServers", "bypassPermissionsModeAccepted"];
+/// The same for each folder: what the user trusted and allowed there.
+const FOLDER: &[&str] = &[
+    "hasTrustDialogAccepted",
+    "allowedTools",
+    "enabledMcpjsonServers",
+    "disabledMcpjsonServers",
+    "hasClaudeMdExternalIncludesApproved",
+    "hasClaudeMdExternalIncludesWarningShown",
+];
 /// A key counts more than a login, so the one of this PC would pay for every account.
 const CLAUDE_KEYS: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 
@@ -128,7 +138,16 @@ fn claude(main: &Path, state: &Path, dir: &Path) -> io::Result<()> {
     // One that cannot be read is being written right now.
     let Some(mut own) = read(&file).or_else(|| (!file.exists()).then(|| json!({}))) else { return Ok(()) };
     let before = own.clone();
-    KNOWN.iter().filter(|k| !from[**k].is_null()).for_each(|k| own[*k] = from[*k].clone());
+    let carry = |own: &mut Value, from: &Value, keys: &[&str]| {
+        keys.iter().filter(|k| !from[**k].is_null()).for_each(|k| own[*k] = from[*k].clone());
+    };
+    carry(&mut own, &from, KNOWN);
+    for (dir, set) in from["projects"].as_object().into_iter().flatten() {
+        // A folder that is not trusted there stays as it is here.
+        if set["hasTrustDialogAccepted"] == true {
+            carry(&mut own["projects"][dir], set, FOLDER);
+        }
+    }
     if own == before { Ok(()) } else { wisply_core::save(&file, own.to_string()) }
 }
 
@@ -221,6 +240,21 @@ mod tests {
         assert_eq!(fs::read_to_string(main.join("projects").join("talk.jsonl")).unwrap(), "hi");
         assert!(main.join("skills").is_dir() && main.join(".credentials.json").exists());
         forget(&dir).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_the_user_trusts_is_not_asked_about_again() {
+        let (root, main, dir) = place("trust");
+        let state = root.join("state.json");
+        let from = json!({"projects": {
+            "C:/shop": {"hasTrustDialogAccepted": true, "allowedTools": ["Bash(ls)"], "lastCost": 3},
+            "C:/new": {"hasTrustDialogAccepted": false, "allowedTools": ["Bash(rm)"]}}});
+        fs::write(&state, from.to_string()).unwrap();
+        fs::write(dir.join(".claude.json"), r#"{"projects": {"C:/shop": {"lastCost": 1}}}"#).unwrap();
+        claude(&main, &state, &dir).unwrap();
+        let shop = json!({"hasTrustDialogAccepted": true, "allowedTools": ["Bash(ls)"], "lastCost": 1});
+        assert_eq!(read(&dir.join(".claude.json")).unwrap(), json!({"projects": {"C:/shop": shop}}));
         fs::remove_dir_all(root).unwrap();
     }
 

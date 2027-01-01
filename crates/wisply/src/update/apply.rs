@@ -55,6 +55,7 @@ pub fn swap_back(bin_dir: &Path) -> usize {
     EXES.iter().filter(|stem| back(&exe_name(stem))).count()
 }
 
+/// Puts the kept programs back and says which version that is.
 pub fn rollback(home: &Path) -> Result<String, String> {
     let exe = bin(home);
     let _ = run(&exe, &["stop"]);
@@ -68,8 +69,15 @@ pub fn rollback(home: &Path) -> Result<String, String> {
         let _ = copy_tree(&prev, &home.join("extension"));
     }
     let _ = run(&exe, &["status"]);
-    let now = run(&exe, &["version"]).unwrap_or_default();
-    Ok(format!("back to wisply {now} ({moved} programs restored, the daemon restarts on the next command)"))
+    Ok(run(&exe, &["version"]).unwrap_or_default())
+}
+
+/// The version `rollback` goes to, if its programs are still there.
+pub fn kept(home: &Path) -> Option<String> {
+    let last = &state::load(home)["last"];
+    let here = last["ok"] == serde_json::json!(true) && last["to"] == serde_json::json!(state::VERSION);
+    let from = last["from"].as_str().filter(|_| here && bin(home).with_extension("old").is_file())?;
+    Some(from.to_string())
 }
 
 /// An update takes a minute at most; a lock older than this is a leftover of a crashed helper.

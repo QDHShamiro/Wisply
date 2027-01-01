@@ -8,7 +8,7 @@ mod aside;
 mod brain;
 mod channels;
 mod check;
-mod claude;
+pub(crate) mod claude;
 pub(crate) mod config;
 mod ctx;
 mod db;

@@ -18,6 +18,7 @@ const ALLOWED: &[&str] = &[
 const PICK_FOLDER: &str = "pick-folder";
 const THEME: &str = "theme";
 const REOPEN: &str = "reopen";
+const UPDATE: &str = "update";
 const CLI: &str = if cfg!(windows) { "wisply.exe" } else { "wisply" };
 
 fn argv_of(msg: &Value) -> Vec<String> {
@@ -26,6 +27,25 @@ fn argv_of(msg: &Value) -> Vec<String> {
 
 pub fn allowed(argv: &[String]) -> bool {
     argv.first().is_some_and(|a| ALLOWED.contains(&a.as_str()))
+}
+
+/// The page may ask for the newest version, for one by its number, or for the one before.
+fn moves(argv: &[String]) -> bool {
+    let number = |v: &str| v.split('.').count() == 3 && v.split('.').all(|n| n.parse::<u16>().is_ok());
+    match argv {
+        [cmd] => cmd == UPDATE,
+        [cmd, to] => cmd == UPDATE && (to == "--rollback" || number(to)),
+        _ => false,
+    }
+}
+
+/// Not through the daemon: it ends while the programs are changed.
+fn update(argv: &[String]) -> (i32, String) {
+    let Some(mut cmd) = cli() else { return (1, "err: the wisply program is missing next to the window".into()) };
+    match cmd.args(argv).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Ok(out) => (out.status.code().unwrap_or(1), String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        Err(e) => (1, format!("err: {e}")),
+    }
 }
 
 pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
@@ -53,6 +73,8 @@ pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
                 }
                 Err(e) => (1, format!("err: {e}")),
             }
+        } else if moves(&argv) {
+            update(&argv)
         } else if allowed(&argv) {
             call(&home, &argv, secret.as_deref())
         } else {
@@ -62,17 +84,24 @@ pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
     });
 }
 
-fn start_daemon() {
-    let Some(cli) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(CLI))) else { return };
-    let mut cmd = Command::new(cli);
-    cmd.arg("ping").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+/// The program for the command line next to this one, without a console of its own.
+fn cli() -> Option<Command> {
+    let path = std::env::current_exe().ok()?.parent()?.join(CLI);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = Command::new(path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let _ = cmd.spawn();
+    Some(cmd)
+}
+
+fn start_daemon() {
+    if let Some(mut cmd) = cli() {
+        let _ = cmd.arg("ping").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
 }
 
 fn call(home: &Path, argv: &[String], secret: Option<&str>) -> (i32, String) {
@@ -133,5 +162,15 @@ mod tests {
             assert!(!allowed(&bad.map(String::from)));
         }
         assert!(!allowed(&[]));
+    }
+
+    #[test]
+    fn the_window_changes_the_version_and_nothing_else_of_update() {
+        let may = |line: &str| moves(&line.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(may("update") && may("update 7.5.1") && may("update --rollback"));
+        for bad in ["update --apply", "update --apply x 1 2", "update 7.5", "update 7.5.x", "update --restart", "setup"]
+        {
+            assert!(!may(bad), "{bad}");
+        }
     }
 }

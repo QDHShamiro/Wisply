@@ -166,7 +166,8 @@ export type Mistake = { text: string; now: number; before: number; help: string 
 export type SmartApp = { id: string; calls: number; weeks: SmartWeek[] };
 export type Smart = { apps: SmartApp[]; often: Mistake[]; at: number; now: number; counting: boolean };
 export type CompareRow = { task: string; ok: boolean; ms: number; tokens: number; steps: number; cost: number };
-export type CompareRun = { at: number; model: string; with: CompareRow[]; without: CompareRow[] };
+/** `version` is missing in runs from before 7.5.2. */
+export type CompareRun = { at: number; version?: string; model: string; with: CompareRow[]; without: CompareRow[] };
 export type Compare = { running: boolean; stopping: boolean; done: number; total: number; why: string; plan: { pct: number; age: number } | null; blocked: string | null; runs: CompareRun[] };
 
 export type SetupItem = { key: string; area: string; level: "ok" | "warn" | "fail"; say: string; fix: string; act: "none" | "safe" | "ask" | "hand"; left: boolean };

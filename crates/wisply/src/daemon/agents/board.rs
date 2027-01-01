@@ -70,7 +70,7 @@ fn secs(ms: Option<f64>) -> i64 {
     ms.map_or(0, |m| (m / 1000.0) as i64)
 }
 
-fn row_of(r: &Value, id: &str, sid: &str, stats: &Stats, now: i64) -> Row {
+pub fn row_of(r: &Value, id: &str, sid: &str, stats: &Stats, now: i64) -> Row {
     let word = |key: &str| r[key].as_str().unwrap_or("").to_string();
     let ai = word("ai");
     // Another AI has neither the prices nor the limits of Claude: with one, the guard would start a session of Claude.
@@ -512,7 +512,7 @@ mod tests {
             ("tokens", json!(0)),
             ("status", json!("done")),
             ("last_line", json!("hello")),
-            ("can", json!({"term": false, "fork": false, "ultra": false, "under": false})),
+            ("can", json!({"term": false, "window": false, "fork": false, "ultra": false, "under": false})),
         ] {
             assert_eq!(codex[key], want, "{key}");
         }
@@ -524,7 +524,7 @@ mod tests {
             ("model", json!("sonnet-5-5")),
             ("context", json!(1110)),
             ("tokens", json!(160)),
-            ("can", json!({"term": true, "fork": true, "ultra": true, "under": true})),
+            ("can", json!({"term": true, "window": cfg!(windows), "fork": true, "ultra": true, "under": true})),
         ] {
             assert_eq!(claude[key], want, "{key}");
         }

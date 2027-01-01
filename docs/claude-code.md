@@ -77,6 +77,38 @@ they are. The [advisor](https://code.claude.com/docs/en/advisor) is experimental
 toward your limits. Off until you turn it on. If your settings deny the `Agent` tool, the two
 agents cannot start; the command says so and leaves that rule to you.
 
+## Claude in a terminal
+
+Open a terminal and type `claude`, with every flag Claude Code knows (`claude -c`, `claude --model opus "fix the login"`).
+Once you have a second Claude account signed in, or a phone paired with `wisply remote`, Wisply waits beside it (it sets
+that up within a minute and it counts for terminals you open from then on):
+
+- **Add an account**: `wisply ui`, Agents, AI programs, Claude Code, "Add account". Give it a name and sign in
+  right there; the login is the one of Claude Code itself (`claude auth login`), Wisply never sees your password. In the
+  shell: `wisply agents ai account claude --name="Work"`.
+- **At the limit**: when the account of a session is used up, Claude starts again in the same terminal with the
+  signed-in account that has the most room, and the talk goes on. While you play or something still runs behind the
+  session, nothing is changed. `wisply config agents_switch ask` only offers it in the window, `off` waits for the reset.
+- **Choose one yourself**: `claude --account work`, or "Account" below the chat in the window. An account that is
+  not signed in asks for the login first.
+- **From the phone or the window**: on Windows you can write into a session that runs in a terminal, and stop it. What you
+  write is typed there as if you did it yourself. See [Remote](phone.md#remote).
+- **From the window**: "Start in a terminal" below a new session, or "Open in a terminal" in the menu of a session
+  (Windows Terminal).
+
+Model, effort and mode stay. The other account has to read the whole talk once, without the cache, so a change costs more
+than the next message would have. The API credit is never used by itself. Use only accounts that are yours, and look at the terms of Anthropic: whether
+you may use several plans for one piece of work is between you and them.
+
+How plain `claude` gets there: `~/.wisply/claude` holds a small program of that name and stands first on your PATH. It
+starts the Claude Code you have installed. For everything that is no talk in a terminal, like `claude -p`, `claude mcp`,
+a script or a start with an API key or a `CLAUDE_CONFIG_DIR` of its own, it hands over at once and nothing waits beside
+it. `wisply config agents_claude off` takes the folder and the entry away, and so does `wisply setup --uninstall`.
+`wisply claude` does the same without that entry.
+
+`wisply claude "the task" --yes` still opens a tab of its own when an AI calls it; from a terminal add `--tab`. `--bg`
+runs it in the background.
+
 ## Updates in a running session
 
 When a newer Wisply is ready, Claude asks once "Update Wisply now?". On yes it installs the update, restarts Claude in

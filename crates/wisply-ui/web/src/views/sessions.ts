@@ -490,6 +490,8 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   const W = wordsOf(other(start) ? start.ai_name : undefined);
   // Only Claude's sessions need the terminal of Windows for that.
   const canWrite = () => (writes || other(s)) && s.background;
+  /** In a terminal of the user only messages, a stop and another account: the rest is set there. */
+  const canType = () => canWrite() || !!s.reach;
   /** The terminal stays on the PC. */
   const canTerm = () => !far() && can(s, "term");
   const toWords = () => byThumb() || input.area.focus();
@@ -574,7 +576,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   const halt = h("button", { type: "button", class: "ses-halt", title: W.haltHelp, "aria-label": T.sessions.halt, onclick: () => interrupt() }, icon("halt")) as HTMLButtonElement;
   input.foot.append(sets, h("span", { class: "grow" }), halt, send);
   const write = h("div", { class: "ses-foot" }, input.el, h("small", { class: "faint" }, T.sessions.keys));
-  const elsewhere = h("div", { class: "ses-note" }, start.helper ? T.sessions.helperOnly : T.sessions.elsewhere);
+  const elsewhere = h("div", { class: "ses-note" });
 
   const goesOn = () => {
     clearTimeout(halting);
@@ -621,11 +623,14 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     let bubble: ReturnType<typeof log.sending> | null = null;
     try {
       await inLine(() => agentsDo(["set", id, `--account=${to.id}`]));
-      warmed = 0;
-      if (alive) bubble = log.sending(T.sessions.accounts.goes, true);
-      handed = Date.now();
-      await inLine(() => agentsDo(["say", id], T.sessions.accounts.goes));
-      bubble?.sent(() => works(s));
+      // Claude in a terminal starts again there and goes on by itself.
+      if (s.background) {
+        warmed = 0;
+        if (alive) bubble = log.sending(T.sessions.accounts.goes, true);
+        handed = Date.now();
+        await inLine(() => agentsDo(["say", id], T.sessions.accounts.goes));
+        bubble?.sent(() => works(s));
+      }
     } catch (e) {
       bubble?.gone();
       say(e);
@@ -638,7 +643,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   const drawLimit = () => {
     const to = s.offer;
-    limit.hidden = !to || !!far() || !canWrite() || works(s) || !!term || diff;
+    limit.hidden = !to || !!far() || (s.background && !canWrite()) || works(s) || !!term || diff;
     if (!to || limit.hidden) return limit.replaceChildren();
     const A = T.sessions.accounts;
     const go = h("button", { type: "button", class: "primary", onclick: () => void goOn(to) }, A.goOn(to.name)) as HTMLButtonElement;
@@ -648,6 +653,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
 
   const drawSets = () => {
     if (sets.querySelector(".open")) return;
+    if (!canWrite()) return mount(sets, ais.length ? account() : null, changing.account ? h("small", { class: "faint" }, T.sessions.changing) : null);
     const shown = { ...now, ...changing };
     const [model, effort, mode] = (["model", "effort", "mode"] as Kind[]).map((k) => setter(k, shown, models, false, (v) => change({ [k]: v }), modes, W, usual));
     mount(sets, model, effort, can(s, "ultra") ? ultra(changing.ultracode ? changing.ultracode === "on" : s.ultracode, (v) => change({ ultracode: v })) : null, mode);
@@ -739,7 +745,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     error.textContent = "";
     input.set(NONE);
     const words = !!open?.q.own && !!s.waits && !/^[/!]/.test(text);
-    if (!words && !draft.files.length && ownCommand(text)) return;
+    if (!words && !draft.files.length && canWrite() && ownCommand(text)) return;
     if (diff) go("chat");
     if (open && words) {
       const taken = await tell(open, text);
@@ -844,6 +850,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     agent: () => tools.form(s),
     fork: () => void fork(),
     rename,
+    window: () => void tools.act(["window", id]),
     steps,
     fewer: steps,
     stop: () => void stopAll(),
@@ -853,7 +860,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
   };
   const more = () => {
     const rests = s.status !== "running" && !waitsForYou(s);
-    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), !far() && "help"].filter((d): d is string => !!d);
+    const able = [writes && !s.agent && can(s, "under") && "agent", canWrite() && can(s, "fork") && "fork", canWrite() && !term && "rename", canWrite() && !far() && !term && !works(s) && !s.waits && s.can?.window && "window", log.stepsOpen() ? "fewer" : "steps", canWrite() && !rests && "stop", rests && !s.helper && (s.hidden ? "reopen" : "hide"), !far() && "help"].filter((d): d is string => !!d);
     const list = able.map((value) => ({ value, label: W.actions[value][0], hint: W.actions[value][1] }));
     const box = pick(list, T.sessions.more, (v) => {
       paint();
@@ -1043,10 +1050,11 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     changed.el.hidden = !!term || !diff;
     turned(mark);
     const away = write.hidden;
-    write.hidden = !canWrite() || !!term;
+    write.hidden = !canType() || !!term || (!canWrite() && !!waits);
     if (!waits) wordsFor(null), owns.delete(id);
     if (away && !write.hidden) input.grow();
     elsewhere.hidden = canWrite();
+    elsewhere.textContent = s.helper ? T.sessions.helperOnly : s.reach && !waits ? T.sessions.typedThere : T.sessions.elsewhere;
     halt.hidden = !works(s);
     halt.disabled = !!halting || live?.state === "stopping";
     const done = !!waits && !!answered && answered === asked;
@@ -1136,7 +1144,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
 
   const box = h("div", { class: "ses-open" }, head, log.el, changed.el, termBox, card, limit, error, tasks.el, write, elsewhere);
   dropOn(box, (files) => {
-    if (!canWrite()) return;
+    if (!canType()) return;
     if (term && term !== "opening") term.add(files);
     else if (!write.hidden) input.add(files);
   });
@@ -1187,7 +1195,7 @@ export function session(start: Session, main: HTMLElement, writes: boolean, tool
     else if (busy.classList.contains("on") && !starts()) paint();
     if (works(s) || log.waits() || turn % READ_IDLE === 0) void read();
   }, READ_MS);
-  if (canWrite()) toWords();
+  if (canType()) toWords();
 
   return {
     id: () => id,

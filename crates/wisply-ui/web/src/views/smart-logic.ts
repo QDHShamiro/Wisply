@@ -21,8 +21,11 @@ export const ends = (app: SmartApp): [SmartWeek, SmartWeek] => [app.weeks[0], ap
 
 const tasksOf = (run: CompareRun): string => run.with.map((r) => r.task).join(" ");
 
-/** The runs that can be put together: those with the tasks of the newest one. */
-export const alike = (runs: CompareRun[]): CompareRun[] => runs.filter((r) => tasksOf(r) === tasksOf(runs[runs.length - 1]));
+/** The runs that can be put together: those of the same Wisply and with the same tasks as the newest one. One that does not say its version stands alone. */
+export function alike(runs: CompareRun[]): CompareRun[] {
+  const last = runs[runs.length - 1];
+  return runs.filter((r) => r === last || (!!r.version && r.version === last.version && tasksOf(r) === tasksOf(last)));
+}
 
 export type TaskSum = { task: string; times: number; with: Sum; without: Sum };
 
