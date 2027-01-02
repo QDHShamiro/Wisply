@@ -11,6 +11,27 @@ repository = "https://github.com/QDHShamiro/Wisply"
 publish = false
 
 [workspace.dependencies]
+ctrlc = { version = "3.5.4", features = ["termination"] }
+anyhow = "1.0.105"
+schemars = "1.2.3"
+clap = { version = "4.6.10", features = ["derive"] }
+crossbeam-channel = "0.5.17"
+wgpu = "31.0.1"
+pollster = "1.0.3"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+fontdue = "0.9.5"
+png = "0.18.1"
+tract-onnx = { version = "0.23.11", default-features = false }
+tempfile = "3.27.0"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+resvg = { version = "0.51", default-features = false }
+motion-core = { path = "crates/wisply-motion/core" }
+motion-media = { path = "crates/wisply-motion/media" }
+motion-render = { path = "crates/wisply-motion/render" }
+motion-ai = { path = "crates/wisply-motion/ai" }
+motion-plugins = { path = "crates/wisply-motion/plugins" }
+motion-vision = { path = "crates/wisply-motion/vision" }
+motion-blocks = { path = "crates/wisply-motion/blocks" }
 winresource = { version = "0.1", default-features = false }
 base64 = "0.23"
 qrcode = { version = "0.14", default-features = false }

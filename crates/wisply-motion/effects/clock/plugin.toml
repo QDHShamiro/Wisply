@@ -1,0 +1,16 @@
+id = "clock"
+name = "Clock wipe"
+kind = "transition"
+description = "A hand turns once round and reveals the next clip."
+[[param]]
+id = "softness"
+label = "Edge softness"
+default = 0.05
+min = 0.0
+max = 0.5
+[[param]]
+id = "start"
+label = "Start angle (degrees, 0 = top)"
+default = 0.0
+min = -180.0
+max = 180.0

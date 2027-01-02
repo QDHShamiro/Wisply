@@ -1,0 +1,10 @@
+id = "invert"
+name = "Invert"
+kind = "effect"
+description = "Negative: turns every colour into its opposite."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 1.0
+min = 0.0
+max = 1.0

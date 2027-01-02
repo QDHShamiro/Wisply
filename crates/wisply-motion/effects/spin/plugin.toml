@@ -1,0 +1,10 @@
+id = "spin"
+name = "Spin"
+kind = "transition"
+description = "Whirls round with motion blur and lands on the next clip."
+[[param]]
+id = "turn"
+label = "Turn (degrees)"
+default = 180.0
+min = -720.0
+max = 720.0

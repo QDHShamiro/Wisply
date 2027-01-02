@@ -1,0 +1,16 @@
+id = "rgb"
+name = "Color split"
+kind = "transition"
+description = "The colours fly apart and meet again on the next clip."
+[[param]]
+id = "amount"
+label = "Distance"
+default = 0.08
+min = 0.0
+max = 0.3
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0

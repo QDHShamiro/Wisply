@@ -1,0 +1,28 @@
+id = "wave"
+name = "Wave"
+kind = "effect"
+description = "The picture sways like a flag or under water."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.015
+min = 0.0
+max = 0.2
+[[param]]
+id = "waves"
+label = "Waves"
+default = 3.0
+min = 0.2
+max = 30.0
+[[param]]
+id = "speed"
+label = "Speed"
+default = 1.0
+min = 0.0
+max = 10.0
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0

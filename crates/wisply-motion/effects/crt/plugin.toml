@@ -1,0 +1,22 @@
+id = "crt"
+name = "Tube screen"
+kind = "effect"
+description = "An old tube screen: bent glass, scan lines and glowing dots."
+[[param]]
+id = "curve"
+label = "Bend"
+default = 0.12
+min = 0.0
+max = 0.5
+[[param]]
+id = "lines"
+label = "Scan lines"
+default = 0.35
+min = 0.0
+max = 1.0
+[[param]]
+id = "dots"
+label = "Colour dots"
+default = 0.25
+min = 0.0
+max = 1.0

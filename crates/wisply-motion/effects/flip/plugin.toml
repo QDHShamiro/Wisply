@@ -1,0 +1,10 @@
+id = "flip"
+name = "Card flip"
+kind = "transition"
+description = "The picture turns over like a card in 3D."
+[[param]]
+id = "shade"
+label = "Shadow on turned sides"
+default = 0.6
+min = 0.0
+max = 1.0

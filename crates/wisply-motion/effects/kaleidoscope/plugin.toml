@@ -1,0 +1,22 @@
+id = "kaleidoscope"
+name = "Kaleidoscope"
+kind = "effect"
+description = "Mirrored slices round the middle that turn."
+[[param]]
+id = "slices"
+label = "Slices"
+default = 8.0
+min = 2.0
+max = 32.0
+[[param]]
+id = "speed"
+label = "Turn speed"
+default = 0.2
+min = -5.0
+max = 5.0
+[[param]]
+id = "zoom"
+label = "Zoom"
+default = 1.0
+min = 0.2
+max = 5.0

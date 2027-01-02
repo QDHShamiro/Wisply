@@ -1,0 +1,10 @@
+id = "diamond"
+name = "Diamond"
+kind = "transition"
+description = "The next clip opens in a growing diamond."
+[[param]]
+id = "softness"
+label = "Edge softness"
+default = 0.05
+min = 0.0
+max = 0.5

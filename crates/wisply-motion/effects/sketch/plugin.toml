@@ -1,0 +1,16 @@
+id = "sketch"
+name = "Sketch"
+kind = "effect"
+description = "Pencil lines on paper."
+[[param]]
+id = "strength"
+label = "Line strength"
+default = 1.4
+min = 0.0
+max = 5.0
+[[param]]
+id = "color"
+label = "Keep the colours"
+default = 0.0
+min = 0.0
+max = 1.0

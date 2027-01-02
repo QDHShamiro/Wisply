@@ -30,15 +30,15 @@ fn the_exe_is_found_by_override_then_by_folder_order() {
     let a = scratch("find-a");
     let b = scratch("find-b");
     let name = exe_name(NAME);
-    assert_eq!(find(None, &[a.clone(), b.clone()]), None);
+    assert_eq!(find(NAME, None, &[a.clone(), b.clone()]), None);
     fs::write(b.join(&name), "x").unwrap();
-    assert_eq!(find(None, &[a.clone(), b.clone()]), Some(b.join(&name)));
+    assert_eq!(find(NAME, None, &[a.clone(), b.clone()]), Some(b.join(&name)));
     fs::write(a.join(&name), "x").unwrap();
-    assert_eq!(find(None, &[a.clone(), b.clone()]), Some(a.join(&name)));
+    assert_eq!(find(NAME, None, &[a.clone(), b.clone()]), Some(a.join(&name)));
     let own = b.join("mine.exe");
     fs::write(&own, "x").unwrap();
-    assert_eq!(find(Some(own.clone().into_os_string()), std::slice::from_ref(&a)), Some(own));
-    assert_eq!(find(Some(a.join("nope.exe").into_os_string()), std::slice::from_ref(&b)), Some(b.join(&name)));
+    assert_eq!(find(NAME, Some(own.clone().into_os_string()), std::slice::from_ref(&a)), Some(own));
+    assert_eq!(find(NAME, Some(a.join("nope.exe").into_os_string()), std::slice::from_ref(&b)), Some(b.join(&name)));
     let _ = fs::remove_dir_all(a);
     let _ = fs::remove_dir_all(b);
 }

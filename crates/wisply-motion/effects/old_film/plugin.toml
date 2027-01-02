@@ -1,0 +1,16 @@
+id = "old_film"
+name = "Old film"
+kind = "effect"
+description = "Cinema from long ago: scratches, dust, flicker and sepia."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 1.0
+min = 0.0
+max = 2.0
+[[param]]
+id = "sepia"
+label = "Sepia"
+default = 0.6
+min = 0.0
+max = 1.0

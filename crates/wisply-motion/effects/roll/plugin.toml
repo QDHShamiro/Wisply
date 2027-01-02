@@ -1,0 +1,16 @@
+id = "roll"
+name = "Film roll"
+kind = "transition"
+description = "Rolls through the pictures like a film strip that lands."
+[[param]]
+id = "turns"
+label = "Pictures that fly by"
+default = 3.0
+min = 1.0
+max = 12.0
+[[param]]
+id = "blur"
+label = "Blur"
+default = 0.25
+min = 0.0
+max = 1.0

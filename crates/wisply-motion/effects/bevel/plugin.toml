@@ -1,0 +1,22 @@
+id = "bevel"
+name = "Bevel"
+kind = "effect"
+description = "Lit edges, so flat shapes and letters look raised."
+[[param]]
+id = "size"
+label = "Edge (px)"
+default = 5.0
+min = 1.0
+max = 40.0
+[[param]]
+id = "strength"
+label = "Strength"
+default = 0.8
+min = 0.0
+max = 3.0
+[[param]]
+id = "angle"
+label = "Light from (degrees)"
+default = -125.0
+min = -180.0
+max = 180.0

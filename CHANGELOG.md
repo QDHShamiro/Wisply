@@ -7,6 +7,18 @@ and `lighting.mcpb`, from 3.0.0 `wisply.exe`, `wisply-macos`, `wisply-linux-x64`
 
 ## [Unreleased]
 
+### Added
+- Wisply makes videos now. `wisply motion make x.motion --render x.mp4` turns a short script, one line per layer, into a
+  finished video with text, shapes, pictures, clips, sound and 3D scenes. Your AI writes the script (skill `motion`), and
+  one picture shows it the whole video to check. Templates: Minecraft trailer and fight, gaming, Valorant, Fortnite, anime,
+  product, speaker and explainer.
+- The same project opens in the Wisply Editor, on the new page "Videos" in the window: move, cut and change everything by
+  hand. Your edits stay when the script is built again. Projects from CapCut, Resolve, Premiere, Final Cut and After
+  Effects can be imported.
+- Minecraft scenes in real 3D without the game running: people that walk, talk with a moving mouth, fight and fly, with soft
+  light, lamps and a film camera.
+- 2000 free sounds to search, captions from speech, voices and cut-outs that are made on this PC, loudness set for the web.
+
 ## [7.5.2] - 2027-01-01
 
 https://github.com/user-attachments/assets/68ab55c8-057d-4b38-9bcb-abdb2133fcba

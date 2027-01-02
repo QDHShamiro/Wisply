@@ -1,0 +1,16 @@
+id = "cover"
+name = "Cover"
+kind = "transition"
+description = "The next clip slides over the old one with a shadow."
+[[param]]
+id = "angle"
+label = "Direction (degrees, 0 = to the left)"
+default = 0.0
+min = -180.0
+max = 180.0
+[[param]]
+id = "shadow"
+label = "Shadow"
+default = 0.5
+min = 0.0
+max = 1.0

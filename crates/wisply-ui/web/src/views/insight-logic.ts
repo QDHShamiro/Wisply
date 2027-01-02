@@ -50,7 +50,7 @@ export function dayShown(i: number, count: number, every: number): boolean {
 export type NavGroup = { title: string; names: string[] };
 
 export const GROUPS: NavGroup[] = [
-  { title: "work", names: ["todos", "projects", "agents", "live"] },
+  { title: "work", names: ["todos", "projects", "agents", "live", "videos"] },
   { title: "knowledge", names: ["memory", "intelligence", "graph", "news"] },
   { title: "improve", names: ["improve", "speed", "tokens", "learned", "blind"] },
   { title: "system", names: ["changelog", "settings"] },

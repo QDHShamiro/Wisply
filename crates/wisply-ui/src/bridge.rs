@@ -19,6 +19,7 @@ const PICK_FOLDER: &str = "pick-folder";
 const THEME: &str = "theme";
 const REOPEN: &str = "reopen";
 const UPDATE: &str = "update";
+const VIDEO: &str = "video";
 const CLI: &str = if cfg!(windows) { "wisply.exe" } else { "wisply" };
 
 fn argv_of(msg: &Value) -> Vec<String> {
@@ -65,6 +66,8 @@ pub fn ask(home: &Path, proxy: &EventLoopProxy<Ev>, body: &str) {
             super::folder::pick(argv.get(1).map(String::as_str))
         } else if argv.first().is_some_and(|a| a == THEME) {
             super::win::theme(argv.get(1).map(String::as_str))
+        } else if argv.first().is_some_and(|a| a == VIDEO) {
+            super::video::run(&home, &argv)
         } else if argv.first().is_some_and(|a| a == REOPEN) {
             match super::reopen::start() {
                 Ok(()) => {

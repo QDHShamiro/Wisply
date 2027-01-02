@@ -1,7 +1,7 @@
 pub const CSP: &str = "default-src 'self' wisply: http://wisply.localhost; script-src 'self' wisply: http://wisply.localhost; \
                        style-src 'self' 'unsafe-inline' wisply: http://wisply.localhost; img-src 'self' data: wisply: http://wisply.localhost; \
                        media-src https://github.com https://github-production-user-asset-6210df.s3.amazonaws.com; \
-                       connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+                       connect-src 'none'; frame-src http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 const FILES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 

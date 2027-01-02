@@ -28,6 +28,7 @@ import { learned, settings } from "./views/side";
 import { tokens } from "./views/tokens";
 import { speed } from "./views/speed";
 import { start } from "./views/start";
+import { videos } from "./views/videos";
 
 const STATUS_MS = 5000;
 const THEME_KEY = "wisply.theme";
@@ -210,6 +211,7 @@ const VIEWS: Record<string, Page> = {
   intelligence: (view) => intel(view),
   graph: async (view, p) => (await import("./views/graph")).graph(view, p[1] || undefined),
   live: (view) => live(view),
+  videos: (view, p) => videos(view, rest(p) || undefined),
   agents: (view, p) => (sessionsOn() ? sessions(view, p[1], p[2]) : agents(view, p[1])),
   tokens: (view) => tokens(view),
   headroom: (view) => headroom(view),

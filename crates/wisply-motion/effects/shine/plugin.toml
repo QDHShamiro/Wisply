@@ -1,0 +1,28 @@
+id = "shine"
+name = "Shine"
+kind = "effect"
+description = "A streak of light runs over the layer. Good for logos and titles."
+[[param]]
+id = "strength"
+label = "Strength"
+default = 0.9
+min = 0.0
+max = 3.0
+[[param]]
+id = "every"
+label = "Seconds between two streaks"
+default = 2.0
+min = 0.2
+max = 20.0
+[[param]]
+id = "width"
+label = "Width"
+default = 0.12
+min = 0.01
+max = 1.0
+[[param]]
+id = "angle"
+label = "Angle (degrees)"
+default = 25.0
+min = -80.0
+max = 80.0

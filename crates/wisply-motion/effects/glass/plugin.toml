@@ -1,0 +1,22 @@
+id = "glass"
+name = "Ribbed glass"
+kind = "effect"
+description = "Looks through ribbed glass."
+[[param]]
+id = "count"
+label = "Ribs"
+default = 24.0
+min = 2.0
+max = 120.0
+[[param]]
+id = "strength"
+label = "Strength"
+default = 0.6
+min = 0.0
+max = 2.0
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -90.0
+max = 90.0

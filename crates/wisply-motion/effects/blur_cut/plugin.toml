@@ -1,0 +1,10 @@
+id = "blur_cut"
+name = "Blur"
+kind = "transition"
+description = "Melts through a soft blur into the next clip."
+[[param]]
+id = "amount"
+label = "Blur"
+default = 0.05
+min = 0.0
+max = 0.2

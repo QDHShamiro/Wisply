@@ -1,0 +1,10 @@
+id = "pixelate"
+name = "Pixelate"
+kind = "transition"
+description = "Both clips turn into big pixels and back."
+[[param]]
+id = "size"
+label = "Largest pixel (share of the height)"
+default = 0.08
+min = 0.01
+max = 0.4

@@ -1,0 +1,16 @@
+id = "ripple"
+name = "Ripple"
+kind = "transition"
+description = "A wave runs out from the middle like a drop in water."
+[[param]]
+id = "strength"
+label = "Strength"
+default = 0.04
+min = 0.0
+max = 0.2
+[[param]]
+id = "waves"
+label = "Waves"
+default = 8.0
+min = 1.0
+max = 40.0

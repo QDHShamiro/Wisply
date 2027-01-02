@@ -1,0 +1,10 @@
+id = "push_in"
+name = "Push in"
+kind = "transition"
+description = "Flies through the old clip, the next one comes up from behind."
+[[param]]
+id = "depth"
+label = "Depth"
+default = 1.5
+min = 0.2
+max = 5.0

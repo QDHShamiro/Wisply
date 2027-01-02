@@ -1,0 +1,22 @@
+id = "blinds"
+name = "Blinds"
+kind = "transition"
+description = "Strips open side by side like window blinds."
+[[param]]
+id = "count"
+label = "Strips"
+default = 10.0
+min = 2.0
+max = 60.0
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0
+[[param]]
+id = "softness"
+label = "Edge softness"
+default = 0.08
+min = 0.0
+max = 0.5

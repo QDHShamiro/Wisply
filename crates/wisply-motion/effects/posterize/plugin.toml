@@ -1,0 +1,10 @@
+id = "posterize"
+name = "Posterize"
+kind = "effect"
+description = "Few flat colour steps like a printed poster."
+[[param]]
+id = "steps"
+label = "Steps"
+default = 5.0
+min = 2.0
+max = 32.0

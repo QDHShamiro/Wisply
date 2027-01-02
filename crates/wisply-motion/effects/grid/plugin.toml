@@ -1,0 +1,16 @@
+id = "grid"
+name = "Grid"
+kind = "transition"
+description = "Squares grow in a wave across the picture."
+[[param]]
+id = "count"
+label = "Squares across"
+default = 12.0
+min = 2.0
+max = 60.0
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0
