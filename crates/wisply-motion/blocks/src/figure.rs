@@ -765,7 +765,8 @@ fn face(pen: &mut Pen, head: Frame, p: &Pose, l: &Look) {
         if line[0].max(line[1]) > top + 0.02 {
             let dim = if e.own { 0.94 } else { 1.0 };
             let lid = skin.face(col(e.left), e.row.saturating_sub(1)).map(|v| (v as f32 * dim) as u8);
-            block(left, span, [top; 2], line, 0.05, [lid[0], lid[1], lid[2], 255], 7);
+            // A hair wider than the eye: no white line may show around the lid.
+            block(left - 0.05, span + 0.1, [top - 0.05; 2], line, 0.05, [lid[0], lid[1], lid[2], 255], 7);
             if shut > 0.9 {
                 let low = row + high;
                 block(left, span, [low - 0.2; 2], [low; 2], 0.07, [lid[0] / 3, lid[1] / 3, lid[2] / 3, 255], 7);

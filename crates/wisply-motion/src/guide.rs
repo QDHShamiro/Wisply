@@ -228,8 +228,10 @@ mod tests {
                 })
                 .collect();
             let dir = tempfile::tempdir().unwrap();
-            if let Err(e) = crate::script::build::build(&quiet, dir.path()) {
-                panic!("{name}: {e:#}\n{quiet}");
+            match crate::script::build::build(&quiet, dir.path()) {
+                Err(e) if format!("{e:#}").contains("no Minecraft found") => println!("{name}: skipped, {e:#}"),
+                Err(e) => panic!("{name}: {e:#}\n{quiet}"),
+                Ok(_) => {}
             }
         }
     }

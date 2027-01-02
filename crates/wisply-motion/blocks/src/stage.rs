@@ -963,7 +963,8 @@ impl Stage {
             }
             "throw" => {
                 self.noise(a + 0.15, "entity.ender_pearl.throw", 0.8);
-                if let Some(aim) = aim {
+                // Only a pearl ends in a purple cloud, bread and swords just arrive.
+                if let Some(aim) = aim.filter(|_| l.words.get(2).is_some_and(|w| w.contains("pearl"))) {
                     let to = self.point(aim, a + 0.9);
                     self.burst("portal", to, a + 0.9, 1.0, None);
                 }
@@ -1578,8 +1579,8 @@ impl Stage {
             let drift = |n: f32, speed: f32, far: f32| (noise(t * speed, n, seed) - 0.5) * 2.0 * far;
             p.head = add(p.head, [drift(21.0, 0.8, 2.0), drift(22.0, 0.6, 2.6), drift(23.0, 0.5, 1.8)]);
             p.body = add(p.body, [breath * 0.7, drift(24.0, 0.4, 1.4), drift(25.0, 0.35, 1.0)]);
-            for s in 0..2 {
-                p.arm[s] = add(p.arm[s], [drift(26.0 + s as f32, 0.6, 2.2), 0.0, breath * 0.8]);
+            for (s, arm) in p.arm.iter_mut().enumerate() {
+                *arm = add(*arm, [drift(26.0 + s as f32, 0.6, 2.2), 0.0, breath * 0.8]);
             }
             if let Some([open, _, loud]) = says {
                 p.head[0] += 2.0 - loud * 7.0 + open * 2.2;
