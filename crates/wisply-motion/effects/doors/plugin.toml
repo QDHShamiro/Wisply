@@ -1,0 +1,16 @@
+id = "doors"
+name = "Doors"
+kind = "transition"
+description = "The old clip splits in the middle and opens like doors."
+[[param]]
+id = "upright"
+label = "Open up and down (1 = yes)"
+default = 0.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "shadow"
+label = "Shadow"
+default = 0.5
+min = 0.0
+max = 1.0

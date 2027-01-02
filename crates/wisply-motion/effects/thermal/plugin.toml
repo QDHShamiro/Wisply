@@ -1,0 +1,10 @@
+id = "thermal"
+name = "Thermal camera"
+kind = "effect"
+description = "Shows brightness as heat, from blue to white."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 1.0
+min = 0.0
+max = 1.0

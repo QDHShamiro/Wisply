@@ -1,0 +1,10 @@
+id = "paint"
+name = "Oil paint"
+kind = "effect"
+description = "Brush strokes like an oil painting."
+[[param]]
+id = "radius"
+label = "Brush (px)"
+default = 5.0
+min = 1.0
+max = 16.0

@@ -1,0 +1,27 @@
+video 1920x1080 60 bg=#0b0f1a bpm=120
+let c = #38bdf8
+let soft = #94a3b8
+
+scene 3 bg=linear(#0b0f1a,#172554,90)
+  circle 900 fill=radial(#1d4ed880,#1d4ed800) x=-500>500 y=-200 name=light
+  text "Videos from text" size=150 font="Poppins Bold" y=-40 motion=reveal:0.12 name=title
+  rect h=8 w=0>760@0.5-1.1:out fill=$c y=80 round=4
+  text "One line per layer" size=52 font="Poppins Regular" color=$soft y=150 in=rise:0.5 at=0.9
+  sfx whoosh at=0.5 gain=-20
+
+scene 4 bg=#0f172a cut=slide:0.5
+  text "Time for one frame" size=72 font="Poppins Bold" y=-380 in=rise
+  bars 42,33,17,8 labels="24 fps","30 fps","60 fps","120 fps" fill=#1e40af,#1d4ed8,#3b82f6,#38bdf8 w=1100 h=480 y=20 round=12 at=0.4 font="Poppins Regular" color=$soft size=34
+  sfx whoosh at=0 gain=-22
+
+scene 4 bg=linear(#172554,#0b0f1a,90) cut=zoom:0.4
+  repeat i 9
+    circle 26 fill=$c x={(i-4)*90} y=-260 in=pop:0.4 loop=float:2 at={i*0.06}
+  count 0>840@0.2-2:out "{}" size=260 font="Poppins Bold" y=-20 name=number
+  text "frames in this video" size=60 font="Poppins Regular" color=$soft y=170 in=fade at=0.5
+  sfx hit at=2 gain=-20
+
+scene 3 bg=#38bdf8 cut=whip:0.35
+  group scale=1>1.06 in=pop:0.5
+    text "Your turn" size=200 font="Poppins Bold" color=#0b0f1a
+  sfx pop at=0.2 gain=-22

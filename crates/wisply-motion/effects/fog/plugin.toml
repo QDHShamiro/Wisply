@@ -1,0 +1,40 @@
+id = "fog"
+name = "Fog"
+kind = "effect"
+description = "Slow fog drifts through the picture."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.6
+min = 0.0
+max = 1.0
+[[param]]
+id = "speed"
+label = "Speed"
+default = 0.3
+min = 0.0
+max = 4.0
+[[param]]
+id = "size"
+label = "Size"
+default = 1.0
+min = 0.2
+max = 5.0
+[[param]]
+id = "r"
+label = "Colour: red"
+default = 0.85
+min = 0.0
+max = 1.0
+[[param]]
+id = "g"
+label = "Colour: green"
+default = 0.88
+min = 0.0
+max = 1.0
+[[param]]
+id = "b"
+label = "Colour: blue"
+default = 0.93
+min = 0.0
+max = 1.0

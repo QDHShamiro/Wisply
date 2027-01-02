@@ -1,0 +1,10 @@
+id = "pixels"
+name = "Pixels"
+kind = "effect"
+description = "Big square pixels, for a retro look or to hide something."
+[[param]]
+id = "size"
+label = "Pixel size (px)"
+default = 16.0
+min = 1.0
+max = 200.0

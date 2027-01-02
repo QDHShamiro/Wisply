@@ -1,0 +1,16 @@
+id = "light_leak"
+name = "Light leak"
+kind = "transition"
+description = "Warm light floods the lens and hides the cut."
+[[param]]
+id = "strength"
+label = "Strength"
+default = 1.2
+min = 0.0
+max = 3.0
+[[param]]
+id = "warmth"
+label = "Warmth"
+default = 0.7
+min = 0.0
+max = 1.0

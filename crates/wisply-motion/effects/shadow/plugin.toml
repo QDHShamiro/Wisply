@@ -1,0 +1,46 @@
+id = "shadow"
+name = "Soft shadow"
+kind = "effect"
+description = "A soft shadow below the layer."
+[[param]]
+id = "x"
+label = "Right (px)"
+default = 0.0
+min = -200.0
+max = 200.0
+[[param]]
+id = "y"
+label = "Down (px)"
+default = 14.0
+min = -200.0
+max = 200.0
+[[param]]
+id = "blur"
+label = "Blur (px)"
+default = 26.0
+min = 0.0
+max = 150.0
+[[param]]
+id = "opacity"
+label = "Opacity"
+default = 0.5
+min = 0.0
+max = 1.0
+[[param]]
+id = "r"
+label = "Colour: red"
+default = 0.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "g"
+label = "Colour: green"
+default = 0.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "b"
+label = "Colour: blue"
+default = 0.0
+min = 0.0
+max = 1.0

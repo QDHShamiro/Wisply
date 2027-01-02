@@ -310,3 +310,21 @@ added that does.
   stops keeping until there is room.
 - **A round saves** every 32 MB read and about once a minute, after the 8 MB in hand (`Archive.hold`). While other
   programs keep the PC busy the first round takes hours, and what is not saved yet is lost when the daemon restarts.
+
+## 9. Wisply Motion (`wisply motion`)
+
+- **Where**: `crates/wisply-motion`, its own program `wisply-motion`; `wisply motion ...` passes everything on. `core` is
+  the project file and the edits, `render` draws on wgpu, `media` runs ffmpeg, `vision` faces, cutting out and tracking,
+  `ai` captions and words, `plugins` and `effects` the effects, `studio` the page of the editor.
+- **Two files**: `x.motion` is the short language (`reference/language.md`), `x.motion.json` the project both the AI and
+  the editor change. Building the script again keeps what was changed by hand.
+- **Models are never in the program.** `setup <name>` fetches them into the motion home, each with a pinned size and
+  SHA-256 that is checked again before loading. `src/setup.rs` has the list, `vision/src/models.rs` the licences.
+- **Cutting out**: `cutout` keeps people (Longpipe on tract, no DLL). `object` keeps whatever stands out (BiRefNet_lite
+  on ONNX Runtime with DirectML). Windows has an older DirectML.dll of its own, so ours is loaded by its full path before
+  ONNX Runtime starts. `WISPLY_MOTION_CPU=1` keeps the graphics card out of it.
+- **Slow work never holds the project**: the editor makes cutouts, voices and pictures first and takes the edit lock only
+  to put the result in.
+- **Paid calls** (Gemini pictures, clips and voices) answer with the price until `paid` is given. Do not give a default.
+- **Imports**: CapCut is read from its JSON drafts, DaVinci through fuscript, After Effects through the installed program.
+  Newer CapCut versions encrypt drafts.

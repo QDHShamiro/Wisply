@@ -13,19 +13,24 @@ pub const NAME: &str = "wisply-forge";
 const OVERRIDE: &str = "WISPLY_FORGE_EXE";
 const MISSING: &str = "err: wisply-forge is not installed -> try: wisply setup (it needs wisply-forge next to wisply)";
 
-/// First hit wins: an explicit file in `WISPLY_FORGE_EXE`, then each folder in order.
-pub fn find(explicit: Option<OsString>, dirs: &[PathBuf]) -> Option<PathBuf> {
+/// First hit wins: an explicit file, then each folder in order.
+fn find(name: &str, explicit: Option<OsString>, dirs: &[PathBuf]) -> Option<PathBuf> {
     let explicit = explicit.map(PathBuf::from).filter(|p| p.is_file());
-    explicit.or_else(|| dirs.iter().map(|d| d.join(exe_name(NAME))).find(|p| p.is_file()))
+    explicit.or_else(|| dirs.iter().map(|d| d.join(exe_name(name))).find(|p| p.is_file()))
 }
 
 pub fn locate() -> Option<PathBuf> {
+    sibling(NAME, OVERRIDE)
+}
+
+/// A program that ships with wisply, or the file the variable `over` names.
+pub fn sibling(name: &str, over: &str) -> Option<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
         dirs.push(dir);
     }
     dirs.push(wisply_proto::home().join("bin"));
-    find(env::var_os(OVERRIDE), &dirs)
+    find(name, env::var_os(over), &dirs)
 }
 
 pub fn missing() -> &'static str {

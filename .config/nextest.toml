@@ -1,2 +1,10 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# Each of these starts its own browser, and there are only so many profiles for them.
+[test-groups]
+browsers = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'package(motion-media) & test(/^html::/)'
+test-group = 'browsers'

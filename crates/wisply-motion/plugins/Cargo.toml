@@ -1,0 +1,16 @@
+[package]
+name = "motion-plugins"
+description = "Wisply Motion plugin loader: effect and transition folders (plugin.toml + WGSL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = "1.2.3"
+schemars.workspace = true
+naga = { version = "31.0.1", features = ["wgsl-in"] }

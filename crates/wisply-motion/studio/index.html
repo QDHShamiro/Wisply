@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:">
+<title>Wisply Editor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="studio.css">
+<body>
+<header>
+  <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="256" fill="#0a0a0a"/><path d="M230 275C230 243 234.5 220.3 240 199C246.5 173.8 263.6 145.6 272 123C275.1 148.7 296 167 296 195C296 229 282 245 282 275Z" fill="#fff"/><path d="M136 211V275C136 308.14 162.86 335 196 335C229.14 335 256 308.14 256 275C256 308.14 282.86 335 316 335C349.14 335 376 308.14 376 275V211" fill="none" stroke="#fff" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <b id="name"></b><span id="facts" class="mut"></span>
+  <button id="undo" class="ib"></button><button id="redo" class="ib"></button><span class="sep"></span>
+  <button id="export" class="go"></button>
+</header>
+<main>
+  <nav id="tabs"></nav>
+  <aside id="left"></aside>
+  <section id="view">
+    <div id="room"><div id="stage"><canvas id="picture"></canvas><svg id="marks"></svg></div></div>
+    <div id="bar">
+      <span id="clock"></span>
+      <span class="mid"><button id="back" class="ib"></button><button id="play"></button><button id="next" class="ib"></button></span>
+      <span class="end"><button id="full" class="ib"></button></span>
+    </div>
+  </section>
+  <aside id="right"></aside>
+</main>
+<div id="split"></div>
+<footer id="time">
+  <div id="tools"></div>
+  <div id="scroll"><div id="lanes"><div id="ruler"></div><div id="rows"></div><div id="head"></div></div></div>
+</footer>
+<div id="toast" role="status"></div>
+<input id="pick" type="file" multiple hidden>
+<script src="studio.js"></script>

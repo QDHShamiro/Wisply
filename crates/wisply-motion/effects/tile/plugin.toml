@@ -1,0 +1,28 @@
+id = "tile"
+name = "Motion tile"
+kind = "effect"
+description = "Repeats the layer side by side and lets it scroll for ever."
+[[param]]
+id = "count"
+label = "Copies across"
+default = 3.0
+min = 1.0
+max = 20.0
+[[param]]
+id = "move_x"
+label = "Scroll right (per second)"
+default = 0.1
+min = -5.0
+max = 5.0
+[[param]]
+id = "move_y"
+label = "Scroll down (per second)"
+default = 0.0
+min = -5.0
+max = 5.0
+[[param]]
+id = "mirror"
+label = "Mirror every second one (1 = yes)"
+default = 0.0
+min = 0.0
+max = 1.0

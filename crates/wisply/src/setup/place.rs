@@ -13,7 +13,7 @@ pub const GECKO_ID: &str = "wisply@qdhshamiro.dev";
 pub const GECKO_EXTENSION: &str = "extension-firefox";
 pub const MAIN: &str = "wisply";
 pub const FULL: &str = "wisply-full";
-pub const EXES: &[&str] = &[MAIN, FULL, "wisply-ui", "wisply-task", "wisply-browser", "wisply-forge"];
+pub const EXES: &[&str] = &[MAIN, FULL, "wisply-ui", "wisply-task", "wisply-browser", "wisply-forge", "wisply-motion"];
 /// The body shapes the 3D engine builds people from. They lie next to the programs.
 pub const BODY: &str = "human.bin";
 const SOURCE_DEPTH: usize = 4;

@@ -1,0 +1,22 @@
+id = "tilt_shift"
+name = "Tilt shift"
+kind = "effect"
+description = "Only a stripe stays sharp, so real places look like toys."
+[[param]]
+id = "y"
+label = "Sharp stripe"
+default = 0.55
+min = 0.0
+max = 1.0
+[[param]]
+id = "size"
+label = "Height of the stripe"
+default = 0.2
+min = 0.0
+max = 1.0
+[[param]]
+id = "radius"
+label = "Blur (px)"
+default = 14.0
+min = 0.0
+max = 60.0

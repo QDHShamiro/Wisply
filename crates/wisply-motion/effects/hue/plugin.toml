@@ -1,0 +1,10 @@
+id = "hue"
+name = "Hue"
+kind = "effect"
+description = "Turns all colours round the colour wheel. Animate it for a rainbow run."
+[[param]]
+id = "angle"
+label = "Turn (degrees)"
+default = 120.0
+min = -360.0
+max = 360.0

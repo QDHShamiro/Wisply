@@ -1,0 +1,16 @@
+id = "luma_fade"
+name = "Luma fade"
+kind = "transition"
+description = "Bright parts change first, dark parts last."
+[[param]]
+id = "softness"
+label = "Softness"
+default = 0.25
+min = 0.01
+max = 1.0
+[[param]]
+id = "dark_first"
+label = "Dark parts first (1 = yes)"
+default = 0.0
+min = 0.0
+max = 1.0

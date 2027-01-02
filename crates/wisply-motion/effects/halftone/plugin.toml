@@ -1,0 +1,22 @@
+id = "halftone"
+name = "Halftone"
+kind = "effect"
+description = "Printed dots like a comic book."
+[[param]]
+id = "size"
+label = "Dot size (px)"
+default = 10.0
+min = 3.0
+max = 80.0
+[[param]]
+id = "angle"
+label = "Angle (degrees)"
+default = 30.0
+min = -90.0
+max = 90.0
+[[param]]
+id = "color"
+label = "Keep the colours"
+default = 1.0
+min = 0.0
+max = 1.0

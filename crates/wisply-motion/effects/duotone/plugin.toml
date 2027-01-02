@@ -1,0 +1,46 @@
+id = "duotone"
+name = "Duotone"
+kind = "effect"
+description = "Two colours only: one for the dark parts, one for the bright parts."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "dark_r"
+label = "Dark: red"
+default = 0.1
+min = 0.0
+max = 1.0
+[[param]]
+id = "dark_g"
+label = "Dark: green"
+default = 0.04
+min = 0.0
+max = 1.0
+[[param]]
+id = "dark_b"
+label = "Dark: blue"
+default = 0.3
+min = 0.0
+max = 1.0
+[[param]]
+id = "light_r"
+label = "Bright: red"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "light_g"
+label = "Bright: green"
+default = 0.55
+min = 0.0
+max = 1.0
+[[param]]
+id = "light_b"
+label = "Bright: blue"
+default = 0.35
+min = 0.0
+max = 1.0

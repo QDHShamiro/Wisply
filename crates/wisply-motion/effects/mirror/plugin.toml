@@ -1,0 +1,16 @@
+id = "mirror"
+name = "Mirror"
+kind = "effect"
+description = "One half is mirrored onto the other."
+[[param]]
+id = "angle"
+label = "Mirror line (degrees, 0 = left onto right)"
+default = 0.0
+min = -180.0
+max = 180.0
+[[param]]
+id = "place"
+label = "Place of the line"
+default = 0.5
+min = 0.0
+max = 1.0

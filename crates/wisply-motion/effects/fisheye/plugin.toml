@@ -1,0 +1,10 @@
+id = "fisheye"
+name = "Fisheye"
+kind = "effect"
+description = "Bends the picture out like a fisheye lens, or in below 0."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.5
+min = -1.0
+max = 1.0

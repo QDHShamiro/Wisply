@@ -11,6 +11,7 @@ mod paths;
 mod reopen;
 #[cfg(windows)]
 mod shot;
+mod video;
 mod win;
 
 use std::borrow::Cow;
@@ -172,7 +173,7 @@ fn main() -> wry::Result<()> {
                 .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
         })
         .with_ipc_handler(move |req| bridge::ask(&home, &proxy, req.body()))
-        .with_navigation_handler(|url| ours(&url))
+        .with_navigation_handler(|url| ours(&url) || video::is_editor(&url))
         .with_new_window_req_handler(|url, _| {
             bridge::open_outside(&url);
             wry::NewWindowResponse::Deny

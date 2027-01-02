@@ -1,0 +1,22 @@
+id = "frost"
+name = "Frosted glass"
+kind = "effect"
+description = "A matt pane in front of the picture. Good behind text."
+[[param]]
+id = "blur"
+label = "Blur (px)"
+default = 34.0
+min = 0.0
+max = 150.0
+[[param]]
+id = "grain"
+label = "Roughness"
+default = 0.35
+min = 0.0
+max = 1.0
+[[param]]
+id = "light"
+label = "Lighter"
+default = 0.12
+min = -0.5
+max = 0.8

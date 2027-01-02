@@ -1,0 +1,22 @@
+[package]
+name = "motion-ai"
+description = "Wisply Motion edit helpers: silence cut, beats, transcript cuts, captions, auto reframe, social presets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+rustfft.workspace = true
+tempfile.workspace = true
+motion-core.workspace = true
+motion-media.workspace = true
+motion-vision.workspace = true
+
+[dev-dependencies]
+motion-plugins.workspace = true

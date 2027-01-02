@@ -1,0 +1,40 @@
+id = "grid_floor"
+name = "Neon floor"
+kind = "effect"
+description = "A glowing grid runs towards you, 80s style."
+[[param]]
+id = "speed"
+label = "Speed"
+default = 0.6
+min = -5.0
+max = 5.0
+[[param]]
+id = "horizon"
+label = "Horizon"
+default = 0.55
+min = 0.05
+max = 0.95
+[[param]]
+id = "strength"
+label = "Strength"
+default = 1.0
+min = 0.0
+max = 3.0
+[[param]]
+id = "r"
+label = "Colour: red"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "g"
+label = "Colour: green"
+default = 0.2
+min = 0.0
+max = 1.0
+[[param]]
+id = "b"
+label = "Colour: blue"
+default = 0.75
+min = 0.0
+max = 1.0

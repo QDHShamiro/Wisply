@@ -1,0 +1,22 @@
+id = "rain"
+name = "Rain"
+kind = "effect"
+description = "Thin streaks of rain."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.6
+min = 0.0
+max = 1.0
+[[param]]
+id = "speed"
+label = "Speed"
+default = 1.0
+min = 0.0
+max = 4.0
+[[param]]
+id = "wind"
+label = "Wind"
+default = 0.15
+min = -1.0
+max = 1.0

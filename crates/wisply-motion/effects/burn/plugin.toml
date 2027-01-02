@@ -1,0 +1,16 @@
+id = "burn"
+name = "Burn"
+kind = "transition"
+description = "A glowing edge eats the picture away like burning paper."
+[[param]]
+id = "glow"
+label = "Glow"
+default = 1.2
+min = 0.0
+max = 4.0
+[[param]]
+id = "size"
+label = "Size of the holes"
+default = 5.0
+min = 1.0
+max = 20.0

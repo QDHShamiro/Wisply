@@ -1,0 +1,10 @@
+id = "swirl"
+name = "Swirl"
+kind = "transition"
+description = "Twists into a whirlpool and back out on the next clip."
+[[param]]
+id = "turn"
+label = "Twist (degrees)"
+default = 360.0
+min = -1080.0
+max = 1080.0

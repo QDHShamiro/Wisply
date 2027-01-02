@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use wisply_proto::{Conn, Reply, Request};
 
 const BLOCKED: [&str; 5] = ["daemon", "host", "mcp", "uninstall", "install"];
-const LOCAL: [&str; 19] = [
+const LOCAL: [&str; 20] = [
     "archive", "setup", "doctor", "lean", "auto", "more", "peek", "kit", "skill", "progress", "call", "local", "pupil",
-    "lint", "safe", "review", "analyze", "scout", "forge",
+    "lint", "safe", "review", "analyze", "scout", "forge", "motion",
 ];
 const LONG_WAITS: [(&str, u64); 6] = [
     ("inbox", 300_000),

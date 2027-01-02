@@ -1,0 +1,10 @@
+id = "stretch"
+name = "Stretch"
+kind = "transition"
+description = "The old clip is pulled wide, the next one snaps back into shape."
+[[param]]
+id = "amount"
+label = "Stretch"
+default = 4.0
+min = 1.0
+max = 12.0

@@ -26,6 +26,7 @@ mod lint;
 mod local;
 mod mcp;
 mod more;
+mod motion;
 mod peek;
 mod permit;
 mod pipe;

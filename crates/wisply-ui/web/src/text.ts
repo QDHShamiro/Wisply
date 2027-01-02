@@ -29,7 +29,7 @@ export const T = {
   grip: "Drag to change the width, double click for the usual width",
   sideWidth: "Width of the side bar",
   theme: { label: "Theme", light: "Light", dark: "Dark", glass: "Glass" },
-  nav: { todos: "To-dos", projects: "Projects", memory: "Memory", intelligence: "Intelligence", graph: "Graph", live: "Live", news: "News", agents: "Agents", tokens: "Tokens", headroom: "Headroom", improve: "Improvements", speed: "Speed and errors", learned: "Learned", blind: "Blind", changelog: "Changelog", settings: "Settings", search: "Search" },
+  nav: { todos: "To-dos", projects: "Projects", memory: "Memory", intelligence: "Intelligence", graph: "Graph", live: "Live", videos: "Videos", news: "News", agents: "Agents", tokens: "Tokens", headroom: "Headroom", improve: "Improvements", speed: "Speed and errors", learned: "Learned", blind: "Blind", changelog: "Changelog", settings: "Settings", search: "Search" },
   groups: { work: "Work", knowledge: "Knowledge", improve: "Improve", system: "System", more: "More" },
   side: {
     live: "Now",
@@ -70,6 +70,7 @@ export const T = {
       projects: { what: "One page per project with its notes, to-dos and sessions. Click a project to open it." },
       agents: { what: "Every AI session on this PC: which one runs, waits for you or is done. Click one to read along or write to it." },
       live: { what: "What Wisply is doing at this moment, and for which session. Stop everything ends all of it." },
+      videos: { what: "Make and cut videos, by hand or with your AI. Click one to open it in the Wisply Editor." },
       memory: { what: "Every note Wisply has. Your AI looks things up here, and you can read or delete them." },
       intelligence: { what: "Top: the same tasks with and without Wisply. Below: how well your AI works each week, and how much Wisply knows. Up is better in both." },
       graph: { what: "Your notes and projects as a picture. Lines show what belongs together." },
@@ -924,6 +925,13 @@ export const T = {
     film: (v: string) => `Play the film about ${v}`,
     filmBroken: "The film could not be loaded. It comes from GitHub and needs the internet.",
     full: (n: number) => (n === 1 ? "Full text" : `Full text, all ${n} points`),
+  },
+  videos: {
+    editor: "Wisply Editor",
+    name: "Name of the new video",
+    make: "New video",
+    none: "No videos yet. Make one here, or ask your AI for one.",
+    phone: "The editor runs in the Wisply window on your PC.",
   },
   news: {
     sources: { anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepmind: "Google DeepMind", "claude-code": "Claude Code", codex: "ChatGPT and Codex" } as Record<string, string>,

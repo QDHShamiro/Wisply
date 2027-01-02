@@ -1,0 +1,16 @@
+id = "vhs"
+name = "VHS tape"
+kind = "effect"
+description = "Old video tape: soft colours, wobbling lines and noise."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 1.0
+min = 0.0
+max = 2.0
+[[param]]
+id = "noise"
+label = "Noise"
+default = 0.5
+min = 0.0
+max = 2.0

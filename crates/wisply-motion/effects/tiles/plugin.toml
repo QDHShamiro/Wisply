@@ -1,0 +1,16 @@
+id = "tiles"
+name = "Tiles"
+kind = "transition"
+description = "Random squares switch to the next clip one by one."
+[[param]]
+id = "count"
+label = "Squares across"
+default = 16.0
+min = 2.0
+max = 80.0
+[[param]]
+id = "softness"
+label = "Fade of each square"
+default = 0.15
+min = 0.0
+max = 1.0

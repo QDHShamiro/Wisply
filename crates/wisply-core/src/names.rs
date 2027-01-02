@@ -112,6 +112,7 @@ pub const CLIENT: &[&str] = &[
     "job",
     "scout",
     "forge",
+    "motion",
     "setup",
     "install",
     "uninstall",
@@ -244,6 +245,7 @@ mod tests {
             "lint",
             "scout",
             "forge",
+            "motion",
         ] {
             assert!(built_later(name) && known_name(name).is_some(), "{name}");
         }
@@ -294,7 +296,7 @@ mod tests {
                     contacts cookies credits db demo desktop dialog dismiss do docs doctor done downloads drag example expect \
                     ext-reload fallback fetch fill focus forge forget forward frames go graph grep group headless heard help hover \
                     improve inbox insight install job js keep keys kit launch lean learn lint list listen local log login \
-                    mcp memory mobile more net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
+                    mcp memory mobile more motion net notify open pc pdf peek phone pins press progress proof pupil pyramid rc \
                     read recall record refactor reload remember remote \
                     reply research review routine routines run safe scout scroll search secure select selftest setup shot skill slop snap squeeze \
                     status statusline stop storage tab table tabs test text think todo tokens tools type ui uninstall unread update upload version \
